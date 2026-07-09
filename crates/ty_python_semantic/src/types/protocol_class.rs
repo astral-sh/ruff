@@ -25,7 +25,7 @@ use crate::{
     types::{
         ApplyTypeMappingVisitor, BindingContext, BoundTypeVarInstance, CallableType, ClassBase,
         ClassLiteral, ClassType, ErrorContext, FindLegacyTypeVarsVisitor, GenericAlias,
-        GenericContext, InstanceFallbackShadowsNonDataDescriptor, KnownFunction, KnownInstanceType,
+        GenericContext, ReceiverMemberShadowsNonDataDescriptor, KnownFunction, KnownInstanceType,
         MaterializationKind, MemberLookupErrorKind, MemberLookupKey, MemberLookupPolicy,
         MemberLookupResult, Parameter, ProtocolInstanceType, SelfBinding, Signature,
         StaticClassLiteral, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionType,
@@ -2693,7 +2693,7 @@ fn protocol_member_read_type<'db>(
             ),
             ty,
             Place::Undefined.into(),
-            InstanceFallbackShadowsNonDataDescriptor::No,
+            ReceiverMemberShadowsNonDataDescriptor::No,
         )
     } else {
         receiver_ty.try_member_lookup(db, env, member.name)
