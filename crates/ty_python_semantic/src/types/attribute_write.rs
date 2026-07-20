@@ -1699,8 +1699,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 member_name,
                 value_ty,
             ),
-            AttributeWriteRequirement::Class { member, .. } => {
-                self.check_class_attribute_write(db, member, value_ty)
+            AttributeWriteRequirement::Class { object_ty, member } => {
+                self.check_class_attribute_write(db, *object_ty, member, member_name, value_ty)
             }
         }
     }
@@ -1768,7 +1768,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     fn check_class_attribute_write(
         &self,
         db: &'db dyn Db,
+        object_ty: Type<'db>,
         member: &ClassAttributeWriteMember<'db>,
+        member_name: &str,
         value_ty: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
         match member {
@@ -1785,7 +1787,13 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             ClassAttributeWriteMember::ClassAttribute(fallback) => {
                 self.check_fallback_attribute_write(db, fallback, value_ty)
             }
-            ClassAttributeWriteMember::Unresolved { .. } => self.never(),
+            ClassAttributeWriteMember::Unresolved { .. } => self.check_setattr_attribute_write(
+                db,
+                attribute_setattr_member(db, self.env, object_ty, None, None),
+                member_name,
+                value_ty,
+                SetAttrRole::Fallback,
+            ),
         }
     }
 

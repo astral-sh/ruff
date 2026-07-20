@@ -3418,8 +3418,8 @@ static_assert(not is_subtype_of(HasSetAttrWithUnsuitableInput, HasMutableXProper
 static_assert(not is_assignable_to(HasSetAttrWithUnsuitableInput, HasMutableXProperty))
 ```
 
-A class object should also satisfy a writable property protocol using `__getattr__` and
-`__setattr__` on its metaclass:
+For writes to a class object, we look up `__setattr__` on its metaclass. Here the class accepts
+`int` for `x`, even though its instances only accept `str`.
 
 ```py
 class MetaWithGetAttrAndSetAttr(type):
@@ -3428,14 +3428,15 @@ class MetaWithGetAttrAndSetAttr(type):
 
     def __setattr__(cls, attr: str, value: int) -> None: ...
 
-class ClassWithDynamicX(metaclass=MetaWithGetAttrAndSetAttr): ...
+class ClassWithDynamicX(metaclass=MetaWithGetAttrAndSetAttr):
+    def __setattr__(self, attr: str, value: str) -> None: ...
 
 ClassWithDynamicX.x = 1
-# TODO: this should pass once metaclass setters are considered for protocol writes.
-dynamic_x: HasMutableXProperty = ClassWithDynamicX  # error: [invalid-assignment]
+ClassWithDynamicX().x = 1  # error: [invalid-assignment]
+dynamic_x: HasMutableXProperty = ClassWithDynamicX
 ```
 
-Once metaclass setters are considered, one with an incompatible value type must still be rejected:
+A metaclass setter with an incompatible value type is rejected:
 
 ```py
 class MetaWithUnsuitableSetAttr(type):
@@ -3464,8 +3465,8 @@ class ClassWithTerminalSetAttr(metaclass=MetaWithTerminalSetAttr):
 terminal_x: HasMutableXProperty = ClassWithTerminalSetAttr
 ```
 
-Once metaclass setters are considered, an overload for a different attribute must not make the class
-satisfy the protocol:
+The overload for `x` accepts `Any`, so assignment succeeds. Strict subtyping fails because the `int`
+overload applies only to `y`.
 
 ```py
 from typing import Literal
@@ -3485,6 +3486,7 @@ class MetaWithOverloadedSetAttr(type):
 class ClassWithOverloadedSetAttr(metaclass=MetaWithOverloadedSetAttr): ...
 
 ClassWithOverloadedSetAttr.x = 1
+static_assert(is_assignable_to(TypeOf[ClassWithOverloadedSetAttr], HasMutableXProperty))
 static_assert(not is_subtype_of(TypeOf[ClassWithOverloadedSetAttr], HasMutableXProperty))
 ```
 
@@ -3504,8 +3506,7 @@ class MetaWithGenericSetAttr(type):
 class ClassWithGenericSetAttr(metaclass=MetaWithGenericSetAttr): ...
 
 ClassWithGenericSetAttr.x = 1
-# TODO: this should pass once metaclass setters are considered for protocol writes.
-generic_x: HasMutableXProperty = ClassWithGenericSetAttr  # error: [invalid-assignment]
+generic_x: HasMutableXProperty = ClassWithGenericSetAttr
 ```
 
 For static checking, an explicit attribute declaration takes precedence over `__setattr__`. This
