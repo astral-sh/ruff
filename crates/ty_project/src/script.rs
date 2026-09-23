@@ -20,6 +20,11 @@ use crate::metadata::value::RelativePathBuf;
 use crate::uv::{DependencyMetadataError, UvMetadata, add_uv_setting_info, script_environment};
 use crate::{Db, ProjectMetadata};
 
+/// Returns the program explicitly configured by a PEP 723 script, if any.
+pub fn script_program(db: &dyn Db, file: File) -> Option<Program<'_>> {
+    Some(Script::for_file(db, file)?.program(db))
+}
+
 /// A standalone PEP 723 script and its resolved settings.
 #[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
 pub(crate) struct Script<'db> {

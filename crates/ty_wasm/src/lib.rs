@@ -449,7 +449,8 @@ impl Workspace {
 
         let offset = position.to_text_size(&source, &index, self.position_encoding)?;
 
-        let Some(range) = can_rename(&self.db, self.db.program_file(file_id.file), offset) else {
+        let Some(range) = can_rename(&self.db, self.db.program_file(file_id.file), offset, None)
+        else {
             return Ok(None);
         };
 
@@ -474,11 +475,7 @@ impl Workspace {
         let offset = position.to_text_size(&source, &index, self.position_encoding)?;
         let program_file = self.db.program_file(file_id.file);
 
-        if can_rename(&self.db, program_file, offset).is_none() {
-            return Ok(Vec::new());
-        }
-
-        let Some(rename_results) = rename(&self.db, program_file, offset, new_name) else {
+        let Some(rename_results) = rename(&self.db, program_file, offset, new_name, None) else {
             return Ok(Vec::new());
         };
 
