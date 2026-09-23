@@ -969,6 +969,15 @@ impl SearchPaths {
             .filter_map(SearchPath::as_system_path)
     }
 
+    /// Returns the on-disk standard-library and site-packages roots.
+    pub fn environment_dependency_roots(&self) -> impl Iterator<Item = &SystemPath> {
+        self.site_packages
+            .iter()
+            .chain(&self.stdlib_path)
+            .chain(&self.real_stdlib_path)
+            .filter_map(SearchPath::as_system_path)
+    }
+
     /// Registers file roots for all non-dynamically discovered search paths.
     pub fn try_register_static_roots(&self, db: &dyn Db) {
         let files = db.files();
