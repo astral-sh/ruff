@@ -92,6 +92,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, LazyCell, RefCell};
 use std::cmp::Ordering;
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::fmt::{Debug, Display};
 use std::hash::Hash;
@@ -135,7 +136,7 @@ use owned::OwnedConstraintSetBuilder;
 use paths::PathAssignments;
 use solutions::{Polarity, SolutionWalker};
 pub(crate) use variables::ConstraintProvenance;
-use variables::{AtomicConstraint, Constraint, UnspecializedTypeVarPolicy};
+use variables::{AtomicConstraint, Constraint, ExistentialBound, UnspecializedTypeVarPolicy};
 
 impl<'db> TypeVarSet<'db> {
     /// Returns the binders brought into scope by each `ParamSpec` in this set. A captured
@@ -1068,6 +1069,37 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         self
     }
 
+    #[expect(dead_code)]
+    pub(crate) fn exists(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        builder: &'c ConstraintSetBuilder<'db>,
+        to_remove: TypeVarSet<'db>,
+    ) -> Self {
+        self.verify_builder(builder);
+        let Self::Valid(diagram) = self else {
+            return self;
+        };
+        if to_remove == TypeVarSet::None {
+            return self;
+        }
+        let mut storage = builder.storage.borrow_mut();
+        let to_remove = Support::from_typevar_set(db, &mut storage, to_remove);
+        let Some(existential) = ExistentialBound::new(
+            &storage,
+            ConstraintProvenance::INFERRED,
+            to_remove,
+            diagram.node,
+            diagram.source_order,
+        ) else {
+            return self;
+        };
+        let existential = Constraint::Existential(existential);
+        let (node, source_order) = existential.new_node(db, env, &mut storage);
+        Self::from_node(builder, node, source_order)
+    }
+
     /// Reduces the set of inferable typevars for this constraint set. You provide the typevars that
     /// were inferable when this constraint set was created, and which should be abstracted away.
     /// Those typevars will be removed from the constraint set, and the constraint set will return
@@ -1721,6 +1753,13 @@ impl<'db> ConstraintSetStorage<'db> {
                 support.insert(self.intern_typevar(db, constraint.left));
                 support.insert(self.intern_typevar(db, constraint.right));
             }
+            Constraint::Existential(existential) => {
+                // The body of an existential is stored in `storage`, and will have already been
+                // interned. And locals only have to be interned if they are mentioned in the body.
+                // All we have to do is update `support` to include the existential's (already
+                // calculated) support.
+                support |= self.node_support(existential.body);
+            }
         }
         support
     }
@@ -1836,7 +1875,6 @@ impl<'db> ConstraintSetStorage<'db> {
     }
 
     fn atomic_constraint_data(&self, constraint: AtomicConstraintId) -> AtomicConstraint<'db> {
-        #[expect(irrefutable_let_patterns)]
         let Constraint::Atomic(atomic) = self.constraint_data(constraint.into_inner()) else {
             panic!("atomic constraint should be atomic");
         };
@@ -1898,12 +1936,13 @@ impl<'db> ConstraintSetStorage<'db> {
         }
     }
 
-    fn constraint_source_order(&mut self, constraint: ConstraintId) -> SourceOrderId {
+    fn constraint_source_order(&mut self, constraint: ConstraintId) -> Option<SourceOrderId> {
         let constraint_data = self.constraint_data(constraint);
         match constraint_data {
-            Constraint::Atomic(_) => self.intern_source_order(SourceOrder::AtomicConstraint(
+            Constraint::Atomic(_) => Some(self.intern_source_order(SourceOrder::AtomicConstraint(
                 AtomicConstraintId(constraint),
-            )),
+            ))),
+            Constraint::Existential(existential) => existential.source_order,
         }
     }
 
@@ -2046,12 +2085,19 @@ impl<'db> ConstraintSetStorage<'db> {
         provenance: Option<ConstraintProvenance>,
         budget: &ConstructionBudget,
     ) -> Result<(NodeId, Option<SourceOrderId>), ProjectionError> {
+        type RemappedConstraint = Option<(NodeId, Option<SourceOrderId>)>;
+
+        #[expect(clippy::too_many_arguments)]
         fn rebuild_node<'db>(
+            db: &'db dyn Db,
+            env: &ProgramEnvironment<'db>,
             storage: &mut ConstraintSetStorage<'db>,
             inner: &OwnedConstraintSetInner<'db>,
-            constraints: &[(NodeId, Option<SourceOrderId>)],
+            constraints: &mut [RemappedConstraint],
+            source_orders: &[Option<SourceOrderId>],
             cache: &mut FxHashMap<NodeId, NodeId>,
             old_node: NodeId,
+            provenance: Option<ConstraintProvenance>,
             budget: &ConstructionBudget,
         ) -> Result<NodeId, ProjectionError> {
             if old_node.is_terminal() {
@@ -2063,12 +2109,67 @@ impl<'db> ConstraintSetStorage<'db> {
 
             let old_node_index = inner.retained_node_index(old_node);
             let old_interior = inner.nodes[old_node_index];
-            let mut rebuild = |node| rebuild_node(storage, inner, constraints, cache, node, budget);
+            let mut rebuild = |node| {
+                rebuild_node(
+                    db,
+                    env,
+                    storage,
+                    inner,
+                    constraints,
+                    source_orders,
+                    cache,
+                    node,
+                    provenance,
+                    budget,
+                )
+            };
             let if_true = rebuild(old_interior.if_true)?;
             let if_uncertain = rebuild(old_interior.if_uncertain)?;
             let if_false = rebuild(old_interior.if_false)?;
             let old_constraint_index = inner.retained_constraint_index(old_interior.constraint);
-            let (condition, _) = constraints[old_constraint_index];
+            let (condition, _) = if let Some(mapped) = constraints[old_constraint_index] {
+                mapped
+            } else {
+                let Constraint::Existential(existential) = &inner.constraints[old_constraint_index]
+                else {
+                    unreachable!("atomic constraints should have already been rebuilt");
+                };
+                let body = rebuild_node(
+                    db,
+                    env,
+                    storage,
+                    inner,
+                    constraints,
+                    source_orders,
+                    cache,
+                    existential.body,
+                    provenance,
+                    budget,
+                )?;
+                let source_order = existential
+                    .source_order
+                    .and_then(|order| source_orders[order.index()]);
+                // Typevar IDs are local to each builder, which can encounter typevars
+                // in a different order. Preserve which typevars are quantified away.
+                let locals = Support::from_typevars(
+                    existential
+                        .locals
+                        .iter()
+                        .map(|typevar| storage.intern_typevar(db, inner.typevars[typevar])),
+                );
+                let mapped = match ExistentialBound::new(
+                    storage,
+                    provenance.unwrap_or(existential.provenance),
+                    locals,
+                    body,
+                    source_order,
+                ) {
+                    Some(bound) => Constraint::Existential(bound).new_node(db, env, storage),
+                    None => (body, source_order),
+                };
+                constraints[old_constraint_index] = Some(mapped);
+                mapped
+            };
             let remapped =
                 condition.ite_uncertain(storage, if_true, if_uncertain, if_false, budget)?;
 
@@ -2097,15 +2198,18 @@ impl<'db> ConstraintSetStorage<'db> {
             self.intern_typevar(db, inner.typevars[typevar]);
         }
 
-        // Rebuild constraints in their saved order, using the destination's typevar ordering.
-        let constraints: Box<[_]> = inner
+        // Rebuild atomic constraints in their saved order, using the destination's typevar
+        // ordering. Existential constraints are rebuilt lazily after their bodies.
+        let mut constraints: Box<[RemappedConstraint]> = inner
             .constraints
             .iter()
-            .map(|old_constraint| {
-                let Constraint::Atomic(atomic) = old_constraint;
-                let atomic =
-                    provenance.map_or(*atomic, |provenance| atomic.with_provenance(provenance));
-                Constraint::Atomic(atomic).new_node(db, env, self)
+            .map(|old_constraint| match old_constraint {
+                Constraint::Atomic(atomic) => {
+                    let atomic =
+                        provenance.map_or(*atomic, |provenance| atomic.with_provenance(provenance));
+                    Some(Constraint::Atomic(atomic).new_node(db, env, self))
+                }
+                Constraint::Existential(_) => None,
             })
             .collect();
 
@@ -2120,7 +2224,8 @@ impl<'db> ConstraintSetStorage<'db> {
                 SourceOrder::AtomicConstraint(old_constraint) => {
                     let old_constraint_index =
                         inner.retained_constraint_index(old_constraint.into_inner());
-                    let (_, constraint_source_order) = constraints[old_constraint_index];
+                    let (_, constraint_source_order) = constraints[old_constraint_index]
+                        .expect("every source-order constraint should have a retained node");
                     source_orders[i] = constraint_source_order;
                 }
             }
@@ -2128,7 +2233,18 @@ impl<'db> ConstraintSetStorage<'db> {
 
         // Maps NodeIds in the OwnedConstraintSet to the corresponding NodeIds in this builder.
         let mut cache = FxHashMap::default();
-        let node = rebuild_node(self, inner, &constraints, &mut cache, other.node, budget)?;
+        let node = rebuild_node(
+            db,
+            env,
+            self,
+            inner,
+            &mut constraints,
+            &source_orders,
+            &mut cache,
+            other.node,
+            provenance,
+            budget,
+        )?;
         let old_source_order = other
             .source_order
             .expect("non-terminal constraint set should have a source_order");
@@ -2209,18 +2325,18 @@ pub struct ConstraintId;
 
 impl ConstraintId {
     fn as_atomic(self, storage: &ConstraintSetStorage<'_>) -> Option<AtomicConstraintId> {
+        #[expect(clippy::match_wildcard_for_single_variants)]
         match storage.constraint_data(self) {
             Constraint::Atomic(_) => Some(AtomicConstraintId(self)),
-            #[expect(unreachable_patterns)]
             _ => None,
         }
     }
 
     #[track_caller]
     fn expect_atomic(self, storage: &ConstraintSetStorage<'_>) -> AtomicConstraintId {
+        #[expect(clippy::match_wildcard_for_single_variants)]
         match storage.constraint_data(self) {
             Constraint::Atomic(_) => AtomicConstraintId(self),
-            #[expect(unreachable_patterns)]
             _ => panic!("constraint should be atomic"),
         }
     }
@@ -2955,7 +3071,7 @@ impl Node {
     ) -> (NodeId, Option<SourceOrderId>) {
         (
             NodeId::with_uncertain(storage, constraint, ALWAYS_TRUE, ALWAYS_FALSE, ALWAYS_FALSE),
-            Some(storage.constraint_source_order(constraint)),
+            storage.constraint_source_order(constraint),
         )
     }
 
@@ -2984,7 +3100,7 @@ impl Node {
                 NodeId::with_uncertain(storage, constraint, ALWAYS_FALSE, ALWAYS_TRUE, ALWAYS_FALSE)
             }
         };
-        (node, Some(storage.constraint_source_order(constraint_id)))
+        (node, storage.constraint_source_order(constraint_id))
     }
 }
 
@@ -3124,7 +3240,6 @@ impl NodeId {
                         }
 
                         let constraint = storage.constraint_data(interior.constraint);
-                        #[expect(irrefutable_let_patterns)]
                         let Constraint::Atomic(constraint) = constraint else {
                             return Ok(false);
                         };
@@ -5431,15 +5546,19 @@ impl InteriorNode {
         // constraint once at its source position. `PathAssignments` needs this order
         // when constructing non-commutative sequent pairs.
         let mut constraints: SmallVec<[_; 8]> = SmallVec::from_elem(None, source_orders.len());
-        self.node()
-            .for_each_unique_constraint(storage, &mut |constraint| {
+        let mut queue = VecDeque::from([self.node()]);
+        while let Some(node) = queue.pop_front() {
+            node.for_each_unique_constraint(storage, &mut |constraint| {
                 if let Some(constraint) = constraint.as_atomic(storage) {
                     let index = source_orders
                         .get_index_of(&constraint)
                         .expect("every BDD constraint should have a source-order entry");
                     constraints[index] = Some(constraint);
+                } else if let Constraint::Existential(bound) = storage.constraint_data(constraint) {
+                    queue.push_back(bound.body);
                 }
             });
+        }
 
         let bound_is_concrete = |bound: Type<'db>| {
             !bound.has_typevar(db, env)
@@ -5648,7 +5767,7 @@ impl Assignment<ConstraintId> {
 
         std::fmt::from_fn(move |f| {
             let constraint_data = storage.constraint_data(self.constraint());
-            constraint_data.display(db, env, holds).fmt(f)
+            constraint_data.display(db, env, storage, holds).fmt(f)
         })
     }
 }

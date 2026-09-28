@@ -603,6 +603,10 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 AtomicConstraintId(constraint_id),
                 process_node,
             ),
+            Constraint::Existential(_) => {
+                // XXX
+                ControlFlow::Continue(())
+            }
         }
     }
 
