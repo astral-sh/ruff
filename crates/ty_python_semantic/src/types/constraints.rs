@@ -3781,6 +3781,7 @@ impl NodeId {
         // constraint once at its source position. `PathAssignments` needs this order
         // when constructing non-commutative sequent pairs.
         let mut constraints: SmallVec<[_; 8]> = SmallVec::from_elem(None, source_orders.len());
+        let mut seen = FxHashSet::from_iter([self]);
         let mut queue = VecDeque::from([self]);
         while let Some(node) = queue.pop_front() {
             node.for_each_unique_constraint(storage, &mut |constraint| {
@@ -3789,7 +3790,9 @@ impl NodeId {
                         .get_index_of(&constraint)
                         .expect("every BDD constraint should have a source-order entry");
                     constraints[index] = Some(constraint);
-                } else if let Constraint::Existential(bound) = storage.constraint_data(constraint) {
+                } else if let Constraint::Existential(bound) = storage.constraint_data(constraint)
+                    && seen.insert(bound.body)
+                {
                     queue.push_back(bound.body);
                 }
             });
