@@ -645,6 +645,10 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 derived_fuel,
                 process_node,
             ),
+            Constraint::Existential(_) => {
+                // XXX
+                ControlFlow::Continue(())
+            }
         }
     }
 
