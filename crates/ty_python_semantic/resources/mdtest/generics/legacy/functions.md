@@ -1533,7 +1533,10 @@ R = TypeVar("R", bound=Ring)
 def dot(left: list[R], right: list[R], start: R) -> R:
     reveal_type(mul(start, start))  # revealed: R@dot
     result = sum(map(mul, left, right), start)
-    reveal_type(result)  # revealed: R@dot
+    # XXX: Preserve the implication through the quantified typevar when combining bounds.
+    # XXX: revealed: R@dot
+    # revealed: Unknown | R@dot
+    reveal_type(result)
     return result
 ```
 
@@ -3359,9 +3362,8 @@ def head(xs: list[T]) -> T:
     return xs[0]
 
 reveal_type(invoke(identity, 1))  # revealed: Literal[1]
-
-# TODO: this should be `Unknown | int`
-reveal_type(invoke(head, [1, 2, 3]))  # revealed: Unknown
+# revealed: int
+reveal_type(invoke(head, [1, 2, 3]))
 ```
 
 ## Generic decorators on methods returning `Self`
@@ -3384,8 +3386,7 @@ class Chart:
     def mark_point(self) -> Self:
         return self
 
-# TODO: Infer `Chart` (https://github.com/astral-sh/ty/issues/3186).
-reveal_type(Chart().mark_point())  # revealed: Unknown
+reveal_type(Chart().mark_point())  # revealed: Chart
 ```
 
 ## Opaque decorators don't affect typevar binding

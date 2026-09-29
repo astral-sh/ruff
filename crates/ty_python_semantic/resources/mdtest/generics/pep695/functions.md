@@ -2966,7 +2966,10 @@ class Ring(Protocol):
 def dot[R: Ring](left: list[R], right: list[R], start: R) -> R:
     reveal_type(mul(start, start))  # revealed: R@dot
     result = sum(map(mul, left, right), start)
-    reveal_type(result)  # revealed: R@dot
+    # XXX: Preserve the implication through the quantified typevar when combining bounds.
+    # XXX: revealed: R@dot
+    # revealed: Unknown | R@dot
+    reveal_type(result)
     return result
 ```
 
@@ -4481,8 +4484,7 @@ reveal_type(invoke(lift_contravariant, 1))
 ```py
 from functions import invoke, Invariant, head_invariant, lift_invariant
 
-# TODO: revealed: `int`
-# revealed: Unknown
+# revealed: int
 reveal_type(invoke(head_invariant, Invariant[int]()))
 # TODO: revealed: `Invariant[int]`
 # revealed: Unknown
@@ -4595,8 +4597,7 @@ class Chart:
     def mark_point(self) -> Self:
         return self
 
-# TODO: Infer `Chart` (https://github.com/astral-sh/ty/issues/3186).
-reveal_type(Chart().mark_point())  # revealed: Unknown
+reveal_type(Chart().mark_point())  # revealed: Chart
 ```
 
 ## Opaque decorators don't affect typevar binding
