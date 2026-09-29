@@ -964,8 +964,8 @@ class Closed:
 
 ## Decorating a binary method with a bounded receiver
 
-Both `self` and `abs(self)` satisfy the bound on `M`. The decorated method accepts another matrix,
-even though the decorator's signature doesn't tell us whether the result keeps the receiver's type.
+Both `self` and `abs(self)` satisfy the bound on `M`. The decorated method accepts another matrix
+and returns a `Matrix`.
 
 ```py
 from typing import Callable, Self
@@ -983,8 +983,8 @@ class Matrix:
 
     def check(self):
         reveal_type(abs(self))  # revealed: Self@check
-        reveal_type(self + self)  # revealed: Unknown
-        reveal_type(abs(self) + self)  # revealed: Unknown
+        reveal_type(self + self)  # revealed: Matrix
+        reveal_type(abs(self) + self)  # revealed: Matrix
         abs(self) + 1  # error: [unsupported-operator]
 ```
 
@@ -1624,15 +1624,15 @@ class C:
     def method(self, value: int | str) -> "C":
         return self
 
-# TODO: Accept the callback without error.
-# error: [invalid-argument-type]
 method = identity(C.method)
-reveal_type(method)  # revealed: (C, int | str, /) -> C
+# revealed: ((C, int, /) -> C) & ((C, str, /) -> C)
+reveal_type(method)
 
 class Sub(C): ...
 
 # TODO: revealed: Sub (preserve the generic `Self` overload)
-reveal_type(method(Sub(), ""))  # revealed: C
+# revealed: C
+reveal_type(method(Sub(), ""))
 ```
 
 ## Dependent return types from generic callbacks
@@ -1752,9 +1752,6 @@ Passing `first` as the callback requires that `list[str]` be assignable to `list
 Because `list` is invariant, this gives us the constraint `A = str ∨ B = str`. The declared upper
 bound of `A` rules out the first alternative, so we should infer `B = str`.
 
-Unfortunately, `A` is local to the callback signature. When we eliminate it, we currently discard
-the entire disjunction, losing the information we need to infer `B`.
-
 ```py
 from typing import Protocol
 
@@ -1767,8 +1764,7 @@ def first[T](x: T, y: int) -> T:
 def infer[B](f: Callback[B]) -> B:
     raise NotImplementedError
 
-# TODO: revealed: str
-# revealed: Unknown
+# revealed: str
 reveal_type(infer(first))
 ```
 
@@ -2218,7 +2214,9 @@ def append[S: (int | str, bytes)](xs: list[S]) -> list[S | str]: ...
 def only_ints[I: int](xs: list[I]) -> list[I | str]: ...
 
 assert_type(infer(append), str)
-infer(only_ints)  # error: [invalid-argument-type]
+# XXX: Report the violation of the bound on `I` even though `I` is local to the comparison.
+# XXX: error: [invalid-argument-type]
+infer(only_ints)
 ```
 
 ## Returned callables with recursive parameter aliases

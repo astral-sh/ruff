@@ -697,6 +697,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                     interior,
                     body,
                     &locals,
+                    derived_fuel,
                     validations,
                     process_node,
                 )
@@ -864,6 +865,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         path: &mut PathAssignments<'db>,
         polarity: Polarity,
         node: NodeId,
+        derived_fuel: Option<u16>,
         validations: Option<&Validations<'db>>,
         process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, B>,
     ) -> ControlFlow<B> {
@@ -882,7 +884,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 path,
                 polarity,
                 node,
-                None,
+                derived_fuel,
                 validations,
                 &|this, storage, path, polarity, child| {
                     this.visit_node_and_then(
@@ -892,6 +894,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                         path,
                         polarity,
                         child,
+                        derived_fuel,
                         validations,
                         process_satisfied,
                     )
@@ -911,6 +914,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         interior: InteriorNodeData,
         existential_body: NodeId,
         locals: &Support,
+        derived_fuel: Option<u16>,
         validations: Option<&Validations<'db>>,
         process_node: &ProcessNode<'_, 'db, 'budget, B, ()>,
     ) -> ControlFlow<B> {
@@ -940,6 +944,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             path,
             polarity,
             if_holds,
+            derived_fuel,
             validations,
             &|this, storage, path| {
                 // Note that we never negate existential's body, even when we are walking the
@@ -966,6 +971,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             path,
             polarity,
             if_not_holds,
+            derived_fuel,
             validations,
             &|this, storage, path| {
                 // Note that we never negate existential's body, even when we are walking the
@@ -1051,6 +1057,57 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     ) -> ControlFlow<B> {
         while let Some(index) = diagrams.next() {
             let (diagram, fuel) = path.implied_diagram(index);
+            let resume = |this: &mut Self,
+                          storage: &mut ConstraintSetStorage<'db>,
+                          path: &mut PathAssignments<'db>| {
+                this.visit_implied_diagrams(
+                    db,
+                    env,
+                    storage,
+                    path,
+                    diagrams.clone(),
+                    process_satisfied,
+                )
+            };
+            // The direct walk below only interns atoms. An existential also needs its
+            // body and its local type variables in the current builder.
+            if diagram
+                .constraints
+                .nonterminal()
+                .node_supports(diagram.constraints.node)
+                .quantified
+                .iter()
+                .next()
+                .is_some()
+            {
+                let (node, order) = continue_if_ok(storage.load_with_provenance(
+                    db,
+                    env,
+                    &diagram.constraints,
+                    Some(diagram.provenance),
+                    self.context.limits.construction,
+                ))?;
+                let order = storage.calculate_source_orders(order);
+                for atom in node.atoms_by_source_order(storage, &order) {
+                    self.source_orders.insert(atom);
+                    path.seed_implied_atom(atom);
+                }
+                let previous = self.inferable;
+                self.inferable = previous.merge(db, node.quantified_typevars(db, storage));
+                let result = self.visit_node_and_then(
+                    db,
+                    env,
+                    storage,
+                    path,
+                    Polarity::Positive,
+                    node,
+                    Some(fuel),
+                    None,
+                    &resume,
+                );
+                self.inferable = previous;
+                return result;
+            }
             // A single alternative established by the current path discharges the implication.
             // Exploring the others can introduce redundant bounds and trigger more implications.
             // Even interning the atoms of a redundant conclusion can give later diagrams
@@ -1075,16 +1132,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 diagram,
                 diagram.constraints.node,
                 fuel,
-                &|this, storage, path| {
-                    this.visit_implied_diagrams(
-                        db,
-                        env,
-                        storage,
-                        path,
-                        diagrams.clone(),
-                        process_satisfied,
-                    )
-                },
+                &resume,
             );
         }
         process_satisfied(self, storage, path)

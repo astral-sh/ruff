@@ -4749,8 +4749,7 @@ reveal_type(invoke(lift_contravariant, 1))
 ```py
 from functions import invoke, Invariant, head_invariant, lift_invariant
 
-# TODO: revealed: `int`
-# revealed: Unknown
+# revealed: int
 reveal_type(invoke(head_invariant, Invariant[int]()))
 # TODO: revealed: `Invariant[int]`
 # revealed: Unknown
@@ -4863,8 +4862,7 @@ class Chart:
     def mark_point(self) -> Self:
         return self
 
-# TODO: Infer `Chart` (https://github.com/astral-sh/ty/issues/3186).
-reveal_type(Chart().mark_point())  # revealed: Unknown
+reveal_type(Chart().mark_point())  # revealed: Chart
 ```
 
 ## Opaque decorators don't affect typevar binding
@@ -7344,9 +7342,8 @@ def nonnegative[V: int](x: V) -> V:
 
 # log accepts any object, but nonnegative requires an integer. Choosing int
 # for both T and R also accommodates the default.
-# TODO(#29027): Accept this call and infer (int, /) -> int.
-checked = decorate(log, nonnegative, 0)  # error: [invalid-argument-type]
-# revealed: (object, /) -> object
+checked = decorate(log, nonnegative, 0)
+# revealed: (int, /) -> int
 reveal_type(checked)
 checked(1)
 ```
