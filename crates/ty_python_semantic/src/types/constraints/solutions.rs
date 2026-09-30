@@ -645,16 +645,22 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 derived_fuel,
                 process_node,
             ),
-            Constraint::Existential(existential) => self.visit_existential_constraint(
-                db,
-                env,
-                storage,
-                path,
-                polarity,
-                interior,
-                existential.body,
-                process_node,
-            ),
+            Constraint::Existential(existential) => {
+                let locals = existential.locals.clone();
+                let body = existential.body;
+                path.with_quantified_typevars(&locals, |path| {
+                    self.visit_existential_constraint(
+                        db,
+                        env,
+                        storage,
+                        path,
+                        polarity,
+                        interior,
+                        body,
+                        process_node,
+                    )
+                })
+            }
         }
     }
 
@@ -2072,7 +2078,15 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     ) -> ControlFlow<B, Option<PendingCandidateSolution<'db>>> {
         // Visit the constraints in source order so that we construct any unions or intersections
         // in our type mappings in a stable order.
-        let typevars = path.ordered_constraints(&self.source_orders);
+        let mut typevars = path.ordered_constraints(&self.source_orders);
+        // Ignore any constraints that reference a quantified-away typevar. Those are local to
+        // the existential's body, and should not leak outside. The sequent map should have
+        // propagated any information about how the quantified-away typevars related to the
+        // inferable typevars.
+        typevars.retain(|(constraint, _, _)| {
+            let constraint_support = storage.constraint_support(constraint.into_inner());
+            !path.quantified_typevars.overlaps_with(constraint_support)
+        });
         let source_orders = typevars
             .iter()
             .map(|(_, source_order, _)| *source_order)

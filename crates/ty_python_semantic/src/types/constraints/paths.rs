@@ -16,6 +16,7 @@ use crate::types::Type;
 use crate::types::constraints::sequents::{
     CachedDiagram, CachedSequent, GroupedSequents, Sequent, SequentGroup, SequentMap,
 };
+use crate::types::constraints::support::Support;
 use crate::types::constraints::variables::AtomicConstraint::{
     ConcreteEquivalence, ConcreteLower, ConcreteUpper, TypeVarEquivalence, TypeVarRange,
 };
@@ -102,6 +103,8 @@ pub(crate) struct PathAssignments<'db> {
     substituted_constraints: FxIndexSet<AtomicConstraintId>,
     /// Substitutions awaiting admission of their replacement assignment.
     pending_substitutions: Vec<(AtomicConstraintId, AtomicConstraintId)>,
+    /// The typevars that are bound by a quantifier on this path.
+    pub(super) quantified_typevars: Support,
     /// Positions in `assignments`, cleared when their branch is left. Fuel stays in the map so
     /// replenishment and rollback do not need to update these indices.
     positive_assignment_indices: IndexVec<AtomicConstraintId, Option<AssignmentIndex>>,
@@ -243,6 +246,7 @@ impl Default for PathAssignments<'_> {
             assignments_ignoring_provenance: FxIndexSet::default(),
             substituted_constraints: FxIndexSet::default(),
             pending_substitutions: Vec::default(),
+            quantified_typevars: Support::default(),
             positive_assignment_indices: IndexVec::default(),
             fuel_undo: Vec::default(),
             remaining_overall_fuel: OVERALL_FUEL_BUDGET,
@@ -677,6 +681,18 @@ impl<'db> PathAssignments<'db> {
         };
 
         self.truncate(&snapshot);
+        result
+    }
+
+    pub(super) fn with_quantified_typevars<R>(
+        &mut self,
+        quantified_typevars: &Support,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous_quantified_typevars = self.quantified_typevars.clone();
+        self.quantified_typevars |= quantified_typevars;
+        let result = f(self);
+        self.quantified_typevars = previous_quantified_typevars;
         result
     }
 
