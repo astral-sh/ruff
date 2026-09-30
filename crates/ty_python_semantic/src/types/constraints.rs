@@ -3338,6 +3338,7 @@ impl NodeId {
         Some(interior.constraint)
     }
 
+    /// Returns the atoms of a single conjunction of positive or negative constraints with no quantifiers.
     // TODO(#29027): Once projection goes away, we only need to recognize conjunctions of
     // positive atoms for direct propagation. We can stop at the first negative atom.
     fn single_conjunction(
