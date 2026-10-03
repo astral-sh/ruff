@@ -41,7 +41,7 @@ ecosystem-analyzer workflows report its effects.
 When declaring a new stable rule with `declare_lint!`, set `status` to `LintStatus::stable(<next version of ty>)`.
 This also applies to a new rule split out of an existing rule.
 You should determine what the next version of ty will be by inspecting https://pypi.org/pypi/ty/json, finding what
-the latest release of ty is, and incrementing the patch version by one. For example, if the latest release of ty is `0.5.3`, the status should be `LintStatus::stable("0.5.4")`.
+the latest release of ty is, and incrementing the minor version by one. For example, if the latest release of ty is `1.2.3`, the status should be `LintStatus::stable("1.3.0")`.
 
 When renaming a rule, keep the version from its existing declaration.
 

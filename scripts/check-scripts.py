@@ -72,6 +72,8 @@ def scripts() -> Iterator[Path]:
             match full_path.relative_to(ROOT).parts:
                 case ("crates", _, "resources", *_):
                     continue
+                case _:
+                    pass
 
             if (
                 full_path.is_symlink()
