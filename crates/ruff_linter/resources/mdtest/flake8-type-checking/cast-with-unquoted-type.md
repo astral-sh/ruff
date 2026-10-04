@@ -347,3 +347,77 @@ help: Add quotes
 ```
 
 <!-- fmt:on -->
+
+## Escape sequences in the quoted type
+
+Quoting a type that contains an escape sequence leaves a backslash in the forward reference, which
+tools like ty can't analyze. The fix is display-only in that case.
+
+```py
+def f():
+    from typing import cast, Literal
+
+    # snapshot: cast-with-unquoted-type
+    cast(Literal["'"], "'")  # TC006
+
+
+def f():
+    from typing import cast, Literal
+
+    # snapshot: cast-with-unquoted-type
+    cast(Literal["\n"], "\n")  # TC006
+
+
+def f():
+    from typing import cast, Literal
+
+    # snapshot: cast-with-unquoted-type
+    cast(Literal[r'''a
+b'''], "")  # TC006
+```
+
+```snapshot
+error[TC006]: Add quotes to type expression in `typing.cast()`
+ --> src/mdtest_snippet.py:5:10
+  |
+5 |     cast(Literal["'"], "'")  # TC006
+  |          ^^^^^^^^^^^^
+help: Add quotes
+  |
+4 |     # snapshot: cast-with-unquoted-type
+  -     cast(Literal["'"], "'")  # TC006
+5 +     cast("Literal[\"'\"]", "'")  # TC006
+6 |
+  |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+
+error[TC006]: Add quotes to type expression in `typing.cast()`
+  --> src/mdtest_snippet.py:12:10
+   |
+12 |     cast(Literal["\n"], "\n")  # TC006
+   |          ^^^^^^^^^^^^^
+help: Add quotes
+   |
+11 |     # snapshot: cast-with-unquoted-type
+   -     cast(Literal["\n"], "\n")  # TC006
+12 +     cast("Literal['\\n']", "\n")  # TC006
+13 |
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+
+error[TC006]: Add quotes to type expression in `typing.cast()`
+  --> src/mdtest_snippet.py:19:10
+   |
+19 |       cast(Literal[r'''a
+   |  __________^
+20 | | b'''], "")  # TC006
+   | |_____^
+help: Add quotes
+   |
+18 |     # snapshot: cast-with-unquoted-type
+   -     cast(Literal[r'''a
+   - b'''], "")  # TC006
+19 +     cast("Literal[r'''a\nb''']", "")  # TC006
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```

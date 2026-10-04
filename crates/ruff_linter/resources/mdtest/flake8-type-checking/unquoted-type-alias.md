@@ -173,3 +173,35 @@ type I = (
     | Bar
 )
 ```
+
+## Escape sequences in the quoted alias
+
+Quoting an alias that contains an escape sequence leaves a backslash in the forward reference, which
+tools like ty can't analyze. The fix is display-only in that case.
+
+```py
+from __future__ import annotations
+
+from typing import Literal, TypeAlias, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from foo import Foo
+
+# snapshot: unquoted-type-alias
+j: TypeAlias = Foo | Literal["\n"]  # TC007
+```
+
+```snapshot
+error[TC007]: Add quotes to type alias
+ --> src/mdtest_snippet.py:9:16
+  |
+9 | j: TypeAlias = Foo | Literal["\n"]  # TC007
+  |                ^^^
+help: Add quotes
+  |
+8 | # snapshot: unquoted-type-alias
+  - j: TypeAlias = Foo | Literal["\n"]  # TC007
+9 + j: TypeAlias = "Foo | Literal['\\n']"  # TC007
+  |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```
