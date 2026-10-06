@@ -2728,10 +2728,6 @@ fn max_constructor_and_typevar_depth<'db>(
                 self.env
             }
 
-            fn should_visit_lazy_type_attributes(&self) -> bool {
-                false
-            }
-
             fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
                 if ty.is_type_var() {
                     self.max_typevar_depth

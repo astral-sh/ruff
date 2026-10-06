@@ -27,7 +27,7 @@ use crate::types::{
     set_theoretic::{walk_intersection_type, walk_union},
     signatures::Parameter,
     subclass_of::walk_subclass_of_type,
-    type_alias::{walk_type_alias_arguments, walk_type_alias_type},
+    type_alias::walk_type_alias_arguments,
     type_form::walk_typeform_type,
     typed_dict::{walk_typed_dict_fields, walk_typed_dict_type},
     typevar::{
@@ -36,16 +36,11 @@ use crate::types::{
     walk_property_instance_type, walk_typeguard_type, walk_typeis_type,
 };
 
-/// A visitor trait that recurses into nested types.
+/// Visit a type and the types it contains.
 ///
-/// The trait does not guard against infinite recursion out of the box,
-/// but it makes it easy for implementors of the trait to do so.
-/// See [`any_over_type`] for an example of how to do this.
+/// Lazy type attributes are skipped by default, and recursion guards are left to the visitor.
 pub(crate) trait TypeVisitor<'db> {
     fn program_environment(&self) -> &ProgramEnvironment<'db>;
-
-    /// Should the visitor trigger inference of and visit lazily-inferred type attributes?
-    fn should_visit_lazy_type_attributes(&self) -> bool;
 
     /// Notify the visitor that lazily-inferred type attributes were not visited.
     fn notify_skipped_lazy_type_attributes(&self) {}
@@ -163,16 +158,12 @@ pub(crate) trait TypeVisitor<'db> {
 
     /// Visit an alias used as a value, such as `Box[T]` in `values = [Box[T]]`.
     /// Its specialization arguments are available without evaluating its lazy `__value__`.
-    fn visit_type_alias_object(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
-        if self.should_visit_lazy_type_attributes() {
-            self.visit_type_alias_type(db, alias);
-        } else {
-            self.notify_skipped_lazy_type_attributes();
-        }
+    fn visit_type_alias_object(&self, _db: &'db dyn Db, _alias: TypeAliasType<'db>) {
+        self.notify_skipped_lazy_type_attributes();
     }
 
-    fn visit_type_alias_type(&self, db: &'db dyn Db, type_alias: TypeAliasType<'db>) {
-        walk_type_alias_type(db, type_alias, self);
+    fn visit_type_alias_type(&self, _db: &'db dyn Db, _type_alias: TypeAliasType<'db>) {
+        self.notify_skipped_lazy_type_attributes();
     }
 
     fn visit_typed_dict_type(&self, db: &'db dyn Db, typed_dict: TypedDictType<'db>) {
@@ -183,15 +174,8 @@ pub(crate) trait TypeVisitor<'db> {
         walk_newtype_instance_type(db, newtype, self);
     }
 
-    fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
-        if self.should_visit_lazy_type_attributes() {
-            self.visit_type(
-                db,
-                recursive.unfold(db, self.program_environment()).into_type(),
-            );
-        } else {
-            self.notify_skipped_lazy_type_attributes();
-        }
+    fn visit_recursive_type(&self, _db: &'db dyn Db, _recursive: RecursiveType<'db>) {
+        self.notify_skipped_lazy_type_attributes();
     }
 }
 
@@ -616,10 +600,6 @@ pub(super) fn dynamic_content_impl<'db>(
             self.env
         }
 
-        fn should_visit_lazy_type_attributes(&self) -> bool {
-            false
-        }
-
         fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
             if !self.content.get().is_absent() {
                 return;
@@ -808,10 +788,6 @@ pub(super) fn may_contain_typevar_matching<'db>(
     }
 
     impl<'db> TypeVisitor<'db> for TypeVarOccurrenceVisitor<'_, 'db> {
-        fn should_visit_lazy_type_attributes(&self) -> bool {
-            false
-        }
-
         fn program_environment(&self) -> &ProgramEnvironment<'db> {
             self.env
         }
@@ -958,8 +934,31 @@ pub(super) fn contains_growing_type<'db>(
             self.env
         }
 
-        fn should_visit_lazy_type_attributes(&self) -> bool {
-            true
+        fn visit_type_alias_object(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+            self.visit_type_alias_type(db, alias);
+        }
+
+        fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+            self.visit_type(db, alias.value_type(db));
+        }
+
+        fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
+            self.visit_type(db, recursive.unfold(db, self.env).into_type());
+        }
+
+        fn visit_typed_dict_type(&self, db: &'db dyn Db, typed_dict: TypedDictType<'db>) {
+            if let Some(class) = typed_dict.defining_class() {
+                self.visit_type(db, class.into());
+            }
+            walk_typed_dict_fields(db, typed_dict, self);
+        }
+
+        fn visit_type_var_type(&self, db: &'db dyn Db, typevar: TypeVarInstance<'db>) {
+            walk_type_var_attributes(db, typevar, self);
+        }
+
+        fn visit_newtype_instance_type(&self, db: &'db dyn Db, newtype: NewType<'db>) {
+            walk_newtype_base(db, newtype, self);
         }
 
         fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
@@ -1041,144 +1040,109 @@ pub(super) fn contains_growing_type<'db>(
     visitor.found.get()
 }
 
-#[derive(Clone, Copy)]
-enum TypeSearchMode {
-    SkipLazyAttributes,
-    IncludeLazyAttributes,
-    /// Visit alias arguments without evaluating alias bodies or other lazy attributes.
-    IncludeAliasArguments,
+struct TypeSearch<'a, 'db> {
+    env: &'a ProgramEnvironment<'db>,
+    query: &'a dyn Fn(Type<'db>) -> bool,
+    visited_types: TypeCollector<'db>,
+    found: Cell<bool>,
 }
 
-impl TypeSearchMode {
-    const fn should_visit_lazy_type_attributes(self) -> bool {
-        matches!(self, Self::IncludeLazyAttributes)
-    }
-
-    const fn should_visit_alias_arguments(self) -> bool {
-        matches!(self, Self::IncludeAliasArguments)
-    }
-}
-
-/// Shared implementation for type searches.
-fn any_over_type_impl<'db, F, T>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    ty: Type<'db>,
-    mode: TypeSearchMode,
-    query: F,
-) -> T
-where
-    T: Copy + Default + PartialEq,
-    F: Fn(Type<'db>) -> T,
-{
-    struct AnyOverTypeVisitor<'db, 'a, U> {
-        env: &'a ProgramEnvironment<'db>,
-        query: &'a dyn Fn(Type<'db>) -> U,
-        recursion_guard: TypeCollector<'db>,
-        found_matching_type: Cell<U>,
-        mode: TypeSearchMode,
-    }
-
-    impl<'db, U> TypeVisitor<'db> for AnyOverTypeVisitor<'db, '_, U>
-    where
-        U: Copy + Default + PartialEq,
-    {
-        fn program_environment(&self) -> &ProgramEnvironment<'db> {
-            self.env
-        }
-
-        fn should_visit_lazy_type_attributes(&self) -> bool {
-            self.mode.should_visit_lazy_type_attributes()
-        }
-
-        fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
-            let default_value = U::default();
-            let pre_existing = self.found_matching_type.get();
-            if pre_existing != default_value {
-                return;
-            }
-            let new_value = (self.query)(ty);
-            self.found_matching_type.set(new_value);
-            if new_value != default_value {
-                return;
-            }
-            if self.mode.should_visit_alias_arguments() {
-                let arguments = match ty {
-                    Type::TypeAlias(alias) => Some(alias.specialization(db)),
-                    Type::Recursive(recursive) => Some(recursive.arguments(db)),
-                    _ => None,
-                };
-                if let Some(arguments) = arguments {
-                    if !self.recursion_guard.type_was_already_seen(ty)
-                        && let Some(arguments) = arguments
-                    {
-                        walk_specialization_types(db, arguments, self);
-                    }
-                    return;
-                }
-            }
-            walk_type_with_recursion_guard(db, ty, self, &self.recursion_guard);
+impl<'a, 'db> TypeSearch<'a, 'db> {
+    fn new(env: &'a ProgramEnvironment<'db>, query: &'a dyn Fn(Type<'db>) -> bool) -> Self {
+        Self {
+            env,
+            query,
+            visited_types: TypeCollector::default(),
+            found: Cell::new(false),
         }
     }
 
-    let visitor = AnyOverTypeVisitor {
-        env,
-        query: &query,
-        recursion_guard: TypeCollector::default(),
-        found_matching_type: Cell::default(),
-        mode,
-    };
-    visitor.visit_type(db, ty);
-    visitor.found_matching_type.get()
+    fn visit_with(&self, db: &'db dyn Db, ty: Type<'db>, visitor: &impl TypeVisitor<'db>) {
+        if self.found.get() {
+            return;
+        }
+        if (self.query)(ty) {
+            self.found.set(true);
+            return;
+        }
+        walk_type_with_recursion_guard(db, ty, visitor, &self.visited_types);
+    }
 }
 
-/// Return `true` if `ty`, or any of the types contained in `ty`, match the closure passed in.
-///
-/// The function guards against infinite recursion
-/// by keeping track of the non-atomic types it has already seen.
-///
-/// The `should_visit_lazy_type_attributes` parameter controls whether deferred type attributes
-/// (value of a type alias, attributes of a class-based protocol, bounds/constraints of a typevar)
-/// are visited or not.
+impl<'db> TypeVisitor<'db> for TypeSearch<'_, 'db> {
+    fn program_environment(&self) -> &ProgramEnvironment<'db> {
+        self.env
+    }
+
+    fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+        self.visit_with(db, ty, self);
+    }
+}
+
+/// Search nested types without visiting type-alias arguments or evaluating lazy attributes.
 pub(super) fn any_over_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
-    should_visit_lazy_type_attributes: bool,
     query: impl Fn(Type<'db>) -> bool,
 ) -> bool {
-    let mode = if should_visit_lazy_type_attributes {
-        TypeSearchMode::IncludeLazyAttributes
-    } else {
-        TypeSearchMode::SkipLazyAttributes
-    };
-    any_over_type_impl(db, env, ty, mode, query)
+    let search = TypeSearch::new(env, &query);
+    search.visit_type(db, ty);
+    search.found.get()
 }
 
-/// Searches through the arguments of [`Type::TypeAlias`] without evaluating alias bodies or other
-/// lazy attributes.
-/// This also visits arguments that the alias's value does not use.
-/// Shared arguments use the same recursion guard, so their descendants are not visited repeatedly.
+/// Extend [`any_over_type`] to visit type-alias arguments, including unused arguments.
+/// Sharing the recursion guard across arguments avoids repeatedly traversing shared types.
 pub(super) fn any_over_type_including_alias_arguments<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     query: impl Fn(Type<'db>) -> bool,
 ) -> bool {
-    any_over_type_impl(db, env, ty, TypeSearchMode::IncludeAliasArguments, query)
+    struct AliasArgumentVisitor<'a, 'db> {
+        search: TypeSearch<'a, 'db>,
+    }
+
+    impl<'db> TypeVisitor<'db> for AliasArgumentVisitor<'_, 'db> {
+        fn program_environment(&self) -> &ProgramEnvironment<'db> {
+            self.search.env
+        }
+
+        fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+            self.search.visit_with(db, ty, self);
+        }
+
+        fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+            walk_type_alias_arguments(db, alias, self);
+        }
+
+        fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
+            if let Some(arguments) = recursive.arguments(db) {
+                walk_specialization_types(db, arguments, self);
+            }
+        }
+    }
+
+    let visitor = AliasArgumentVisitor {
+        search: TypeSearch::new(env, &query),
+    };
+    visitor.visit_type(db, ty);
+    visitor.search.found.get()
 }
 
-/// Searches through type aliases without forcing other lazily inferred type attributes.
+/// Search stored types and alias values without expanding other lazy attributes.
 ///
-/// Revisiting a recursive alias counts as a match because its specialization can grow on each
-/// visit. Distinct specializations of a nonrecursive alias remain separate, so nested uses such as
-/// `Identity[Identity[int]]` are still considered finite.
+/// Return `true` on an alias cycle, even if `query` has not matched a type.
 pub(super) fn any_over_type_expanding_aliases<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     query: impl Fn(Type<'db>) -> bool,
 ) -> bool {
+    /// Search stored types with a fresh recursion guard for each alias expansion.
+    ///
+    /// Sharing that guard would stop at `list[A]` before detecting the cycle in
+    /// `type A = list[A]` when the search starts at `list[A]`.
     fn search<'db>(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -1186,7 +1150,7 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
         query: &impl Fn(Type<'db>) -> bool,
         active_aliases: &ActiveRecursionDetector<TypeIdentity<'db>>,
     ) -> bool {
-        any_over_type(db, env, ty, false, |nested| {
+        any_over_type(db, env, ty, |nested| {
             query(nested)
                 || match nested {
                     Type::TypeAlias(alias) => active_aliases.visit(
@@ -1219,13 +1183,67 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
 mod tests {
     use ruff_db::files::system_path_to_file;
     use ruff_db::system::DbWithWritableSystem as _;
+    use test_case::test_case;
     use ty_python_core::ProgramFile;
 
     use crate::db::tests::setup_db;
     use crate::place::global_symbol;
     use crate::types::{DynamicType, Parameter, Parameters, SpecialFormType, Type};
 
-    use super::{CollectedTypes, DynamicContentMode, dynamic_content, dynamic_content_impl};
+    use super::{
+        CollectedTypes, DynamicContentMode, any_over_type, any_over_type_expanding_aliases,
+        any_over_type_including_alias_arguments, dynamic_content, dynamic_content_impl,
+    };
+
+    #[test]
+    fn searches_distinguish_alias_arguments_from_values() -> anyhow::Result<()> {
+        let mut db = setup_db();
+        db.write_dedented(
+            "/src/a.py",
+            r#"
+            from typing import Any, Never
+
+            type Alias[T] = list[Never]
+            value: Alias[Any]
+            "#,
+        )?;
+        let env = db.program_environment();
+        let file = system_path_to_file(&db, "/src/a.py")?;
+        let module = ProgramFile::new(&db, file, env.program(&db));
+        let ty = global_symbol(&db, module, "value").place.expect_type();
+        let is_argument = |ty| ty == Type::Dynamic(DynamicType::Any);
+        let is_element = |ty| ty == Type::Never;
+
+        assert!(!any_over_type(&db, &env, ty, is_argument));
+        assert!(!any_over_type(&db, &env, ty, is_element));
+        assert!(any_over_type_including_alias_arguments(
+            &db,
+            &env,
+            ty,
+            is_argument
+        ));
+        assert!(!any_over_type_including_alias_arguments(
+            &db, &env, ty, is_element
+        ));
+        assert!(!any_over_type_expanding_aliases(&db, &env, ty, is_argument));
+        assert!(any_over_type_expanding_aliases(&db, &env, ty, is_element));
+        Ok(())
+    }
+
+    #[test_case("type A = list[A]"; "pep695")]
+    #[test_case("from typing import TypeAlias\nA: TypeAlias = list[\"A\"]"; "legacy")]
+    fn alias_cycle_through_stored_container(declaration: &str) -> anyhow::Result<()> {
+        let mut db = setup_db();
+        db.write_file("/src/a.py", format!("{declaration}\nvalue: list[A]\n"))?;
+        let env = db.program_environment();
+        let file = system_path_to_file(&db, "/src/a.py")?;
+        let module = ProgramFile::new(&db, file, env.program(&db));
+        let ty = global_symbol(&db, module, "value").place.expect_type();
+
+        // Expanding A revisits the container before it reaches the repeated alias.
+        assert!(any_over_type_expanding_aliases(&db, &env, ty, |_| false));
+        Ok(())
+    }
 
     #[test]
     fn fully_static_paramspec_value_has_no_dynamic_content() {
