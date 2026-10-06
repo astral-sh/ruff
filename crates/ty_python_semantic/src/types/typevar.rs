@@ -1671,6 +1671,27 @@ impl<'db> BoundTypeVarInstance<'db> {
         )
     }
 
+    pub(super) fn freshen_bound_typevars(
+        self,
+        db: &'db dyn Db,
+        generic_context: GenericContext<'db>,
+        delta: u32,
+        visitor: &ApplyTypeMappingVisitor<'_, 'db>,
+    ) -> Self {
+        Type::TypeVar(self)
+            .apply_type_mapping_impl(
+                db,
+                &TypeMapping::FreshenBoundTypeVars {
+                    generic_context,
+                    freshening: TypeVarFreshening::Offset(delta),
+                },
+                TypeContext::default(),
+                visitor,
+            )
+            .as_typevar()
+            .unwrap_or(self)
+    }
+
     fn freshen_with_mapping(
         self,
         db: &'db dyn Db,

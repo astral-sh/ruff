@@ -118,8 +118,8 @@ use crate::types::visitor::{
     may_contain_typevar_matching, walk_non_atomic_type,
 };
 use crate::types::{
-    BoundTypeVarInstance, IntersectionType, Type, TypeVarBoundOrConstraints, TypeVarVariance,
-    UnionType,
+    ApplyTypeMappingVisitor, BoundTypeVarInstance, IntersectionType, Type,
+    TypeVarBoundOrConstraints, TypeVarVariance, UnionType,
 };
 use crate::{Db, FxIndexMap, FxIndexSet, FxOrderSet, ProgramEnvironment};
 
@@ -1069,7 +1069,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         self
     }
 
-    #[expect(dead_code)]
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn exists(
         self,
         db: &'db dyn Db,
@@ -1130,6 +1130,136 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
 }
 
 impl<'db, 'c> ConstraintDiagram<'db, 'c> {
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn freshen_quantified_typevars_impl(
+        self,
+        db: &'db dyn Db,
+        generic_context: GenericContext<'db>,
+        delta: u32,
+        visitor: &ApplyTypeMappingVisitor<'_, 'db>,
+        mapped_constraints: &mut FxHashMap<ConstraintId, (NodeId, Option<SourceOrderId>)>,
+        budget: &ConstructionBudget,
+    ) -> Result<(NodeId, Option<SourceOrderId>), ProjectionError> {
+        fn rebuild_node(
+            storage: &mut ConstraintSetStorage<'_>,
+            old_node: NodeId,
+            mapped_constraints: &FxHashMap<ConstraintId, (NodeId, Option<SourceOrderId>)>,
+            mapped_nodes: &mut FxHashMap<NodeId, NodeId>,
+            budget: &ConstructionBudget,
+        ) -> Result<NodeId, ProjectionError> {
+            if old_node.is_terminal() {
+                return Ok(old_node);
+            }
+            if let Some(mapped) = mapped_nodes.get(&old_node) {
+                return Ok(*mapped);
+            }
+            let old_interior = storage.interior_node_data(old_node);
+            let (condition, _) = mapped_constraints[&old_interior.constraint];
+            let mut rebuild =
+                |node| rebuild_node(storage, node, mapped_constraints, mapped_nodes, budget);
+            let if_true = rebuild(old_interior.if_true)?;
+            let if_uncertain = rebuild(old_interior.if_uncertain)?;
+            let if_false = rebuild(old_interior.if_false)?;
+            let mapped =
+                condition.ite_uncertain(storage, if_true, if_uncertain, if_false, budget)?;
+            mapped_nodes.insert(old_node, mapped);
+            Ok(mapped)
+        }
+
+        let env = visitor.env;
+        // We have to collect this into a temporary vec since we can't hold an open borrow on the
+        // storage during the recursive calls below, since they also need to borrow the storage.
+        let storage = self.builder.storage.borrow();
+        let mut constraints = SmallVec::<[_; 8]>::new();
+        self.node
+            .for_each_unique_constraint(&storage, &mut |constraint_id| {
+                constraints.push(constraint_id);
+            });
+        // Intern fresh copies in their originals' arena order. Reordering them by source
+        // position can exponentially expand the TDD during reconstruction. Source order is
+        // retained separately when rebuilding the sidecar below.
+        let source_orders = storage.calculate_source_orders(self.source_order);
+        constraints.sort_unstable_by_key(|constraint| constraint.index());
+        drop(storage);
+
+        // Source-order entries refer to atomic constraints, including those inside existential
+        // bodies. Share their mappings with recursive calls so rebuilding the outer source order
+        // preserves those entries, even when the atoms only occur inside a quantifier.
+        for constraint_id in constraints {
+            if mapped_constraints.contains_key(&constraint_id) {
+                continue;
+            }
+            let storage = self.builder.storage.borrow();
+            let constraint = storage.constraint_data(constraint_id).clone();
+            drop(storage);
+            let mapped =
+                match constraint {
+                    Constraint::Atomic(atomic) => Constraint::Atomic(
+                        atomic.freshen_bound_typevars(db, generic_context, delta, visitor),
+                    )
+                    .new_node(db, env, &mut self.builder.storage.borrow_mut()),
+                    Constraint::Existential(existential) => {
+                        let (body, source_order) = Self {
+                            node: existential.body,
+                            source_order: existential.source_order,
+                            ..self
+                        }
+                        .freshen_quantified_typevars_impl(
+                            db,
+                            generic_context,
+                            delta,
+                            visitor,
+                            mapped_constraints,
+                            budget,
+                        )?;
+                        let mut storage = self.builder.storage.borrow_mut();
+                        let locals = Support::from_typevars(existential.locals.iter().map(|id| {
+                            let var = storage.typevar_data(id).freshen_bound_typevars(
+                                db,
+                                generic_context,
+                                delta,
+                                visitor,
+                            );
+                            storage.intern_typevar(db, var)
+                        }));
+                        match ExistentialBound::new(
+                            &storage,
+                            existential.provenance,
+                            locals,
+                            body,
+                            source_order,
+                        ) {
+                            Some(bound) => {
+                                Constraint::Existential(bound).new_node(db, env, &mut storage)
+                            }
+                            None => (body, source_order),
+                        }
+                    }
+                };
+            mapped_constraints.insert(constraint_id, mapped);
+        }
+
+        let mut storage = self.builder.storage.borrow_mut();
+        let source_order = source_orders
+            .into_iter()
+            .fold(None, |source_order, constraint| {
+                mapped_constraints.get(&constraint.into_inner()).map_or(
+                    source_order,
+                    |(_, mapped_source_order)| {
+                        storage.ordered_source_order(source_order, *mapped_source_order)
+                    },
+                )
+            });
+        let node = rebuild_node(
+            &mut storage,
+            self.node,
+            mapped_constraints,
+            &mut FxHashMap::default(),
+            budget,
+        )?;
+        Ok((node, source_order))
+    }
+
     /// Returns whether this constraint set mentions the given type-variable identity.
     pub(super) fn mentions_typevar(self, typevar: BoundTypeVarInstance<'db>) -> bool {
         let storage = self.builder.storage.borrow();
@@ -8332,6 +8462,43 @@ class E: ...
             owned.inner.as_ref().map(|inner| inner.source_orders.len()),
             Some(1),
         );
+    }
+
+    #[test]
+    fn freshening_preserves_existential_satisfiability() {
+        // Renaming T preserves satisfiability of both
+        // ∃ T,V • (T = int ∧ V = str) and ∃ V • ∃ T • (T = int ∧ V = str).
+        let db = setup_db();
+        let db = &db;
+        let env = db.program_environment();
+        let t = create_typevar(db, "T");
+        let v = create_typevar(db, "V");
+        let builder = ConstraintSetBuilder::new();
+        let build = builder.unlimited();
+        let body = create_constraint(db, build, t, KnownClass::Int).and(db, build, || {
+            create_constraint(db, build, v, KnownClass::Str)
+        });
+        let quantified = body.exists(db, &env, &builder, TypeVarSet::from_typevars(db, [t, v]));
+        let nested = body
+            .exists(db, &env, &builder, TypeVarSet::from_typevars(db, [t]))
+            .exists(db, &env, &builder, TypeVarSet::from_typevars(db, [v]));
+
+        for constraints in [quantified, nested] {
+            let (node, order) = constraints
+                .diagram()
+                .unwrap()
+                .freshen_quantified_typevars_impl(
+                    db,
+                    GenericContext::from_typevar_instances(db, &env, [t].into_iter()),
+                    1,
+                    &ApplyTypeMappingVisitor::new(&env),
+                    &mut FxHashMap::default(),
+                    build.budget,
+                )
+                .unwrap();
+            let mapped = ConstraintSet::from_node(&builder, node, order);
+            assert!(mapped.is_always_satisfied(db, &env, TypeVarSet::All));
+        }
     }
 
     #[test]
