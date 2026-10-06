@@ -659,10 +659,6 @@ impl<'db> TypeVisitor<'db> for SpecializationFlowVisitor<'db> {
         &self.env
     }
 
-    fn should_visit_lazy_type_attributes(&self) -> bool {
-        false
-    }
-
     fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
         if let Type::TypeVar(typevar) = ty {
             let identity = typevar.identity(db).binder();
@@ -726,10 +722,6 @@ impl<'a, 'db> SourceParameterCollector<'a, 'db> {
 impl<'db> TypeVisitor<'db> for SourceParameterCollector<'_, 'db> {
     fn program_environment(&self) -> &ProgramEnvironment<'db> {
         self.env
-    }
-
-    fn should_visit_lazy_type_attributes(&self) -> bool {
-        false
     }
 
     fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {

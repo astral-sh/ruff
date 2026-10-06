@@ -188,10 +188,6 @@ impl<'db> TypeVisitor<'db> for ShapeVisitor<'_, 'db> {
         self.env
     }
 
-    fn should_visit_lazy_type_attributes(&self) -> bool {
-        false
-    }
-
     fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
         let child = self.measure(db, ty);
         let siblings = self.children.get();
