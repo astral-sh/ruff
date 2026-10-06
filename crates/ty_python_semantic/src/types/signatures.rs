@@ -1973,22 +1973,27 @@ impl<'db> Signature<'db> {
             .is_some_and(|parameter| parameter.is_positional() && parameter.inferred_annotation)
     }
 
+    pub(super) fn receiver_self_typevar(
+        &self,
+        db: &'db dyn Db,
+    ) -> Option<BoundTypeVarInstance<'db>> {
+        let receiver = self.parameters.get(0)?;
+        let typevar = match receiver.annotated_type() {
+            Type::TypeVar(typevar) => typevar,
+            Type::SubclassOf(subclass) => subclass.into_type_var()?,
+            _ => return None,
+        };
+        (receiver.is_positional() && typevar.typevar(db).is_self(db)).then_some(typevar)
+    }
+
     /// Returns the receiver's `Self` type variable if it is unused in the rest of the signature.
     fn unused_self_typevar(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<BoundTypeVarInstance<'db>> {
-        let (receiver, parameters) = self.parameters.as_slice().split_first()?;
-        let typevar = match receiver.annotated_type() {
-            Type::TypeVar(typevar) => typevar,
-            Type::SubclassOf(subclass) => subclass.into_type_var()?,
-            _ => return None,
-        };
-        (receiver.is_positional()
-            && typevar.typevar(db).is_self(db)
-            && !self.needs_self_mapping(db, env, parameters))
-        .then_some(typevar)
+        let typevar = self.receiver_self_typevar(db)?;
+        (!self.needs_self_mapping(db, env, &self.parameters.as_slice()[1..])).then_some(typevar)
     }
 
     /// Replaces an unused implicit `Self` receiver with its upper bound.

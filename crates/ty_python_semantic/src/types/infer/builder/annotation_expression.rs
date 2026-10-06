@@ -1,21 +1,33 @@
 use ruff_python_ast as ast;
 use ruff_python_ast::helpers::is_dotted_name;
+use ruff_text_size::TextRange;
 use ty_python_core::definition::Definition;
 
 use super::{DeferredExpressionState, TypeInferenceBuilder};
 use crate::place::TypeOrigin;
 use crate::types::diagnostic::{INVALID_TYPE_FORM, REDUNDANT_FINAL_CLASSVAR};
 use crate::types::infer::builder::InferenceFlags;
-use crate::types::infer::nearest_enclosing_class;
+use crate::types::infer::{AnnotationQualifiers, nearest_enclosing_class};
 use crate::types::string_annotation::parse_string_annotation;
 use crate::types::{
     DeclaredType, SpecialFormType, Type, TypeContext, TypeQualifier, TypeQualifiers, todo_type,
 };
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-enum PEP613Policy {
-    Allowed,
-    Disallowed,
+enum AnnotationContext {
+    /// Only the outermost expression can be a PEP 613 type alias declaration.
+    Assignment,
+    NestedInAssignment,
+    Other,
+}
+
+impl AnnotationContext {
+    fn nested(self) -> Self {
+        match self {
+            Self::Assignment | Self::NestedInAssignment => Self::NestedInAssignment,
+            Self::Other => Self::Other,
+        }
+    }
 }
 
 /// The semantic result of inferring an annotation and the type stored for its expression node.
@@ -50,24 +62,28 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         annotation: &ast::Expr,
         deferred_state: DeferredExpressionState,
     ) -> DeclaredType<'db> {
-        self.infer_annotation_expression_inner(annotation, deferred_state, PEP613Policy::Disallowed)
+        self.infer_annotation_expression_inner(annotation, deferred_state, AnnotationContext::Other)
     }
 
     /// Infer the type of an annotation expression with the given [`DeferredExpressionState`],
     /// allowing a PEP 613 `typing.TypeAlias` annotation.
-    pub(super) fn infer_annotation_expression_allow_pep_613(
+    pub(super) fn infer_assignment_annotation(
         &mut self,
         annotation: &ast::Expr,
         deferred_state: DeferredExpressionState,
     ) -> DeclaredType<'db> {
-        self.infer_annotation_expression_inner(annotation, deferred_state, PEP613Policy::Allowed)
+        self.infer_annotation_expression_inner(
+            annotation,
+            deferred_state,
+            AnnotationContext::Assignment,
+        )
     }
 
     fn infer_annotation_expression_inner(
         &mut self,
         annotation: &ast::Expr,
         deferred_state: DeferredExpressionState,
-        pep_613_policy: PEP613Policy,
+        context: AnnotationContext,
     ) -> DeclaredType<'db> {
         // `DeferredExpressionState::InStringAnnotation` takes precedence over other deferred states.
         // However, if it's not a stringified annotation, we must still ensure that annotation expressions
@@ -85,7 +101,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .context
             .inference_flags
             .replace(InferenceFlags::CHECK_UNBOUND_TYPEVARS, true);
-        let annotation_ty = self.infer_annotation_expression_impl(annotation, pep_613_policy);
+        let annotation_ty = self.infer_annotation_expression_impl(annotation, context);
         self.context.inference_flags.set(
             InferenceFlags::CHECK_UNBOUND_TYPEVARS,
             previous_check_unbound_typevars,
@@ -100,13 +116,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     fn infer_annotation_expression_impl(
         &mut self,
         annotation: &ast::Expr,
-        pep_613_policy: PEP613Policy,
+        context: AnnotationContext,
     ) -> DeclaredType<'db> {
         fn infer_name_or_attribute<'db>(
             reference: (Type<'db>, Option<Definition<'db>>),
             annotation: &ast::Expr,
             builder: &mut TypeInferenceBuilder<'db, '_>,
-            pep_613_policy: PEP613Policy,
+            context: AnnotationContext,
         ) -> AnnotationExpressionInference<'db> {
             let (ty, definition) = reference;
             let special_case = match ty {
@@ -136,7 +152,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             TypeQualifiers::from(qualifier),
                         ))
                     }
-                    SpecialFormType::TypeAlias if pep_613_policy == PEP613Policy::Allowed => {
+                    SpecialFormType::TypeAlias if context == AnnotationContext::Assignment => {
                         Some(DeclaredType::from_type(ty))
                     }
                     _ => None,
@@ -144,7 +160,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 // Conditional import of `typing.TypeAlias` or `typing_extensions.TypeAlias` on a
                 // Python version where the former doesn't exist.
                 Type::Union(union)
-                    if pep_613_policy == PEP613Policy::Allowed
+                    if context == AnnotationContext::Assignment
                         && union.elements(builder.db()).iter().all(|ty| {
                             matches!(
                                 ty,
@@ -174,15 +190,14 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 AnnotationExpressionInference::new(annotation_ty)
             }
         }
-        let db = self.db();
 
-        let env = self.program_environment();
+        let mut class_var_range = None;
         // https://typing.python.org/en/latest/spec/annotations.html#grammar-token-expression-grammar-annotation_expression
         let inferred = match annotation {
             // String annotations: https://typing.python.org/en/latest/spec/annotations.html#string-annotations
-            ast::Expr::StringLiteral(string) => {
-                AnnotationExpressionInference::new(self.infer_string_annotation_expression(string))
-            }
+            ast::Expr::StringLiteral(string) => AnnotationExpressionInference::new(
+                self.infer_string_annotation_expression(string, context.nested()),
+            ),
 
             ast::Expr::Attribute(attribute) => {
                 if !is_dotted_name(annotation) {
@@ -193,7 +208,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         self.infer_type_expression_reference(annotation),
                         annotation,
                         self,
-                        pep_613_policy,
+                        context,
                     ),
                     ast::ExprContext::Invalid => {
                         AnnotationExpressionInference::new(DeclaredType::from_type(Type::unknown()))
@@ -211,7 +226,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     self.infer_type_expression_reference(annotation),
                     annotation,
                     self,
-                    pep_613_policy,
+                    context,
                 ),
                 ast::ExprContext::Invalid => {
                     AnnotationExpressionInference::new(DeclaredType::from_type(Type::unknown()))
@@ -240,7 +255,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                                 |builder, argument| {
                                     builder.infer_annotation_expression_impl(
                                         argument,
-                                        PEP613Policy::Disallowed,
+                                        context.nested(),
                                     )
                                 },
                             )
@@ -252,10 +267,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                                 std::slice::from_ref(slice)
                             };
                             let type_and_qualifiers = if let [argument] = arguments {
-                                let type_and_qualifiers = self.infer_annotation_expression_impl(
-                                    argument,
-                                    PEP613Policy::Disallowed,
-                                );
+                                let type_and_qualifiers = self
+                                    .infer_annotation_expression_impl(argument, context.nested());
 
                                 // Emit a diagnostic if ClassVar and Final are combined in a class where
                                 // Final already implies the semantics of ClassVar. Dataclasses and
@@ -286,15 +299,15 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                                 }
 
                                 if qualifier == TypeQualifier::ClassVar
-                                    && type_and_qualifiers
-                                        .inner_type()
-                                        .is_some_and(|ty| ty.has_non_self_typevar(db, env))
-                                    && let Some(builder) =
-                                        self.context.report_lint(&INVALID_TYPE_FORM, subscript)
+                                    && let Some(ty) = type_and_qualifiers.inner_type()
                                 {
-                                    builder.into_diagnostic(
-                                        "`ClassVar` cannot contain type variables",
-                                    );
+                                    if context == AnnotationContext::Other {
+                                        self.check_class_var_type(ty, subscript.range);
+                                    } else {
+                                        // Inspecting a protocol can request the declaration we
+                                        // are inferring, e.g. `min: ClassVar[Date]` on `Date`.
+                                        class_var_range = Some(subscript.range);
+                                    }
                                 }
 
                                 // Reject nested `Required`/`NotRequired`, e.g.
@@ -318,7 +331,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                                 for element in arguments {
                                     self.infer_annotation_expression_impl(
                                         element,
-                                        PEP613Policy::Disallowed,
+                                        context.nested(),
                                     );
                                 }
                                 if let Some(builder) =
@@ -365,26 +378,45 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             expression_ty,
         } = inferred;
         self.store_expression_type(annotation, expression_ty);
-        self.store_qualifiers(annotation, annotation_ty.qualifiers());
+        let flags = annotation_ty.qualifiers();
+        if !flags.is_empty() {
+            self.qualifiers.insert(
+                annotation.into(),
+                AnnotationQualifiers {
+                    flags,
+                    class_var_range,
+                },
+            );
+        }
 
         annotation_ty
+    }
+
+    pub(super) fn check_class_var_type(&self, ty: Type<'db>, range: TextRange) {
+        if ty.has_non_self_typevar(self.db(), self.program_environment())
+            && let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, range)
+        {
+            builder.into_diagnostic("`ClassVar` cannot contain type variables");
+        }
     }
 
     /// Infer the type of a string annotation expression.
     fn infer_string_annotation_expression(
         &mut self,
         string: &ast::ExprStringLiteral,
+        context: AnnotationContext,
     ) -> DeclaredType<'db> {
         match parse_string_annotation(&self.context, self.inference_flags(), string) {
             Some(parsed) => {
                 self.string_annotations
                     .insert(ruff_python_ast::ExprRef::StringLiteral(string).into());
                 // String annotations are always evaluated in the deferred context.
-                self.infer_annotation_expression(
+                self.infer_annotation_expression_inner(
                     parsed.expr(),
                     DeferredExpressionState::InStringAnnotation(
                         self.enclosing_node_key(string.into()),
                     ),
+                    context,
                 )
             }
             None => DeclaredType::from_type(Type::unknown()),
