@@ -2043,6 +2043,39 @@ impl<'db> Type<'db> {
                 env: &'a ProgramEnvironment<'db>,
                 variables: RefCell<FxIndexSet<BoundTypeVarInstance<'db>>>,
                 skipped_lazy: Cell<bool>,
+                pending: RefCell<SmallVec<[Type<'db>; 4]>>,
+            }
+
+            impl<'db> CollectFreeTypeVars<'_, 'db> {
+                // A recursive argument can contain hundreds of nested containers. Walk them
+                // iteratively within one binding scope, keeping separate queries for aliases
+                // and callables so recursive references still share their results.
+                fn collect_pending(&self, db: &'db dyn Db) {
+                    let seen = TypeCollector::default();
+                    self.pending.borrow_mut().reverse();
+                    let next = || self.pending.borrow_mut().pop();
+                    while let Some(ty) = next() {
+                        if matches!(
+                            ty,
+                            Type::NominalInstance(_)
+                                | Type::GenericAlias(_)
+                                | Type::Union(_)
+                                | Type::Intersection(_)
+                        ) {
+                            let start = self.pending.borrow().len();
+                            walk_type_with_recursion_guard(db, ty, self, &seen);
+                            // Preserve the order in which children contribute variables.
+                            self.pending.borrow_mut()[start..].reverse();
+                            continue;
+                        }
+
+                        let (typevars, skipped_lazy) = ty.free_typevars(db, self.env);
+                        self.variables.borrow_mut().extend(typevars.iter(db));
+                        if skipped_lazy {
+                            self.notify_skipped_lazy_type_attributes();
+                        }
+                    }
+                }
             }
 
             impl<'db> TypeVisitor<'db> for CollectFreeTypeVars<'_, 'db> {
@@ -2071,8 +2104,10 @@ impl<'db> Type<'db> {
                     let Some(context) = signature.generic_context else {
                         return walk_signature(db, signature, self);
                     };
+                    self.collect_pending(db);
                     let enclosing = self.variables.take();
                     walk_signature(db, signature, self);
+                    self.collect_pending(db);
                     let candidates = self.variables.replace(enclosing);
                     self.variables.borrow_mut().extend(
                         candidates
@@ -2089,26 +2124,43 @@ impl<'db> Type<'db> {
 
                 fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
                     self.notify_skipped_lazy_type_attributes();
-                    let Some(specialization) = alias.specialization(db) else {
-                        return;
+
+                    // Apply defaults and simplifications before collecting free variables.
+                    // For example, `type A[V = object] = tuple[V | U]` no longer depends on
+                    // the captured `U` when spelled as either `A` or `A[object]`.
+                    let Some((stable, arguments)) = alias.generalize_recursive_arguments(db) else {
+                        return self.visit_type(db, alias.value_type(db));
                     };
-                    let parameters = specialization.generic_context(db).variables(db);
-                    let origin = alias.unspecialized(db);
-                    for (parameter, &argument) in parameters.zip(specialization.types(db)) {
-                        // With `type Constant[T] = int`, the value of T has no effect on the alias.
-                        let variance = origin.variance_of(db, self.env, parameter.identity(db));
-                        if variance.evaluate(db) != TypeVarVariance::Bivariant {
-                            self.visit_type(db, argument);
+
+                    // Query the generalized body. Only follow arguments whose parameters
+                    // actually occur free in that body.
+                    let body = alias.apply_specialization(db, |_| stable).value_type(db);
+                    let (variables, _) = body.free_typevars(db, self.env);
+                    let context = stable.generic_context(db);
+                    let mut used = SmallVec::<[usize; 4]>::new();
+                    for variable in variables.iter(db) {
+                        if let Some(index) =
+                            context.variable_index(db, variable.identity(db).binder())
+                            && stable.types(db)[index] != arguments.types(db)[index]
+                        {
+                            used.push(index);
+                        } else {
+                            self.variables.borrow_mut().insert(variable);
+                        }
+                    }
+                    alias.include_forwarded_parameters(db, context, &mut used);
+                    // Recursive permutations must converge on the same variable order.
+                    used.sort_unstable();
+                    used.dedup();
+                    for index in used {
+                        if stable.types(db)[index] != arguments.types(db)[index] {
+                            self.visit_type(db, arguments.types(db)[index]);
                         }
                     }
                 }
 
-                fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
-                    let (typevars, skipped_lazy) = ty.free_typevars(db, self.env);
-                    self.variables.borrow_mut().extend(typevars.iter(db));
-                    if skipped_lazy {
-                        self.notify_skipped_lazy_type_attributes();
-                    }
+                fn visit_type(&self, _db: &'db dyn Db, ty: Type<'db>) {
+                    self.pending.borrow_mut().push(ty);
                 }
             }
 
@@ -2116,8 +2168,10 @@ impl<'db> Type<'db> {
                 env: &ProgramEnvironment::from_program(program),
                 variables: RefCell::default(),
                 skipped_lazy: Cell::new(false),
+                pending: RefCell::default(),
             };
             walk_non_atomic_type(db, ty, &collector);
+            collector.collect_pending(db);
             (
                 TypeVarSet::from_typevars(db, collector.variables.into_inner()),
                 collector.skipped_lazy.get(),

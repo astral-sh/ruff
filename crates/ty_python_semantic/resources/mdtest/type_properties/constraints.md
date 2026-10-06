@@ -1970,6 +1970,148 @@ def no_typevars_is_identity[T]() -> None:
     static_assert(constraints.exists(tuple[()]) == constraints)
 ```
 
+An alias can capture a type variable from the enclosing function. Choosing `U = object` satisfies
+the upper bound for any `T`, so quantifying `U` removes the constraint.
+
+```py
+def captured_variable[T, U]() -> None:
+    type Alias = int | U
+    bound = ConstraintSet.upper_bound(T, Alias)
+    static_assert(bound.exists(tuple[U]) == ConstraintSet.always())
+
+    type RecursiveAlias[V] = U | list[RecursiveAlias[list[V]]]
+    bound = ConstraintSet.upper_bound(T, RecursiveAlias[int])
+    static_assert(bound.exists(tuple[U]) == ConstraintSet.always())
+```
+
+Specializing an alias can also erase a captured variable. Here the tuple element simplifies to
+`object`, so the bound no longer depends on `U`.
+
+```py
+def erased_capture[T, U]() -> None:
+    type Alias[V = object] = tuple[V | U]
+    explicit = ConstraintSet.upper_bound(T, Alias[object])
+    implicit = ConstraintSet.upper_bound(T, Alias)
+    static_assert(explicit.exists(tuple[U]) == explicit)
+    static_assert(implicit.exists(tuple[U]) == implicit)
+```
+
+After specialization, `U` occurs only in the default of `W`. Quantifying `U` preserves the same
+bound whether we spell it with the alias or its expanded value.
+
+```py
+def capture_in_default[T, U, W = U]() -> None:
+    type Alias[V] = tuple[V | U, W]
+    bound = ConstraintSet.upper_bound(T, Alias[object])
+    expanded = ConstraintSet.upper_bound(T, tuple[object, W])
+    static_assert(bound.exists(tuple[U]) == bound)
+    static_assert(expanded.exists(tuple[U]) == expanded)
+```
+
+A recursive argument can grow independently of the argument that erases a capture. In `Fixed`, every
+occurrence of `V | U` simplifies to `object`. In `Reset`, the second occurrence is `int | U` and can
+still depend on `U`. In `AlwaysObject`, the recursive reference resets `V` to the same `object` that
+erased the capture in the first place.
+
+```py
+def recursive_capture[T, U]() -> None:
+    type Fixed[V, W] = tuple[V | U, list[Fixed[V, list[W]]]]
+    fixed = ConstraintSet.upper_bound(T, Fixed[object, int])
+    static_assert(fixed.exists(tuple[U]) == fixed)
+
+    type Reset[V, W] = tuple[V | U, list[Reset[int, list[W]]]]
+    reset = ConstraintSet.upper_bound(T, Reset[object, int])
+    static_assert(reset.exists(tuple[U]) != reset)
+
+    type AlwaysObject[V] = tuple[V | U, list[AlwaysObject[object]]]
+    erased = ConstraintSet.upper_bound(T, AlwaysObject[object])
+    static_assert(erased.exists(tuple[U]) == erased)
+```
+
+The runtime alias object has the same type for every choice of `U`. Its bound survives.
+
+```py
+from ty_extensions._internal import TypeOf
+
+def runtime_alias[T, U]() -> None:
+    type Alias = int | U
+    bound = ConstraintSet.upper_bound(T, TypeOf[Alias])
+    static_assert(bound.exists(tuple[U]) == bound)
+```
+
+In this recursive alias, `V` only passes through to the same recursive reference. Changing `V`
+leaves the type unchanged, so the bound survives quantification even through another alias.
+
+```py
+type Recursive[V] = list[Recursive[V]]
+type Wrapper[V] = Recursive[V]
+
+def recursive_bound[T, U]() -> None:
+    direct = ConstraintSet.upper_bound(T, Recursive[U])
+    wrapped = ConstraintSet.upper_bound(T, Wrapper[U])
+    static_assert(direct.exists(tuple[U]) == direct)
+    static_assert(wrapped.exists(tuple[U]) == wrapped)
+```
+
+Swapping arguments exposes the second argument on the next recursive step, even when the recursive
+reference comes before the first use of `V`.
+
+```py
+type Swap[V, W] = tuple[list[Swap[W, V]], V]
+
+def swapped_bound[T, U, V]() -> None:
+    bound = ConstraintSet.upper_bound(T, Swap[int, U])
+    static_assert(bound.exists(tuple[U]) != bound)
+    both = ConstraintSet.upper_bound(T, Swap[V, U])
+    static_assert(both.exists(tuple[U]) != both)
+```
+
+Swapping two arguments preserves their union, even if another argument grows. Here the union
+simplifies to `object` at every step, so the bound is independent of `T`.
+
+```py
+def erased_by_permutation[T, U]() -> None:
+    type Swap[A, B, C] = tuple[A | B, list[Swap[B, A, list[C]]]]
+    bound = ConstraintSet.upper_bound(U, Swap[object, T, int])
+    static_assert(bound.exists(tuple[T]) == bound)
+```
+
+Longer rotations and shifts can forward a parameter through many positions before it is used. In
+both cases the last parameter, `X`, only flows back into itself and remains unused.
+
+```py
+type Rotate[A, B, C, D, E, F, G, H, I, X] = tuple[A, list[Rotate[B, C, D, E, F, G, H, I, A, list[X]]]]
+type Shift[A, B, C, D, E, F, G, H, I, X] = tuple[A, list[Shift[B, C, D, E, F, G, H, I, int, list[X]]]]
+
+def forwarded_bound[T, U, V]() -> None:
+    rotated = ConstraintSet.upper_bound(T, Rotate[int, int, int, int, int, int, int, int, U, V])
+    shifted = ConstraintSet.upper_bound(T, Shift[int, int, int, int, int, int, int, int, U, V])
+    static_assert(rotated.exists(tuple[U]) != rotated)
+    static_assert(shifted.exists(tuple[U]) != shifted)
+    static_assert(rotated.exists(tuple[V]) == rotated)
+    static_assert(shifted.exists(tuple[V]) == shifted)
+```
+
+The recursive reference below exposes `B` on the next step. Its other argument wraps `B` in 256
+lists. Looking for free variables in that argument must handle the nesting without overflowing the
+stack.
+
+```py
+from typing import TypeVar
+
+X = TypeVar("X")
+Four = list[list[list[list[X]]]]
+Sixteen = Four[Four[Four[Four[X]]]]
+SixtyFour = Sixteen[Sixteen[Sixteen[Sixteen[X]]]]
+Deep = SixtyFour[SixtyFour[SixtyFour[SixtyFour[X]]]]
+
+type Later[A, B] = tuple[A, list[Later[B, Deep[B]]]]
+
+def nested_bound[T, U]() -> None:
+    bound = ConstraintSet.upper_bound(T, Later[int, U])
+    static_assert(bound.exists(tuple[U]) != bound)
+```
+
 ## Universal quantification
 
 Universal quantification removes the listed typevars from a constraint set. Any constraints that do
