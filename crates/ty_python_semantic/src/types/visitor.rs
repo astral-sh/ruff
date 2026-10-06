@@ -18,7 +18,7 @@ use crate::types::{
     class::walk_generic_alias,
     cyclic::{ActiveRecursionDetector, TypeIdentity},
     function::{FunctionType, walk_function_type},
-    generics::walk_specialization_types,
+    generics::{GenericContext, walk_specialization_types},
     instance::{walk_nominal_instance_type, walk_protocol_instance_type},
     known_instance::walk_known_instance_type,
     method::{walk_bound_method_type, walk_method_wrapper_type},
@@ -57,6 +57,19 @@ pub(crate) trait TypeVisitor<'db> {
         self.visit_type(db, parameter.annotated_type());
     }
 
+    /// Visit a type with the generic context that binds its local type parameters.
+    ///
+    /// Property accessors retain this context when their exposed types are extracted, without
+    /// requiring visitors to inspect unrelated parameters in the accessor signature.
+    fn visit_type_in_generic_context(
+        &self,
+        db: &'db dyn Db,
+        ty: Type<'db>,
+        _context: Option<GenericContext<'db>>,
+    ) {
+        self.visit_type(db, ty);
+    }
+
     fn visit_union_type(&self, db: &'db dyn Db, union: UnionType<'db>) {
         walk_union(db, union, self);
     }
@@ -75,6 +88,7 @@ pub(crate) trait TypeVisitor<'db> {
         walk_callable_type(db, callable, self);
     }
 
+    /// Visit a signature, allowing overrides to bind its local type parameters during traversal.
     fn visit_signature(&self, db: &'db dyn Db, signature: &super::Signature<'db>) {
         super::walk_signature(db, signature, self);
     }
@@ -402,18 +416,22 @@ pub(crate) fn walk_type_with_recursion_guard<'db>(
 /// every inner application revisits the active outer alias. Callers must account for incomplete
 /// traversal when they reach a limit.
 #[derive(Default)]
-struct RecursiveTypeGuard<'db> {
+pub(super) struct RecursiveTypeGuard<'db> {
     depth: Cell<usize>,
     active: RefCell<FxHashMap<Definition<'db>, usize>>,
 }
 
 impl<'db> RecursiveTypeGuard<'db> {
-    fn remaining(&self, definition: Definition<'db>) -> Option<usize> {
+    pub(super) fn remaining(&self, definition: Definition<'db>) -> Option<usize> {
         self.active.borrow().get(&definition).copied()
     }
 
+    pub(super) fn depth(&self) -> usize {
+        self.depth.get()
+    }
+
     /// Even one step between recursive references can contain arbitrarily many containers.
-    fn within_depth_limit(&self, visit: impl FnOnce()) -> bool {
+    pub(super) fn within_depth_limit(&self, visit: impl FnOnce()) -> bool {
         const MAX_DEPTH: usize = 64;
 
         let depth = self.depth.get();
@@ -469,29 +487,28 @@ impl<'db> RecursiveTypeGuard<'db> {
         specialization.is_some_and(|s| s.types(db).iter().copied().any(too_large))
     }
 
-    fn visit(
+    pub(super) fn visit(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         definition: Definition<'db>,
         ty: Type<'db>,
-        on_limit: impl FnOnce(),
+        on_limit: impl FnOnce(usize),
         visit: impl FnOnce(),
     ) {
         // Share a limit across branches of the same expansion to bound permutations. Independent
         // uses of the definition start fresh.
         const MAX_REVISITS: usize = 64;
 
-        let remaining = self.remaining(definition);
-        if let Some(remaining) = remaining {
-            let Some(remaining) = remaining.checked_sub(1) else {
-                return on_limit();
-            };
+        if let Some(remaining) = self.remaining(definition) {
+            if remaining == 0 {
+                return on_limit(remaining);
+            }
 
             if Self::arguments_exceed_limit(db, env, ty) {
-                return on_limit();
+                return on_limit(remaining);
             }
-            self.active.borrow_mut().insert(definition, remaining);
+            self.active.borrow_mut().insert(definition, remaining - 1);
             visit();
         } else {
             self.active.borrow_mut().insert(definition, MAX_REVISITS);
@@ -707,7 +724,7 @@ pub(super) fn dynamic_content_impl<'db>(
                     self.env,
                     definition,
                     ty,
-                    || self.record(DynamicContent::Indeterminate),
+                    |_| self.record(DynamicContent::Indeterminate),
                     visit,
                 );
             } else {

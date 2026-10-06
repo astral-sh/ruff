@@ -369,6 +369,191 @@ class D[T]:
     y: ClassVar[dict[str, T]]
 ```
 
+## Type variables inside aliases
+
+`ClassVar` rejects type variables in an alias's value, whether they appear directly or inside
+another type.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar, Generic, TypeVar
+
+type DirectAlias[T] = T
+type Items[T] = list[T]
+
+class Holder[T]:
+    # error: [invalid-type-form]
+    direct: ClassVar[DirectAlias[T]]
+    # error: [invalid-type-form]
+    nested: ClassVar[Items[T]]
+```
+
+The same restriction applies to legacy type variables.
+
+```py
+T = TypeVar("T")
+
+class LegacyHolder(Generic[T]):
+    # error: [invalid-type-form]
+    nested: ClassVar[Items[T]]
+```
+
+Arguments that do not appear in the alias's value are allowed. This includes `T` in `object | T`,
+which simplifies to `object`.
+
+```py
+type Ignored[T] = int
+type Either[T, U] = T | U
+
+class Unused[T]:
+    ignored: ClassVar[Ignored[T]]  # no diagnostic
+    simplified: ClassVar[Either[object, T]]  # no diagnostic
+
+class LegacyUnused(Generic[T]):
+    ignored: ClassVar[Ignored[T]]  # no diagnostic
+    simplified: ClassVar[Either[object, T]]  # no diagnostic
+```
+
+## Alias objects and their values
+
+An alias object stores its type arguments. An annotation using the same alias depends on its
+expanded value instead. `TypeOf` lets us name the type of the object itself.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar
+from ty_extensions._internal import TypeOf
+
+type Ignored[T] = int
+
+def outer[T]():
+    type Captured = list[T]
+
+    class Holder:
+        alias: ClassVar[TypeOf[Captured]]  # ok
+        value: ClassVar[Captured]  # error: [invalid-type-form]
+        specialized_alias: ClassVar[TypeOf[Ignored[T]]]  # error: [invalid-type-form]
+        specialized_value: ClassVar[Ignored[T]]  # ok
+```
+
+## Independent nested aliases
+
+A series of independent uses of the same alias should leave the result unchanged, whichever tuple
+element contains the type variable.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar
+
+type Items[T] = list[T]
+type Prefix = tuple[
+    Items[Items[int]],
+    Items[Items[str]],
+    Items[Items[float]],
+    Items[Items[bytes]],
+    Items[Items[bool]],
+    Items[Items[complex]],
+    Items[Items[object]],
+    Items[Items[None]],
+]
+
+class Holder[T]:
+    # error: [invalid-type-form]
+    first: ClassVar[tuple[Items[Items[T]], Prefix]]
+    # error: [invalid-type-form]
+    last: ClassVar[tuple[Prefix, Items[Items[T]]]]
+```
+
+## Type variables inside recursive aliases
+
+Recursive aliases can expose an argument only after passing it to a different parameter. Parameters
+that remain unused throughout the recursion are allowed.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar
+
+type Shift[A, B] = A | list[Shift[B, int]]
+type RecursiveIgnored[A, B] = B | list[RecursiveIgnored[A, int]]
+
+class RecursiveHolder[T]:
+    # error: [invalid-type-form]
+    exposed: ClassVar[Shift[int, T]]
+    ignored: ClassVar[RecursiveIgnored[T, int]]  # no diagnostic
+    simplified: ClassVar[Shift[object, T]]  # no diagnostic
+```
+
+## Recursive aliases with changing type arguments
+
+An unused argument remains valid when each recursive reference wraps it in another `list`. It can be
+unused because it appears only in recursive references, or because a union simplifies to `object`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar
+
+type Absorbed[A, B] = tuple[A | B, Absorbed[A, list[B]]]
+type Recursive[T] = list[Recursive[list[T]]]
+
+class Holder[T]:
+    simplified: ClassVar[Absorbed[object, T]]  # no diagnostic
+    recursive: ClassVar[Recursive[T]]  # no diagnostic
+```
+
+In `Shift[int, T]`, the first recursive reference exposes `T` as a tuple element.
+
+```py
+type Shift[A, B] = tuple[A, Shift[B, list[A]]]
+
+class Invalid[T]:
+    # error: [invalid-type-form]
+    exposed: ClassVar[Shift[int, T]]
+```
+
+Expanding one recursive alias must also leave room to inspect an independent alias.
+
+```py
+class Independent[T]:
+    # error: [invalid-type-form]
+    first: ClassVar[tuple[Shift[int, T], Recursive[int]]]
+    # error: [invalid-type-form]
+    last: ClassVar[tuple[Recursive[int], Shift[int, T]]]
+```
+
+A separate path can expose a variable even after recursive expansion stops. Here the first tuple
+element keeps growing. Following `Back[T]` independently reaches `Root[T, int]`, where `T` is the
+first tuple element. The earlier cycle through `Link` must not hide that occurrence.
+
+```py
+type Root[A, B] = tuple[A, Root[list[A], B], Link[B]]
+type Link[B] = tuple[Back[B], Root[B, int]]
+type Back[B] = tuple[Link[B]]
+
+class AlsoInvalid[T]:
+    # error: [invalid-type-form]
+    exposed: ClassVar[tuple[Root[int, T], Back[T]]]
+```
+
 ## `ClassVar` can contain `Self`
 
 `Self` is allowed inside `ClassVar`.
@@ -396,6 +581,18 @@ reveal_type(Base.all_instances)  # revealed: list[Base]
 class Sub(Base): ...
 
 reveal_type(Sub.all_instances)  # revealed: list[Sub]
+```
+
+The type parameters in `Self`'s bound do not make `Self` invalid in a generic class.
+
+```py
+from typing import Generic, TypeVar
+
+U = TypeVar("U")
+
+class GenericBase(Generic[U]):
+    direct: ClassVar[Self]  # no diagnostic
+    nested: ClassVar[list[Self]]  # no diagnostic
 ```
 
 Assignments through class objects should bind `Self` when writing a `ClassVar`, matching read-side
@@ -443,6 +640,530 @@ class DynamicSaved:
 def store_any(cls: type[Any], value: Any) -> None:
     cls.count = value
     reveal_type(cls.count)  # revealed: Any
+```
+
+## `Self` in PEP 695 generic classes
+
+`Self` is also valid in generic classes declared with PEP 695 syntax.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar, Self
+
+class GenericBase[U]:
+    direct: ClassVar[Self]  # no diagnostic
+    nested: ClassVar[list[Self]]  # no diagnostic
+```
+
+## Generic callable signatures
+
+Type variables bound by a callable's own signature are allowed in `ClassVar`. `CallableTypeOf`
+preserves a function's generic signature without specializing it.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar, TypeVar
+from ty_extensions._internal import CallableTypeOf, TypeOf
+
+def identity[T](value: T) -> T:
+    return value
+
+class Holder:
+    callback: ClassVar[CallableTypeOf[identity]]  # no diagnostic
+    function: ClassVar[TypeOf[identity]]  # no diagnostic
+```
+
+The same applies to a function that uses a legacy type variable.
+
+```py
+U = TypeVar("U")
+
+def legacy_identity(value: U) -> U:
+    return value
+
+class LegacyHolder:
+    callback: ClassVar[CallableTypeOf[legacy_identity]]  # no diagnostic
+```
+
+## Unbound method receivers
+
+An unbound method still requires a receiver of the right specialization. The implicit `Self`
+parameter binds the receiver type, but the `T` in its bound `Box[T]` remains free.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar, Self
+from ty_extensions._internal import CallableTypeOf
+
+class Box[T]:
+    def get(self) -> int:
+        return 0
+
+    def copy(self) -> Self:
+        return self
+
+class Holder[T]:
+    # error: [invalid-type-form]
+    get: ClassVar[CallableTypeOf[Box[T].get]]
+    # error: [invalid-type-form]
+    copy: ClassVar[CallableTypeOf[Box[T].copy]]
+    concrete: ClassVar[CallableTypeOf[Box[int].copy]]
+```
+
+The same restriction applies to legacy generics.
+
+```py
+from typing import Generic, TypeVar
+
+U = TypeVar("U")
+
+class LegacyBox(Generic[U]):
+    def get(self) -> int:
+        return 0
+
+class LegacyHolder(Generic[U]):
+    # error: [invalid-type-form]
+    get: ClassVar[CallableTypeOf[LegacyBox[U].get]]
+    concrete: ClassVar[CallableTypeOf[LegacyBox[int].get]]
+```
+
+## Captured type variables in callables
+
+A callable can still capture a type variable from an enclosing scope. Its own type parameters do not
+bind that captured variable.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar
+from ty_extensions._internal import CallableTypeOf, TypeOf
+
+def outer[T]():
+    def callback[U](value: T, other: U) -> U:
+        return other
+
+    class Holder:
+        # error: [invalid-type-form]
+        value: ClassVar[CallableTypeOf[callback]]
+        # error: [invalid-type-form]
+        function: ClassVar[TypeOf[callback]]
+```
+
+## Protocols with generic methods
+
+A protocol method binds its own type parameters, so the protocol is valid in a `ClassVar`
+annotation.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar, Protocol
+
+class Callback(Protocol):
+    def __call__[T](self, value: T) -> T: ...
+
+class Holder:
+    callback: ClassVar[Callback]  # no diagnostic
+```
+
+This remains valid when the protocol is local to a function.
+
+```py
+def outer():
+    class Callback(Protocol):
+        def __call__[T](self, value: T) -> T: ...
+
+    class Holder:
+        callback: ClassVar[Callback]  # no diagnostic
+```
+
+## Generic property accessors
+
+A property's getter and setter bind their own type parameters, just like other methods. Those
+parameters do not make the protocol invalid in `ClassVar`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar, Protocol, TypeVar
+
+class GenericProperties(Protocol):
+    @property
+    def getter[T](self) -> tuple[T, T]: ...
+    @property
+    def setter(self) -> object: ...
+    @setter.setter
+    def setter[T](self, value: tuple[T, T]) -> None: ...
+
+class Holder:
+    value: ClassVar[GenericProperties]  # no diagnostic
+```
+
+The same applies to accessors that use legacy type variables.
+
+```py
+T = TypeVar("T")
+
+class LegacyProperties(Protocol):
+    @property
+    def getter(self) -> tuple[T, T]: ...
+    @property
+    def setter(self) -> object: ...
+    @setter.setter
+    def setter(self, value: tuple[T, T]) -> None: ...
+
+class LegacyHolder:
+    value: ClassVar[LegacyProperties]  # no diagnostic
+```
+
+## Captured type variables in property accessors
+
+An accessor's own type parameters do not bind variables captured from an enclosing function.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar, Protocol, TypeVar
+
+def outer[T]():
+    class Getter(Protocol):
+        @property
+        def value[U](self) -> tuple[U, T]: ...
+
+    class Setter(Protocol):
+        @property
+        def value(self) -> object: ...
+        @value.setter
+        def value[U](self, value: tuple[U, T]) -> None: ...
+
+    class Holder:
+        # error: [invalid-type-form]
+        getter: ClassVar[Getter]
+        # error: [invalid-type-form]
+        setter: ClassVar[Setter]
+```
+
+Legacy accessors also retain the distinction between their own type variables and captured
+variables.
+
+```py
+T = TypeVar("T")
+U = TypeVar("U")
+
+def legacy_outer(value: T):
+    class Getter(Protocol):
+        @property
+        def value(self) -> tuple[U, T]: ...
+
+    class Setter(Protocol):
+        @property
+        def value(self) -> object: ...
+        @value.setter
+        def value(self, value: tuple[U, T]) -> None: ...
+
+    class Holder:
+        # error: [invalid-type-form]
+        getter: ClassVar[Getter]
+        # error: [invalid-type-form]
+        setter: ClassVar[Setter]
+```
+
+## Extra parameters in property accessors
+
+Only the getter's return type and the setter's value type are exposed by a property. Captures in
+optional extra parameters do not affect its use in `ClassVar`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar, Protocol
+
+def extra_parameters[T]():
+    class Property(Protocol):
+        @property
+        def value(self, fallback: T | None = None) -> int: ...
+        @value.setter
+        def value(self, value: int, fallback: T | None = None) -> None: ...
+
+    class Holder:
+        value: ClassVar[Property]  # no diagnostic
+```
+
+## Captured type variables in protocols
+
+A local protocol can use a type variable from an enclosing function in an attribute or method.
+`ClassVar` rejects these uses, even when the method also has type parameters of its own.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar, Protocol
+
+def outer[T]():
+    class Captured(Protocol):
+        value: T
+
+    class Callback(Protocol):
+        def method[U](self, value: U) -> tuple[T, U]: ...
+
+    class Holder:
+        # error: [invalid-type-form]
+        attribute: ClassVar[Captured]
+        # error: [invalid-type-form]
+        method: ClassVar[Callback]
+```
+
+A class-local alias is itself a protocol member. Its value matters when a member annotation uses it,
+and the declaring class supplies the specialization even when the member is inherited.
+
+```py
+class WithAlias[T](Protocol):
+    type Item = T
+    value: int
+
+class Reader[T](Protocol):
+    type Item = T
+    def read(self) -> Item: ...
+
+class IntReader(Reader[int], Protocol): ...
+
+class Concrete:
+    unused: ClassVar[WithAlias[int]]  # ok
+    direct: ClassVar[Reader[int]]  # ok
+    inherited: ClassVar[IntReader]  # ok
+```
+
+Specializing a protocol leaves captures from an enclosing function free.
+
+```py
+def captured[U]():
+    class ReaderWithCapture[T](Protocol):
+        type Pair[V] = tuple[T, U, V]
+        def read(self) -> Pair[str]: ...
+
+    class Holder:
+        value: ClassVar[ReaderWithCapture[int]]  # error: [invalid-type-form]
+```
+
+When different subclasses specialize the same inherited alias, simplification can remove a captured
+variable for just one subclass. Checking that subclass first must preserve the error for the other
+one.
+
+```py
+def shared[U]():
+    class Base[T](Protocol):
+        type Item = T | U
+        def read(self) -> Item: ...
+
+    class Erased(Base[object], Protocol): ...
+    class Retained(Base[int], Protocol): ...
+
+    class Holder:
+        erased: ClassVar[Erased]  # ok
+        retained: ClassVar[tuple[Erased, Retained]]  # error: [invalid-type-form]
+```
+
+The same alias can also recur under a different specialization before the first visit finishes.
+
+```py
+def recursive[U]():
+    class Base[T](Protocol):
+        type Item = tuple[T | U, Next]
+        def read(self) -> Item: ...
+
+    class Next(Base[int], Protocol): ...
+
+    class Holder:
+        value: ClassVar[Base[object]]  # error: [invalid-type-form]
+```
+
+## Captured type variables in `TypedDict` fields
+
+`ClassVar` also rejects a local `TypedDict` whose fields use an outer type variable.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import ClassVar, TypedDict
+
+def outer[T]() -> None:
+    class Payload(TypedDict):
+        value: T
+
+    class Holder:
+        # error: [invalid-type-form]
+        payload: ClassVar[Payload]
+```
+
+## Recursive protocols
+
+Recursive protocols are valid when they contain no free type variables. A method's inferred `self`
+type and its own type parameters do not make the protocol invalid.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from __future__ import annotations
+
+from typing import ClassVar, Protocol
+
+class Recursive[T](Protocol):
+    def method[U](self, value: U) -> tuple[Recursive[int], U]: ...
+
+class Holder:
+    protocol: ClassVar[Recursive[int]]  # no diagnostic
+```
+
+This remains true when each recursive reference adds a `list` around the type argument, starting
+from `int`.
+
+```py
+def outer():
+    class Recursive[T](Protocol):
+        next: Recursive[list[T]]
+
+    class Holder:
+        protocol: ClassVar[Recursive[int]]  # no diagnostic
+```
+
+A protocol can have many distinct specializations even when none of its arguments grow. Rotating and
+swapping these six arguments can reach every permutation. All of them are valid in `ClassVar`.
+
+```py
+class Permutations[A, B, C, D, E, F](Protocol):
+    def rotate(self) -> Permutations[B, C, D, E, F, A]: ...
+    def swap(self) -> Permutations[B, A, C, D, E, F]: ...
+
+class PermutationHolder:
+    value: ClassVar[Permutations[int, str, bytes, bool, float, complex]]  # ok
+```
+
+## Recursive protocols with different specializations
+
+The `value` field of `Value[object]` simplifies to `object`. Both tuple elements can reach
+`Value[int]` through recursive references, where the field still contains the outer type variable
+`T`. The `nested` member keeps adding lists to the type argument.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from __future__ import annotations
+
+from typing import ClassVar, Protocol
+
+def outer[T]():
+    class Value[U](Protocol):
+        cycle: Link
+        value: U | T
+        nested: Value[list[U]]
+
+    class Link(Protocol):
+        cycle: BackLink
+        value: Value[int]
+
+    class BackLink(Protocol):
+        cycle: Link
+
+    class Holder:
+        # error: [invalid-type-form]
+        value: ClassVar[tuple[Value[object], BackLink]]
+```
+
+The same applies to a protocol declared with legacy type variables.
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T")
+U = TypeVar("U")
+
+def legacy_outer(value: T):
+    class Value(Protocol[U]):
+        cycle: Link
+        value: U | T
+        nested: Value[list[U]]
+
+    class Link(Protocol):
+        cycle: BackLink
+        value: Value[int]
+
+    class BackLink(Protocol):
+        cycle: Link
+
+    class Holder:
+        # error: [invalid-type-form]
+        value: ClassVar[tuple[Value[object], BackLink]]
+```
+
+## Recursive `TypedDict`s
+
+A recursive `TypedDict` is valid when its fields contain no free type variables.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from __future__ import annotations
+
+from typing import ClassVar, TypedDict
+
+class RecursivePayload(TypedDict):
+    next: RecursivePayload
+
+class PayloadHolder:
+    payload: ClassVar[RecursivePayload]  # no diagnostic
+```
+
+This remains true when each recursive reference wraps the type argument in another `list`.
+
+```py
+def outer():
+    class Payload[T](TypedDict):
+        next: Payload[list[T]]
+
+    class Holder:
+        payload: ClassVar[Payload[int]]  # no diagnostic
 ```
 
 ## Assignments through generic aliases

@@ -203,6 +203,14 @@ bitflags::bitflags! {
 impl get_size2::GetSize for TypeExpressionFlags {}
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+struct AnnotationQualifiers {
+    flags: TypeQualifiers,
+    /// Check the inner type once the annotated assignment has finished inference.
+    /// Keep the exact subscript range, including inside string annotations.
+    class_var_range: Option<TextRange>,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 struct TypeAndRange<'db> {
     ty: Type<'db>,
     range: TextRange,
@@ -1045,7 +1053,7 @@ struct ScopeInferenceExtra<'db> {
     deferred_name_loads: FrozenSet<ExpressionNodeKey>,
 
     /// Type qualifiers (`Required`, `NotRequired`, etc.) for annotation expressions.
-    qualifiers: FrozenMap<ExpressionNodeKey, TypeQualifiers>,
+    qualifiers: FrozenMap<ExpressionNodeKey, AnnotationQualifiers>,
 
     /// Expected types for expression nodes tracked for IDE completion.
     expected_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
@@ -1164,7 +1172,7 @@ impl<'db> ScopeInference<'db> {
     pub(crate) fn qualifiers(&self, expression: impl Into<ExpressionNodeKey>) -> TypeQualifiers {
         self.extra
             .as_deref()
-            .and_then(|extra| extra.qualifiers.get(&expression.into()).copied())
+            .and_then(|extra| extra.qualifiers.get(&expression.into()).map(|q| q.flags))
             .unwrap_or_default()
     }
 
@@ -1452,7 +1460,7 @@ impl<'db> DefinitionTypes<'db> {
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 enum DefinitionInferenceExtra<'db> {
     /// Type qualifiers are the only extra data for most annotated definitions.
-    Qualifiers(FrozenMap<ExpressionNodeKey, TypeQualifiers>),
+    Qualifiers(FrozenMap<ExpressionNodeKey, AnnotationQualifiers>),
 
     /// Deferred definitions are the only extra data for most definitions with annotations.
     Deferred(Box<[Definition<'db>]>),
@@ -1534,7 +1542,7 @@ struct OtherDefinitionInferenceExtra<'db> {
 
     /// Type qualifiers (`Required`, `NotRequired`, etc.) for annotation expressions.
     /// Only populated for expressions that have non-empty qualifiers.
-    qualifiers: FrozenMap<ExpressionNodeKey, TypeQualifiers>,
+    qualifiers: FrozenMap<ExpressionNodeKey, AnnotationQualifiers>,
 }
 
 impl<'db> DefinitionInferenceExtra<'db> {
@@ -1821,13 +1829,14 @@ impl<'db> DefinitionInference<'db> {
     pub(crate) fn qualifiers(&self, expression: impl Into<ExpressionNodeKey>) -> TypeQualifiers {
         let expression = expression.into();
         match self.extra.as_deref() {
-            Some(DefinitionInferenceExtra::Qualifiers(qualifiers)) => {
-                qualifiers.get(&expression).copied().unwrap_or_default()
-            }
+            Some(DefinitionInferenceExtra::Qualifiers(qualifiers)) => qualifiers
+                .get(&expression)
+                .map(|q| q.flags)
+                .unwrap_or_default(),
             Some(DefinitionInferenceExtra::Other(extra)) => extra
                 .qualifiers
                 .get(&expression)
-                .copied()
+                .map(|q| q.flags)
                 .unwrap_or_default(),
             Some(_) | None => TypeQualifiers::default(),
         }
@@ -2287,7 +2296,7 @@ struct StatementInferenceInnerExtra<'db> {
 
     /// Type qualifiers (`Required`, `NotRequired`, etc.) for annotation expressions.
     /// Only populated for expressions that have non-empty qualifiers.
-    qualifiers: FrozenMap<ExpressionNodeKey, TypeQualifiers>,
+    qualifiers: FrozenMap<ExpressionNodeKey, AnnotationQualifiers>,
 }
 
 impl<'db> StatementInferenceInner<'db> {
