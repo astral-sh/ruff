@@ -19,7 +19,7 @@ use crate::types::equality::{
 use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::signatures::CallableSignature;
 use crate::types::tuple::TupleType;
-use crate::types::visitor::any_over_type;
+use crate::types::visitor::is_static_pattern_element;
 use crate::types::{
     CallableType, ClassBase, ClassLiteral, EnumLiteralType, IntersectionBuilder, IntersectionType,
     KnownClass, Parameter, Parameters, Signature, SpecialFormType, Type, TypeContext,
@@ -1241,7 +1241,7 @@ fn exact_tuple_sequence_pattern_fallthrough_type<'db>(
     if tuple
         .all_elements()
         .iter()
-        .any(|element| any_over_type(db, env, *element, true, |ty| ty.is_dynamic()))
+        .any(|element| !is_static_pattern_element(db, env, *element))
     {
         return Ok(None);
     }

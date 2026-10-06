@@ -22,6 +22,7 @@ use crate::{
 };
 use ty_python_core::{
     definition::{Definition, DefinitionKind},
+    scope::ScopeId,
     semantic_index,
 };
 
@@ -575,6 +576,12 @@ impl<'db> TypeAliasType<'db> {
             TypeAliasType::PEP695(type_alias) => type_alias.definition(db),
             TypeAliasType::ManualPEP695(type_alias) => type_alias.definition(db),
         }
+    }
+
+    /// A member annotation can use an alias that captures its declaring class's parameters.
+    pub(super) fn declaring_class_scope(self, db: &'db dyn Db) -> Option<ScopeId<'db>> {
+        let scope = self.definition(db).scope(db);
+        (!scope.file_scope_id(db).is_global() && scope.scope(db).kind().is_class()).then_some(scope)
     }
 
     pub fn value_type(self, db: &'db dyn Db) -> Type<'db> {

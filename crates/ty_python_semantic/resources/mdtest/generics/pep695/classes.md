@@ -3713,5 +3713,28 @@ class Explicit(String, Integer):
         return ""
 ```
 
+## Recursive protocols that accumulate method type parameters
+
+Each call to `next` can introduce a different `U`. Following the return type can therefore grow the
+union in `Node[T | U]` indefinitely. We keep the original tuple element type when the `int` pattern
+fails.
+
+```py
+from __future__ import annotations
+
+from typing import Protocol
+
+class Node[T](Protocol):
+    value: T
+    def next[U](self, value: U) -> Node[T | U]: ...
+
+def check(pair: tuple[Node[int], int | str]) -> None:
+    match pair:
+        case (_, int()):
+            pass
+        case _:
+            reveal_type(pair[1])  # revealed: int | str
+```
+
 [crtp]: https://en.wikipedia.org/wiki/Curiously_recurring_template_pattern
 [f-bound]: https://en.wikipedia.org/wiki/Bounded_quantification#F-bounded_quantification

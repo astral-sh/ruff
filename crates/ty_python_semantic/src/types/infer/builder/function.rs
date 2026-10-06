@@ -50,7 +50,7 @@ use crate::{
         tuple::{TupleSpec, TupleSpecBuilder, TupleType},
         typed_dict::unpacked_typed_dict_from_kwargs_annotation,
         typevar::TypeVarSet,
-        visitor::non_any_dynamic_content,
+        visitor::is_redundant_cast,
     },
 };
 use ruff_db::{
@@ -1764,10 +1764,7 @@ impl KnownFunction {
                 };
                 let env = builder.context.program_environment();
                 let casted_type = casted_type.project_type_form(db, env);
-                if source_type.is_equivalent_to(db, env, casted_type)
-                    && non_any_dynamic_content(db, env, *source_type).is_absent()
-                    && non_any_dynamic_content(db, env, casted_type).is_absent()
-                {
+                if is_redundant_cast(db, env, *source_type, casted_type) {
                     if let Some(diagnostic) = builder
                         .context
                         .report_lint(&REDUNDANT_CAST, call_expression)
