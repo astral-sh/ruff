@@ -2089,11 +2089,39 @@ impl<'db> Type<'db> {
 
                 fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
                     self.notify_skipped_lazy_type_attributes();
-                    let Some(specialization) = alias.specialization(db) else {
+
+                    // An alias can capture variables from its enclosing scope. Inspect the raw
+                    // body so recursive aliases reuse the same free-variable query even when
+                    // their specializations keep growing. Handle the alias's own parameters
+                    // through their arguments below.
+                    let origin = alias.unspecialized(db);
+                    let (variables, _) = origin.raw_value_type(db).free_typevars(db, self.env);
+                    let context = origin.generic_context(db);
+                    let specialization = alias.specialization(db);
+                    for variable in variables.iter(db) {
+                        let identity = variable.identity(db);
+                        if context.is_some_and(|context| context.contains(db, identity)) {
+                            continue;
+                        }
+
+                        // Specialization can erase a capture, as in `type A[V] = tuple[V | U]`
+                        // with V = object. Only check the specialized value for potential captures.
+                        if specialization.is_none()
+                            || visitor::may_contain_typevar_matching(
+                                db,
+                                self.env,
+                                Type::TypeAlias(alias),
+                                |other| other.identity(db).binder() == identity.binder(),
+                            )
+                        {
+                            self.variables.borrow_mut().insert(variable);
+                        }
+                    }
+
+                    let Some(specialization) = specialization else {
                         return;
                     };
                     let parameters = specialization.generic_context(db).variables(db);
-                    let origin = alias.unspecialized(db);
                     for (parameter, &argument) in parameters.zip(specialization.types(db)) {
                         // With `type Constant[T] = int`, the value of T has no effect on the alias.
                         let variance = origin.variance_of(db, self.env, parameter.identity(db));

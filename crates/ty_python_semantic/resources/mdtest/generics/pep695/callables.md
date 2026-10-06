@@ -323,6 +323,19 @@ def tagged_factory[T](tag: TypeOf[Tag[T]]) -> Callable[[T], T]:
 reveal_type(generic_context(tagged_factory))
 ```
 
+A recursive alias can carry `T` in its arguments even when each expansion adds another `list`. Here
+`T` stays bound to the factory because it appears in the factory's parameter.
+
+```py
+type Recursive[A] = list[Recursive[list[A]]]
+
+def recursive_factory[T](value: Recursive[T]) -> Callable[[], T]:
+    raise NotImplementedError
+
+# revealed: ty_extensions._internal.GenericContext[T@recursive_factory]
+reveal_type(generic_context(recursive_factory))
+```
+
 ## Naming a generic `Callable` with paramspecs: function return values
 
 The same pattern holds if the callable involves a paramspec.
