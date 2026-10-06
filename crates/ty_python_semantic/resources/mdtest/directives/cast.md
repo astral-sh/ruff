@@ -270,6 +270,220 @@ def cast_gradual_tuple_class(value: type[tuple[object, Unknown]]) -> None:
     cast(type[tuple[object, Unknown]], value)
 ```
 
+## Casts that restore a gradual bound
+
+After a `TypeIs` check, strict generic narrowing gives `T` the top materialization of its bound. The
+inner list can then contain values of an arbitrary fixed type. Casting back to the original `T`
+restores the ability to append any value, so removing the cast would introduce an error.
+
+```toml
+[environment]
+python-version = "3.13"
+
+[analysis]
+strict-generic-narrowing = true
+```
+
+```py
+from typing import Any, TypeIs, cast
+
+type Row[T] = list[T]
+
+def is_instance[T](value: object, cls: type[T]) -> TypeIs[T]:
+    return isinstance(value, cls)
+
+def check[T: Row[Row[Any]]](value: object, cls: type[T]) -> None:
+    if is_instance(value, cls):
+        cast(T, value)[0].append(1)
+        value[0].append(1)  # error: [invalid-argument-type]
+        cast(tuple[T], (value,))[0][0].append(1)
+```
+
+A cast to the same type variable remains redundant when its bound is unchanged.
+
+```py
+def unchanged[T: Row[Row[Any]]](value: T) -> None:
+    cast(T, value)  # error: [redundant-cast]
+```
+
+## Redundant casts with recursive bounds
+
+Each recursive reference in `Recursive[int]` nests another `list` in its type argument. We cannot
+fully inspect this bound, so we omit the redundant-cast diagnostic:
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Protocol, cast
+
+class Recursive[T](Protocol):
+    next: "Recursive[list[T]]"
+
+def _[T: Recursive[int]](value: T) -> None:
+    cast(T, value)  # no diagnostic
+```
+
+A finite set of specializations can also be too large to inspect. Rotating and swapping the
+arguments of `Permuted` reaches all 720 permutations. We leave the cast alone when the search cannot
+establish that all of them are static.
+
+```py
+class Permuted[A, B, C, D, E, F](Protocol):
+    def rotate(self) -> "Permuted[B, C, D, E, F, A]": ...
+    def swap(self) -> "Permuted[B, A, C, D, E, F]": ...
+
+def _(value: Permuted[int, str, bytes, bool, float, complex]) -> None:
+    cast(Permuted[int, str, bytes, bool, float, complex], value)  # no diagnostic
+```
+
+Several methods can bind the same type variable. Its bound refers back to the same protocol each
+time, so checking the methods should only require inspecting that bound once.
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T", bound="Shared")
+
+class Shared(Protocol):
+    def a(self, x: T) -> T: ...
+    def b(self, x: T) -> T: ...
+    def c(self, x: T) -> T: ...
+    def d(self, x: T) -> T: ...
+    def e(self, x: T) -> T: ...
+    def f(self, x: T) -> T: ...
+    def g(self, x: T) -> T: ...
+    def h(self, x: T) -> T: ...
+    def i(self, x: T) -> T: ...
+
+def _(value: T) -> None:
+    cast(T, value)  # error: [redundant-cast]
+```
+
+## Deep and branching recursive specializations
+
+A recursive reference can be far below its enclosing protocol. Each alias below doubles the number
+of `list` layers between successive references to `Deep`. If we cannot inspect the whole type, we
+leave the cast in place.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from __future__ import annotations
+
+from typing import Protocol, TypeVar, cast
+
+T = TypeVar("T")
+L1 = list[T]
+L2 = L1[L1[T]]
+L4 = L2[L2[T]]
+L8 = L4[L4[T]]
+L16 = L8[L8[T]]
+L32 = L16[L16[T]]
+L64 = L32[L32[T]]
+
+class Deep[T](Protocol):
+    def next(self) -> L64[Deep[list[T]]]: ...
+
+def _(value: Deep[int]) -> None:
+    cast(Deep[int], value)  # no diagnostic
+```
+
+A single recursive step can also introduce many branches in the type argument. We stop before
+specializing the method with increasingly large unions.
+
+```py
+Nested = list[T] | dict[str, T] | T
+
+class Branching[T](Protocol):
+    def next(self) -> Branching[Nested[Nested[Nested[T]]]]: ...
+
+def _(value: Branching[int]) -> None:
+    cast(Branching[int], value)  # no diagnostic
+```
+
+The same branching can be hidden behind lazily evaluated aliases. Counting only the stored arguments
+would miss the repeated work of expanding `Choice` when specializing the method.
+
+```py
+type Choice[T] = list[T] | dict[str, T] | T
+
+class Deferred[T](Protocol):
+    def next(self) -> Deferred[Choice[Choice[Choice[T]]]]: ...
+
+def _(value: Deferred[int]) -> None:
+    cast(Deferred[int], value)  # no diagnostic
+```
+
+## Recursive aliases in protocol arguments
+
+The second specialization of `Reset` uses a recursive alias. Both the protocol and the alias
+eventually repeat exactly, so we can still prove the cast redundant.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from __future__ import annotations
+
+from typing import Protocol, cast
+
+type Tree = int | list[Tree]
+
+class Reset[T](Protocol):
+    def next(self) -> Reset[Tree]: ...
+
+def _(value: Reset[int]) -> None:
+    cast(Reset[int], value)  # error: [redundant-cast]
+```
+
+## Independent uses of a nested alias
+
+Each tuple element can be inspected independently. Nesting the same alias in many elements still
+lets us establish that the entire tuple is static.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import cast
+
+type Items[T] = list[T]
+type Row = tuple[
+    Items[Items[int]],
+    Items[Items[str]],
+    Items[Items[bytes]],
+    Items[Items[float]],
+    Items[Items[bool]],
+    Items[Items[complex]],
+    Items[Items[object]],
+    Items[Items[None]],
+    Items[Items[list[int]]],
+]
+
+def _(value: Row) -> None:
+    cast(Row, value)  # error: [redundant-cast]
+```
+
+A longer chain of nested applications is also finite. Each step removes one alias from the argument.
+
+```py
+type Four[T] = Items[Items[Items[Items[T]]]]
+type Twelve = Four[Four[Four[int]]]
+
+def _(value: Twelve) -> None:
+    cast(Twelve, value)  # error: [redundant-cast]
+```
+
 ## Disjoint casts
 
 ### Basics
