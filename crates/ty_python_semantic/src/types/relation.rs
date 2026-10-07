@@ -2399,7 +2399,9 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         work: impl FnOnce() -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c> {
         let collect_context = self.is_context_collection_enabled();
-        self.relation_visitor
+        let mut reused = false;
+        let result = self
+            .relation_visitor
             .pairs
             .try_visit(
                 db,
@@ -2420,11 +2422,18 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 // guards. Satisfiable constraints remain reusable, including those that
                 // constrain type variables.
                 |result| {
-                    !collect_context || !result.is_never_satisfied(db, self.env, self.inferable)
+                    reused = !collect_context
+                        || !result.is_never_satisfied(db, self.env, self.inferable);
+                    reused
                 },
                 work,
             )
-            .unwrap_or_else(|item| self.recursive_type_pair_fallback(db, item.0, item.1))
+            .unwrap_or_else(|item| self.recursive_type_pair_fallback(db, item.0, item.1));
+        if reused {
+            result.freshen_quantified_typevars(db, self.env, self.constraints.budget)
+        } else {
+            result
+        }
     }
 
     fn recursive_type_pair_fallback(

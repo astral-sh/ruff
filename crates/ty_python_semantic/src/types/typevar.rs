@@ -905,7 +905,7 @@ impl TypeVarNonce {
         self.0
     }
 
-    fn increment(self) -> Self {
+    pub(super) fn increment(self) -> Self {
         Self(
             self.0
                 .checked_add(1)
@@ -913,7 +913,7 @@ impl TypeVarNonce {
         )
     }
 
-    fn add(self, delta: u32) -> Self {
+    pub(super) fn add(self, delta: u32) -> Self {
         Self(
             self.0
                 .checked_add(delta)
@@ -1022,6 +1022,17 @@ pub(super) fn freshening_delta<'db>(
     types: impl IntoIterator<Item = Type<'db>>,
     generic_context: GenericContext<'db>,
 ) -> Option<u32> {
+    freshen_above(db, types, generic_context, None).map(|max| max.increment().value())
+}
+
+/// Returns the highest nonce to avoid when a binder collides with an occurrence in `types`
+/// or an enclosing comparison has already reserved nonces.
+pub(super) fn freshen_above<'db>(
+    db: &'db dyn Db,
+    types: impl IntoIterator<Item = Type<'db>>,
+    generic_context: GenericContext<'db>,
+    reserved: Option<TypeVarNonce>,
+) -> Option<TypeVarNonce> {
     struct Freshness<'a, 'db> {
         env: &'a ProgramEnvironment<'db>,
         binders: GenericContext<'db>,
@@ -1074,15 +1085,12 @@ pub(super) fn freshening_delta<'db>(
         binders: generic_context,
         seen: TypeCollector::default(),
         collides: Cell::new(false),
-        max: Cell::new(TypeVarNonce::NONE),
+        max: Cell::new(reserved.unwrap_or_default()),
     };
     for ty in types {
         visitor.visit_type(db, ty);
     }
-    visitor
-        .collides
-        .get()
-        .then(|| visitor.max.get().increment().value())
+    (visitor.collides.get() || reserved.is_some()).then(|| visitor.max.get())
 }
 
 /// A type variable that has been bound to a generic context, and which can be specialized to a
@@ -1128,6 +1136,10 @@ impl<'db> BoundTypeVarInstance<'db> {
 
     pub(super) fn paramspec_attr(self, db: &'db dyn Db) -> Option<ParamSpecAttrKind> {
         self.identity(db).paramspec_attr
+    }
+
+    pub(super) fn freshness(self, db: &'db dyn Db) -> TypeVarNonce {
+        self.identity(db).freshness
     }
 
     pub(super) fn is_fresh(self, db: &'db dyn Db) -> bool {

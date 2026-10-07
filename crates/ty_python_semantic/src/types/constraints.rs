@@ -112,7 +112,9 @@ use crate::types::constraints::projection::{ProjectionError, SolutionBudget};
 use crate::types::constraints::support::{Support, SupportId};
 use crate::types::generics::{GenericContext, Specialization};
 use crate::types::relation::TypeVarEvaluation;
-use crate::types::typevar::{BoundTypeVarIdentity, TypeVarConstraints, TypeVarDomain, TypeVarSet};
+use crate::types::typevar::{
+    BoundTypeVarIdentity, TypeVarConstraints, TypeVarDomain, TypeVarNonce, TypeVarSet,
+};
 use crate::types::visitor::{
     NonAtomicType, TypeKind, TypeVisitor, any_over_type_expanding_aliases,
     may_contain_typevar_matching, walk_non_atomic_type,
@@ -1029,6 +1031,81 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         Ok(left.node == right.node || (is_subset(self, other)? && is_subset(other, self)?))
     }
 
+    /// Gives each existential binder a fresh identity while preserving the free typevars.
+    ///
+    /// Reusing a cached relation can put its quantifiers in several independently checked scopes.
+    /// Their witnesses must not constrain each other through a shared bound-typevar identity.
+    pub(super) fn freshen_quantified_typevars(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        budget: &ConstructionBudget,
+    ) -> Self {
+        let Self::Valid(diagram) = self else {
+            return self;
+        };
+        fn collect(
+            storage: &ConstraintSetStorage<'_>,
+            node: NodeId,
+            seen: &mut FxHashSet<ConstraintId>,
+            locals: &mut Support,
+        ) {
+            node.for_each_unique_constraint(storage, &mut |id| {
+                if seen.insert(id)
+                    && let Constraint::Existential(existential) = storage.constraint_data(id)
+                {
+                    *locals |= &existential.locals;
+                    collect(storage, existential.body, seen, locals);
+                }
+            });
+        }
+        if diagram.node.is_terminal() {
+            return self;
+        }
+        let storage = diagram.builder.storage.borrow();
+        let mut locals = Support::default();
+        collect(
+            &storage,
+            diagram.node,
+            &mut FxHashSet::default(),
+            &mut locals,
+        );
+        let variables = || locals.iter().map(|id| storage.typevar_data(id));
+        let Some(min_freshness) = variables().map(|var| var.freshness(db)).min() else {
+            return self;
+        };
+        let max_local_freshness = variables()
+            .map(|var| var.freshness(db))
+            .max()
+            .unwrap_or(min_freshness);
+        let max_freshness = storage
+            .node_support(diagram.node)
+            .into_iter()
+            .flat_map(Support::iter)
+            .map(|id| storage.typevar_data(id).freshness(db))
+            .chain(diagram.builder.signature_typevar_freshness.get())
+            .fold(max_local_freshness, TypeVarNonce::max);
+        let delta = max_freshness.increment().value() - min_freshness.value();
+        let generic_context = GenericContext::from_typevar_instances(db, env, variables());
+        drop(storage);
+
+        diagram
+            .builder
+            .signature_typevar_freshness
+            .set(Some(max_local_freshness.add(delta)));
+        Self::from_result(
+            diagram.builder,
+            diagram.freshen_quantified_typevars_impl(
+                db,
+                generic_context,
+                delta,
+                &ApplyTypeMappingVisitor::new(env),
+                &mut FxHashMap::default(),
+                budget,
+            ),
+        )
+    }
+
     /// Projects out callable-local typevars that the outer solve cannot recover from a captured
     /// `ParamSpec`. A failed prefix check or a relation between two `ParamSpec` variables can
     /// produce constraints without a captured signature.
@@ -1130,7 +1207,6 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
 }
 
 impl<'db, 'c> ConstraintDiagram<'db, 'c> {
-    #[cfg_attr(not(test), expect(dead_code))]
     fn freshen_quantified_typevars_impl(
         self,
         db: &'db dyn Db,
@@ -1444,6 +1520,10 @@ impl Debug for ConstraintSet<'_, '_> {
 pub(crate) struct ConstraintSetBuilder<'db> {
     // Terminal constraint sets need none of the decision diagram's arenas or caches.
     storage: LazyCell<Box<RefCell<ConstraintSetStorage<'db>>>>,
+    /// Maximum freshness reserved by signature comparisons and cached quantifiers. Independent
+    /// comparisons, including recursive protocol member checks, can contribute existential scopes
+    /// to the same constraint set. Sharing this bound keeps their local typevars distinct.
+    pub(super) signature_typevar_freshness: Cell<Option<TypeVarNonce>>,
 }
 
 type ExistsCacheKey<'db> = (
