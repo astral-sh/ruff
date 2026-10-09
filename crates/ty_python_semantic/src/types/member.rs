@@ -55,14 +55,19 @@ impl<'db> Member<'db> {
     }
 }
 
-/// A class-body annotation together with the class that declares it.
+/// The declaration governing an unannotated default in a class body.
+/// A missing declaration is represented by `None`.
 ///
 /// The declaring class is retained even when several declarations contribute to the member's
 /// type, or an unannotated default inherits the annotation through an intermediate base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
-pub(super) struct ClassBodyDeclaration<'db> {
-    pub(super) member: PlaceAndQualifiers<'db>,
-    pub(super) class: StaticClassLiteral<'db>,
+pub(super) enum ClassBodyDeclaration<'db> {
+    Declared {
+        member: PlaceAndQualifiers<'db>,
+        class: StaticClassLiteral<'db>,
+    },
+    /// An unknown base may supply an annotation when no concrete declaration was found.
+    Unknown,
 }
 
 /// Infer the public type of a class member/symbol (its type as seen from outside its scope) in the given
@@ -87,9 +92,11 @@ pub(super) fn class_member_with_symbol<'db>(
 
         if let Place::Defined(ref mut place) = place_and_quals.place
             && place.origin == TypeOrigin::Inferred
-            && let Some(inherited) = inherited_class_body_declaration(db, scope, symbol_id)
+            && let Some(ClassBodyDeclaration::Declared {
+                member: inherited, ..
+            }) = inherited_class_body_declaration(db, scope, symbol_id)
         {
-            if let Place::Defined(declared) = inherited.member.place {
+            if let Place::Defined(declared) = inherited.place {
                 // The annotation determines the public type, but the value is still supplied
                 // by this class. Consumers such as Pydantic inspect that value's definition.
                 *place = DefinedPlace {
@@ -99,7 +106,7 @@ pub(super) fn class_member_with_symbol<'db>(
                     ..*place
                 };
             }
-            place_and_quals.qualifiers = inherited.member.qualifiers;
+            place_and_quals.qualifiers = inherited.qualifiers;
         }
 
         if !place_and_quals.is_undefined() && !place_and_quals.is_init_var() {
@@ -199,8 +206,10 @@ pub(super) fn class_body_declaration_from_bases<'db>(
     .class_body_declaration(name)?;
     // Hash definitions are checked against the hash protocol, not inherited annotations.
     // Retain qualifiers such as `ClassVar`, which still constrain instance assignments.
-    if name == "__hash__" {
-        inherited.member.place = Place::Undefined;
+    if name == "__hash__"
+        && let ClassBodyDeclaration::Declared { member, .. } = &mut inherited
+    {
+        member.place = Place::Undefined;
     }
     Some(inherited)
 }

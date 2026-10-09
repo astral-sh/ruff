@@ -2816,17 +2816,23 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
     /// Final declarations are handled by override diagnostics instead of supplying context.
     pub(super) fn class_body_declaration(self, name: &str) -> Option<ClassBodyDeclaration<'db>> {
         let db = self.db;
+        let mut missing_declaration = None;
         for base in self.mro_iter {
             let class = match base {
-                ClassBase::Generic
-                | ClassBase::Protocol
-                | ClassBase::Any
-                | ClassBase::Dynamic(_) => continue,
+                ClassBase::Generic | ClassBase::Protocol => continue,
+                ClassBase::Any | ClassBase::Dynamic(_) => {
+                    missing_declaration = Some(ClassBodyDeclaration::Unknown);
+                    continue;
+                }
                 ClassBase::Class(base) => base,
                 // A divergent base is not yet known, and TypedDict has a special member lookup.
-                ClassBase::Divergent(_) | ClassBase::TypedDict(_) => return None,
+                ClassBase::Divergent(_) | ClassBase::TypedDict(_) => {
+                    return Some(ClassBodyDeclaration::Unknown);
+                }
             };
-            let base = class.static_class_literal(db)?;
+            let Some(base) = class.static_class_literal(db) else {
+                return missing_declaration;
+            };
             let scope = base.body_scope(db);
             let Some(symbol) = place_table(db, scope).symbol_id(name) else {
                 continue;
@@ -2836,7 +2842,7 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
             let declared = place_from_declarations(db, &self.env, declarations.clone());
             let qualifier_only = declared.is_qualifier_only();
             let declared = declared.ignore_conflicting_declarations();
-            let mut declaration = if declared.is_undefined() {
+            let (mut member, mut declaring_class) = if declared.is_undefined() {
                 let mut bindings = use_def.end_of_scope_symbol_bindings(symbol);
                 let predicates = bindings.predicates();
                 let constraints = bindings.reachability_constraints();
@@ -2848,25 +2854,29 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
                 }) {
                     continue;
                 }
-                *inherited_class_body_declaration(db, scope, symbol)?
+                match inherited_class_body_declaration(db, scope, symbol).copied() {
+                    Some(ClassBodyDeclaration::Declared { member, class }) => (member, class),
+                    Some(ClassBodyDeclaration::Unknown) => {
+                        return Some(ClassBodyDeclaration::Unknown);
+                    }
+                    None => return missing_declaration,
+                }
             } else if declared.qualifiers.contains(TypeQualifiers::FINAL)
                 || !declarations.contains_only_annotated_assignments(db)
             {
-                return None;
+                return missing_declaration;
             } else {
-                ClassBodyDeclaration {
-                    member: if qualifier_only {
-                        Place::Undefined.with_qualifiers(declared.qualifiers)
-                    } else {
-                        declared
-                    },
-                    class: base,
-                }
+                let member = if qualifier_only {
+                    Place::Undefined.with_qualifiers(declared.qualifiers)
+                } else {
+                    declared
+                };
+                (member, base)
             };
             // The first class to bind a bare ClassVar supplies its type to subclasses.
             // An uninitialized declaration or a stub placeholder supplies only the qualifier.
-            if declaration.member.is_class_var()
-                && !declaration.member.place.is_definitely_bound()
+            if member.is_class_var()
+                && !member.place.is_definitely_bound()
                 && let Place::Defined(binding) = place_by_id(
                     db,
                     scope,
@@ -2875,23 +2885,21 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
                     ConsideredDefinitions::EndOfScope,
                 )
                 .place
-                && (!declaration.member.is_undefined() || !binding.ty.is_unknown())
+                && (!member.is_undefined() || !binding.ty.is_unknown())
             {
-                declaration.member.place = Place::Defined(DefinedPlace {
+                member.place = Place::Defined(DefinedPlace {
                     ty: binding.public_type(db, &self.env),
                     public_type_policy: PublicTypePolicy::Raw,
                     ..binding
                 });
-                declaration.class = base;
+                declaring_class = base;
             }
-            return Some(ClassBodyDeclaration {
-                member: declaration
-                    .member
-                    .map_type(|ty| class.specialize_type(db, ty)),
-                ..declaration
+            return Some(ClassBodyDeclaration::Declared {
+                member: member.map_type(|ty| class.specialize_type(db, ty)),
+                class: declaring_class,
             });
         }
-        None
+        missing_declaration
     }
 
     /// Infer augmented-assignment results after finding the existing attribute they read.
