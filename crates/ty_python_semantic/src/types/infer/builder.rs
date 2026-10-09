@@ -116,7 +116,9 @@ use crate::types::infer::{
     nearest_enclosing_class, nearest_enclosing_function, original_class_type,
 };
 use crate::types::match_pattern::{ClassPatternPositionalResult, class_pattern_positional_result};
-use crate::types::member::{class_body_declaration_from_bases, inherited_class_body_declaration};
+use crate::types::member::{
+    ClassBodyDeclaration, class_body_declaration_from_bases, inherited_class_body_declaration,
+};
 use crate::types::narrow::NarrowingEvaluatorExtension;
 use crate::types::narrow::pattern_success_types;
 use crate::types::newtype::NewType;
@@ -1789,10 +1791,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             // Avoid allocating inheritance-query cache entries for ordinary local variables.
             && self.index.scope(file_scope_id).kind() == ScopeKind::Class
             && let Some(symbol) = place_id.as_symbol()
-            && let Some(inherited) =
+            && let Some(ClassBodyDeclaration::Declared { member, .. }) =
                 inherited_class_body_declaration(db, binding.scope(db), symbol)
         {
-            place_and_quals = inherited.member;
+            place_and_quals = *member;
         }
 
         // Fall back to implicit module globals for (possibly) unbound names
@@ -4769,7 +4771,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let class_node = scope.node(db).as_class()?;
         let class = original_class_type(db, self.index.expect_single_definition(db, class_node))?
             .as_static()?;
-        let inherited = class_body_declaration_from_bases(db, env, class, &name.id)?.member;
+        let ClassBodyDeclaration::Declared {
+            member: inherited, ..
+        } = class_body_declaration_from_bases(db, env, class, &name.id)?
+        else {
+            return None;
+        };
         if !inherited.is_class_var() {
             return None;
         }
