@@ -205,10 +205,15 @@ fn unbound_attribute_contract<'db>(
     } else {
         owner.own_class_member(db, env, None, name).inner
     };
+    let instance_member = owner.own_instance_member(db, env, name).inner;
+    let inherit_instance_contract = kind != AttributeContractKind::Receiver
+        && class_member.place.is_undefined()
+        && matches!(instance_member.place, Place::Defined(place) if place.origin == TypeOrigin::Inferred);
     let instance_member = if matches!(
         class_member.ignore_possibly_undefined(),
         Some(Type::SlotDescriptor(_))
-    ) {
+    ) || inherit_instance_contract
+    {
         // A slot provides storage without replacing an inherited annotation:
         //
         // ```python
@@ -226,10 +231,12 @@ fn unbound_attribute_contract<'db>(
         // ```
         //
         // For `owner = Slotted`, looking only at its own assignments would infer `Unknown`
-        // for `value`. Full instance lookup preserves the inherited `int` annotation.
+        // for `value`. The same applies to other unannotated instance assignments. Full lookup
+        // on the owner preserves annotations inherited by that owner. Looking on the receiver
+        // instead would pick up declarations from unrelated bases and hide real conflicts.
         owner.instance_member(db, env, name)
     } else {
-        owner.own_instance_member(db, env, name).inner
+        instance_member
     };
     let has_receiver_declaration = matches!(
         instance_member.place,
