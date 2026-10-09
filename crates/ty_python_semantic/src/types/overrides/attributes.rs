@@ -209,6 +209,11 @@ fn unbound_attribute_contract<'db>(
     let inherit_instance_contract = kind != AttributeContractKind::Receiver
         && class_member.place.is_undefined()
         && matches!(instance_member.place, Place::Defined(place) if place.origin == TypeOrigin::Inferred);
+    if inherit_instance_contract {
+        // An unannotated `self.x = ...` retains a class-body annotation or descriptor
+        // inherited by this owner.
+        class_member = owner.class_member(db, env, name, MemberLookupPolicy::default());
+    }
     let instance_member = if matches!(
         class_member.ignore_possibly_undefined(),
         Some(Type::SlotDescriptor(_))
@@ -260,16 +265,23 @@ fn unbound_attribute_contract<'db>(
         // receiver declaration when this class is compared with its own subclasses.
         class_member = Place::Undefined.into();
     }
+    let qualifiers = class_member.qualifiers | instance_member.qualifiers;
+    let is_class_var = qualifiers.contains(TypeQualifiers::CLASS_VAR);
+    let is_descriptor = has_descriptor_method && !is_class_var;
     let own_place = match (class_member.place, instance_member.place) {
+        // An inherited, unannotated class default does not constrain values stored
+        // on an instance. Keep the inferred assignment when no descriptor governs it.
+        (Place::Defined(class), Place::Defined(instance))
+            if inherit_instance_contract && !class.origin.is_declared() && !is_descriptor =>
+        {
+            instance
+        }
         (Place::Defined(place), _) | (_, Place::Defined(place)) => place,
         (Place::Undefined, Place::Undefined) => return None,
     };
     if matches!(own_place.ty, Type::TypeAlias(_)) {
         return None;
     }
-    let qualifiers = class_member.qualifiers | instance_member.qualifiers;
-    let is_class_var = qualifiers.contains(TypeQualifiers::CLASS_VAR);
-    let is_descriptor = has_descriptor_method && !is_class_var;
     // A bare mutable `ClassVar` promises the public type inferred from its initializer.
     let inferred_class_var = is_class_var
         && !qualifiers.contains(TypeQualifiers::FINAL)
