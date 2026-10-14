@@ -661,15 +661,10 @@ impl<'db> Type<'db> {
     ) -> bool {
         // For assignability, a later bound like `T ≤ object` can prove that an earlier
         // gradual bound like `T ≤ Any` holds. Collect both before looking for a counterexample.
-        let constraints = ConstraintSetBuilder::new();
-        self.when_constraint_set_assignable_to(
-            db,
-            env,
-            target,
-            constraints.unlimited(),
-            TypeVarSet::All,
-        )
-        .is_always_satisfied_in_isolation(db, env)
+        // Validating a generic receiver's bound can require this same relation again. Use the
+        // cached query so its existing cycle handling also covers construction-time solving.
+        self.when_constraint_set_assignable_to_owned(db, env, target, TypeVarSet::All)
+            .query(|_constraints, when| when.is_always_satisfied_in_isolation(db, env))
     }
 
     /// Return true if this type is a subtype of `target` for every specialization of the type
