@@ -222,6 +222,31 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             .map_continue(|satisfiable| !satisfiable)
     }
 
+    /// Checks for a satisfiable path including the type variables' declared bounds and constraints,
+    /// stopping at the first valid path. Reaching a computation limit leaves the result unknown.
+    pub(super) fn has_valid_solution(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
+        node: NodeId,
+        path: &mut PathAssignments,
+    ) -> ControlFlow<ProjectionError, bool> {
+        let validations = storage
+            .node_supports(node)
+            .map(|supports| supports.validation.clone())
+            .map(|support| Validations::from_support(db, env, storage, self.inferable, &support));
+        self.node_is_satisfiable_on_path(
+            db,
+            env,
+            storage,
+            path,
+            Polarity::Positive,
+            node,
+            validations.as_ref(),
+        )
+    }
+
     /// Visit a BDD node and all of its descendants. We will add pending candidate solutions for
     /// any satisfiable path we discover from the node.
     #[expect(clippy::too_many_arguments)]
@@ -231,12 +256,12 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
-        all_typevars: Option<&Support>,
+        validation_support: Option<&Support>,
         polarity: Polarity,
         node: NodeId,
     ) -> ControlFlow<ProjectionError> {
-        let validations = all_typevars.map(|all_typevars| {
-            Validations::from_support(db, env, storage, self.inferable, all_typevars)
+        let validations = validation_support.map(|validation_support| {
+            Validations::from_support(db, env, storage, self.inferable, validation_support)
         });
         let validations = validations.as_ref();
         self.remaining_failed_paths = None;
@@ -1032,8 +1057,8 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         // Test the negation from an empty path: the evidence path may itself constrain a fixed
         // typevar, but the declared bound has to hold for every allowed specialization of it.
         let validations = storage
-            .node_support(node)
-            .cloned()
+            .node_supports(node)
+            .map(|supports| supports.validation.clone())
             .map(|support| Validations::from_support(db, env, storage, self.inferable, &support));
         let mut relation_path = node.path_assignments(db, env, storage, &source_orders);
         let has_counterexample = self
@@ -2143,39 +2168,24 @@ impl<'db> Validations<'db> {
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
-        all_typevars: &Support,
+        validation_support: &Support,
     ) -> Self {
         let mut result = Self::default();
-        let mut typevar_queue = all_typevars.clone();
-        let mut seen_typevars = Support::default();
-        while let Some(typevar) = typevar_queue.pop() {
-            seen_typevars.insert(typevar);
+        for typevar in validation_support.iter() {
             let bound_typevar = storage.typevar_data(typevar);
-            if !bound_typevar.is_inferable(db, inferable) {
-                continue;
+            if bound_typevar.is_inferable(db, inferable) {
+                result.add_typevar(db, env, storage, inferable, bound_typevar);
             }
-            result.add_typevar(
-                db,
-                env,
-                storage,
-                inferable,
-                &mut typevar_queue,
-                &mut seen_typevars,
-                bound_typevar,
-            );
         }
         result
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn add_typevar(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
-        typevar_queue: &mut Support,
-        seen_typevars: &mut Support,
         bound_typevar: BoundTypeVarInstance<'db>,
     ) {
         let Some(bound_or_constraints) = bound_typevar.typevar(db).bound_or_constraints(db, env)
@@ -2183,26 +2193,19 @@ impl<'db> Validations<'db> {
             return;
         };
         match bound_or_constraints {
-            TypeVarBoundOrConstraints::UpperBound(bound) => self.add_upper_bound(
-                db,
-                env,
-                storage,
-                inferable,
-                typevar_queue,
-                seen_typevars,
-                bound_typevar,
-                bound,
-            ),
-            TypeVarBoundOrConstraints::Constraints(declared_constraints) => self.add_constrained(
-                db,
-                env,
-                storage,
-                inferable,
-                typevar_queue,
-                seen_typevars,
-                bound_typevar,
-                declared_constraints,
-            ),
+            TypeVarBoundOrConstraints::UpperBound(bound) => {
+                self.add_upper_bound(db, env, storage, inferable, bound_typevar, bound);
+            }
+            TypeVarBoundOrConstraints::Constraints(declared_constraints) => {
+                self.add_constrained(
+                    db,
+                    env,
+                    storage,
+                    inferable,
+                    bound_typevar,
+                    declared_constraints,
+                );
+            }
         }
     }
 
@@ -2210,38 +2213,22 @@ impl<'db> Validations<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        typevar_queue: &mut Support,
-        seen_typevars: &mut Support,
         constraints: impl Iterator<Item = Result<AtomicConstraint<'db>, UnsatisfiableBound>>,
     ) -> ValidationConstraints {
-        let constraints: ValidationConstraints = constraints
+        constraints
             .map(Result::ok)
             .map(|constraint| {
                 constraint.map(|constraint| storage.intern_atomic_constraint(db, env, constraint))
             })
-            .collect();
-
-        // If any typevars are mentioned in the upper bound, we have to validate them too.
-        // TODO: Consider calculating this at construction time, so that here we have a fixed
-        // set of typevars to check.
-        for constraint in constraints.iter().flatten() {
-            let constraint_support = storage.constraint_support(constraint.into_inner());
-            let new_typevars = constraint_support - &*seen_typevars;
-            *typevar_queue |= &new_typevars;
-        }
-
-        constraints
+            .collect()
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn add_upper_bound(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
-        typevar_queue: &mut Support,
-        seen_typevars: &mut Support,
         bound_typevar: BoundTypeVarInstance<'db>,
         bound: Type<'db>,
     ) {
@@ -2254,27 +2241,17 @@ impl<'db> Validations<'db> {
                 bound,
                 inferable,
             );
-            let constraints = Self::intern_typevar_constraints(
-                db,
-                env,
-                storage,
-                typevar_queue,
-                seen_typevars,
-                constraints,
-            );
+            let constraints = Self::intern_typevar_constraints(db, env, storage, constraints);
             UpperBound { constraints }
         });
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn add_constrained(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
-        typevar_queue: &mut Support,
-        seen_typevars: &mut Support,
         bound_typevar: BoundTypeVarInstance<'db>,
         declared_constraints: TypeVarConstraints<'db>,
     ) {
@@ -2291,14 +2268,8 @@ impl<'db> Validations<'db> {
                         constrained_ty,
                         inferable,
                     );
-                    let constraints = Self::intern_typevar_constraints(
-                        db,
-                        env,
-                        storage,
-                        typevar_queue,
-                        seen_typevars,
-                        constraints,
-                    );
+                    let constraints =
+                        Self::intern_typevar_constraints(db, env, storage, constraints);
                     DeclaredConstraint {
                         constraints,
                         constrained_ty,

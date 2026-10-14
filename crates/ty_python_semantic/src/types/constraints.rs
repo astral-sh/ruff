@@ -109,7 +109,7 @@ use ty_python_core::rank::RankBitBox;
 use ty_static::EnvVars;
 
 use crate::types::constraints::projection::{ProjectionError, SolutionBudget};
-use crate::types::constraints::support::{Support, SupportId};
+use crate::types::constraints::support::{ConstraintSupports, Support, SupportId};
 use crate::types::generics::{GenericContext, Specialization};
 use crate::types::relation::TypeVarEvaluation;
 use crate::types::typevar::{
@@ -329,7 +329,7 @@ struct OwnedConstraintSetInner<'db> {
     nodes: Box<[InteriorNodeData]>,
     node_supports: Box<[SupportId]>,
     node_indices: RankBitBox,
-    supports: Box<[Support]>,
+    supports: Box<[ConstraintSupports]>,
     support_indices: RankBitBox,
     /// A dense, canonical source-order tree whose IDs are independent of sidecar construction
     /// history.
@@ -1044,32 +1044,14 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         let Self::Valid(diagram) = self else {
             return self;
         };
-        fn collect(
-            storage: &ConstraintSetStorage<'_>,
-            node: NodeId,
-            seen: &mut FxHashSet<ConstraintId>,
-            locals: &mut Support,
-        ) {
-            node.for_each_unique_constraint(storage, &mut |id| {
-                if seen.insert(id)
-                    && let Constraint::Existential(existential) = storage.constraint_data(id)
-                {
-                    *locals |= &existential.locals;
-                    collect(storage, existential.body, seen, locals);
-                }
-            });
-        }
         if diagram.node.is_terminal() {
             return self;
         }
         let storage = diagram.builder.storage.borrow();
-        let mut locals = Support::default();
-        collect(
-            &storage,
-            diagram.node,
-            &mut FxHashSet::default(),
-            &mut locals,
-        );
+        let Some(supports) = storage.node_supports(diagram.node) else {
+            return self;
+        };
+        let locals = &supports.quantified;
         let variables = || locals.iter().map(|id| storage.typevar_data(id));
         let Some(min_freshness) = variables().map(|var| var.freshness(db)).min() else {
             return self;
@@ -1078,10 +1060,10 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
             .map(|var| var.freshness(db))
             .max()
             .unwrap_or(min_freshness);
-        let max_freshness = storage
-            .node_support(diagram.node)
-            .into_iter()
-            .flat_map(Support::iter)
+        let max_freshness = supports
+            .occurrences
+            .iter()
+            .chain(supports.validation.iter())
             .map(|id| storage.typevar_data(id).freshness(db))
             .chain(diagram.builder.signature_typevar_freshness.get())
             .fold(max_local_freshness, TypeVarNonce::max);
@@ -1207,6 +1189,43 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
 }
 
 impl<'db, 'c> ConstraintDiagram<'db, 'c> {
+    fn evaluate_closed(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        locals: TypeVarSet<'db>,
+        support: &Support,
+        budget: &ConstructionBudget,
+    ) -> Result<Option<bool>, ProjectionError> {
+        let mut storage = self.builder.storage.borrow_mut();
+        // A closed body cannot constrain the surrounding BDD. Declared-domain dependencies
+        // are included in free support when the constraints are constructed.
+        if storage.node_supports(self.node).is_none_or(|supports| {
+            !supports.free.is_complete() || supports.free.contains_more_than(support)
+        }) {
+            return Ok(None);
+        }
+        let limits = SolutionLimits::bounded(SolutionBudget::default(), budget);
+        let source_orders = storage.calculate_source_orders(self.source_order);
+        let (mut walker, mut path) = SolutionWalker::for_node(
+            db,
+            env,
+            &mut storage,
+            source_orders,
+            locals,
+            limits,
+            self.node,
+        );
+        // Incomplete solving is not evidence for either terminal.
+        match walker.has_valid_solution(db, env, &mut storage, self.node, &mut path) {
+            ControlFlow::Continue(satisfied) => Ok(Some(satisfied)),
+            ControlFlow::Break(ProjectionError::ConstructionBudgetExceeded) => {
+                Err(ProjectionError::ConstructionBudgetExceeded)
+            }
+            ControlFlow::Break(_) => Ok(None),
+        }
+    }
+
     fn freshen_quantified_typevars_impl(
         self,
         db: &'db dyn Db,
@@ -1385,6 +1404,16 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
                 _ => {}
             }
         }
+        let to_remove_support = Support::from_typevar_set(db, &mut storage, to_remove);
+        drop(storage);
+        match self.evaluate_closed(db, env, to_remove, &to_remove_support, budget) {
+            Ok(Some(satisfied)) => {
+                return (ConstraintSet::from_bool(builder, satisfied), inferable);
+            }
+            Err(_) => return (ConstraintSet::BudgetExceeded, inferable),
+            Ok(None) => {}
+        }
+        let mut storage = builder.storage.borrow_mut();
         let Ok(projection) = self.node.exists(
             db,
             env,
@@ -1633,7 +1662,7 @@ struct ConstraintSetStorage<'db> {
     /// The BDD nodes that appear in any of the constraint sets constructed in this builder.
     nodes: InternedArena<NodeId, InteriorNodeData, BuilderNode>,
 
-    supports: IndexVec<SupportId, Support>,
+    supports: IndexVec<SupportId, ConstraintSupports>,
     constraint_supports: IndexVec<ConstraintId, SupportId>,
 
     /// The fewest atoms that must be true to satisfy each node, computed lazily for coverage
@@ -1919,59 +1948,68 @@ impl<'db> ConstraintSetStorage<'db> {
         id
     }
 
-    /// Interns the free type variables in a constraint bound in a stable order.
-    fn intern_mentioned_typevars_in_type(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        support: &mut Support,
-    ) {
-        let (typevars, skipped_lazy) = ty.free_typevars(db, env);
-        *support |= &Support::from_typevar_set(db, self, typevars);
-        if skipped_lazy {
-            support.mark_incomplete();
-        }
-    }
-
-    /// Interns all of the typevars mentioned in a constraint in a stable order.
+    /// Collects occurrence, validation, and free-variable supports for a constraint.
     fn intern_constraint_typevars(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         constraint: &Constraint<'db>,
-    ) -> Support {
-        let mut support = Support::default();
-        match constraint {
-            Constraint::Atomic(AtomicConstraint::ConcreteLower(constraint)) => {
-                support.insert(self.intern_typevar(db, constraint.typevar));
-                self.intern_mentioned_typevars_in_type(db, env, constraint.bound, &mut support);
-            }
-            Constraint::Atomic(AtomicConstraint::ConcreteUpper(constraint)) => {
-                support.insert(self.intern_typevar(db, constraint.typevar));
-                self.intern_mentioned_typevars_in_type(db, env, constraint.bound, &mut support);
-            }
-            Constraint::Atomic(AtomicConstraint::ConcreteEquivalence(constraint)) => {
-                support.insert(self.intern_typevar(db, constraint.typevar));
-                self.intern_mentioned_typevars_in_type(db, env, constraint.bound, &mut support);
-            }
-            Constraint::Atomic(AtomicConstraint::TypeVarRange(constraint)) => {
-                support.insert(self.intern_typevar(db, constraint.left));
-                support.insert(self.intern_typevar(db, constraint.right));
-            }
-            Constraint::Atomic(AtomicConstraint::TypeVarEquivalence(constraint)) => {
-                support.insert(self.intern_typevar(db, constraint.left));
-                support.insert(self.intern_typevar(db, constraint.right));
-            }
+    ) -> ConstraintSupports {
+        let types = match constraint {
+            Constraint::Atomic(atomic) => match atomic {
+                AtomicConstraint::ConcreteLower(bound) => {
+                    [Type::TypeVar(bound.typevar), bound.bound]
+                }
+                AtomicConstraint::ConcreteUpper(bound) => {
+                    [Type::TypeVar(bound.typevar), bound.bound]
+                }
+                AtomicConstraint::ConcreteEquivalence(bound) => {
+                    [Type::TypeVar(bound.typevar), bound.bound]
+                }
+                AtomicConstraint::TypeVarRange(bound) => {
+                    [Type::TypeVar(bound.left), Type::TypeVar(bound.right)]
+                }
+                AtomicConstraint::TypeVarEquivalence(bound) => {
+                    [Type::TypeVar(bound.left), Type::TypeVar(bound.right)]
+                }
+            },
             Constraint::Existential(existential) => {
-                // The body of an existential is stored in `storage`, and will have already been
-                // interned. And locals only have to be interned if they are mentioned in the body.
-                // All we have to do is update `support` to include the existential's (already
-                // calculated) support.
-                support |= self.node_support(existential.body);
+                let mut supports = self
+                    .node_supports(existential.body)
+                    .cloned()
+                    .unwrap_or_default();
+                supports.quantified |= &existential.locals;
+                supports.free = &supports.free - &existential.locals;
+                return supports;
+            }
+        };
+        let mut supports = ConstraintSupports::default();
+        for ty in types {
+            let collected = ty.free_typevars(db, env);
+            for (result, variables, incomplete) in [
+                (
+                    &mut supports.occurrences,
+                    collected.occurrences,
+                    collected.occurrences_incomplete,
+                ),
+                (
+                    &mut supports.validation,
+                    collected.validation,
+                    collected.validation_incomplete,
+                ),
+                (
+                    &mut supports.free,
+                    collected.free,
+                    collected.free_incomplete,
+                ),
+            ] {
+                *result |= &Support::from_typevar_set(db, self, variables);
+                if incomplete {
+                    result.mark_incomplete();
+                }
             }
         }
-        support
+        supports
     }
 
     fn intern_constraint(
@@ -2006,11 +2044,12 @@ impl<'db> ConstraintSetStorage<'db> {
             return id;
         }
 
-        let mut support = Support::default();
-        support |= self.constraint_support(data.constraint);
-        support |= self.node_support(data.if_true);
-        support |= self.node_support(data.if_uncertain);
-        support |= self.node_support(data.if_false);
+        let mut support = self
+            .support_data(self.constraint_support_id(data.constraint))
+            .clone();
+        support |= self.node_supports(data.if_true);
+        support |= self.node_supports(data.if_uncertain);
+        support |= self.node_supports(data.if_false);
         let support = self.intern_support(support);
 
         self.nodes.insert(BuilderNode { data, support })
@@ -2197,7 +2236,7 @@ impl<'db> ConstraintSetStorage<'db> {
         result
     }
 
-    fn intern_support(&mut self, data: Support) -> SupportId {
+    fn intern_support(&mut self, data: ConstraintSupports) -> SupportId {
         let id = self.supports.push(data);
         self.adjusted_support_id(id)
     }
@@ -2214,7 +2253,7 @@ impl<'db> ConstraintSetStorage<'db> {
         self.typevars[typevar]
     }
 
-    fn support_data(&self, support: SupportId) -> &Support {
+    fn support_data(&self, support: SupportId) -> &ConstraintSupports {
         if let Some(compacted) = &self.compacted {
             let index = support.index();
             let split = compacted.support_indices.len();
@@ -2241,7 +2280,9 @@ impl<'db> ConstraintSetStorage<'db> {
     }
 
     fn constraint_support(&self, constraint: ConstraintId) -> &Support {
-        self.support_data(self.constraint_support_id(constraint))
+        &self
+            .support_data(self.constraint_support_id(constraint))
+            .occurrences
     }
 
     fn constraint_mentions_typevars(
@@ -2272,6 +2313,11 @@ impl<'db> ConstraintSetStorage<'db> {
     }
 
     fn node_support(&self, node: NodeId) -> Option<&Support> {
+        self.node_supports(node)
+            .map(|supports| &supports.occurrences)
+    }
+
+    fn node_supports(&self, node: NodeId) -> Option<&ConstraintSupports> {
         self.node_support_id(node)
             .map(|support| self.support_data(support))
     }
@@ -2402,7 +2448,12 @@ impl<'db> ConstraintSetStorage<'db> {
         // Keep existing destination IDs, and omit typevars used only by discarded constraints.
         let mut referenced_typevars = Support::default();
         for support in &inner.constraint_supports {
-            referenced_typevars |= &inner.supports[inner.retained_support_index(*support)];
+            referenced_typevars |=
+                &inner.supports[inner.retained_support_index(*support)].occurrences;
+            referenced_typevars |=
+                &inner.supports[inner.retained_support_index(*support)].validation;
+            referenced_typevars |=
+                &inner.supports[inner.retained_support_index(*support)].quantified;
         }
         for typevar in referenced_typevars.iter() {
             self.intern_typevar(db, inner.typevars[typevar]);
@@ -2842,7 +2893,7 @@ impl<'db> UpperBound<'db> {
             // R implements SupportsMul[R, R], setting T = U = R proves
             // R | T ≤ SupportsMul[T, U]. Solving this relation recursively can
             // keep nesting SupportsMul in its own result type.
-            let (variables, _) = clause.free_typevars(db, env);
+            let variables = clause.free_typevars(db, env).occurrences;
             if let Some(context) = GenericContext::try_from_typevar_instances(
                 db,
                 env,
@@ -4796,7 +4847,9 @@ impl<'db> CandidateSolutions<'db> {
         let mut walker = walker
             .with_unspecialized_type_var_policy(unspecialized_type_var_policy)
             .with_search(search);
-        let node_support = storage.node_support(node).cloned();
+        let node_support = storage
+            .node_supports(node)
+            .map(|supports| supports.validation.clone());
         walker
             .visit_node(
                 db,
@@ -6387,13 +6440,26 @@ mod tests {
         let build = builder.unlimited();
         let set = create_constraint(db, build, t, KnownClass::Int);
         let remove = TypeVarSet::from_typevars(db, [t]);
-        let project = |build| set.reduce_inferable(db, &env, build, remove, remove);
+        // Exercise projection directly. Quantifying this closed body can skip projection
+        // altogether by checking whether it has a solution.
+        let diagram = set.diagram().unwrap();
+        let project = |budget: &ConstructionBudget| {
+            diagram.node.exists(
+                db,
+                &env,
+                &mut builder.storage.borrow_mut(),
+                remove,
+                remove,
+                diagram.source_order,
+                budget,
+            )
+        };
         let budget = ConstructionBudget::Limited(Cell::new(1));
         assert_matches!(
-            project(builder.with_budget(&budget)),
-            ConstraintSet::BudgetExceeded
+            project(&budget),
+            Err(ProjectionError::ConstructionBudgetExceeded)
         );
-        assert!(project(build).is_trivially_always_satisfied());
+        assert_eq!(project(build.budget).unwrap().node, ALWAYS_TRUE);
     }
 
     #[test]
@@ -6593,7 +6659,9 @@ mod tests {
             t,
             actual_bound,
         ));
-        let support = storage.intern_constraint_typevars(db, &env, &data.into());
+        let support = storage
+            .intern_constraint_typevars(db, &env, &data.into())
+            .occurrences;
         let mentioned = support
             .iter()
             .map(|typevar| storage.typevar_data(typevar))
@@ -6651,7 +6719,9 @@ mod tests {
                 t,
                 u,
             ));
-            let support = storage.intern_constraint_typevars(db, &env, &data.into());
+            let support = storage
+                .intern_constraint_typevars(db, &env, &data.into())
+                .occurrences;
             let mentioned = support
                 .iter()
                 .map(|typevar| storage.typevar_data(typevar))
@@ -6665,7 +6735,7 @@ mod tests {
     #[test]
     fn validity_closes_over_typevars_in_declared_upper_bounds() {
         // Both evidence paths violate `T ≤ U ≤ int`. `U` occurs only in `T`'s declared upper bound,
-        // so rejecting them requires validity traversal to add `U` to its worklist.
+        // so rejecting them requires including the transitive declaration dependency on `U`.
         let db = setup_db();
         let db = &db;
         let env = db.program_environment();

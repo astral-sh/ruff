@@ -8638,7 +8638,7 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
             && let [binding] = callable.overloads.as_mut_slice()
             && let Some(context) = binding.signature.generic_context
         {
-            let free = self.return_ty.free_typevars(db, self.env).0;
+            let free = self.return_ty.free_typevars(db, self.env).occurrences;
             if context.variables(db).any(|var| var.is_inferable(db, free))
                 // An indeterminate unpack may change which argument binds to a parameter.
                 && sub_arguments.iter().all(|arg| match arg {
@@ -8650,7 +8650,7 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
                 })
                 // Substitution would also specialize the callback if the wrapper returns P.
                 // Enforcing the wrapper's own bounds requires solving both calls together.
-                && !self.signature.return_ty.free_typevars(db, self.env).0.iter(db).any(|var| {
+                && !self.signature.return_ty.free_typevars(db, self.env).occurrences.iter(db).any(|var| {
                     var.is_same_typevar_as(db, paramspec)
                         || var.typevar(db).bound_or_constraints(db, self.env).is_some()
                 })
