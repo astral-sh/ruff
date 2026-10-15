@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 
 use itertools::Itertools;
 
-use super::GenericAlias;
+use super::ClassSpecialization;
 use super::class::{
     ClassInstanceFlags, DynamicClassLiteral, DynamicEnumLiteral, DynamicNamedTupleLiteral,
     DynamicTypedDictLiteral, StaticClassLiteral,
@@ -686,10 +686,10 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
             }
         }
 
-        fn visit_generic_alias_type(
+        fn visit_class_specialization(
             &self,
             db: &'db dyn Db,
-            alias: crate::types::GenericAlias<'db>,
+            alias: crate::types::ClassSpecialization<'db>,
         ) {
             let specialization = alias.specialization(db);
             if specialization.materialization_kind(db).is_some() {
@@ -1128,7 +1128,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let env = self.env;
         let source = ty.as_nominal_instance()?;
         let source_class = source.class(db, env);
-        let source_alias = source_class.into_generic_alias()?;
+        let source_alias = source_class.into_class_specialization()?;
 
         let source_arguments = source_alias.specialization(db).types(db);
         let nominal = try_constraint!(nominally_satisfied.diagram());
@@ -1621,7 +1621,7 @@ enum NominalInstanceRepr<'db> {
     Object,
     SysVersionInfo,
     ExactTuple(TupleType<'db>),
-    Generic(GenericAlias<'db>),
+    Generic(ClassSpecialization<'db>),
     Static(StaticClassLiteral<'db>),
     Dynamic(DynamicClassLiteral<'db>),
     DynamicNamedTuple(DynamicNamedTupleLiteral<'db>),

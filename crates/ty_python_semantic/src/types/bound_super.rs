@@ -420,7 +420,7 @@ impl<'db> BoundSuperType<'db> {
     ) -> Option<Self> {
         let widen_class = |class| match class {
             ClassType::NonGeneric(_) => Some(class),
-            ClassType::Generic(alias) => widen(alias.into()).to_class_type(db),
+            ClassType::Generic(_) => widen(class.into()).to_class_type(db),
         };
         let pivot = match self.pivot_class(db) {
             ClassBase::Class(class) => ClassBase::Class(widen_class(class)?),

@@ -14,10 +14,10 @@ use crate::{
         TypeOrigin,
     },
     types::{
-        ApplySpecialization, ApplyTypeMappingVisitor, ClassLiteral, CycleDetector, DynamicType,
-        GenericAlias, GenericContext, InstanceProjection, IntersectionType, KnownClass,
-        KnownInstanceType, MaterializationKind, Parameter, Parameters, RecursiveType, Signature,
-        Specialization, Type, TypeAliasType, TypeContext, TypeMapping, TypeVarVariance,
+        ApplySpecialization, ApplyTypeMappingVisitor, ClassLiteral, ClassSpecialization,
+        CycleDetector, DynamicType, GenericContext, InstanceProjection, IntersectionType,
+        KnownClass, KnownInstanceType, MaterializationKind, Parameter, Parameters, RecursiveType,
+        Signature, Specialization, Type, TypeAliasType, TypeContext, TypeMapping, TypeVarVariance,
         UnionBuilder, UnionType, any_over_type, any_over_type_including_alias_arguments,
         binding_type,
         cyclic::TypeIdentity,
@@ -2081,7 +2081,11 @@ impl<'db> Type<'db> {
                     );
                 }
 
-                fn visit_generic_alias_type(&self, db: &'db dyn Db, alias: GenericAlias<'db>) {
+                fn visit_class_specialization(
+                    &self,
+                    db: &'db dyn Db,
+                    alias: ClassSpecialization<'db>,
+                ) {
                     for ty in alias.specialization(db).types(db) {
                         self.visit_type(db, *ty);
                     }

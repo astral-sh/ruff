@@ -405,27 +405,29 @@ impl<'db> CodeGeneratorKind<'db> {
     }
 }
 
-/// A specialization of a generic class with a particular assignment of types to typevars.
+/// A generic class and an assignment of types to its type parameters.
+///
+/// This describes the specialization, independently of the kind of Python object it represents.
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
-pub struct GenericAlias<'db> {
+pub struct ClassSpecialization<'db> {
     #[returns(copy)]
     pub(crate) origin: StaticClassLiteral<'db>,
     #[returns(copy)]
     pub(crate) specialization: Specialization<'db>,
 }
 
-pub(super) fn walk_generic_alias<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
+pub(super) fn walk_class_specialization<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
     db: &'db dyn Db,
-    alias: GenericAlias<'db>,
+    class: ClassSpecialization<'db>,
     visitor: &V,
 ) {
-    walk_specialization(db, alias.specialization(db), visitor);
+    walk_specialization(db, class.specialization(db), visitor);
 }
 
 // The Salsa heap is tracked separately.
-impl get_size2::GetSize for GenericAlias<'_> {}
+impl get_size2::GetSize for ClassSpecialization<'_> {}
 
-impl<'db> GenericAlias<'db> {
+impl<'db> ClassSpecialization<'db> {
     /// Merge two cycle iterations that specialize the same class origin.
     ///
     /// A semantic union of these class objects is not a valid class base. Keep the shared class
@@ -511,13 +513,7 @@ impl<'db> GenericAlias<'db> {
     }
 }
 
-impl<'db> From<GenericAlias<'db>> for Type<'db> {
-    fn from(alias: GenericAlias<'db>) -> Type<'db> {
-        Type::GenericAlias(alias)
-    }
-}
-
-impl<'db> VarianceInferable<'db> for GenericAlias<'db> {
+impl<'db> VarianceInferable<'db> for ClassSpecialization<'db> {
     fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         let db = context.db;
         match self.specialization(db).tuple(db) {
@@ -533,17 +529,21 @@ impl<'db> VarianceInferable<'db> for GenericAlias<'db> {
                 };
                 VarianceTerm::join(db, elements.map(|ty| ty.build_variance_term(context)))
             }
-            None => VarianceTerm::variable(db, VarianceOrigin::GenericAlias(self), context.typevar),
+            None => VarianceTerm::variable(
+                db,
+                VarianceOrigin::ClassSpecialization(self),
+                context.typevar,
+            ),
         }
     }
 }
 
 #[salsa::tracked]
-impl<'db> GenericAlias<'db> {
-    /// Resolve this alias's ancestors in MRO order with its type arguments applied.
+impl<'db> ClassSpecialization<'db> {
+    /// Resolve this class's ancestors in MRO order with its type arguments applied.
     #[salsa::tracked(
         returns(as_ref),
-        cycle_initial=|db, _, _, alias: GenericAlias<'db>| {
+        cycle_initial=|db, _, _, alias: ClassSpecialization<'db>| {
             Err(Box::new(StaticMroError::cycle(db, alias.origin(db))))
         },
         heap_size=ruff_memory_usage::heap_size
@@ -553,7 +553,10 @@ impl<'db> GenericAlias<'db> {
         db: &'db dyn Db,
     ) -> Result<Box<[ClassBase<'db>]>, Box<StaticMroError<'db>>> {
         let origin = self.origin(db);
-        tracing::trace!("GenericAlias::try_mro_ancestors: {}", origin.name(db));
+        tracing::trace!(
+            "ClassSpecialization::try_mro_ancestors: {}",
+            origin.name(db)
+        );
         if let Some(ancestors) = self.try_specialize_origin_mro(db) {
             return Ok(ancestors);
         }
@@ -566,7 +569,7 @@ impl<'db> GenericAlias<'db> {
         .map_err(Box::new)
     }
 
-    /// Reuse a known class's unspecialized MRO to compute this alias's ancestors.
+    /// Reuse a known class's unspecialized MRO to compute this class's ancestors.
     ///
     /// For example, in the MRO of `list[str]`, `MutableSequence[_T]` becomes
     /// `MutableSequence[str]` while `Container[Any]` stays unchanged.
@@ -1256,7 +1259,7 @@ pub enum ClassType<'db> {
     // should use `StaticClassLiteral::default_specialization` instead of assuming
     // `ClassType::NonGeneric`.
     NonGeneric(ClassLiteral<'db>),
-    Generic(GenericAlias<'db>),
+    Generic(ClassSpecialization<'db>),
 }
 
 #[salsa::tracked]
@@ -1270,7 +1273,7 @@ impl<'db> ClassType<'db> {
         matches!(self, Self::Generic(_))
     }
 
-    pub(super) const fn into_generic_alias(self) -> Option<GenericAlias<'db>> {
+    pub(super) const fn into_class_specialization(self) -> Option<ClassSpecialization<'db>> {
         match self {
             Self::NonGeneric(_) => None,
             Self::Generic(generic) => Some(generic),
@@ -1333,7 +1336,7 @@ impl<'db> ClassType<'db> {
 
     /// Returns the specialization carried by a generic alias, or `None` for a non-generic class.
     pub(crate) fn specialization(self, db: &'db dyn Db) -> Option<Specialization<'db>> {
-        self.into_generic_alias()
+        self.into_class_specialization()
             .map(|alias| alias.specialization(db))
     }
 
@@ -1725,13 +1728,13 @@ impl<'db> ClassType<'db> {
         let other_generic_bases: Vec<_> = other
             .iter_mro(db)
             .filter_map(ClassBase::into_class)
-            .filter_map(ClassType::into_generic_alias)
+            .filter_map(ClassType::into_class_specialization)
             .collect();
 
         for self_alias in self
             .iter_mro(db)
             .filter_map(ClassBase::into_class)
-            .filter_map(ClassType::into_generic_alias)
+            .filter_map(ClassType::into_class_specialization)
         {
             for other_alias in &other_generic_bases {
                 if self_alias.origin(db) == other_alias.origin(db)
@@ -2523,8 +2526,8 @@ impl<'db> ClassType<'db> {
     }
 }
 
-impl<'db> From<GenericAlias<'db>> for ClassType<'db> {
-    fn from(generic: GenericAlias<'db>) -> ClassType<'db> {
+impl<'db> From<ClassSpecialization<'db>> for ClassType<'db> {
+    fn from(generic: ClassSpecialization<'db>) -> ClassType<'db> {
         ClassType::Generic(generic)
     }
 }
@@ -2551,7 +2554,7 @@ impl<'db> From<ClassType<'db>> for Type<'db> {
     fn from(class: ClassType<'db>) -> Type<'db> {
         match class {
             ClassType::NonGeneric(non_generic) => non_generic.into(),
-            ClassType::Generic(generic) => generic.into(),
+            ClassType::Generic(generic) => Type::GenericAlias(generic),
         }
     }
 }
@@ -2640,7 +2643,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         result.or(db, self.constraints, || {
             source
                 .iter_explicit_ancestors(db, self.env)
-                .filter_map(ClassType::into_generic_alias)
+                .filter_map(ClassType::into_class_specialization)
                 .filter(|ancestor| ancestor.origin(db) == origin)
                 .when_any(db, self.constraints, |ancestor| {
                     self.check_specialization_pair(
