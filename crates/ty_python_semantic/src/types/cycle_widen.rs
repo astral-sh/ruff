@@ -264,6 +264,7 @@ fn has_widening_children<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
         Type::Union(_)
         | Type::Intersection(_)
         | Type::SpecializedClass(_)
+        | Type::GenericAlias(_)
         | Type::Callable(_)
         | Type::FunctionLiteral(_)
         | Type::BoundMethod(_)
