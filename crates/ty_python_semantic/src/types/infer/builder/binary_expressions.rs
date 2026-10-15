@@ -33,6 +33,7 @@ fn is_union_type_operand(ty: Type<'_>) -> bool {
         Type::ClassLiteral(_)
             | Type::SubclassOf(_)
             | Type::SpecializedClass(_)
+            | Type::GenericAlias(_)
             | Type::SpecialForm(_)
             | Type::KnownInstance(
                 KnownInstanceType::UnionType(_)
@@ -1238,13 +1239,19 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             // that custom method as we'd take one of the earlier branches.
             // This seems like it's probably rare enough that it's acceptable, however.
             (
-                Type::ClassLiteral(..) | Type::SpecializedClass(..) | Type::SubclassOf(..),
+                Type::ClassLiteral(..)
+                | Type::SpecializedClass(..)
+                | Type::SubclassOf(..)
+                | Type::GenericAlias(_),
                 _,
                 ast::Operator::BitOr,
             )
             | (
                 _,
-                Type::ClassLiteral(..) | Type::SpecializedClass(..) | Type::SubclassOf(..),
+                Type::ClassLiteral(..)
+                | Type::SpecializedClass(..)
+                | Type::SubclassOf(..)
+                | Type::GenericAlias(_),
                 ast::Operator::BitOr,
             ) => Type::try_call_bin_op_with_policy(
                 db,
@@ -1281,6 +1288,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 | Type::NominalInstance(_)
                 | Type::ProtocolInstance(_)
                 | Type::SpecialForm(_)
+                | Type::GenericAlias(_)
                 | Type::KnownInstance(_)
                 | Type::PropertyInstance(_)
                 | Type::SlotDescriptor(_)
@@ -1309,6 +1317,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 | Type::NominalInstance(_)
                 | Type::ProtocolInstance(_)
                 | Type::SpecialForm(_)
+                | Type::GenericAlias(_)
                 | Type::KnownInstance(_)
                 | Type::PropertyInstance(_)
                 | Type::SlotDescriptor(_)

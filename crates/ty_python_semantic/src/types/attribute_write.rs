@@ -541,6 +541,13 @@ pub(super) fn attribute_write_requirement<'db>(
         Type::ClassLiteral(..) | Type::SpecializedClass(..) => {
             member_attribute_write_requirement(db, env, object_ty, attribute, None)
         }
+        Type::GenericAlias(alias) => member_attribute_write_requirement(
+            db,
+            env,
+            Type::SpecializedClass(alias),
+            attribute,
+            None,
+        ),
 
         Type::ModuleLiteral(module) => {
             let resolved_module = module.module(db);
@@ -624,7 +631,10 @@ pub(super) fn nested_class_instance_override<'db>(
     receiver: Option<Type<'db>>,
 ) -> Option<PlaceAndQualifiers<'db>> {
     let class = match object_ty {
-        Type::ClassLiteral(_) | Type::SpecializedClass(_) | Type::SubclassOf(_) => object_ty
+        Type::ClassLiteral(_)
+        | Type::SpecializedClass(_)
+        | Type::GenericAlias(_)
+        | Type::SubclassOf(_) => object_ty
             .to_meta_type(db, env)
             .to_instance_approximation(db, env)?
             .nominal_class(db, env)?,
@@ -1218,6 +1228,9 @@ pub(super) fn assignment_attribute_members<'db>(
     object_ty: Type<'db>,
     attribute: &str,
 ) -> Option<AssignmentAttributeMembers<'db>> {
+    if let Type::GenericAlias(alias) = object_ty {
+        return assignment_attribute_members(db, env, Type::SpecializedClass(alias), attribute);
+    }
     // Precise `functools.partial` instances synthesize a refined `__call__` member instead of
     // using the broad signature from typeshed.
     let type_member = if attribute == "__call__"
@@ -1254,6 +1267,7 @@ pub(super) fn assignment_attribute_members<'db>(
             | Type::ProtocolInstance(_)
             | Type::LiteralValue(..)
             | Type::SpecialForm(..)
+            | Type::GenericAlias(..)
             | Type::KnownInstance(..)
             | Type::PropertyInstance(..)
             | Type::SlotDescriptor(..)

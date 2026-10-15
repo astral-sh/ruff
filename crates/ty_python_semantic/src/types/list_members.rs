@@ -275,6 +275,10 @@ impl<'db> MemberCollector<'_, 'db> {
                 self.extend_with_type(KnownClass::TypedDictFallback.to_class_literal(db, env));
             }
 
+            Type::GenericAlias(alias) => {
+                self.extend_with_type(Type::SpecializedClass(alias));
+            }
+
             Type::SpecializedClass(generic_alias) if generic_alias.is_typed_dict(db) => {
                 self.extend_with_type(KnownClass::TypedDictFallback.to_class_literal(db, env));
             }
