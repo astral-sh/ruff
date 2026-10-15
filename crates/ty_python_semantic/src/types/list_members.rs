@@ -275,7 +275,7 @@ impl<'db> MemberCollector<'_, 'db> {
                 self.extend_with_type(KnownClass::TypedDictFallback.to_class_literal(db, env));
             }
 
-            Type::GenericAlias(generic_alias) if generic_alias.is_typed_dict(db) => {
+            Type::SpecializedClass(generic_alias) if generic_alias.is_typed_dict(db) => {
                 self.extend_with_type(KnownClass::TypedDictFallback.to_class_literal(db, env));
             }
 
@@ -284,7 +284,7 @@ impl<'db> MemberCollector<'_, 'db> {
             }
 
             Type::ClassLiteral(class) => self.extend_with_class_object(class),
-            Type::GenericAlias(alias) => self.extend_with_class_object(alias.origin(db).into()),
+            Type::SpecializedClass(alias) => self.extend_with_class_object(alias.origin(db).into()),
 
             Type::SubclassOf(subclass_of_type) => match subclass_of_type.subclass_of() {
                 SubclassOfInner::Dynamic(_) => {
@@ -380,7 +380,7 @@ impl<'db> MemberCollector<'_, 'db> {
                         self.extend_with_class_members(ClassLiteral::Static(class_literal));
                     }
                 }
-                Type::GenericAlias(generic_alias) => {
+                Type::SpecializedClass(generic_alias) => {
                     let class_literal = generic_alias.origin(db);
                     self.extend_with_class_members(ClassLiteral::Static(class_literal));
                 }
