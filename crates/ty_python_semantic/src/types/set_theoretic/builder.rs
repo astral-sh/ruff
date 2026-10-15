@@ -53,8 +53,8 @@ use crate::types::function::FunctionLiteral;
 use crate::types::set_theoretic::expand_intersection_typevars_and_newtypes;
 use crate::types::visitor::any_over_type;
 use crate::types::{
-    BytesLiteralType, ClassBase, ClassLiteral, ClassType, DynamicType, EnumLiteralType,
-    GenericAlias, IntersectionType, KnownBoundMethodType, KnownClass, KnownInstanceType,
+    BytesLiteralType, ClassBase, ClassLiteral, ClassSpecialization, ClassType, DynamicType,
+    EnumLiteralType, IntersectionType, KnownBoundMethodType, KnownClass, KnownInstanceType,
     LiteralValueType, LiteralValueTypeKind, NegativeIntersectionElements, StaticClassLiteral,
     StringLiteralType, SubclassOfInner, SubclassOfType, Type, TypePair, TypeVarBoundOrConstraints,
     UnionType,
@@ -276,7 +276,7 @@ impl<'db> CovariantReturn<'db> {
         })
     }
 
-    fn wrapper(db: &'db dyn Db, ty: Type<'db>) -> Option<(GenericAlias<'db>, KnownClass)> {
+    fn wrapper(db: &'db dyn Db, ty: Type<'db>) -> Option<(ClassSpecialization<'db>, KnownClass)> {
         let (instance, expected) = match ty {
             Type::NominalInstance(instance) => (instance, KnownClass::CoroutineType),
             Type::BoundMethod(method) => (
@@ -288,10 +288,16 @@ impl<'db> CovariantReturn<'db> {
             }
             _ => return None,
         };
-        Some((instance.ordinary_class(db)?.into_generic_alias()?, expected))
+        Some((
+            instance.ordinary_class(db)?.into_class_specialization()?,
+            expected,
+        ))
     }
 
-    fn result_class(db: &'db dyn Db, alias: GenericAlias<'db>) -> Option<StaticClassLiteral<'db>> {
+    fn result_class(
+        db: &'db dyn Db,
+        alias: ClassSpecialization<'db>,
+    ) -> Option<StaticClassLiteral<'db>> {
         let [_, _, result] = alias.specialization(db).types(db) else {
             return None;
         };

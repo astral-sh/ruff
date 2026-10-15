@@ -24,7 +24,7 @@ use crate::{
     },
     types::{
         ApplyTypeMappingVisitor, BindingContext, BoundTypeVarInstance, CallableType, ClassBase,
-        ClassLiteral, ClassType, ErrorContext, FindLegacyTypeVarsVisitor, GenericAlias,
+        ClassLiteral, ClassSpecialization, ClassType, ErrorContext, FindLegacyTypeVarsVisitor,
         GenericContext, InstanceFallbackShadowsNonDataDescriptor, KnownFunction, KnownInstanceType,
         MaterializationKind, MemberLookupErrorKind, MemberLookupKey, MemberLookupPolicy,
         MemberLookupResult, Parameter, ProtocolInstanceType, SelfBinding, Signature,
@@ -106,7 +106,7 @@ impl<'db> ProtocolClass<'db> {
             return self.interface(db);
         }
 
-        let alias = GenericAlias::new(
+        let alias = ClassSpecialization::new(
             db,
             alias.origin(db),
             specialization.with_materialization_kind(db, None),

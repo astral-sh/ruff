@@ -15,7 +15,7 @@ use crate::types::{
     TypeQualifiers, TypeRecursionContext, TypeVarBoundOrConstraints, TypedDictType, UnionBuilder,
     todo_type,
 };
-use crate::types::{GenericAlias, GenericContext, TodoType, WideningLimit};
+use crate::types::{ClassSpecialization, GenericContext, TodoType, WideningLimit};
 use crate::{Program, ProgramEnvironment};
 use ty_python_core::definition::Definition;
 
@@ -63,7 +63,7 @@ subclass_of_storage! {
     NamedTuple(c: DynamicNamedTupleLiteral<'db>) => Class(ClassType::NonGeneric(ClassLiteral::DynamicNamedTuple(c))),
     TypedDict(c: DynamicTypedDictLiteral<'db>) => Class(ClassType::NonGeneric(ClassLiteral::DynamicTypedDict(c))),
     Enum(c: DynamicEnumLiteral<'db>) => Class(ClassType::NonGeneric(ClassLiteral::DynamicEnum(c))),
-    Generic(c: GenericAlias<'db>) => Class(ClassType::Generic(c)),
+    Generic(c: ClassSpecialization<'db>) => Class(ClassType::Generic(c)),
     Any => Dynamic(DynamicType::Any),
     Unknown => Dynamic(DynamicType::Unknown),
     Widened(w: WideningLimit) => Dynamic(DynamicType::Widened(w)),

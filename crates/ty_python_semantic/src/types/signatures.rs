@@ -3286,7 +3286,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         }
         let argument = |ty: Type<'db>| {
             let instance = ty.resolve_type_alias(db).as_nominal_instance()?;
-            let alias = instance.class(db, self.env).into_generic_alias()?;
+            let alias = instance.class(db, self.env).into_class_specialization()?;
             let args = alias.specialization(db);
             let &[arg] = args.types(db) else { return None };
             (!instance.inherits_from_explicit_any() && args.materialization_kind(db).is_none())
