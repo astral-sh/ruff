@@ -199,6 +199,25 @@ def _(kwargs: dict[str, int], bad_kwargs: dict[str, str]):
     class AlsoNotFine[T](Base, **bad_kwargs): ...  # error: [invalid-argument-type]
 ```
 
+## Generic aliases are not class objects
+
+A subscribed class remains valid in annotations, constructor calls, and base lists, but is not a
+class object.
+
+```py
+class Box[T]: ...
+
+def requires_type(cls: type) -> None: ...
+
+requires_type(Box)  # no diagnostic
+requires_type(Box[int])  # error: [invalid-argument-type]
+reveal_type(Box[int]())  # revealed: Box[int]
+
+class IntBox(Box[int]): ...
+
+requires_type(IntBox)  # no diagnostic
+```
+
 ## Specializing generic classes explicitly
 
 The type parameter can be specified explicitly:
@@ -1075,7 +1094,8 @@ reveal_type(D(1))  # revealed: C[Unknown, int]
 Through `super(D, D)`, the inherited `__new__` infers the specialization from its `cls` argument.
 
 ```py
-reveal_type(super(D, D).__new__(D[str]))  # revealed: C[str, int]
+def check(cls: type[D[str]]):
+    reveal_type(super(D, D).__new__(cls))  # revealed: C[str, int]
 ```
 
 ### Explicit access to constructors of bare generic classes
@@ -1099,7 +1119,7 @@ reveal_type(generic_context(C.__new__))
 # revealed: ty_extensions._internal.GenericContext[Self@__init__, T@C]
 reveal_type(generic_context(C.__init__))
 
-reveal_type(C.__new__(C[str], "value"))  # revealed: C[str]
+reveal_type(C.__new__(type(C[str]("value")), "value"))  # revealed: C[str]
 
 def calls(c_str: C[str], c_int: C[int]) -> None:
     C.__init__(c_str, "value")
@@ -2357,18 +2377,18 @@ class MetaBase(metaclass=Meta[str]): ...
 class Valid[T](metaclass=Meta[str]): ...
 class Invalid[T](Base, MetaBase): ...  # error: [conflicting-metaclass]
 
-reveal_type(Valid[int].__class__)  # revealed: <class 'Meta[str]'>
-reveal_type(type(Valid[int]))  # revealed: <class 'Meta[str]'>
-reveal_type(Invalid[int].__class__)  # revealed: type[Unknown]
-reveal_type(type(Invalid[int]))  # revealed: type[Unknown]
+reveal_type(type(Valid[int]()).__class__)  # revealed: type[Meta[str]]
+reveal_type(type(type(Valid[int]())))  # revealed: type[Meta[str]]
+reveal_type(type(Invalid[int]()).__class__)  # revealed: type[Unknown]
+reveal_type(type(type(Invalid[int]())))  # revealed: type[Unknown]
 reveal_type(Invalid[int].value)  # revealed: Unknown
 ```
 
 The specialized class remains a class object, so it cannot be assigned to `None`:
 
 ```py
-meta: OtherMeta = Invalid[int]
-none: None = Invalid[int]  # error: [invalid-assignment]
+meta: OtherMeta = type(Invalid[int]())
+none: None = type(Invalid[int]())  # error: [invalid-assignment]
 ```
 
 The metaclass also remains unknown when the invalid class is reached through type-variable bounds or
@@ -2391,8 +2411,8 @@ An explicit metaclass is retained after a conflict, including its specialization
 ```py
 class Explicit[T](Base, metaclass=Meta[str]): ...  # error: [conflicting-metaclass]
 
-reveal_type(Explicit[int].__class__)  # revealed: <class 'Meta[str]'>
-reveal_type(type(Explicit[int]))  # revealed: <class 'Meta[str]'>
+reveal_type(type(Explicit[int]()).__class__)  # revealed: type[Meta[str]]
+reveal_type(type(type(Explicit[int]())))  # revealed: type[Meta[str]]
 reveal_type(Explicit[int].value)  # revealed: str
 ```
 
@@ -2894,13 +2914,13 @@ class Base:
 def bind[U: Base](cls: type[U]) -> TypeOf[cast(type[U], Base).hook]:
     return cls.hook
 
-class A[T: (int, TypeOf[bind(A[int])] | TypeOf[bind(B[int])])](
+class A[T: (int, TypeOf[bind(type(A[int]()))] | TypeOf[bind(type(B[int]()))])](
     Base,
-    list["TypeOf[bind(A[int])] | TypeOf[bind(B[int])]"],
+    list["TypeOf[bind(type(A[int]()))] | TypeOf[bind(type(B[int]()))]"],
 ):
     value: T
 
-class B[T: (int, TypeOf[bind(A[int])] | TypeOf[bind(B[int])])](A[T]):
+class B[T: (int, TypeOf[bind(type(A[int]()))] | TypeOf[bind(type(B[int]()))])](A[T]):
     extra: T
 
 def check(items: A[int]):
