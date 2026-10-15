@@ -344,7 +344,8 @@ fn benchmark_constructor_literal_alias(criterion: &mut Criterion) {
                     self: "Either[{receiver_arg}]", first: type[Property[A]], second: type[Property[B]]
                 ) -> None: ...
 
-            assert_type(Either(Property[Marker], Property[str]), Either[str])
+            def check(first: type[Property[Marker]], second: type[Property[str]]) -> None:
+                assert_type(Either(first, second), Either[str])
             "#
         );
         criterion.bench_function(
@@ -450,8 +451,13 @@ fn benchmark_constructor_union_specialization(criterion: &mut Criterion) {
             "classes",
             "first: type[Property[A]], second: type[Property[B]], third: type[Property[C]]",
             "
-            result = Either(Property[float], Property[str | None], Property[bytes])
-            assert_type(result, Either[float | str | None | bytes])
+            def check(
+                first: type[Property[float]],
+                second: type[Property[str | None]],
+                third: type[Property[bytes]],
+            ) -> None:
+                result = Either(first, second, third)
+                assert_type(result, Either[float | str | None | bytes])
             ",
         ),
     ] {
