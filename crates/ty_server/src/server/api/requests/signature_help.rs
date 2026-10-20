@@ -110,8 +110,10 @@ impl BackgroundDocumentRequestHandler for SignatureHelpRequestHandler {
                                 if resolved_capabilities.prefers_markdown_in_signature_help() {
                                     Documentation::MarkupContent(MarkupContent {
                                         kind: MarkupKind::Markdown,
-                                        value: DocstringFragment::new(&documentation)
-                                            .render(IdeMarkupKind::Markdown, &[]),
+                                        value: DocstringFragment::new(&documentation).render(
+                                            IdeMarkupKind::Markdown,
+                                            resolved_capabilities.allowed_html_tags(),
+                                        ),
                                     })
                                 } else {
                                     Documentation::String(documentation)
@@ -136,7 +138,10 @@ impl BackgroundDocumentRequestHandler for SignatureHelpRequestHandler {
                         if resolved_capabilities.prefers_markdown_in_signature_help() {
                             Documentation::MarkupContent(MarkupContent {
                                 kind: MarkupKind::Markdown,
-                                value: docstring.render(IdeMarkupKind::Markdown, &[]),
+                                value: docstring.render(
+                                    IdeMarkupKind::Markdown,
+                                    resolved_capabilities.allowed_html_tags(),
+                                ),
                             })
                         } else {
                             Documentation::String(docstring.render(IdeMarkupKind::PlainText, &[]))

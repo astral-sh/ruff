@@ -115,6 +115,44 @@ fn documentation_uses_markdown_when_preferred() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn markdown_signature_help_preserves_advertised_html_tags() -> Result<()> {
+    let source = dedent(
+        r#"
+        def greet(name: str):
+            """<p>Greet a person.</p>
+
+            Args:
+                name: A <code>name</code>.
+            """
+            ...
+
+        greet(
+        "#,
+    );
+    let builder = TestServerBuilder::new()?
+        .with_signature_documentation_format(Some(vec![MarkupKind::Markdown]))
+        .with_allowed_html_tags(&["p", "code"]);
+
+    let signature = signature_information(&source, Position::new(9, 6), builder)?;
+
+    let Some(Documentation::MarkupContent(documentation)) = &signature.documentation else {
+        panic!("Expected Markdown signature documentation");
+    };
+    assert_eq!(documentation.kind, MarkupKind::Markdown);
+    assert!(documentation.value.contains("<p>Greet a person.</p>"));
+    assert!(documentation.value.contains("A <code>name</code>."));
+    let parameter = &signature.parameters.as_ref().expect("parameters")[0];
+    assert_eq!(
+        parameter.documentation,
+        Some(Documentation::MarkupContent(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: "A <code>name</code>.".to_string(),
+        }))
+    );
+    Ok(())
+}
+
 fn signature_information(
     source: &str,
     position: Position,
