@@ -26,11 +26,11 @@ use crate::Db;
 use crate::place::{
     ConsideredDefinitions, Definedness, Place, PlaceAndQualifiers, RequiresExplicitReExport,
     builtins_module_scope, class_body_implicit_symbol, explicit_global_symbol, has_bound_prefix,
-    implicit_builtins_symbol, module_type_implicit_global_symbol, place_by_id, place_from_bindings,
-    place_from_bindings_with_reachability_cache, typing_extensions_symbol,
+    implicit_builtins_symbol, module_type_implicit_global_symbol, place_by_id,
+    place_by_id_with_context, place_from_bindings_with_context, typing_extensions_symbol,
 };
 use crate::reachability::ReachabilityEvaluationCache;
-use crate::types::{ProgramEnvironment, Type, original_class_type};
+use crate::types::{ProgramEnvironment, Type, binding_type, original_class_type};
 
 /// Evaluates the possible sources of a place load's value.
 ///
@@ -40,6 +40,7 @@ pub(crate) struct PlaceLoadResolver<'db, 'a> {
     procedure: PlaceLoadResolutionProcedure<'db, 'a>,
     env: &'a ProgramEnvironment<'db>,
     reachability_cache: Option<&'a ReachabilityEvaluationCache<'db>>,
+    inference_context: Option<PlaceLoadInferenceContext<'db, 'a>>,
 }
 
 impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
@@ -57,6 +58,7 @@ impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
             procedure: PlaceLoadResolutionProcedure::new(db, index, scope, place_expr, mode),
             env,
             reachability_cache,
+            inference_context: None,
         }
     }
 
@@ -85,7 +87,23 @@ impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
             ),
             env,
             reachability_cache,
+            inference_context: None,
         }
+    }
+
+    /// Uses the enclosing inference region's binding types for contextual lambda inputs.
+    ///
+    /// Owning-scope lookups retain their tracked query unless that scope has contextual inputs.
+    pub(crate) fn with_inference_context(
+        mut self,
+        binding_type: &'a dyn Fn(Definition<'db>) -> Type<'db>,
+        has_scope_context: &'a dyn Fn(ScopeId<'db>) -> bool,
+    ) -> Self {
+        self.inference_context = Some(PlaceLoadInferenceContext {
+            binding_type,
+            has_scope_context,
+        });
+        self
     }
 
     /// Resolves the loaded value, calling `visit` once per source as it is evaluated.
@@ -118,7 +136,17 @@ impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
             let source = match step {
                 PlaceLoadResolutionStep::Source(source) => source,
                 PlaceLoadResolutionStep::MemberResolutionCondition(prefix_loads) => {
-                    if prefix_loads.has_bound_prefix(db, self.env, self.reachability_cache) {
+                    let has_bound_prefix = if let Some(context) = &self.inference_context {
+                        prefix_loads.has_bound_prefix_with_context(
+                            db,
+                            self.env,
+                            self.reachability_cache,
+                            context.binding_type,
+                        )
+                    } else {
+                        prefix_loads.has_bound_prefix(db, self.env, self.reachability_cache)
+                    };
+                    if has_bound_prefix {
                         break;
                     }
                     continue;
@@ -178,13 +206,28 @@ impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
 
                 place.into()
             }
-            PlaceLoadSourceKind::DefinitionsFromOwningScope { scope, id } => place_by_id(
-                db,
-                *scope,
-                *id,
-                RequiresExplicitReExport::No,
-                ConsideredDefinitions::AllReachable,
-            ),
+            PlaceLoadSourceKind::DefinitionsFromOwningScope { scope, id } => {
+                if let Some(context) = &self.inference_context
+                    && (context.has_scope_context)(*scope)
+                {
+                    place_by_id_with_context(
+                        db,
+                        *scope,
+                        *id,
+                        RequiresExplicitReExport::No,
+                        ConsideredDefinitions::AllReachable,
+                        context.binding_type,
+                    )
+                } else {
+                    place_by_id(
+                        db,
+                        *scope,
+                        *id,
+                        RequiresExplicitReExport::No,
+                        ConsideredDefinitions::AllReachable,
+                    )
+                }
+            }
             PlaceLoadSourceKind::Implicit(implicit) => match implicit {
                 ImplicitPlaceLoad::DunderClass(definition) => original_class_type(db, *definition)
                     .map_or_else(
@@ -225,13 +268,30 @@ impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
 
     fn resolve_bindings(&self, bindings: BindingWithConstraintsIterator<'_, 'db>) -> Place<'db> {
         let db = self.procedure.context.db;
-        let resolved = if let Some(cache) = self.reachability_cache {
-            place_from_bindings_with_reachability_cache(db, self.env, bindings, cache)
+        let resolved = if let Some(context) = &self.inference_context {
+            place_from_bindings_with_context(
+                db,
+                self.env,
+                bindings,
+                self.reachability_cache,
+                context.binding_type,
+            )
         } else {
-            place_from_bindings(db, self.env, bindings)
+            place_from_bindings_with_context(
+                db,
+                self.env,
+                bindings,
+                self.reachability_cache,
+                |definition| binding_type(db, definition),
+            )
         };
         resolved.place
     }
+}
+
+struct PlaceLoadInferenceContext<'db, 'a> {
+    binding_type: &'a dyn Fn(Definition<'db>) -> Type<'db>,
+    has_scope_context: &'a dyn Fn(ScopeId<'db>) -> bool,
 }
 
 /// An evaluated source of a place load's value, available for type narrowing.
@@ -1137,6 +1197,18 @@ impl<'db> PlaceExprPrefixLoads<'db> {
         env: &ProgramEnvironment<'db>,
         reachability_cache: Option<&ReachabilityEvaluationCache<'db>>,
     ) -> bool {
+        self.has_bound_prefix_with_context(db, env, reachability_cache, |definition| {
+            binding_type(db, definition)
+        })
+    }
+
+    fn has_bound_prefix_with_context(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        reachability_cache: Option<&ReachabilityEvaluationCache<'db>>,
+        binding_type: impl Fn(Definition<'db>) -> Type<'db>,
+    ) -> bool {
         let use_def = use_def_map(db, self.scope);
 
         self.loads.iter().any(|&prefix| {
@@ -1145,7 +1217,7 @@ impl<'db> PlaceExprPrefixLoads<'db> {
                 PlaceExprPrefixLoad::AllReachable(id) => use_def.reachable_bindings(id),
                 PlaceExprPrefixLoad::DefinitelyBound => return true,
             };
-            has_bound_prefix(db, env, bindings, reachability_cache)
+            has_bound_prefix(db, env, bindings, reachability_cache, &binding_type)
         })
     }
 }

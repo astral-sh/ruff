@@ -774,7 +774,8 @@ impl<'db> TypeAliasType<'db> {
         let ty = Type::TypeAlias(self);
         match type_mapping {
             TypeMapping::ApplyRecursiveSubstitution(_)
-            | TypeMapping::WidenRecursiveInference(_) => {
+            | TypeMapping::WidenRecursiveInference(_)
+            | TypeMapping::NormalizeLambdaSignatures => {
                 Type::TypeAlias(self.map_stored_specialization(db, type_mapping, visitor))
             }
             TypeMapping::ApplySpecialization(ApplySpecialization::Single(

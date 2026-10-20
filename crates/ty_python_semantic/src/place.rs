@@ -838,21 +838,25 @@ pub(super) fn place_from_bindings<'db>(
         bindings_with_constraints,
         RequiresExplicitReExport::No,
         None,
+        &|definition| binding_type(db, definition),
     )
 }
 
-pub(super) fn place_from_bindings_with_reachability_cache<'db>(
+/// Resolve bindings using the parameter context of the inference region that reads them.
+pub(super) fn place_from_bindings_with_context<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    bindings_with_constraints: BindingWithConstraintsIterator<'_, 'db>,
-    reachability_cache: &ReachabilityEvaluationCache<'db>,
+    bindings: BindingWithConstraintsIterator<'_, 'db>,
+    reachability_cache: Option<&ReachabilityEvaluationCache<'db>>,
+    binding_type: impl Fn(Definition<'db>) -> Type<'db>,
 ) -> PlaceWithDefinition<'db> {
     place_from_bindings_impl(
         db,
         env,
-        bindings_with_constraints,
+        bindings,
         RequiresExplicitReExport::No,
-        Some(reachability_cache),
+        reachability_cache,
+        &binding_type,
     )
 }
 
@@ -862,6 +866,7 @@ pub(crate) fn has_bound_prefix<'db>(
     env: &ProgramEnvironment<'db>,
     bindings: BindingWithConstraintsIterator<'_, 'db>,
     cache: Option<&ReachabilityEvaluationCache<'db>>,
+    binding_type: impl Fn(Definition<'db>) -> Type<'db>,
 ) -> bool {
     if let Some(row) = bindings.as_single() {
         match row.binding {
@@ -874,9 +879,16 @@ pub(crate) fn has_bound_prefix<'db>(
             DefinitionState::Defined(_) | DefinitionState::Deleted => {}
         }
     }
-    !place_from_bindings_impl(db, env, bindings, RequiresExplicitReExport::No, cache)
-        .place
-        .is_undefined()
+    !place_from_bindings_impl(
+        db,
+        env,
+        bindings,
+        RequiresExplicitReExport::No,
+        cache,
+        &binding_type,
+    )
+    .place
+    .is_undefined()
 }
 
 /// Build a declared type from a [`DeclarationsIterator`].
@@ -1345,6 +1357,25 @@ pub(crate) fn place_by_id<'db>(
     requires_explicit_reexport: RequiresExplicitReExport,
     considered_definitions: ConsideredDefinitions,
 ) -> PlaceAndQualifiers<'db> {
+    place_by_id_with_context(
+        db,
+        scope,
+        place_id,
+        requires_explicit_reexport,
+        considered_definitions,
+        |definition| binding_type(db, definition),
+    )
+}
+
+/// Resolve a place with the binding types supplied by its enclosing inference context.
+pub(crate) fn place_by_id_with_context<'db>(
+    db: &'db dyn Db,
+    scope: ScopeId<'db>,
+    place_id: ScopedPlaceId,
+    requires_explicit_reexport: RequiresExplicitReExport,
+    considered_definitions: ConsideredDefinitions,
+    binding_type: impl Fn(Definition<'db>) -> Type<'db>,
+) -> PlaceAndQualifiers<'db> {
     let use_def = use_def_map(db, scope);
     let env = ProgramEnvironment::from_scope(scope);
 
@@ -1397,8 +1428,14 @@ pub(crate) fn place_by_id<'db>(
         }) => {
             let bindings = all_considered_bindings();
             let boundness_analysis = bindings.boundness_analysis();
-            let inferred =
-                place_from_bindings_impl(db, &env, bindings, requires_explicit_reexport, None);
+            let inferred = place_from_bindings_impl(
+                db,
+                &env,
+                bindings,
+                requires_explicit_reexport,
+                None,
+                &binding_type,
+            );
 
             let place = match inferred.place {
                 // Place is possibly undeclared and definitely unbound
@@ -1440,9 +1477,15 @@ pub(crate) fn place_by_id<'db>(
         declaration => {
             let bindings = all_considered_bindings();
             let boundness_analysis = bindings.boundness_analysis();
-            let mut inferred =
-                place_from_bindings_impl(db, &env, bindings, requires_explicit_reexport, None)
-                    .place;
+            let mut inferred = place_from_bindings_impl(
+                db,
+                &env,
+                bindings,
+                requires_explicit_reexport,
+                None,
+                &binding_type,
+            )
+            .place;
 
             if let Some(declaration) = declaration {
                 if qualifiers.contains(TypeQualifiers::FINAL) {
@@ -1846,12 +1889,13 @@ fn place_from_bindings_impl<'db>(
     bindings_with_constraints: BindingWithConstraintsIterator<'_, 'db>,
     requires_explicit_reexport: RequiresExplicitReExport,
     reachability_cache: Option<&ReachabilityEvaluationCache<'db>>,
+    binding_type: &dyn Fn(Definition<'db>) -> Type<'db>,
 ) -> PlaceWithDefinition<'db> {
     if !requires_explicit_reexport.is_yes()
         && let Some(binding) = bindings_with_constraints.single_unconstrained_binding()
     {
         return PlaceWithDefinition {
-            place: Place::bound(binding_type(db, binding)).with_definition(binding),
+            place: Place::bound(binding_type(binding)).with_definition(binding),
             first_definition: Some(binding),
         };
     }
@@ -2020,7 +2064,7 @@ fn place_from_bindings_impl<'db>(
 
             first_definition.get_or_insert(binding);
             provenance = provenance.or(Provenance::SingleDefinition(binding));
-            let binding_ty = binding_type(db, binding);
+            let binding_ty = binding_type(binding);
             let narrowed = match narrowing_constraint.constraint() {
                 ScopedNarrowingConstraint::ALWAYS_TRUE => binding_ty,
                 ScopedNarrowingConstraint::ALWAYS_FALSE => Type::Never,
