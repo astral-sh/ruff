@@ -1075,13 +1075,13 @@ localization
 
     fn render_docstring(source: &str) -> String {
         let mut output = String::new();
-        super::super::render_into(&mut output, source);
+        super::super::render_into(&mut output, source, &[]);
         output
     }
 
     fn render_fragment(source: &str) -> String {
         let mut output = String::new();
-        super::super::render_fragment_into(&mut output, source);
+        super::super::render_fragment_into(&mut output, source, &[]);
         output
     }
 
