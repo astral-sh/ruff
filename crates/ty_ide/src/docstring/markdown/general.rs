@@ -83,7 +83,7 @@ fn render_with_indentation_mode(
     // and (possibly in a higher up piece of logic) try to resolve the names for
     // cross-linking. (Similar to `TypeDetails` in the type formatting code.)
     let mut first_line = true;
-    let mut renderer = Renderer::new(output);
+    let mut renderer = Renderer::new(output, &[]);
     let mut temp_owned_line;
     for line in source.lines() {
         // We can assume leading whitespace has been normalized
@@ -275,19 +275,19 @@ enum LeadingIndentation {
 }
 
 /// Renders docstring lines while preserving state across block and line boundaries.
-struct Renderer<'source, 'output> {
+struct Renderer<'source, 'render> {
     line_prefix: LinePrefix,
     block_state: BlockState<'source>,
-    inline: inline::Renderer,
-    output: &'output mut String,
+    inline: inline::Renderer<'render>,
+    output: &'render mut String,
 }
 
-impl<'source, 'output> Renderer<'source, 'output> {
-    fn new(output: &'output mut String) -> Self {
+impl<'source, 'render> Renderer<'source, 'render> {
+    fn new(output: &'render mut String, allowed_html_tags: &'render [String]) -> Self {
         Self {
             line_prefix: LinePrefix::default(),
             block_state: BlockState::default(),
-            inline: inline::Renderer::default(),
+            inline: inline::Renderer::new(allowed_html_tags),
             output,
         }
     }
