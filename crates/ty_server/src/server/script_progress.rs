@@ -22,7 +22,7 @@ impl ScriptProgress {
     pub(crate) fn for_script(
         &self,
         client: &Client,
-        capabilities: ResolvedClientCapabilities,
+        capabilities: &ResolvedClientCapabilities,
         display_path: String,
     ) -> Option<Box<dyn UvSyncProgress>> {
         if !capabilities.supports_work_done_progress() {
@@ -137,7 +137,7 @@ mod tests {
                 title: "Synchronizing scripts".into(),
                 ..WorkDoneProgressBegin::default()
             },
-            ResolvedClientCapabilities::WORK_DONE_PROGRESS,
+            &work_done_progress_capabilities(),
         );
         let mut state = State {
             total: 2,
@@ -186,7 +186,7 @@ mod tests {
                     title: "Synchronizing scripts".into(),
                     ..WorkDoneProgressBegin::default()
                 },
-                ResolvedClientCapabilities::WORK_DONE_PROGRESS,
+                &work_done_progress_capabilities(),
             );
             progress.report_progress("1/2", None);
             let _ = reported.send(());
@@ -211,6 +211,16 @@ mod tests {
         );
         reporter.join().unwrap();
         Ok(())
+    }
+
+    fn work_done_progress_capabilities() -> ResolvedClientCapabilities {
+        ResolvedClientCapabilities::new(&lsp_types::ClientCapabilities {
+            window: Some(lsp_types::WindowClientCapabilities {
+                work_done_progress: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
     }
 
     fn progress_notification(message: Message) -> Result<String> {

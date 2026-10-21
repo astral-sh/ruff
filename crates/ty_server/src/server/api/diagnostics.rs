@@ -45,7 +45,7 @@ impl Diagnostics {
         db: &dyn Db,
         diagnostics: impl Iterator<Item = &'a ruff_db::diagnostic::Diagnostic> + Clone,
         unnecessary_hints: &[Hint],
-        client_capabilities: ResolvedClientCapabilities,
+        client_capabilities: &ResolvedClientCapabilities,
     ) -> Option<String> {
         let diagnostic_count = diagnostics.clone().count();
         if diagnostic_count == 0 && unnecessary_hints.is_empty() {
@@ -95,7 +95,7 @@ impl Diagnostics {
     pub(super) fn result_id(
         &self,
         db: &dyn Db,
-        client_capabilities: ResolvedClientCapabilities,
+        client_capabilities: &ResolvedClientCapabilities,
     ) -> Option<String> {
         Self::result_id_from_hash(
             db,
@@ -108,7 +108,7 @@ impl Diagnostics {
     pub(super) fn to_lsp_diagnostics(
         &self,
         db: &ProjectDatabase,
-        client_capabilities: ResolvedClientCapabilities,
+        client_capabilities: &ResolvedClientCapabilities,
     ) -> LspDiagnostics {
         if let Some(notebook_document) = db.notebook_document(self.file_or_notebook) {
             let mut cell_diagnostics: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
@@ -296,8 +296,9 @@ pub(crate) fn publish_settings_diagnostics(
     // ty's language server doesn't support TOML files, so we push settings diagnostics
     // in open-files mode. Workspace pulls already include them.
     let mode = session.global_settings().diagnostic_mode();
-    let client_capabilities = session.client_capabilities();
-    if mode.is_off() || (mode.is_workspace() && client_capabilities.supports_pull_diagnostics()) {
+    if mode.is_off()
+        || (mode.is_workspace() && session.client_capabilities().supports_pull_diagnostics())
+    {
         return;
     }
 
@@ -350,6 +351,7 @@ pub(crate) fn publish_settings_diagnostics(
 
     let db = session.project_db(&project_path);
     let global_settings = session.global_settings();
+    let client_capabilities = session.client_capabilities();
 
     // Send the settings diagnostics!
     #[expect(
@@ -436,7 +438,7 @@ pub(super) fn to_lsp_diagnostic(
     db: &dyn Db,
     diagnostic: &ruff_db::diagnostic::Diagnostic,
     encoding: PositionEncoding,
-    client_capabilities: ResolvedClientCapabilities,
+    client_capabilities: &ResolvedClientCapabilities,
 ) -> (Option<lsp_types::Uri>, Diagnostic) {
     let supports_related_information =
         client_capabilities.supports_diagnostic_related_information();
@@ -603,7 +605,7 @@ enum FullDiagnosticOutput {
 }
 
 impl FullDiagnosticOutput {
-    fn from_client_capabilities(client_capabilities: ResolvedClientCapabilities) -> Self {
+    fn from_client_capabilities(client_capabilities: &ResolvedClientCapabilities) -> Self {
         if client_capabilities.supports_full_diagnostic_output() {
             Self::Enabled
         } else {
