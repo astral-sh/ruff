@@ -11,7 +11,6 @@ use ruff_text_size::{Ranged, TextRange};
 
 use super::{DeferredExpressionState, InferenceRegion, TypeInferenceBuilder};
 use crate::types::call::CallArguments;
-use crate::types::dedicated::numpy;
 use crate::types::diagnostic::{
     self, CYCLIC_TYPE_ALIAS_DEFINITION, EXPERIMENTAL_SYNTAX, INVALID_INIT_TYPE_VARIABLE,
     INVALID_TYPE_FORM, NOT_SUBSCRIPTABLE, UNBOUND_TYPE_VARIABLE, UNSUPPORTED_OPERATOR,
@@ -295,11 +294,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
-        if let Some(alias) =
-            definition.and_then(|definition| numpy::scalar_class_alias(db, ty, definition))
-        {
-            return Type::instance(db, env, alias.into());
-        }
         let assignment =
             definition.and_then(|definition| type_expression_assignment(db, definition));
         match self.legacy_type_alias_reference(ty, assignment, annotation) {
