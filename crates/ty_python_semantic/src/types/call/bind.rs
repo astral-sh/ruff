@@ -82,7 +82,8 @@ use crate::types::typevar::{
 use crate::types::variance::VarianceInferable;
 use crate::types::visitor::{
     TypeCollector, TypeKind, TypeVisitor, any_over_type, any_over_type_expanding_aliases,
-    walk_non_atomic_type, walk_type_with_recursion_guard,
+    any_over_type_including_callable_signatures, walk_non_atomic_type,
+    walk_type_with_recursion_guard,
 };
 use crate::types::{
     BoundTypeVarInstance, CallableType, CallableTypes, ClassLiteral, CycleDetector,
@@ -6313,7 +6314,15 @@ fn inferred_parameter_specialization<'db>(
             .map(|(index, typevar)| {
                 let Some(ty) = argument_specialization
                     .get(db, typevar)
-                    .filter(|ty| !ty.is_recursive_divergent() && !ty.is_provisional_marker())
+                    .filter(|ty| {
+                        // A lazy callable can hide a provisional return type until its signature
+                        // is inferred. Reusing it as argument context would give a recursive
+                        // lambda a new identity on each inference pass.
+                        !ty.is_recursive_divergent()
+                            && !any_over_type_including_callable_signatures(db, env, *ty, |ty| {
+                                ty.is_provisional_marker()
+                            })
+                    })
                 else {
                     return Some(unsolved);
                 };
