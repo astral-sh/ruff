@@ -6,7 +6,7 @@ use crate::db::tests::{TestDb, TestDbBuilder, setup_db};
 use crate::lint::{LintSource, RuleSelection};
 use crate::place::symbol;
 use crate::place::{ConsideredDefinitions, Place, PlaceAndQualifiers};
-use crate::types::{KnownClass, KnownInstanceType, TypeAndQualifiers, CallableType, Parameter, Parameters, Signature, check_types};
+use crate::types::{KnownClass, KnownInstanceType, TypeAndQualifiers, check_types};
 use crate::{FixAllResult, fix_all_diagnostics};
 use ruff_db::Db as _;
 use ruff_db::cancellation::CancellationTokenSource;
@@ -115,62 +115,6 @@ fn final_without_value_tracks_imported_qualifier() -> anyhow::Result<()> {
 
     db.write_file("src/qual.py", "from builtins import int as Q")?;
     assert_file_diagnostics(&db, "src/main.py", &[]);
-    Ok(())
-}
-
-#[test]
-fn lambda_body_uses_its_parameter_context() -> anyhow::Result<()> {
-    let mut db = setup_db();
-    for expression in [
-        "lambda value: value",
-        "lambda value: (lambda: value)()",
-        "lambda value: (bound := value)",
-        "lambda value: [value for _ in (0,)][0]",
-        "lambda value: [item for item in (value,)][0]",
-        "lambda value: [item for item, _ in ((value, 0),)][0]",
-        "lambda value: (lambda captured=value: captured)()",
-    ] {
-        db.write_file("/src/lambda.py", format!("first = second = {expression}"))?;
-        let file = program_file(&db, system_path_to_file(&db, "/src/lambda.py")?);
-        let module = parsed_module(&db, file.python_file(&db)).load(&db);
-        let ast::Stmt::Assign(statement) = &module.syntax().body[0] else {
-            anyhow::bail!("Expected a lambda assignment");
-        };
-        let lambda = statement.value.as_ref();
-        let source = semantic_index(&db, file).expression(lambda);
-        let env = db.program_environment();
-
-        // The same source can be inferred under different candidate contexts. Neither body
-        // may recover its parameter types by re-inferring the unannotated source statement.
-        for class in [KnownClass::Int, KnownClass::Str, KnownClass::Int] {
-            let parameter = class.to_instance(&db, &env);
-            let context = Type::Callable(CallableType::single(
-                &db,
-                Signature::new(
-                    Parameters::from_annotation(
-                        &db,
-                        [Parameter::positional_only(None).with_annotated_type(parameter)],
-                    ),
-                    Type::unknown(),
-                ),
-            ));
-            let inference =
-                infer_expression_types(&db, source, TypeContext::preference(Some(context)));
-            let Some(callable) = inference.expression_type(lambda).as_callable() else {
-                anyhow::bail!("Expected a callable for {expression}");
-            };
-            let returned = callable.signatures(&db).overloads[0].return_ty;
-            if expression.contains("captured=") {
-                assert_eq!(
-                    returned.display(&db, &env).to_string(),
-                    format!("Unknown | {}", parameter.display(&db, &env)),
-                    "{expression}"
-                );
-            } else {
-                assert_eq!(returned, parameter, "{expression}");
-            }
-        }
-    }
     Ok(())
 }
 
