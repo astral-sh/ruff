@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn shutdown_finishes_pending_completion_retry() -> anyhow::Result<()> {
         let mut session = Session::new(
-            ResolvedClientCapabilities::empty(),
+            ResolvedClientCapabilities::default(),
             PositionEncoding::default(),
             vec![],
             InitializationOptions::default(),
