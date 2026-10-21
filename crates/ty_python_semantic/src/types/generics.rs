@@ -20,6 +20,7 @@ use crate::types::constraints::{
     SolutionViolation, SolutionViolationKind, Solutions, TypeVarSolution,
 };
 use crate::types::cyclic::{ActiveRecursionDetector, CycleDetector, HasIdentity, TypeIdentity};
+use crate::types::dedicated::numpy;
 use crate::types::infer::original_class_type;
 use crate::types::relation::{
     DisjointnessChecker, TypeRelation, TypeRelationChecker, TypeVarEvaluation, try_constraint,
@@ -4583,6 +4584,20 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         // To make progress on that migration, we use constraint set assignability whenever
         // possible when adding any new heuristics here. See the `Callable` clause below for an
         // example.
+
+        // TODO: Remove this NumPy inference workaround together with `numpy::is_scalar_alias`.
+        let actual_elements = match actual {
+            Type::Union(union) => union.elements(db),
+            _ => std::slice::from_ref(&actual),
+        };
+        if actual_elements
+            .iter()
+            .any(|ty| matches!(ty, Type::GenericAlias(alias) if numpy::is_scalar_alias(db, *alias)))
+        {
+            // NumPy scalar aliases are assignable to class types despite being disjoint from
+            // them. Infer through that relation before filtering disjoint union elements.
+            return self.infer_relation(formal, actual, polarity);
+        }
 
         let (formal, actual) = if formal.resolve_type_alias(db).is_union()
             || actual.resolve_type_alias(db).is_union()
