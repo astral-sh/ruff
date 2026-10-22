@@ -528,21 +528,60 @@ impl AttributeViolation<'_> {
     }
 }
 
+/// Find the first class in the MRO that supplies an attribute contract.
+fn attribute_owner<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    class: ClassType<'db>,
+    name: &str,
+) -> Option<ClassType<'db>> {
+    class
+        .iter_mro(db)
+        .filter_map(ClassBase::into_class)
+        .find(|base| {
+            !base.own_class_member(db, env, None, name).is_undefined()
+                || !base.own_instance_member(db, env, name).is_undefined()
+        })
+}
+
+/// Whether any base that supplies this declaration permits an instance write.
+/// Probe with an unspecified value because a descriptor can accept a different type
+/// than it returns on reads.
+fn permits_instance_write<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    class: ClassType<'db>,
+    owner: ClassType<'db>,
+    name: &str,
+) -> bool {
+    let writable = |base| {
+        Type::instance(db, env, base).is_attribute_writable_with(db, env, name, Type::unknown())
+    };
+    // An intermediate base can add an instance dictionary without redeclaring the attribute.
+    writable(owner)
+        || class
+            .iter_mro(db)
+            .skip(1)
+            .filter_map(ClassBase::into_class)
+            .take_while(|base| *base != owner)
+            .any(|base| attribute_owner(db, env, base, name) == Some(owner) && writable(base))
+}
+
 /// Find the first read or write that the overriding contract fails to preserve.
 ///
-/// Both contracts are bound to the subclass receiver. `target_receiver` is the base
-/// instance used to verify that a promised write is actually supported there; rejecting
-/// an override for a write already rejected by the base would be a false positive.
+/// Both contracts are bound to the subclass receiver. The base instance determines
+/// which writes the overriding attribute must support.
 /// Read types are covariant and write types are contravariant.
 fn attribute_violation<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    receiver: Type<'db>,
-    target_receiver: Type<'db>,
+    class: ClassType<'db>,
+    target_owner: ClassType<'db>,
     name: &str,
     source: &AttributeContract<'db>,
     target: &AttributeContract<'db>,
 ) -> Option<AttributeViolation<'db>> {
+    let receiver = Type::instance(db, env, class);
     // Django encourages a pattern where nested `Meta` classes are used for model configuration
     // that would lead to invalid override errors. We suppress errors for that exact pattern.
     if name == "Meta"
@@ -558,9 +597,12 @@ fn attribute_violation<'db>(
     if source_is_method && target_is_method || target.qualifiers.contains(TypeQualifiers::FINAL) {
         return None;
     }
+    let target_receiver = Type::instance(db, env, target_owner);
     if let (Some(source_kind), Some(target_kind)) = (source.variable_kind, target.variable_kind)
         && !source_kind.can_override(target_kind)
-        && (target_kind == super::VariableKind::Class || target.write.is_some())
+        && (target_kind == super::VariableKind::Class
+            || target.write.is_some_and(|write| !write.is_never())
+                && permits_instance_write(db, env, class, target_owner, name))
     {
         return Some(AttributeViolation::Storage {
             source: source_kind,
@@ -623,9 +665,8 @@ fn attribute_violation<'db>(
     // fields can become read-only there, even though writes to the base are allowed.
     // Preserve this permission when that frozen field is inherited by another subclass.
     if !target.is_property
-        && target_receiver
-            .nominal_class(db, env)
-            .and_then(|class| class.static_class_literal(db))
+        && target_owner
+            .static_class_literal(db)
             .is_some_and(|literal| literal.is_neutral_dataclass(db))
         && source.is_frozen_field
     {
@@ -862,15 +903,8 @@ pub(super) fn check_override<'db>(
     {
         return OverrideCheck::Callable;
     }
-    let Some(violation) = attribute_violation(
-        db,
-        env,
-        receiver,
-        Type::instance(db, env, superclass),
-        name,
-        &source,
-        &target,
-    ) else {
+    let Some(violation) = attribute_violation(db, env, class, superclass, name, &source, &target)
+    else {
         return OverrideCheck::Attribute(None);
     };
     // Suppress only conflicts already present with the parent's own specialization of
@@ -894,8 +928,8 @@ pub(super) fn check_override<'db>(
                             attribute_violation(
                                 db,
                                 env,
-                                parent_receiver,
-                                Type::instance(db, env, ancestor),
+                                parent,
+                                ancestor,
                                 name,
                                 &parent_source,
                                 &parent_target,
@@ -1078,13 +1112,7 @@ fn conflicting_parent_member<'db>(
         .filter(|ancestor| ancestor.class_literal(db) == target)
         .peekable();
     ancestors.peek()?;
-    let owner = parent
-        .iter_mro(db)
-        .filter_map(ClassBase::into_class)
-        .find(|owner| {
-            !owner.own_class_member(db, &env, None, &name).is_undefined()
-                || !owner.own_instance_member(db, &env, &name).is_undefined()
-        })?;
+    let owner = attribute_owner(db, &env, parent, &name)?;
     let receiver = Type::instance(db, &env, parent);
     let Some(source) = attribute_contract(db, &env, owner, receiver, &name, kind) else {
         return None;
@@ -1094,16 +1122,7 @@ fn conflicting_parent_member<'db>(
             let Some(target) = attribute_contract(db, &env, ancestor, receiver, &name, kind) else {
                 return false;
             };
-            attribute_violation(
-                db,
-                &env,
-                receiver,
-                Type::instance(db, &env, ancestor),
-                &name,
-                &source,
-                &target,
-            )
-            .is_some()
+            attribute_violation(db, &env, parent, ancestor, &name, &source, &target).is_some()
         })
         .then_some(owner)
 }
@@ -1206,15 +1225,9 @@ pub(super) fn check_inherited_conflict<'db>(
         else {
             return;
         };
-        let Some(violation) = attribute_violation(
-            db,
-            env,
-            receiver,
-            Type::instance(db, env, target_owner),
-            name,
-            source,
-            &target,
-        ) else {
+        let Some(violation) =
+            attribute_violation(db, env, class_type, target_owner, name, source, &target)
+        else {
             continue;
         };
         if pydantic::merges_inherited_attribute(db, env, class, name, [owner, target_owner]) {
