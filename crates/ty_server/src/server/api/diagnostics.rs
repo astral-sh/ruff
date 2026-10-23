@@ -17,16 +17,15 @@ use ruff_db::diagnostic::{
 };
 use ruff_db::files::{File, FileRange};
 use ruff_db::source::source_text;
-use ruff_db::system::SystemPathBuf;
 use serde::{Deserialize, Serialize};
 use ty_project::{Db as _, ProjectDatabase};
 
 use crate::capabilities::ResolvedClientCapabilities;
-use crate::document::{FileRangeExt, ToRangeExt};
+use crate::document::{DocumentKey, FileRangeExt, ToRangeExt};
 use crate::session::client::Client;
 use crate::session::{GlobalSettings, OpenDocumentHandle};
 use crate::system::{AnySystemPath, file_to_uri};
-use crate::{DIAGNOSTIC_NAME, Db, DiagnosticMode};
+use crate::{DIAGNOSTIC_NAME, Db};
 use crate::{PositionEncoding, Session};
 
 #[derive(Debug)]
@@ -230,7 +229,11 @@ pub(super) fn publish_diagnostics(
     session: &Session,
     client: &Client,
 ) {
-    if session.global_settings().diagnostic_mode().is_off() {
+    // `publishDiagnostics` replaces all diagnostics for a URI. Publishing an empty list here
+    // when the user opens `pyproject.toml` would clear the warnings from `publish_settings_diagnostics`.
+    if session.global_settings().diagnostic_mode().is_off()
+        || document.is_settings_document(session)
+    {
         return;
     }
 
@@ -261,7 +264,16 @@ pub(super) fn publish_diagnostics(
         };
 
     match diagnostics.to_lsp_diagnostics(db, session.client_capabilities()) {
-        LspDiagnostics::TextDocument(diagnostics) => {
+        LspDiagnostics::TextDocument(mut diagnostics) => {
+            // Each push replaces the entire diagnostic list for a URI. If the client opens
+            // a configuration file as Python, include its settings warnings here so they
+            // survive the push. `to_lsp_diagnostics` also serves pull diagnostics.
+            if let Some(settings) = session
+                .pushed_settings_diagnostics
+                .get(document.notebook_or_file_path())
+            {
+                diagnostics.extend_from_slice(&settings.diagnostics);
+            }
             publish_diagnostics_notification(
                 document.uri().clone(),
                 Some(document.version()),
@@ -284,99 +296,79 @@ pub(super) fn publish_diagnostics(
     }
 }
 
-/// Publishes settings diagnostics for all the project at the given path
-/// using the [publish diagnostics notification].
-///
-/// [publish diagnostics notification]: https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_publishDiagnostics
-pub(crate) fn publish_settings_diagnostics(
-    session: &mut Session,
-    client: &Client,
-    path: SystemPathBuf,
-) {
-    // Don't publish settings diagnostics for workspace that are already doing full diagnostics.
-    //
-    // Note we DO NOT respect the fact that clients support pulls because these are
-    // files they *specifically* won't pull diagnostics from us for, because we don't
-    // claim to be an LSP for them.
-    match session.global_settings().diagnostic_mode() {
-        DiagnosticMode::Workspace | DiagnosticMode::Off => {
-            return;
-        }
-        DiagnosticMode::OpenFilesOnly => {}
-    }
+/// Publishes changes to the settings diagnostics for all workspace folders.
+pub(crate) fn publish_settings_diagnostics(session: &mut Session, client: &Client) {
+    let reports = settings_diagnostics(session);
+    let mut previous = std::mem::replace(&mut session.pushed_settings_diagnostics, reports);
 
-    let session_encoding = session.position_encoding();
-    let client_capabilities = session.client_capabilities();
-
-    let project_path = AnySystemPath::System(path);
-
-    let (mut diagnostics_by_uri, old_untracked) = {
-        let state = session.project_state_mut(&project_path);
-        let db = &state.db;
-        let project = db.project();
-        let settings_diagnostics = project.check_settings(db);
-
-        // We need to send diagnostics if we have non-empty ones, or we have ones to clear.
-        // These will both almost always be empty so this function will almost always be a no-op.
-        if settings_diagnostics.is_empty()
-            && state.untracked_files_with_pushed_diagnostics.is_empty()
-        {
-            return;
-        }
-
-        // Group diagnostics by URI
-        let mut diagnostics_by_uri: FxHashMap<Uri, Vec<_>> = FxHashMap::default();
-        for diagnostic in settings_diagnostics {
-            if let Some(span) = diagnostic.primary_span() {
-                let file = span.expect_ty_file();
-                let Some(uri) = file_to_uri(db, file) else {
-                    tracing::debug!("Failed to convert file to URI at {}", file.path(db));
-                    continue;
-                };
-                diagnostics_by_uri.entry(uri).or_default().push(diagnostic);
-            }
-        }
-
-        // Record the URIs we're sending non-empty diagnostics for, so we know to clear them
-        // the next time we publish settings diagnostics!
-        let old_untracked = std::mem::replace(
-            &mut state.untracked_files_with_pushed_diagnostics,
-            diagnostics_by_uri.keys().cloned().collect(),
-        );
-
-        (diagnostics_by_uri, old_untracked)
-    };
-
-    // Add empty diagnostics for any files that had diagnostics before but don't now.
-    // This will clear them (either the file is no longer relevant to us or fixed!)
-    for uri in old_untracked {
-        diagnostics_by_uri.entry(uri).or_default();
-    }
-
-    let db = session.project_db(&project_path);
-    let global_settings = session.global_settings();
-
-    // Send the settings diagnostics!
     #[expect(
         clippy::iter_over_hash_type,
         reason = "diagnostic notifications for distinct document URIs are independent"
     )]
-    for (uri, file_diagnostics) in diagnostics_by_uri {
-        // Convert diagnostics to LSP format
-        let lsp_diagnostics = file_diagnostics
-            .into_iter()
-            .filter(|diagnostic| global_settings.should_show_diagnostic(diagnostic))
-            .map(|diagnostic| {
-                to_lsp_diagnostic(db, &diagnostic, session_encoding, client_capabilities).1
-            })
-            .collect::<Vec<_>>();
-
-        client.send_notification::<PublishDiagnosticsNotification>(PublishDiagnosticsParams {
-            uri,
-            diagnostics: lsp_diagnostics,
-            version: None,
-        });
+    for (path, report) in &session.pushed_settings_diagnostics {
+        if previous.remove(path).as_ref() != Some(report) {
+            client.send_notification::<PublishDiagnosticsNotification>(report.clone());
+        }
     }
+
+    for mut report in previous.into_values() {
+        report.diagnostics.clear();
+        client.send_notification::<PublishDiagnosticsNotification>(report);
+    }
+}
+
+fn settings_diagnostics(session: &Session) -> HashMap<AnySystemPath, PublishDiagnosticsParams> {
+    let capabilities = session.client_capabilities();
+    let mode = session.global_settings().diagnostic_mode();
+    let mut reports = HashMap::new();
+
+    // In open-files mode clients may never request diagnostics for a configuration file.
+    if mode.is_off() || (mode.is_workspace() && capabilities.supports_pull_diagnostics()) {
+        return reports;
+    }
+
+    // `publishDiagnostics` replaces all diagnostics for a URI, so we need to combine
+    // diagnostics from every workspace folder that uses the file before publishing.
+    for db in session.projects() {
+        for diagnostic in db.project().check_settings(db) {
+            if !session
+                .global_settings()
+                .should_show_diagnostic(&diagnostic)
+            {
+                continue;
+            }
+            let Some(span) = diagnostic.primary_span() else {
+                continue;
+            };
+            let file = span.expect_ty_file();
+            // While uv refreshes project metadata, offsets can refer to the previous contents.
+            if let Some(range) = span.range()
+                && source_text(db, file)
+                    .as_str()
+                    .get(range.to_std_range())
+                    .is_none()
+            {
+                continue;
+            }
+            let Some(uri) = file_to_uri(db, file) else {
+                tracing::debug!("Failed to convert file to URI at {}", file.path(db));
+                continue;
+            };
+            let report = reports
+                .entry(DocumentKey::from_uri(&uri).into_file_path())
+                .or_insert_with(|| PublishDiagnosticsParams {
+                    uri,
+                    diagnostics: Vec::new(),
+                    version: None,
+                });
+            let (_, diagnostic) =
+                to_lsp_diagnostic(db, &diagnostic, session.position_encoding(), capabilities);
+            if !report.diagnostics.contains(&diagnostic) {
+                report.diagnostics.push(diagnostic);
+            }
+        }
+    }
+    reports
 }
 
 pub(super) fn compute_diagnostics(

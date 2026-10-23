@@ -89,6 +89,10 @@ pub(crate) struct Session {
     /// of the workspace).
     projects: BTreeMap<SystemPathBuf, ProjectState>,
 
+    /// The last settings diagnostics pushed for each file, including closed files.
+    pub(crate) pushed_settings_diagnostics:
+        HashMap<AnySystemPath, lsp_types::PublishDiagnosticsParams>,
+
     /// Initialization options that were provided by the client during server initialization.
     initialization_options: InitializationOptions,
 
@@ -138,27 +142,6 @@ pub(crate) struct Session {
 
 /// LSP State for a Project
 pub(crate) struct ProjectState {
-    /// Files that we have outstanding otherwise-untracked pushed diagnostics for.
-    ///
-    /// In `CheckMode::OpenFiles` we still read some files that the client hasn't
-    /// told us to open. Notably settings files like `pyproject.toml`. In this
-    /// mode the client will never pull diagnostics for that file, and because
-    /// the file isn't formally "open" we also don't have a reliable signal to
-    /// refresh diagnostics for it either.
-    ///
-    /// However diagnostics for those files include things like "you typo'd your
-    /// configuration for the LSP itself", so it's really important that we tell
-    /// the user about them! So we remember which ones we have emitted diagnostics
-    /// for so that we can clear the diagnostics for all of them before we go
-    /// to update any of them.
-    pub(crate) untracked_files_with_pushed_diagnostics: Vec<Uri>,
-
-    // Note: This field should be last to ensure the `db` gets dropped last.
-    // The db drop order matters because we call `Arc::into_inner` on some Arc's
-    // and we use Salsa's cancellation to guarantee that there's only a single reference to the `Arc`.
-    // However, this requires that the db drops last.
-    // This shouldn't matter here because the db's stored in the session are the
-    // only reference we want to hold on, but better be safe than sorry ;).
     pub(crate) db: ProjectDatabase,
 }
 
@@ -192,6 +175,7 @@ impl Session {
             script_progress: ScriptProgress::default(),
             global_settings: Arc::new(GlobalSettings::default()),
             projects: BTreeMap::new(),
+            pushed_settings_diagnostics: HashMap::new(),
             resolved_client_capabilities,
             request_queue: RequestQueue::new(),
             shutdown_requested: false,
@@ -316,7 +300,7 @@ impl Session {
         }
 
         if changes.project.is_some() {
-            publish_settings_diagnostics(self, client, project_root.to_path_buf());
+            publish_settings_diagnostics(self, client);
         }
 
         self.bump_revision();
@@ -577,6 +561,10 @@ impl Session {
         result
     }
 
+    pub(crate) fn projects(&self) -> impl Iterator<Item = &ProjectDatabase> {
+        self.projects.values().map(|project| &project.db)
+    }
+
     /// Returns a mutable iterator over all project databases.
     pub(crate) fn projects_mut(&mut self) -> impl Iterator<Item = &'_ mut ProjectDatabase> + '_ {
         self.project_states_mut().map(|project| &mut project.db)
@@ -652,27 +640,24 @@ impl Session {
         //
         // Note that this is a divergence from previous behavior:
         // https://github.com/astral-sh/ruff/pull/19614
-        let mut global_options: Option<GlobalOptions> = None;
+
+        if let Some((_, options)) = workspace_folders.last() {
+            let global_options = self
+                .initialization_options
+                .options
+                .global
+                .clone()
+                .combine(options.global.clone());
+            self.global_settings = Arc::new(global_options.into_settings());
+        }
 
         for (uri, options) in workspace_folders {
-            // Last setting wins.
-            global_options = Some(
-                self.initialization_options
-                    .options
-                    .global
-                    .clone()
-                    .combine(options.global),
-            );
             if !options.unknown.is_empty() {
                 warn_about_unknown_options(client, Some(&uri), &options.unknown);
             }
             self.initialize_workspace_folder(client, &uri, options.workspace);
         }
 
-        if let Some(global_options) = global_options {
-            let global_settings = global_options.into_settings();
-            self.global_settings = Arc::new(global_settings);
-        }
         let diagnostic_mode = self.global_settings.diagnostic_mode();
         if let Some(check_mode) = diagnostic_mode.to_check_mode() {
             for project in self.projects.values_mut() {
@@ -692,6 +677,7 @@ impl Session {
             }
         }
 
+        publish_settings_diagnostics(self, client);
         self.register_capabilities(client);
 
         // New workspace settings can affect diagnostics in existing workspaces. Re-registering
@@ -856,19 +842,7 @@ impl Session {
             ProjectDatabase::use_defaults(metadata, system)
         });
 
-        // Carry forward diagnostic state if any exists
-        let previous = self.projects.remove(&root);
-        let untracked =
-            previous.map_or_default(|state| state.untracked_files_with_pushed_diagnostics);
-        self.projects.insert(
-            root.clone(),
-            ProjectState {
-                db,
-                untracked_files_with_pushed_diagnostics: untracked,
-            },
-        );
-
-        publish_settings_diagnostics(self, client, root);
+        self.projects.insert(root, ProjectState { db });
     }
 
     /// Adds an uninitialized workspace to this session.
@@ -1034,13 +1008,8 @@ impl Session {
         //
         // See: https://github.com/astral-sh/ruff/pull/22953#discussion_r2745255350
 
-        // Remove the associated project database.
-        if let Some(project_state) = self.projects.remove(&workspace_path) {
-            // Clear diagnostics for any files that had pushed diagnostics in this project.
-            for file_uri in project_state.untracked_files_with_pushed_diagnostics {
-                self.clear_diagnostics(client, &file_uri);
-            }
-        }
+        self.projects.remove(&workspace_path);
+        publish_settings_diagnostics(self, client);
 
         // Collect all of the documents to clear upfront to
         // work around borrowck.
@@ -1072,26 +1041,23 @@ impl Session {
         document: &OpenDocumentHandle,
         client: &Client,
     ) {
-        if self.client_capabilities().supports_pull_diagnostics() && !document.is_cell_or_notebook()
+        if self.global_settings().diagnostic_mode().is_off()
+            || (self.client_capabilities().supports_pull_diagnostics()
+                && !document.is_cell_or_notebook())
+            || document.is_settings_document(self)
         {
             return;
         }
-        self.clear_diagnostics(client, document.uri());
-    }
 
-    /// Clears the diagnostics for the document identified by `uri`.
-    ///
-    /// This is done by notifying the client with an empty list of diagnostics for the document.
-    /// For notebook cells, this clears diagnostics for the specific cell.
-    /// For other document types, this clears diagnostics for the main document.
-    fn clear_diagnostics(&self, client: &Client, uri: &Uri) {
-        if self.global_settings().diagnostic_mode().is_off() {
-            return;
-        }
+        let diagnostics = self
+            .pushed_settings_diagnostics
+            .get(document.notebook_or_file_path())
+            .map(|report| report.diagnostics.clone())
+            .unwrap_or_default();
         client.send_notification::<lsp_types::PublishDiagnosticsNotification>(
             lsp_types::PublishDiagnosticsParams {
-                uri: uri.clone(),
-                diagnostics: vec![],
+                uri: document.uri().clone(),
+                diagnostics,
                 version: None,
             },
         );
@@ -1417,7 +1383,11 @@ impl Session {
 
         match path {
             AnySystemPath::System(system_path) => {
-                self.apply_changes(client, path, &[ChangeEvent::Opened(system_path.clone())]);
+                document.apply_change_in_databases(
+                    self,
+                    client,
+                    ChangeEvent::Opened(system_path.clone()),
+                );
 
                 if is_not_python {
                     return;
@@ -1917,6 +1887,7 @@ impl SuspendedWorkspaceDiagnosticRequest {
 #[derive(Clone, Debug)]
 pub(crate) enum OpenDocumentHandle {
     Text {
+        language_id: LanguageId,
         uri: lsp_types::Uri,
         path: AnySystemPath,
         version: DocumentVersion,
@@ -1937,6 +1908,7 @@ impl OpenDocumentHandle {
     fn from_text_document(document: &TextDocument) -> Self {
         match document.notebook() {
             None => Self::Text {
+                language_id: document.language_id(),
                 version: document.version(),
                 uri: document.uri().clone(),
                 path: DocumentKey::from_uri(document.uri()).into_file_path(),
@@ -2118,6 +2090,25 @@ impl OpenDocumentHandle {
         Ok(())
     }
 
+    fn is_settings_file(&self, session: &Session) -> bool {
+        self.notebook_or_file_path()
+            .as_system()
+            .is_some_and(|path| session.projects().any(|db| db.is_settings_file(path)))
+    }
+
+    pub(crate) fn is_settings_document(&self, session: &Session) -> bool {
+        matches!(
+            self,
+            Self::Text {
+                language_id: LanguageId::Other,
+                ..
+            }
+        ) && (session
+            .pushed_settings_diagnostics
+            .contains_key(self.notebook_or_file_path())
+            || self.is_settings_file(session))
+    }
+
     fn update_in_databases(&self, session: &mut Session, client: &Client) {
         let change = match self.notebook_or_file_path() {
             AnySystemPath::System(system_path) => {
@@ -2137,23 +2128,25 @@ impl OpenDocumentHandle {
         change: ChangeEvent,
     ) {
         let path = self.notebook_or_file_path();
-        let changes = [change];
+        let is_settings_file = self.is_settings_file(session);
         let is_external = matches!(path, AnySystemPath::System(system_path)
-            if session.workspaces().for_path(system_path).is_none());
+            if !matches!(change, ChangeEvent::Opened(_)) && session.workspaces().for_path(system_path).is_none());
+        let changes = [change];
 
-        if !is_external {
+        if !is_settings_file && !is_external {
             // A containing workspace determines the project for a system file, while virtual
             // documents select a single, arbitrary project. Neither selection depends on import
             // search paths, so update only the selected database.
             session.apply_changes(client, path, &changes);
         } else {
-            // This is both a system file and an external file (it has no containing workspace
-            // that defines how to select a single project for it). For external files, a change in
-            // import search paths can change the selected project, so here we update all databases
-            // to keep previously selected projects' cached contents fresh.
+            // A configuration file may belong to several projects. External files can also
+            // switch projects when import search paths change.
             let roots: Vec<_> = session.projects.keys().cloned().collect();
             for root in roots {
                 session.apply_changes(client, &AnySystemPath::System(root), &changes);
+            }
+            if is_settings_file {
+                publish_settings_diagnostics(session, client);
             }
         }
     }
