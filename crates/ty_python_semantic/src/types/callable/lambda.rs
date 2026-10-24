@@ -254,7 +254,9 @@ impl<'db> LambdaSignature<'db> {
                     ty: map(binding.ty),
                     ..binding.clone()
                 }),
-                LambdaMapping::ReplaceSelf(origin, ty) => LambdaMapping::ReplaceSelf(*origin, map(*ty)),
+                LambdaMapping::ReplaceSelf(origin, ty) => {
+                    LambdaMapping::ReplaceSelf(*origin, map(*ty))
+                }
                 other => other.clone(),
             };
             LambdaSignatureMapping {
