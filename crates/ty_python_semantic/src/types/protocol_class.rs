@@ -25,9 +25,9 @@ use crate::{
     types::{
         ApplyTypeMappingVisitor, BindingContext, BoundTypeVarInstance, CallableType, ClassBase,
         ClassLiteral, ClassType, ErrorContext, FindLegacyTypeVarsVisitor, GenericAlias,
-        GenericContext, ReceiverMemberShadowsNonDataDescriptor, KnownFunction, KnownInstanceType,
-        MaterializationKind, MemberLookupErrorKind, MemberLookupKey, MemberLookupPolicy,
-        MemberLookupResult, Parameter, ProtocolInstanceType, SelfBinding, Signature,
+        GenericContext, KnownFunction, KnownInstanceType, MaterializationKind,
+        MemberLookupErrorKind, MemberLookupKey, MemberLookupPolicy, MemberLookupResult, Parameter,
+        ProtocolInstanceType, ReceiverMemberShadowsNonDataDescriptor, SelfBinding, Signature,
         StaticClassLiteral, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionType,
         VarianceContext, VarianceInferable, VarianceTerm,
         constraints::{ConstraintSet, IteratorConstraintsExtension, OptionConstraintsExtension},

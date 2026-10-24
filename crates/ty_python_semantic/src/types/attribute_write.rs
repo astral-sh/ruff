@@ -20,9 +20,9 @@ use super::relation::TypeRelationChecker;
 use super::visitor::may_contain_typevar_matching;
 use super::{
     BindingContext, ClassBase, IntersectionType, KnownClass, KnownInstanceType, MemberLookupPolicy,
-    Parameter, PropertyInstanceType, SelfBinding, Signature, Type, TypeContext, TypeMapping,
-    TypeQualifiers, TypeVarBoundOrConstraints, UnionType, UpcastPolicy,
-    ReceiverMemberShadowsNonDataDescriptor, receiver_member_shadows_type_member,
+    Parameter, PropertyInstanceType, ReceiverMemberShadowsNonDataDescriptor, SelfBinding,
+    Signature, Type, TypeContext, TypeMapping, TypeQualifiers, TypeVarBoundOrConstraints,
+    UnionType, UpcastPolicy, receiver_member_shadows_type_member,
 };
 use crate::place::{
     DefinedPlace, Definedness, Place, PlaceAndQualifiers, TypeOrigin, builtins_symbol,
