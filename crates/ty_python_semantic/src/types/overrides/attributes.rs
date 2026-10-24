@@ -16,8 +16,8 @@ use crate::{
     lint::LintMetadata,
     place::{DefinedPlace, Place, PlaceAndQualifiers, TypeOrigin},
     types::{
-        ClassBase, ClassLiteral, ClassType, ReceiverMemberShadowsNonDataDescriptor,
-        IntersectionType, KnownInstanceType, MemberLookupPolicy, StaticClassLiteral, Type,
+        ClassBase, ClassLiteral, ClassType, IntersectionType, KnownInstanceType,
+        MemberLookupPolicy, ReceiverMemberShadowsNonDataDescriptor, StaticClassLiteral, Type,
         TypeQualifiers,
         attribute_write::{
             AttributeWriteFailure, DescriptorSetterDomain, attribute_write_requirement,
