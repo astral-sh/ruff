@@ -3224,6 +3224,20 @@ def _(values: dict[str | None, object], flag: bool):
     reveal_type(dict(values or {None: None}))  # revealed: dict[str | None, object]
 ```
 
+For a generic `TypedDict`, however, each literal is inferred independently against the declared
+type, even when all its type arguments are unsolved:
+
+```py
+from typing import TypedDict
+
+class Row[T](TypedDict):
+    value: T
+
+def consume[T](row: Row[T]) -> None: ...
+def _(flag: bool):
+    consume({"value": 1} if flag else {"value": 2})  # ok
+```
+
 Explicit gradual element types remain preferred over the other operand's specialization:
 
 ```py
