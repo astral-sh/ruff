@@ -7,6 +7,7 @@ pub(crate) mod typing;
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
     use std::path::Path;
 
     use anyhow::Result;
@@ -384,6 +385,82 @@ mod tests {
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
+    }
+
+    fn many_unmatched_disable_functions(count: usize, ignore_ruf104: bool) -> String {
+        let mut source = String::new();
+        for index in 0..count {
+            let ignore = if ignore_ruf104 {
+                "  # ruff: ignore[RUF104]"
+            } else {
+                ""
+            };
+            let _ = write!(
+                source,
+                "def f{index}():\n    # ruff: disable[F841]{ignore}\n    x{index} = 0\n"
+            );
+        }
+        source
+    }
+
+    fn unmatched_suppression_test_settings() -> LinterSettings {
+        settings::LinterSettings::for_rules(vec![
+            Rule::UnusedVariable,
+            Rule::UnusedSuppressionComment,
+            Rule::UnmatchedSuppressionComment,
+        ])
+    }
+
+    #[test]
+    fn unmatched_suppressions_many_without_ruf104_candidates() {
+        const COUNT: usize = 256;
+        let source = many_unmatched_disable_functions(COUNT, false);
+        let diagnostics = test_snippet(&source, &unmatched_suppression_test_settings());
+        let count_code = |code: &str| {
+            diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.secondary_code_or_id() == code)
+                .count()
+        };
+        assert_eq!(count_code("RUF104"), COUNT);
+        assert_eq!(count_code("RUF100"), 0);
+        assert_eq!(count_code("F841"), 0);
+        assert_eq!(diagnostics.len(), COUNT);
+    }
+
+    #[test]
+    fn unmatched_suppressions_many_with_file_ignore() {
+        const COUNT: usize = 256;
+        let mut source = String::from("# ruff: file-ignore[RUF104]\n");
+        source.push_str(&many_unmatched_disable_functions(COUNT, false));
+        let diagnostics = test_snippet(&source, &unmatched_suppression_test_settings());
+        let count_code = |code: &str| {
+            diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.secondary_code_or_id() == code)
+                .count()
+        };
+        assert_eq!(count_code("RUF104"), 0);
+        assert_eq!(count_code("RUF100"), 0);
+        assert_eq!(count_code("F841"), 0);
+        assert_eq!(diagnostics.len(), 0);
+    }
+
+    #[test]
+    fn unmatched_suppressions_many_with_ignore() {
+        const COUNT: usize = 256;
+        let source = many_unmatched_disable_functions(COUNT, true);
+        let diagnostics = test_snippet(&source, &unmatched_suppression_test_settings());
+        let count_code = |code: &str| {
+            diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.secondary_code_or_id() == code)
+                .count()
+        };
+        assert_eq!(count_code("RUF104"), 0);
+        assert_eq!(count_code("RUF100"), 0);
+        assert_eq!(count_code("F841"), 0);
+        assert_eq!(diagnostics.len(), 0);
     }
 
     #[test]
