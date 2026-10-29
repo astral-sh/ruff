@@ -499,6 +499,13 @@ impl<'db> CallableSignature<'db> {
         }
     }
 
+    pub(super) fn without_receiver_for_variance(&self, db: &'db dyn Db) -> Self {
+        Self::from_overloads(self.iter().map(|signature| {
+            let (_, parameters) = signature.parameters.split_receiver(db);
+            signature.clone().with_parameters(parameters)
+        }))
+    }
+
     /// Binds the receiver using its runtime type while using `typing_self_type` to replace
     /// occurrences of `typing.Self`.
     ///
@@ -1599,44 +1606,16 @@ impl<'db> Signature<'db> {
         receiver_type: Option<Type<'db>>,
         typing_self_type: Option<Type<'db>>,
     ) -> Self {
-        // A fixed unpacked tuple has a known first positional argument, even though it is
-        // declared with `*args`. Expand it before consuming the receiver.
-        let binding_parameters = if self.parameters.get(0).is_some_and(|parameter| {
-            parameter.is_variadic()
-                && parameter.has_starred_annotation()
-                && parameter
-                    .annotated_type()
-                    .exact_tuple_instance_spec(db)
-                    .is_some_and(|tuple| matches!(tuple.as_ref(), Tuple::Fixed(_)))
-        }) {
-            self.parameters.expand_starred_variadic_annotations(db)
-        } else {
-            self.parameters.clone()
-        };
-        let first_parameter = binding_parameters.get(0);
-        let removed_receiver = first_parameter.is_some_and(Parameter::is_positional);
-        let explicit_receiver = binding_parameters
-            .explicit_positional_receiver_annotation()
-            .or_else(|| {
-                let parameter = first_parameter?;
-                (parameter.is_variadic()
-                    && !parameter.has_starred_annotation()
-                    && !parameter.inferred_annotation)
-                    .then_some(parameter.annotated_type())
-            });
+        let (receiver_parameter, mut parameters) = self.parameters.split_receiver(db);
         // If no parameter can receive the implicit positional argument, keep the signature
         // for bound-method diagnostics but make it incompatible with callable contracts.
-        let impossible_receiver = binding_parameters.is_standard()
-            && !removed_receiver
-            && !first_parameter.is_some_and(Parameter::is_variadic);
-
-        // TODO: Binding a receiver through a variable-length unpacked tuple needs to account for
-        // its possible positional prefixes and suffixes.
-        let mut parameters = if removed_receiver {
-            binding_parameters.without_first()
-        } else {
-            binding_parameters.clone()
-        };
+        let impossible_receiver = receiver_parameter.is_none() && parameters.is_standard();
+        let explicit_receiver = receiver_parameter
+            .filter(|parameter| {
+                !parameter.inferred_annotation
+                    && (parameter.is_positional() || !parameter.has_starred_annotation())
+            })
+            .map(|parameter| parameter.annotated_type());
         let mut return_ty = self.return_ty;
         let binding_context = self.definition.map(BindingContext::Definition);
         let self_mapping = |self_type| {
@@ -5411,12 +5390,36 @@ impl<'db> Parameters<'db> {
         Self::new(parameters, kind)
     }
 
-    /// Return a copy of this parameter list without its first parameter.
-    ///
-    /// Removing the only prefix parameter from a `Concatenate` form leaves the tail as a plain
-    /// gradual or `ParamSpec` parameter list.
-    fn without_first(&self) -> Self {
-        self.with_transformed_parameters(self.iter().skip(1).cloned())
+    /// Returns the parameter that accepts an implicit positional argument and the parameters
+    /// available to the caller. A variadic parameter can serve both purposes.
+    fn split_receiver(&self, db: &'db dyn Db) -> (Option<Parameter<'db>>, Self) {
+        // A fixed unpacked tuple has a known first positional argument, even though it is
+        // declared with `*args`. Expand it before consuming the receiver.
+        let parameters = if self.get(0).is_some_and(|parameter| {
+            parameter.is_variadic()
+                && parameter.has_starred_annotation()
+                && parameter
+                    .annotated_type()
+                    .exact_tuple_instance_spec(db)
+                    .is_some_and(|tuple| matches!(tuple.as_ref(), Tuple::Fixed(_)))
+        }) {
+            self.expand_starred_variadic_annotations(db)
+        } else {
+            self.clone()
+        };
+        match parameters.get(0) {
+            Some(first) if first.is_positional() => {
+                // Removing the last prefix parameter of a `Concatenate` leaves its gradual or
+                // `ParamSpec` tail as the remaining parameter list.
+                let remaining =
+                    parameters.with_transformed_parameters(parameters.iter().skip(1).cloned());
+                (Some(first.clone()), remaining)
+            }
+            // TODO: Binding a receiver through a variable-length unpacked tuple needs to account
+            // for its possible positional prefixes and suffixes.
+            Some(first) if first.is_variadic() => (Some(first.clone()), parameters),
+            _ => (None, parameters),
+        }
     }
 
     /// Returns whether the parameter list contains a gradual variadic pair.
