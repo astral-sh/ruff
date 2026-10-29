@@ -3156,8 +3156,12 @@ impl<'db> Bindings<'db> {
 
                         let constraints = ConstraintSetBuilder::new();
                         let result = constraints.into_owned(|constraints| {
-                            let lhs = constraints.load(db, env, tracked.constraints(db));
-                            let rhs = constraints.load(db, env, other.constraints(db));
+                            let (lhs, rhs) = constraints.load_pair(
+                                db,
+                                env,
+                                tracked.constraints(db),
+                                other.constraints(db),
+                            );
                             lhs.implies(db, constraints, || rhs)
                         });
                         let tracked = InternedConstraintSet::new(db, result);
@@ -6446,13 +6450,22 @@ fn infer_generic_arguments<'db>(
     let context = arguments.context(db);
     let env = &ProgramEnvironment::from_program(context.program(db));
     let constraints = &ConstraintSetBuilder::new();
-    let mut builder = SpecializationBuilder::new(db, env, constraints, context);
     let relations = arguments.relations(db);
+    let return_ty = arguments.return_ty(db);
+    let tcx = arguments.tcx(db);
+    constraints.reserve_free_typevars(
+        db,
+        env,
+        relations
+            .iter()
+            .flat_map(|&(formal, actual)| [formal, actual])
+            .chain([return_ty])
+            .chain(tcx.expected_type()),
+    );
+    let mut builder = SpecializationBuilder::new(db, env, constraints, context);
     for &(formal, actual) in relations {
         builder.infer(formal, actual).ok()?;
     }
-    let return_ty = arguments.return_ty(db);
-    let tcx = arguments.tcx(db);
     let return_context = infer_return_constraints(
         db,
         env,
@@ -7356,6 +7369,17 @@ impl<'db> CallInference<'_, 'db> {
                 constraint_set_errors,
             };
         };
+
+        // A witness introduced by checking an earlier argument must not capture a typevar
+        // in a later argument or in the expected return type.
+        constraints.reserve_free_typevars(
+            db,
+            self.env,
+            self.argument_relations()
+                .flat_map(|relation| [relation.argument_type, relation.declared_type])
+                .chain([self.return_ty])
+                .chain(self.call_expression_tcx.expected_type()),
+        );
 
         if uses_legacy_inference(db, generic_context) {
             return self.infer_legacy(constraints, generic_context, constraint_set_errors);
