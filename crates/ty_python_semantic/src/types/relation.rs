@@ -2422,7 +2422,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             |item| Ok(self.recursive_type_pair_fallback(db, item.0, item.1)),
         )?;
         if reused {
-            Ok(result.freshen_quantified_typevars(db, self.env, self.constraints.budget))
+            Ok(result.freshen_quantified_typevars(db, self.constraints.budget))
         } else {
             Ok(result)
         }
