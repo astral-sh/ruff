@@ -1350,8 +1350,8 @@ fn infer_binary_type_comparison_inner<'db>(
         ) => {
             let constraints = ConstraintSetBuilder::new();
             let build = constraints.unlimited();
-            let (left, right) =
-                build.load_pair(db, env, left.constraints(db), right.constraints(db));
+            let left = build.load(db, env, left.constraints(db));
+            let right = build.load(db, env, right.constraints(db));
             let equivalent =
                 left.iff(db, build, right)
                     .is_always_satisfied(db, env, TypeVarSet::All);

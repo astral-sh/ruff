@@ -890,10 +890,49 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         })
     }
 
+    /// A local from either operand can have the same identity as a free variable in the
+    /// other. Keep the free variable visible when the two diagrams share a solution path.
+    fn avoid_capture(
+        self,
+        db: &'db dyn Db,
+        other: Self,
+        budget: &ConstructionBudget,
+    ) -> (Self, Self) {
+        let (Self::Valid(lhs), Self::Valid(rhs)) = (self, other) else {
+            return (self, other);
+        };
+        if lhs.node.is_terminal() || rhs.node.is_terminal() {
+            return (self, other);
+        }
+        let storage = lhs.builder.storage.borrow();
+        let (Some(left), Some(right)) = (
+            storage.node_supports(lhs.node),
+            storage.node_supports(rhs.node),
+        ) else {
+            return (self, other);
+        };
+        let freshen_left = left.quantified.overlaps_with(&right.free);
+        let freshen_right = right.quantified.overlaps_with(&left.free);
+        drop(storage);
+        (
+            if freshen_left {
+                self.freshen_quantified_typevars(db, budget)
+            } else {
+                self
+            },
+            if freshen_right {
+                other.freshen_quantified_typevars(db, budget)
+            } else {
+                other
+            },
+        )
+    }
+
     /// Both inputs have already been evaluated. Propagate exhaustion even when
     /// the other operand is a terminal that would have short-circuited a lazy operation.
     fn combine(
         self,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: Self,
         identity: Option<NodeId>,
@@ -906,14 +945,15 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     ) -> Self {
         self.verify_builder(build.builder);
         other.verify_builder(build.builder);
-        let (Self::Valid(left), Self::Valid(right)) = (self, other) else {
+        let (Self::Valid(left), Self::Valid(right)) = self.avoid_capture(db, other, build.budget)
+        else {
             return Self::BudgetExceeded;
         };
         if Some(left.node) == identity && left.source_order.is_none() {
-            return other;
+            return Self::Valid(right);
         }
         if Some(right.node) == identity && right.source_order.is_none() {
-            return self;
+            return Self::Valid(left);
         }
         let mut storage = build.builder.storage.borrow_mut();
         let Ok(node) = apply(left.node, &mut storage, right.node, build.budget) else {
@@ -928,11 +968,11 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// In the result's source order, `self` will appear before `other`.
     pub(crate) fn union(
         &mut self,
-        _db: &'db dyn Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: Self,
     ) -> Self {
-        *self = self.combine(build, other, Some(ALWAYS_FALSE), NodeId::or);
+        *self = self.combine(db, build, other, Some(ALWAYS_FALSE), NodeId::or);
         *self
     }
 
@@ -941,11 +981,11 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// In the result's source order, `self` will appear before `other`.
     pub(crate) fn intersect(
         &mut self,
-        _db: &'db dyn Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: Self,
     ) -> Self {
-        *self = self.combine(build, other, Some(ALWAYS_TRUE), NodeId::and);
+        *self = self.combine(db, build, other, Some(ALWAYS_TRUE), NodeId::and);
         *self
     }
 
@@ -1026,11 +1066,11 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// In the result's source order, `self` will appear before `other`.
     pub(crate) fn iff(
         self,
-        _db: &'db dyn Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: Self,
     ) -> Self {
-        self.combine(build, other, None, NodeId::iff)
+        self.combine(db, build, other, None, NodeId::iff)
     }
 
     /// Returns whether the two constraint sets hold for exactly the same assignments.
@@ -1062,7 +1102,6 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     pub(super) fn freshen_quantified_typevars(
         self,
         db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
         budget: &ConstructionBudget,
     ) -> Self {
         let Self::Valid(diagram) = self else {
@@ -1077,10 +1116,14 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         };
         let locals = &supports.quantified;
         let variables = || locals.iter().map(|id| storage.typevar_data(id));
+        let Some(var) = variables().next() else {
+            return self;
+        };
+        let env = ProgramEnvironment::from_program(var.binding_context(db).program(db));
         let Some(delta) = storage.freshening_delta(db, variables(), None) else {
             return self;
         };
-        let generic_context = GenericContext::from_typevar_instances(db, env, variables());
+        let generic_context = GenericContext::from_typevar_instances(db, &env, variables());
         drop(storage);
         Self::from_result(
             diagram.builder,
@@ -1088,7 +1131,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
                 db,
                 generic_context,
                 delta,
-                &ApplyTypeMappingVisitor::new(env),
+                &ApplyTypeMappingVisitor::new(&env),
                 &mut FxHashMap::default(),
                 budget,
             ),
@@ -1828,19 +1871,6 @@ impl<'db> ConstraintSetBuilder<'db> {
             .update(|old| old.max(Some(var.freshness(db))));
     }
 
-    pub(super) fn reserve_free_typevars(
-        &self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        types: impl IntoIterator<Item = Type<'db>>,
-    ) {
-        for ty in types {
-            for typevar in ty.free_typevars(db, env).free.iter(db) {
-                self.reserve_typevar(db, typevar);
-            }
-        }
-    }
-
     pub(super) fn with_budget<'a, 'c>(
         &'c self,
         budget: &'a ConstructionBudget,
@@ -1935,24 +1965,6 @@ pub(crate) struct Construction<'a, 'c, 'db> {
 }
 
 impl<'c, 'db> Construction<'_, 'c, 'db> {
-    /// Both operands' free variables are already in scope when we allocate either one's witnesses.
-    pub(super) fn load_pair(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        lhs: &OwnedConstraintSet<'db>,
-        rhs: &OwnedConstraintSet<'db>,
-    ) -> (ConstraintSet<'db, 'c>, ConstraintSet<'db, 'c>) {
-        for operand in [lhs, rhs] {
-            if let Some(inner) = &operand.inner {
-                for id in inner.node_supports(operand.node).free.iter() {
-                    self.builder.reserve_typevar(db, inner.typevars[id]);
-                }
-            }
-        }
-        (self.load(db, env, lhs), self.load(db, env, rhs))
-    }
-
     /// Loads an [`OwnedConstraintSet`] into this builder, freshening its existential binders
     /// if their identities are already in use.
     ///
@@ -8890,7 +8902,7 @@ class E: ...
                 TypeVarSet::All,
             );
         for constraints in [quantified, nested] {
-            let mapped = constraints.freshen_quantified_typevars(db, &env, build.budget);
+            let mapped = constraints.freshen_quantified_typevars(db, build.budget);
             assert_eq!(
                 mapped.solutions(db, &env, TypeVarSet::All),
                 Ok(Solutions::Constrained(SolutionPaths::Complete(vec![
