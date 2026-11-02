@@ -262,7 +262,9 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
             .map(|error| Diagnostic::invalid_syntax(source_file, error, error)),
     );
 
-    check_suppressions(db, file.python_file(db), diagnostics)
+    let mut diagnostics = check_suppressions(db, file.python_file(db), diagnostics);
+    diagnostic::add_missing_return_type_fixes(db, file, &mut diagnostics);
+    diagnostics
 }
 
 /// Infer the type of a binding.
