@@ -25,7 +25,7 @@ use crate::types::typed_dict::{
 };
 use crate::types::{
     BoundMethodType, BoundTypeVarInstance, CallableType, ClassBase, ClassLiteral, ClassType,
-    IntersectionBuilder, KnownClass, MemberLookupPolicy, SelfTypeVarOrigin, StringLiteralType,
+    IntersectionBuilder, KnownClass, RecursiveTypeNormalization, MemberLookupPolicy, SelfTypeVarOrigin, StringLiteralType,
     Type, TypeContext, TypeMapping, TypeVarVariance, TypedDictType, TypingModule, UnionType,
     determine_self_class,
 };
@@ -925,7 +925,7 @@ impl<'db> DynamicTypedDictAnchor<'db> {
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalization: RecursiveTypeNormalization<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
         match self {
@@ -938,8 +938,13 @@ impl<'db> DynamicTypedDictAnchor<'db> {
             } => Some(Self::ScopeOffset {
                 scope: *scope,
                 offset: *offset,
-                schema: schema.recursive_type_normalized_impl(db, env, div, nested)?,
-                openness: openness.recursive_type_normalized_impl(db, env, div, nested)?,
+                schema: schema.recursive_type_normalized_impl(db, env, normalization, nested)?,
+                openness: openness.recursive_type_normalized_impl(
+                    db,
+                    env,
+                    normalization,
+                    nested,
+                )?,
             }),
         }
     }
@@ -971,14 +976,14 @@ impl<'db> DynamicTypedDictLiteral<'db> {
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalization: RecursiveTypeNormalization<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
         Some(Self::new(
             db,
             self.name(db),
             self.anchor(db)
-                .recursive_type_normalized_impl(db, env, div, nested)?,
+                .recursive_type_normalized_impl(db, env, normalization, nested)?,
             self.typed_dict_module(db),
         ))
     }

@@ -41,8 +41,8 @@ use crate::types::visitor::{
 use crate::types::{
     ApplyTypeMappingVisitor, BindingContext, BoundTypeVarInstance, CallableType, CallableTypes,
     ClassLiteral, DynamicType, ErrorContext, FindLegacyTypeVarsVisitor, IntersectionType,
-    KnownClass, KnownInstanceType, MaterializationKind, RecursiveType, RecursiveTypeNormalizer,
-    SelfTypeVarOrigin, SubclassOfInner, Type, TypeAliasType, TypeContext, TypeMapping,
+    KnownClass, KnownInstanceType, MaterializationKind, RecursiveType, RecursiveTypeNormalization,
+    RecursiveTypeNormalizer, SelfTypeVarOrigin, SubclassOfInner, Type, TypeAliasType, TypeContext, TypeMapping,
     TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, UnionAccumulator, UnionType,
     binding_type, infer_definition_types, inferred_declaration,
 };
@@ -1698,10 +1698,14 @@ impl<'db> Specialization<'db> {
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalization: RecursiveTypeNormalization<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
-        self.normalize_recursive(db, &mut RecursiveTypeNormalizer::new(env, div), nested)
+        self.normalize_recursive(
+            db,
+            &mut RecursiveTypeNormalizer::new(env, normalization),
+            nested,
+        )
     }
 
     pub(super) fn normalize_recursive(

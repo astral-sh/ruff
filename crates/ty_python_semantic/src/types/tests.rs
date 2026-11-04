@@ -525,15 +525,19 @@ fn recursive_normalization_recognizes_materialized_divergent_markers() {
     let db = &setup_db();
     let env = db.program_environment();
     let div = Type::divergent(salsa::plumbing::Id::from_bits(1));
+    let normalization = RecursiveTypeNormalization {
+        replacement: div,
+        is_cycle_marker: &|ty| ty.same_divergent_marker(div),
+    };
     let top_div = div.top_materialization(db, &env);
     let bottom_div = div.bottom_materialization(db, &env);
 
     assert_eq!(
-        top_div.recursive_type_normalized_impl(db, &env, div, true),
+        top_div.recursive_type_normalized_impl(db, &env, normalization, true),
         None
     );
     assert_eq!(
-        bottom_div.recursive_type_normalized_impl(db, &env, div, true),
+        bottom_div.recursive_type_normalized_impl(db, &env, normalization, true),
         None
     );
 }
@@ -632,6 +636,10 @@ fn recursive_normalization_keeps_the_outer_list_around_divergent() {
     let db = &setup_db();
     let env = db.program_environment();
     let div = Type::divergent(salsa::plumbing::Id::from_bits(1));
+    let normalization = RecursiveTypeNormalization {
+        replacement: div,
+        is_cycle_marker: &|ty| ty.same_divergent_marker(div),
+    };
 
     let recursive = UnionType::from_elements(
         db,
@@ -647,7 +655,7 @@ fn recursive_normalization_keeps_the_outer_list_around_divergent() {
         "list[list[Divergent] | None]"
     );
     let normalized = nested_rec
-        .recursive_type_normalized_impl(db, &env, div, false)
+        .recursive_type_normalized_impl(db, &env, normalization, false)
         .unwrap();
     assert_eq!(normalized.display(db, &env).to_string(), "list[Divergent]");
 }
@@ -657,6 +665,10 @@ fn recursive_normalization_preserves_shared_unions_from_other_cycles() {
     let db = &setup_db();
     let env = db.program_environment();
     let div = Type::divergent(salsa::plumbing::Id::from_bits(1));
+    let normalization = RecursiveTypeNormalization {
+        replacement: div,
+        is_cycle_marker: &|ty| ty.same_divergent_marker(div),
+    };
     let other = Type::divergent(salsa::plumbing::Id::from_bits(2));
 
     let list = |ty| KnownClass::List.to_specialized_instance(db, &env, &[ty]);
@@ -670,11 +682,11 @@ fn recursive_normalization_preserves_shared_unions_from_other_cycles() {
         ],
     );
     assert_eq!(
-        shared.recursive_type_normalized_impl(db, &env, div, true),
+        shared.recursive_type_normalized_impl(db, &env, normalization, true),
         None
     );
     assert_eq!(
-        shared.recursive_type_normalized_impl(db, &env, other, true),
+        shared.recursive_type_normalized_impl(db, &env, RecursiveTypeNormalization { replacement: other, is_cycle_marker: &|ty| ty.same_divergent_marker(other) }, true),
         Some(shared)
     );
 }
@@ -684,6 +696,10 @@ fn recursive_normalization_replaces_only_the_divergent_tuple_element() {
     let db = &setup_db();
     let env = db.program_environment();
     let div = Type::divergent(salsa::plumbing::Id::from_bits(1));
+    let normalization = RecursiveTypeNormalization {
+        replacement: div,
+        is_cycle_marker: &|ty| ty.same_divergent_marker(div),
+    };
 
     let int = KnownClass::Int.to_instance(db, &env);
     let str_type = KnownClass::Str.to_instance(db, &env);
@@ -696,7 +712,7 @@ fn recursive_normalization_replaces_only_the_divergent_tuple_element() {
     };
     let recursive_tuple = tuple(tuple(div));
     let normalized = recursive_tuple
-        .recursive_type_normalized_impl(db, &env, div, false)
+        .recursive_type_normalized_impl(db, &env, normalization, false)
         .unwrap();
     assert_eq!(
         normalized.display(db, &env).to_string(),
@@ -709,6 +725,10 @@ fn recursive_normalization_replaces_only_the_divergent_dict_value() {
     let db = &setup_db();
     let env = db.program_environment();
     let div = Type::divergent(salsa::plumbing::Id::from_bits(1));
+    let normalization = RecursiveTypeNormalization {
+        replacement: div,
+        is_cycle_marker: &|ty| ty.same_divergent_marker(div),
+    };
 
     let int = KnownClass::Int.to_instance(db, &env);
     let str_type = KnownClass::Str.to_instance(db, &env);
@@ -721,7 +741,7 @@ fn recursive_normalization_replaces_only_the_divergent_dict_value() {
     };
     let recursive_dict = dict(dict(div));
     let normalized = recursive_dict
-        .recursive_type_normalized_impl(db, &env, div, false)
+        .recursive_type_normalized_impl(db, &env, normalization, false)
         .unwrap();
     assert_eq!(
         normalized.display(db, &env).to_string(),
@@ -748,11 +768,15 @@ fn recursive_normalization_drops_divergent_from_a_top_level_union() {
     let db = &setup_db();
     let env = db.program_environment();
     let div = Type::divergent(salsa::plumbing::Id::from_bits(1));
+    let normalization = RecursiveTypeNormalization {
+        replacement: div,
+        is_cycle_marker: &|ty| ty.same_divergent_marker(div),
+    };
 
     let union = UnionType::from_elements(db, &env, [div, KnownClass::Int.to_instance(db, &env)]);
     assert_eq!(union.display(db, &env).to_string(), "Divergent | int");
     let normalized = union
-        .recursive_type_normalized_impl(db, &env, div, false)
+        .recursive_type_normalized_impl(db, &env, normalization, false)
         .unwrap();
     assert_eq!(normalized.display(db, &env).to_string(), "int");
 }
@@ -791,26 +815,90 @@ fn recursive_annotated_normalization() {
     let db = setup_db();
     let env = db.program_environment();
     let div = Type::divergent(salsa::plumbing::Id::from_bits(1));
+    let normalization = RecursiveTypeNormalization {
+        replacement: div,
+        is_cycle_marker: &|ty| ty.same_divergent_marker(div),
+    };
     let list_of = |ty| KnownClass::List.to_specialized_instance(&db, &env, &[ty]);
     let annotated =
         |ty| Type::KnownInstance(KnownInstanceType::Annotated(InternedType::new(&db, ty)));
 
     let recursive = annotated(div);
     assert_eq!(
-        annotated(list_of(div)).recursive_type_normalized_impl(&db, &env, div, false),
+        annotated(list_of(div)).recursive_type_normalized_impl(&db, &env, normalization, false),
         Some(recursive)
     );
     assert_eq!(
-        annotated(list_of(list_of(div))).recursive_type_normalized_impl(&db, &env, div, false),
+        annotated(list_of(list_of(div))).recursive_type_normalized_impl(
+            &db,
+            &env,
+            normalization,
+            false
+        ),
         Some(recursive)
     );
     assert_eq!(
-        annotated(recursive).recursive_type_normalized_impl(&db, &env, div, false),
+        annotated(recursive).recursive_type_normalized_impl(&db, &env, normalization, false),
         Some(recursive)
     );
     assert_eq!(
-        annotated(list_of(div)).recursive_type_normalized_impl(&db, &env, div, true),
+        annotated(list_of(div)).recursive_type_normalized_impl(&db, &env, normalization, true),
         None
+    );
+}
+
+#[test]
+fn recursive_normalization_retains_the_current_query_marker() {
+    let db = setup_db();
+    let env = db.program_environment();
+    let own = Type::divergent(salsa::plumbing::Id::from_bits(1));
+    let foreign = Type::divergent(salsa::plumbing::Id::from_bits(2));
+    let callable =
+        |return_ty| Type::single_callable(&db, Signature::new(Parameters::empty(), return_ty));
+    let expected = callable(own);
+    let normalization = RecursiveTypeNormalization {
+        replacement: own,
+        is_cycle_marker: &|ty| ty.same_divergent_marker(own) || ty.same_divergent_marker(foreign),
+    };
+    let remaining = RecursiveTypeNormalization {
+        replacement: own,
+        is_cycle_marker: &|ty| ty.same_divergent_marker(own),
+    };
+
+    for return_ty in [
+        foreign,
+        UnionType::from_elements(&db, &env, [callable(own), foreign]),
+        UnionType::from_elements(&db, &env, [foreign, callable(own)]),
+    ] {
+        let normalized =
+            callable(return_ty).recursive_type_normalized_impl(&db, &env, normalization, false);
+        assert_eq!(normalized, Some(expected));
+
+        // Once the other query leaves the cycle, another recursive step still has a
+        // back-reference to the surviving query, so it cannot grow another callable layer.
+        assert_eq!(
+            normalized.and_then(|normalized| {
+                callable(normalized).recursive_type_normalized_impl(&db, &env, remaining, false)
+            }),
+            Some(expected)
+        );
+    }
+
+    // A marker for a query outside the active cycle is an independent recursive value.
+    assert_eq!(
+        callable(foreign).recursive_type_normalized_impl(&db, &env, remaining, false),
+        Some(callable(foreign))
+    );
+
+    let scalar = KnownClass::Int.to_instance(&db, &env);
+    assert_eq!(
+        UnionType::from_elements(&db, &env, [foreign, own, scalar]).recursive_type_normalized_impl(
+            &db,
+            &env,
+            normalization,
+            false
+        ),
+        Some(scalar)
     );
 }
 
