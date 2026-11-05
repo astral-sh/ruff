@@ -1,11 +1,13 @@
 use crate::TestServerBuilder;
 use crate::notebook::NotebookBuilder;
 use insta::assert_json_snapshot;
+use ruff_db::system::SystemPath;
 
 #[test]
 fn text_document() -> anyhow::Result<()> {
     let mut server = TestServerBuilder::new()?
         .with_file("foo.py", "")?
+        .with_workspace(SystemPath::new(""), None)?
         .build()
         .wait_until_workspaces_are_initialized();
 
