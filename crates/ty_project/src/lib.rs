@@ -137,6 +137,22 @@ pub enum ProjectIndexing {
     Disabled,
 }
 
+impl ProjectIndexing {
+    /// Checks open paths against the indexing roots when indexing is enabled. With indexing
+    /// disabled, it applies source filters inside the project root and accepts paths outside it.
+    fn should_check_open_path(
+        &self,
+        path: &SystemPath,
+        project_root: &SystemPath,
+        filter: &ProjectFilesFilter<'_>,
+    ) -> bool {
+        match self {
+            Self::Disabled => filter.includes_open_file_without_indexing(path, project_root),
+            Self::ProjectRoot | Self::Paths(_) => filter.includes_open_file_with_indexing(path),
+        }
+    }
+}
+
 /// A progress reporter.
 pub trait ProgressReporter: Send + Sync {
     /// Initialize the reporter with the number of files.
@@ -380,9 +396,16 @@ impl Project {
     /// the project's include and exclude settings as well as the paths that were passed to `ty check <paths>`.
     /// This means, that this method is an over-approximation of `Self::files` and may return `true` for paths
     /// that won't be included when checking the project because they're ignored in a `.gitignore` file.
-    pub fn is_file_included(self, db: &dyn Db, path: &SystemPath) -> IncludeResult {
+    fn is_file_included(self, db: &dyn Db, path: &SystemPath) -> IncludeResult {
         ProjectFilesFilter::from_project(db, self)
             .is_file_included(path, GlobFilterCheckMode::Adhoc)
+    }
+
+    /// Returns whether to type check an explicitly opened system path.
+    pub fn should_check_open_path(self, db: &dyn Db, path: &SystemPath) -> bool {
+        let filter = ProjectFilesFilter::from_project(db, self);
+        self.indexing_mode(db)
+            .should_check_open_path(path, self.root(db), &filter)
     }
 
     fn is_directory_included(self, db: &dyn Db, path: &SystemPath) -> bool {
@@ -631,7 +654,7 @@ impl Project {
     }
 
     /// Changes project-file discovery and invalidates any previously indexed membership.
-    fn set_indexing(self, db: &mut dyn Db, indexing: ProjectIndexing) {
+    pub fn set_indexing(self, db: &mut dyn Db, indexing: ProjectIndexing) {
         self.set_indexing_mode(db).to(indexing);
         self.reload_files(db);
     }

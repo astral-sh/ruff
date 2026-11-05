@@ -456,12 +456,14 @@ pub enum DiagnosticMode {
     #[default]
     OpenFilesOnly,
 
-    /// Check all files in the workspace.
+    /// Check all files in the editor's workspace folders.
+    ///
+    /// The default workspace used at folderless startup checks only eligible open files.
     Workspace,
 }
 
 impl DiagnosticMode {
-    /// Returns `true` if the diagnostic mode is set to check all files in the workspace.
+    /// Returns `true` if workspace diagnostics are enabled.
     pub(crate) const fn is_workspace(self) -> bool {
         matches!(self, DiagnosticMode::Workspace)
     }
