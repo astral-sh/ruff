@@ -1489,6 +1489,16 @@
             }
           ]
         },
+        "missing-parameter-annotation": {
+          "title": "detects function parameters without type annotations",
+          "description": "## What it does\n\nChecks for function parameters without a type annotation, including `*args` and `**kwargs`.\n\nFor overloaded functions, ty checks the overload signatures and skips the implementation.\n\n## Why is this bad?\n\nWithout an annotation, ty cannot use the parameter's intended type to check calls to the function.\n\n## Examples\n\n```python\ndef greet(name):  # error: [missing-parameter-annotation]\n    return f\"Hello, {name}!\"\n```\n\nUse instead:\n\n```python\ndef greet(name: str):\n    return f\"Hello, {name}!\"\n```",
+          "default": "ignore",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/Level"
+            }
+          ]
+        },
         "missing-slot": {
           "title": "detects assignments to declared attributes without instance storage",
           "description": "## What it does\n\nChecks for assignments to declared attributes that have no matching `__slots__` entry on the class\nor its bases, and no instance dictionary to store their values.\n\n## Why is this bad?\n\nMost Python objects store their attributes in an \"instance dictionary\". Assigning to a new attribute\nadds an entry to this dictionary; deleting that attribute removes it again. Accordingly, most Python\nobjects allow for **arbitrary attributes to be set and read**. The advantage of this is that it\nallows for many dynamic features; the disadvantage is that it can be costly in terms of memory, and\ncan easily allow for typos to slip in accidentally, e.g.:\n\n```py\nclass Foo:\n    def __init__(self, x):\n        self.x = x\n\n    def update_x(self, x):\n        self.xx = x  # oops, this was meant to be the same attribute set in `__init__`,\n        # but ended up being an entirely separate one!\n```\n\nDefining `__slots__` lets a class reserve space for a fixed set of instance attributes instead.\nUnless an instance dictionary is inherited from a base class or requested by including `\"__dict__\"`\nin `__slots__`, instances of the class have no dictionary in which to store additional attributes.\nAttempting to assign to an attribute not declared in `__slots__` will often raise `AttributeError`\nat runtime if the instance has no instance dictionary.\n\n## Examples\n\n### Class definitions\n\n```python\nclass Item:\n    __slots__ = ()\n    value: int\n\n\nItem().value = 1  # error: [missing-slot]\n```\n\nIf you control the class, include the attribute in `__slots__` to make the assignment valid:\n\n```python\nclass Item:\n    __slots__ = (\"value\",)\n    value: int\n\n\nItem().value = 1\n```\n\n### Stub files\n\nStub files can use properties to indicate that instances have attributes that are readable and\nwritable but do not appear in `__slots__`, for example:\n\n```pyi\nclass Item:\n    __slots__ = ()\n    @property\n    def value(self) -> int: ...\n    @value.setter\n    def value(self, value: int) -> None: ...\n```\n\n## References\n\n- [Python data model: `__slots__`](https://docs.python.org/3/reference/datamodel.html#slots)",
@@ -1499,39 +1509,9 @@
             }
           ]
         },
-        "missing-type-args": {
-          "title": "detects variadic positional parameters without type annotations",
-          "description": "## What it does\n\nChecks for variadic positional parameters (`*args`) without a type annotation.\n\nFor overloaded functions, ty checks the overload signatures and skips the implementation.\n\n## Why is this bad?\n\nAnnotating `*args` lets ty check the type of each positional argument collected by the parameter.\n\n## Examples\n\n```python\ndef total(*values):  # error: [missing-type-args]\n    return sum(values)\n```\n\nUse instead:\n\n```python\ndef total(*values: int):\n    return sum(values)\n```",
-          "default": "ignore",
-          "oneOf": [
-            {
-              "$ref": "#/definitions/Level"
-            }
-          ]
-        },
         "missing-type-argument": {
           "title": "detects cases where omitting a type argument causes ty to implicitly specialize a generic type with `Unknown`",
           "description": "## What it does\n\nChecks for cases where failing to provide a type argument for a generic type leads to the type being\nimplicitly specialized with `Unknown` by ty.\n\n## Why is this bad?\n\n`Unknown` is assignable to any type, so an omitted type argument can hide type errors elsewhere in\nyour code. For example, if a function is annotated as returning `list`, ty treats its return type as\n`list[Unknown]`. ty therefore accepts the result as an argument to `str.join`, which expects an\niterable of strings, even if the function returns a list of integers at runtime:\n\n```python\ndef user_ids() -> list:  # error: [missing-type-argument]\n    return [1, 2, 3]\n\n\n\", \".join(user_ids())  # TypeError at runtime; not detected by ty\n```\n\nSpecifying the element type lets ty catch the error at the call to `join`.\n\n```python\ndef user_ids() -> list[int]:\n    return [1, 2, 3]\n\n\n\", \".join(user_ids())  # error: [no-matching-overload]\n```\n\nType arguments can be omitted for types that provide defaults for their type parameters:\n\n```toml\n[environment]\npython-version = \"3.13\"\n```\n\n```python\nfrom typing import reveal_type\n\n\nclass Box[T = int]:\n    value: T\n\n\n# no error: the default specialization of `Box` is `Box[int]`, not `Box[Unknown]`\ndef unbox(box: Box) -> int:\n    reveal_type(box)  # revealed: Box[int]\n    return box.value\n```",
-          "default": "ignore",
-          "oneOf": [
-            {
-              "$ref": "#/definitions/Level"
-            }
-          ]
-        },
-        "missing-type-function-argument": {
-          "title": "detects non-variadic parameters without type annotations",
-          "description": "## What it does\n\nChecks for positional and keyword-only parameters without a type annotation.\n\nFor overloaded functions, ty checks the overload signatures and skips the implementation.\n\n## Why is this bad?\n\nWithout an annotation, ty cannot use the parameter's intended type to check calls to the function.\n\n## Examples\n\n```python\ndef greet(name):  # error: [missing-type-function-argument]\n    return f\"Hello, {name}!\"\n```\n\nUse instead:\n\n```python\ndef greet(name: str):\n    return f\"Hello, {name}!\"\n```\n\n## See also\n\n- `missing-type-args` checks variadic positional parameters (`*args`).\n- `missing-type-kwargs` checks variadic keyword parameters (`**kwargs`).",
-          "default": "ignore",
-          "oneOf": [
-            {
-              "$ref": "#/definitions/Level"
-            }
-          ]
-        },
-        "missing-type-kwargs": {
-          "title": "detects variadic keyword parameters without type annotations",
-          "description": "## What it does\n\nChecks for variadic keyword parameters (`**kwargs`) without a type annotation.\n\nFor overloaded functions, ty checks the overload signatures and skips the implementation.\n\n## Why is this bad?\n\nAnnotating `**kwargs` lets ty check the type of each keyword argument collected by the parameter.\n\n## Examples\n\n```python\ndef headers(**fields):  # error: [missing-type-kwargs]\n    return fields\n```\n\nUse instead:\n\n```python\ndef headers(**fields: str):\n    return fields\n```",
           "default": "ignore",
           "oneOf": [
             {
