@@ -2,7 +2,7 @@
 
 use std::{convert::Infallible, ops::ControlFlow, sync::Arc};
 
-use super::{MethodDecorator, static_literal::StaticClassLiteral};
+use super::{MethodDecorator, member_names::MemberNameFilter, static_literal::StaticClassLiteral};
 use crate::{
     Db, ProgramEnvironment, TypeQualifiers, attribute_assignments, attribute_declarations,
     place::{Place, Provenance},
@@ -69,10 +69,29 @@ impl<'db> StaticClassLiteral<'db> {
     pub(super) fn member_sources(self, db: &'db dyn Db) -> ClassMemberSources<'db> {
         let scope = self.body_scope(db);
         let index = semantic_index(db, scope.program_file(db));
+        let file_scope = scope.file_scope_id(db);
+        let table = index.shared_place_table(file_scope);
+        let implicit_names = collect_implicit_attribute_names(db, scope, true);
+        let use_def = index.use_def_map(file_scope);
+        let is_stub = scope.file(db).is_stub(db);
+        // In a stub, a method can declare the value of an inherited slot. In a source file,
+        // a plain method supplies a class member. Receiver assignments are indexed separately.
+        let is_plain_method = |symbol| {
+            use_def.unconditional_end_of_scope_definition(symbol).is_some_and(|definition| {
+                matches!(definition.kind(db), DefinitionKind::Function(function) if !function.has_decorators())
+            })
+        };
+        let instance_names = table
+            .defined_symbols()
+            .filter(|(id, _)| is_stub || !is_plain_method(*id))
+            .map(|(_, symbol)| symbol.name())
+            .chain(&implicit_names)
+            .collect();
         ClassMemberSources {
             scope,
-            table: index.shared_place_table(scope.file_scope_id(db)),
-            implicit_names: collect_implicit_attribute_names(db, scope, true).into(),
+            table,
+            implicit_names: implicit_names.into(),
+            instance_names,
         }
     }
 
@@ -472,9 +491,19 @@ pub(super) struct ClassMemberSources<'db> {
     pub(super) scope: ScopeId<'db>,
     pub(super) table: Arc<ty_python_core::place::PlaceTable>,
     implicit_names: Arc<[Name]>,
+    pub(super) instance_names: MemberNameFilter,
 }
 
 impl<'db> ClassMemberSources<'db> {
+    /// Class-body definitions and receiver assignments can supply ordinary class members.
+    pub(super) fn class_member_names(&self) -> MemberNameFilter {
+        self.table
+            .defined_symbols()
+            .map(|(_, symbol)| symbol.name())
+            .chain(self.implicit_names.iter())
+            .collect()
+    }
+
     fn implicit_attribute_name(
         &self,
         db: &'db dyn Db,

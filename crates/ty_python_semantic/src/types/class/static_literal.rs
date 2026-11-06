@@ -12,6 +12,7 @@ use ruff_text_size::{Ranged, TextRange};
 use std::cell::{LazyCell, RefCell};
 
 use super::implicit_attributes::{ClassMemberSources, implicit_attribute_names};
+use super::member_names::MemberNameFilter;
 use crate::{
     Db, FxIndexMap, FxIndexSet, TypeQualifiers,
     place::{
@@ -213,6 +214,7 @@ struct OwnClassFields<'db> {
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 struct ClassNamespace<'db> {
     sources: ClassMemberSources<'db>,
+    names: MemberNameFilter,
     generator: Option<CodeGeneratorKind<'db>>,
     may_have_slot_descriptors: bool,
 }
@@ -1661,6 +1663,7 @@ impl<'db> StaticClassLiteral<'db> {
         returns(ref),
         cycle_initial=|db, _, _, class: StaticClassLiteral<'db>| ClassNamespace {
             sources: class.member_sources(db).clone(),
+            names: MemberNameFilter::ALL,
             generator: None,
             may_have_slot_descriptors: true,
         },
@@ -1671,8 +1674,10 @@ impl<'db> StaticClassLiteral<'db> {
         // Both explicit and generated slot names can depend on members of this class.
         // Defer resolving them until we check for a descriptor.
         let may_have_slot_descriptors = generator.is_some() || self.has_explicit_slots(db);
+        let sources = self.member_sources(db);
         ClassNamespace {
-            sources: self.member_sources(db).clone(),
+            sources: sources.clone(),
+            names: sources.class_member_names(),
             generator,
             may_have_slot_descriptors,
         }
@@ -1780,7 +1785,14 @@ impl<'db> StaticClassLiteral<'db> {
         }
 
         let sources = &namespace.sources;
-        let symbol = sources.table.symbol_id(name);
+        // A miss rules out class-body and receiver assignments. Slots and other
+        // synthesized members still go through their usual lookup below.
+        let may_define = namespace.names.might_contain(name);
+        let symbol = if may_define {
+            sources.table.symbol_id(name)
+        } else {
+            None
+        };
         let member = class_member_with_symbol(db, sources.scope, symbol).map_type(|ty| {
             let ty = ty.freshen_member_for_owner_specialization(db, env, specialization);
             let ty = if name.starts_with("__") && name.ends_with("__") {
@@ -1838,8 +1850,11 @@ impl<'db> StaticClassLiteral<'db> {
             if let Some(hash) = self.implicit_hash(db, env, name) {
                 return Member { inner: hash };
             }
-            // The symbol was not found in the class scope. It might still be implicitly defined in `@classmethod`s.
-            return sources.implicit_attribute(db, name, MethodDecorator::ClassMethod);
+            return if may_define {
+                sources.implicit_attribute(db, name, MethodDecorator::ClassMethod)
+            } else {
+                Member::unbound()
+            };
         }
 
         // If an explicit hash is conditional, the synthesized hash fills the other paths.
@@ -3309,7 +3324,10 @@ impl<'db> StaticClassLiteral<'db> {
         specialization: Option<Specialization<'db>>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
-        if self.is_typed_dict(db) || self.lacks_instance_storage(db, name) {
+        if !self.may_have_instance_member(db, name)
+            || self.is_typed_dict(db)
+            || self.lacks_instance_storage(db, name)
+        {
             return Place::Undefined.into();
         }
 
@@ -3349,6 +3367,9 @@ impl<'db> StaticClassLiteral<'db> {
         // - Proper diagnostics
 
         let sources = self.member_sources(db);
+        if !sources.instance_names.might_contain(name) {
+            return Member::unbound();
+        }
         let body_scope = sources.scope;
         let table = &sources.table;
 

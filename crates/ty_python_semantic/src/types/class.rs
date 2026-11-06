@@ -80,6 +80,7 @@ mod dynamic_literal;
 mod enum_literal;
 mod implicit_attributes;
 mod known;
+mod member_names;
 mod named_tuple;
 mod slots;
 mod static_literal;
@@ -3186,6 +3187,12 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
                     return InstanceMemberResult::Done(PlaceAndQualifiers::unbound());
                 }
                 ClassBase::Class(class) => {
+                    // An augmented assignment can still read a class attribute from this base.
+                    if pending_augmented_bindings.is_empty()
+                        && !class.may_define_own_instance_member(db, name)
+                    {
+                        continue;
+                    }
                     let member = class.own_instance_member(db, &self.env, name);
                     let definitely_declared = matches!(
                         member.inner.place,
