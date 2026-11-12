@@ -389,7 +389,7 @@ pub(crate) fn expr_name_to_type_var<'a>(
             // ```python
             // T = TypeVar(**{"name": "T", "default": int})
             // ```
-            if arguments.keywords().any(|keyword| keyword.arg.is_none()) {
+            if arguments.keywords().any(ast::Keyword::is_variadic) {
                 return TypeVarLookup::UnpackedKwargs;
             }
 
