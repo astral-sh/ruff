@@ -2606,7 +2606,7 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
             builder.into_diagnostic(format_args!(
                 "Too many positional arguments to TypedDict `{}` constructor: expected 1, got {}",
                 typed_dict_ty.display(db, env),
-                arguments.args().count(),
+                2 + positional.count(),
             ));
         }
         // TODO: Consider validating the first positional argument too, without producing
