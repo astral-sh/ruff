@@ -189,3 +189,24 @@ nested_concatenated = "http://" + "example.com" + "/data.csv"
 urllib.request.urlopen(nested_concatenated)
 urllib.request.Request(nested_concatenated)
 ```
+
+## URL argument precedence and unpacking
+
+When a call supplies the URL both positionally and by keyword, the rule checks the `url` keyword.
+
+```py
+import urllib.request
+
+urllib.request.urlopen("file:///data", url="https://example.com")  # ok
+# error: [suspicious-url-open-usage]
+urllib.request.urlopen("https://example.com", url="file:///data")
+```
+
+A starred argument after an explicit HTTPS URL still triggers the rule.
+
+```py
+# error: [suspicious-url-open-usage]
+urllib.request.Request(url="https://example.com", *args)
+# error: [suspicious-url-open-usage]
+urllib.request.urlopen("https://example.com", *args, timeout=2)
+```
