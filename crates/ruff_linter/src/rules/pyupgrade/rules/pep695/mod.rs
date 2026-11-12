@@ -6,8 +6,8 @@ use std::fmt::Display;
 
 use itertools::Itertools;
 use ruff_python_ast::{
-    Arguments, Expr, ExprCall, ExprName, ExprSubscript, PythonVersion, Stmt, StmtAssign, TypeParam,
-    TypeParamKind,
+    self as ast, Arguments, Expr, ExprCall, ExprName, ExprSubscript, PythonVersion, Stmt,
+    StmtAssign, TypeParam, TypeParamKind,
     visitor::{self, Visitor},
 };
 use ruff_python_semantic::SemanticModel;
@@ -303,7 +303,7 @@ pub(crate) fn expr_name_to_type_var<'a>(
             // ```python
             // T = TypeVar(**{"name": "T", "default": int})
             // ```
-            if arguments.keywords().any(|keyword| keyword.arg.is_none()) {
+            if arguments.keywords().any(ast::Keyword::is_variadic) {
                 return TypeVarLookup::UnpackedKwargs;
             }
 
