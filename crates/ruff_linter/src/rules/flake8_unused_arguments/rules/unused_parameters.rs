@@ -290,74 +290,21 @@ impl CallableKind {
     }
 }
 
-/// Check a plain function for unused parameters.
-fn function(
+fn check_parameters(
     callable_kind: CallableKind,
     parameters: &Parameters,
-    scope: &Scope,
-    checker: &Checker,
-) {
-    let ignore_variadic_names = checker
-        .settings()
-        .flake8_unused_arguments
-        .ignore_variadic_names;
-    let params = parameters
-        .iter_non_variadic_params()
-        .map(|parameter_with_default| &parameter_with_default.parameter)
-        .chain(
-            parameters
-                .vararg()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        )
-        .chain(
-            parameters
-                .kwarg()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        );
-    call(callable_kind, params, scope, checker);
-}
-
-/// Check a method for unused parameters.
-fn method(callable_kind: CallableKind, parameters: &Parameters, scope: &Scope, checker: &Checker) {
-    let ignore_variadic_names = checker
-        .settings()
-        .flake8_unused_arguments
-        .ignore_variadic_names;
-    let params = parameters
-        .iter_non_variadic_params()
-        .skip(1)
-        .map(|parameter_with_default| &parameter_with_default.parameter)
-        .chain(
-            parameters
-                .vararg()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        )
-        .chain(
-            parameters
-                .kwarg()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        );
-    call(callable_kind, params, scope, checker);
-}
-
-fn call<'a>(
-    callable_kind: CallableKind,
-    parameters: impl Iterator<Item = &'a Parameter>,
+    mut skip_receiver: bool,
     scope: &Scope,
     checker: &Checker,
 ) {
     let semantic = checker.semantic();
     let dummy_variable_rgx = &checker.settings().dummy_variable_rgx;
-    for parameter in parameters {
+    let check_argument = |parameter: &Parameter| {
         let Some(binding) = scope
             .get(parameter.name())
             .map(|binding_id| semantic.binding(binding_id))
         else {
-            continue;
+            return;
         };
         if binding.kind.is_argument()
             && binding.is_unused()
@@ -365,6 +312,18 @@ fn call<'a>(
         {
             callable_kind.check_for(checker, parameter.name.to_string(), binding.range());
         }
+    };
+    let (vararg, kwarg) = parameters.split_variadic(|parameter| {
+        if !std::mem::take(&mut skip_receiver) {
+            check_argument(&parameter.parameter);
+        }
+    });
+    if !checker
+        .settings()
+        .flake8_unused_arguments
+        .ignore_variadic_names
+    {
+        vararg.into_iter().chain(kwarg).for_each(check_argument);
     }
 }
 
@@ -461,7 +420,7 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
                         && !is_not_implemented_stub_with_variable(function_def, checker.semantic())
                         && !visibility::is_overload(decorator_list, checker.semantic())
                     {
-                        function(CallableKind::Function, parameters, scope, checker);
+                        check_parameters(CallableKind::Function, parameters, false, scope, checker);
                     }
                 }
                 function_type::FunctionType::Method => {
@@ -475,7 +434,7 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
                         && !visibility::is_override(decorator_list, checker.semantic())
                         && !visibility::is_overload(decorator_list, checker.semantic())
                     {
-                        method(CallableKind::Method, parameters, scope, checker);
+                        check_parameters(CallableKind::Method, parameters, true, scope, checker);
                     }
                 }
                 function_type::FunctionType::ClassMethod => {
@@ -489,7 +448,13 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
                         && !visibility::is_override(decorator_list, checker.semantic())
                         && !visibility::is_overload(decorator_list, checker.semantic())
                     {
-                        method(CallableKind::ClassMethod, parameters, scope, checker);
+                        check_parameters(
+                            CallableKind::ClassMethod,
+                            parameters,
+                            true,
+                            scope,
+                            checker,
+                        );
                     }
                 }
                 function_type::FunctionType::StaticMethod => {
@@ -503,7 +468,13 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
                         && !visibility::is_override(decorator_list, checker.semantic())
                         && !visibility::is_overload(decorator_list, checker.semantic())
                     {
-                        function(CallableKind::StaticMethod, parameters, scope, checker);
+                        check_parameters(
+                            CallableKind::StaticMethod,
+                            parameters,
+                            false,
+                            scope,
+                            checker,
+                        );
                     }
                 }
                 function_type::FunctionType::NewMethod => {
@@ -514,9 +485,14 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
                         && !visibility::is_override(decorator_list, checker.semantic())
                         && !visibility::is_overload(decorator_list, checker.semantic())
                     {
-                        // we use `method()` here rather than `function()`, as although `__new__` is
-                        // an implicit staticmethod, `__new__` methods must always have at least one parameter
-                        method(CallableKind::StaticMethod, parameters, scope, checker);
+                        // Although `__new__` is an implicit staticmethod, it must have at least one parameter
+                        check_parameters(
+                            CallableKind::StaticMethod,
+                            parameters,
+                            true,
+                            scope,
+                            checker,
+                        );
                     }
                 }
             }
@@ -524,7 +500,7 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
         ScopeKind::Lambda(ast::ExprLambda { parameters, .. }) => {
             if let Some(parameters) = parameters {
                 if checker.is_rule_enabled(CallableKind::Lambda.rule_code()) {
-                    function(CallableKind::Lambda, parameters, scope, checker);
+                    check_parameters(CallableKind::Lambda, parameters, false, scope, checker);
                 }
             }
         }
