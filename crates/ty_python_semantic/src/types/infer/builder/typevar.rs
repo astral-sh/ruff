@@ -138,9 +138,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if let Some(default_expr) = default.as_deref() {
             let default_ty = self.infer_type_expression(default_expr);
             if !self.check_default_for_outer_scope_typevars(default_ty, default_expr, &name.id) {
-                let bound_node = bound_node.map(|n| match n {
-                    ast::Expr::Tuple(tuple) => BoundOrConstraintsNodes::Constraints(&tuple.elts),
-                    _ => BoundOrConstraintsNodes::Bound(n),
+                let bound_node = bound_node.and_then(|node| match node {
+                    ast::Expr::Tuple(tuple) => {
+                        let [first, .., last] = tuple.elts.as_slice() else {
+                            return None;
+                        };
+                        Some(BoundOrConstraintsNodes::Constraints(TextRange::new(
+                            first.start(),
+                            last.end(),
+                        )))
+                    }
+                    _ => Some(BoundOrConstraintsNodes::Bound(node)),
                 });
                 self.validate_typevar_default(
                     Some(&name.id),
@@ -210,12 +218,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         "TypeVar default is inconsistent \
                                     with the TypeVar's constraints",
                     );
-                    if let Some(BoundOrConstraintsNodes::Constraints([first, .., last])) =
+                    if let Some(BoundOrConstraintsNodes::Constraints(range)) =
                         bound_or_constraints_nodes
                     {
-                        let secondary = self
-                            .context
-                            .secondary(TextRange::new(first.start(), last.end()));
+                        let secondary = self.context.secondary(range);
                         let secondary = if let Some(name) = name {
                             secondary.message(format_args!("Constraints of `{name}`"))
                         } else {
@@ -748,5 +754,5 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 #[derive(Copy, Clone, Debug)]
 pub(super) enum BoundOrConstraintsNodes<'ast> {
     Bound(&'ast ast::Expr),
-    Constraints(&'ast [ast::Expr]),
+    Constraints(TextRange),
 }

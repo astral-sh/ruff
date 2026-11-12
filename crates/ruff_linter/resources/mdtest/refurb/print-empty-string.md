@@ -242,6 +242,30 @@ help: Remove empty string
    |
 ```
 
+## Starred argument between keywords
+
+The fix keeps `end`, `*args`, and `sep` in their original order. The empty separator is still
+needed because `*args` may supply multiple values.
+
+```py
+# snapshot: print-empty-string
+print("", end="!", *args, sep="")
+```
+
+```snapshot
+error[FURB105]: Unnecessary empty string passed to `print`
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | print("", end="!", *args, sep="")
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove empty string
+  |
+1 | # snapshot: print-empty-string
+  - print("", end="!", *args, sep="")
+2 + print(end="!", *args, sep="")
+  |
+```
+
 ## Empty f-strings
 
 An empty f-string is handled like an empty ordinary string.
