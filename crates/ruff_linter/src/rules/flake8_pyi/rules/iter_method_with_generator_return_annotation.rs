@@ -108,14 +108,7 @@ pub(crate) fn iter_method_with_generator_return_annotation(
 
     let parameters = &function_def.parameters;
 
-    if parameters.kwonlyargs().next().is_some()
-        || parameters.kwarg().is_some()
-        || parameters.vararg().is_some()
-    {
-        return;
-    }
-
-    if (parameters.iter_positional_params().count()) != 1 {
+    if parameters.len() != 1 || parameters.iter_positional_params().next().is_none() {
         return;
     }
 
