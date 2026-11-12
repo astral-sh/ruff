@@ -1,6 +1,6 @@
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::{self as ast, PythonVersion};
-use ruff_text_size::Ranged;
+use ruff_text_size::{Ranged, TextRange};
 use ty_python_core::definition::{Definition, DefinitionKind};
 
 use super::TypeInferenceBuilder;
@@ -147,7 +147,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let mut infer_variance = false;
         let mut name_argument = None;
 
-        if !is_typevar && arguments.args.len() > 1 {
+        let mut positional = arguments.args();
+        let name_arg = positional.next();
+        let constraint = positional.next();
+        if !is_typevar && constraint.is_some() {
             return kind.error(
                 &self.context,
                 format_args!("`{name}` can only have one positional argument"),
@@ -155,7 +158,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         }
 
-        if let Some(starred) = arguments.args.iter().find(|arg| arg.is_starred_expr()) {
+        if let Some(starred) = arguments.args().find(|arg| arg.is_starred_expr()) {
             return kind.error(
                 &self.context,
                 format_args!("Starred arguments are not supported in `{name}` creation"),
@@ -163,7 +166,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         }
 
-        for kwarg in &arguments.keywords {
+        for kwarg in arguments.keywords() {
             let Some(identifier) = kwarg.arg.as_ref() else {
                 return kind.error(
                     &self.context,
@@ -199,7 +202,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 "name" => {
                     // A duplicate keyword argument is a syntax error, so we don't have to
                     // check `name_argument.is_some()` here.
-                    if !arguments.args.is_empty() {
+                    if name_arg.is_some() {
                         return kind.error(
                             &self.context,
                             format_args!(
@@ -209,7 +212,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         );
                     }
                     let ty = self.infer_expression(&kwarg.value, TypeContext::default());
-                    name_argument = Some((&kwarg.value, ty));
+                    name_argument = Some((kwarg.value.as_ref(), ty));
                     continue;
                 }
                 "bound" => {
@@ -250,7 +253,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     return kind.error(
                         &self.context,
                         format_args!("The `{keyword}` parameter of `{name}` cannot have an ambiguous truthiness"),
-                        &kwarg.value,
+                        kwarg.value.as_ref(),
                     );
                 }
             }
@@ -278,9 +281,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         };
 
         let Some((name_arg, name_param_ty)) = name_argument.or_else(|| {
-            arguments
-                .find_positional(0)
-                .map(|arg| (arg, self.infer_expression(arg, TypeContext::default())))
+            name_arg.map(|arg| (arg, self.infer_expression(arg, TypeContext::default())))
         }) else {
             return kind.error(
                 &self.context,
@@ -332,11 +333,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // Defer inference of bounds, constraints, and defaults to avoid cycles.
         let bound_or_constraints = if is_typevar {
             self.check_typevar_redefinition(target_name, definition);
-            let constraints = arguments.args.get(1..).unwrap_or_default();
-
-            match (has_bound, constraints) {
-                (false, []) => None,
-                (true, []) => Some(TypeVarBoundOrConstraintsEvaluation::LazyUpperBound),
+            match (has_bound, constraint) {
+                (false, None) => None,
+                (true, None) => Some(TypeVarBoundOrConstraintsEvaluation::LazyUpperBound),
                 (true, _) => {
                     return kind.error(
                         &self.context,
@@ -344,7 +343,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         call_expr,
                     );
                 }
-                (false, [constraint]) => {
+                (false, Some(constraint)) if positional.next().is_none() => {
                     if let Some(builder) = self
                         .context
                         .report_lint(&INVALID_TYPE_VARIABLE_CONSTRAINTS, constraint)
@@ -382,7 +381,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
         let env = self.program_environment();
         let mut constraint_tys = Vec::new();
-        for arg in arguments.args.iter().skip(1) {
+        for arg in arguments.args().skip(1) {
             let constraint = self.infer_type_expression(arg);
             constraint_tys.push(constraint);
 
@@ -433,10 +432,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     .find_keyword("bound")
                     .map(|kw| BoundOrConstraintsNodes::Bound(&kw.value))
                     .or_else(|| {
-                        if arguments.args.len() < 3 {
-                            return None;
-                        }
-                        Some(BoundOrConstraintsNodes::Constraints(&arguments.args[1..]))
+                        let mut args = arguments.args();
+                        let first = args.nth(1)?;
+                        let last = args.next_back()?;
+                        Some(BoundOrConstraintsNodes::Constraints(TextRange::new(
+                            first.start(),
+                            last.end(),
+                        )))
                     });
                 self.validate_typevar_default(
                     target.as_name_expr().map(|name| &*name.id),
