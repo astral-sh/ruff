@@ -167,7 +167,7 @@ pub(crate) fn unnecessary_str_join(checker: &Checker, expr: &Expr, joiner: &str)
 
     // If there are kwargs or more than one argument, this is some non-standard
     // string join call.
-    let [ast::Argument::Positional(arg)] = arguments.items.as_slice() else {
+    let Some(arg) = arguments.as_single_positional() else {
         return;
     };
 
