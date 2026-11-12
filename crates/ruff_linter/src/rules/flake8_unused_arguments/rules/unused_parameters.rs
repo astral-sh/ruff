@@ -306,15 +306,13 @@ fn function(
         .map(|parameter_with_default| &parameter_with_default.parameter)
         .chain(
             parameters
-                .vararg
-                .as_deref()
+                .vararg()
                 .into_iter()
                 .skip(usize::from(ignore_variadic_names)),
         )
         .chain(
             parameters
-                .kwarg
-                .as_deref()
+                .kwarg()
                 .into_iter()
                 .skip(usize::from(ignore_variadic_names)),
         );
@@ -333,15 +331,13 @@ fn method(callable_kind: CallableKind, parameters: &Parameters, scope: &Scope, c
         .map(|parameter_with_default| &parameter_with_default.parameter)
         .chain(
             parameters
-                .vararg
-                .as_deref()
+                .vararg()
                 .into_iter()
                 .skip(usize::from(ignore_variadic_names)),
         )
         .chain(
             parameters
-                .kwarg
-                .as_deref()
+                .kwarg()
                 .into_iter()
                 .skip(usize::from(ignore_variadic_names)),
         );
