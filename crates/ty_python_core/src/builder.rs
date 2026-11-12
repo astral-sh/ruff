@@ -5557,19 +5557,34 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 fn parameter_nodes(
     parameters: &ast::Parameters,
 ) -> impl Iterator<Item = ParameterDefinitionNodeRef<'_>> {
-    parameters
-        .iter_non_variadic_params()
-        .map(ParameterDefinitionNodeRef::Parameter)
-        .chain(
-            parameters
-                .vararg()
-                .map(ParameterDefinitionNodeRef::VariadicPositionalParameter),
-        )
-        .chain(
-            parameters
-                .kwarg()
-                .map(ParameterDefinitionNodeRef::VariadicKeywordParameter),
-        )
+    // Definitions use the same positions for eager and deferred stub parameters.
+    // Visit the stored list once, yielding *args and **kwargs after the named parameters.
+    let mut items = parameters.items.iter();
+    let mut vararg = None;
+    let mut kwarg = None;
+    std::iter::from_fn(move || {
+        for item in items.by_ref() {
+            match item {
+                ast::ParameterItem::PositionalOnly(p)
+                | ast::ParameterItem::PositionalOrKeyword(p)
+                | ast::ParameterItem::KeywordOnly(p) => {
+                    return Some(ParameterDefinitionNodeRef::Parameter(p));
+                }
+                ast::ParameterItem::Vararg(p) => {
+                    vararg.get_or_insert(p);
+                }
+                ast::ParameterItem::Kwarg(p) => kwarg = Some(p),
+            }
+        }
+        vararg
+            .take()
+            .map(ParameterDefinitionNodeRef::VariadicPositionalParameter)
+            .or_else(|| {
+                kwarg
+                    .take()
+                    .map(ParameterDefinitionNodeRef::VariadicKeywordParameter)
+            })
+    })
 }
 
 /// Create a stub function's parameter definitions on first use. Signature inference and
