@@ -389,17 +389,13 @@ pub(crate) fn expr_name_to_type_var<'a>(
             // ```python
             // T = TypeVar(**{"name": "T", "default": int})
             // ```
-            if arguments
-                .keywords
-                .iter()
-                .any(|keyword| keyword.arg.is_none())
-            {
+            if arguments.keywords().any(|keyword| keyword.arg.is_none()) {
                 return TypeVarLookup::UnpackedKwargs;
             }
 
             if arguments
-                .args
-                .first()
+                .args()
+                .next()
                 .is_some_and(Expr::is_string_literal_expr)
             {
                 // `default` was added in PEP 696 and Python 3.13. We now support converting
@@ -417,12 +413,12 @@ pub(crate) fn expr_name_to_type_var<'a>(
                 // ```
                 let default = arguments
                     .find_keyword("default")
-                    .map(|default| &default.value);
+                    .map(|default| default.value.as_ref());
                 let restriction = if let Some(bound) = arguments.find_keyword("bound") {
                     Some(TypeVarRestriction::Bound(&bound.value))
-                } else if arguments.args.len() > 1 {
+                } else if arguments.args().nth(1).is_some() {
                     Some(TypeVarRestriction::Constraint(
-                        arguments.args.iter().skip(1).collect(),
+                        arguments.args().skip(1).collect(),
                     ))
                 } else {
                     None
@@ -501,7 +497,7 @@ pub(crate) fn find_generic<'a>(
     class_bases: &'a Arguments,
     semantic: &SemanticModel,
 ) -> Option<(usize, &'a ExprSubscript)> {
-    class_bases.args.iter().enumerate().find_map(|(idx, expr)| {
+    class_bases.args().enumerate().find_map(|(idx, expr)| {
         expr.as_subscript_expr().and_then(|sub_expr| {
             semantic
                 .match_typing_expr(&sub_expr.value, "Generic")

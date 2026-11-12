@@ -70,8 +70,7 @@ pub(crate) fn redundant_exception_in_logging_message(
                 // Collect all referenced names in the `logging.exception` call.
                 let names: Vec<&ast::ExprName> = {
                     expr.arguments
-                        .args
-                        .iter()
+                        .args()
                         .flat_map(|arg| {
                             let mut visitor = NameVisitor::default();
                             visitor.visit_expr(arg);
