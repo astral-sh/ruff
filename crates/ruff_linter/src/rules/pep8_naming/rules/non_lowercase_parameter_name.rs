@@ -90,7 +90,7 @@ pub(crate) fn non_lowercase_parameter_name_lambda(checker: &Checker, lambda: &Ex
 fn non_lowercase_parameter_name(checker: &Checker, parameters: &Parameters) {
     let ignore_names = &checker.settings().pep8_naming.ignore_names;
 
-    for parameter in parameters {
+    for parameter in parameters.iter() {
         let name = parameter.name().as_str();
 
         if str::is_lowercase(name) {

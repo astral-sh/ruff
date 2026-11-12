@@ -581,3 +581,33 @@ mod stack_growth {
         parse_module(&source).unwrap();
     }
 }
+
+#[test]
+fn recovered_parameters_keep_written_and_binding_order() {
+    let parsed = parse_unchecked(
+        "def f(**old, x, /, *first, *discarded, y, **last, z): pass",
+        ParseOptions::from(Mode::Module),
+    )
+    .try_into_module()
+    .unwrap();
+    assert!(!parsed.errors().is_empty());
+    let [Stmt::FunctionDef(function)] = parsed.suite().as_slice() else {
+        panic!("expected one function")
+    };
+    let parameters = &function.parameters;
+    assert_eq!(parameters.len(), 5);
+    assert_eq!(
+        parameters
+            .iter_source_order()
+            .map(|p| p.name().as_str())
+            .collect::<Vec<_>>(),
+        ["x", "first", "y", "last", "z"],
+    );
+    assert_eq!(
+        parameters
+            .iter()
+            .map(|p| p.name().as_str())
+            .collect::<Vec<_>>(),
+        ["x", "first", "y", "z", "last"],
+    );
+}
