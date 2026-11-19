@@ -9,8 +9,8 @@ use crate::{
         },
         diagnostic::{
             INVALID_ARGUMENT_TYPE, INVALID_NAMED_TUPLE, MISMATCHED_NAMEDTUPLE_NAME,
-            MISSING_ARGUMENT, PARAMETER_ALREADY_ASSIGNED, TOO_MANY_POSITIONAL_ARGUMENTS,
-            UNKNOWN_ARGUMENT, report_mismatched_type_name,
+            MISSING_ARGUMENT, NON_LITERAL_NAMED_TUPLE_FIELDS, PARAMETER_ALREADY_ASSIGNED,
+            TOO_MANY_POSITIONAL_ARGUMENTS, UNKNOWN_ARGUMENT, report_mismatched_type_name,
         },
         extract_fixed_length_iterable_element_types,
         function::KnownFunction,
@@ -703,9 +703,20 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         expression: &ast::Expr,
         problem: NamedTupleFieldProblem,
     ) {
-        if let Some(builder) = self.context.report_lint(&INVALID_NAMED_TUPLE, expression) {
+        let (lint, message) = if problem.is_indeterminate() {
+            (
+                &NON_LITERAL_NAMED_TUPLE_FIELDS,
+                "Cannot determine the fields of `NamedTuple()` statically",
+            )
+        } else {
+            (
+                &INVALID_NAMED_TUPLE,
+                "Invalid argument to parameter `fields` of `NamedTuple()`",
+            )
+        };
+        if let Some(builder) = self.context.report_lint(lint, expression) {
             builder
-                .into_diagnostic("Invalid argument to parameter `fields` of `NamedTuple()`")
+                .into_diagnostic(message)
                 .set_primary_annotation_message(problem.reason());
         }
     }
