@@ -632,7 +632,7 @@ pub(in crate::types) enum NamedTupleFieldProblem {
 }
 
 impl NamedTupleFieldProblem {
-    fn new(reason: impl Into<Cow<'static, str>>, compatible: bool) -> Self {
+    pub(in crate::types) fn new(reason: impl Into<Cow<'static, str>>, compatible: bool) -> Self {
         if compatible {
             Self::Indeterminate(reason.into())
         } else {
@@ -640,7 +640,7 @@ impl NamedTupleFieldProblem {
         }
     }
 
-    fn is_indeterminate(&self) -> bool {
+    pub(in crate::types) fn is_indeterminate(&self) -> bool {
         matches!(self, Self::Indeterminate(_))
     }
 
@@ -707,7 +707,9 @@ impl<'db> NamedTupleSpec<'db> {
     const EXPECTED_FIELDS: &str = "`fields` must be a list literal or a fixed-length tuple";
     const EXPECTED_PAIR: &str = "Expected a `(name, type)` pair for each field";
 
-    fn iter_fields(
+    /// Recover field pairs by iterating over the whole type. Check union members separately
+    /// because iterating over the union can hide a malformed pair in one of its members.
+    pub(in crate::types) fn iter_fields(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
@@ -730,7 +732,7 @@ impl<'db> NamedTupleSpec<'db> {
 
     /// Append fields from a sequence of `(name, annotation)` pairs. For a variable-length
     /// sequence, retain its fixed prefix and suffix for lookup by name and index.
-    fn extend_fields(
+    pub(in crate::types) fn extend_fields(
         db: &'db dyn Db,
         scope: ScopeId<'db>,
         pairs: &TupleSpec<'db>,
@@ -754,7 +756,7 @@ impl<'db> NamedTupleSpec<'db> {
     }
 
     /// Recover the name and declared type of a computed field pair independently.
-    fn field_from_type(
+    pub(in crate::types) fn field_from_type(
         db: &'db dyn Db,
         scope: ScopeId<'db>,
         pair: Type<'db>,
