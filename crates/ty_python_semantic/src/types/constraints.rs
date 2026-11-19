@@ -5174,7 +5174,7 @@ impl<'db> CandidateSolutions<'db> {
         let context = SolutionContext::unbounded(builder.budget, cache);
         let default_solution =
             Self::solve_from_evidence(db, env, &context, path_bound, EvidenceSource::All)?;
-        let PathBoundSolution::Solved(restricted) = default_solution else {
+        let PathBoundSolution::Solved(default) = default_solution else {
             return Ok(default_solution);
         };
 
@@ -5182,7 +5182,7 @@ impl<'db> CandidateSolutions<'db> {
         // parameter lists represents neither that common signature nor alternative runtime calls.
         // TODO: Construct a common behavioral supertype where possible.
         if path_bound.bound_typevar.domain(db) == TypeVarDomain::ParameterSignature
-            && restricted.is_union()
+            && default.is_union()
         {
             return Ok(PathBoundSolution::Unsatisfiable);
         }
@@ -5216,12 +5216,23 @@ impl<'db> CandidateSolutions<'db> {
         // Prefer the declared candidate when it is mutually assignable with the inferred
         // candidate. Otherwise, prefer the inferred candidate.
         let candidates = match (inferred, declared) {
-            (Some(inferred), Some(declared))
-                if prefer_declared
-                    && inferred.is_assignable_to(db, env, declared)
-                    && declared.is_assignable_to(db, env, inferred) =>
-            {
-                [Some(declared), Some(inferred)]
+            (Some(inferred), Some(declared)) if prefer_declared => {
+                let mutually_assignable = |candidate: Type<'db>| {
+                    candidate.is_assignable_to(db, env, declared)
+                        && declared.is_assignable_to(db, env, candidate)
+                };
+
+                if mutually_assignable(inferred) {
+                    [Some(declared), Some(inferred)]
+                } else if path_bound.try_accepts_candidate(db, env, builder, inferred, cache)? {
+                    return Ok(PathBoundSolution::Solved(inferred));
+                } else if mutually_assignable(default) {
+                    // If the inferred candidate is incompatible, apply the same preference to the
+                    // declared candidate over the default solution.
+                    [Some(declared), None]
+                } else {
+                    return Ok(default_solution);
+                }
             }
             (Some(inferred), _) => [Some(inferred), None],
             (None, declared) => [declared, None],
