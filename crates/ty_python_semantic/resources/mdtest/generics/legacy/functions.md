@@ -5672,8 +5672,23 @@ def convert(value: A | B) -> int | str:
 
 def _(value: Both) -> None:
     reveal_type(convert(value))  # revealed: int
-    # TODO: Infer `int` from the first applicable overload instead of intersecting `int` and `str`.
-    reveal_type(invoke(convert, value))  # revealed: Never
+    reveal_type(invoke(convert, value))  # revealed: int
+```
+
+Calling `dispatch` through `invoke` selects the same overloads as calling `dispatch(convert)`
+directly. In both cases, `convert` receives a `Both` instance.
+
+```py
+@overload
+def dispatch(callback: Callable[[Both], R], /) -> R: ...
+@overload
+def dispatch(callback: object, /) -> object: ...
+def dispatch(callback: object, /) -> object:
+    return callback(Both()) if callable(callback) else callback
+
+def _() -> None:
+    reveal_type(dispatch(convert))  # revealed: int
+    reveal_type(invoke(dispatch, convert))  # revealed: int
 ```
 
 In contrast, an explicit intersection of callable types does promise both results for the same
@@ -5684,8 +5699,8 @@ def _(callback: Intersection[Callable[[object], A], Callable[[object], B]]) -> N
     reveal_type(invoke(callback, object()))  # revealed: A & B
 ```
 
-Overloaded protocol methods have the same limitation. This also affects `operator.mul` with a
-`Fraction` argument ([ty#4593](https://github.com/astral-sh/ty/issues/4593)):
+For overloaded protocol methods, we still intersect return types. This affects `operator.mul` with a
+`Fraction` argument ([ty#4593](https://github.com/astral-sh/ty/issues/4593)).
 
 ```py
 from fractions import Fraction
@@ -5698,6 +5713,66 @@ def left(value: Fraction) -> None:
 def right(value: Fraction) -> None:
     # TODO: Infer `Fraction` from the first applicable overload of `Fraction.__rmul__`.
     reveal_type(mul(2, value))  # revealed: Never
+```
+
+## Inferring a type variable in a callback overload's return type
+
+An integer argument selects the first overload of `make_list`, but leaves its element type open. The
+`str` default passed to `first_or` supplies that element type.
+
+```pyi
+from collections.abc import Callable, Sequence
+from typing import TypeVar, overload
+
+T = TypeVar("T")
+U = TypeVar("U")
+V = TypeVar("V")
+
+@overload
+def make_list(size: int) -> list[V]: ...
+@overload
+def make_list(operation: Callable[[V], None]) -> list[V]: ...
+@overload
+def make_list(arg: object) -> Sequence[object]: ...
+def first_or(factory: Callable[[T], Sequence[U]], arg: T, default: U) -> U: ...
+
+default: str
+reveal_type(first_or(make_list, 1, default))  # revealed: str
+```
+
+An operation accepting `object` can process elements of any type. The second overload of `make_list`
+therefore also leaves room for `str`, the type returned by `default_for` for an integer index.
+
+```pyi
+@overload
+def default_for(index: int) -> str: ...
+@overload
+def default_for(index: object) -> object: ...
+def first_or_else(factory: Callable[[T], Sequence[U]], arg: T, default_for: Callable[[int], U]) -> U: ...
+
+operation: Callable[[object], None]
+reveal_type(first_or_else(make_list, operation, default_for))  # revealed: str
+```
+
+## Passing an overloaded callback to itself
+
+The first overload accepts any callable that takes a `Callback`. A `Callback` itself meets this
+requirement through its second overload.
+
+```pyi
+from collections.abc import Callable
+from typing import TypeVar, overload
+
+R = TypeVar("R")
+
+class Callback:
+    @overload
+    def __call__(self, other: Callable[[Callback], R], /) -> int: ...
+    @overload
+    def __call__(self, other: object, /) -> object: ...
+
+callback: Callback
+reveal_type(callback(callback))  # revealed: int
 ```
 
 ## Intersection arguments with variadic parameters

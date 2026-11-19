@@ -12,7 +12,7 @@ mod constructor;
 mod property;
 
 use std::borrow::Cow;
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, LazyCell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;
@@ -73,7 +73,7 @@ use crate::types::signatures::{
     CallableSignature, Parameter, ParameterDisplayName, ParameterKind, Parameters, ParametersKind,
     PartialApplication,
 };
-use crate::types::tuple::{TupleLength, TupleSpec, TupleSpecBuilder, TupleType, VariableSegment};
+use crate::types::tuple::{TupleLength, TupleSpec, TupleSpecBuilder, TupleType};
 use crate::types::type_alias::walk_type_alias_arguments;
 use crate::types::typed_dict::TypedDictOpenness;
 use crate::types::typevar::{
@@ -6813,7 +6813,7 @@ impl<'db> ArgumentTypeChecker<'_, 'db> {
     }
 }
 
-impl<'db> CallInference<'_, 'db> {
+impl<'a, 'db> CallInference<'a, 'db> {
     /// Conservatively checks whether two inferred returns differ in an invariant component.
     /// Matching tuple positions and generic arguments can vary independently of fixed mutable
     /// components, as in `tuple[A, list[int]]` versus `tuple[B, list[int]]`.
@@ -7092,6 +7092,15 @@ impl<'db> CallInference<'_, 'db> {
         }
     }
 
+    fn mentions_inferable(&self, ty: Type<'db>) -> bool {
+        any_over_type_expanding_aliases(
+            self.db,
+            self.env,
+            ty,
+            |nested| matches!(nested, Type::TypeVar(variable) if variable.is_inferable(self.db, self.inferable_typevars)),
+        )
+    }
+
     /// Intersects the specialized return types when they can hold simultaneously for the same call.
     fn intersect_specialized_returns(
         &self,
@@ -7101,20 +7110,12 @@ impl<'db> CallInference<'_, 'db> {
         let db = self.db;
         let env = self.env;
 
-        let mentions_inferable = |ty| {
-            any_over_type_expanding_aliases(
-                db,
-                env,
-                ty,
-                |nested| matches!(nested, Type::TypeVar(variable) if variable.is_inferable(db, self.inferable_typevars)),
-            )
-        };
         let relations: Vec<_> = self
             .argument_relations()
             .map(|relation| {
                 let contributes_to_inference = [relation.declared_type, relation.argument_type]
                     .into_iter()
-                    .any(mentions_inferable);
+                    .any(|ty| self.mentions_inferable(ty));
                 (relation, contributes_to_inference)
             })
             .collect();
@@ -7140,8 +7141,8 @@ impl<'db> CallInference<'_, 'db> {
                     // type variables.
                     // TODO: If the constraint solver tracks internally which paths depend on
                     // gradual evidence, then we shouldn't need to re-check for that here.
-                    // TODO: Ordinary callable subtyping can match a later, shadowed overload.
-                    // Account for overload order before intersecting the inferred returns.
+                    // TODO: Callable subtyping can still match a shadowed overload when the
+                    // callback inputs could not be fixed before intersecting these returns.
                     actual.is_constraint_set_subtype_of(db, env, formal)
                 } else {
                     actual.is_assignable_to(db, env, formal)
@@ -7417,7 +7418,9 @@ impl<'db> CallInference<'_, 'db> {
                             (inference, selected, false)
                         }
                         Some(GenericSolution::Alternatives(inference, context)) => {
-                            let Ok(solution) = self.validate_return_type(inference, context) else {
+                            let Ok(solution) =
+                                self.validate_return_type(constraints, inference, context)
+                            else {
                                 continue;
                             };
                             solution
@@ -7725,6 +7728,137 @@ impl<'db> CallInference<'_, 'db> {
         }
     }
 
+    /// For `map(callback, strings)`, a fallback overload can be assignable to the formal
+    /// callback type even though calling the callback with a string selects an earlier overload.
+    /// When the solutions agree on the inputs, use ordinary overload resolution to infer the
+    /// callback result, then combine it with the evidence from the other arguments.
+    fn refine_overloaded_callbacks<'c>(
+        &self,
+        constraints: &'c ConstraintSetBuilder<'db>,
+        inference: TypeVarInference<'db>,
+    ) -> Option<SpecializationBuilder<'db, 'c>>
+    where
+        'a: 'c,
+    {
+        let db = self.db;
+        let env = self.env;
+        if self.is_partial_application {
+            return None;
+        }
+        let TypeVarInferenceSolutions::Alternatives(paths) = inference.solutions(db) else {
+            return None;
+        };
+        if paths.len() < 2 {
+            return None;
+        }
+        let context = inference.generic_context(db);
+        let common = LazyCell::new(|| {
+            let types = context
+                .variables(db)
+                .enumerate()
+                .map(|(index, variable)| {
+                    match paths.iter().map(|path| path[index]).all_equal_value() {
+                        Ok(Some(SolutionType::Resolved(ty))) => ty,
+                        _ => Type::TypeVar(variable),
+                    }
+                })
+                .collect::<Vec<_>>();
+            context.specialize(db, types)
+        });
+        let mut relations = SmallVec::<[_; 4]>::new();
+        let mut refined = false;
+        for relation in self.inference_argument_relations() {
+            let callback = self.resolve_callback(relation, || *common);
+            refined |= callback.is_some();
+            relations.push((
+                relation.declared_type,
+                callback.unwrap_or(relation.argument_type),
+            ));
+        }
+        if !refined {
+            return None;
+        }
+        let mut builder = SpecializationBuilder::new(db, env, constraints, context);
+        for (declared, actual) in relations {
+            builder.infer(declared, actual).ok()?;
+        }
+        let mut pack_errors = Vec::new();
+        self.infer_typevartuple_argument_constraints(&mut builder, false, &mut pack_errors);
+        pack_errors.is_empty().then_some(builder)
+    }
+
+    fn resolve_callback(
+        &self,
+        relation: ArgumentRelation<'db>,
+        common: impl FnOnce() -> Specialization<'db>,
+    ) -> Option<Type<'db>> {
+        let db = self.db;
+        let env = self.env;
+        let declared = relation.declared_type.resolve_type_alias(db);
+        let formal = match declared {
+            Type::Callable(callable) => callable,
+            // Other protocol members can also constrain the type variables.
+            Type::ProtocolInstance(protocol)
+                if protocol
+                    .interface(db)
+                    .members(db)
+                    .exactly_one()
+                    .is_ok_and(|member| member.name() == "__call__" && member.is_method()) =>
+            {
+                declared.try_upcast_to_callable(db, env)?.exactly_one()?
+            }
+            _ => return None,
+        };
+        let [target] = formal.signatures(db).overloads.as_slice() else {
+            return None;
+        };
+        // A fixed list of required positional-only parameters describes a single call shape.
+        if !self.mentions_inferable(target.return_ty)
+            || target.generic_context.is_some()
+            || !matches!(target.parameters().kind(), ParametersKind::Standard)
+            || !target
+                .parameters()
+                .iter()
+                .all(|parameter| parameter.is_positional_only() && !parameter.has_default())
+        {
+            return None;
+        }
+        let actual = relation
+            .argument_type
+            .try_upcast_to_callable(db, env)?
+            .exactly_one()?;
+        if actual.signatures(db).overloads.len() < 2 {
+            return None;
+        }
+        let signature = target.apply_specialization(db, common());
+        let inputs = || signature.parameters().iter().map(Parameter::annotated_type);
+        if inputs().any(|ty| self.mentions_inferable(ty) || !ty.is_fully_static(db, env)) {
+            return None;
+        }
+        // Overloaded callbacks can receive other overloaded callbacks, including themselves.
+        // An exhausted nested call cannot establish the return type of its caller.
+        let budget = Cell::new(8);
+        let budget = self.arguments.callback_budget.unwrap_or(&budget);
+        budget.set(budget.get().checked_sub(1)?);
+        let mut arguments = CallArguments::positional(inputs());
+        arguments.callback_budget = Some(budget);
+        let bindings = relation.argument_type.try_call(db, env, &arguments).ok()?;
+        if budget.get() == 0 {
+            return None;
+        }
+        if !bindings
+            .iter_flat()
+            .flat_map(CallableBinding::selected_overloads)
+            .all(|(_, overload)| overload.can_infer_callback_return(db, env))
+        {
+            return None;
+        }
+        Some(Type::single_callable(
+            db,
+            signature.with_return_type(bindings.return_type(db, env)),
+        ))
+    }
+
     fn solve(
         &self,
         constraints: &ConstraintSetBuilder<'db>,
@@ -7739,7 +7873,17 @@ impl<'db> CallInference<'_, 'db> {
             ReportDiagnostics::Yes
         };
 
-        let inference = builder.build_inference_with(report_diagnostics, |_, bounds| {
+        let inference = self.solve_inference(constraints, builder, report_diagnostics)?;
+        self.validate_return_type(constraints, inference, return_context)
+    }
+
+    fn solve_inference(
+        &self,
+        constraints: &ConstraintSetBuilder<'db>,
+        builder: &mut SpecializationBuilder<'db, '_>,
+        report: ReportDiagnostics,
+    ) -> Result<TypeVarInference<'db>, Vec<SpecializationError<'db>>> {
+        builder.build_inference_with(report, |_, bounds| {
             bounds.map(|bounds| {
                 Self::solve_typevar(
                     self.db,
@@ -7750,16 +7894,39 @@ impl<'db> CallInference<'_, 'db> {
                     self.call_expression_tcx.should_prefer_expected_type(),
                 )
             })
-        })?;
-        self.validate_return_type(inference, return_context)
+        })
     }
 
     /// Select a return type using this call's arguments and check it against the expected type.
     fn validate_return_type(
         &self,
+        constraints: &ConstraintSetBuilder<'db>,
         inference: TypeVarInference<'db>,
         return_context: Option<(Type<'db>, Type<'db>)>,
     ) -> Result<(TypeVarInference<'db>, Type<'db>, bool), Vec<SpecializationError<'db>>> {
+        let inference = self
+            .refine_overloaded_callbacks(constraints, inference)
+            .and_then(|mut refined| {
+                if return_context.is_some() {
+                    infer_return_constraints(
+                        self.db,
+                        self.env,
+                        &mut refined,
+                        self.inferable_typevars,
+                        self.return_ty,
+                        self.call_expression_tcx,
+                    );
+                }
+                self.solve_inference(constraints, &mut refined, ReportDiagnostics::No)
+                    .ok()
+            })
+            .filter(|refined| {
+                matches!(
+                    refined.solutions(self.db),
+                    TypeVarInferenceSolutions::Single | TypeVarInferenceSolutions::Alternatives(_)
+                )
+            })
+            .unwrap_or(inference);
         let (return_ty, arguments_validated) = self.select_return_type(inference);
         if matches_return_context(
             self.db,
@@ -8228,6 +8395,24 @@ impl<'db> CallInference<'_, 'db> {
         ))
     }
 
+    fn inference_argument_relations(&self) -> impl Iterator<Item = ArgumentRelation<'db>> {
+        let db = self.db;
+        self.argument_relations().filter(move |relation| {
+            // Fixed elements contribute individually. A variadic pack needs the complete tuple
+            // of arguments matched to the starred parameter.
+            if !relation.has_starred_annotation
+                || relation.matched_parameter.expected_type.is_some()
+            {
+                return true;
+            }
+            match relation.declared_type {
+                Type::TypeVar(variable) if variable.is_typevartuple(db) => false,
+                ty => !matches!(ty.exact_tuple_instance_spec(db).as_deref(),
+                    Some(TupleSpec::Variable(tuple)) if tuple.variable().typevartuple().is_some()),
+            }
+        })
+    }
+
     fn infer_argument_constraints<'c>(
         &self,
         builder: &mut SpecializationBuilder<'db, 'c>,
@@ -8236,26 +8421,7 @@ impl<'db> CallInference<'_, 'db> {
         specialization_errors: &mut Vec<BindingError<'db>>,
         constraint_set_errors: &mut [bool],
     ) -> bool {
-        let db = self.db;
-        for relation in self.argument_relations() {
-            // Fixed elements can infer normally; the complete variadic pack is inferred below.
-            if relation.has_starred_annotation
-                && relation.matched_parameter.expected_type.is_none()
-                && (matches!(
-                    relation.declared_type,
-                    Type::TypeVar(typevar) if typevar.is_typevartuple(db)
-                ) || matches!(
-                    relation.declared_type.exact_tuple_instance_spec(db).as_deref(),
-                    Some(TupleSpec::Variable(variable))
-                        if matches!(
-                            variable.variable(),
-                            VariableSegment::TypeVarTuple(_)
-                        )
-                ))
-            {
-                continue;
-            }
-
+        for relation in self.inference_argument_relations() {
             if let Err(error) = builder.infer(relation.declared_type, relation.argument_type) {
                 constraint_set_errors[relation.argument_index] = true;
                 specialization_errors.push(BindingError::SpecializationError {
@@ -9113,7 +9279,7 @@ fn select_paramspec_arguments<'a, 'db>(
     matches: &[MatchedArgument<'db>],
     prefix: &[Parameter<'db>],
 ) -> (CallArguments<'a, 'db>, Vec<ParamSpecArgumentSource>) {
-    let mut sub_arguments = CallArguments::none();
+    let mut sub_arguments = arguments.empty_subcall();
     let mut sources = Vec::new();
     let mut has_forwarded_argument = false;
     for ((_, source_index, _, argument), matched) in
@@ -9160,7 +9326,7 @@ fn select_paramspec_arguments<'a, 'db>(
     } else {
         // If every unpack overlaps the prefix ambiguously, check the empty sub-call
         // for missing arguments and let the wrapper check the unpacks.
-        (CallArguments::none(), Vec::new())
+        (arguments.empty_subcall(), Vec::new())
     }
 }
 
@@ -9337,6 +9503,32 @@ impl<'db> Binding<'db> {
             return None;
         }
         Some(inferable)
+    }
+
+    /// A context-free call can supply a lower bound for the callback result when its input
+    /// types supply lower bounds for the variables in that result. An upper bound or a default
+    /// leaves the enclosing call free to select a narrower type. An invariant result such as
+    /// `list[T]` can likewise require a different specialization in context.
+    fn can_infer_callback_return(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+        let Some(inference) = self.inference else {
+            return true;
+        };
+        inference.generic_context(db).variables(db).all(|variable| {
+            let id = variable.identity(db);
+            let variance = |ty: Type<'db>| ty.variance_of(db, env, id).evaluate(db);
+            match variance(self.signature.return_ty) {
+                TypeVarVariance::Bivariant => true,
+                TypeVarVariance::Covariant => {
+                    inference.has_inferred_type(db, id)
+                        && self
+                            .signature
+                            .parameters()
+                            .iter()
+                            .all(|p| variance(p.annotated_type()).is_covariant())
+                }
+                _ => false,
+            }
+        })
     }
 
     /// Checks the getter invoked by `property.__get__`, retaining its error and recovery type.

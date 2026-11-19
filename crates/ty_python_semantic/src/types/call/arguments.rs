@@ -1,6 +1,6 @@
 use crate::Db;
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::fmt::Display;
 use std::hash::BuildHasherDefault;
 
@@ -45,6 +45,9 @@ pub(crate) enum Argument<'a> {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CallArguments<'a, 'db> {
     items: Vec<CallArgument<'a, 'db>>,
+    /// Shared by speculative calls to nested overloaded callbacks. Once exhausted, the
+    /// enclosing calls discard their speculative results as well.
+    pub(super) callback_budget: Option<&'a Cell<u8>>,
 }
 
 /// An argument to a call and its inferred types, when available.
@@ -594,6 +597,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
     ) -> Self {
         let mut call_arguments = Self {
             items: Vec::with_capacity(arguments.len()),
+            callback_budget: None,
         };
 
         for arg_or_keyword in arguments.iter_source_order() {
@@ -756,6 +760,14 @@ impl<'a, 'db> CallArguments<'a, 'db> {
         Self::default()
     }
 
+    /// Start an empty argument list for a forwarded call that shares this call's callback budget.
+    pub(super) fn empty_subcall(&self) -> Self {
+        Self {
+            items: Vec::new(),
+            callback_budget: self.callback_budget,
+        }
+    }
+
     /// Create a [`CallArguments`] from an iterator over non-variadic positional argument types.
     pub(crate) fn positional(positional_tys: impl IntoIterator<Item = Type<'db>>) -> Self {
         positional_tys
@@ -830,7 +842,10 @@ impl<'a, 'db> CallArguments<'a, 'db> {
             let mut items = Vec::with_capacity(self.items.len() + 1);
             items.push(CallArgument::new(Argument::Synthetic, bound_self));
             items.extend(self.items.iter().cloned());
-            Cow::Owned(CallArguments { items })
+            Cow::Owned(CallArguments {
+                items,
+                callback_budget: self.callback_budget,
+            })
         } else {
             Cow::Borrowed(self)
         }
@@ -844,6 +859,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
     fn start_from(&self, index: usize) -> Self {
         Self {
             items: self.items[index..].to_vec(),
+            callback_budget: self.callback_budget,
         }
     }
 
@@ -1116,6 +1132,9 @@ impl<'a, 'db> FromIterator<(Argument<'a>, Option<Type<'db>>)> for CallArguments<
             items.push(CallArgument::new(argument, ty));
         }
 
-        Self { items }
+        Self {
+            items,
+            callback_budget: None,
+        }
     }
 }

@@ -1227,6 +1227,57 @@ reveal_type(C(1, True))  # revealed: C[int]
 wrong_innards: C[int] = C("five", 1)
 ```
 
+### Inferring a constructor type argument from an overloaded callback
+
+A `list[str]` selects the generic callback overload, which returns `str`. A list containing both
+strings and bytes needs the fallback.
+
+```pyi
+from collections.abc import Callable, Iterable
+from typing import Protocol, Self, overload
+
+@overload
+def convert[S: (str, bytes)](value: S) -> S: ...
+@overload
+def convert(value: str | bytes | bytearray) -> str | bytes: ...
+
+class Mapped[R]:
+    def __new__[T](cls, callback: Callable[[T], R], values: Iterable[T]) -> Self: ...
+
+def first[T, R](callback: Callable[[T], R], values: Iterable[T]) -> R: ...
+
+words: list[str]
+mapped = Mapped(convert, words)
+reveal_type(mapped)  # revealed: Mapped[str]
+reveal_type(first(convert, words))  # revealed: str
+
+mixed: list[str | bytes]
+reveal_type(Mapped(convert, mixed))  # revealed: Mapped[str | bytes]
+```
+
+The generic overload promotes a `str` subclass to `str`. Only the fallback accepts `bytearray`.
+
+```pyi
+class Word(str): ...
+
+names: list[Word]
+buffers: list[bytearray]
+reveal_type(Mapped(convert, names))  # revealed: Mapped[str]
+reveal_type(Mapped(convert, buffers))  # revealed: Mapped[str | bytes]
+```
+
+The constructor can also accept the callback through a protocol.
+
+```pyi
+class Callback[T, R](Protocol):
+    def __call__(self, value: T, /) -> R: ...
+
+class ProtocolMapped[R]:
+    def __init__[T](self, callback: Callback[T, R], values: Iterable[T]) -> None: ...
+
+reveal_type(ProtocolMapped(convert, words))  # revealed: ProtocolMapped[str]
+```
+
 ### Inferring a union from the initializer's receiver
 
 The arguments fix `A` to `bool` and `B` to `int`. The initializer's `self` annotation then gives the
