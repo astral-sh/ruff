@@ -1737,17 +1737,37 @@ If the inferred solution does not satisfy the declared constraints, a narrower o
 be chosen:
 
 ```py
+from collections.abc import Mapping
+
 def takes_callable[T](callback: Callable[[T], None]) -> Covariant[T]:
     raise NotImplementedError
 
 def accepts_object(_: object) -> None: ...
+def _(narrow: Callable[[list[int]], None], wide: Callable[[list[int] | None], None]):
+    # revealed: Covariant[int]
+    x1: Covariant[int] = reveal_type(takes_callable(accepts_object))
 
-# revealed: Covariant[int]
-x1: Covariant[int] = reveal_type(takes_callable(accepts_object))
+    # revealed: Covariant[list[Any]]
+    x2: Covariant[list[Any]] = reveal_type(takes_callable(narrow))
 
-def _(a: int | None):
+    # revealed: Covariant[list[Any]]
+    x3: Covariant[list[Any]] = reveal_type(takes_callable(wide))
+
+def make_mapping[K, V](default: V, factory: Callable[[K], V]) -> Mapping[K, V]:
+    raise NotImplementedError
+
+def _(a: int | None, i: int):
     # revealed: (int | None | str, /) -> bool
     x1: Callable[[str], bool] = reveal_type(make_callable(a))
+
+    # revealed: (Any | None, /) -> bool
+    x2: Callable[[Any | None], bool] = reveal_type(make_callable(i))
+
+    # revealed: list[Any | None]
+    x3: list[Any | None] = reveal_type(f(i))
+
+    # revealed: Mapping[str, int | str]
+    x4: Mapping[str, object] = reveal_type(make_mapping(i, identity))
 ```
 
 ## Declared type preference sees through subtyping
@@ -2130,10 +2150,10 @@ As well as to a union nested behind a type alias.
 type EitherList = list[int | str] | list[int | None]
 
 x1: EitherList = list((None, None))
-reveal_type(x1)  # revealed: list[None | int]
+reveal_type(x1)  # revealed: list[int | None]
 
 x2: EitherList = list(("1", "2", "3"))
-reveal_type(x2)  # revealed: list[str | int]
+reveal_type(x2)  # revealed: list[int | str]
 
 type SelfOp[T] = Mapping[Literal["$eq", "$ne"], T]
 type ListOp[T] = Mapping[Literal["$in", "$nin"], Sequence[T]]
