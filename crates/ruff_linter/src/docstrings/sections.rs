@@ -574,7 +574,7 @@ fn is_docstring_section(
 fn has_parameter(definition: &Definition, section_name: &str) -> bool {
     definition
         .as_function_def()
-        .is_some_and(|func| func.parameters.find(section_name).is_some())
+        .is_some_and(|func| func.parameters().find(section_name).is_some())
 }
 
 #[cfg(test)]
