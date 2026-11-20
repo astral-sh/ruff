@@ -754,16 +754,14 @@ pub(crate) fn expression(expr: &Expr, checker: &Checker) {
                     checker, expr, func, arguments,
                 );
             }
-            if arguments.keywords().next().is_none() {
-                if checker.is_rule_enabled(Rule::GetattrWithConstant) {
-                    flake8_bugbear::rules::getattr_with_constant(checker, expr, func, arguments);
-                }
-                if checker.is_rule_enabled(Rule::DelattrWithConstant) {
-                    flake8_bugbear::rules::delattr_with_constant(checker, expr, func, arguments);
-                }
-                if checker.is_rule_enabled(Rule::SetattrWithConstant) {
-                    flake8_bugbear::rules::setattr_with_constant(checker, expr, func, arguments);
-                }
+            if checker.is_rule_enabled(Rule::GetattrWithConstant) {
+                flake8_bugbear::rules::getattr_with_constant(checker, expr, func, arguments);
+            }
+            if checker.is_rule_enabled(Rule::DelattrWithConstant) {
+                flake8_bugbear::rules::delattr_with_constant(checker, expr, func, arguments);
+            }
+            if checker.is_rule_enabled(Rule::SetattrWithConstant) {
+                flake8_bugbear::rules::setattr_with_constant(checker, expr, func, arguments);
             }
             if checker.is_rule_enabled(Rule::StarArgAfterKeyword) {
                 flake8_bugbear::rules::star_arg_after_keyword(checker, arguments);
