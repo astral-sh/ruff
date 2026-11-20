@@ -20,6 +20,8 @@ Module(
                             range: 0..13,
                             items: [
                                 DictItem {
+                                    range: 1..12,
+                                    node_index: NodeIndex(None),
                                     key: None,
                                     value: BoolOp(
                                         ExprBoolOp {
@@ -61,6 +63,8 @@ Module(
                             range: 14..25,
                             items: [
                                 DictItem {
+                                    range: 15..24,
+                                    node_index: NodeIndex(None),
                                     key: None,
                                     value: Compare(
                                         ExprCompare {
