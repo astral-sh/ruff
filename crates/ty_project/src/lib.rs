@@ -1310,7 +1310,7 @@ mod tests {
         db.write_file(path, "if (value := 1):\n    return\n")?;
         let file = system_path_to_file(&db, path)?;
         let module = parsed_module(&db, db.program_file(file).python_file(&db)).load(&db);
-        let condition = &module.syntax().body[0].as_if_stmt().unwrap().test;
+        let condition = module.syntax().body().at(0).as_if_stmt().unwrap().test();
 
         let check_index = |db: &TestDb, checked: bool| {
             let index = semantic_index(db, db.program_file(file));
