@@ -70,7 +70,8 @@ impl Violation for RedundantSuperArguments {
 }
 
 /// UP008
-pub(crate) fn redundant_super_arguments(checker: &Checker, call: ast::ExprCall<'_>) {
+pub(crate) fn redundant_super_arguments(checker: &Checker, call_fields: &ast::ExprCallFields<'_>) {
+    let call = call_fields.node;
     // Only bother going through the super check at all if we're in a `super` call.
     // (We check this in `super_args` too, so this is just an optimization.)
     if !is_super_call_with_arguments(call, checker) {
@@ -93,7 +94,7 @@ pub(crate) fn redundant_super_arguments(checker: &Checker, call: ast::ExprCall<'
     // For a `super` invocation to be unnecessary, the first argument needs to match
     // the enclosing class, and the second argument needs to match the first
     // argument to the enclosing function.
-    let Some([first_arg, second_arg]) = call.arguments().args().as_array() else {
+    let Some([first_arg, second_arg]) = call_fields.arguments.args().as_array() else {
         return;
     };
 
@@ -246,13 +247,13 @@ pub(crate) fn redundant_super_arguments(checker: &Checker, call: ast::ExprCall<'
     }
 
     let mut diagnostic =
-        checker.report_diagnostic(RedundantSuperArguments, call.arguments().range());
+        checker.report_diagnostic(RedundantSuperArguments, call_fields.arguments.range());
 
     // The call already has two positional arguments.
-    if call.arguments().len() == 2 {
+    if call_fields.arguments.len() == 2 {
         let applicability = if checker
             .comment_ranges()
-            .intersects(call.arguments().range())
+            .intersects(call_fields.arguments.range())
         {
             Applicability::Unsafe
         } else {
@@ -261,8 +262,8 @@ pub(crate) fn redundant_super_arguments(checker: &Checker, call: ast::ExprCall<'
 
         diagnostic.set_fix(Fix::applicable_edit(
             Edit::deletion(
-                call.arguments().start() + TextSize::new(1),
-                call.arguments().end() - TextSize::new(1),
+                call_fields.arguments.start() + TextSize::new(1),
+                call_fields.arguments.end() - TextSize::new(1),
             ),
             applicability,
         ));
