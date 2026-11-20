@@ -134,10 +134,10 @@ pub(crate) fn assert_raises_exception_or_base_exception(
 /// B017 (call form)
 pub(crate) fn assert_raises_exception_or_base_exception_call(
     checker: &Checker,
-    call: ast::ExprCall<'_>,
+    call: &ast::ExprCallFields<'_>,
 ) {
-    let func = call.func();
-    let arguments = call.arguments();
+    let func = call.func;
+    let arguments = call.arguments;
     let semantic = checker.semantic();
 
     if arguments.len() < 2 {

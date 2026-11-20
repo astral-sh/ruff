@@ -91,14 +91,15 @@ impl AlwaysFixableViolation for UnspecifiedEncoding {
 }
 
 /// PLW1514
-pub(crate) fn unspecified_encoding(checker: &Checker, call: ast::ExprCall<'_>) {
+pub(crate) fn unspecified_encoding(checker: &Checker, call: &ast::ExprCallFields<'_>) {
     if checker.target_version() >= PythonVersion::PY315 {
         return;
     }
 
-    let Some((function_name, mode)) = Callee::try_from_call_expression(call, checker.semantic())
-        .filter(|segments| is_violation(call.arguments(), segments))
-        .map(|segments| (segments.to_string(), segments.mode_argument()))
+    let Some((function_name, mode)) =
+        Callee::try_from_call_expression(call.node, checker.semantic())
+            .filter(|segments| is_violation(call.arguments, segments))
+            .map(|segments| (segments.to_string(), segments.mode_argument()))
     else {
         return;
     };
@@ -108,9 +109,9 @@ pub(crate) fn unspecified_encoding(checker: &Checker, call: ast::ExprCall<'_>) {
             function_name,
             mode,
         },
-        call.func().range(),
+        call.func.range(),
     );
-    diagnostic.set_fix(generate_keyword_fix(checker, call));
+    diagnostic.set_fix(generate_keyword_fix(checker, call.node));
 }
 
 /// Represents the path of the function or method being called.
