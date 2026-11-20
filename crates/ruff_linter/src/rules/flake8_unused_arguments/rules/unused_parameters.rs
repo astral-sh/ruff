@@ -1,6 +1,4 @@
-use itertools::Itertools;
-use ruff_python_ast as ast;
-use ruff_python_ast::{Parameter, Parameters, Stmt, StmtExpr, StmtFunctionDef, StmtRaise};
+use ruff_python_ast::{ExprKind, Parameter, Parameters, SplitVariadic, StmtFunctionDef};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_semantic::analyze::{function_type, visibility};
@@ -294,7 +292,7 @@ impl CallableKind {
 /// Check a plain function for unused parameters.
 fn function(
     callable_kind: CallableKind,
-    parameters: &Parameters,
+    parameters: Parameters<'_>,
     scope: &Scope,
     checker: &Checker,
 ) {
@@ -302,7 +300,12 @@ fn function(
 }
 
 /// Check a method for unused parameters.
-fn method(callable_kind: CallableKind, parameters: &Parameters, scope: &Scope, checker: &Checker) {
+fn method(
+    callable_kind: CallableKind,
+    parameters: Parameters<'_>,
+    scope: &Scope,
+    checker: &Checker,
+) {
     let mut params = parameters.split_variadic();
     // Skip the first non-variadic parameter (`self` or `cls`).
     params.next();
@@ -312,24 +315,24 @@ fn method(callable_kind: CallableKind, parameters: &Parameters, scope: &Scope, c
 /// Check a function, method, or lambda for unused parameters.
 fn call(
     callable_kind: CallableKind,
-    mut parameters: ast::SplitVariadic<'_>,
+    mut parameters: SplitVariadic<'_>,
     scope: &Scope,
     checker: &Checker,
 ) {
     let semantic = checker.semantic();
     let dummy_variable_rgx = &checker.settings().dummy_variable_rgx;
-    let check_argument = |parameter: &Parameter| {
+    let check_argument = |parameter: Parameter<'_>| {
         let Some(binding) = scope
-            .get(parameter.name())
+            .get(parameter.name().as_str())
             .map(|binding_id| semantic.binding(binding_id))
         else {
             return;
         };
         if binding.kind.is_argument()
             && binding.is_unused()
-            && !dummy_variable_rgx.is_match(parameter.name())
+            && !dummy_variable_rgx.is_match(parameter.name().as_str())
         {
-            callable_kind.check_for(checker, parameter.name.to_string(), binding.range());
+            callable_kind.check_for(checker, parameter.name().to_string(), binding.range());
         }
     };
 
@@ -360,50 +363,57 @@ fn call(
 /// [`is_stub`]: function_type::is_stub
 /// [`EM101`]: https://docs.astral.sh/ruff/rules/string-literal-in-exception/
 pub(crate) fn is_not_implemented_stub_with_variable(
-    function_def: &StmtFunctionDef,
+    function_def: StmtFunctionDef<'_>,
     semantic: &SemanticModel,
 ) -> bool {
     // Ignore doc-strings.
-    let statements = match function_def.body.as_slice() {
-        [Stmt::Expr(StmtExpr { value, .. }), rest @ ..] if value.is_string_literal_expr() => rest,
-        _ => &function_def.body,
+    let statements = match function_def.body() {
+        body if let Some((stmt, rest)) = body.split_first()
+            && let Some(expr) = stmt.as_expr_stmt()
+            && expr.value().is_string_literal_expr() =>
+        {
+            rest
+        }
+        _ => function_def.body(),
     };
 
-    let [
-        Stmt::Assign(ast::StmtAssign { targets, value, .. }),
-        Stmt::Raise(StmtRaise {
-            exc: Some(exception),
-            ..
-        }),
-    ] = statements
-    else {
+    let Some([assign, raise]) = statements.as_array() else {
+        return false;
+    };
+    let (Some(assign), Some(raise)) = (assign.as_assign_stmt(), raise.as_raise_stmt()) else {
+        return false;
+    };
+    let Some(exception) = raise.exc() else {
         return false;
     };
 
-    if !matches!(**value, ast::Expr::StringLiteral(_) | ast::Expr::FString(_)) {
+    if !matches!(
+        assign.value().classify(),
+        ExprKind::StringLiteral(_) | ExprKind::FString(_)
+    ) {
         return false;
     }
 
-    let ast::Expr::Call(ast::ExprCall {
-        func, arguments, ..
-    }) = &**exception
-    else {
+    let ExprKind::Call(call_node) = exception.classify() else {
         return false;
     };
+    let func = call_node.func();
+    let arguments = call_node.arguments();
 
     if !semantic.match_builtin_expr(func, "NotImplementedError") {
         return false;
     }
 
-    let Some([argument]) = arguments.args().collect_array() else {
+    let Some([argument]) = arguments.args().as_array() else {
         return false;
     };
 
-    let [target] = targets.as_slice() else {
+    let Some([target]) = assign.targets().as_array() else {
         return false;
     };
 
-    argument.as_name_expr().map(ast::ExprName::id) == target.as_name_expr().map(ast::ExprName::id)
+    argument.as_name_expr().map(ruff_python_ast::ExprName::id)
+        == target.as_name_expr().map(ruff_python_ast::ExprName::id)
 }
 
 /// ARG001, ARG002, ARG003, ARG004, ARG005
@@ -417,16 +427,12 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
     };
 
     match &scope.kind {
-        ScopeKind::Function(
-            function_def @ ast::StmtFunctionDef {
-                name,
-                parameters,
-                decorator_list,
-                ..
-            },
-        ) => {
+        ScopeKind::Function(function_def @ stmt_function_def) => {
+            let name = stmt_function_def.name();
+            let parameters = stmt_function_def.parameters();
+            let decorator_list = stmt_function_def.decorator_list();
             match function_type::classify(
-                name,
+                name.as_str(),
                 decorator_list,
                 parent,
                 checker.semantic(),
@@ -435,8 +441,8 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
             ) {
                 function_type::FunctionType::Function => {
                     if checker.is_rule_enabled(CallableKind::Function.rule_code())
-                        && !function_type::is_stub(function_def, checker.semantic())
-                        && !is_not_implemented_stub_with_variable(function_def, checker.semantic())
+                        && !function_type::is_stub(*function_def, checker.semantic())
+                        && !is_not_implemented_stub_with_variable(*function_def, checker.semantic())
                         && !visibility::is_overload(decorator_list, checker.semantic())
                     {
                         function(CallableKind::Function, parameters, scope, checker);
@@ -444,11 +450,11 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
                 }
                 function_type::FunctionType::Method => {
                     if checker.is_rule_enabled(CallableKind::Method.rule_code())
-                        && !function_type::is_stub(function_def, checker.semantic())
-                        && !is_not_implemented_stub_with_variable(function_def, checker.semantic())
-                        && (!visibility::is_magic(name)
-                            || visibility::is_init(name)
-                            || visibility::is_call(name))
+                        && !function_type::is_stub(*function_def, checker.semantic())
+                        && !is_not_implemented_stub_with_variable(*function_def, checker.semantic())
+                        && (!visibility::is_magic(name.as_str())
+                            || visibility::is_init(name.as_str())
+                            || visibility::is_call(name.as_str()))
                         && !visibility::is_abstract(decorator_list, checker.semantic())
                         && !visibility::is_override(decorator_list, checker.semantic())
                         && !visibility::is_overload(decorator_list, checker.semantic())
@@ -458,11 +464,11 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
                 }
                 function_type::FunctionType::ClassMethod => {
                     if checker.is_rule_enabled(CallableKind::ClassMethod.rule_code())
-                        && !function_type::is_stub(function_def, checker.semantic())
-                        && !is_not_implemented_stub_with_variable(function_def, checker.semantic())
-                        && (!visibility::is_magic(name)
-                            || visibility::is_init(name)
-                            || visibility::is_call(name))
+                        && !function_type::is_stub(*function_def, checker.semantic())
+                        && !is_not_implemented_stub_with_variable(*function_def, checker.semantic())
+                        && (!visibility::is_magic(name.as_str())
+                            || visibility::is_init(name.as_str())
+                            || visibility::is_call(name.as_str()))
                         && !visibility::is_abstract(decorator_list, checker.semantic())
                         && !visibility::is_override(decorator_list, checker.semantic())
                         && !visibility::is_overload(decorator_list, checker.semantic())
@@ -472,11 +478,11 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
                 }
                 function_type::FunctionType::StaticMethod => {
                     if checker.is_rule_enabled(CallableKind::StaticMethod.rule_code())
-                        && !function_type::is_stub(function_def, checker.semantic())
-                        && !is_not_implemented_stub_with_variable(function_def, checker.semantic())
-                        && (!visibility::is_magic(name)
-                            || visibility::is_init(name)
-                            || visibility::is_call(name))
+                        && !function_type::is_stub(*function_def, checker.semantic())
+                        && !is_not_implemented_stub_with_variable(*function_def, checker.semantic())
+                        && (!visibility::is_magic(name.as_str())
+                            || visibility::is_init(name.as_str())
+                            || visibility::is_call(name.as_str()))
                         && !visibility::is_abstract(decorator_list, checker.semantic())
                         && !visibility::is_override(decorator_list, checker.semantic())
                         && !visibility::is_overload(decorator_list, checker.semantic())
@@ -486,8 +492,8 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
                 }
                 function_type::FunctionType::NewMethod => {
                     if checker.is_rule_enabled(CallableKind::StaticMethod.rule_code())
-                        && !function_type::is_stub(function_def, checker.semantic())
-                        && !is_not_implemented_stub_with_variable(function_def, checker.semantic())
+                        && !function_type::is_stub(*function_def, checker.semantic())
+                        && !is_not_implemented_stub_with_variable(*function_def, checker.semantic())
                         && !visibility::is_abstract(decorator_list, checker.semantic())
                         && !visibility::is_override(decorator_list, checker.semantic())
                         && !visibility::is_overload(decorator_list, checker.semantic())
@@ -499,7 +505,8 @@ pub(crate) fn unused_parameters(checker: &Checker, scope: &Scope) {
                 }
             }
         }
-        ScopeKind::Lambda(ast::ExprLambda { parameters, .. }) => {
+        ScopeKind::Lambda(expr_lambda) => {
+            let parameters = expr_lambda.parameters();
             if let Some(parameters) = parameters {
                 if checker.is_rule_enabled(CallableKind::Lambda.rule_code()) {
                     function(CallableKind::Lambda, parameters, scope, checker);

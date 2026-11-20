@@ -54,13 +54,13 @@ impl Violation for PytestParameterWithDefaultValue {
 /// PT028
 pub(crate) fn pytest_parameter_with_default_value(
     checker: &Checker,
-    function_def: &StmtFunctionDef,
+    function_def: StmtFunctionDef<'_>,
 ) {
     if !is_likely_pytest_test(function_def, checker) {
         return;
     }
 
-    for parameter in function_def.parameters.iter() {
+    for parameter in function_def.parameters() {
         let Some(default) = parameter.default() else {
             continue;
         };

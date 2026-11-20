@@ -1,7 +1,7 @@
 use std::fmt;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{self as ast, Arguments, Expr, WithItem};
+use ruff_python_ast::{self as ast, Arguments, Expr, ExprKind, NodeList};
 use ruff_text_size::Ranged;
 
 use crate::Violation;
@@ -60,13 +60,12 @@ impl fmt::Display for ExceptionKind {
 
 fn detect_exception_or_base_exception(
     semantic: &ruff_python_semantic::SemanticModel<'_>,
-    func: &Expr,
-    arguments: &Arguments,
+    func: Expr<'_>,
+    arguments: Arguments<'_>,
 ) -> Option<ExceptionKind> {
-    let is_assert_raises = matches!(
-        func,
-        &Expr::Attribute(ast::ExprAttribute { ref attr, .. }) if attr.as_str() == "assertRaises"
-    );
+    let is_assert_raises = func
+        .as_attribute_expr()
+        .is_some_and(|attribute| attribute.attr().as_str() == "assertRaises");
 
     let is_pytest_raises = semantic.matches_qualified_name(func, &["pytest", "raises"]);
 
@@ -79,10 +78,12 @@ fn detect_exception_or_base_exception(
             return None;
         }
 
-        if arguments
-            .find_positional(1)
-            .is_some_and(|arg| matches!(arg, Expr::StringLiteral(_) | Expr::BytesLiteral(_)))
-        {
+        if arguments.find_positional(1).is_some_and(|arg| {
+            matches!(
+                arg.classify(),
+                ExprKind::StringLiteral(_) | ExprKind::BytesLiteral(_)
+            )
+        }) {
             return None;
         }
     }
@@ -104,24 +105,23 @@ fn detect_exception_or_base_exception(
 }
 
 /// B017
-pub(crate) fn assert_raises_exception_or_base_exception(checker: &Checker, items: &[WithItem]) {
+pub(crate) fn assert_raises_exception_or_base_exception(
+    checker: &Checker,
+    items: NodeList<'_, ruff_python_ast::kind::WithItem>,
+) {
     for item in items {
-        let Expr::Call(ast::ExprCall {
-            func,
-            arguments,
-            range_start: _,
-            node_index: _,
-        }) = &item.context_expr
-        else {
+        let ExprKind::Call(call_node) = item.context_expr().classify() else {
             continue;
         };
+        let func = call_node.func();
+        let arguments = call_node.arguments();
 
-        if item.optional_vars.is_some() {
+        if item.optional_vars().is_some() {
             continue;
         }
 
         if let Some(exception) =
-            detect_exception_or_base_exception(checker.semantic(), func.as_ref(), arguments)
+            detect_exception_or_base_exception(checker.semantic(), func, arguments)
         {
             checker.report_diagnostic(
                 AssertRaisesExceptionOrBaseException { exception },
@@ -134,14 +134,10 @@ pub(crate) fn assert_raises_exception_or_base_exception(checker: &Checker, items
 /// B017 (call form)
 pub(crate) fn assert_raises_exception_or_base_exception_call(
     checker: &Checker,
-    call: &ast::ExprCall,
+    call: ast::ExprCall<'_>,
 ) {
-    let ast::ExprCall {
-        func,
-        arguments,
-        range_start: _,
-        node_index: _,
-    } = call;
+    let func = call.func();
+    let arguments = call.arguments();
     let semantic = checker.semantic();
 
     if arguments.len() < 2 {
@@ -153,16 +149,13 @@ pub(crate) fn assert_raises_exception_or_base_exception_call(
             positionals += 1;
             positionals == 2
         }
-        ast::ArgOrKeyword::Keyword(keyword) => {
-            keyword.arg.as_ref().is_some_and(|name| name == "func")
-        }
+        ast::ArgOrKeyword::Keyword(keyword) => keyword.arg().is_some_and(|name| name == "func"),
     });
     if !has_callable {
         return;
     }
 
-    if let Some(exception) = detect_exception_or_base_exception(semantic, func.as_ref(), arguments)
-    {
+    if let Some(exception) = detect_exception_or_base_exception(semantic, func, arguments) {
         checker.report_diagnostic(
             AssertRaisesExceptionOrBaseException { exception },
             call.range(),

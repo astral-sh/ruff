@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use ruff_python_ast::{Decorator, ParameterKind, Parameters, Stmt};
+use ruff_python_ast::{NodeList, ParameterKind, Parameters, Stmt};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::identifier::Identifier;
@@ -139,10 +139,10 @@ impl Violation for UnexpectedSpecialMethodSignature {
 /// PLE0302
 pub(crate) fn unexpected_special_method_signature(
     checker: &Checker,
-    stmt: &Stmt,
+    stmt: Stmt<'_>,
     name: &str,
-    decorator_list: &[Decorator],
-    parameters: &Parameters,
+    decorator_list: NodeList<'_, ruff_python_ast::kind::Decorator>,
+    parameters: Parameters<'_>,
 ) {
     if !checker.semantic().current_scope().kind.is_class() {
         return;
@@ -157,8 +157,9 @@ pub(crate) fn unexpected_special_method_signature(
         _ => return,
     };
     let actual_params = parameters.len() - usize::from(has_vararg);
-    let mandatory_params = parameters.items[..actual_params]
+    let mandatory_params = parameters
         .iter()
+        .take(actual_params)
         .take_while(|arg| !arg.has_default())
         .count();
 
