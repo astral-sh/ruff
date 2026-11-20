@@ -1,6 +1,8 @@
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_ast::whitespace::indentation;
-use ruff_python_ast::{self as ast, AnyNodeRef, Expr, ModModule, Parameter, StringLike};
+use ruff_python_ast::{
+    self as ast, AnyNode, ExprKind, ModModule, Parameter, StringLike, SyntaxNode,
+};
 use ruff_python_trivia::{PythonWhitespace, TriviaRanges, indentation_at_offset};
 use ruff_source_file::{LineRanges, UniversalNewlineIterator};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
@@ -162,39 +164,41 @@ fn handle_enclosed_comment<'a>(
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     let source = context.source;
-    match comment.enclosing_node() {
-        AnyNodeRef::Parameters(_) => handle_parameters_separator_comment(comment, context)
+    match comment.enclosing_node().classify() {
+        AnyNode::Parameters(_) => handle_parameters_separator_comment(comment, context)
             .or_else(|comment| handle_bracketed_end_of_line_comment(comment, context)),
-        AnyNodeRef::Parameter(parameter) => handle_parameter_comment(comment, parameter, context),
-        AnyNodeRef::Arguments(_) | AnyNodeRef::TypeParams(_) | AnyNodeRef::PatternArguments(_) => {
+        AnyNode::Parameter(parameter) => handle_parameter_comment(comment, parameter, context),
+        AnyNode::Arguments(_) | AnyNode::TypeParams(_) | AnyNode::PatternArguments(_) => {
             handle_bracketed_end_of_line_comment(comment, context)
         }
-        AnyNodeRef::Comprehension(_) => handle_comprehension_comment(comment, context),
+        AnyNode::Comprehension(_) => handle_comprehension_comment(comment, context),
 
-        AnyNodeRef::ExprAttribute(attribute) => {
-            handle_attribute_comment(comment, attribute, context)
-        }
-        AnyNodeRef::ExprBinOp(_) | AnyNodeRef::ExprBoolOp(_) | AnyNodeRef::ExprCompare(_) => {
+        AnyNode::ExprAttribute(attribute) => handle_attribute_comment(comment, attribute, context),
+        AnyNode::ExprBinOp(_) | AnyNode::ExprBoolOp(_) | AnyNode::ExprCompare(_) => {
             handle_trailing_binary_like_comment(comment, context)
         }
-        AnyNodeRef::Keyword(_) | AnyNodeRef::PatternKeyword(_) => {
+        AnyNode::Keyword(_) | AnyNode::PatternKeyword(_) => {
             handle_keyword_comment(comment, context)
         }
-        AnyNodeRef::ExprUnaryOp(unary_op) => handle_unary_op_comment(comment, unary_op, context),
-        AnyNodeRef::ExprNamed(_) => handle_named_expr_comment(comment, context),
-        AnyNodeRef::ExprLambda(lambda) => handle_lambda_comment(comment, lambda, context),
-        AnyNodeRef::ExprDict(_) => handle_dict_unpacking_comment(comment, context)
-            .or_else(|comment| handle_bracketed_end_of_line_comment(comment, context))
-            .or_else(|comment| handle_key_value_comment(comment, context)),
-        AnyNodeRef::ExprDictComp(_) => handle_dict_unpacking_comment(comment, context)
+        AnyNode::ExprUnaryOp(unary_op) => handle_unary_op_comment(comment, unary_op, context),
+        AnyNode::ExprNamed(_) => handle_named_expr_comment(comment, context),
+        AnyNode::ExprLambda(lambda) => handle_lambda_comment(comment, lambda, context),
+        AnyNode::ExprDict(_) => handle_bracketed_end_of_line_comment(comment, context),
+        AnyNode::DictItem(item) => match (comment.preceding_node(), comment.following_node()) {
+            // The two children of a keyed item are its key and value.
+            (Some(_), Some(_)) => CommentPlacement::dangling(comment.enclosing_node(), comment),
+            (None, Some(value)) if item.is_unpacking() => CommentPlacement::leading(value, comment),
+            _ => CommentPlacement::Default(comment),
+        },
+        AnyNode::ExprDictComp(_) => handle_dict_unpacking_comment(comment, context)
             .or_else(|comment| handle_key_value_comment(comment, context))
             .or_else(|comment| handle_bracketed_end_of_line_comment(comment, context)),
-        AnyNodeRef::ExprIf(_) => handle_expr_if_comment(comment, context),
-        AnyNodeRef::ExprSlice(expr_slice) => handle_slice_comments(comment, expr_slice, context),
-        AnyNodeRef::ExprStarred(starred) => {
+        AnyNode::ExprIf(_) => handle_expr_if_comment(comment, context),
+        AnyNode::ExprSlice(expr_slice) => handle_slice_comments(comment, expr_slice, context),
+        AnyNode::ExprStarred(starred) => {
             handle_trailing_expression_starred_star_end_of_line_comment(comment, starred, context)
         }
-        AnyNodeRef::ExprSubscript(expr_subscript) => {
+        AnyNode::ExprSubscript(expr_subscript) => {
             if comment.line_position().is_end_of_line()
                 && source[TextRange::up_to(comment.start())]
                     .trim_whitespace_end()
@@ -209,47 +213,46 @@ fn handle_enclosed_comment<'a>(
                 return CommentPlacement::dangling(expr_subscript, comment);
             }
 
-            if let Expr::Slice(expr_slice) = expr_subscript.slice.as_ref() {
+            if let ExprKind::Slice(expr_slice) = expr_subscript.slice().classify() {
                 handle_slice_comments(comment, expr_slice, context)
             } else {
                 CommentPlacement::Default(comment)
             }
         }
-        AnyNodeRef::ModModule(module) => {
+        AnyNode::ModModule(module) => {
             handle_trailing_module_comment(module, comment).or_else(|comment| {
                 handle_module_level_own_line_comment_before_class_or_function_comment(
                     comment, context,
                 )
             })
         }
-        AnyNodeRef::WithItem(_) => handle_with_item_comment(comment, context),
-        AnyNodeRef::PatternMatchSequence(_) => {
-            handle_bracketed_end_of_line_comment(comment, context)
-        }
-        AnyNodeRef::PatternMatchClass(class) => handle_pattern_match_class_comment(comment, class),
-        AnyNodeRef::PatternMatchAs(_) => handle_pattern_match_as_comment(comment, context),
-        AnyNodeRef::PatternMatchStar(_) => handle_pattern_match_star_comment(comment),
-        AnyNodeRef::PatternMatchMapping(pattern) => {
+        AnyNode::WithItem(_) => handle_with_item_comment(comment, context),
+        AnyNode::PatternMatchSequence(_) => handle_bracketed_end_of_line_comment(comment, context),
+        AnyNode::PatternMatchClass(class) => handle_pattern_match_class_comment(comment, class),
+        AnyNode::PatternMatchAs(_) => handle_pattern_match_as_comment(comment, context),
+        AnyNode::PatternMatchStar(_) => handle_pattern_match_star_comment(comment),
+        AnyNode::PatternMatchMapping(pattern) => {
             handle_bracketed_end_of_line_comment(comment, context)
                 .or_else(|comment| handle_pattern_match_mapping_comment(comment, pattern, context))
         }
-        AnyNodeRef::StmtFunctionDef(_) | AnyNodeRef::StmtClassDef(_) => {
+        AnyNode::StmtFunctionDef(_) | AnyNode::StmtClassDef(_) => {
             handle_decorated_definition_comment(comment, context)
         }
-        AnyNodeRef::StmtImportFrom(import_from) => {
+        AnyNode::StmtImportFrom(import_from) => {
             handle_import_from_comment(comment, import_from, context)
         }
-        AnyNodeRef::Alias(alias) => handle_alias_comment(comment, alias, context),
-        AnyNodeRef::StmtWith(with_) => handle_with_comment(comment, with_),
-        AnyNodeRef::ExprCall(_) => handle_call_comment(comment),
-        AnyNodeRef::ExprStringLiteral(_) => match comment.enclosing_parent() {
-            Some(AnyNodeRef::FString(fstring)) => CommentPlacement::dangling(fstring, comment),
-            Some(AnyNodeRef::TString(tstring)) => CommentPlacement::dangling(tstring, comment),
+        AnyNode::Alias(alias) => handle_alias_comment(comment, alias, context),
+        AnyNode::StmtWith(with_) => handle_with_comment(comment, with_),
+        AnyNode::ExprCall(_) => handle_call_comment(comment),
+        AnyNode::ExprStringLiteral(_) => match comment.enclosing_parent().map(SyntaxNode::classify)
+        {
+            Some(AnyNode::FString(fstring)) => CommentPlacement::dangling(fstring, comment),
+            Some(AnyNode::TString(tstring)) => CommentPlacement::dangling(tstring, comment),
             _ => CommentPlacement::Default(comment),
         },
-        AnyNodeRef::FString(fstring) => CommentPlacement::dangling(fstring, comment),
-        AnyNodeRef::TString(tstring) => CommentPlacement::dangling(tstring, comment),
-        AnyNodeRef::InterpolatedElement(element) => {
+        AnyNode::FString(fstring) => CommentPlacement::dangling(fstring, comment),
+        AnyNode::TString(tstring) => CommentPlacement::dangling(tstring, comment),
+        AnyNode::InterpolatedElement(element) => {
             if let Some(preceding) = comment.preceding_node() {
                 // Own line comment before format specifier
                 // ```py
@@ -259,7 +262,7 @@ fn handle_enclosed_comment<'a>(
                 //    :.3f} cccccccccc"""
                 // ```
                 if comment.line_position().is_own_line()
-                    && element.format_spec.is_some()
+                    && element.format_spec().is_some()
                     && comment.following_node().is_some()
                 {
                     return CommentPlacement::trailing(preceding, comment);
@@ -269,47 +272,45 @@ fn handle_enclosed_comment<'a>(
             handle_bracketed_end_of_line_comment(comment, context)
         }
 
-        AnyNodeRef::ExprList(_)
-        | AnyNodeRef::ExprSet(_)
-        | AnyNodeRef::ExprListComp(_)
-        | AnyNodeRef::ExprSetComp(_) => handle_bracketed_end_of_line_comment(comment, context),
-        AnyNodeRef::ExprTuple(ast::ExprTuple {
-            parenthesized: true,
-            ..
-        }) => handle_bracketed_end_of_line_comment(comment, context),
-        AnyNodeRef::ExprGenerator(generator) if generator.parenthesized => {
+        AnyNode::ExprList(_)
+        | AnyNode::ExprSet(_)
+        | AnyNode::ExprListComp(_)
+        | AnyNode::ExprSetComp(_) => handle_bracketed_end_of_line_comment(comment, context),
+        AnyNode::ExprTuple(tuple) if tuple.parenthesized() => {
             handle_bracketed_end_of_line_comment(comment, context)
         }
-        AnyNodeRef::StmtReturn(_) => {
+        AnyNode::ExprGenerator(generator) if generator.parenthesized() => {
+            handle_bracketed_end_of_line_comment(comment, context)
+        }
+        AnyNode::StmtReturn(_) => {
             handle_trailing_implicit_concatenated_string_comment(comment, context)
         }
-        AnyNodeRef::StmtAssign(assignment)
+        AnyNode::StmtAssign(assignment)
             if comment.preceding_node().is_some_and(|preceding| {
-                preceding.ptr_eq(AnyNodeRef::from(&*assignment.value))
+                preceding.ptr_eq(SyntaxNode::from(assignment.value()))
             }) =>
         {
             handle_trailing_implicit_concatenated_string_comment(comment, context)
         }
-        AnyNodeRef::StmtAnnAssign(assignment)
+        AnyNode::StmtAnnAssign(assignment)
             if comment.preceding_node().is_some_and(|preceding| {
                 assignment
-                    .value
-                    .as_deref()
+                    .value()
                     .is_some_and(|value| preceding.ptr_eq(value.into()))
             }) =>
         {
             handle_trailing_implicit_concatenated_string_comment(comment, context)
         }
-        AnyNodeRef::StmtAugAssign(assignment)
+        AnyNode::StmtAugAssign(assignment)
             if comment.preceding_node().is_some_and(|preceding| {
-                preceding.ptr_eq(AnyNodeRef::from(&*assignment.value))
+                preceding.ptr_eq(SyntaxNode::from(assignment.value()))
             }) =>
         {
             handle_trailing_implicit_concatenated_string_comment(comment, context)
         }
-        AnyNodeRef::StmtTypeAlias(assignment)
+        AnyNode::StmtTypeAlias(assignment)
             if comment.preceding_node().is_some_and(|preceding| {
-                preceding.ptr_eq(AnyNodeRef::from(&*assignment.value))
+                preceding.ptr_eq(SyntaxNode::from(assignment.value()))
             }) =>
         {
             handle_trailing_implicit_concatenated_string_comment(comment, context)
@@ -356,7 +357,7 @@ fn handle_end_of_line_comment_around_body<'a>(
     if let Some(preceding) = comment.preceding_node() {
         if let Some(last_child) = preceding.last_child_in_body() {
             let innermost_child =
-                std::iter::successors(Some(last_child), AnyNodeRef::last_child_in_body)
+                std::iter::successors(Some(last_child), |node| node.last_child_in_body())
                     .last()
                     .unwrap_or(last_child);
             return CommentPlacement::trailing(innermost_child, comment);
@@ -503,7 +504,7 @@ fn handle_own_line_comment_between_statements<'a>(
 /// ```
 fn handle_own_line_comment_between_branches<'a>(
     comment: DecoratedComment<'a>,
-    preceding: AnyNodeRef<'a>,
+    preceding: SyntaxNode<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     // The following statement must be the first statement in an alternate body, otherwise check
@@ -618,7 +619,7 @@ fn handle_own_line_comment_between_branches<'a>(
 /// Determine where to attach an own line comment after a branch depending on its indentation
 fn handle_own_line_comment_after_branch<'a>(
     comment: DecoratedComment<'a>,
-    preceding: AnyNodeRef<'a>,
+    preceding: SyntaxNode<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     // If the preceding node has a body, we want the last child - e.g.
@@ -767,7 +768,7 @@ fn handle_parameters_separator_comment<'a>(
 /// Associate comments with the type annotation when possible.
 fn handle_parameter_comment<'a>(
     comment: DecoratedComment<'a>,
-    parameter: &'a Parameter,
+    parameter: Parameter<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     // Keep comments around `=` on the parameter. Comments inside parentheses
@@ -777,7 +778,7 @@ fn handle_parameter_comment<'a>(
     {
         let start = parameter
             .annotation()
-            .map_or(parameter.name.end(), Ranged::end);
+            .map_or(parameter.name().end(), |annotation| annotation.end());
         if start <= comment.start() && !context.has_open_paren_before(&comment) {
             return CommentPlacement::dangling(parameter, comment);
         }
@@ -794,7 +795,7 @@ fn handle_parameter_comment<'a>(
         } else {
             CommentPlacement::Default(comment)
         }
-    } else if comment.start() < parameter.name.start() {
+    } else if comment.start() < parameter.name().start() {
         // For lambdas, where the parameters cannot be parenthesized and the first parameter thus
         // starts at the same position as the parent parameters, mark a comment before the first
         // parameter as leading on the parameters rather than the individual parameter to prevent
@@ -802,7 +803,8 @@ fn handle_parameter_comment<'a>(
         //
         // Note that this check is not needed above because lambda parameters cannot have
         // annotations.
-        if let Some(AnyNodeRef::Parameters(parameters)) = comment.enclosing_parent()
+        if let Some(AnyNode::Parameters(parameters)) =
+            comment.enclosing_parent().map(SyntaxNode::classify)
             && parameters.start() == parameter.start()
         {
             CommentPlacement::leading(parameters, comment)
@@ -864,8 +866,7 @@ fn handle_trailing_binary_like_comment<'a>(
         // )
         // ```
         CommentPlacement::trailing(left, comment)
-    } else if matches!(comment.enclosing_node(), AnyNodeRef::ExprBinOp(_))
-        && comment.line_position().is_end_of_line()
+    } else if comment.enclosing_node().is_expr_bin_op() && comment.line_position().is_end_of_line()
     {
         // Keep the comment with the operator if the operands are on separate lines from it.
         if source.contains_line_break(TextRange::new(left.end(), operator_offset))
@@ -925,11 +926,11 @@ fn handle_trailing_binary_like_comment<'a>(
 ///
 /// Comments of an all empty module are leading module comments
 fn handle_trailing_module_comment<'a>(
-    module: &'a ModModule,
+    module: ModModule<'a>,
     comment: DecoratedComment<'a>,
 ) -> CommentPlacement<'a> {
     if comment.preceding_node().is_none() && comment.following_node().is_none() {
-        if let Some(last_statement) = module.body.last() {
+        if let Some(last_statement) = module.body().last() {
             CommentPlacement::trailing(last_statement, comment)
         } else {
             CommentPlacement::leading(comment.enclosing_node(), comment)
@@ -993,8 +994,8 @@ fn handle_module_level_own_line_comment_before_class_or_function_comment<'a>(
 
     // ... where the following is a function or class statement.
     if !matches!(
-        following,
-        AnyNodeRef::StmtFunctionDef(_) | AnyNodeRef::StmtClassDef(_)
+        following.classify(),
+        AnyNode::StmtFunctionDef(_) | AnyNode::StmtClassDef(_)
     ) {
         return CommentPlacement::Default(comment);
     }
@@ -1031,21 +1032,21 @@ fn handle_module_level_own_line_comment_before_class_or_function_comment<'a>(
 /// ```
 fn handle_slice_comments<'a>(
     comment: DecoratedComment<'a>,
-    expr_slice: &'a ast::ExprSlice,
+    expr_slice: ast::ExprSlice<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     // Comments before the first token or after the last token of the slice
     // are enclosed by the subscript. The visitor sees the slice as a single
     // child there, so look up the bound on the slice itself.
     if comment.end() <= expr_slice.start() {
-        if let Some(lower) = expr_slice.lower.as_deref() {
+        if let Some(lower) = expr_slice.lower() {
             return CommentPlacement::leading(lower, comment);
         }
     } else if comment.start() >= expr_slice.end() {
         // In `x[lo:hi]` a comment before `]` trails `hi`. In `x[lo:hi:]` it
         // belongs to the empty step. Both slices have `step == None`.
         if !context.source[expr_slice.range()].ends_with(':')
-            && let Some(last) = expr_slice.step.as_deref().or(expr_slice.upper.as_deref())
+            && let Some(last) = expr_slice.step().or(expr_slice.upper())
         {
             return CommentPlacement::trailing(last, comment);
         }
@@ -1091,7 +1092,7 @@ fn handle_decorated_definition_comment<'a>(
     if comment.line_position().is_own_line()
         && comment
             .preceding_node()
-            .is_some_and(|node| node.is_decorator())
+            .is_some_and(SyntaxNode::is_decorator)
         && context
             .tokens_after(&comment)
             .iter()
@@ -1167,8 +1168,8 @@ fn handle_dict_unpacking_comment<'a>(
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     debug_assert_matches!(
-        comment.enclosing_node(),
-        AnyNodeRef::ExprDict(_) | AnyNodeRef::ExprDictComp(_)
+        comment.enclosing_node().classify(),
+        AnyNode::ExprDictComp(_)
     );
 
     // no node after our comment so we can't be between `**` and the name (node)
@@ -1203,8 +1204,8 @@ fn handle_key_value_comment<'a>(
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     debug_assert_matches!(
-        comment.enclosing_node(),
-        AnyNodeRef::ExprDict(_) | AnyNodeRef::ExprDictComp(_)
+        comment.enclosing_node().classify(),
+        AnyNode::ExprDictComp(_)
     );
 
     if comment.preceding_node().is_none() || comment.following_node().is_none() {
@@ -1265,7 +1266,7 @@ fn handle_call_comment(comment: DecoratedComment) -> CommentPlacement {
 /// ```
 fn handle_attribute_comment<'a>(
     comment: DecoratedComment<'a>,
-    attribute: &'a ast::ExprAttribute,
+    attribute: ast::ExprAttribute<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     if comment.preceding_node().is_none() {
@@ -1273,7 +1274,7 @@ fn handle_attribute_comment<'a>(
         // (    value)   .   attr
         //  ^^^^ we're in this range
         // ```
-        return CommentPlacement::leading(attribute.value.as_ref(), comment);
+        return CommentPlacement::leading(attribute.value(), comment);
     }
 
     // If the comment is parenthesized, use the parentheses to either attach it as a trailing
@@ -1299,7 +1300,7 @@ fn handle_attribute_comment<'a>(
     // ```
     let next = context.tokens_after(&comment).first().map(Token::kind);
     if next == Some(TokenKind::Rpar) {
-        return CommentPlacement::trailing(attribute.value.as_ref(), comment);
+        return CommentPlacement::trailing(attribute.value(), comment);
     }
 
     // If the comment precedes the `.`, treat it as trailing _if_ it's on the same line as the
@@ -1320,7 +1321,7 @@ fn handle_attribute_comment<'a>(
     // )
     // ```
     if comment.line_position().is_end_of_line() && next == Some(TokenKind::Dot) {
-        return CommentPlacement::trailing(attribute.value.as_ref(), comment);
+        return CommentPlacement::trailing(attribute.value(), comment);
     }
 
     CommentPlacement::dangling(comment.enclosing_node(), comment)
@@ -1369,7 +1370,7 @@ fn handle_expr_if_comment<'a>(
 /// ```
 fn handle_trailing_expression_starred_star_end_of_line_comment<'a>(
     comment: DecoratedComment<'a>,
-    starred: &'a ast::ExprStarred,
+    starred: ast::ExprStarred<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     if comment.following_node().is_some() && !context.has_open_paren_before(&comment) {
@@ -1434,9 +1435,9 @@ fn handle_with_item_comment<'a>(
 /// ```
 fn handle_pattern_match_class_comment<'a>(
     comment: DecoratedComment<'a>,
-    class: &'a ast::PatternMatchClass,
+    class: ast::PatternMatchClass<'a>,
 ) -> CommentPlacement<'a> {
-    if class.cls.end() < comment.start() && comment.end() < class.arguments.start() {
+    if class.cls().end() < comment.start() && comment.end() < class.arguments().start() {
         CommentPlacement::dangling(comment.enclosing_node(), comment)
     } else {
         CommentPlacement::Default(comment)
@@ -1509,7 +1510,7 @@ fn handle_pattern_match_star_comment(comment: DecoratedComment) -> CommentPlacem
 /// ```
 fn handle_pattern_match_mapping_comment<'a>(
     comment: DecoratedComment<'a>,
-    pattern: &'a ast::PatternMatchMapping,
+    pattern: ast::PatternMatchMapping<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     // The `**rest` capture must come last. Since the comment visitor skips identifiers,
@@ -1616,10 +1617,10 @@ fn handle_named_expr_comment<'a>(
 /// ```
 fn handle_lambda_comment<'a>(
     comment: DecoratedComment<'a>,
-    lambda: &'a ast::ExprLambda,
+    lambda: ast::ExprLambda<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    if let Some(parameters) = lambda.parameters.as_deref() {
+    if let Some(parameters) = lambda.parameters() {
         // End-of-line comments between the `lambda` and the parameters are dangling on the lambda:
         // ```python
         // (
@@ -1653,7 +1654,7 @@ fn handle_lambda_comment<'a>(
         //     y
         // )
         // ```
-        if parameters.end() < comment.start() && comment.start() < lambda.body.start() {
+        if parameters.end() < comment.start() && comment.start() < lambda.body().start() {
             // If the value is parenthesized, and the comment is within the parentheses, it should
             // be a leading comment on the value, not a dangling comment in the lambda, as in:
             // ```python
@@ -1677,7 +1678,7 @@ fn handle_lambda_comment<'a>(
         //     y
         // )
         // ```
-        if comment.start() < lambda.body.start() {
+        if comment.start() < lambda.body().start() {
             // If the value is parenthesized, and the comment is within the parentheses, it should
             // be a leading comment on the value, not a dangling comment in the lambda, as in:
             // ```python
@@ -1719,11 +1720,11 @@ fn handle_lambda_comment<'a>(
 /// ```
 fn handle_unary_op_comment<'a>(
     comment: DecoratedComment<'a>,
-    unary_op: &'a ast::ExprUnaryOp,
+    unary_op: ast::ExprUnaryOp<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     if comment.line_position().is_end_of_line()
-        && comment.end() < unary_op.operand.start()
+        && comment.end() < unary_op.operand().start()
         && !context.has_open_paren_before(&comment)
     {
         CommentPlacement::dangling(unary_op, comment)
@@ -1814,7 +1815,7 @@ fn handle_bracketed_end_of_line_comment<'a>(
 /// as either a leading or trailing comment.
 fn handle_import_from_comment<'a>(
     comment: DecoratedComment<'a>,
-    import_from: &'a ast::StmtImportFrom,
+    import_from: ast::StmtImportFrom<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     // The comment needs to be on the same line, but before the first member. For example, we want
@@ -1837,12 +1838,12 @@ fn handle_import_from_comment<'a>(
     // statement and the first member. If so, the only possible position is immediately following
     // the open parenthesis.
     if comment.line_position().is_end_of_line()
-        && import_from.names.first().is_some_and(|first_name| {
+        && import_from.names().first().is_some_and(|first_name| {
             import_from.start() < comment.start() && comment.start() < first_name.start()
         })
     {
         CommentPlacement::dangling(comment.enclosing_node(), comment)
-    } else if let Some(AnyNodeRef::Alias(alias)) = comment.preceding_node()
+    } else if let Some(AnyNode::Alias(alias)) = comment.preceding_node().map(SyntaxNode::classify)
         && context
             .tokens_after(&comment)
             .first()
@@ -1879,10 +1880,10 @@ fn handle_import_from_comment<'a>(
 /// Will attach the comment as a leading comment on the second name [`ast::Identifier`].
 fn handle_alias_comment<'a>(
     comment: DecoratedComment<'a>,
-    alias: &'a ruff_python_ast::Alias,
+    alias: ruff_python_ast::Alias<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    let Some(asname) = &alias.asname else {
+    let Some(asname) = alias.asname() else {
         return CommentPlacement::Default(comment);
     };
 
@@ -1891,7 +1892,7 @@ fn handle_alias_comment<'a>(
         .first()
         .is_some_and(|token| token.kind() == TokenKind::As)
     {
-        CommentPlacement::trailing(&alias.name, comment)
+        CommentPlacement::trailing(alias.name(), comment)
     } else {
         CommentPlacement::leading(asname, comment)
     }
@@ -1913,10 +1914,10 @@ fn handle_alias_comment<'a>(
 /// that it remains on the same line as the [`ast::StmtWith`] itself.
 fn handle_with_comment<'a>(
     comment: DecoratedComment<'a>,
-    with_statement: &'a ast::StmtWith,
+    with_statement: ast::StmtWith<'a>,
 ) -> CommentPlacement<'a> {
     if comment.line_position().is_end_of_line()
-        && with_statement.items.first().is_some_and(|with_item| {
+        && with_statement.items().first().is_some_and(|with_item| {
             with_statement.start() < comment.start() && comment.start() < with_item.start()
         })
     {
@@ -2076,16 +2077,13 @@ fn handle_trailing_implicit_concatenated_string_comment<'a>(
     if context
         .source
         .contains_line_break(TextRange::new(second_last.end(), last.start()))
-        && context
-            .trivia
-            .parenthesized()
-            .contains(string_like.as_expression_ref().range())
+        && context.trivia.parenthesized().contains(string_like.range())
         && !context
             .tokens_before(&comment)
             .iter()
             .any(|token| token.kind() == TokenKind::Rpar)
     {
-        return CommentPlacement::trailing(AnyNodeRef::from(last), comment);
+        return CommentPlacement::trailing(SyntaxNode::from(last), comment);
     }
 
     CommentPlacement::Default(comment)

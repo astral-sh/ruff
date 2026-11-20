@@ -2,9 +2,9 @@ use std::fmt::Debug;
 use std::iter::Peekable;
 
 use ruff_formatter::{SourceCode, SourceCodeSlice};
+use ruff_python_ast::AnyNode;
 use ruff_python_ast::token::Tokens;
-use ruff_python_ast::{AnyNodeRef, Identifier};
-use ruff_python_ast::{Mod, Stmt};
+use ruff_python_ast::{Identifier, Mod, Suite, SyntaxNode};
 // The interface is designed to only export the members relevant for iterating nodes in
 // pre-order.
 #[allow(clippy::wildcard_imports)]
@@ -19,12 +19,12 @@ use crate::comments::{CommentsMap, SourceComment};
 /// Collect the preceding, following and enclosing node for each comment without applying
 /// [`place_comment`] for debugging.
 pub(crate) fn collect_comments<'a>(
-    root: &'a Mod,
+    root: Mod<'a>,
     source_code: SourceCode<'a>,
     comment_ranges: &'a CommentRanges,
 ) -> Vec<DecoratedComment<'a>> {
     let mut collector = CommentsVecBuilder::default();
-    CommentsVisitor::new(source_code, comment_ranges, &mut collector).visit(AnyNodeRef::from(root));
+    CommentsVisitor::new(source_code, comment_ranges, &mut collector).visit(root);
     collector.comments
 }
 
@@ -32,8 +32,8 @@ pub(crate) fn collect_comments<'a>(
 pub(super) struct CommentsVisitor<'a, 'builder> {
     builder: &'builder mut (dyn PushComment<'a> + 'a),
     source_code: SourceCode<'a>,
-    parents: Vec<AnyNodeRef<'a>>,
-    preceding_node: Option<AnyNodeRef<'a>>,
+    parents: Vec<SyntaxNode<'a>>,
+    preceding_node: Option<SyntaxNode<'a>>,
     comment_ranges: Peekable<std::slice::Iter<'a, TextRange>>,
 }
 
@@ -52,12 +52,8 @@ impl<'a, 'builder> CommentsVisitor<'a, 'builder> {
         }
     }
 
-    pub(super) fn visit(mut self, root: AnyNodeRef<'a>) {
-        if self.enter_node(root).is_traverse() {
-            root.visit_source_order(&mut self);
-        }
-
-        self.leave_node(root);
+    pub(super) fn visit(mut self, root: Mod<'a>) {
+        walk_module(&mut self, root.classify());
     }
 
     // Try to skip the subtree if
@@ -71,7 +67,8 @@ impl<'a, 'builder> CommentsVisitor<'a, 'builder> {
 }
 
 impl<'ast> SourceOrderVisitor<'ast> for CommentsVisitor<'ast, '_> {
-    fn enter_node(&mut self, node: AnyNodeRef<'ast>) -> TraversalSignal {
+    fn enter_node(&mut self, kind: AnyNode<'ast>) -> TraversalSignal {
+        let node = kind.syntax_node();
         let node_range = node.range();
 
         let enclosing_node = self.parents.last().copied().unwrap_or(node);
@@ -112,7 +109,8 @@ impl<'ast> SourceOrderVisitor<'ast> for CommentsVisitor<'ast, '_> {
         }
     }
 
-    fn leave_node(&mut self, node: AnyNodeRef<'ast>) {
+    fn leave_node(&mut self, node: AnyNode<'ast>) {
+        let node = node.syntax_node();
         // We are leaving this node, pop it from the parent stack.
         self.parents.pop();
 
@@ -148,7 +146,7 @@ impl<'ast> SourceOrderVisitor<'ast> for CommentsVisitor<'ast, '_> {
         self.preceding_node = Some(node);
     }
 
-    fn visit_body(&mut self, body: &'ast [Stmt]) {
+    fn visit_body(&mut self, body: Suite<'ast>) {
         let Some((first, rest)) = body.split_first() else {
             return;
         };
@@ -166,7 +164,7 @@ impl<'ast> SourceOrderVisitor<'ast> for CommentsVisitor<'ast, '_> {
         }
     }
 
-    fn visit_identifier(&mut self, _identifier: &'ast Identifier) {
+    fn visit_identifier(&mut self, _identifier: Identifier<'ast>) {
         // TODO: Visit and associate comments with identifiers
     }
 }
@@ -177,10 +175,10 @@ impl<'ast> SourceOrderVisitor<'ast> for CommentsVisitor<'ast, '_> {
 /// [dangling](self#dangling-comments), or [trailing](self#trailing-comments) comment.
 #[derive(Debug, Clone)]
 pub(crate) struct DecoratedComment<'a> {
-    enclosing: AnyNodeRef<'a>,
-    preceding: Option<AnyNodeRef<'a>>,
-    following: Option<AnyNodeRef<'a>>,
-    parent: Option<AnyNodeRef<'a>>,
+    enclosing: SyntaxNode<'a>,
+    preceding: Option<SyntaxNode<'a>>,
+    following: Option<SyntaxNode<'a>>,
+    parent: Option<SyntaxNode<'a>>,
     line_position: CommentLinePosition,
     slice: SourceCodeSlice,
 }
@@ -202,12 +200,12 @@ impl<'a> DecoratedComment<'a> {
     ///
     /// The enclosing node is the list expression and not the name `b` because
     /// `a` and `b` are children of the list expression and `comment` is between the two nodes.
-    pub(crate) fn enclosing_node(&self) -> AnyNodeRef<'a> {
+    pub(crate) fn enclosing_node(&self) -> SyntaxNode<'a> {
         self.enclosing
     }
 
     /// Returns the parent of the enclosing node, if any
-    pub(super) fn enclosing_parent(&self) -> Option<AnyNodeRef<'a>> {
+    pub(super) fn enclosing_parent(&self) -> Option<SyntaxNode<'a>> {
         self.parent
     }
 
@@ -251,7 +249,7 @@ impl<'a> DecoratedComment<'a> {
     ///
     ///  Returns `Some(a)` because `a` is the preceding node of `comment`. The presence of the `,` token
     /// doesn't change that.
-    pub(crate) fn preceding_node(&self) -> Option<AnyNodeRef<'a>> {
+    pub(crate) fn preceding_node(&self) -> Option<SyntaxNode<'a>> {
         self.preceding
     }
 
@@ -309,7 +307,7 @@ impl<'a> DecoratedComment<'a> {
     ///
     /// Returns `None` because `comment` is enclosed inside the parenthesized expression and it has no children
     /// following `# comment`.
-    pub(crate) fn following_node(&self) -> Option<AnyNodeRef<'a>> {
+    pub(crate) fn following_node(&self) -> Option<SyntaxNode<'a>> {
         self.following
     }
 
@@ -341,18 +339,18 @@ impl From<DecoratedComment<'_>> for SourceComment {
 pub(super) enum CommentPlacement<'a> {
     /// Makes `comment` a [leading comment](self#leading-comments) of `node`.
     Leading {
-        node: AnyNodeRef<'a>,
+        node: SyntaxNode<'a>,
         comment: SourceComment,
     },
     /// Makes `comment` a [trailing comment](self#trailing-comments) of `node`.
     Trailing {
-        node: AnyNodeRef<'a>,
+        node: SyntaxNode<'a>,
         comment: SourceComment,
     },
 
     /// Makes `comment` a [dangling comment](self#dangling-comments) of `node`.
     Dangling {
-        node: AnyNodeRef<'a>,
+        node: SyntaxNode<'a>,
         comment: SourceComment,
     },
 
@@ -475,7 +473,7 @@ pub(super) enum CommentPlacement<'a> {
 impl<'a> CommentPlacement<'a> {
     /// Makes `comment` a [leading comment](self#leading-comments) of `node`.
     #[inline]
-    pub(super) fn leading(node: impl Into<AnyNodeRef<'a>>, comment: DecoratedComment) -> Self {
+    pub(super) fn leading(node: impl Into<SyntaxNode<'a>>, comment: DecoratedComment) -> Self {
         Self::Leading {
             node: node.into(),
             comment: comment.into(),
@@ -483,7 +481,7 @@ impl<'a> CommentPlacement<'a> {
     }
 
     /// Makes `comment` a [dangling comment](self::dangling-comments) of `node`.
-    pub(super) fn dangling(node: impl Into<AnyNodeRef<'a>>, comment: DecoratedComment) -> Self {
+    pub(super) fn dangling(node: impl Into<SyntaxNode<'a>>, comment: DecoratedComment) -> Self {
         Self::Dangling {
             node: node.into(),
             comment: comment.into(),
@@ -492,7 +490,7 @@ impl<'a> CommentPlacement<'a> {
 
     /// Makes `comment` a [trailing comment](self::trailing-comments) of `node`.
     #[inline]
-    pub(super) fn trailing(node: impl Into<AnyNodeRef<'a>>, comment: DecoratedComment) -> Self {
+    pub(super) fn trailing(node: impl Into<SyntaxNode<'a>>, comment: DecoratedComment) -> Self {
         Self::Trailing {
             node: node.into(),
             comment: comment.into(),
@@ -611,17 +609,17 @@ impl<'a> CommentsMapBuilder<'a> {
         self.comments
     }
 
-    fn push_leading_comment(&mut self, node: AnyNodeRef<'a>, comment: impl Into<SourceComment>) {
+    fn push_leading_comment(&mut self, node: SyntaxNode<'a>, comment: impl Into<SourceComment>) {
         self.comments
             .push_leading(NodeRefEqualityKey::from_ref(node), comment.into());
     }
 
-    fn push_dangling_comment(&mut self, node: AnyNodeRef<'a>, comment: impl Into<SourceComment>) {
+    fn push_dangling_comment(&mut self, node: SyntaxNode<'a>, comment: impl Into<SourceComment>) {
         self.comments
             .push_dangling(NodeRefEqualityKey::from_ref(node), comment.into());
     }
 
-    fn push_trailing_comment(&mut self, node: AnyNodeRef<'a>, comment: impl Into<SourceComment>) {
+    fn push_trailing_comment(&mut self, node: SyntaxNode<'a>, comment: impl Into<SourceComment>) {
         self.comments
             .push_trailing(NodeRefEqualityKey::from_ref(node), comment.into());
     }
