@@ -25,8 +25,8 @@ impl<'db> ExpressionMap<'db> {
     /// switch to a hash map to avoid quadratic work on widely reordered nodes.
     #[inline]
     pub(super) fn insert(&mut self, key: ExpressionNodeKey, value: Type<'db>) -> Option<Type<'db>> {
-        // In a list like `[1, -2]`, we record `2` before `-2`. Checking the last
-        // two keys lets us insert `-2` between `1` and `2` without a binary search.
+        // Checking the last two keys avoids a binary search when inference
+        // visits adjacent expressions out of node-index order.
         const TAIL_SEARCH: usize = 2;
         const SHIFTS_PER_ENTRY: usize = 32;
 
@@ -134,11 +134,12 @@ impl<'db> ExpressionMap<'db> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use ruff_db::files::system_path_to_file;
     use ruff_db::parsed::parsed_module;
     use ruff_db::system::DbWithWritableSystem as _;
-    use ruff_python_ast as ast;
-    use ruff_text_size::TextRange;
+    use ruff_python_parser::parse_module;
     use ty_python_core::frozen::FrozenValueMap;
     use ty_python_core::{
         ExpressionNodeKey, ProgramFile, Truthiness, global_scope, semantic_index,
@@ -150,9 +151,16 @@ mod tests {
     use crate::types::{Type, TypeContext};
 
     fn key(index: u32) -> ExpressionNodeKey {
-        let name = ast::Identifier::new("x", TextRange::default());
-        name.node_index.set(index.into());
-        (&name).into()
+        static KEYS: LazyLock<Vec<ExpressionNodeKey>> = LazyLock::new(|| {
+            let mut module = parse_module(&"x\n".repeat(128)).unwrap();
+            module.index_module();
+            module
+                .suite()
+                .iter()
+                .map(|stmt| stmt.as_expr_stmt().unwrap().value().into())
+                .collect()
+        });
+        KEYS[index as usize]
     }
 
     #[test]

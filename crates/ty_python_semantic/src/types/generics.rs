@@ -399,7 +399,7 @@ impl<'db> GenericContext<'db> {
         db: &'db dyn Db,
         index: &SemanticIndex<'db>,
         binding_context: Definition<'db>,
-        type_params_node: &ast::TypeParams,
+        type_params_node: ast::TypeParams<'_>,
     ) -> Option<Self> {
         let variables = type_params_node.iter().filter_map(|type_param| {
             Self::variable_from_type_param(db, index, binding_context, type_param)
@@ -647,7 +647,7 @@ impl<'db> GenericContext<'db> {
         db: &'db dyn Db,
         index: &SemanticIndex<'db>,
         binding_context: Definition<'db>,
-        type_param_node: &ast::TypeParam,
+        type_param_node: ast::TypeParam<'_>,
     ) -> Option<BoundTypeVarInstance<'db>> {
         let definition = index.expect_single_definition(db, type_param_node);
         let declared = inferred_declaration(db, definition).declared()?;

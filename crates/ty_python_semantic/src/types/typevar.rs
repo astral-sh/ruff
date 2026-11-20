@@ -1,9 +1,10 @@
 use crate::ProgramEnvironment;
+use ruff_python_ast::TypeParamKind;
 use std::cell::{Cell, RefCell};
 
 use itertools::{Either, Itertools};
 use ruff_db::parsed::parsed_module;
-use ruff_python_ast::{TypeParamKind, name::Name};
+use ruff_python_ast::name::Name;
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
@@ -664,13 +665,14 @@ impl<'db> TypeVarInstance<'db> {
         let module = parsed_module(db, python_file).load(db);
         let ty = match definition.kind(db) {
             // PEP 695 typevar
-            DefinitionKind::TypeParam(param) => {
-                definition_expression_type(db, definition, param.node(&module).bound()?)
+            DefinitionKind::TypeParam(typevar) => {
+                let typevar_node = typevar.node(&module);
+                definition_expression_type(db, definition, typevar_node.bound()?)
             }
             // legacy typevar
             DefinitionKind::Assignment(assignment) => {
                 let call_expr = assignment.value(&module).as_call_expr()?;
-                let expr = &call_expr.arguments.find_keyword("bound")?.value;
+                let expr = call_expr.arguments().find_keyword("bound")?.value();
                 definition_expression_type(db, definition, expr)
             }
             _ => return None,
@@ -705,9 +707,9 @@ impl<'db> TypeVarInstance<'db> {
         let module = parsed_module(db, python_file).load(db);
         let constraints = match definition.kind(db) {
             // PEP 695 typevar
-            DefinitionKind::TypeParam(param) => {
-                let bound =
-                    definition_expression_type(db, definition, param.node(&module).bound()?);
+            DefinitionKind::TypeParam(typevar) => {
+                let typevar_node = typevar.node(&module);
+                let bound = definition_expression_type(db, definition, typevar_node.bound()?);
                 if let Some(tuple) = bound.tuple_instance_spec(db, &env)
                     && let Tuple::Fixed(tuple) = tuple.into_owned()
                 {
@@ -722,8 +724,9 @@ impl<'db> TypeVarInstance<'db> {
                 TypeVarConstraints::new(
                     db,
                     call_expr
-                        .arguments
+                        .arguments()
                         .args()
+                        .iter()
                         .skip(1)
                         .map(|arg| definition_expression_type(db, definition, arg))
                         .collect::<Box<_>>(),
@@ -812,17 +815,18 @@ impl<'db> TypeVarInstance<'db> {
             DefinitionKind::TypeParam(param) => {
                 let param = param.node(&module);
                 let default_type = definition_expression_type(db, definition, param.default()?);
-                match param.kind {
+                match param.kind() {
                     TypeParamKind::ParamSpec => convert_type_to_paramspec_value(db, default_type),
                     TypeParamKind::TypeVar | TypeParamKind::TypeVarTuple => default_type,
                 }
             }
+
             // legacy typevar / ParamSpec
             DefinitionKind::Assignment(assignment) => {
                 let call_expr = assignment.value(&module).as_call_expr()?;
-                let func_ty = definition_expression_type(db, definition, &call_expr.func);
+                let func_ty = definition_expression_type(db, definition, call_expr.func());
                 let known_class = func_ty.as_class_literal().and_then(|cls| cls.known(db));
-                let expr = &call_expr.arguments.find_keyword("default")?.value;
+                let expr = call_expr.arguments().find_keyword("default")?.value();
                 let default_type = definition_expression_type(db, definition, expr);
                 if matches!(
                     known_class,

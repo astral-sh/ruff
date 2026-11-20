@@ -6,7 +6,7 @@ Both of them use the lower-level `ruff_python_importer::Insertion` primitive.
 The main differences here are:
 
 1. This works with ty's semantic model instead of ruff's.
-2. This finds top-level imports for diagnostic fixes, completions, and inlay hints.
+2. It collects top-level imports for diagnostic fixes, completions, and inlay hints.
 3. It doesn't have as many facilities as `ruff_linter`'s importer.
 */
 
@@ -22,8 +22,8 @@ use crate::types::list_members::MemberNames;
 use crate::{Db, SemanticModel, stylist};
 use ruff_db::source::{SourceText, source_text};
 use ruff_diagnostics::Edit;
-use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
+use ruff_python_ast::{self as ast, StmtKind, SyntaxNode};
 use ruff_python_codegen::Stylist;
 use ruff_python_importer::Insertion;
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -45,8 +45,8 @@ pub struct Importer<'a> {
     source: SourceText,
     /// The cached source style for formatting inserted code.
     stylist: &'a Stylist<'static>,
-    /// The list of visited, top-level runtime imports in the Python AST.
-    imports: &'a [AstNodeRef<ast::Stmt>],
+    /// Top-level imports in source order.
+    imports: &'a [AstNodeRef<ast::kind::Stmt>],
 }
 
 impl<'a> Importer<'a> {
@@ -90,11 +90,7 @@ impl<'a> Importer<'a> {
     ///
     /// Completions can filter out every candidate before requesting an import.
     /// The first call to [`Self::import`] indexes reusable imports for later calls.
-    pub fn members_in_scope_at(
-        &self,
-        node: ast::AnyNodeRef<'_>,
-        at: TextSize,
-    ) -> MembersInScope<'a> {
+    pub fn members_in_scope_at(&self, node: SyntaxNode<'_>, at: TextSize) -> MembersInScope<'a> {
         MembersInScope::new(self.db, self.file, self.parsed, node, at, MemberNames::All)
     }
 
@@ -102,7 +98,7 @@ impl<'a> Importer<'a> {
     /// Unlike completions, an inlay hint already knows which names it needs.
     pub fn members_for_import(
         &self,
-        node: ast::AnyNodeRef<'_>,
+        node: SyntaxNode<'_>,
         module: &str,
         member: &str,
     ) -> MembersInScope<'a> {
@@ -184,7 +180,7 @@ impl<'a> Importer<'a> {
         };
         match response {
             ImportResponse::Unqualified { alias } => {
-                let member = alias.asname.as_ref().unwrap_or(&alias.name).as_str();
+                let member = alias.asname().unwrap_or_else(|| alias.name()).as_str();
                 // As long as it's not a wildcard import, we use whatever name
                 // the member is imported as when inserting the symbol.
                 if member != "*" {
@@ -196,7 +192,7 @@ impl<'a> Importer<'a> {
                 }
             }
             ImportResponse::Qualified { alias } => {
-                let module = alias.asname.as_ref().unwrap_or(&alias.name).as_str();
+                let module = alias.asname().unwrap_or_else(|| alias.name()).as_str();
                 ImportAction {
                     import: None,
                     symbol_text: format!("{module}.{symbol_text}").into(),
@@ -396,7 +392,7 @@ impl<'a> Importer<'a> {
                 existing_import = match response {
                     Some(ImportResponse::Qualified { .. }) => true,
                     Some(ImportResponse::Unqualified { alias }) => {
-                        Some(alias.name.as_str()) == request.member
+                        Some(alias.name().as_str()) == request.member
                     }
                     _ => false,
                 };
@@ -469,7 +465,7 @@ impl<'a> Importer<'a> {
                     .stmt
                     .as_import_from_stmt()
                     .is_some_and(|import_from| {
-                        !import_from.is_lazy
+                        !import_from.is_lazy()
                             && import_from.is_future_import(self.file.python_version(self.db))
                     })
             })
@@ -479,9 +475,9 @@ impl<'a> Importer<'a> {
     fn imports(&self) -> impl Iterator<Item = AstImport<'a>> {
         self.imports.iter().filter_map(|import| {
             let stmt = import.node(self.parsed);
-            let kind = match stmt {
-                ast::Stmt::Import(node) => AstImportKind::Import(node),
-                ast::Stmt::ImportFrom(node) => AstImportKind::ImportFrom(node),
+            let kind = match stmt.classify() {
+                StmtKind::Import(node) => AstImportKind::Import(node),
+                StmtKind::ImportFrom(node) => AstImportKind::ImportFrom(node),
                 _ => return None,
             };
             Some(AstImport { stmt, kind })
@@ -490,14 +486,14 @@ impl<'a> Importer<'a> {
 }
 
 #[salsa::tracked(returns(ref), no_eq, heap_size=ruff_memory_usage::heap_size)]
-fn top_level_imports(db: &dyn Db, file: PythonFile<'_>) -> Box<[AstNodeRef<ast::Stmt>]> {
+fn top_level_imports(db: &dyn Db, file: PythonFile<'_>) -> Box<[AstNodeRef<ast::kind::Stmt>]> {
     let parsed = parsed_module(db, file).load(db);
     // Imports inside an `if` or `try` suite may never execute.
     parsed
         .suite()
         .iter()
-        .filter(|stmt| matches!(stmt, ast::Stmt::Import(_) | ast::Stmt::ImportFrom(_)))
-        .map(|stmt| AstNodeRef::new(&parsed, stmt))
+        .filter(|stmt| stmt.is_import_stmt() || stmt.is_import_from_stmt())
+        .map(|stmt| AstNodeRef::from_view(&parsed, stmt))
         .collect()
 }
 
@@ -540,7 +536,7 @@ impl<'ast> MembersInScope<'ast> {
         db: &'ast dyn Db,
         file: ProgramFile<'ast>,
         parsed: &'ast ParsedModuleRef,
-        node: ast::AnyNodeRef<'_>,
+        node: SyntaxNode<'_>,
         at: TextSize,
         names: MemberNames<'_>,
     ) -> MembersInScope<'ast> {
@@ -615,7 +611,7 @@ impl MemberInScope<'_> {
         importing_file: ImportingFile<'_>,
         request: &ImportRequest<'_>,
     ) -> bool {
-        let MemberImportKind::Imported(ref ast_import) = self.kind else {
+        let MemberImportKind::Imported(ast_import) = self.kind else {
             return false;
         };
         match ast_import {
@@ -673,7 +669,7 @@ impl ImportAction {
 #[derive(Debug, Clone, Copy)]
 struct AstImport<'ast> {
     /// The original AST statement containing the import.
-    stmt: &'ast ast::Stmt,
+    stmt: ast::Stmt<'ast>,
     /// The specific type of import.
     ///
     /// Storing this means we can do exhaustive case analysis
@@ -702,9 +698,9 @@ impl<'ast> AstImport<'ast> {
             AstImportKind::ImportFrom(stmt) => {
                 let member = request.matching_member(db, importing_file, stmt)?;
                 let response = stmt
-                    .names
+                    .names()
                     .iter()
-                    .find(|alias| alias.name.as_str() == "*" || alias.name.as_str() == member)
+                    .find(|alias| alias.name().as_str() == "*" || alias.name().as_str() == member)
                     .map(|alias| ImportResponse::Unqualified { alias })
                     .unwrap_or(ImportResponse::Partial { stmt: self.stmt });
                 Some(response)
@@ -716,8 +712,8 @@ impl<'ast> AstImport<'ast> {
 /// The specific kind of import.
 #[derive(Debug, Clone, Copy)]
 enum AstImportKind<'ast> {
-    Import(&'ast ast::StmtImport),
-    ImportFrom(&'ast ast::StmtImportFrom),
+    Import(ast::StmtImport<'ast>),
+    ImportFrom(ast::StmtImportFrom<'ast>),
 }
 
 impl AstImportKind<'_> {
@@ -764,20 +760,20 @@ impl<'a> ImportRequest<'a> {
         self.member.filter(|_| self.allows(ImportStyle::ImportFrom))
     }
 
-    fn matching_alias<'ast>(&self, stmt: &'ast ast::StmtImport) -> Option<&'ast ast::Alias> {
+    fn matching_alias<'ast>(&self, stmt: ast::StmtImport<'ast>) -> Option<ast::Alias<'ast>> {
         if !self.allows(ImportStyle::Import) {
             return None;
         }
-        stmt.names
+        stmt.names()
             .iter()
-            .find(|alias| alias.name.as_str() == self.module)
+            .find(|alias| alias.name().as_str() == self.module)
     }
 
     fn matching_member(
         &self,
         db: &dyn Db,
         importing_file: ImportingFile<'_>,
-        stmt: &ast::StmtImportFrom,
+        stmt: ast::StmtImportFrom<'_>,
     ) -> Option<&'a str> {
         let member = self.member_for_from_import()?;
         let module = ModuleName::from_import_statement(db, importing_file, stmt).ok()?;
@@ -937,8 +933,8 @@ impl<'ast> ImportIndex<'ast> {
         for import in importer.available_imports(at) {
             match import.kind {
                 AstImportKind::Import(stmt) => {
-                    for alias in &stmt.names {
-                        let module = modules.entry(alias.name.id.clone()).or_default();
+                    for alias in stmt.names() {
+                        let module = modules.entry(alias.name().id().clone()).or_default();
                         module.qualified.get_or_insert(alias);
                     }
                 }
@@ -952,7 +948,7 @@ impl<'ast> ImportIndex<'ast> {
                     if importer.can_edit(import, at) {
                         module.partial.get_or_insert(import.stmt);
                     }
-                    for alias in &stmt.names {
+                    for alias in stmt.names() {
                         // The first direct match wins. A wildcard therefore covers
                         // every name that hasn't already been imported explicitly.
                         if module.unqualified.contains_key("*") {
@@ -960,7 +956,7 @@ impl<'ast> ImportIndex<'ast> {
                         }
                         module
                             .unqualified
-                            .entry(alias.name.as_str())
+                            .entry(alias.name().as_str())
                             .or_insert(alias);
                     }
                 }
@@ -990,9 +986,9 @@ impl<'ast> ImportIndex<'ast> {
 
 #[derive(Debug, Default)]
 struct ModuleImports<'ast> {
-    qualified: Option<&'ast ast::Alias>,
-    partial: Option<&'ast ast::Stmt>,
-    unqualified: FxHashMap<&'ast str, &'ast ast::Alias>,
+    qualified: Option<ast::Alias<'ast>>,
+    partial: Option<ast::Stmt<'ast>>,
+    unqualified: FxHashMap<&'ast str, ast::Alias<'ast>>,
 }
 
 /// How an existing import satisfies an [`ImportRequest`].
@@ -1006,7 +1002,7 @@ enum ImportResponse<'ast> {
     Unqualified {
         /// The specific alias in the `from <...> import <...>`
         /// statement that satisfied the request's `member`.
-        alias: &'ast ast::Alias,
+        alias: ast::Alias<'ast>,
     },
     /// The necessary module is imported, but the symbol itself is not
     /// in scope. The symbol can be used via `module.symbol`.
@@ -1015,7 +1011,7 @@ enum ImportResponse<'ast> {
     Qualified {
         /// The specific alias in the import statement that
         /// satisfied the request's `module`.
-        alias: &'ast ast::Alias,
+        alias: ast::Alias<'ast>,
     },
     /// The necessary module is imported via `from module import ...`,
     /// but the desired symbol is not listed in `...`.
@@ -1027,7 +1023,7 @@ enum ImportResponse<'ast> {
     /// returns it as a partial match.
     Partial {
         /// The statement to extend with the requested member.
-        stmt: &'ast ast::Stmt,
+        stmt: ast::Stmt<'ast>,
     },
 }
 

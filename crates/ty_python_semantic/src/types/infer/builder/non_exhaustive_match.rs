@@ -6,8 +6,8 @@ use itertools::{Either, Itertools};
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::parsed::parsed_module;
 use ruff_diagnostics::Fix;
-use ruff_python_ast as ast;
 use ruff_python_ast::visitor::{Visitor, walk_pattern};
+use ruff_python_ast::{self as ast, AstNode};
 use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_text_size::{Ranged, TextSize};
 use rustc_hash::FxHashMap;
@@ -47,7 +47,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// after the final case, whose pattern is `last_pattern`.
     pub(super) fn report_non_exhaustive_match(
         &self,
-        match_statement: &ast::StmtMatch,
+        match_statement: ast::StmtMatch<'_>,
         subject_type: Type<'db>,
         last_pattern: PatternPredicate<'db>,
         remaining: Type<'db>,
@@ -55,10 +55,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let db = self.db();
         let env = self.program_environment();
 
-        let Some(builder) = self
-            .context
-            .report_lint(&NON_EXHAUSTIVE_MATCH, &*match_statement.subject)
-        else {
+        let Some(builder) = self.context.report_lint(
+            &NON_EXHAUSTIVE_MATCH,
+            match_statement.subject().syntax_node(),
+        ) else {
             return;
         };
 
@@ -196,8 +196,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         .kind(db)
                         .value(&module)
                         .and_then(ast::Expr::as_call_expr)
-                        .and_then(|call| call.arguments.find_argument_value("names", 1))
-                        .map(Ranged::range)
+                        .and_then(|call| call.arguments().find_argument_value("names", 1))
+                        .map(|expr| expr.range())
                 });
 
                 let span = Span::from(class.scope(db).file(db))
@@ -228,9 +228,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
 
         let has_guard = match_statement
-            .cases
+            .cases()
             .iter()
-            .any(|case| case.guard.is_some());
+            .any(|case| case.guard().is_some());
         if has_guard && guard_explanation_within_budget(db, env, match_statement, remaining) {
             self.explain_match_guards(&mut diagnostic, last_pattern, remaining);
         }
@@ -378,7 +378,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// and a match without guards.
     fn non_exhaustive_match_fix(
         &self,
-        match_statement: &ast::StmtMatch,
+        match_statement: ast::StmtMatch<'_>,
         remaining: Type<'db>,
         missing: Option<&[Type<'db>]>,
         display_settings: &DisplaySettings<'db>,
@@ -386,7 +386,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) -> Option<(Fix, &'static str)> {
         let db = self.db();
         let env = self.program_environment();
-        let last_case = match_statement.cases.last()?;
+        let last_case = match_statement.cases().last()?;
 
         let explicit_patterns = |values: &[Type<'db>]| {
             let mut patterns = SmallVec::new();
@@ -428,7 +428,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         // Give each pattern its own body unless adding more than three cases would at least
         // double the number of cases in the match.
-        if patterns.len() > 3 && patterns.len() >= match_statement.cases.len() {
+        if patterns.len() > 3 && patterns.len() >= match_statement.cases().len() {
             patterns = smallvec![Either::Left(patterns.iter().join(" | "))];
         }
 
@@ -448,7 +448,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         )?;
         let fix = if SemanticModel::new(db, self.program_file()).definitely_has_builtin_binding(
             "NotImplementedError",
-            match_statement.subject.as_ref().into(),
+            match_statement.subject().syntax_node(),
         ) {
             Fix::unsafe_edit(edit)
         } else {
@@ -651,7 +651,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 fn guard_explanation_within_budget<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    match_statement: &ast::StmtMatch,
+    match_statement: ast::StmtMatch<'_>,
     remaining: Type<'db>,
 ) -> bool {
     const MAX_PATTERN_CHECKS: usize = 256;
@@ -662,22 +662,22 @@ fn guard_explanation_within_budget<'db>(
     }
 
     impl<'ast> Visitor<'ast> for PatternCounter {
-        fn visit_pattern(&mut self, pattern: &'ast ast::Pattern) {
+        fn visit_pattern(&mut self, pattern: ast::Pattern<'ast>) {
             self.nodes += 1;
             if self.nodes <= MAX_PATTERN_CHECKS {
-                walk_pattern(self, pattern);
+                walk_pattern(self, pattern.classify());
             }
         }
 
-        fn visit_expr(&mut self, _: &'ast ast::Expr) {}
+        fn visit_expr(&mut self, _: ast::Expr<'ast>) {}
     }
 
     let mut patterns = PatternCounter { nodes: 0 };
-    for case in &match_statement.cases {
-        if case.guard.is_none() {
+    for case in match_statement.cases() {
+        if case.guard().is_none() {
             continue;
         }
-        patterns.visit_pattern(&case.pattern);
+        patterns.visit_pattern(case.pattern());
         if patterns.nodes > MAX_PATTERN_CHECKS {
             return false;
         }

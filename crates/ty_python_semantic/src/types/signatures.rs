@@ -11,6 +11,7 @@
 //! arguments must match _at least one_ overload.
 
 use crate::ProgramEnvironment;
+use ruff_python_ast as ast;
 use std::cell::LazyCell;
 use std::fmt;
 use std::num::NonZeroU32;
@@ -50,7 +51,7 @@ use crate::types::{
 };
 use crate::{Db, FxOrderSet};
 use ruff_db::parsed::parsed_module;
-use ruff_python_ast::{self as ast, name::Name};
+use ruff_python_ast::{Expr, StmtFunctionDef, name, name::Name};
 use ty_python_core::SemanticIndex;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::scope::NodeWithScopeRef;
@@ -76,11 +77,11 @@ pub(super) enum ReturnCallableTypeVarScope {
 pub(super) fn function_signature_expression_type<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
-    expression: &ast::Expr,
+    expression: Expr<'_>,
 ) -> Type<'db> {
     let file = definition.program_file(db);
     let index = semantic_index(db, file);
-    let file_scope = index.expression_scope_id(expression);
+    let file_scope = index.expression_scope_id(&expression);
     let scope = file_scope.to_scope_id(db, file);
     if scope == definition.scope(db) {
         // expression is in the function definition scope, but always deferred
@@ -96,11 +97,10 @@ pub(super) fn function_signature_expression_type<'db>(
 pub(super) fn lexical_return_type<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
-    function: &ast::StmtFunctionDef,
+    function: StmtFunctionDef<'_>,
 ) -> Option<Type<'db>> {
     function
-        .returns
-        .as_deref()
+        .returns()
         .map(|returns| function_signature_expression_type(db, definition, returns))
 }
 
@@ -1060,7 +1060,7 @@ impl<'db> Signature<'db> {
         db: &'db dyn Db,
         pep695_generic_context: Option<GenericContext<'db>>,
         definition: Definition<'db>,
-        function_node: &ast::StmtFunctionDef,
+        function_node: StmtFunctionDef<'_>,
         has_implicitly_positional_first_parameter: bool,
         return_callable_typevar_scope: ReturnCallableTypeVarScope,
     ) -> Self {
@@ -1069,7 +1069,7 @@ impl<'db> Signature<'db> {
         // All annotations in a signature are inferred together, either in the type-parameter
         // scope or in the function's deferred definition. An unannotated signature needs neither.
         let inference = LazyCell::new(|| {
-            if function_node.type_params.is_some() {
+            if function_node.type_params().is_some() {
                 let scope =
                     index.node_scope(NodeWithScopeRef::FunctionTypeParameters(function_node));
                 Either::Left(infer_complete_scope_types(db, scope.to_scope_id(db, file)))
@@ -1077,7 +1077,7 @@ impl<'db> Signature<'db> {
                 Either::Right(infer_deferred_types(db, definition))
             }
         });
-        let annotation = |expression: &ast::Expr| match *inference {
+        let annotation = |expression: Expr<'_>| match *inference {
             Either::Left(types) => (
                 types.expression_type(expression),
                 types.type_expression_flags(expression),
@@ -1090,13 +1090,12 @@ impl<'db> Signature<'db> {
         let parameters = Parameters::from_parameters(
             db,
             index,
-            function_node.parameters.as_ref(),
+            function_node.parameters(),
             has_implicitly_positional_first_parameter,
             &annotation,
         );
         let return_ty = function_node
-            .returns
-            .as_deref()
+            .returns()
             .map(|returns| annotation(returns).0)
             .unwrap_or_else(Type::unknown);
         let legacy_generic_context =
@@ -5597,9 +5596,9 @@ impl<'db> Parameters<'db> {
     fn from_parameters(
         db: &'db dyn Db,
         index: &SemanticIndex<'db>,
-        parameters: &ast::Parameters,
+        parameters: ast::Parameters<'_>,
         has_implicitly_positional_first_parameter: bool,
-        annotation: &impl Fn(&ast::Expr) -> (Type<'db>, TypeExpressionFlags),
+        annotation: &impl Fn(Expr<'_>) -> (Type<'db>, TypeExpressionFlags),
     ) -> Self {
         // If there are no PEP 570 positional-only parameters, check for the legacy PEP 484
         // convention for denoting positional-only parameters (names that start with `__` and
@@ -5611,11 +5610,11 @@ impl<'db> Parameters<'db> {
             .enumerate()
             .map(|(i, node)| {
                 let definition = index.expect_single_definition(db, node);
-                let name = node.name.id.clone();
+                let name = node.name().id().clone();
                 let default_type = node
                     .has_default()
                     .then_some(ParameterDefault::Deferred(definition));
-                let kind = match node.kind {
+                let kind = match node.kind() {
                     ast::ParameterKind::PositionalOnly => {
                         legacy_positional_prefix = false;
                         ParameterKind::PositionalOnly {
@@ -6327,8 +6326,8 @@ impl<'db> Parameter<'db> {
     fn from_node_and_kind(
         db: &'db dyn Db,
         definition: Definition<'db>,
-        infer_annotation: &impl Fn(&ast::Expr) -> (Type<'db>, TypeExpressionFlags),
-        parameter: &ast::Parameter,
+        infer_annotation: &impl Fn(Expr<'_>) -> (Type<'db>, TypeExpressionFlags),
+        parameter: ast::Parameter<'_>,
         kind: ParameterKind<'db>,
     ) -> Self {
         let (annotated_type, inferred_annotation, annotation_flags, has_starred_annotation) =
@@ -6457,7 +6456,7 @@ impl<'db> Parameter<'db> {
     }
 
     /// Name of the parameter (if it has one).
-    pub(crate) fn name(&self) -> Option<&ast::name::Name> {
+    pub(crate) fn name(&self) -> Option<&name::Name> {
         match &self.kind {
             ParameterKind::PositionalOnly { name, .. } => name.as_ref(),
             ParameterKind::PositionalOrKeyword { name, .. } => Some(name),
