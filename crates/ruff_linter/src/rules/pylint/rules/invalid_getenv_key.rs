@@ -1,5 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast as ast;
+use ruff_python_ast::ExprCall;
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_semantic::Modules;
 use ruff_python_semantic::analyze::type_inference::{PythonType, ResolvedPythonType};
@@ -45,7 +45,7 @@ impl Violation for InvalidGetenvKey {
 /// PLE1507
 pub(crate) fn invalid_getenv_key(
     checker: &Checker,
-    call: &ast::ExprCall,
+    call: ExprCall<'_>,
     qualified_name: &QualifiedName,
 ) {
     if !checker.semantic().seen_module(Modules::OS) {
@@ -54,7 +54,7 @@ pub(crate) fn invalid_getenv_key(
 
     if matches!(qualified_name.segments(), ["os", "getenv"]) {
         // Find the `key` argument, if it exists.
-        let Some(expr) = call.arguments.find_argument_value("key", 0) else {
+        let Some(expr) = call.arguments().find_argument_value("key", 0) else {
             return;
         };
 
