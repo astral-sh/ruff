@@ -48,7 +48,9 @@ use ruff_db::files::{File, FilePath, FileRootKind, directory_listing, system_pat
 use ruff_db::source::source_text;
 use ruff_db::system::{System, SystemPath, SystemPathBuf};
 use ruff_db::vendored::VendoredFileSystem;
-use ruff_python_ast::{self as ast, PySourceType};
+use ruff_python_ast::{
+    self as ast, Expr, ExprCall, ExprKind, NodeList, PySourceType, StmtImportFrom, StmtKind,
+};
 
 use crate::db::Db;
 use crate::module::{Module, ModuleKind};
@@ -85,7 +87,7 @@ pub fn resolve_module<'db>(
 pub fn resolve_module_for_import_from<'db>(
     db: &'db dyn Db,
     importing_file: ImportingFile<'db>,
-    import: &ast::StmtImportFrom,
+    import: StmtImportFrom<'_>,
 ) -> Option<Module<'db>> {
     let module_name = ModuleName::from_import_statement(db, importing_file, import).ok()?;
     resolve_module(db, importing_file, &module_name)
@@ -1726,42 +1728,30 @@ fn has_legacy_namespace_declaration(db: &dyn Db, init: PythonFile<'_>) -> bool {
     let parsed = ruff_db::parsed::parsed_module(db, init);
     let module = parsed.load(db);
     let suite = module.suite();
-    suite.iter().enumerate().any(|(index, stmt)| match stmt {
-        ast::Stmt::Assign(assign) => is_pkgutil_extend_path(assign, &suite[..index]),
-        ast::Stmt::Expr(stmt) => is_pkg_resources_declare_namespace(&stmt.value),
-        _ => false,
-    })
-}
-
-/// Match `__import__("module")` with a literal module name.
-fn is_import_of(expr: &ast::Expr, module: &str) -> bool {
-    let ast::Expr::Call(call) = expr else {
-        return false;
-    };
-    let ast::Expr::Name(func) = call.func.as_ref() else {
-        return false;
-    };
-    if func.id() != "__import__" {
-        return false;
-    }
-    let Some(ast::Expr::StringLiteral(name)) = call.arguments.find_argument_value("name", 0) else {
-        return false;
-    };
-
-    name.value.to_str() == module
+    suite
+        .iter()
+        .enumerate()
+        .any(|(index, stmt)| match stmt.classify() {
+            StmtKind::Assign(assign) => is_pkgutil_extend_path(assign, suite.slice(..index)),
+            StmtKind::Expr(stmt) => is_pkg_resources_declare_namespace(stmt.value()),
+            _ => false,
+        })
 }
 
 /// Checks for `__path__ = pkgutil.extend_path(__path__, __name__)` or
 /// `__path__ = __import__("pkgutil").extend_path(__path__, __name__)`.
 /// The initializer can also import `extend_path` directly or alias either import.
-fn is_pkgutil_extend_path(assign: &ast::StmtAssign, preceding: &[ast::Stmt]) -> bool {
-    match path_extension_callee(assign) {
+fn is_pkgutil_extend_path(
+    assign: ast::StmtAssign<'_>,
+    preceding: NodeList<'_, ast::kind::Stmt>,
+) -> bool {
+    match path_extension_callee(assign).map(Expr::classify) {
         // Match if the left side of the attribute access refers to `pkgutil`.
-        Some(ast::Expr::Attribute(attr)) if attr.attr.as_str() == "extend_path" => {
-            is_pkgutil_module(&attr.value, preceding)
+        Some(ExprKind::Attribute(attr)) if attr.attr().as_str() == "extend_path" => {
+            is_pkgutil_module(attr.value(), preceding)
         }
         // For a bare name, the import tells us which function the author intended.
-        Some(ast::Expr::Name(name)) => {
+        Some(ExprKind::Name(name)) => {
             pkgutil_import(name.id(), preceding) == Some(PkgutilImport::ExtendPath)
         }
         _ => false,
@@ -1772,35 +1762,36 @@ fn is_pkgutil_extend_path(assign: &ast::StmtAssign, preceding: &[ast::Stmt]) -> 
 ///
 /// Matches `pkgutil` and `__import__("pkgutil")` by spelling alone. An alias such as
 /// `_pkgutil` requires a preceding `import pkgutil as _pkgutil`.
-fn is_pkgutil_module(expr: &ast::Expr, preceding: &[ast::Stmt]) -> bool {
-    match expr {
+fn is_pkgutil_module(expr: Expr<'_>, preceding: NodeList<'_, ast::kind::Stmt>) -> bool {
+    match expr.classify() {
         // pkgutil.extend_path(__path__, __name__)
-        ast::Expr::Name(name) => {
+        ExprKind::Name(name) => {
             name.id() == "pkgutil"
                 || pkgutil_import(name.id(), preceding) == Some(PkgutilImport::Module)
         }
         // __import__("pkgutil").extend_path(__path__, __name__)
-        _ => is_import_of(expr, "pkgutil"),
+        ExprKind::Call(call) => is_dunder_import(call, "pkgutil"),
+        _ => false,
     }
 }
 
 /// Returns the callee `f` in `__path__ = f(__path__, __name__)`.
-fn path_extension_callee(assign: &ast::StmtAssign) -> Option<&ast::Expr> {
-    if !matches!(assign.targets.as_slice(), [ast::Expr::Name(target)] if target.id() == "__path__")
-    {
+fn path_extension_callee(assign: ast::StmtAssign<'_>) -> Option<Expr<'_>> {
+    let [target] = assign.targets().as_array()?;
+    if target.as_name_expr()?.id() != "__path__" {
         return None;
     }
     // Test that the call has the arguments of `extend_path(__path__, __name__)`.
-    let call = assign.value.as_call_expr()?;
+    let call = assign.value().as_call_expr()?;
     let path = call
-        .arguments
+        .arguments()
         .find_argument_value("path", 0)?
         .as_name_expr()?;
     let name = call
-        .arguments
+        .arguments()
         .find_argument_value("name", 1)?
         .as_name_expr()?;
-    (path.id() == "__path__" && name.id() == "__name__").then_some(&*call.func)
+    (path.id() == "__path__" && name.id() == "__name__").then_some(call.func())
 }
 
 #[derive(PartialEq, Eq)]
@@ -1814,38 +1805,39 @@ enum PkgutilImport {
 /// Scans the preceding top-level statements backwards, matching imports by their local name.
 /// Returns `None` if a compound statement, a wildcard import, or a statement that assigns to
 /// or deletes `local` intervenes.
-fn pkgutil_import(local: &str, preceding: &[ast::Stmt]) -> Option<PkgutilImport> {
+fn pkgutil_import(local: &str, preceding: NodeList<'_, ast::kind::Stmt>) -> Option<PkgutilImport> {
     for stmt in preceding.iter().rev() {
-        match stmt {
-            ast::Stmt::ImportFrom(import) => {
-                for alias in import.names.iter().rev() {
-                    if alias.name.as_str() == "*" {
+        match stmt.classify() {
+            StmtKind::ImportFrom(import) => {
+                for alias in import.names().iter().rev() {
+                    if alias.name().as_str() == "*" {
                         return None;
                     }
-                    if alias.asname.as_ref().unwrap_or(&alias.name) == local {
-                        return (import.level == 0
-                            && import.module.as_deref() == Some("pkgutil")
-                            && alias.name.as_str() == "extend_path")
+                    if alias.asname().unwrap_or_else(|| alias.name()) == local {
+                        return (import.level() == 0
+                            && import.module().map(ast::Identifier::as_str) == Some("pkgutil")
+                            && alias.name().as_str() == "extend_path")
                             .then_some(PkgutilImport::ExtendPath);
                     }
                 }
             }
-            ast::Stmt::Import(import) => {
-                for alias in import.names.iter().rev() {
+            StmtKind::Import(import) => {
+                for alias in import.names().iter().rev() {
                     let bound = alias
-                        .asname
-                        .as_deref()
-                        .or_else(|| alias.name.split('.').next());
+                        .asname()
+                        .map(ast::Identifier::as_str)
+                        .or_else(|| alias.name().as_str().split('.').next());
                     if bound == Some(local) {
-                        return (alias.name.as_str() == "pkgutil").then_some(PkgutilImport::Module);
+                        return (alias.name().as_str() == "pkgutil")
+                            .then_some(PkgutilImport::Module);
                     }
                 }
             }
             // A compound statement could rebind the local name in one of its branches.
             _ if ast::helpers::is_compound_statement(stmt) => return None,
             _ if ast::helpers::any_over_stmt(stmt, |expr| {
-                matches!(expr, ast::Expr::Name(name) if name.id() == local
-                    && (name.ctx.is_store() || name.ctx.is_del()))
+                matches!(expr.classify(), ExprKind::Name(name) if name.id() == local
+                    && (name.ctx().is_store() || name.ctx().is_del()))
             }) =>
             {
                 return None;
@@ -1856,24 +1848,35 @@ fn pkgutil_import(local: &str, preceding: &[ast::Stmt]) -> Option<PkgutilImport>
     None
 }
 
-/// Check for `__import__('pkg_resources').declare_namespace(__name__)`
-fn is_pkg_resources_declare_namespace(value: &ast::Expr) -> bool {
-    let ast::Expr::Call(call) = value else {
+/// Matches `__import__("pkg_resources").declare_namespace(__name__)`.
+fn is_pkg_resources_declare_namespace(value: Expr<'_>) -> bool {
+    let Some(call) = value.as_call_expr() else {
         return false;
     };
-    let ast::Expr::Attribute(method) = call.func.as_ref() else {
+    let Some(method) = call.func().as_attribute_expr() else {
         return false;
     };
+    method.attr() == "declare_namespace"
+        && method
+            .value()
+            .as_call_expr()
+            .is_some_and(|import| is_dunder_import(import, "pkg_resources"))
+        && call
+            .arguments()
+            .find_argument_value("name", 0)
+            .and_then(ruff_python_ast::Expr::as_name_expr)
+            .is_some_and(|name| name.id() == "__name__")
+}
 
-    if method.attr.id() != "declare_namespace" || !is_import_of(&method.value, "pkg_resources") {
-        return false;
-    }
-
-    let Some(ast::Expr::Name(name)) = call.arguments.find_argument_value("name", 0) else {
-        return false;
-    };
-
-    name.id() == "__name__"
+fn is_dunder_import(call: ExprCall<'_>, module: &str) -> bool {
+    call.func()
+        .as_name_expr()
+        .is_some_and(|name| name.id() == "__import__")
+        && call
+            .arguments()
+            .find_argument_value("name", 0)
+            .and_then(ruff_python_ast::Expr::as_string_literal_expr)
+            .is_some_and(|name| name.value().to_str() == module)
 }
 
 /// Info about the `py.typed` file for this package

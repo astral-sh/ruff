@@ -19,28 +19,27 @@ use ruff_db::{
     diagnostic::{Annotation, Span},
     parsed::parsed_module,
 };
-use ruff_python_ast as ast;
+use ruff_python_ast::{
+    self as ast, Expr, ExprKind, TypeParamParamSpec, TypeParamTypeVar, TypeParamTypeVarTuple,
+};
 use ruff_text_size::{Ranged, TextRange};
 use ty_python_core::{definition::Definition, scope::NodeWithScopeKind};
 
 impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     pub(super) fn infer_typevar_definition(
         &mut self,
-        node: &ast::TypeParamTypeVar,
+        node: TypeParamTypeVar<'_>,
         definition: Definition<'db>,
     ) {
-        let ast::TypeParamTypeVar {
-            range: _,
-            node_index: _,
-            name,
-            bound,
-            default,
-        } = node;
+        let name = node.name();
+        let bound = node.bound();
+        let default = node.default();
 
         let db = self.db();
 
-        let bound_or_constraint = match bound.as_deref() {
-            Some(expr @ ast::Expr::Tuple(ast::ExprTuple { elts, .. })) => {
+        let bound_or_constraint = match bound {
+            Some(expr) if let Some(tuple) = expr.as_tuple_expr() => {
+                let elts = tuple.elts();
                 if elts.len() < 2 {
                     if let Some(builder) = self
                         .context
@@ -60,13 +59,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.deferred.insert(definition);
         }
         let identity =
-            TypeVarIdentity::new(db, &name.id, Some(definition), TypeVarKind::Pep695TypeVar);
+            TypeVarIdentity::new(db, name.id(), Some(definition), TypeVarKind::Pep695TypeVar);
         let ty = Type::KnownInstance(KnownInstanceType::TypeVar(TypeVarInstance::new(
             db,
             identity,
             bound_or_constraint,
             None, // explicit_variance
-            default.as_deref().map(|_| TypeVarDefaultEvaluation::Lazy),
+            default.map(|_| TypeVarDefaultEvaluation::Lazy),
         )));
         self.add_declaration_with_binding(
             node.into(),
@@ -75,23 +74,20 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         );
     }
 
-    pub(super) fn infer_typevar_deferred(&mut self, node: &'ast ast::TypeParamTypeVar) {
+    pub(super) fn infer_typevar_deferred(&mut self, node: TypeParamTypeVar<'ast>) {
         let env = self.program_environment();
-        let ast::TypeParamTypeVar {
-            range: _,
-            node_index: _,
-            name,
-            bound,
-            default,
-        } = node;
+        let name = node.name();
+        let bound = node.bound();
+        let default = node.default();
 
         let db = self.db();
 
         let previous_deferred_state =
             self.replace_deferred_state(DeferredExpressionState::Deferred);
-        let bound_node = bound.as_deref();
+        let bound_node = bound;
         let bound_or_constraints = match bound_node {
-            Some(expr @ ast::Expr::Tuple(ast::ExprTuple { elts, .. })) => {
+            Some(expr) if let Some(tuple) = expr.as_tuple_expr() => {
+                let elts = tuple.elts();
                 // Here, we interpret `bound` as a heterogeneous tuple and convert it to `TypeVarConstraints`
                 // in `TypeVarInstance::lazy_constraints`.
                 let constraint_tys: Box<[Type<'_>]> = elts
@@ -135,23 +131,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
             None => None,
         };
-        if let Some(default_expr) = default.as_deref() {
+        if let Some(default_expr) = default {
             let default_ty = self.infer_type_expression(default_expr);
-            if !self.check_default_for_outer_scope_typevars(default_ty, default_expr, &name.id) {
-                let bound_node = bound_node.and_then(|node| match node {
-                    ast::Expr::Tuple(tuple) => {
-                        let [first, .., last] = tuple.elts.as_slice() else {
-                            return None;
-                        };
-                        Some(BoundOrConstraintsNodes::Constraints(TextRange::new(
-                            first.start(),
-                            last.end(),
-                        )))
+            if !self.check_default_for_outer_scope_typevars(default_ty, default_expr, name.id()) {
+                let bound_node = bound_node.map(|n| match n.classify() {
+                    ExprKind::Tuple(tuple) => {
+                        BoundOrConstraintsNodes::Constraints(tuple.elts().into())
                     }
-                    _ => Some(BoundOrConstraintsNodes::Bound(node)),
+                    _ => BoundOrConstraintsNodes::Bound(n),
                 });
                 self.validate_typevar_default(
-                    Some(&name.id),
+                    Some(name.id()),
                     bound_or_constraints,
                     default_ty,
                     default_expr,
@@ -168,7 +158,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         name: Option<&str>,
         bound_or_constraints: Option<TypeVarBoundOrConstraints<'db>>,
         default_ty: Type<'db>,
-        default_node: &ast::Expr,
+        default_node: Expr<'_>,
         bound_or_constraints_nodes: Option<BoundOrConstraintsNodes<'ast>>,
     ) {
         let env = self.program_environment();
@@ -218,10 +208,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         "TypeVar default is inconsistent \
                                     with the TypeVar's constraints",
                     );
-                    if let Some(BoundOrConstraintsNodes::Constraints(range)) =
+                    if let Some(BoundOrConstraintsNodes::Constraints(nodes)) =
                         bound_or_constraints_nodes
+                        && let Some((first, rest)) = nodes.split_first()
+                        && let Some(last) = rest.last()
                     {
-                        let secondary = self.context.secondary(range);
+                        let secondary = self
+                            .context
+                            .secondary(TextRange::new(first.start(), last.end()));
                         let secondary = if let Some(name) = name {
                             secondary.message(format_args!("Constraints of `{name}`"))
                         } else {
@@ -469,7 +463,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn check_default_for_outer_scope_typevars(
         &self,
         default_ty: Type<'db>,
-        default_node: &ast::Expr,
+        default_node: Expr<'_>,
         typevar_name: &str,
     ) -> bool {
         let db = self.db();
@@ -535,29 +529,29 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     pub(super) fn infer_paramspec_definition(
         &mut self,
-        node: &ast::TypeParamParamSpec,
+        node: TypeParamParamSpec<'_>,
         definition: Definition<'db>,
     ) {
-        let ast::TypeParamParamSpec {
-            range: _,
-            node_index: _,
-            name,
-            default,
-        } = node;
+        let name = node.name();
+        let default = node.default();
 
         let db = self.db();
 
         if default.is_some() {
             self.deferred.insert(definition);
         }
-        let identity =
-            TypeVarIdentity::new(db, &name.id, Some(definition), TypeVarKind::Pep695ParamSpec);
+        let identity = TypeVarIdentity::new(
+            db,
+            name.id(),
+            Some(definition),
+            TypeVarKind::Pep695ParamSpec,
+        );
         let ty = Type::KnownInstance(KnownInstanceType::TypeVar(TypeVarInstance::new(
             db,
             identity,
             None, // ParamSpec, when declared using PEP 695 syntax, has no bounds or constraints
             None, // explicit_variance
-            default.as_deref().map(|_| TypeVarDefaultEvaluation::Lazy),
+            default.map(|_| TypeVarDefaultEvaluation::Lazy),
         )));
         self.add_declaration_with_binding(
             node.into(),
@@ -566,25 +560,24 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         );
     }
 
-    pub(super) fn infer_paramspec_deferred(&mut self, node: &ast::TypeParamParamSpec) {
-        let ast::TypeParamParamSpec {
-            range: _,
-            node_index: _,
+    pub(super) fn infer_paramspec_deferred(&mut self, node: TypeParamParamSpec<'_>) {
+        let ast::TypeParamParamSpecFields {
+            node: _,
             name,
             default: Some(default),
-        } = node
+        } = node.fields()
         else {
             return;
         };
         let previous_deferred_state =
             self.replace_deferred_state(DeferredExpressionState::Deferred);
-        self.infer_paramspec_default(default, Some(&name.id));
+        self.infer_paramspec_default(default, Some(name.id()));
         self.deferred_state = previous_deferred_state;
     }
 
     pub(super) fn infer_paramspec_default(
         &mut self,
-        default_expr: &ast::Expr,
+        default_expr: Expr<'_>,
         paramspec_name: Option<&str>,
     ) {
         let previously_allowed_paramspec = self
@@ -600,18 +593,20 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     fn infer_paramspec_default_impl(
         &mut self,
-        default_expr: &ast::Expr,
+        default_expr: Expr<'_>,
         paramspec_name: Option<&str>,
     ) {
         let db = self.db();
 
-        match default_expr {
-            ast::Expr::EllipsisLiteral(ellipsis) => {
+        match default_expr.classify() {
+            ExprKind::EllipsisLiteral(ellipsis) => {
                 let ty = self.infer_ellipsis_literal_expression(ellipsis);
                 self.store_expression_type(default_expr, ty);
                 return;
             }
-            ast::Expr::List(ast::ExprList { elts, .. }) => {
+            ExprKind::List(expr_list) => {
+                let elts = expr_list.elts();
+
                 let previously_allowed_paramspec = self
                     .context
                     .inference_flags
@@ -630,7 +625,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 self.store_expression_type(default_expr, ty);
                 return;
             }
-            ast::Expr::Name(_) => {
+            ExprKind::Name(_) => {
                 let ty = self.infer_type_expression(default_expr);
                 if let Some(name) = paramspec_name
                     && self.check_default_for_outer_scope_typevars(ty, default_expr, name)
@@ -660,15 +655,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     pub(super) fn infer_typevartuple_definition(
         &mut self,
-        node: &ast::TypeParamTypeVarTuple,
+        node: TypeParamTypeVarTuple<'_>,
         definition: Definition<'db>,
     ) {
-        let ast::TypeParamTypeVarTuple {
-            range: _,
-            node_index: _,
-            name,
-            default,
-        } = node;
+        let name = node.name();
+        let default = node.default();
 
         let db = self.db();
 
@@ -677,7 +668,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
         let identity = TypeVarIdentity::new(
             db,
-            &name.id,
+            name.id(),
             Some(definition),
             TypeVarKind::Pep695TypeVarTuple,
         );
@@ -686,7 +677,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             identity,
             None,
             None, // explicit_variance
-            default.as_deref().map(|_| TypeVarDefaultEvaluation::Lazy),
+            default.map(|_| TypeVarDefaultEvaluation::Lazy),
         )));
         self.add_declaration_with_binding(
             node.into(),
@@ -695,25 +686,24 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         );
     }
 
-    pub(super) fn infer_typevartuple_deferred(&mut self, node: &ast::TypeParamTypeVarTuple) {
-        let ast::TypeParamTypeVarTuple {
-            range: _,
-            node_index: _,
+    pub(super) fn infer_typevartuple_deferred(&mut self, node: TypeParamTypeVarTuple<'_>) {
+        let ast::TypeParamTypeVarTupleFields {
+            node: _,
             name,
             default: Some(default),
-        } = node
+        } = node.fields()
         else {
             return;
         };
         let previous_deferred_state =
             self.replace_deferred_state(DeferredExpressionState::Deferred);
-        self.infer_typevartuple_default(default, Some(&name.id));
+        self.infer_typevartuple_default(default, Some(name.id()));
         self.deferred_state = previous_deferred_state;
     }
 
     pub(super) fn infer_typevartuple_default(
         &mut self,
-        default_expr: &ast::Expr,
+        default_expr: Expr<'_>,
         typevartuple_name: Option<&str>,
     ) {
         let previously_in_valid_unpack_context = self
@@ -753,6 +743,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
 #[derive(Copy, Clone, Debug)]
 pub(super) enum BoundOrConstraintsNodes<'ast> {
-    Bound(&'ast ast::Expr),
-    Constraints(TextRange),
+    Bound(ast::Expr<'ast>),
+    Constraints(ruff_python_ast::FilteredNodes<'ast, ast::kind::Expr>),
 }
