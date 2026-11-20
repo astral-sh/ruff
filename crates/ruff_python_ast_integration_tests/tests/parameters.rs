@@ -1,21 +1,21 @@
-use ruff_python_ast::{Parameters, PySourceType};
-use ruff_python_parser::parse_unchecked_source;
+use ruff_python_ast::{Parameters, PySourceType, kind};
+use ruff_python_parser::{Parsed, parse_unchecked_source};
 use ruff_text_size::{Ranged, TextRange};
 
-fn function_parameters(source: &str) -> Parameters {
-    let mut module = parse_unchecked_source(source, PySourceType::Python).into_syntax();
-    *module
-        .body
-        .pop()
+fn function_parameters(module: &Parsed<kind::ModModule>) -> Parameters<'_> {
+    module
+        .suite()
+        .at(0)
+        .as_function_def_stmt()
         .unwrap()
-        .function_def_stmt()
-        .unwrap()
-        .parameters
+        .parameters()
 }
 
 #[test]
 fn positional_and_keyword_parameters() {
-    let parameters = function_parameters("def f(p, /, x, *args, y, **kw): ...");
+    let parsed =
+        parse_unchecked_source("def f(p, /, x, *args, y, **kw): ...", PySourceType::Python);
+    let parameters = function_parameters(&parsed);
     let positionals = parameters.iter_positionals().map(|p| p.name().as_str());
     let keywords = parameters.iter_keywords().map(|p| p.name().as_str());
     assert_eq!(positionals.collect::<Vec<_>>(), ["p", "x"]);
@@ -25,14 +25,19 @@ fn positional_and_keyword_parameters() {
 
 #[test]
 fn variadics_follow_keyword_only_parameters() {
-    let parameters = function_parameters("def f(x, *args, y, **old, **kwargs): ...");
+    let parsed = parse_unchecked_source(
+        "def f(x, *args, y, **old, **kwargs): ...",
+        PySourceType::Python,
+    );
+    let parameters = function_parameters(&parsed);
     let names = parameters.iter_variadics_last().map(|p| p.name().as_str());
     assert_eq!(names.collect::<Vec<_>>(), ["x", "y", "args", "kwargs"]);
 }
 
 #[test]
 fn split_variadic_after_partial_iteration() {
-    let parameters = function_parameters("def f(x, *args, y, **kwargs): ...");
+    let parsed = parse_unchecked_source("def f(x, *args, y, **kwargs): ...", PySourceType::Python);
+    let parameters = function_parameters(&parsed);
     let mut params = parameters.split_variadic();
     assert_eq!(params.next().unwrap().name(), "x");
 
@@ -43,7 +48,8 @@ fn split_variadic_after_partial_iteration() {
 
 #[test]
 fn parameter_lookup_by_name() {
-    let parameters = function_parameters("def f(x, /, *args, **kw): ...");
+    let parsed = parse_unchecked_source("def f(x, /, *args, **kw): ...", PySourceType::Python);
+    let parameters = function_parameters(&parsed);
 
     assert_eq!(parameters.find("x"), parameters.first_positional());
     assert_eq!(parameters.find("args"), parameters.vararg());
@@ -56,7 +62,11 @@ fn parameter_lookup_by_name() {
 
 #[test]
 fn parameter_containing_annotation() {
-    let parameters = function_parameters("def f(x, *args: Unpack[Ts], **kw): ...");
+    let parsed = parse_unchecked_source(
+        "def f(x, *args: Unpack[Ts], **kw): ...",
+        PySourceType::Python,
+    );
+    let parameters = function_parameters(&parsed);
     let args = parameters.vararg().unwrap();
     let annotation = args.annotation().unwrap();
     let item = parameters.parameter_containing(annotation.range()).unwrap();
@@ -71,8 +81,7 @@ fn parameter_containing_annotation() {
 fn range_excludes_equal_when_default_is_missing() {
     let source = "def f(x: (int) =): ...";
     let parsed = parse_unchecked_source(source, PySourceType::Python);
-    let function = parsed.syntax().body[0].as_function_def_stmt().unwrap();
-    let parameter = &function.parameters.items[0];
+    let parameter = function_parameters(&parsed).items().at(0);
     assert_eq!(
         &source[parameter.range_without_default(parsed.tokens())],
         "x: (int)"
@@ -81,7 +90,9 @@ fn range_excludes_equal_when_default_is_missing() {
 
 #[test]
 fn positional_parameters_after_kwargs() {
-    let parameters = function_parameters("def f(**kw, p, /, x, *args, y): ...");
+    let parsed =
+        parse_unchecked_source("def f(**kw, p, /, x, *args, y): ...", PySourceType::Python);
+    let parameters = function_parameters(&parsed);
     assert!(parameters.kwarg().is_none());
     assert_eq!(parameters.find_kwarg().unwrap().name(), "kw");
     assert!(parameters.any_positional_only());
@@ -97,7 +108,8 @@ fn positional_parameters_after_kwargs() {
 
 #[test]
 fn first_non_variadic_can_be_keyword_only() {
-    let parameters = function_parameters("def f(*args, x, **kwargs): ...");
+    let parsed = parse_unchecked_source("def f(*args, x, **kwargs): ...", PySourceType::Python);
+    let parameters = function_parameters(&parsed);
     assert!(parameters.first_positional().is_none());
     assert_eq!(parameters.first_non_variadic().unwrap().name(), "x");
 }
@@ -105,7 +117,8 @@ fn first_non_variadic_can_be_keyword_only() {
 #[test]
 fn recovered_defaults_and_annotations_in_source_order() {
     let source = "def f(**kwargs: A=a, *args: B=b, x: C=c): ...";
-    let parameters = function_parameters(source);
+    let parsed = parse_unchecked_source(source, PySourceType::Python);
+    let parameters = function_parameters(&parsed);
     let defaults = parameters.iter_defaults().map(|expr| &source[expr.range()]);
     let annotations = parameters
         .iter_annotations()
@@ -116,7 +129,11 @@ fn recovered_defaults_and_annotations_in_source_order() {
 
 #[test]
 fn repeated_variadic_parameters() {
-    let parameters = function_parameters("def f(*first, *second, **old, **last): ...");
+    let parsed = parse_unchecked_source(
+        "def f(*first, *second, **old, **last): ...",
+        PySourceType::Python,
+    );
+    let parameters = function_parameters(&parsed);
     let written = parameters.iter().map(|p| p.name().as_str());
     let bound = parameters
         .iter_in_binding_order()
