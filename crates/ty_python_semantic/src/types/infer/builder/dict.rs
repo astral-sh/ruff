@@ -1,5 +1,6 @@
-use ruff_python_ast::{self as ast, HasNodeIndex};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use itertools::Itertools;
+use ruff_python_ast::{self as ast, AstNode};
+use rustc_hash::FxHashMap;
 
 use super::{ArgExpr, TypeInferenceBuilder};
 use crate::types::typed_dict::{
@@ -11,13 +12,13 @@ use crate::types::{KnownClass, Type, TypeContext};
 impl<'db> TypeInferenceBuilder<'db, '_> {
     pub(super) fn infer_keyword_only_dict_call(
         &mut self,
-        func: &ast::Expr,
-        arguments: &ast::Arguments,
-        collection_expr: Option<ast::ExprRef<'_>>,
+        func: ast::Expr<'_>,
+        arguments: ast::Arguments<'_>,
+        collection_expr: Option<ast::Expr<'_>>,
         call_expression_tcx: TypeContext<'db>,
     ) -> Option<Type<'db>> {
         let db = self.db();
-        if !arguments.args.is_empty() {
+        if !arguments.args().is_empty() {
             return None;
         }
 
@@ -46,8 +47,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     speculative_builder.infer_expression(expr, tcx)
                 })
                 .into_iter()
-                .flatten()
-                .all(|keyword_ty| {
+                .all(|(_, keyword_ty)| {
                     keyword_ty.is_assignable_to(db, env, Type::TypedDict(typed_dict))
                         || extract_unpacked_typed_dict_keys_from_value_type(db, env, keyword_ty)
                             .is_some()
@@ -73,9 +73,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
 
         if arguments
-            .keywords
+            .keywords()
             .iter()
-            .any(|keyword| keyword.arg.is_none())
+            .any(ruff_python_ast::Keyword::is_variadic)
         {
             return None;
         }
@@ -83,18 +83,20 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // Lower `dict(a=..., b=...)` to synthetic `(Literal["a"], value)` pairs so we can
         // reuse dict-literal inference. We key the synthetic name off the value node because
         // `infer_collection_literal` operates on expressions rather than keywords.
-        let mut items = Vec::with_capacity(arguments.keywords.len());
-        let mut keyword_names =
-            FxHashMap::with_capacity_and_hasher(arguments.keywords.len(), FxBuildHasher);
-        for keyword in &arguments.keywords {
-            let value = &keyword.value;
-            items.push([Some(value), Some(value)]);
-            keyword_names.insert(value.node_index().load(), keyword.arg.as_ref()?.id());
-        }
+        let items = arguments
+            .keywords()
+            .iter()
+            .map(|keyword| [Some(keyword.value()), Some(keyword.value())])
+            .collect_vec();
+        let keyword_names = arguments
+            .keywords()
+            .iter()
+            .filter_map(|keyword| Some((keyword.value().node_index(), keyword.arg()?.id().clone())))
+            .collect::<FxHashMap<_, _>>();
         let mut infer_elt_ty = |builder: &mut Self, (i, elt, tcx): ArgExpr<'db, '_>| {
             if i == 0 {
-                let &key = keyword_names
-                    .get(&elt.node_index().load())
+                let key = keyword_names
+                    .get(&elt.node_index())
                     .expect("keyword-only dict() fast-path requires named keywords");
                 Type::string_literal(builder.db(), key)
             } else {

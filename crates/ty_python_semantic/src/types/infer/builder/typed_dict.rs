@@ -1,6 +1,6 @@
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::name::Name;
-use ruff_python_ast::{self as ast, AnyNodeRef, HasNodeIndex, NodeIndex, PythonVersion};
+use ruff_python_ast::{self as ast, AstNode, ExprKind, NodeIndex, PythonVersion, SyntaxNode};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use strum::IntoEnumIterator;
@@ -31,16 +31,17 @@ use ty_python_core::definition::Definition;
 /// its values in each member's type context.
 pub(super) fn literal_candidates<'db>(
     db: &'db dyn Db,
-    dict: &ast::ExprDict,
+    dict: ast::ExprDict<'_>,
     candidates: Vec<TypedDictType<'db>>,
 ) -> impl Iterator<Item = TypedDictType<'db>> {
     // The last value for each key wins. An unpack or a computed key could supply any required
     // field or overwrite its value, so fall back to full inference for those literals.
     let fields = dict
+        .items()
         .iter()
         .map(|item| {
-            let key = item.key.as_ref()?.as_string_literal_expr()?;
-            Some((key.value.to_str(), &item.value))
+            let key = item.key()?.as_string_literal_expr()?;
+            Some((key.value().to_str(), item.value()))
         })
         .collect::<Option<FxHashMap<_, _>>>();
 
@@ -60,7 +61,7 @@ pub(super) fn literal_candidates<'db>(
                     field.declared_ty.as_string_literal(),
                     value.as_string_literal_expr(),
                 ) {
-                    (Some(tag), Some(literal)) => tag.value(db) == literal.value.to_str(),
+                    (Some(tag), Some(literal)) => tag.value(db) == literal.value().to_str(),
                     _ => true,
                 }
             })
@@ -73,13 +74,13 @@ enum TypedDictConstructorForm<'expr> {
     /// // Ex) `TD(x=1)`
     KeywordOnly,
     /// // Ex) `TD({"x": 1})`
-    LiteralOnly(&'expr ast::Expr),
+    LiteralOnly(ast::Expr<'expr>),
     /// // Ex) `TD(other)`
-    SinglePositional(&'expr ast::Expr),
+    SinglePositional(ast::Expr<'expr>),
     /// // Ex) `TD({"x": 1}, y=2)`
-    MixedLiteralAndKeywords(&'expr ast::ExprDict),
+    MixedLiteralAndKeywords(ast::ExprDict<'expr>),
     /// // Ex) `TD(other, y=2)`
-    MixedPositionalAndKeywords,
+    MixedPositionalAndKeywords(ast::Expr<'expr>),
     /// // Ex) `TD(*args)` or `TD(*args, y=2)`
     VariadicPositional,
     /// // Ex) `TD(arg1, arg2)`
@@ -88,21 +89,20 @@ enum TypedDictConstructorForm<'expr> {
 
 impl<'expr> TypedDictConstructorForm<'expr> {
     /// Return the constructor form for `arguments`.
-    fn from_arguments(arguments: &'expr ast::Arguments) -> Self {
-        let [argument] = &arguments.args[..] else {
-            return if arguments.args.is_empty() {
-                Self::KeywordOnly
-            } else {
-                Self::MultiplePositionalArguments
-            };
+    fn from_arguments(arguments: ast::Arguments<'expr>) -> Self {
+        let mut positional = arguments.args().iter();
+        let Some(argument) = positional.next() else {
+            return Self::KeywordOnly;
         };
-
-        match (argument, arguments.keywords.is_empty()) {
-            (argument, _) if argument.is_starred_expr() => Self::VariadicPositional,
-            (ast::Expr::Dict(_), true) => Self::LiteralOnly(argument),
-            (ast::Expr::Dict(dict_expr), false) => Self::MixedLiteralAndKeywords(dict_expr),
+        if positional.next().is_some() {
+            return Self::MultiplePositionalArguments;
+        }
+        match (argument.classify(), arguments.len() == 1) {
+            (ExprKind::Starred(_), _) => Self::VariadicPositional,
+            (ExprKind::Dict(_), true) => Self::LiteralOnly(argument),
+            (ExprKind::Dict(dict_expr), false) => Self::MixedLiteralAndKeywords(dict_expr),
             (_, true) => Self::SinglePositional(argument),
-            (_, false) => Self::MixedPositionalAndKeywords,
+            (_, false) => Self::MixedPositionalAndKeywords(argument),
         }
     }
 }
@@ -114,23 +114,27 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// it is assumed that the type for this AST node has already been inferred before this method is called.
     pub(super) fn infer_typeddict_call_expression(
         &mut self,
-        call_expr: &ast::ExprCall,
+        call_expr: ast::ExprCall<'_>,
         definition: Option<Definition<'db>>,
         typed_dict_module: TypingModule,
     ) -> Type<'db> {
         let env = self.program_environment();
         let db = self.db();
-        let ast::Arguments {
-            args,
-            keywords,
-            range: _,
-            node_index: _,
-        } = &call_expr.arguments;
+        let arguments_node = call_expr.arguments();
+        let args = arguments_node.args();
+        let keywords = arguments_node.keywords();
 
-        let starred_arguments: SmallVec<[&ast::Expr; 1]> =
-            args.iter().filter(|arg| arg.is_starred_expr()).collect();
-        let double_starred_arguments: SmallVec<[&ast::Keyword; 1]> =
-            keywords.iter().filter(|kw| kw.arg.is_none()).collect();
+        let mut starred_arguments: SmallVec<[_; 1]> = SmallVec::new();
+        let mut double_starred_arguments: SmallVec<[_; 1]> = SmallVec::new();
+        for argument in arguments_node.iter_source_order() {
+            match argument {
+                ast::ArgOrKeyword::Arg(arg) if arg.is_starred_expr() => starred_arguments.push(arg),
+                ast::ArgOrKeyword::Keyword(kw) if kw.is_variadic() => {
+                    double_starred_arguments.push(kw);
+                }
+                _ => {}
+            }
+        }
 
         // The fallback type reflects the fact that if the call were successful,
         // it would return a class that is a subclass of `Mapping[str, object]`
@@ -142,7 +146,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         };
 
         // Emit diagnostic for unsupported variadic arguments.
-        match (&*starred_arguments, &*double_starred_arguments) {
+        match (
+            starred_arguments.as_slice(),
+            double_starred_arguments.as_slice(),
+        ) {
             ([], []) => {}
             (starred, []) => {
                 if let Some(builder) = self.context.report_lint(&INVALID_ARGUMENT_TYPE, starred[0])
@@ -150,7 +157,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     let mut diagnostic = builder.into_diagnostic(
                         "Variadic positional arguments are not supported in `TypedDict()` calls",
                     );
-                    for arg in &starred[1..] {
+                    for arg in starred.iter().skip(1) {
                         diagnostic.annotate(self.context.secondary(arg));
                     }
                 }
@@ -163,7 +170,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     let mut diagnostic = builder.into_diagnostic(
                         "Variadic keyword arguments are not supported in `TypedDict()` calls",
                     );
-                    for arg in &double_starred[1..] {
+                    for arg in double_starred.iter().skip(1) {
                         diagnostic.annotate(self.context.secondary(arg));
                     }
                 }
@@ -176,7 +183,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     let mut diagnostic = builder.into_diagnostic(
                         "Variadic positional and keyword arguments are not supported in `TypedDict()` calls",
                     );
-                    for arg in &starred_arguments[1..] {
+                    for arg in starred_arguments.iter().skip(1) {
                         diagnostic.annotate(self.context.secondary(arg));
                     }
                     for arg in &double_starred_arguments {
@@ -187,19 +194,20 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
 
         let mut total = true;
-        let mut closed = false;
+        let mut closed = None;
         let mut extra_items = None;
+        let mut extra_items_kwarg = None;
         let supports_pep_728 = self.in_stub()
             || typed_dict_module == TypingModule::TypingExtensions
             || self.program_environment().python_version(db) >= PythonVersion::PY315;
 
         for kw in keywords {
-            let Some(arg) = &kw.arg else {
+            let Some(arg) = kw.arg() else {
                 continue;
             };
 
             if !supports_pep_728
-                && matches!(&**arg, "closed" | "extra_items")
+                && matches!(arg.as_str(), "closed" | "extra_items")
                 && let Some(builder) = self.context.report_lint(&UNKNOWN_ARGUMENT, kw)
             {
                 builder.into_diagnostic(format_args!(
@@ -207,12 +215,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 ));
             }
 
-            match &**arg {
+            match arg.as_str() {
                 arg_name @ ("total" | "closed") => {
-                    let kw_type = self.infer_expression(&kw.value, TypeContext::default());
-                    if !kw.value.is_boolean_literal_expr()
+                    let kw_type = self.infer_expression(kw.value(), TypeContext::default());
+                    if !kw.value().is_boolean_literal_expr()
                         && let Some(builder) =
-                            self.context.report_lint(&INVALID_ARGUMENT_TYPE, &kw.value)
+                            self.context.report_lint(&INVALID_ARGUMENT_TYPE, kw.value())
                     {
                         let mut diagnostic = builder.into_diagnostic(format_args!(
                             "Invalid argument to parameter `{arg_name}` of `TypedDict()`"
@@ -230,12 +238,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             total = true;
                         }
                     } else {
-                        closed = kw_type.bool(db, env).is_always_true();
+                        closed = Some(kw_type.bool(db, env).is_always_true());
                     }
                 }
                 "extra_items" => {
+                    extra_items_kwarg.get_or_insert(kw);
                     if definition.is_none() {
-                        let annotation = self.infer_extra_items_kwarg(&kw.value);
+                        let annotation = self.infer_extra_items_kwarg(kw.value());
                         extra_items = Some(TypedDictOpenness::extra(
                             db,
                             annotation.inner_type_or_unknown(),
@@ -244,7 +253,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     }
                 }
                 unknown_kwarg => {
-                    self.infer_expression(&kw.value, TypeContext::default());
+                    self.infer_expression(kw.value(), TypeContext::default());
                     if let Some(builder) = self.context.report_lint(&UNKNOWN_ARGUMENT, kw) {
                         builder.into_diagnostic(format_args!(
                             "Argument `{unknown_kwarg}` does not match any known parameter of function `TypedDict`",
@@ -254,8 +263,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
         }
 
-        if let Some(extra_items_kwarg) = call_expr.arguments.find_keyword("extra_items")
-            && call_expr.arguments.find_keyword("closed").is_some()
+        if let Some(extra_items_kwarg) = extra_items_kwarg
+            && closed.is_some()
             && let Some(builder) = self
                 .context
                 .report_lint(&INVALID_ARGUMENT_TYPE, extra_items_kwarg)
@@ -270,18 +279,22 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             return fallback();
         }
 
-        if args.len() > 2
+        let mut positional = args.iter();
+        let name_arg = positional.next();
+        let fields_arg = positional.next();
+        let mut extra_args = positional.peekable();
+        if let Some(&extra_arg) = extra_args.peek()
             && let Some(builder) = self
                 .context
-                .report_lint(&TOO_MANY_POSITIONAL_ARGUMENTS, &args[2])
+                .report_lint(&TOO_MANY_POSITIONAL_ARGUMENTS, extra_arg)
         {
             builder.into_diagnostic(format_args!(
                 "Too many positional arguments to function `TypedDict`: expected 2, got {}",
-                args.len()
+                2 + extra_args.clone().count()
             ));
         }
 
-        let Some(name_arg) = args.first() else {
+        let Some(name_arg) = name_arg else {
             if let Some(builder) = self.context.report_lint(&MISSING_ARGUMENT, call_expr) {
                 builder.into_diagnostic(
                     "No arguments provided for required parameters `typename` \
@@ -294,7 +307,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         let name_type = self.infer_expression(name_arg, TypeContext::default());
 
-        let Some(fields_arg) = args.get(1) else {
+        let Some(fields_arg) = fields_arg else {
             if let Some(builder) = self.context.report_lint(&MISSING_ARGUMENT, call_expr) {
                 builder.into_diagnostic(
                     "No argument provided for required parameter `fields` of function `TypedDict`",
@@ -303,7 +316,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             return fallback();
         };
 
-        for arg in args.iter().skip(2) {
+        for arg in extra_args {
             self.infer_expression(arg, TypeContext::default());
         }
 
@@ -360,7 +373,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     scope,
                     offset: self.dynamic_class_scope_offset(call_expr),
                     schema,
-                    openness: extra_items.unwrap_or(if closed {
+                    openness: extra_items.unwrap_or(if closed.unwrap_or(false) {
                         TypedDictOpenness::Closed
                     } else {
                         TypedDictOpenness::ImplicitlyOpen
@@ -375,14 +388,14 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
     pub(super) fn infer_typed_dict_expression(
         &mut self,
-        dict: &ast::ExprDict,
+        dict: ast::ExprDict<'_>,
         typed_dict: TypedDictType<'db>,
         tcx: TypeContext<'db>,
         item_types: &mut FxHashMap<NodeIndex, Type<'db>>,
         unpacked_cache: &mut UnpackedTypedDictCache<'db>,
     ) -> Option<Type<'db>> {
-        self.infer_typed_dict_items(dict, typed_dict, tcx, item_types);
-        self.validate_typed_dict_items(dict, typed_dict, item_types, unpacked_cache)
+        self.infer_typed_dict_items(&dict, typed_dict, tcx, item_types);
+        self.validate_typed_dict_items(&dict, typed_dict, item_types, unpacked_cache)
     }
 
     pub(super) fn infer_typed_dict_items(
@@ -394,39 +407,38 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) {
         let db = self.db();
         let env = self.program_environment();
-        let ast::ExprDict {
-            range: _,
-            node_index: _,
-            items,
-        } = dict;
+        let items = dict.items();
 
         let key_tcx =
             tcx.with_expected_type(self.typed_dict_key_expected_type(Type::TypedDict(typed_dict)));
 
         for item in items {
-            let key_ty = self.infer_optional_expression(item.key.as_ref(), key_tcx);
-            if let Some((key, key_ty)) = item.key.as_ref().zip(key_ty) {
-                item_types.insert(key.node_index().load(), key_ty);
+            let key_ty = self.infer_optional_expression(item.key(), key_tcx);
+            if let Some((key, key_ty)) = item.key().zip(key_ty) {
+                item_types.insert(key.node_index(), key_ty);
             }
 
             let value_ty = if let Some(key_ty) = key_ty
                 && let Some(key) = key_ty.as_string_literal()
                 && let Some(field) = typed_dict.item(self.db(), key.value(self.db()))
             {
-                self.infer_expression(&item.value, tcx.with_expected_type(Some(field.declared_ty)))
+                self.infer_expression(
+                    item.value(),
+                    tcx.with_expected_type(Some(field.declared_ty)),
+                )
             } else if let Some(key_ty) = key_ty {
                 if key_ty.is_assignable_to(db, env, KnownClass::Str.to_instance(db, env))
                     && let Some(value_ty) = typed_dict.arbitrary_key_initialization_type(db, env)
                 {
-                    self.infer_expression(&item.value, tcx.with_expected_type(Some(value_ty)))
+                    self.infer_expression(item.value(), tcx.with_expected_type(Some(value_ty)))
                 } else {
-                    self.infer_expression(&item.value, TypeContext::default())
+                    self.infer_expression(item.value(), TypeContext::default())
                 }
             } else {
-                self.infer_expression(&item.value, TypeContext::default())
+                self.infer_expression(item.value(), TypeContext::default())
             };
 
-            item_types.insert(item.value.node_index().load(), value_ty);
+            item_types.insert(item.value().node_index(), value_ty);
         }
     }
 
@@ -440,12 +452,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         validate_typed_dict_dict_literal(
             &self.context,
             typed_dict,
-            dict,
+            *dict,
             dict.into(),
             unpacked_cache,
             |expr| {
                 item_types
-                    .get(&expr.node_index().load())
+                    .get(&expr.node_index())
                     .copied()
                     .unwrap_or_else(Type::unknown)
             },
@@ -467,15 +479,15 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         &mut self,
         callable_type: Type<'db>,
         class: ClassType<'db>,
-        call_expression: &'expr ast::ExprCall,
+        call_expression: ast::ExprCall<'expr>,
         call_expression_tcx: TypeContext<'db>,
     ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
         let typed_dict = TypedDictType::new(class);
-        let arguments = &call_expression.arguments;
+        let arguments = call_expression.arguments();
         let form = TypedDictConstructorForm::from_arguments(arguments);
-        let error_node: AnyNodeRef = call_expression.func.as_ref().into();
+        let error_node: SyntaxNode = call_expression.func().into();
         let fallback_ty = callable_type
             .to_instance_approximation(db, env)
             .unwrap_or_else(Type::unknown);
@@ -483,10 +495,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             callable_type,
             Type::ClassLiteral(class_literal) if class_literal.generic_context(db).is_some()
         );
-        if is_generic && arguments.args.is_empty() {
-            for keyword in &arguments.keywords {
-                if keyword.arg.is_none() && !keyword.value.is_dict_expr() {
-                    self.get_or_infer_expression(&keyword.value, TypeContext::default());
+        if is_generic && arguments.args().is_empty() {
+            for keyword in arguments.keywords() {
+                if keyword.is_variadic() && !keyword.value().is_dict_expr() {
+                    self.get_or_infer_expression(keyword.value(), TypeContext::default());
                 }
             }
         }
@@ -531,13 +543,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         return_ty.unwrap_or_else(|CallError(_, bindings)| {
             self.context.mark_failed_call(call_expression);
             if can_infer
-                && arguments.keywords.iter().any(|keyword| {
+                && arguments.keywords().iter().any(|keyword| {
                     keyword
-                        .arg
-                        .as_ref()
-                        .and_then(|name| typed_dict.item(db, name.id.as_str()))
+                        .arg()
+                        .and_then(|name| typed_dict.item(db, name.id().as_str()))
                         .is_some_and(|field| {
-                            !self.expression_type(&keyword.value).is_assignable_to(
+                            !self.expression_type(keyword.value()).is_assignable_to(
                                 db,
                                 env,
                                 field.declared_ty,
@@ -574,7 +585,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     fn can_infer_generic_typed_dict_constructor(
         &self,
         class: ClassType<'db>,
-        arguments: &ast::Arguments,
+        arguments: ast::Arguments<'_>,
         call_expression_tcx: TypeContext<'db>,
     ) -> bool {
         let db = self.db();
@@ -610,9 +621,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             });
         let typed_dict = TypedDictType::new(class_literal.identity_specialization(db));
 
-        arguments.args.is_empty()
+        arguments.args().is_empty()
             && !has_gradual_class_context
-            && arguments.keywords.iter().all(|keyword| {
+            && arguments.keywords().iter().all(|keyword| {
                 let permits_field_inference = |name: &str| {
                     typed_dict.item(db, name).is_none_or(|field| {
                         !any_over_type_expanding_aliases(db, env, field.declared_ty, |nested| {
@@ -621,11 +632,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     })
                 };
 
-                if let Some(name) = keyword.arg.as_ref() {
-                    return permits_field_inference(name.id.as_str());
+                if let Some(name) = keyword.arg() {
+                    return permits_field_inference(name.id().as_str());
                 }
 
-                self.try_expression_type(&keyword.value)
+                self.try_expression_type(keyword.value())
                     .and_then(|ty| ty.resolve_type_alias(db).as_typed_dict())
                     .is_some_and(|unpacked| {
                         unpacked.items(db).iter().all(|(name, field)| {
@@ -646,8 +657,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         &mut self,
         typed_dict: TypedDictType<'db>,
         form: TypedDictConstructorForm<'expr>,
-        arguments: &'expr ast::Arguments,
-        error_node: AnyNodeRef<'expr>,
+        arguments: ast::Arguments<'expr>,
+        error_node: SyntaxNode<'expr>,
     ) {
         let db = self.db();
         match form {
@@ -660,7 +671,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 let target_ty = Type::TypedDict(typed_dict);
                 self.get_or_infer_expression(argument, TypeContext::preference(Some(target_ty)));
             }
-            TypedDictConstructorForm::MixedPositionalAndKeywords => {
+            TypedDictConstructorForm::MixedPositionalAndKeywords(argument) => {
                 let unpacked_keyword_types =
                     infer_unpacked_keyword_types(arguments, |expr, tcx| {
                         self.get_or_infer_expression(expr, tcx)
@@ -675,27 +686,22 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 );
                 let positional_target = typed_dict_with_relaxed_keys(db, typed_dict, &keyword_keys);
                 let target_ty = Type::TypedDict(positional_target);
-                self.get_or_infer_expression(
-                    &arguments.args[0],
-                    TypeContext::preference(Some(target_ty)),
-                );
+                self.get_or_infer_expression(argument, TypeContext::preference(Some(target_ty)));
             }
             TypedDictConstructorForm::MixedLiteralAndKeywords(dict_expr) => {
                 self.infer_typed_dict_constructor_dict_literal_values(typed_dict, dict_expr);
-                self.store_expression_type(&arguments.args[0], Type::unknown());
+                self.store_expression_type(dict_expr.into(), Type::unknown());
             }
             TypedDictConstructorForm::KeywordOnly
             | TypedDictConstructorForm::VariadicPositional
             | TypedDictConstructorForm::MultiplePositionalArguments => {}
         }
 
-        if !arguments.keywords.is_empty() {
-            self.infer_typed_dict_constructor_keyword_values(
-                typed_dict,
-                arguments,
-                TypeContext::default(),
-            );
-        }
+        self.infer_typed_dict_constructor_keyword_values(
+            typed_dict,
+            arguments,
+            TypeContext::default(),
+        );
 
         validate_typed_dict_constructor(&self.context, typed_dict, arguments, error_node, |expr| {
             self.expression_type(expr)
@@ -710,16 +716,15 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     pub(super) fn infer_typed_dict_constructor_keyword_values(
         &mut self,
         typed_dict: TypedDictType<'db>,
-        arguments: &ast::Arguments,
+        arguments: ast::Arguments<'_>,
         tcx: TypeContext<'db>,
     ) {
-        for keyword in &arguments.keywords {
+        for keyword in arguments.keywords() {
             let value_tcx = keyword
-                .arg
-                .as_ref()
-                .and_then(|arg_name| typed_dict.item(self.db(), arg_name.id.as_str()))
+                .arg()
+                .and_then(|arg_name| typed_dict.item(self.db(), arg_name.id().as_str()))
                 .map_or_default(|field| tcx.with_expected_type(Some(field.declared_ty)));
-            self.get_or_infer_expression(&keyword.value, value_tcx);
+            self.get_or_infer_expression(keyword.value(), value_tcx);
         }
     }
 
@@ -732,17 +737,16 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     fn infer_typed_dict_constructor_dict_literal_values(
         &mut self,
         typed_dict: TypedDictType<'db>,
-        dict_expr: &ast::ExprDict,
+        dict_expr: ast::ExprDict<'_>,
     ) {
         let db = self.db();
         let env = self.program_environment();
         let key_tcx =
             TypeContext::preference(self.typed_dict_key_expected_type(Type::TypedDict(typed_dict)));
 
-        for item in &dict_expr.items {
+        for item in dict_expr.items() {
             let key_ty = item
-                .key
-                .as_ref()
+                .key()
                 .map(|key| self.get_or_infer_expression(key, key_tcx));
             let value_tcx = if let Some(key) = key_ty.and_then(Type::as_string_literal)
                 && let Some(field) = typed_dict.item(self.db(), key.value(self.db()))
@@ -757,7 +761,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             } else {
                 TypeContext::default()
             };
-            self.get_or_infer_expression(&item.value, value_tcx);
+            self.get_or_infer_expression(item.value(), value_tcx);
         }
     }
 
@@ -774,21 +778,21 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// which is called before this method in the inference process.
     fn infer_dangling_typeddict_spec(
         &mut self,
-        fields_arg: &ast::Expr,
+        fields_arg: ast::Expr<'_>,
         total: bool,
     ) -> TypedDictSchema<'db> {
         let db = self.db();
         let mut schema = TypedDictSchema::default();
 
-        let ast::Expr::Dict(dict_expr) = fields_arg else {
+        let ExprKind::Dict(dict_expr) = fields_arg.classify() else {
             return schema;
         };
 
-        for (i, item) in dict_expr.iter().enumerate() {
-            let Some(key) = &item.key else {
-                for ast::DictItem { key, value } in &dict_expr.items[i + 1..] {
-                    if key.is_some() {
-                        self.infer_annotation_expression(value, self.deferred_state);
+        for (i, item) in dict_expr.items().iter().enumerate() {
+            let Some(key) = item.key() else {
+                for item in dict_expr.items().slice(i + 1..) {
+                    if !item.is_unpacking() {
+                        self.infer_annotation_expression(item.value(), self.deferred_state);
                     }
                 }
                 return TypedDictSchema::default();
@@ -796,15 +800,15 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
             let key_type = self.expression_type(key);
             let Some(key_literal) = key_type.as_string_literal() else {
-                for ast::DictItem { key, value } in &dict_expr.items[i..] {
-                    if key.is_some() {
-                        self.infer_annotation_expression(value, self.deferred_state);
+                for item in dict_expr.items().slice(i..) {
+                    if !item.is_unpacking() {
+                        self.infer_annotation_expression(item.value(), self.deferred_state);
                     }
                 }
                 return TypedDictSchema::default();
             };
 
-            let annotation = self.infer_typeddict_field(&item.value);
+            let annotation = self.infer_typeddict_field(item.value());
 
             schema.insert(
                 Name::new(key_literal.value(db)),
@@ -828,21 +832,21 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// This is called during `infer_deferred_types` to infer field types after the `TypedDict`
     /// definition is complete. This enables support for recursive `TypedDict`s where field types
     /// may reference the `TypedDict` being defined.
-    pub(super) fn infer_functional_typeddict_deferred(&mut self, arguments: &ast::Arguments) {
-        if let Some(ast::Expr::Dict(dict_expr)) = arguments.args.get(1) {
-            for ast::DictItem { key, value } in dict_expr {
-                if key.is_some() {
-                    self.infer_typeddict_field(value);
+    pub(super) fn infer_functional_typeddict_deferred(&mut self, arguments: ast::Arguments<'_>) {
+        if let Some(ExprKind::Dict(dict_expr)) = arguments.args().get(1).map(ast::Expr::classify) {
+            for item in dict_expr {
+                if !item.is_unpacking() {
+                    self.infer_typeddict_field(item.value());
                 }
             }
         }
 
         if let Some(extra_items_kwarg) = arguments.find_keyword("extra_items") {
-            self.infer_extra_items_kwarg(&extra_items_kwarg.value);
+            self.infer_extra_items_kwarg(extra_items_kwarg.value());
         }
     }
 
-    fn infer_typeddict_field(&mut self, value: &ast::Expr) -> DeclaredType<'db> {
+    fn infer_typeddict_field(&mut self, value: ast::Expr<'_>) -> DeclaredType<'db> {
         let annotation = self.infer_annotation_expression(value, self.deferred_state);
         for qualifier in TypeQualifier::iter() {
             if !qualifier.is_valid_in_typeddict_field()
@@ -862,7 +866,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         annotation
     }
 
-    pub(super) fn infer_extra_items_kwarg(&mut self, value: &ast::Expr) -> DeclaredType<'db> {
+    pub(super) fn infer_extra_items_kwarg(&mut self, value: ast::Expr<'_>) -> DeclaredType<'db> {
         let annotation = self.infer_annotation_expression(value, self.deferred_state);
         for qualifier in TypeQualifier::iter() {
             if qualifier != TypeQualifier::ReadOnly
@@ -884,11 +888,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// and emit diagnostics for invalid field keys. Type expressions are not inferred during this pass,
     /// because it must be deferred for` TypedDict` definitions that may hold recursive references to
     /// themselves.
-    fn validate_fields_arg(&mut self, fields_arg: &ast::Expr) {
+    fn validate_fields_arg(&mut self, fields_arg: ast::Expr<'_>) {
         let db = self.db();
-        if let ast::Expr::Dict(dict_expr) = fields_arg {
-            for ast::DictItem { key, value } in dict_expr {
-                if let Some(key) = key {
+        if let ExprKind::Dict(dict_expr) = fields_arg.classify() {
+            for item in dict_expr {
+                let value = item.value();
+                if let Some(key) = item.key() {
                     let key_type = self.infer_expression(key, TypeContext::default());
                     if !key_type.is_string_literal()
                         && let Some(builder) = self.context.report_lint(&INVALID_ARGUMENT_TYPE, key)

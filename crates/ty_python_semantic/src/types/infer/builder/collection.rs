@@ -24,16 +24,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// Infer the type of a list literal expression.
     pub(super) fn infer_list_expression(
         &mut self,
-        list: &ast::ExprList,
+        list: ast::ExprList<'_>,
         tcx: TypeContext<'db>,
     ) -> Type<'db> {
         let db = self.db();
-        let ast::ExprList {
-            range: _,
-            node_index: _,
-            elts,
-            ctx: _,
-        } = list;
+        let elts = list.elts();
 
         let elts = elts.iter().map(|elt| [Some(elt)]).collect_vec();
         let mut infer_elt_ty =
@@ -58,15 +53,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// Infer the type of a set literal expression.
     pub(super) fn infer_set_expression(
         &mut self,
-        set: &ast::ExprSet,
+        set: ast::ExprSet<'_>,
         tcx: TypeContext<'db>,
     ) -> Type<'db> {
         let db = self.db();
-        let ast::ExprSet {
-            range: _,
-            node_index: _,
-            elts,
-        } = set;
+        let elts = set.elts();
 
         let elts = elts.iter().map(|elt| [Some(elt)]).collect_vec();
         let fallback_tcx = self.incomplete_typed_dict_key_context(set, tcx);
@@ -98,7 +89,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// by IDE string-literal completions.
     fn infer_set_element(
         &mut self,
-        elt: &ast::Expr,
+        elt: ast::Expr<'_>,
         elt_tcx: TypeContext<'db>,
         fallback_tcx: TypeContext<'db>,
     ) -> Type<'db> {
@@ -131,10 +122,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// until the colon is typed. This preserves key completions in that transient state.
     fn incomplete_typed_dict_key_context(
         &self,
-        set: &ast::ExprSet,
+        set: ast::ExprSet<'_>,
         tcx: TypeContext<'db>,
     ) -> TypeContext<'db> {
-        let [elt] = set.elts.as_slice() else {
+        let Some([elt]) = set.elts().as_array() else {
             return TypeContext::default();
         };
 
@@ -151,16 +142,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// Infer the type of a dictionary literal expression.
     pub(super) fn infer_dict_expression(
         &mut self,
-        dict: &ast::ExprDict,
+        dict: ast::ExprDict<'_>,
         tcx: TypeContext<'db>,
     ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
-        let ast::ExprDict {
-            range: _,
-            node_index: _,
-            items,
-        } = dict;
+        let items = dict.items();
 
         let mut item_types = FxHashMap::default();
 
@@ -171,7 +158,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         let items = items
             .iter()
-            .map(|item| [item.key.as_ref(), Some(&item.value)])
+            .map(|item| [item.key(), Some(item.value())])
             .collect_vec();
 
         // Avoid inferring the items multiple times if we already attempted to infer the
@@ -179,7 +166,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // type context of the expected `TypedDict` field.
         let mut infer_elt_ty = |builder: &mut Self, (_, elt, tcx): ArgExpr<'db, '_>| {
             item_types
-                .get(&elt.node_index().load())
+                .get(&elt.node_index())
                 .copied()
                 .or_else(|| builder.try_expression_type(elt))
                 .unwrap_or_else(|| builder.infer_expression(elt, tcx))
@@ -206,7 +193,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// should be inferred from scratch by the caller.
     fn try_infer_typed_dict_literal(
         &mut self,
-        dict: &ast::ExprDict,
+        dict: ast::ExprDict<'_>,
         tcx: TypeContext<'db>,
         item_types: &mut FxHashMap<NodeIndex, Type<'db>>,
     ) -> Option<Type<'db>> {
@@ -271,15 +258,18 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let teardown_expression_cache = self.setup_expression_cache();
         for typed_dict in typed_dict::literal_candidates(db, dict, typed_dicts) {
             let mut builder = self.speculate();
-            builder.infer_typed_dict_items(dict, typed_dict, tcx, item_types);
+            builder.infer_typed_dict_items(&dict, typed_dict, tcx, item_types);
 
             // Keep diagnostics from the keys and values (such as an unresolved name).
             // Literal validation only reports errors for invalid candidates, whose
             // results we discard.
             builder.context.suppress_diagnostics();
-            if let Some(inferred_ty) =
-                builder.validate_typed_dict_items(dict, typed_dict, item_types, &mut unpacked_cache)
-            {
+            if let Some(inferred_ty) = builder.validate_typed_dict_items(
+                &dict,
+                typed_dict,
+                item_types,
+                &mut unpacked_cache,
+            ) {
                 narrowed.push((inferred_ty, builder));
             }
 
@@ -289,12 +279,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let result = if narrowed.len() > 1 {
             // If there are multiple applicable type contexts, infer the elements without
             // type context as the default inference.
-            for item in &dict.items {
-                if let Some(key) = item.key.as_ref() {
+            for item in dict.items() {
+                if let Some(key) = item.key() {
                     self.infer_expression(key, TypeContext::default());
                 }
 
-                self.infer_expression(&item.value, TypeContext::default());
+                self.infer_expression(item.value(), TypeContext::default());
             }
 
             Some(self.union_narrowed_types(narrowed))
@@ -316,8 +306,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     pub(super) fn infer_collection_literal<'expr, const N: usize>(
         &mut self,
         collection_class: KnownClass,
-        collection_expr: Option<ast::ExprRef<'_>>,
-        elts: &[[Option<&'expr ast::Expr>; N]],
+        collection_expr: Option<ast::Expr<'_>>,
+        elts: &[[Option<ast::Expr<'expr>>; N]],
         infer_elt_expression: &mut dyn FnMut(&mut Self, ArgExpr<'db, 'expr>) -> Type<'db>,
         tcx: TypeContext<'db>,
     ) -> Option<Type<'db>> {
@@ -336,8 +326,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     pub(super) fn infer_comprehension_specialization<const N: usize>(
         &mut self,
         collection_class: KnownClass,
-        collection_expr: ast::ExprRef<'_>,
-        elements: [Option<&ast::Expr>; N],
+        collection_expr: ast::Expr<'_>,
+        elements: [Option<ast::Expr<'_>>; N],
         scope: ScopeId<'db>,
         tcx: TypeContext<'db>,
     ) -> Option<Type<'db>> {
@@ -419,8 +409,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     fn infer_collection_literal_impl<'expr, const N: usize>(
         &mut self,
         collection_class: KnownClass,
-        collection_expr: Option<ast::ExprRef<'_>>,
-        elts: &[[Option<&'expr ast::Expr>; N]],
+        collection_expr: Option<ast::Expr<'_>>,
+        elts: &[[Option<ast::Expr<'expr>>; N]],
         infer_elt_expression: &mut dyn FnMut(&mut Self, ArgExpr<'db, 'expr>) -> Type<'db>,
         tcx: TypeContext<'db>,
     ) -> Option<Type<'db>> {
@@ -435,7 +425,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             // custom typesheds.
             for elts in elts {
                 for (i, elt) in elts.iter().enumerate() {
-                    let Some(elt) = elt else { continue };
+                    let Some(elt) = *elt else { continue };
                     infer_elt_expression(self, (i, elt, TypeContext::default()));
                 }
             }
@@ -496,7 +486,7 @@ struct CollectionInferenceBuilder<'db, 'ast, 'expr, 'a, const N: usize> {
     tcx: TypeContext<'db>,
 
     /// The AST expression nodes that make up the collection literal.
-    elts: &'a [[Option<&'expr ast::Expr>; N]],
+    elts: &'a [[Option<ast::Expr<'expr>>; N]],
 
     /// A callback to retrieve the inferred type of a given element expression.
     infer_elt_expression:
@@ -548,7 +538,7 @@ impl<'db, 'expr, 'a, const N: usize> CollectionInferenceBuilder<'db, '_, 'expr, 
     fn infer_element_expression(
         &mut self,
         index: usize,
-        elt: &'expr ast::Expr,
+        elt: ast::Expr<'expr>,
         tcx: TypeContext<'db>,
     ) -> Type<'db> {
         (self.infer_elt_expression)(self.builder, (index, elt, tcx))
@@ -714,7 +704,7 @@ impl<'db, 'expr, 'a, const N: usize> CollectionInferenceBuilder<'db, '_, 'expr, 
                 let mut inferred_elt_tys = [None; N];
                 for (i, elt, elt_tcx) in itertools::izip!(0.., elts, specialization.iter().copied())
                 {
-                    let Some(elt) = elt else { continue };
+                    let Some(elt) = *elt else { continue };
                     let elt_tcx =
                         if elt.is_starred_expr() && self.collection_class != KnownClass::Dict {
                             Type::homogeneous_tuple(db, env, elt_tcx)
@@ -750,7 +740,7 @@ impl<'db, 'expr, 'a, const N: usize> CollectionInferenceBuilder<'db, '_, 'expr, 
 
     fn infer_collection_literal_slow(
         &mut self,
-        collection_expr: Option<ast::ExprRef<'_>>,
+        collection_expr: Option<ast::Expr<'_>>,
     ) -> Option<Type<'db>> {
         // For simple collection literals, we cache the solver's result by class, generic
         // context, and sequence of bounds. We cap the number of bounds per key to limit
@@ -909,7 +899,7 @@ impl<'db, 'expr, 'a, const N: usize> CollectionInferenceBuilder<'db, '_, 'expr, 
 
             // The inferred type of each element acts as an additional constraint on `T`.
             for (i, elt, elt_ty) in itertools::izip!(0.., elts, elt_tys.clone()) {
-                let Some(elt) = elt else { continue };
+                let Some(elt) = *elt else { continue };
 
                 // Note that unlike when preferring the declared type, we use covariant type
                 // assignments from the type context to potentially _narrow_ the inferred type,
@@ -1094,13 +1084,13 @@ impl<'db, 'expr, 'a, const N: usize> CollectionInferenceBuilder<'db, '_, 'expr, 
 
     fn infer_collection_full_scope(
         &mut self,
-        collection_expr: ast::ExprRef<'_>,
+        collection_expr: ast::Expr<'_>,
     ) -> Result<bool, SpecializationError<'db>> {
         let db = self.builder.db();
         let env = self.builder.program_environment();
         let mut has_constraining_uses = false;
         if let InferenceRegion::Expression(current_expr, _) = self.builder.region
-            && current_expr.node_ref(db).index() == *collection_expr.node_index()
+            && current_expr.node_ref(db).index() == collection_expr.node_index()
             && let Some(assignment) = current_expr.assigned_to(db)
             && let Ok(collection_def) =
                 DefinitionNodeKey::from_assignment(assignment.node(self.builder.module()))
