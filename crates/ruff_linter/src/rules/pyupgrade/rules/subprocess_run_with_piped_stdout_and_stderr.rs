@@ -63,7 +63,7 @@ impl Violation for SubprocessRunWithPipedStdoutAndStderr {
 /// UP022
 pub(crate) fn subprocess_run_with_piped_stdout_and_stderr(
     checker: &Checker,
-    call: ast::ExprCall<'_>,
+    call: &ast::ExprCallFields<'_>,
 ) {
     if !checker.semantic().seen_module(Modules::SUBPROCESS) {
         return;
@@ -71,11 +71,11 @@ pub(crate) fn subprocess_run_with_piped_stdout_and_stderr(
 
     if checker
         .semantic()
-        .matches_qualified_name(call.func(), &["subprocess", "run"])
+        .matches_qualified_name(call.func, &["subprocess", "run"])
     {
         // Find `stdout` and `stderr` kwargs.
         let [Some(stdout), Some(stderr), capture_output] =
-            call.arguments()
+            call.arguments
                 .find_keywords(["stdout", "stderr", "capture_output"])
         else {
             return;
@@ -99,7 +99,7 @@ pub(crate) fn subprocess_run_with_piped_stdout_and_stderr(
                 generate_fix(
                     stdout,
                     stderr,
-                    call,
+                    call.node,
                     checker.locator().contents(),
                     checker.tokens(),
                 )

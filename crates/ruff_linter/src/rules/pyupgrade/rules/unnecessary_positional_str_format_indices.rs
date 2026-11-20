@@ -67,7 +67,7 @@ impl Violation for UnnecessaryPositionalStrFormatIndices {
 /// UP030
 pub(crate) fn unnecessary_positional_str_format_indices(
     checker: &Checker,
-    call: ast::ExprCall<'_>,
+    call: &ast::ExprCallFields<'_>,
     summary: &FormatSummary,
 ) {
     // The format we expect is, e.g.: `"{0} {1}".format(...)`
@@ -91,30 +91,31 @@ pub(crate) fn unnecessary_positional_str_format_indices(
     // need to reorder the function arguments; so we need to ensure that the function
     // arguments aren't splatted (e.g., `"{1} {0}".format(*foo)`), that there are a sufficient
     // number of them, etc.
-    let arguments =
-        if is_sequential(&summary.indices) {
-            Arguments::Preserve
-        } else {
-            if call.arguments().len() < summary.indices.len()
-                || call.arguments().iter_source_order().enumerate().any(
-                    |(index, item)| match item {
-                        ast::ArgOrKeyword::Arg(arg) => {
-                            index < summary.indices.len() && arg.is_starred_expr()
-                        }
-                        ast::ArgOrKeyword::Keyword(_) => true,
-                    },
-                )
-            {
-                return;
-            }
+    let arguments = if is_sequential(&summary.indices) {
+        Arguments::Preserve
+    } else {
+        if call.arguments.len() < summary.indices.len()
+            || call
+                .arguments
+                .iter_source_order()
+                .enumerate()
+                .any(|(index, item)| match item {
+                    ast::ArgOrKeyword::Arg(arg) => {
+                        index < summary.indices.len() && arg.is_starred_expr()
+                    }
+                    ast::ArgOrKeyword::Keyword(_) => true,
+                })
+        {
+            return;
+        }
 
-            Arguments::Reorder(&summary.indices)
-        };
+        Arguments::Reorder(&summary.indices)
+    };
 
     let mut diagnostic =
         checker.report_diagnostic(UnnecessaryPositionalStrFormatIndices, call.range());
     diagnostic.try_set_fix(|| {
-        generate_call(call, arguments, checker.locator(), checker.stylist())
+        generate_call(call.node, arguments, checker.locator(), checker.stylist())
             .map(|suggestion| Fix::unsafe_edit(Edit::range_replacement(suggestion, call.range())))
     });
 }
