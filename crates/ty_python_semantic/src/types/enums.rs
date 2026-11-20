@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use compact_str::ToCompactString;
 use ruff_db::parsed::parsed_module;
-use ruff_python_ast::{Expr, ExprTuple, PythonVersion, helpers::is_sunder, name::Name};
+use ruff_python_ast::{Expr, ExprKind, ExprTuple, PythonVersion, helpers::is_sunder, name::Name};
 use ruff_text_size::Ranged;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -31,7 +31,6 @@ use crate::{
 use ty_module_resolver::KnownModule;
 use ty_python_core::{
     ExpressionNodeKey,
-    ast_ids::HasScopedUseId,
     definition::{BindingsOwner, Definition, DefinitionKind},
     place_table,
     scope::ScopeId,
@@ -1337,15 +1336,15 @@ fn enum_assignment<'db>(
     }
 
     // Unpacked targets only own their binding. The shared RHS owns its subexpression types.
-    let expression_type = |expr: &Expr| match unpacked_value {
+    let expression_type = |expr: Expr<'_>| match unpacked_value {
         Some(value) => {
             infer_expression_types(db, value, TypeContext::default()).expression_type(expr)
         }
         None => definition_expression_type(db, definition, expr),
     };
-    if let Expr::Call(call) = rhs
-        && let Some(value) = call.arguments.find_argument_value("value", 0)
-        && expression_type(&call.func)
+    if let ExprKind::Call(call) = rhs.classify()
+        && let Some(value) = call.arguments().find_argument_value("value", 0)
+        && expression_type(call.func())
             .as_class_literal()
             .is_some_and(|class| class.is_known(db, KnownClass::Member))
     {
@@ -1353,19 +1352,19 @@ fn enum_assignment<'db>(
     }
 
     let scope = definition.scope(db);
-    let local_name = |expr: &Expr| {
-        let name = expr.as_name_expr().filter(|name| name.ctx.is_load())?;
-        let bindings = use_def_map(db, scope)
-            .bindings_at_use(name.scoped_use_id(db, definition.program_file(db)));
+    let index = semantic_index(db, definition.program_file(db));
+    let local_name = |expr: Expr<'_>| {
+        let name = expr.as_name_expr().filter(|name| name.ctx().is_load())?;
+        let bindings = use_def_map(db, scope).bindings_at_use(index.scoped_use_id(name));
         place_from_bindings(db, &ProgramEnvironment::from_scope(scope), bindings)
             .place
             .is_definitely_bound()
-            .then(|| name.id.clone())
+            .then(|| name.id().clone())
     };
-    let tuple_elements = |tuple: &ExprTuple| {
+    let tuple_elements = |tuple: ExprTuple<'_>| {
         // After a starred expression, source indices need not match tuple indices.
         let elements = tuple
-            .elts
+            .elts()
             .iter()
             .take_while(|element| !element.is_starred_expr());
         let shared = if result.shared.is_some() {
@@ -1380,26 +1379,28 @@ fn enum_assignment<'db>(
         names.shrink_to_fit();
         EnumTupleElements { names, shared }
     };
-    if let Expr::Tuple(tuple) = rhs {
+    if let ExprKind::Tuple(tuple) = rhs.classify() {
         result.tuples = EnumTupleSources::Direct(tuple_elements(tuple));
-    } else if let Expr::If(choice) = rhs
-        && let (Expr::Tuple(left), Expr::Tuple(right)) = (&*choice.body, &*choice.orelse)
+    } else if let ExprKind::If(choice) = rhs.classify()
+        && let (Some(left), Some(right)) = (
+            choice.body().as_tuple_expr(),
+            choice.orelse().as_tuple_expr(),
+        )
     {
         let left = tuple_elements(left);
         let right = tuple_elements(right);
         if !left.names.is_empty() || !right.names.is_empty() {
-            let index = semantic_index(db, definition.program_file(db));
-            let reachable = |expr: &Expr| {
+            let reachable = |expr: Expr<'_>| {
                 is_range_reachable(db, index, definition.file_scope(db), expr.range())
             };
-            result.tuples = if !reachable(&choice.body) {
+            result.tuples = if !reachable(choice.body()) {
                 EnumTupleSources::Direct(right)
-            } else if !reachable(&choice.orelse) {
+            } else if !reachable(choice.orelse()) {
                 EnumTupleSources::Direct(left)
             } else {
                 EnumTupleSources::Conditional(Box::new([
-                    (expression_type(&choice.body), left),
-                    (expression_type(&choice.orelse), right),
+                    (expression_type(choice.body()), left),
+                    (expression_type(choice.orelse()), right),
                 ]))
             };
         }

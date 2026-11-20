@@ -16,8 +16,8 @@ use compact_str::ToCompactString;
 use ruff_db::diagnostic::{Annotation, Span};
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
-use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
+use ruff_python_ast::{self as ast, ExprKind, SyntaxNode};
 use ruff_python_trivia::first_non_trivia_token;
 use ruff_text_size::{Ranged, TextRange};
 use std::borrow::Cow;
@@ -68,23 +68,22 @@ fn async_generator_stub_declaration<'db>(
     };
     let module = parsed_module(db, definition.program_file(db).python_file(db)).load(db);
     let node = function.node(&module);
-    if !node.is_async || !function_has_stub_body(node) {
+    if !node.is_async() || !function_has_stub_body(node) {
         return None;
     }
     // The function starts at `async` unless it has decorators. Skip the trivia after
     // the last decorator without requesting the entire token stream of an imported stub.
-    let start = if let Some(decorator) = node.decorator_list.last() {
+    let start = if let Some(decorator) = node.decorator_list().last() {
         first_non_trivia_token(decorator.end(), &source_text(db, definition.file(db)))?.start()
     } else {
         node.start()
     };
     let end = node
-        .returns
-        .as_ref()
-        .map_or(node.parameters.end(), |returns| returns.end());
+        .returns()
+        .map_or(node.parameters().end(), |returns| returns.end());
     Some((
         Span::from(definition.file(db)).with_range(TextRange::new(start, end)),
-        node.name.id.clone(),
+        node.name().id().clone(),
     ))
 }
 
@@ -94,14 +93,14 @@ fn async_generator_stub_declaration<'db>(
 /// than inferring its enclosing scope while that scope's diagnostics are still being collected.
 fn iterable_factory_definition<'db>(
     context: &InferContext<'db, '_>,
-    iterable_node: ast::AnyNodeRef,
+    iterable_node: SyntaxNode,
 ) -> Option<Definition<'db>> {
-    let call = *iterable_node.as_expr_call()?;
+    let call = iterable_node.as_expr_call()?;
     let db = context.db();
     let expression = semantic_index(db, context.program_file()).try_expression(call)?;
     let inference = infer_expression_types(db, expression, TypeContext::default());
     let bindings = inference
-        .expression_type(call.func.as_ref())
+        .expression_type(call.func())
         .bindings(db, context.program_environment());
     let [overload] = bindings.single_element()?.overloads() else {
         return None;
@@ -116,15 +115,15 @@ fn iterable_factory_definition<'db>(
 pub(super) fn extract_literal_container_element_types<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    expression: &ast::Expr,
-    expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
+    expression: ast::Expr<'_>,
+    expression_type: impl FnMut(ast::Expr<'_>) -> Type<'db>,
 ) -> Option<Box<[Type<'db>]>> {
-    match expression {
-        ast::Expr::List(_) => {
+    match expression.classify() {
+        ExprKind::List(_) => {
             extract_fixed_length_iterable_element_types(db, env, expression, expression_type)
         }
-        ast::Expr::Set(set) if !set.elts.iter().any(ast::Expr::is_starred_expr) => {
-            Some(set.elts.iter().map(expression_type).collect())
+        ExprKind::Set(set) if !set.elts().iter().any(ast::Expr::is_starred_expr) => {
+            Some(set.elts().iter().map(expression_type).collect())
         }
         _ => None,
     }
@@ -137,29 +136,29 @@ pub(super) fn extract_literal_container_element_types<'db>(
 pub(crate) fn extract_fixed_length_iterable_element_types<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    iterable: &ast::Expr,
-    mut expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
+    iterable: ast::Expr<'_>,
+    mut expression_type: impl FnMut(ast::Expr<'_>) -> Type<'db>,
 ) -> Option<Box<[Type<'db>]>> {
     fn extend_fixed_length_iterable<'db>(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        iterable: &ast::Expr,
-        expression_type: &mut impl FnMut(&ast::Expr) -> Type<'db>,
+        iterable: ast::Expr<'_>,
+        expression_type: &mut impl FnMut(ast::Expr<'_>) -> Type<'db>,
         element_types: &mut Vec<Type<'db>>,
     ) -> Option<()> {
-        let elements = match iterable {
-            ast::Expr::List(list) => Some(&list.elts),
-            ast::Expr::Tuple(tuple) => Some(&tuple.elts),
+        let elements = match iterable.classify() {
+            ExprKind::List(list) => Some(list.elts()),
+            ExprKind::Tuple(tuple) => Some(tuple.elts()),
             _ => None,
         };
 
         if let Some(elements) = elements {
             for element in elements {
-                if let ast::Expr::Starred(starred) = element {
+                if let ExprKind::Starred(starred) = element.classify() {
                     extend_fixed_length_iterable(
                         db,
                         env,
-                        starred.value.as_ref(),
+                        starred.value(),
                         expression_type,
                         element_types,
                     )?;
@@ -805,7 +804,7 @@ impl<'db> IterationError<'db> {
         &self,
         context: &InferContext<'db, '_>,
         iterable_type: Type<'db>,
-        iterable_node: ast::AnyNodeRef,
+        iterable_node: SyntaxNode,
     ) {
         #[derive(Copy, Clone)]
         enum ErrorContext {

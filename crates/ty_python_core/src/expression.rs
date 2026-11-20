@@ -151,8 +151,8 @@ pub struct Expression<'db> {
 #[derive(Clone, Debug, get_size2::GetSize)]
 #[doc(hidden)]
 pub struct ExpressionAstNodes {
-    node_ref: AstNodeRef<ast::Expr>,
-    assigned_to: Option<AstNodeRef<ast::StmtAssign>>,
+    node_ref: AstNodeRef<ast::kind::Expr>,
+    assigned_to: Option<AstNodeRef<ast::kind::StmtAssign>>,
 }
 
 // The Salsa heap is tracked separately.
@@ -162,8 +162,8 @@ impl<'db> Expression<'db> {
     pub fn new<D: salsa::Database + ?Sized>(
         db: &'db D,
         scope_id: ScopeId<'db>,
-        node_ref: AstNodeRef<ast::Expr>,
-        assigned_to: Option<AstNodeRef<ast::StmtAssign>>,
+        node_ref: AstNodeRef<ast::kind::Expr>,
+        assigned_to: Option<AstNodeRef<ast::kind::StmtAssign>>,
         kind: ExpressionKind,
     ) -> Self {
         Self::new_internal(
@@ -178,7 +178,10 @@ impl<'db> Expression<'db> {
     }
 
     /// The expression node.
-    pub fn node_ref<D: salsa::Database + ?Sized>(self, db: &'db D) -> &'db AstNodeRef<ast::Expr> {
+    pub fn node_ref<D: salsa::Database + ?Sized>(
+        self,
+        db: &'db D,
+    ) -> &'db AstNodeRef<ast::kind::Expr> {
         &self.nodes(db).node_ref
     }
 
@@ -192,7 +195,7 @@ impl<'db> Expression<'db> {
     pub fn assigned_to<D: salsa::Database + ?Sized>(
         self,
         db: &'db D,
-    ) -> Option<AstNodeRef<ast::StmtAssign>> {
+    ) -> Option<AstNodeRef<ast::kind::StmtAssign>> {
         self.nodes(db).assigned_to.clone()
     }
 

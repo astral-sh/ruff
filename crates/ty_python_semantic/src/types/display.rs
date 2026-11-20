@@ -903,11 +903,11 @@ pub(super) fn scope_name_components<'ast>(
         .ancestor_scopes(enclosing_scope)
         .filter_map(move |(_, scope)| match scope.node() {
             NodeWithScopeKind::Class(class) => {
-                Some(Cow::Borrowed(class.node(module).name.as_str()))
+                Some(Cow::Borrowed(class.node(module).name().as_str()))
             }
             NodeWithScopeKind::Function(function) => Some(Cow::Owned(format!(
                 "<locals of function '{}'>",
-                function.node(module).name.as_str()
+                function.node(module).name().as_str()
             ))),
             _ => None,
         })

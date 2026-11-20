@@ -1,6 +1,6 @@
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::{self as ast, PythonVersion};
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::Ranged;
 use ty_python_core::definition::{Definition, DefinitionKind};
 
 use super::TypeInferenceBuilder;
@@ -127,14 +127,14 @@ impl LegacyTypeVarKind {
 impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     pub(super) fn infer_legacy_typevar(
         &mut self,
-        target: &ast::Expr,
-        call_expr: &ast::ExprCall,
+        target: ast::Expr<'_>,
+        call_expr: ast::ExprCall<'_>,
         definition: Definition<'db>,
         constructor: LegacyTypeVarConstructor,
     ) -> Type<'db> {
         let env = self.program_environment();
         let db = self.db();
-        let arguments = &call_expr.arguments;
+        let arguments = call_expr.arguments();
         let LegacyTypeVarConstructor { kind, module } = constructor;
         let assume_all_features = self.in_stub() || module == TypingModule::TypingExtensions;
         let name = kind.name();
@@ -147,7 +147,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let mut infer_variance = false;
         let mut name_argument = None;
 
-        let mut positional = arguments.args();
+        let mut positional = arguments.args().iter();
         let name_arg = positional.next();
         let constraint = positional.next();
         if !is_typevar && constraint.is_some() {
@@ -158,7 +158,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         }
 
-        if let Some(starred) = arguments.args().find(|arg| arg.is_starred_expr()) {
+        if let Some(starred) = arguments.args().iter().find(|arg| arg.is_starred_expr()) {
             return kind.error(
                 &self.context,
                 format_args!("Starred arguments are not supported in `{name}` creation"),
@@ -167,7 +167,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         for kwarg in arguments.keywords() {
-            let Some(identifier) = kwarg.arg.as_ref() else {
+            let Some(identifier) = kwarg.arg() else {
                 return kind.error(
                     &self.context,
                     format_args!("Starred arguments are not supported in `{name}` creation"),
@@ -211,8 +211,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             kwarg,
                         );
                     }
-                    let ty = self.infer_expression(&kwarg.value, TypeContext::default());
-                    name_argument = Some((kwarg.value.as_ref(), ty));
+                    let ty = self.infer_expression(kwarg.value(), TypeContext::default());
+                    name_argument = Some((kwarg.value(), ty));
                     continue;
                 }
                 "bound" => {
@@ -237,13 +237,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         format_args!("Unknown keyword argument `{keyword}` in `{name}` creation"),
                         kwarg,
                     );
-                    self.infer_expression(&kwarg.value, TypeContext::default());
+                    self.infer_expression(kwarg.value(), TypeContext::default());
                     continue;
                 }
             };
 
             match self
-                .infer_expression(&kwarg.value, TypeContext::default())
+                .infer_expression(kwarg.value(), TypeContext::default())
                 .bool(db, env)
             {
                 Truthiness::AlwaysTrue => *variance_flag = true,
@@ -253,7 +253,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     return kind.error(
                         &self.context,
                         format_args!("The `{keyword}` parameter of `{name}` cannot have an ambiguous truthiness"),
-                        kwarg.value.as_ref(),
+                        kwarg.value(),
                     );
                 }
             }
@@ -303,7 +303,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         }
 
-        let ast::Expr::Name(target_name) = target else {
+        let ast::ExprKind::Name(target_name) = target.classify() else {
             kind.report_invalid_assignment(&self.context, target);
             return kind.fallback(&self.context);
         };
@@ -318,13 +318,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 &MISMATCHED_TYPEVARTUPLE_NAME,
             ),
         };
-        if name_param != Some(target_name.id.as_str()) {
+        if name_param != Some(target_name.id().as_str()) {
             report_mismatched_type_name(
                 &self.context,
                 mismatch_lint,
                 name_arg,
                 name,
-                &target_name.id,
+                target_name.id(),
                 name_param.ok_or(name_param_ty),
                 Some(Applicability::Safe),
             );
@@ -362,7 +362,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.deferred.insert(definition);
         }
 
-        let identity = TypeVarIdentity::new(db, &target_name.id, Some(definition), typevar_kind);
+        let identity = TypeVarIdentity::new(db, target_name.id(), Some(definition), typevar_kind);
         Type::KnownInstance(KnownInstanceType::TypeVar(TypeVarInstance::new(
             db,
             identity,
@@ -374,14 +374,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     pub(super) fn infer_legacy_typevar_deferred(
         &mut self,
-        target: &ast::Expr,
-        arguments: &'ast ast::Arguments,
+        target: ast::Expr<'_>,
+        arguments: ast::Arguments<'ast>,
         kind: LegacyTypeVarKind,
     ) {
         let db = self.db();
         let env = self.program_environment();
         let mut constraint_tys = Vec::new();
-        for arg in arguments.args().skip(1) {
+        for arg in arguments.args().iter().skip(1) {
             let constraint = self.infer_type_expression(arg);
             constraint_tys.push(constraint);
 
@@ -393,6 +393,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 builder.into_diagnostic("TypeVar constraint cannot be generic");
             }
         }
+        let has_multiple_constraints = constraint_tys.len() >= 2;
         let mut bound_or_constraints = if !constraint_tys.is_empty() {
             Some(TypeVarBoundOrConstraints::Constraints(
                 TypeVarConstraints::new(self.db(), constraint_tys.into_boxed_slice()),
@@ -402,7 +403,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         };
         let [bound, default] = arguments.find_keywords(["bound", "default"]);
         if let Some(bound) = bound {
-            let bound_type = self.infer_type_expression(&bound.value);
+            let bound_type = self.infer_type_expression(bound.value());
             bound_or_constraints = Some(TypeVarBoundOrConstraints::UpperBound(bound_type));
 
             if bound_type.has_typevar_or_typevar_instance(db, env)
@@ -419,39 +420,38 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         };
         match kind {
             LegacyTypeVarKind::TypeVarTuple => {
-                self.infer_typevartuple_default(&default.value, None);
+                self.infer_typevartuple_default(default.value(), None);
             }
             LegacyTypeVarKind::ParamSpec => {
                 // The outer-scope check in `infer_paramspec_default` only applies to PEP 695
                 // type parameter scopes. Legacy defaults are checked by `check_legacy_typevar_defaults`
                 // (for functions) and `report_invalid_typevar_default_reference` (for classes).
-                self.infer_paramspec_default(&default.value, None);
+                self.infer_paramspec_default(default.value(), None);
             }
             LegacyTypeVarKind::TypeVar => {
-                let default_ty = self.infer_type_expression(&default.value);
+                let default_ty = self.infer_type_expression(default.value());
                 let bound_or_constraints_node = bound
-                    .map(|kw| BoundOrConstraintsNodes::Bound(&kw.value))
+                    .map(|kw| BoundOrConstraintsNodes::Bound(kw.value()))
                     .or_else(|| {
-                        let mut args = arguments.args();
-                        let first = args.nth(1)?;
-                        let last = args.next_back()?;
-                        Some(BoundOrConstraintsNodes::Constraints(TextRange::new(
-                            first.start(),
-                            last.end(),
-                        )))
+                        if !has_multiple_constraints {
+                            return None;
+                        }
+                        Some(BoundOrConstraintsNodes::Constraints(
+                            arguments.args().skip_front(1),
+                        ))
                     });
                 self.validate_typevar_default(
-                    target.as_name_expr().map(|name| &*name.id),
+                    target.as_name_expr().map(|name| name.id().as_str()),
                     bound_or_constraints,
                     default_ty,
-                    &default.value,
+                    default.value(),
                     bound_or_constraints_node,
                 );
             }
         }
     }
 
-    fn check_typevar_redefinition(&self, target: &ast::ExprName, definition: Definition<'db>) {
+    fn check_typevar_redefinition(&self, target: ast::ExprName<'_>, definition: Definition<'db>) {
         let db = self.db();
         let previous_definition_in = |scope, place, before| {
             let use_def = self.index.use_def_map(db, scope);
@@ -521,7 +521,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         {
             let mut diagnostic = builder.into_diagnostic(format_args!(
                 "Cannot redefine `{}` as a type variable",
-                target.id
+                target.id()
             ));
             diagnostic.annotate(
                 self.context
