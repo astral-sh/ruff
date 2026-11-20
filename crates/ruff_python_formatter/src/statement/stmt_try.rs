@@ -1,5 +1,5 @@
 use ruff_formatter::write;
-use ruff_python_ast::StmtTry;
+use ruff_python_ast::{self as ast, StmtTry};
 use ruff_text_size::Ranged;
 
 use crate::comments;
@@ -13,16 +13,15 @@ use crate::statement::suite::SuiteKind;
 #[derive(Default)]
 pub struct FormatStmtTry;
 
-impl FormatNodeRule<StmtTry> for FormatStmtTry {
-    fn fmt_fields(&self, item: &StmtTry, f: &mut PyFormatter) -> FormatResult<()> {
-        let StmtTry {
+impl FormatNodeRule<ruff_python_ast::kind::StmtTry> for FormatStmtTry {
+    fn fmt_fields(&self, item: StmtTry<'_>, f: &mut PyFormatter) -> FormatResult<()> {
+        let ast::StmtTryFields {
             body,
             handlers,
             orelse,
             finalbody,
-            range: _,
-            node_index: _,
-        } = item;
+            node: _,
+        } = item.fields();
 
         let comments_info = f.context().comments().clone();
         let mut dangling_comments = comments_info.dangling(item);
@@ -43,7 +42,7 @@ impl FormatNodeRule<StmtTry> for FormatStmtTry {
                     &handler.format().with_options(last_suite_in_statement)
                 ]
             )?;
-            previous_node = handler.body.last();
+            previous_node = handler.body().last();
         }
 
         (previous_node, dangling_comments) = format_case(
@@ -69,17 +68,17 @@ impl FormatNodeRule<StmtTry> for FormatStmtTry {
 }
 
 fn format_case<'a>(
-    try_statement: &'a StmtTry,
+    try_statement: StmtTry<'a>,
     kind: CaseKind,
-    previous_node: Option<&'a Stmt>,
+    previous_node: Option<Stmt<'a>>,
     dangling_comments: &'a [SourceComment],
     last_suite_in_statement: bool,
     f: &mut PyFormatter,
-) -> FormatResult<(Option<&'a Stmt>, &'a [SourceComment])> {
+) -> FormatResult<(Option<Stmt<'a>>, &'a [SourceComment])> {
     let body = match kind {
-        CaseKind::Try => &try_statement.body,
-        CaseKind::Else => &try_statement.orelse,
-        CaseKind::Finally => &try_statement.finalbody,
+        CaseKind::Try => try_statement.body(),
+        CaseKind::Else => try_statement.orelse(),
+        CaseKind::Finally => try_statement.finalbody(),
     };
 
     Ok(if let Some(last) = body.last() {
