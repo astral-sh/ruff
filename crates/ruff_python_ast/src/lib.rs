@@ -4,8 +4,8 @@ use std::path::Path;
 pub use flat::fields::*;
 pub use flat::{
     AnyNode, ArgOrKeyword, ArgumentId, ArgumentsSourceOrder, Ast, AstNode, AstNodeId, BuildId,
-    Builder, BytesValue, Checkpoint, Children, Descendants, Emit, ExprKind, FStringPartId,
-    FStringPartView, FStringValue, FilteredNodes, InterpolatedStringElementKind,
+    Builder, BytesValue, Checkpoint, Children, DebugText, Descendants, Emit, ExprKind,
+    FStringPartId, FStringPartView, FStringValue, FilteredNodes, InterpolatedStringElementKind,
     InterpolatedStringElements, List, ListId, ListItem, ListIter, LiteralExpression,
     MappingPatternItemId, MappingPatternItems, MappingPatternItemsId, ModKind, NameId, NodeList,
     NodeType, PatternArgumentId, PatternKind, Rewriter, SplitVariadic, StmtKind, StringLike,
