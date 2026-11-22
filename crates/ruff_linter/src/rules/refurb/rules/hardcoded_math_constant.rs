@@ -60,7 +60,7 @@ pub(crate) fn hardcoded_math_constant(checker: &Checker, literal: ast::ExprNumbe
         return;
     };
 
-    if let Some(constant) = Constant::from_value(*value) {
+    if let Some(constant) = Constant::from_value(value) {
         let mut diagnostic = checker.report_diagnostic(
             HardcodedMathConstant {
                 literal: checker.locator().slice(literal).into(),
