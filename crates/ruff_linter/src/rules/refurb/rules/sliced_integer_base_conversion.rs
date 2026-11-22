@@ -87,7 +87,7 @@ pub(crate) fn sliced_integer_base_conversion(checker: &Checker, subscript: ast::
         return;
     };
 
-    if *int != 2 {
+    if int != 2 {
         return;
     }
 
