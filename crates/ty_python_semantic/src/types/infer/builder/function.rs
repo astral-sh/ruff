@@ -572,7 +572,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let overload_literal = OverloadLiteral::new(
             db,
-            name.id(),
+            self.index.definition_symbol(db, definition).name(),
             known_function,
             self.index.scope_id(body_scope),
             function_decorators,

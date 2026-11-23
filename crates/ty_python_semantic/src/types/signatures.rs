@@ -5610,7 +5610,7 @@ impl<'db> Parameters<'db> {
             .enumerate()
             .map(|(i, node)| {
                 let definition = index.expect_single_definition(db, node);
-                let name = node.name().id().clone();
+                let name = index.definition_symbol(db, definition).name().clone();
                 let default_type = node
                     .has_default()
                     .then_some(ParameterDefault::Deferred(definition));
