@@ -1359,7 +1359,7 @@ fn enum_assignment<'db>(
         place_from_bindings(db, &ProgramEnvironment::from_scope(scope), bindings)
             .place
             .is_definitely_bound()
-            .then(|| name.id().clone())
+            .then(|| name.id().into())
     };
     let tuple_elements = |tuple: ExprTuple<'_>| {
         // After a starred expression, source indices need not match tuple indices.

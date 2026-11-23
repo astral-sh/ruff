@@ -119,7 +119,7 @@ pub(crate) fn blocking_path_call_in_async_function(
         return;
     };
 
-    if !maybe_calling_io_operation(attr.id().as_str()) {
+    if !maybe_calling_io_operation(attr.id()) {
         return;
     }
 

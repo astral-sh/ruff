@@ -174,7 +174,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     kwarg,
                 );
             };
-            let keyword = identifier.id().as_str();
+            let keyword = identifier.id();
             if !assume_all_features
                 && let Some(version) = kind.keyword_added_in(keyword)
                 && env.python_version(db) < version
@@ -318,7 +318,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 &MISMATCHED_TYPEVARTUPLE_NAME,
             ),
         };
-        if name_param != Some(target_name.id().as_str()) {
+        if name_param != Some(target_name.id()) {
             report_mismatched_type_name(
                 &self.context,
                 mismatch_lint,
@@ -441,7 +441,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         ))
                     });
                 self.validate_typevar_default(
-                    target.as_name_expr().map(|name| name.id().as_str()),
+                    target.as_name_expr().map(ast::ExprName::id),
                     bound_or_constraints,
                     default_ty,
                     default.value(),

@@ -934,7 +934,7 @@ impl<'ast> ImportIndex<'ast> {
             match import.kind {
                 AstImportKind::Import(stmt) => {
                     for alias in stmt.names() {
-                        let module = modules.entry(alias.name().id().clone()).or_default();
+                        let module = modules.entry(Name::new(alias.name().as_str())).or_default();
                         module.qualified.get_or_insert(alias);
                     }
                 }

@@ -78,7 +78,7 @@ pub(crate) fn file_path_as_logger_name(checker: &Checker, call: &ast::ExprCallFi
     };
 
     let id = expr.id();
-    if !matches!(id.as_ref(), "__file__" | "__cached__") {
+    if !matches!(id, "__file__" | "__cached__") {
         return;
     }
 
