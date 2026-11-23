@@ -1145,7 +1145,7 @@ fn assigned_local_name<'db>(db: &'db dyn Db, definition: Definition<'db>) -> Opt
     place_from_bindings(db, &ProgramEnvironment::from_scope(scope), bindings)
         .place
         .is_definitely_bound()
-        .then(|| rhs.id().clone())
+        .then(|| rhs.id().into())
 }
 
 /// List all members of an enum.
