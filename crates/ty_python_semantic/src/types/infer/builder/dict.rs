@@ -1,6 +1,5 @@
-use itertools::Itertools;
 use ruff_python_ast::{self as ast, AstNode};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use super::{ArgExpr, TypeInferenceBuilder};
 use crate::types::typed_dict::{
@@ -83,19 +82,17 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // Lower `dict(a=..., b=...)` to synthetic `(Literal["a"], value)` pairs so we can
         // reuse dict-literal inference. We key the synthetic name off the value node because
         // `infer_collection_literal` operates on expressions rather than keywords.
-        let items = arguments
-            .keywords()
-            .iter()
-            .map(|keyword| [Some(keyword.value()), Some(keyword.value())])
-            .collect_vec();
-        let keyword_names = arguments
-            .keywords()
-            .iter()
-            .filter_map(|keyword| Some((keyword.value().node_index(), keyword.arg()?.id().clone())))
-            .collect::<FxHashMap<_, _>>();
+        let keywords = arguments.keywords();
+        let mut items = Vec::with_capacity(keywords.len());
+        let mut keyword_names = FxHashMap::with_capacity_and_hasher(keywords.len(), FxBuildHasher);
+        for keyword in keywords {
+            let value = keyword.value();
+            items.push([Some(value), Some(value)]);
+            keyword_names.insert(value.node_index(), keyword.arg()?.id());
+        }
         let mut infer_elt_ty = |builder: &mut Self, (i, elt, tcx): ArgExpr<'db, '_>| {
             if i == 0 {
-                let key = keyword_names
+                let &key = keyword_names
                     .get(&elt.node_index())
                     .expect("keyword-only dict() fast-path requires named keywords");
                 Type::string_literal(builder.db(), key)

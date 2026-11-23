@@ -54,7 +54,7 @@ impl Violation for SslWithBadDefaults {
 pub(crate) fn ssl_with_bad_defaults(checker: &Checker, function_def: ast::StmtFunctionDef<'_>) {
     for default in function_def.parameters().iter_defaults() {
         match default.classify() {
-            ExprKind::Name(expr_name) if is_insecure_protocol(expr_name.id().as_str()) => {
+            ExprKind::Name(expr_name) if is_insecure_protocol(expr_name.id()) => {
                 let id = expr_name.id();
                 let range = expr_name.range();
 
