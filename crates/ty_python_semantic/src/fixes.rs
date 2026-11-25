@@ -745,9 +745,8 @@ mod tests {
     use ruff_db::system::SystemPath;
     use ruff_diagnostics::{Applicability, Edit, Fix};
     use ruff_text_size::{TextLen as _, TextRange, TextSize};
-    use rustc_hash::FxHashMap;
-    use std::collections::hash_map::Entry;
-    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::collections::BTreeMap;
+    use std::fmt::Write as _;
 
     use super::{FixAllResult, suppress_all_diagnostics};
     use crate::Db;
@@ -1906,8 +1905,6 @@ class B(A):
 
     #[track_caller]
     fn suppress_all_in(source: &str) -> String {
-        use std::fmt::Write as _;
-
         let mut db = TestDbBuilder::new()
             .with_file(
                 "test.py",
@@ -1923,18 +1920,23 @@ class B(A):
 
         let diagnostics = db.check_file(file);
         let total_diagnostics = diagnostics.len();
-        let unsuppressible_diagnostics: Vec<_> = diagnostics
-            .iter()
-            .filter(|diagnostic| !FixMode::Suppress.is_fixable(diagnostic))
-            .cloned()
-            .collect();
+
+        let mut unsuppressible = BTreeMap::new();
+        let mut suppressible_count = 0;
+        for diagnostic in &diagnostics {
+            if FixMode::Suppress.is_fixable(diagnostic) {
+                suppressible_count += 1;
+            } else {
+                *unsuppressible.entry(diagnostic.id()).or_insert(0usize) += 1;
+            }
+        }
 
         let cancellation_token_source = CancellationTokenSource::new();
         let fixes =
             suppress_all_diagnostics(&mut db, diagnostics, &cancellation_token_source.token())
                 .expect("operation never gets cancelled");
 
-        let (count, remaining) = match fixes {
+        let (fixed_count, remaining) = match fixes {
             FixAllResult::Unchanged(diagnostics) => (0, diagnostics),
             FixAllResult::Fixed { count, errors } => {
                 assert!(errors.is_empty());
@@ -1943,29 +1945,27 @@ class B(A):
         };
 
         if had_syntax_errors {
-            assert_eq!(count, 0);
+            assert_eq!(fixed_count, 0);
             assert_eq!(remaining.len(), total_diagnostics);
         } else {
-            assert_eq!(count, total_diagnostics - unsuppressible_diagnostics.len());
-            assert!(
-                remaining
-                    .iter()
-                    .all(|diagnostic| !FixMode::Suppress.is_fixable(diagnostic))
-            );
+            assert_eq!(fixed_count, suppressible_count);
 
-            let unexpected_diagnostics = diff_diagnostics(&unsuppressible_diagnostics, &remaining);
-            assert!(unexpected_diagnostics.is_empty());
+            for diagnostic in &remaining {
+                assert!(!FixMode::Suppress.is_fixable(diagnostic));
 
-            let incidentally_fixed_diagnostics =
-                diff_diagnostics(&remaining, &unsuppressible_diagnostics);
+                let id = diagnostic.id();
+                let expected = unsuppressible.entry(id).or_default();
+                assert!(*expected > 0, "Unexpected diagnostic: {id:?}");
+                *expected -= 1;
+            }
+
             // Adding a code to an empty suppression also resolves its
             // `unused-ignore-comment`, without adding another suppression.
-            assert!(incidentally_fixed_diagnostics.iter().all(|diagnostic| {
-                diagnostic
-                    .id()
-                    .as_lint()
-                    .is_some_and(is_unused_ignore_comment_lint)
-            }));
+            for (id, missing) in unsuppressible {
+                if !id.as_lint().is_some_and(is_unused_ignore_comment_lint) {
+                    assert_eq!(missing, 0, "Missing diagnostic: {id:?}");
+                }
+            }
         }
 
         File::sync_path(&mut db, SystemPath::new("test.py"));
@@ -1983,7 +1983,7 @@ class B(A):
         writeln!(
             output,
             "Added {} suppressions\n\n## Fixed source\n\n```py\n{}\n```\n",
-            count,
+            fixed_count,
             fixed.as_str()
         )
         .unwrap();
@@ -2004,56 +2004,5 @@ class B(A):
         );
 
         output
-    }
-
-    fn diff_diagnostics<'a>(before: &'a [Diagnostic], after: &'a [Diagnostic]) -> Vec<Diagnostic> {
-        let before = DiagnosticFingerprint::group_diagnostics(before);
-        let after = DiagnosticFingerprint::group_diagnostics(after);
-
-        after
-            .into_iter()
-            .filter(|(key, _)| !before.contains_key(key))
-            .map(|(_, diagnostic)| diagnostic.clone())
-            .collect()
-    }
-
-    #[derive(Copy, Clone, Eq, PartialEq, Hash)]
-    struct DiagnosticFingerprint(u64);
-
-    impl DiagnosticFingerprint {
-        fn group_diagnostics(diagnostics: &[Diagnostic]) -> FxHashMap<Self, &Diagnostic> {
-            let mut result = FxHashMap::default();
-
-            for diagnostic in diagnostics {
-                Self::from_diagnostic(diagnostic, &mut result);
-            }
-
-            result
-        }
-
-        fn from_diagnostic<'a>(
-            diagnostic: &'a Diagnostic,
-            seen: &mut FxHashMap<DiagnosticFingerprint, &'a Diagnostic>,
-        ) -> DiagnosticFingerprint {
-            let mut disambiguator = 0u64;
-
-            loop {
-                let mut h = DefaultHasher::default();
-                disambiguator.hash(&mut h);
-
-                diagnostic.id().hash(&mut h);
-
-                let key = DiagnosticFingerprint(h.finish());
-                match seen.entry(key) {
-                    Entry::Occupied(_) => {
-                        disambiguator += 1;
-                    }
-                    Entry::Vacant(entry) => {
-                        entry.insert(diagnostic);
-                        return key;
-                    }
-                }
-            }
-        }
     }
 }
