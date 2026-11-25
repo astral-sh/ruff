@@ -145,7 +145,9 @@ where
 
     // Try applying the fixes. Iterate at most `MAX_ITERATIONS` times.
     for iteration in 1..=MAX_ITERATIONS {
-        let mut unstaged_fixes = Vec::with_capacity(queue.len());
+        let start = ruff_db::Instant::now();
+        let file_count = queue.len();
+        let mut unstaged_fixes = Vec::with_capacity(file_count);
 
         for (file, fixes) in queue.drain(..) {
             if cancellation_token.is_cancelled() {
@@ -214,6 +216,12 @@ where
 
             completed.push(file);
         }
+
+        tracing::debug!(
+            target: "ty::fix",
+            "Fix iteration {iteration} took {:.3}s for {file_count} files",
+            start.elapsed().as_secs_f64(),
+        );
 
         if queue.is_empty() {
             break;

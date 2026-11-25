@@ -503,7 +503,14 @@ impl MainLoop {
                         MainLoopMode::Fix(mode) => {
                             // If `recheck` is `Some`, the fix loop has already run. Skip straight
                             // to reporting so a failed fix doesn't trigger an endless retry loop.
-                            if recheck.take().is_none() {
+                            if let Some(recheck) = recheck.take() {
+                                tracing::debug!(
+                                    target: "ty::fix",
+                                    "Applying fixes and rechecking took {:.3}s",
+                                    recheck.start.elapsed().as_secs_f64(),
+                                );
+                            } else {
+                                let start = ruff_db::Instant::now();
                                 let outcome = match mode {
                                     FixMode::AddIgnore => suppress_all_diagnostics(
                                         db,
@@ -528,8 +535,14 @@ impl MainLoop {
                                     FixAllResult::Fixed { count, errors } => {
                                         // Even diagnostics in unchanged files can point into edited files.
                                         // Recheck once all edits have been committed or reverted.
+                                        tracing::debug!(
+                                            target: "ty::fix",
+                                            "Applying fixes took {:.3}s. Rechecking project",
+                                            start.elapsed().as_secs_f64(),
+                                        );
+
                                         fixed += count;
-                                        recheck = Some(Recheck { errors });
+                                        recheck = Some(Recheck { errors, start });
 
                                         revision += 1;
                                         request_check(&check_sender);
@@ -818,6 +831,7 @@ enum MainLoopMode {
 
 struct Recheck {
     errors: Vec<Diagnostic>,
+    start: ruff_db::Instant,
 }
 
 #[derive(Copy, Clone, Debug)]
