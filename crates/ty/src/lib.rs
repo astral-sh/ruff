@@ -521,12 +521,14 @@ impl MainLoop {
                                         db,
                                         result,
                                         &self.cancellation_token,
+                                        None,
                                     ),
                                     FixMode::ApplyFixes => fix_all_diagnostics(
                                         db,
                                         result,
                                         Applicability::Safe,
                                         &self.cancellation_token,
+                                        None,
                                     ),
                                 };
 
