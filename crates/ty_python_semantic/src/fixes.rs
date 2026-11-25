@@ -1,4 +1,5 @@
 use crate::{SuppressFix, is_unused_ignore_comment_lint, suppress_all};
+use rayon::prelude::*;
 use ruff_db::PythonFile;
 use ruff_db::cancellation::{Canceled, CancellationToken};
 use ruff_db::diagnostic::DisplayDiagnosticConfig;
@@ -106,33 +107,7 @@ where
     }
 
     // Identify all files with fixes and queue them for fixing.
-    let mut queue = Vec::with_capacity(by_file.len());
-    for (file, fixable) in by_file {
-        let path = file.path(db);
-        let Some(path) = path.as_system_path() else {
-            tracing::debug!("Skipping read-only file `{path}`");
-            continue;
-        };
-
-        let python_file = db.program_file(file).python_file(db);
-        let parsed = parsed_module(db, python_file);
-        if parsed.load(db).has_syntax_errors() {
-            // Match the path formatting used by `UnifiedFile::relative_path`.
-            let display_path = path
-                .strip_prefix(db.system().current_directory())
-                .unwrap_or(path);
-            tracing::warn!("Skipping file `{display_path}` with syntax errors");
-            continue;
-        }
-
-        let fixes = fix_mode.fixes(db, python_file, fixable.into_iter());
-
-        if fixes.is_empty() {
-            continue;
-        }
-
-        queue.push((QueuedFile::new(file, path), fixes));
-    }
+    let mut queue = prepare_fixes(db, by_file, fix_mode, cancellation_token)?;
 
     // Avoid rechecking the project if there are no applicable fixes.
     if queue.is_empty() {
@@ -656,6 +631,69 @@ impl QueuedFile {
             applied_fixes: 0,
         }
     }
+}
+
+fn prepare_fixes(
+    db: &dyn Db,
+    by_file: BTreeMap<File, Vec<&Diagnostic>>,
+    fix_mode: FixMode,
+    cancellation_token: &CancellationToken,
+) -> Result<Vec<(QueuedFile, Vec<ApplicableFix>)>, Canceled> {
+    let mut files = Vec::with_capacity(by_file.len());
+    for (file, fixable) in by_file {
+        let path = file.path(db);
+        let Some(path) = path.as_system_path() else {
+            tracing::debug!("Skipping read-only file `{path}`");
+            continue;
+        };
+
+        files.push((QueuedFile::new(file, path), fixable, None));
+    }
+
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // The project check clears closed files' ASTs. Reparse them and plan the edits in
+    // parallel, keeping the queue and syntax warnings in file order.
+    files
+        .par_iter_mut()
+        .for_each_with(db.dyn_clone(), |db, (file, fixable, fixes)| {
+            if cancellation_token.is_cancelled() {
+                return;
+            }
+
+            let db = db.as_ref();
+            let python_file = db.program_file(file.file).python_file(db);
+            let parsed = parsed_module(db, python_file);
+
+            if !parsed.load(db).has_syntax_errors() {
+                *fixes = Some(fix_mode.fixes(db, python_file, fixable.iter().copied()));
+            }
+        });
+
+    if cancellation_token.is_cancelled() {
+        return Err(Canceled);
+    }
+
+    let mut queue = Vec::with_capacity(files.len());
+    for (file, _, fixes) in files {
+        let Some(fixes) = fixes else {
+            // Match the path formatting used by `UnifiedFile::relative_path`.
+            let display_path = file
+                .path
+                .strip_prefix(db.system().current_directory())
+                .unwrap_or(&file.path);
+            tracing::warn!("Skipping file `{display_path}` with syntax errors");
+            continue;
+        };
+
+        if !fixes.is_empty() {
+            queue.push((file, fixes));
+        }
+    }
+
+    Ok(queue)
 }
 
 enum CheckResult {
