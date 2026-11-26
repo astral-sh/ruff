@@ -38,7 +38,7 @@ use ty_project::{
     UseUv, UvSyncProgress, UvWorkspace, watch,
 };
 use ty_project::{ProjectDatabase, ProjectMetadata, ProjectReloadResult};
-use ty_python_semantic::{fix_all_diagnostics, suppress_all_diagnostics};
+use ty_python_semantic::{FixAllResult, fix_all_diagnostics, suppress_all_diagnostics};
 use ty_static::EnvVars;
 
 use crate::args::{CheckCommand, Command, ExplainCommand, HelpFormat};
@@ -387,6 +387,23 @@ impl MainLoop {
         tracing::debug!("Starting main loop");
 
         let mut revision = 0u64;
+
+        // In fix mode, both the initial check and the check after fixing send
+        // `CheckCompleted`. The handler uses `recheck` to tell them apart.
+        //
+        // - With `None`, run the fix loop on the diagnostics. If it attempts
+        //   any edits, save the fix errors in `recheck` and queue another check.
+        // - With `Some`, skip the fix loop and print the updated diagnostics
+        //   along with the saved errors.
+        //
+        // A file or environment change resets `recheck` to `None` so the next
+        // check can find fixes for the new revision.
+        let mut recheck: Option<Recheck> = None;
+
+        // A change can cancel the recheck, but the fixes already written to disk
+        // still count. Reset this count only after printing the summary.
+        let mut fixed = 0;
+
         let uv_sync_wakeups = db.uv_environments().sync_wakeups();
         let (check_sender, check_receiver) = crossbeam_channel::bounded(1);
 
@@ -422,10 +439,16 @@ impl MainLoop {
                     let sender = self.sender.clone();
                     let progress = CheckProgress::new(self.progress.clone());
 
+                    // Keep the errors in case a uv wakeup restarts this check without changes.
+                    let errors = recheck
+                        .as_ref()
+                        .map(|recheck| recheck.errors.clone())
+                        .unwrap_or_default();
+
                     // Spawn a new task that checks the project. This needs to be done in a separate thread
                     // to prevent blocking the main loop here.
                     rayon::spawn(move || {
-                        match check_project(db, progress) {
+                        match check_project(db, progress, errors) {
                             Ok(result) => {
                                 // Send the result back to the main loop for printing.
                                 let _ = sender
@@ -478,27 +501,45 @@ impl MainLoop {
                             result
                         }
                         MainLoopMode::Fix(mode) => {
-                            let outcome = match mode {
-                                FixMode::AddIgnore => {
-                                    suppress_all_diagnostics(db, result, &self.cancellation_token)
+                            // If `recheck` is `Some`, the fix loop has already run. Skip straight
+                            // to reporting so a failed fix doesn't trigger an endless retry loop.
+                            if recheck.take().is_none() {
+                                let outcome = match mode {
+                                    FixMode::AddIgnore => suppress_all_diagnostics(
+                                        db,
+                                        result,
+                                        &self.cancellation_token,
+                                    ),
+                                    FixMode::ApplyFixes => fix_all_diagnostics(
+                                        db,
+                                        result,
+                                        Applicability::Safe,
+                                        &self.cancellation_token,
+                                    ),
+                                };
+
+                                let Ok(outcome) = outcome else {
+                                    // Fixing was cancelled. Let the main loop handle `Exit`.
+                                    continue;
+                                };
+
+                                match outcome {
+                                    FixAllResult::Unchanged(diagnostics) => result = diagnostics,
+                                    FixAllResult::Fixed { count, errors } => {
+                                        // Even diagnostics in unchanged files can point into edited files.
+                                        // Recheck once all edits have been committed or reverted.
+                                        fixed += count;
+                                        recheck = Some(Recheck { errors });
+
+                                        revision += 1;
+                                        request_check(&check_sender);
+                                        continue;
+                                    }
                                 }
-                                FixMode::ApplyFixes => fix_all_diagnostics(
-                                    db,
-                                    result,
-                                    Applicability::Safe,
-                                    &self.cancellation_token,
-                                ),
-                            };
+                            }
 
-                            let Ok(outcome) = outcome else {
-                                // Fixing was cancelled. Let the main loop handle `Exit`.
-                                continue;
-                            };
-
-                            result = outcome.diagnostics;
-                            retain_visible_diagnostics(&mut result);
-
-                            self.write_diagnostics(db, &result, outcome.count)?;
+                            self.write_diagnostics(db, &result, fixed)?;
+                            fixed = 0;
 
                             result
                         }
@@ -552,9 +593,12 @@ impl MainLoop {
                 MainLoopMessage::PollUvEnvironments => {
                     let environments = db.uv_environments().clone();
                     let changes = environments.poll_sync(db);
+
                     if !changes.is_empty() {
                         revision += 1;
+                        recheck = None;
                     }
+
                     if matches!(changes.project, Some(ProjectReloadResult::Changed { .. })) {
                         let scripts = db.project().scripts_to_synchronize(db);
                         self.synchronize_scripts(db, &scripts);
@@ -569,6 +613,8 @@ impl MainLoop {
 
                 MainLoopMessage::ApplyChanges(changes) => {
                     revision += 1;
+                    recheck = None;
+
                     // Automatically cancels any pending queries and waits for them to complete.
                     let result = db.apply_changes(&changes);
                     self.synchronize_environments(db, &result)?;
@@ -746,6 +792,7 @@ impl MainLoop {
 fn check_project(
     db: ProjectDatabase,
     progress: CheckProgress,
+    errors: Vec<Diagnostic>,
 ) -> Result<Vec<Diagnostic>, salsa::Cancelled> {
     // Clear the progress bar after unwinding, even if the check was cancelled.
     let bar = &progress.bar;
@@ -755,6 +802,7 @@ fn check_project(
             collector: CollectReporter::default(),
         };
 
+        reporter.report_diagnostics(&db, errors);
         db.check_with_reporter(&mut reporter);
 
         reporter.collector.into_sorted(&db)
@@ -766,6 +814,10 @@ enum MainLoopMode {
     Check,
     Fix(FixMode),
     UpdateBaseline,
+}
+
+struct Recheck {
+    errors: Vec<Diagnostic>,
 }
 
 #[derive(Copy, Clone, Debug)]
