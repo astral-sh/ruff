@@ -19,7 +19,7 @@ use colored::Colorize;
 use crossbeam::channel as crossbeam_channel;
 use rayon::ThreadPoolBuilder;
 use ruff_command_line::TerminalColor;
-use ruff_db::cancellation::{Canceled, CancellationToken, CancellationTokenSource};
+use ruff_db::cancellation::{CancellationToken, CancellationTokenSource};
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, DisplayDiagnosticConfig, Severity};
 use ruff_db::files::File;
 use ruff_db::system::{OsSystem, System, SystemPath, SystemPathBuf};
@@ -447,6 +447,11 @@ impl MainLoop {
                     result,
                     revision: check_revision,
                 } => {
+                    if self.cancellation_token.is_cancelled() {
+                        // The Ctrl+C handler also sends Exit.
+                        continue;
+                    }
+
                     if check_revision != revision {
                         tracing::debug!(
                             "Discarding check result for outdated revision: \
@@ -464,23 +469,19 @@ impl MainLoop {
                         retain_visible_diagnostics(&mut result);
                     }
 
-                    let result = match self.mode {
+                    let diagnostics = match self.mode {
                         MainLoopMode::Check => {
                             // TODO: We should have an official flag to silence workspace diagnostics.
                             if std::env::var("TY_MEMORY_REPORT").as_deref() == Ok("json") {
                                 return Ok(ExitStatus::Success);
                             }
 
-                            self.write_diagnostics(db, &result, None)?;
+                            self.write_diagnostics(db, &result, 0)?;
 
-                            if self.cancellation_token.is_cancelled() {
-                                Err(Canceled)
-                            } else {
-                                Ok(result)
-                            }
+                            result
                         }
                         MainLoopMode::Fix(mode) => {
-                            let result = match mode {
+                            let outcome = match mode {
                                 FixMode::AddIgnore => {
                                     suppress_all_diagnostics(db, result, &self.cancellation_token)
                                 }
@@ -492,36 +493,17 @@ impl MainLoop {
                                 ),
                             };
 
-                            if let Ok(mut result) = result {
-                                retain_visible_diagnostics(&mut result.diagnostics);
-                                let fixed_diagnostics = match mode {
-                                    FixMode::AddIgnore => None,
-                                    FixMode::ApplyFixes => Some(result.count),
-                                };
-                                self.write_diagnostics(db, &result.diagnostics, fixed_diagnostics)?;
+                            let Ok(outcome) = outcome else {
+                                // Fixing was cancelled. Let the main loop handle `Exit`.
+                                continue;
+                            };
 
-                                let terminal_settings = db.project().settings(db).terminal();
-                                let is_human_readable =
-                                    terminal_settings.output_format.is_human_readable();
+                            result = outcome.diagnostics;
+                            retain_visible_diagnostics(&mut result);
 
-                                if is_human_readable {
-                                    match mode {
-                                        FixMode::AddIgnore => {
-                                            writeln!(
-                                                self.printer.stream_for_failure_summary(),
-                                                "Added {} ignore comment{}",
-                                                result.count,
-                                                if result.count > 1 { "s" } else { "" }
-                                            )?;
-                                        }
-                                        FixMode::ApplyFixes => {}
-                                    }
-                                }
+                            self.write_diagnostics(db, &result, outcome.count)?;
 
-                                Ok(result.diagnostics)
-                            } else {
-                                Err(Canceled)
-                            }
+                            result
                         }
                         MainLoopMode::UpdateBaseline => {
                             let settings = db.project().settings(db);
@@ -532,7 +514,7 @@ impl MainLoop {
                             };
                             let result = ty_project::baseline::write(db, baseline_path, result)?;
                             if !result.diagnostics.is_empty() {
-                                self.write_diagnostics(db, &result.diagnostics, None)?;
+                                self.write_diagnostics(db, &result.diagnostics, 0)?;
                             }
 
                             if settings.terminal().output_format.is_human_readable() {
@@ -543,18 +525,17 @@ impl MainLoop {
                                     if count == 1 { "" } else { "s" }
                                 )?;
                             }
-                            Ok(result.diagnostics)
+
+                            result.diagnostics
                         }
                     };
 
-                    let exit_status = match result.as_deref() {
-                        Ok([]) => ExitStatus::Success,
-                        Ok(diagnostics) => {
-                            let terminal_settings = db.project().settings(db).terminal();
-                            exit_status_from_diagnostics(diagnostics, terminal_settings)
-                        }
-                        Err(Canceled) => ExitStatus::Interrupted,
-                    };
+                    if self.cancellation_token.is_cancelled() {
+                        continue;
+                    }
+
+                    let terminal_settings = db.project().settings(db).terminal();
+                    let exit_status = exit_status_from_diagnostics(&diagnostics, terminal_settings);
 
                     if exit_status.is_internal_error() {
                         tracing::warn!(
@@ -688,62 +669,70 @@ impl MainLoop {
         &self,
         db: &ProjectDatabase,
         diagnostics: &[Diagnostic],
-        fixed_diagnostics: Option<usize>,
+        fixed: usize,
     ) -> anyhow::Result<()> {
         let terminal_settings = db.project().settings(db).terminal();
         let is_human_readable = terminal_settings.output_format.is_human_readable();
 
-        match diagnostics {
-            [] if is_human_readable && fixed_diagnostics.is_none_or(|fixed| fixed == 0) => {
-                writeln!(
-                    self.printer.stream_for_success_summary(),
+        if !diagnostics.is_empty() || !is_human_readable {
+            let stdout = self.printer.stream_for_details().lock();
+
+            // Only render diagnostics if they're going to be displayed, since doing
+            // so is expensive.
+            if stdout.is_enabled() {
+                let mut stdout = BufWriter::new(stdout);
+                let display_config = DisplayDiagnosticConfig::new("ty")
+                    .color(colored::control::SHOULD_COLORIZE.should_colorize())
+                    .with_cancellation_token(Some(self.cancellation_token.clone()))
+                    .context(0);
+
+                write!(
+                    stdout,
                     "{}",
-                    "All checks passed!".green().bold()
+                    terminal_settings
+                        .output_format
+                        .display(db, &display_config, diagnostics)
                 )?;
+                stdout.flush()?;
             }
-            diagnostics => {
-                let diagnostics_count = diagnostics.len();
+        }
 
-                let stdout = self.printer.stream_for_details().lock();
+        if !is_human_readable || self.cancellation_token.is_cancelled() {
+            return Ok(());
+        }
 
-                // Only render diagnostics if they're going to be displayed, since doing
-                // so is expensive.
-                if stdout.is_enabled() {
-                    let mut stdout = BufWriter::new(stdout);
-                    let display_config = DisplayDiagnosticConfig::new("ty")
-                        .color(colored::control::SHOULD_COLORIZE.should_colorize())
-                        .with_cancellation_token(Some(self.cancellation_token.clone()))
-                        .context(0);
+        let diagnostics_count = diagnostics.len();
+        let show_fixes = matches!(self.mode, MainLoopMode::Fix(FixMode::ApplyFixes));
 
-                    write!(
-                        stdout,
-                        "{}",
-                        terminal_settings
-                            .output_format
-                            .display(db, &display_config, diagnostics)
-                    )?;
-                    stdout.flush()?;
-                }
+        if diagnostics.is_empty() && (!show_fixes || fixed == 0) {
+            writeln!(
+                self.printer.stream_for_success_summary(),
+                "{}",
+                "All checks passed!".green().bold()
+            )?;
+        } else if show_fixes {
+            let total = fixed + diagnostics_count;
+            writeln!(
+                self.printer.stream_for_failure_summary(),
+                "Found {total} diagnostic{} \
+                 ({fixed} fixed, {diagnostics_count} remaining).",
+                if total == 1 { "" } else { "s" }
+            )?;
+        } else {
+            writeln!(
+                self.printer.stream_for_failure_summary(),
+                "Found {} diagnostic{}",
+                diagnostics_count,
+                if diagnostics_count > 1 { "s" } else { "" }
+            )?;
+        }
 
-                if !self.cancellation_token.is_cancelled() && is_human_readable {
-                    if let Some(fixed) = fixed_diagnostics {
-                        let total = fixed + diagnostics_count;
-                        writeln!(
-                            self.printer.stream_for_failure_summary(),
-                            "Found {total} diagnostic{} \
-                            ({fixed} fixed, {diagnostics_count} remaining).",
-                            if total == 1 { "" } else { "s" }
-                        )?;
-                    } else {
-                        writeln!(
-                            self.printer.stream_for_failure_summary(),
-                            "Found {} diagnostic{}",
-                            diagnostics_count,
-                            if diagnostics_count > 1 { "s" } else { "" }
-                        )?;
-                    }
-                }
-            }
+        if matches!(self.mode, MainLoopMode::Fix(FixMode::AddIgnore)) {
+            writeln!(
+                self.printer.stream_for_failure_summary(),
+                "Added {fixed} ignore comment{}",
+                if fixed > 1 { "s" } else { "" }
+            )?;
         }
 
         Ok(())
