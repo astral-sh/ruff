@@ -38,7 +38,9 @@ use ty_project::{
     UseUv, UvSyncProgress, UvWorkspace, watch,
 };
 use ty_project::{ProjectDatabase, ProjectMetadata, ProjectReloadResult};
-use ty_python_semantic::{FixAllResult, fix_all_diagnostics, suppress_all_diagnostics};
+use ty_python_semantic::{
+    FixAllResult, FixProgress, fix_all_diagnostics, suppress_all_diagnostics,
+};
 use ty_static::EnvVars;
 
 use crate::args::{CheckCommand, Command, ExplainCommand, HelpFormat};
@@ -442,13 +444,18 @@ impl MainLoop {
                     self.sync_progress = None;
                     let db = db.clone();
                     let sender = self.sender.clone();
-                    let progress = CheckProgress::new(self.progress.clone());
+                    let (progress, errors) = if let Some(recheck) = &mut recheck {
+                        let progress = recheck
+                            .progress
+                            .take()
+                            .unwrap_or_else(|| CheckProgress::new(self.progress.clone()));
+                        progress.bar.set_message("Rechecking");
 
-                    // Keep the errors in case a uv wakeup restarts this check without changes.
-                    let errors = recheck
-                        .as_ref()
-                        .map(|recheck| recheck.errors.clone())
-                        .unwrap_or_default();
+                        // Keep the errors in case a uv wakeup restarts this check without changes.
+                        (progress, recheck.errors.clone())
+                    } else {
+                        (CheckProgress::new(self.progress.clone()), Vec::new())
+                    };
 
                     // Spawn a new task that checks the project. This needs to be done in a separate thread
                     // to prevent blocking the main loop here.
@@ -515,20 +522,25 @@ impl MainLoop {
                                     recheck.start.elapsed().as_secs_f64(),
                                 );
                             } else {
+                                let progress =
+                                    CheckProgress::for_fixes(self.progress.clone(), mode);
+                                let fix_progress = (!self.progress.is_hidden())
+                                    .then_some(&progress as &dyn FixProgress);
+
                                 let start = ruff_db::Instant::now();
                                 let outcome = match mode {
                                     FixMode::AddIgnore => suppress_all_diagnostics(
                                         db,
                                         result,
                                         &self.cancellation_token,
-                                        None,
+                                        fix_progress,
                                     ),
                                     FixMode::ApplyFixes => fix_all_diagnostics(
                                         db,
                                         result,
                                         Applicability::Safe,
                                         &self.cancellation_token,
-                                        None,
+                                        fix_progress,
                                     ),
                                 };
 
@@ -549,7 +561,11 @@ impl MainLoop {
                                         );
 
                                         fixed += count;
-                                        recheck = Some(Recheck { errors, start });
+                                        recheck = Some(Recheck {
+                                            errors,
+                                            start,
+                                            progress: Some(progress),
+                                        });
 
                                         revision += 1;
                                         request_check(&check_sender);
@@ -839,6 +855,8 @@ enum MainLoopMode {
 struct Recheck {
     errors: Vec<Diagnostic>,
     start: ruff_db::Instant,
+    /// Move the existing progress bar and its delay into the background check.
+    progress: Option<CheckProgress>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -891,13 +909,49 @@ struct CheckProgress {
     /// Show a spinner during indexing and a file count once the number of files to check is known.
     bar: indicatif::ProgressBar,
     multi_progress: indicatif::MultiProgress,
+    delay: Option<(crossbeam_channel::Sender<()>, std::thread::JoinHandle<()>)>,
 }
 
 impl CheckProgress {
     fn new(multi_progress: indicatif::MultiProgress) -> Self {
         Self {
-            bar: multi_progress.add(indicatif::ProgressBar::hidden()),
+            bar: multi_progress.add(indicatif::ProgressBar::new_spinner().with_message("Checking")),
             multi_progress,
+            delay: None,
+        }
+    }
+
+    fn for_fixes(multi_progress: indicatif::MultiProgress, mode: FixMode) -> Self {
+        let bar = indicatif::ProgressBar::hidden()
+            .with_style(indicatif::ProgressStyle::default_spinner())
+            .with_message(match mode {
+                FixMode::AddIgnore => "Adding ignores",
+                FixMode::ApplyFixes => "Fixing",
+            });
+
+        // Keep updating the hidden bar so that it shows the current phase and count
+        // if fixing and rechecking together take longer than a second.
+        let delay = (!multi_progress.is_hidden()).then(|| {
+            let (stop, receiver) = crossbeam_channel::bounded(0);
+            let bars = multi_progress.clone();
+            let bar = bar.clone();
+
+            let timer = std::thread::spawn(move || {
+                if matches!(
+                    receiver.recv_timeout(Duration::from_secs(1)),
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout)
+                ) {
+                    bars.add(bar).enable_steady_tick(Duration::from_millis(100));
+                }
+            });
+
+            (stop, timer)
+        });
+
+        Self {
+            bar,
+            multi_progress,
+            delay,
         }
     }
 
@@ -906,15 +960,48 @@ impl CheckProgress {
             return;
         }
 
-        self.bar
-            .set_style(indicatif::ProgressStyle::default_spinner());
         self.bar.set_message("Indexing files");
         self.bar.enable_steady_tick(Duration::from_millis(100));
     }
 }
 
+fn show_file_count(bar: &indicatif::ProgressBar, files: usize) {
+    bar.set_position(0);
+    bar.set_length(files as u64);
+    bar.set_style(
+        indicatif::ProgressStyle::with_template(
+            "{msg:8.dim} {wide_bar:.green/black.dim} {pos}/{len} files",
+        )
+        .unwrap()
+        .progress_chars("--"),
+    );
+    bar.force_draw();
+}
+
+impl FixProgress for CheckProgress {
+    fn start_fixing(&self, files: usize) {
+        show_file_count(&self.bar, files);
+    }
+
+    fn file_finished(&self) {
+        self.bar.inc(1);
+    }
+
+    fn start_writing(&self) {
+        self.bar
+            .set_style(indicatif::ProgressStyle::default_spinner());
+        self.bar.set_message("Writing changes");
+    }
+}
+
 impl Drop for CheckProgress {
     fn drop(&mut self) {
+        if let Some((stop, timer)) = self.delay.take() {
+            // Wake the timer and make sure it can't attach the bar after we clear it.
+            drop(stop);
+            let _ = timer.join();
+        }
+
         self.bar.finish_and_clear();
         self.multi_progress.remove(&self.bar);
     }
@@ -929,17 +1016,7 @@ struct CheckReporter<'a> {
 impl ProgressReporter for CheckReporter<'_> {
     fn set_files(&mut self, files: usize) {
         self.collector.set_files(files);
-
-        self.bar.set_length(files as u64);
-        self.bar.set_message("Checking");
-        self.bar.set_style(
-            indicatif::ProgressStyle::with_template(
-                "{msg:8.dim} {wide_bar:.green/black.dim} {pos}/{len} files",
-            )
-            .unwrap()
-            .progress_chars("--"),
-        );
-        self.bar.force_draw();
+        show_file_count(self.bar, files);
     }
 
     fn report_checked_file(&self, db: &ProjectDatabase, file: File, diagnostics: &[Diagnostic]) {
