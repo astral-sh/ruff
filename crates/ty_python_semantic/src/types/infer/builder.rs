@@ -8020,21 +8020,34 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 spec.resize(db, env, TupleLength::Fixed(elts.len())).ok()
             });
 
+        let mut annotated_elt_tys = annotated_tuple
+            .as_ref()
+            .into_iter()
+            .flat_map(|tuple| tuple.iter_element_types(db));
+        let has_starred = elts.iter().any(ast::Expr::is_starred_expr);
+        let promote = tuple_literal_needs_promotion(elts);
+
+        // Each expression supplies exactly one element of the final tuple, so use its
+        // type directly instead of looking it up again when constructing the tuple.
+        if !has_starred && !promote {
+            return Type::heterogeneous_tuple(
+                db,
+                env,
+                elts.iter().map(|elt| {
+                    self.infer_expression(elt, tcx.with_expected_type(annotated_elt_tys.next()))
+                }),
+            );
+        }
+
         // TODO: this is a simplification for now.
         //
         // It might be possible to use the type context where the annotation is not a pure-homogeneous
         // tuple and the actual tuple has starred elements in it. It seems complex to reason about,
         // though, and unlikely to come up much.
-        let can_use_type_context =
-            is_homogeneous_tuple_annotation || elts.iter().all(|elt| !elt.is_starred_expr());
-
-        let annotated_elt_tys = annotated_tuple
-            .as_ref()
-            .map_or_default(|tuple| tuple.iter_element_types(self.db()).collect::<Vec<_>>());
-        let mut annotated_elt_tys = annotated_elt_tys.into_iter();
+        let can_use_type_context = is_homogeneous_tuple_annotation || !has_starred;
 
         for elt in elts {
-            let annotated_elt_ty = annotated_elt_tys.by_ref().next();
+            let annotated_elt_ty = annotated_elt_tys.next();
             let element_tcx = if can_use_type_context {
                 let expected = if elt.is_starred_expr() {
                     let expected_element = annotated_elt_ty.unwrap_or_else(Type::object);
@@ -8078,7 +8091,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         };
         let spec = sequence_from_literal_elements(
             elts,
-            tuple_literal_needs_promotion(elts),
+            promote,
             &inferred_type,
             &|expression, promote, known_length| {
                 // Starred-expression inference has already reported iteration errors.
