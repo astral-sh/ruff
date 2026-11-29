@@ -1,7 +1,10 @@
 use std::hash::{BuildHasher, Hash};
 
+use itertools::Either;
 use ruff_index::{FrozenIndexVec, IndexVec, newtype_index};
 use rustc_hash::FxBuildHasher;
+
+use crate::ExpressionNodeKey;
 
 /// A slice of 32-bit IDs stored at the narrowest width that fits every entry.
 #[derive(Debug, PartialEq, Eq, get_size2::GetSize)]
@@ -177,19 +180,113 @@ fn sort_and_deduplicate<K: Ord, V>(mut entries: Vec<(K, V)>) -> Vec<(K, V)> {
     entries
 }
 
-/// Compact immutable key-value entries that can share repeated values.
+/// The index of a scope's expression types. For nearby node indices, the slot's
+/// position gives us the key. Zero means the node has no expression type here,
+/// and every other slot holds a one-based index into the scope's value table.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-pub struct FrozenValueMap<K, V> {
-    entries: FrozenMap<K, FrozenValueIndex>,
+enum ExpressionEntries {
+    Sparse(FrozenMap<ExpressionNodeKey, FrozenValueIndex>),
+    Dense8 { first: u32, slots: Box<[u8]> },
+    Dense16 { first: u32, slots: Box<[u16]> },
+}
+
+impl ExpressionEntries {
+    fn from_sorted(
+        entries: Vec<(ExpressionNodeKey, FrozenValueIndex)>,
+        value_count: usize,
+    ) -> Self {
+        debug_assert!(entries.windows(2).all(|w| w[0].0 < w[1].0));
+        // Quoted annotations live in a separate range of node indices. Reject
+        // such gaps before allocating, even if the scope has only two entries.
+        if let Some(first) = entries.first().and_then(|(k, _)| k.index().as_u32())
+            && let Some(last) = entries.last().and_then(|(k, _)| k.index().as_u32())
+            && ((last - first) as usize) < entries.len().saturating_mul(2)
+        {
+            let width = (last - first) as usize + 1;
+            if u8::try_from(value_count).is_ok() {
+                return Self::Dense8 {
+                    first,
+                    slots: Self::slots(&entries, first, width),
+                };
+            }
+            if u16::try_from(value_count).is_ok() {
+                return Self::Dense16 {
+                    first,
+                    slots: Self::slots(&entries, first, width),
+                };
+            }
+        }
+        Self::Sparse(FrozenMap::from_sorted(entries))
+    }
+
+    fn slots<I: Copy + Default + TryFrom<u32>>(
+        entries: &[(ExpressionNodeKey, FrozenValueIndex)],
+        first: u32,
+        width: usize,
+    ) -> Box<[I]> {
+        let mut slots = vec![I::default(); width];
+        for &(key, value) in entries {
+            let node = key
+                .index()
+                .as_u32()
+                .expect("only indexed nodes enter a dense scope");
+            let Ok(encoded) = I::try_from(value.as_u32() + 1) else {
+                unreachable!("the slot width fits every value in the table");
+            };
+            slots[(node - first) as usize] = encoded;
+        }
+        slots.into_boxed_slice()
+    }
+
+    fn get(&self, key: &ExpressionNodeKey) -> Option<FrozenValueIndex> {
+        let encoded = match self {
+            Self::Sparse(entries) => return entries.get(key).copied(),
+            Self::Dense8 { first, slots } => {
+                let offset = key.index().as_u32()?.checked_sub(*first)?;
+                u32::from(*slots.get(offset as usize)?)
+            }
+            Self::Dense16 { first, slots } => {
+                let offset = key.index().as_u32()?.checked_sub(*first)?;
+                u32::from(*slots.get(offset as usize)?)
+            }
+        };
+        Some(FrozenValueIndex::from_u32(encoded.checked_sub(1)?))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (ExpressionNodeKey, FrozenValueIndex)> + '_ {
+        fn dense<I: Copy + Into<u32>>(
+            first: u32,
+            slots: &[I],
+        ) -> impl Iterator<Item = (ExpressionNodeKey, FrozenValueIndex)> + '_ {
+            (first..).zip(slots).filter_map(|(node, &slot)| {
+                let index = slot.into().checked_sub(1)?;
+                Some((
+                    ExpressionNodeKey::from_index(node.into()),
+                    FrozenValueIndex::from_u32(index),
+                ))
+            })
+        }
+
+        match self {
+            Self::Sparse(entries) => Either::Left(entries.iter().copied()),
+            Self::Dense8 { first, slots } => Either::Right(Either::Left(dense(*first, slots))),
+            Self::Dense16 { first, slots } => Either::Right(Either::Right(dense(*first, slots))),
+        }
+    }
+}
+
+/// Compact immutable expression types that share repeated values within a scope.
+#[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+pub struct FrozenExpressionMap<V> {
+    entries: ExpressionEntries,
     values: FrozenIndexVec<FrozenValueIndex, V>,
 }
 
-impl<K, V> FrozenValueMap<K, V> {
-    /// Freeze entries in strictly increasing key order. Assigning value indices in
-    /// that order gives equal maps the same representation for Salsa comparisons.
-    pub fn from_sorted(entries: impl IntoIterator<Item = (K, V)>) -> Self
+impl<V> FrozenExpressionMap<V> {
+    /// Assign indices in node order so equal maps have the same representation
+    /// for Salsa comparisons, including after cycle normalization.
+    pub fn from_sorted(entries: impl IntoIterator<Item = (ExpressionNodeKey, V)>) -> Self
     where
-        K: Ord,
         V: Copy + Eq + Hash,
     {
         // Keep only the most recent index per hash bucket. This costs 1 KiB of
@@ -214,52 +311,46 @@ impl<K, V> FrozenValueMap<K, V> {
             })
             .collect();
         Self {
-            entries: FrozenMap::from_sorted(entries),
+            entries: ExpressionEntries::from_sorted(entries, values.len()),
             values: values.into(),
         }
     }
 
-    pub fn get(&self, key: &K) -> Option<&V>
-    where
-        K: Ord,
-    {
-        self.entries.get(key).map(|index| &self.values[*index])
+    pub fn get(&self, key: &ExpressionNodeKey) -> Option<&V> {
+        self.entries.get(key).map(|index| &self.values[index])
     }
 
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (K, V)> + ExactSizeIterator + '_
+    pub fn iter(&self) -> impl Iterator<Item = (ExpressionNodeKey, V)> + '_
     where
-        K: Copy,
         V: Copy,
     {
         self.entries
             .iter()
-            .map(|(key, index)| (*key, self.values[*index]))
+            .map(|(key, index)| (key, self.values[index]))
     }
 
     pub fn map_values<F>(&mut self, mut map: F)
     where
-        K: Copy + Ord,
         V: Copy + Eq + Hash,
-        F: FnMut(K, V) -> V,
+        F: FnMut(ExpressionNodeKey, V) -> V,
     {
         *self = Self::from_sorted(self.iter().map(|(key, value)| (key, map(key, value))));
     }
 }
 
-impl<K, V> FromIterator<(K, V)> for FrozenValueMap<K, V>
+impl<V> FromIterator<(ExpressionNodeKey, V)> for FrozenExpressionMap<V>
 where
-    K: Ord,
     V: Copy + Eq + Hash,
 {
-    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
+    fn from_iter<T: IntoIterator<Item = (ExpressionNodeKey, V)>>(iter: T) -> Self {
         Self::from_sorted(sort_and_deduplicate(iter.into_iter().collect()))
     }
 }
 
-impl<K, V> Default for FrozenValueMap<K, V> {
+impl<V> Default for FrozenExpressionMap<V> {
     fn default() -> Self {
         Self {
-            entries: FrozenMap::default(),
+            entries: ExpressionEntries::Sparse(FrozenMap::default()),
             values: IndexVec::new().into(),
         }
     }
@@ -312,7 +403,8 @@ impl<K> Default for FrozenSet<K> {
 mod tests {
     use std::assert_matches;
 
-    use super::{FrozenMap, FrozenValueMap, PackedIds};
+    use super::{ExpressionEntries, FrozenExpressionMap, FrozenMap, PackedIds};
+    use crate::ExpressionNodeKey;
 
     #[test]
     fn packed_ids_preserve_values_at_width_boundaries() {
@@ -354,21 +446,78 @@ mod tests {
         );
     }
 
+    fn node(index: u32) -> ExpressionNodeKey {
+        ExpressionNodeKey::from_index(index.into())
+    }
+
     #[test]
-    fn frozen_value_map_deduplicates_values() {
-        let map = FrozenValueMap::from_iter([(3, [1; 4]), (1, [2; 4]), (2, [1; 4])]);
+    fn dense_scope_preserves_gaps_and_boundaries() {
+        let entries = [(node(42), 9u32), (node(43), 5), (node(47), 9)];
+        let map = FrozenExpressionMap::from_sorted(entries);
+        assert_matches!(map.entries, ExpressionEntries::Dense8 { .. });
+        assert_eq!(map.get(&node(41)), None);
+        assert_eq!(map.get(&node(42)), Some(&9));
+        assert_eq!(map.get(&node(44)), None);
+        assert_eq!(map.get(&node(47)), Some(&9));
+        assert_eq!(map.get(&node(48)), None);
+        assert!(map.iter().eq(entries));
+        let empty = FrozenExpressionMap::<u32>::from_sorted([]);
+        assert_eq!(empty, FrozenExpressionMap::default());
+        assert_eq!(empty.get(&node(42)), None);
+    }
+
+    #[test]
+    fn sparse_scope_avoids_allocating_for_quoted_annotation_gaps() {
+        let annotation_start = 1 << 30;
+        let entries = [(node(2), 1), (node(annotation_start + 2), 2)];
+        let map = FrozenExpressionMap::from_sorted(entries);
+        assert_matches!(map.entries, ExpressionEntries::Sparse(_));
+        assert_eq!(map.get(&node(3)), None);
+        assert!(map.iter().eq(entries));
+        assert_eq!(map.get(&node(annotation_start + 2)), Some(&2));
+    }
+
+    #[test]
+    fn scope_value_width_and_normalization_follow_the_value_table() {
+        let make = |n: u32| FrozenExpressionMap::from_sorted((0..n).map(|i| (node(i), i)));
+        let narrow = make(255);
+        assert_matches!(narrow.entries, ExpressionEntries::Dense8 { .. });
+        assert_eq!(narrow.get(&node(254)), Some(&254));
+        let mut wider = make(256);
+        assert_matches!(wider.entries, ExpressionEntries::Dense16 { .. });
+        assert_eq!(wider.get(&node(255)), Some(&255));
+        wider.map_values(|_, _| 0);
+        assert_matches!(wider.entries, ExpressionEntries::Dense8 { .. });
+        assert!(wider.iter().eq((0..256).map(|i| (node(i), 0))));
+        wider.map_values(|key, _| key.index().as_u32().unwrap());
+        assert_eq!(wider, make(256));
+        let largest = make(65_535);
+        assert_matches!(largest.entries, ExpressionEntries::Dense16 { .. });
+        assert_eq!(largest.get(&node(65_534)), Some(&65_534));
+        let wide = make(65_536);
+        assert_matches!(wide.entries, ExpressionEntries::Sparse(_));
+        assert_eq!(wide.get(&node(65_535)), Some(&65_535));
+    }
+
+    #[test]
+    fn frozen_expression_map_deduplicates_values() {
+        let map = FrozenExpressionMap::from_iter([
+            (node(3), [1; 4]),
+            (node(1), [2; 4]),
+            (node(2), [1; 4]),
+        ]);
 
         assert_eq!(map.values.len(), 2);
-        assert_eq!(map.get(&1), Some(&[2; 4]));
-        assert_eq!(map.get(&2), Some(&[1; 4]));
+        assert_eq!(map.get(&node(1)), Some(&[2; 4]));
+        assert_eq!(map.get(&node(2)), Some(&[1; 4]));
         assert_eq!(
             map.iter().collect::<Vec<_>>(),
-            vec![(1, [2; 4]), (2, [1; 4]), (3, [1; 4])]
+            vec![(node(1), [2; 4]), (node(2), [1; 4]), (node(3), [1; 4])]
         );
     }
 
     #[test]
-    fn frozen_value_map_preserves_values_on_hash_collisions() {
+    fn frozen_expression_map_preserves_values_on_hash_collisions() {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         struct Value(u8);
 
@@ -380,8 +529,8 @@ mod tests {
 
         let a = Value(1);
         let b = Value(2);
-        let entries = [(0, a), (1, a), (2, b), (3, a)];
-        let mut map = FrozenValueMap::from_sorted(entries);
+        let entries = [(node(0), a), (node(1), a), (node(2), b), (node(3), a)];
+        let mut map = FrozenExpressionMap::from_sorted(entries);
         assert_eq!(map.values.len(), 3);
         assert!(map.iter().eq(entries));
         for (key, value) in entries {
@@ -389,38 +538,51 @@ mod tests {
         }
 
         // Cycle normalization can assign different types to nodes that shared a value.
-        map.map_values(|key, value| if key == 1 { b } else { value });
+        map.map_values(|key, value| if key == node(1) { b } else { value });
         assert_eq!(
             map,
-            FrozenValueMap::from_sorted([(0, a), (1, b), (2, b), (3, a)])
+            FrozenExpressionMap::from_sorted([
+                (node(0), a),
+                (node(1), b),
+                (node(2), b),
+                (node(3), a)
+            ])
         );
     }
 
     #[test]
-    fn frozen_value_map_preserves_last_value_for_duplicate_keys() {
-        let map = FrozenValueMap::from_iter([(2, 20), (1, 10), (1, 11)]);
+    fn frozen_expression_map_preserves_last_value_for_duplicate_keys() {
+        let map = FrozenExpressionMap::from_iter([(node(2), 20), (node(1), 10), (node(1), 11)]);
 
-        assert_eq!(map.iter().collect::<Vec<_>>(), vec![(1, 11), (2, 20)]);
+        assert_eq!(
+            map.iter().collect::<Vec<_>>(),
+            vec![(node(1), 11), (node(2), 20)]
+        );
     }
 
     #[test]
-    fn frozen_value_map_updates_and_rededuplicates_values() {
-        let mut map = FrozenValueMap::from_iter([(1, 10), (2, 20), (3, 30)]);
+    fn frozen_expression_map_updates_and_rededuplicates_values() {
+        let mut map = FrozenExpressionMap::from_iter([(node(1), 10), (node(2), 20), (node(3), 30)]);
 
         map.map_values(|_, _| 42);
 
         assert_eq!(&map.values.raw, &[42]);
         assert_eq!(
             map.iter().collect::<Vec<_>>(),
-            vec![(1, 42), (2, 42), (3, 42)]
+            vec![(node(1), 42), (node(2), 42), (node(3), 42)]
         );
     }
 
     #[test]
-    fn frozen_value_map_uses_less_heap_for_repeated_large_values() {
-        let entries = [(1, [1; 8]), (2, [1; 8]), (3, [1; 8]), (4, [2; 8])];
+    fn frozen_expression_map_uses_less_heap_for_repeated_large_values() {
+        let entries = [
+            (node(1), [1; 8]),
+            (node(2), [1; 8]),
+            (node(3), [1; 8]),
+            (node(4), [2; 8]),
+        ];
         let direct = FrozenMap::from_iter(entries);
-        let deduplicated = FrozenValueMap::from_iter(entries);
+        let deduplicated = FrozenExpressionMap::from_iter(entries);
 
         assert!(
             ruff_memory_usage::heap_size(&deduplicated) < ruff_memory_usage::heap_size(&direct)

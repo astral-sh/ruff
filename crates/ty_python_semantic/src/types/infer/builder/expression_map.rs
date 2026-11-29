@@ -139,7 +139,7 @@ mod tests {
     use ruff_db::system::DbWithWritableSystem as _;
     use ruff_python_ast as ast;
     use ruff_text_size::TextRange;
-    use ty_python_core::frozen::FrozenValueMap;
+    use ty_python_core::frozen::FrozenExpressionMap;
     use ty_python_core::{
         ExpressionNodeKey, ProgramFile, Truthiness, global_scope, semantic_index,
     };
@@ -191,8 +191,8 @@ mod tests {
         assert!(reversed.spill.is_some());
 
         assert_eq!(
-            FrozenValueMap::from_sorted(sorted.into_sorted()),
-            FrozenValueMap::from_sorted(reversed.into_sorted())
+            FrozenExpressionMap::from_sorted(sorted.into_sorted()),
+            FrozenExpressionMap::from_sorted(reversed.into_sorted())
         );
     }
 

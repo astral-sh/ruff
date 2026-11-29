@@ -51,7 +51,7 @@ use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashMap;
 use salsa;
 use salsa::plumbing::AsId;
-pub(super) use ty_python_core::frozen::{FrozenMap, FrozenSet, FrozenValueMap};
+pub(super) use ty_python_core::frozen::{FrozenExpressionMap, FrozenMap, FrozenSet};
 
 use crate::types::context::InferContextResult;
 use crate::types::diagnostic::TypeCheckDiagnostics;
@@ -1020,7 +1020,7 @@ impl<'db> InferenceRegion<'db> {
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct ScopeInference<'db> {
     /// The types of every expression in this region.
-    expressions: FrozenValueMap<ExpressionNodeKey, Type<'db>>,
+    expressions: FrozenExpressionMap<Type<'db>>,
 
     /// The extra data that is only present for few inference regions.
     extra: Option<Box<ScopeInferenceExtra<'db>>>,
@@ -1077,7 +1077,7 @@ impl<'db> ScopeInference<'db> {
                 return_type: Some(cycle_recovery),
                 ..ScopeInferenceExtra::default()
             })),
-            expressions: FrozenValueMap::default(),
+            expressions: FrozenExpressionMap::default(),
         }
     }
 

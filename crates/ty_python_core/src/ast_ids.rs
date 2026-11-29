@@ -431,7 +431,12 @@ pub(crate) mod node_key {
     pub struct ExpressionNodeKey(NodeKey);
 
     impl ExpressionNodeKey {
-        pub(super) fn index(self) -> ast::NodeIndex {
+        /// Rebuild a key for a node that was present when the scope's type map was frozen.
+        pub(crate) fn from_index(index: ast::NodeIndex) -> Self {
+            Self(NodeKey::from_index(index))
+        }
+
+        pub(crate) fn index(self) -> ast::NodeIndex {
             self.0.index()
         }
     }

@@ -30,7 +30,7 @@ use ty_python_core::statement::StatementInner;
 use super::{
     CollectionUseConstraints, DeferredAndUndecorated, DefinitionInference,
     DefinitionInferenceExtra, DefinitionTypes, ExpressionInference, ExpressionInferenceExtra,
-    FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference, InferenceRegion,
+    FrozenExpressionMap, FrozenMap, FrozenSet, FunctionDecoratorInference, InferenceRegion,
     OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra, infer_deferred_types,
     infer_definition_types, infer_expression_types, infer_unpack_types,
 };
@@ -13148,7 +13148,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         });
 
         ScopeInference {
-            expressions: FrozenValueMap::from_sorted(expressions.into_sorted()),
+            expressions: FrozenExpressionMap::from_sorted(expressions.into_sorted()),
             extra,
         }
     }

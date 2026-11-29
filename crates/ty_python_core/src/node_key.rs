@@ -7,6 +7,10 @@ use crate::ast_node_ref::AstNodeRef;
 pub struct NodeKey(NodeIndex);
 
 impl NodeKey {
+    pub(crate) fn from_index(index: NodeIndex) -> Self {
+        Self(index)
+    }
+
     /// Returns the index of the AST node.
     pub fn index(self) -> NodeIndex {
         self.0
