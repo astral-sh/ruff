@@ -176,19 +176,19 @@ impl SymbolReverseTable {
         &self,
         symbols: &IndexVec<ScopedSymbolId, Symbol>,
         name: &str,
+        hash: u64,
     ) -> Option<ScopedSymbolId> {
-        self.0
-            .find(Self::hash_name(name), |id| symbols[*id].name == name)
-            .copied()
+        self.0.find(hash, |id| symbols[*id].name == name).copied()
     }
 
     fn entry<'a>(
         &'a mut self,
         symbols: &IndexVec<ScopedSymbolId, Symbol>,
         name: &Name,
+        hash: u64,
     ) -> Entry<'a, ScopedSymbolId> {
         self.0.entry(
-            Self::hash_name(name),
+            hash,
             |id| &symbols[*id].name == name,
             |id| Self::hash_name(&symbols[*id].name),
         )
@@ -212,8 +212,8 @@ impl SymbolReverseTable {
 struct SmallSymbolIndex([u16; 8]);
 
 impl SmallSymbolIndex {
-    fn bucket(name: &str) -> usize {
-        (SymbolReverseTable::hash_name(name) % 8) as usize
+    fn bucket(hash: u64) -> usize {
+        (hash % 8) as usize
     }
 
     fn symbol_id(
@@ -276,11 +276,15 @@ impl SymbolTable {
 
     /// Look up the ID of a symbol by its name.
     pub(crate) fn symbol_id(&self, name: &str) -> Option<ScopedSymbolId> {
+        self.symbol_id_hashed(name, SymbolReverseTable::hash_name(name))
+    }
+
+    fn symbol_id_hashed(&self, name: &str, hash: u64) -> Option<ScopedSymbolId> {
         match &self.reverse {
             SymbolIndex::Small(index) => {
-                index.symbol_id(&self.symbols, name, SmallSymbolIndex::bucket(name))
+                index.symbol_id(&self.symbols, name, SmallSymbolIndex::bucket(hash))
             }
-            SymbolIndex::Large(index) => index.symbol_id(&self.symbols, name),
+            SymbolIndex::Large(index) => index.symbol_id(&self.symbols, name, hash),
         }
     }
 
@@ -305,12 +309,61 @@ impl std::fmt::Debug for SymbolTable {
     }
 }
 
+/// A one-hash Bloom filter over every name in a scope, including unbound symbols
+/// that can carry narrowing constraints. Two words keep the builder's alignment unchanged.
+#[derive(Debug, Default)]
+struct NameFilter([u64; 2]);
+
+impl NameFilter {
+    fn bit(hash: u64) -> (usize, u64) {
+        let bucket = (hash % 128) as usize;
+        (bucket / 64, 1 << (bucket % 64))
+    }
+
+    fn insert(&mut self, hash: u64) {
+        let (word, bit) = Self::bit(hash);
+        self.0[word] |= bit;
+    }
+
+    fn may_contain(&self, hash: u64) -> bool {
+        let (word, bit) = Self::bit(hash);
+        self.0[word] & bit != 0
+    }
+
+    fn is_disjoint(&self, other: &Self) -> bool {
+        (self.0[0] & other.0[0]) | (self.0[1] & other.0[1]) == 0
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct SymbolTableBuilder {
     table: SymbolTable,
+    names: NameFilter,
 }
 
 impl SymbolTableBuilder {
+    /// Pair each nested symbol with the ID of the same name in this scope.
+    /// A shared bit may be a collision, so only an exact name match yields a pair.
+    pub(super) fn shared_symbols<'a>(
+        &'a self,
+        nested: &'a Self,
+    ) -> impl Iterator<Item = (&'a Symbol, ScopedSymbolId)> {
+        let symbols = if self.names.is_disjoint(&nested.names) {
+            [].iter()
+        } else {
+            nested.iter()
+        };
+        symbols.filter_map(move |symbol| {
+            let name = symbol.name();
+            let hash = SymbolReverseTable::hash_name(name);
+            if !self.names.may_contain(hash) {
+                return None;
+            }
+            let id = self.table.symbol_id_hashed(name, hash)?;
+            Some((symbol, id))
+        })
+    }
+
     /// Reuse an existing symbol without allocating or copying its name.
     pub(super) fn add_name(&mut self, name: &Name) -> (ScopedSymbolId, bool) {
         self.insert(Cow::Borrowed(name), SymbolFlags::empty())
@@ -323,9 +376,10 @@ impl SymbolTableBuilder {
 
     fn insert(&mut self, name: Cow<'_, Name>, flags: SymbolFlags) -> (ScopedSymbolId, bool) {
         let SymbolTable { symbols, reverse } = &mut self.table;
+        let hash = SymbolReverseTable::hash_name(&name);
         let table = match reverse {
             SymbolIndex::Small(index) => {
-                let bucket = SmallSymbolIndex::bucket(name.as_str());
+                let bucket = SmallSymbolIndex::bucket(hash);
                 if let Some(id) = index.symbol_id(symbols, name.as_str(), bucket) {
                     symbols[id].flags.insert(flags);
                     return (id, false);
@@ -337,6 +391,7 @@ impl SymbolTableBuilder {
                         flags,
                     });
                     index.0[bucket] |= 1 << id.as_u32();
+                    self.names.insert(hash);
                     return (id, true);
                 }
 
@@ -351,7 +406,7 @@ impl SymbolTableBuilder {
             SymbolIndex::Large(table) => table,
         };
 
-        match table.entry(symbols, &name) {
+        match table.entry(symbols, &name, hash) {
             Entry::Occupied(entry) => {
                 let id = *entry.get();
                 symbols[id].flags.insert(flags);
@@ -363,6 +418,7 @@ impl SymbolTableBuilder {
                     flags,
                 });
                 entry.insert(id);
+                self.names.insert(hash);
                 (id, true)
             }
         }
@@ -395,6 +451,23 @@ impl DerefMut for SymbolTableBuilder {
 #[cfg(test)]
 mod tests {
     use super::{Name, Symbol, SymbolFlags, SymbolTableBuilder};
+
+    #[test]
+    fn shared_symbols_match_exact_names() {
+        // 129 distinct names guarantee a collision in the 128-bit filter.
+        let mut many = SymbolTableBuilder::default();
+        for i in 0..129 {
+            many.add_name(&Name::from(format!("α{i}").as_str()));
+        }
+
+        for (id, symbol) in many.symbols.iter_enumerated() {
+            let mut one = SymbolTableBuilder::default();
+            let (only, _) = one.add(symbol.clone());
+            // Exercise both reverse indexes, including misses that share a bit with a hit.
+            assert!(one.shared_symbols(&many).eq([(symbol, only)]));
+            assert!(many.shared_symbols(&one).eq([(one.symbol(only), id)]));
+        }
+    }
 
     #[test]
     fn symbol_ids_survive_collisions_and_growth() {

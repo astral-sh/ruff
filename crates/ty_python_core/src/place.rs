@@ -395,6 +395,13 @@ impl PlaceTableBuilder {
         self.symbols.iter()
     }
 
+    pub(super) fn shared_symbols<'a>(
+        &'a self,
+        nested: &'a Self,
+    ) -> impl Iterator<Item = (&'a Symbol, ScopedSymbolId)> {
+        self.symbols.shared_symbols(&nested.symbols)
+    }
+
     /// Add an unmarked symbol, taking ownership of a name only on its first occurrence.
     pub(crate) fn add_name(&mut self, name: &ast::name::Name) -> (ScopedSymbolId, bool) {
         self.symbols.add_name(name)

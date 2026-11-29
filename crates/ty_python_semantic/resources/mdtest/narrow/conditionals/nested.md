@@ -432,6 +432,24 @@ def f():
         [reveal_type(l[0]) for _ in range(1)]  # revealed: str
 ```
 
+### Narrowing through forwarding declarations
+
+A lazy function can retain a constraint from an intermediate scope that declares a name
+`nonlocal` without assigning to it. A module binding can still change after the function is defined.
+
+```py
+global_value: str | None = "g"
+
+def outer(value: str | None):
+    def middle():
+        global global_value
+        nonlocal value
+        if value is not None and global_value is not None:
+            def read():
+                reveal_type(value)  # revealed: str
+                reveal_type(global_value)  # revealed: str | None
+```
+
 ### Narrowing constraints introduced in multiple scopes
 
 ```py

@@ -718,26 +718,19 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             let enclosing_scope_kind = self.scopes[enclosing_scope_id].kind();
             let enclosing_place_table = &self.place_tables[enclosing_scope_id];
 
-            // We don't record lazy snapshots of attributes or subscripts, because these are difficult to track as they modify.
-            for nested_symbol in self.place_tables[popped_scope_id].symbols() {
-                // For the same reason, we don't snapshot bindings owned by `global`/`nonlocal`
-                // forwarding declarations here; `snapshot_enclosing_state` stores only a
-                // constraint for those symbols. Also, if the enclosing scope allows its members to
-                // be modified from elsewhere, the snapshot will not be recorded.
-                // Lazy annotation scopes that can see class names look up their bindings when evaluated.
-                if self.scopes[enclosing_scope_id].kind().is_module() {
-                    continue;
-                }
+            // Module bindings can change after a lazy scope is defined.
+            if enclosing_scope_kind.is_module() {
+                continue;
+            }
 
-                // Skip this place if this enclosing scope doesn't contain any bindings for it.
-                // Note that even if this place is bound in the popped scope,
-                // it may refer to the enclosing scope bindings
-                // so we also need to snapshot the bindings of the enclosing scope.
-                let Some(enclosed_symbol_id) =
-                    enclosing_place_table.symbol_id(nested_symbol.name())
-                else {
-                    continue;
-                };
+            // Only symbols participate because writes to attributes and subscripts are
+            // difficult to track. Even a symbol bound in the nested scope can refer to an
+            // enclosing binding. For `global` and `nonlocal` forwarding declarations,
+            // `snapshot_enclosing_state` stores only a constraint. Lazy annotation scopes
+            // that can see class names look up their bindings when evaluated.
+            for (nested_symbol, enclosed_symbol_id) in
+                enclosing_place_table.shared_symbols(&self.place_tables[popped_scope_id])
+            {
                 let enclosing_place = enclosing_place_table.symbol(enclosed_symbol_id);
                 if !enclosing_place.is_bound() {
                     // If the bound scope of a place can be modified from elsewhere, the snapshot will not be recorded.
