@@ -12,6 +12,15 @@ reveal_type({})  # revealed: dict[Unknown, Unknown]
 reveal_type({1: 1, 2: 1})  # revealed: dict[int, int]
 ```
 
+## Union context
+
+A union can supply type context for a nested literal when only its dictionary member matches.
+
+```py
+data: None | dict[str, list[int | str]] = {"values": [1]}
+reveal_type(data)  # revealed: dict[str, list[int | str]]
+```
+
 ## Dict of tuples
 
 ```py

@@ -8240,27 +8240,26 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     return ty;
                 }
             } else if let Type::Union(union) = annotation {
-                let union_elements = union.elements(self.db());
-                let mut typed_dicts = Vec::new();
-                let mut has_dict_compatible_fallback = false;
+                let elements = union
+                    .elements(db)
+                    .iter()
+                    .map(|element| element.resolve_type_alias(db));
+                let typed_dicts = elements
+                    .clone()
+                    .filter_map(Type::as_typed_dict)
+                    .collect_vec();
 
-                for element in union_elements {
-                    let element = element.resolve_type_alias(db);
-
-                    if let Some(typed_dict) = element.as_typed_dict() {
-                        typed_dicts.push(typed_dict);
-                    } else if !has_dict_compatible_fallback {
-                        // Suppress `TypedDict` diagnostics only if this literal is assignable to
-                        // the non-`TypedDict` arm of the union.
-                        let mut speculative_builder = self.speculate();
-                        has_dict_compatible_fallback = speculative_builder
-                            .infer_dict_expression(dict, tcx.with_expected_type(Some(element)))
-                            .is_assignable_to(db, env, element);
-                    }
-                }
-
+                // A compatible fallback only affects diagnostics for a single `TypedDict`.
+                // With zero or multiple candidates, inferring the literal for each fallback
+                // would duplicate work without affecting which branch we take.
                 if let [typed_dict] = typed_dicts.as_slice()
-                    && !has_dict_compatible_fallback
+                    && !elements
+                        .filter(|element| !element.is_typed_dict())
+                        .any(|element| {
+                            self.speculate()
+                                .infer_dict_expression(dict, tcx.with_expected_type(Some(element)))
+                                .is_assignable_to(db, env, element)
+                        })
                 {
                     if let Some(ty) = self.infer_typed_dict_expression(
                         dict,
