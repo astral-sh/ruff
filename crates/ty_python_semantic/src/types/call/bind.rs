@@ -6441,6 +6441,10 @@ struct CheckedCall<'db> {
 
 /// Solve and validate one overload. Errors refer to argument indices, so each
 /// caller can report them at its own source location. On a cycle, check locally.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "Salsa supplies None on cycles and duplicates this attribute on the generated wrapper"
+)]
 #[salsa::tracked(
     returns(as_ref),
     cycle_result=|_, _, _| None,
