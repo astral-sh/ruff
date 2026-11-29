@@ -3843,6 +3843,7 @@ pub(super) fn has_all_protocol_members_defined<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
+    receiver: Type<'db>,
     protocol: ProtocolInstanceType<'db>,
 ) -> bool {
     let target_interface = protocol.interface(db);
@@ -3886,6 +3887,28 @@ pub(super) fn has_all_protocol_members_defined<'db>(
                 })
         }
         _ => target_interface.members(db).all(|member| {
+            // For an ordinary instance method, `protocol_member_read_type` binds the class
+            // descriptor with an undefined instance fallback. Descriptor binding preserves
+            // definedness, so we can check the raw class member here. Neither an instance
+            // attribute nor `__getattr__` can supply a missing method. Keep the general lookup
+            // for callbacks and when a type variable's bound differs from its receiver.
+            if matches!(ty, Type::NominalInstance(_) | Type::LiteralValue(_))
+                && ty == receiver
+                && member.is_instance_method()
+                && member.name() != "__call__"
+            {
+                let key = MemberLookupKey::new(
+                    db,
+                    env.program(db),
+                    ty,
+                    member.name(),
+                    MemberLookupPolicy::NO_INSTANCE_FALLBACK,
+                );
+                return Type::instance_lookup_class_member_with_policy(db, env, key, ty)
+                    .place
+                    .is_definitely_bound();
+            }
+
             ty.member_lookup_with_policy(
                 db,
                 env,
