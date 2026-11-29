@@ -572,6 +572,54 @@ def f(x: A):
     assert_type(x[0], object)
 ```
 
+## Materializing a recursive alias nested in its own argument
+
+In `Node[Node[Any]]`, the inner node comes from the type argument. Its payload materializes to
+`object` even when the outer node is still being visited. The recursive child, in contrast, wraps
+the payload in another `list` each time it unfolds.
+
+```py
+from typing import Any
+from ty_extensions import Bottom, Top
+
+type Node[T] = tuple[T, tuple[Node[list[T]], ...]]
+
+def nested(node: Top[Node[Node[Any]]]) -> int:
+    return node[0][0]  # error: [invalid-explicit-return] "expected `int`, found `object`"
+
+def static(node: Top[Node[Node[int]]]) -> int:
+    return node[0][0]  # no diagnostic
+
+def bottom(node: Bottom[Node[Node[Any]]]):
+    reveal_type(node[0][0])  # revealed: Never
+```
+
+A dictionary alongside the nested node can cause us to materialize `Node[Any]` first. Switching the
+order of these tuple elements leaves the payload type unchanged.
+
+```py
+def dictionary_first(pair: Top[tuple[dict[Any, Node[Any]], Node[Node[Any]]]]) -> int:
+    return pair[1][0][0]  # error: [invalid-explicit-return] "expected `int`, found `object`"
+
+def dictionary_last(pair: Top[tuple[Node[Node[Any]], dict[Any, Node[Any]]]]) -> int:
+    return pair[0][0][0]  # error: [invalid-explicit-return] "expected `int`, found `object`"
+```
+
+## Materializing an alias inside a tuple argument
+
+The dictionary's second argument is still materialized after its `Any` key requires a top
+materialization. A later reference to the same node can reuse that result through another tuple.
+
+```py
+from typing import Any
+from ty_extensions import Top
+
+type Node[T] = tuple[T, tuple[Node[list[T]], ...]]
+
+def payload(pair: Top[tuple[dict[Any, Node[Any]], Node[tuple[Node[Any]]]]]) -> int:
+    return pair[1][0][0][0]  # error: [invalid-explicit-return] "expected `int`, found `object`"
+```
+
 ## Recursive tuple elements in a protocol
 
 Each element of `A` must be both another `A` and an `Items`. We can inspect an element without

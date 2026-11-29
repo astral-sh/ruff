@@ -1652,7 +1652,13 @@ impl<'db> Specialization<'db> {
                     }
                 }
                 TypeVarVariance::Invariant => {
-                    has_unsimplified_dynamic_typevar |= *has_dynamic_type;
+                    if has_unsimplified_dynamic_typevar {
+                        // A later sibling may reuse this result at a recursive reference.
+                        // Only the equivalence check is redundant once the marker is set.
+                        LazyCell::force(&top_materialization);
+                    } else {
+                        has_unsimplified_dynamic_typevar = *has_dynamic_type;
+                    }
                     vartype
                 }
             }

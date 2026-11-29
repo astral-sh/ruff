@@ -1067,11 +1067,14 @@ impl<'db, Tag> TypeTransformer<'db, Tag> {
         ty: Type<'db>,
         compute: impl FnOnce() -> Type<'db>,
     ) -> Type<'db> {
-        self.visit_type_with_cycle_fallback(db, ty, compute, |_| Some(ty), |_| true)
+        self.visit_type_with_cycle_fallback(db, ty, compute, |_| false, |_| Some(ty), |_| true)
     }
 
     /// Transform a type with a caller-selected cycle fallback and cache policy.
     ///
+    /// `descend` may allow a different type with the same identity to be visited. The
+    /// caller must ensure that every such visit gets strictly smaller. An exact match
+    /// always takes the cycle fallback.
     /// `cycle_fallback` receives the active type whose identity matched the input type.
     /// Returning `None` recomputes an active type without caching that
     /// recursive visit. The caller must ensure that another guard closes the recursion.
@@ -1081,10 +1084,11 @@ impl<'db, Tag> TypeTransformer<'db, Tag> {
         db: &'db dyn Db,
         ty: Type<'db>,
         compute: impl FnOnce() -> Type<'db>,
+        descend: impl FnOnce(Type<'db>) -> bool,
         cycle_fallback: impl FnOnce(Type<'db>) -> Option<Type<'db>>,
         cache_result: impl FnOnce(Type<'db>) -> bool,
     ) -> Type<'db> {
-        match self.begin_visit(db, ty) {
+        match self.begin_visit(db, ty, descend) {
             TypeTransformerVisit::Ready(result) => result,
             TypeTransformerVisit::Cycle(active) => cycle_fallback(active).unwrap_or_else(compute),
             TypeTransformerVisit::Pending(ty) => {
@@ -1094,16 +1098,25 @@ impl<'db, Tag> TypeTransformer<'db, Tag> {
         }
     }
 
-    fn begin_visit(&self, db: &'db dyn Db, ty: Type<'db>) -> TypeTransformerVisit<'db> {
+    fn begin_visit(
+        &self,
+        db: &'db dyn Db,
+        ty: Type<'db>,
+        descend: impl FnOnce(Type<'db>) -> bool,
+    ) -> TypeTransformerVisit<'db> {
         if let Some(result) = self.cache.borrow().get(&ty) {
             return TypeTransformerVisit::Ready(*result);
         }
 
         let identity = ty.to_type_identity(db);
         let seen = self.seen.borrow();
+        // Compare against the nearest matching visit so that consecutive descents
+        // must get smaller at each step.
         if let Some(active) = seen
             .iter()
+            .rev()
             .find(|active| active.ty == ty || active.identity == identity)
+            && (active.ty == ty || !descend(active.ty))
         {
             return TypeTransformerVisit::Cycle(active.ty);
         }

@@ -110,6 +110,91 @@ def f(x: A):
     assert_type(x[0], object)
 ```
 
+## Materializing a recursive alias nested in its own argument
+
+In `Node[Node[Any]]`, the inner node comes from the type argument. Its payload materializes to
+`object` even when the outer node is still being visited. The recursive child, in contrast, wraps
+the payload in another `list` each time it unfolds.
+
+```py
+from typing import Any, TypeVar
+from ty_extensions import Bottom, Top
+
+T = TypeVar("T")
+Node = tuple[T, tuple["Node[list[T]]", ...]]
+
+def nested(node: Top[Node[Node[Any]]]) -> int:
+    return node[0][0]  # error: [invalid-explicit-return] "expected `int`, found `object`"
+
+def static(node: Top[Node[Node[int]]]) -> int:
+    return node[0][0]  # no diagnostic
+
+def bottom(node: Bottom[Node[Node[Any]]]):
+    reveal_type(node[0][0])  # revealed: Never
+```
+
+A dictionary alongside the nested node can cause us to materialize `Node[Any]` first. Switching the
+order of these tuple elements leaves the payload type unchanged.
+
+```py
+def dictionary_first(pair: Top[tuple[dict[Any, Node[Any]], Node[Node[Any]]]]) -> int:
+    return pair[1][0][0]  # error: [invalid-explicit-return] "expected `int`, found `object`"
+
+def dictionary_last(pair: Top[tuple[Node[Node[Any]], dict[Any, Node[Any]]]]) -> int:
+    return pair[0][0][0]  # error: [invalid-explicit-return] "expected `int`, found `object`"
+```
+
+When the dictionary is first, a negative `TypeIs` check also rules out the entire tuple. This relies
+on materializing the dictionary value even though the key already requires a marker. The reverse
+tuple order still leaves part of the tuple in the negative branch.
+
+```py
+from typing_extensions import TypeIs, assert_type
+
+Data = tuple[dict[Any, Node[Any]], Node[Node[Any]]]
+
+def is_data(value: object) -> TypeIs[Data]:
+    raise NotImplementedError
+
+def narrow(value: Data | str) -> str:
+    if is_data(value):
+        return ""
+    assert_type(value, str)
+    return value  # no diagnostic
+```
+
+## Negative type narrowing with a nested recursive alias
+
+These predicates test the same union in opposite orders. Ruling it out leaves `str` in each case.
+
+```py
+from typing import Any, TypeVar
+from typing_extensions import TypeIs, assert_type
+
+T = TypeVar("T")
+Node = tuple["Node[list[T]]", ...] | T
+Mapping = dict[Any, Node[Any]]
+Payload = tuple[Node[Node[Any]]]
+
+def mapping_first(value: object) -> TypeIs[Mapping | Payload]:
+    raise NotImplementedError
+
+def payload_first(value: object) -> TypeIs[Payload | Mapping]:
+    raise NotImplementedError
+
+def first(value: Mapping | Payload | str) -> str:
+    if mapping_first(value):
+        return ""
+    assert_type(value, str)
+    return value  # no diagnostic
+
+def last(value: Mapping | Payload | str) -> str:
+    if payload_first(value):
+        return ""
+    assert_type(value, str)
+    return value  # no diagnostic
+```
+
 ## Recursive tuple elements in a protocol
 
 Each element of `A` must be both another `A` and an `Items`. We can inspect an element without

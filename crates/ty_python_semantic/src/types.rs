@@ -665,6 +665,17 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
             ty,
             func,
             |active| {
+                // The same growing alias can be nested explicitly as a type argument.
+                // Descending from Node[Node[Any]] to Node[Any] consumes one stored argument,
+                // unlike the recursive reference Node[list[T]] in the definition.
+                let arguments = match active {
+                    Type::TypeAlias(alias) => alias.specialization(db),
+                    Type::Recursive(recursive) => recursive.arguments(db),
+                    _ => None,
+                };
+                arguments.is_some_and(|args| args.types(db).contains(&ty))
+            },
+            |active| {
                 // A recursive alias can expand to an active callable or union before
                 // its materialization is known. Let the alias's guard close the
                 // cycle so the other parts of the expansion are materialized.
