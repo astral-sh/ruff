@@ -11,7 +11,7 @@ use ty_python_core::scope::ScopeId;
 
 use super::{TypeInferenceBuilder, comparisons};
 use crate::place::{DefinedPlace, Definedness, Place};
-use crate::types::{KnownInstanceType, Type, UnionType};
+use crate::types::{KnownInstanceType, Type, TypeContext, UnionType};
 use crate::{Db, ProgramEnvironment};
 
 /// An operand refers to an earlier operation by its index in the body.
@@ -201,12 +201,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             let tcx = if std::ptr::eq(node, root) {
                 context
             } else {
-                Default::default()
+                TypeContext::default()
             };
             if let Some(target) = tcx.expected_type() {
                 match node {
                     ast::Expr::StringLiteral(_) => {
-                        speculative.store_maybe_expected_type(node, target)
+                        speculative.store_maybe_expected_type(node, target);
                     }
                     ast::Expr::Name(_) | ast::Expr::Attribute(_) => {
                         ty = speculative.specialize_generic_class_from_context(ty, target);
