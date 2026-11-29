@@ -31,6 +31,7 @@ use std::collections::{BTreeSet, hash_set};
 use std::iter::FusedIterator;
 use std::panic::{AssertUnwindSafe, UnwindSafe};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, PythonEnvironmentError};
 use ty_python_core::{ProgramFile, semantic_index};
@@ -547,11 +548,12 @@ impl Project {
 
         let files: Vec<_> = (&files).into_iter().collect();
         // On incremental checks, the whole file may already have cached diagnostics.
-        let share_scopes = db.files().is_frozen() && rayon::current_num_threads() > 1;
+        let helper =
+            (db.files().is_frozen() && rayon::current_num_threads() > 1).then(|| db.clone());
 
         files
             .into_par_iter()
-            .for_each_with_project_db(db, |db, file| {
+            .for_each_with_project_db(db, helper, |db, helper, file| {
                 db.unwind_if_revision_cancelled();
 
                 if db.uv_environments().is_initialization_pending(db, file) {
@@ -568,7 +570,7 @@ impl Project {
                 let _entered = check_file_span.entered();
                 let program_file = db.program_file(file);
 
-                match check_program_file(db, program_file, share_scopes) {
+                match check_program_file(db, program_file, helper.as_mut()) {
                     Ok(diagnostics) => {
                         reporter.report_checked_file(db, file, diagnostics);
 
@@ -911,7 +913,7 @@ fn check_file(db: &dyn Db, file: File) -> Vec<Diagnostic> {
         return Vec::new();
     }
 
-    check_program_file(db, db.program_file(file), false)
+    check_program_file(db, db.program_file(file), None)
         .map(<[Diagnostic]>::to_vec)
         .unwrap_or_else(|diagnostic| vec![diagnostic])
 }
@@ -1026,14 +1028,14 @@ pub enum ProjectReloadResult {
 fn check_program_file<'db>(
     db: &'db dyn Db,
     file: ProgramFile<'db>,
-    share_scopes: bool,
+    helper: Option<&mut ProjectDatabase>,
 ) -> Result<&'db [Diagnostic], Diagnostic> {
     tracing::debug!("Checking file '{path}'", path = file.file(db).path(db));
     let start = ruff_db::Instant::now();
-    if share_scopes {
-        infer_file_scopes(db, file)?;
-    }
-    let diagnostics = check_file_impl(db, file).map_err(Clone::clone)?;
+    let diagnostics = match helper {
+        Some(helper) => check_with_helper(db, file, helper)?,
+        None => check_file_impl(db, file).map_err(Clone::clone)?,
+    };
 
     let elapsed = start.elapsed();
     if elapsed >= Duration::from_millis(100) {
@@ -1046,12 +1048,45 @@ fn check_program_file<'db>(
     Ok(diagnostics)
 }
 
+/// Offer the nested scopes to other workers while checking the file in source order.
+///
+/// Rayon steals older jobs first. If nobody steals this job, the thread that checked
+/// the file runs it on leaving the scope and skips the extra inference pass.
+fn check_with_helper<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+    helper: &mut ProjectDatabase,
+) -> Result<&'db [Diagnostic], Diagnostic> {
+    let done = AtomicBool::new(false);
+    let mut helped = Ok(());
+    let diagnostics = rayon::in_place_scope(|scope| {
+        let done = &done;
+        let helped = &mut helped;
+        scope.spawn(move |_| {
+            if !done.load(Ordering::Relaxed) {
+                let db = &*helper;
+                *helped = salsa::attach_allow_change(db, || infer_file_scopes(db, file, done));
+            }
+        });
+
+        let result = check_file_impl(db, file);
+        done.store(true, Ordering::Relaxed);
+        result
+    });
+    helped?;
+    diagnostics.map_err(Clone::clone)
+}
+
 /// Let idle workers infer scopes from a file another worker is checking.
 ///
 /// This must run outside any Salsa query so Rayon can attach a different database for
-/// each job. The tracked file check then reads the cached results and collects diagnostics
+/// each job. The tracked file check reads the cached results and collects diagnostics
 /// in the usual order.
-fn infer_file_scopes(db: &dyn Db, program_file: ProgramFile<'_>) -> Result<(), Diagnostic> {
+fn infer_file_scopes(
+    db: &dyn Db,
+    program_file: ProgramFile<'_>,
+    done: &AtomicBool,
+) -> Result<(), Diagnostic> {
     const MAX_BATCH_SIZE: usize = 32;
 
     let file = program_file.file(db);
@@ -1082,7 +1117,12 @@ fn infer_file_scopes(db: &dyn Db, program_file: ProgramFile<'_>) -> Result<(), D
 
     scopes
         .par_chunks(minimum_parallel_job_len(scopes.len(), MAX_BATCH_SIZE))
+        // The file check walks the scopes from the beginning.
+        .rev()
         .map_with_db(db, |db, batch| {
+            if done.load(Ordering::Relaxed) {
+                return Ok(());
+            }
             // Capture a panic on the worker where it occurred, preserving its backtrace.
             catch(
                 db,

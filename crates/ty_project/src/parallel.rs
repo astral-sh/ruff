@@ -42,7 +42,7 @@ pub trait ParallelIteratorExt: ParallelIterator + Sized {
         })
     }
 
-    /// Runs an operation in parallel with a cloned [`ProjectDatabase`] for each Rayon job.
+    /// Runs an operation with a cloned [`ProjectDatabase`] and mutable state for each Rayon job.
     ///
     /// Rayon's standard scheduling adapters can be applied before this method. For example, an
     /// indexed iterator can use [`rayon::iter::IndexedParallelIterator::with_min_len`] to reduce
@@ -53,13 +53,14 @@ pub trait ParallelIteratorExt: ParallelIterator + Sized {
     /// This method uses [`salsa::attach_allow_change`] and must never be called from within a Salsa
     /// query. It is intended for top-level request and command handlers that are outside the Salsa
     /// query stack.
-    fn for_each_with_project_db(
+    fn for_each_with_project_db<T: Send + Clone>(
         self,
         db: &ProjectDatabase,
-        op: impl Fn(&ProjectDatabase, Self::Item) + Send + Sync,
+        state: T,
+        op: impl Fn(&ProjectDatabase, &mut T, Self::Item) + Send + Sync,
     ) {
-        self.for_each_with(db.clone(), move |db, item| {
-            salsa::attach_allow_change(db, || op(db, item));
+        self.for_each_with((db.clone(), state), move |(db, state), item| {
+            salsa::attach_allow_change(db, || op(db, state, item));
         });
     }
 }
