@@ -5158,30 +5158,23 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     && !matches!(name_expr.id.as_str(), "_ignore_" | "_value_" | "_name_")
                     // Bare Final is allowed on enum members.
                     && !declared.is_bare_final()
-                    && (
-                        // Value type would be an enum member at runtime (exclude callables,
-                        // which are never members)
-                        !inferred_ty.is_subtype_of(db, env, Type::Callable(CallableType::top(db)))
-                    )
+                    && self.index.scope(self.scope().file_scope_id(db)).kind() == ScopeKind::Class
+                    && let Some(class) = nearest_enclosing_class(db, self.index, self.scope())
+                    && is_enum_class_by_inheritance(db, env, class)
+                    && !enum_ignored_names(db, self.scope()).contains(&name_expr.id)
+                    // Only check for callable values once we know this could be an enum member.
+                    && !inferred_ty.is_subtype_of(db, env, Type::Callable(CallableType::top(db)))
+                    && let Some(builder) = self
+                        .context
+                        .report_lint(&INVALID_ENUM_MEMBER_ANNOTATION, annotation)
                 {
-                    let current_scope_id = self.scope().file_scope_id(self.db());
-                    let current_scope = self.index.scope(current_scope_id);
-                    if current_scope.kind() == ScopeKind::Class
-                        && let Some(class) = nearest_enclosing_class(db, self.index, self.scope())
-                        && is_enum_class_by_inheritance(db, env, class)
-                        && !enum_ignored_names(self.db(), self.scope()).contains(&name_expr.id)
-                        && let Some(builder) = self
-                            .context
-                            .report_lint(&INVALID_ENUM_MEMBER_ANNOTATION, annotation)
-                    {
-                        let mut diag = builder.into_diagnostic(format_args!(
-                            "Type annotation on enum member `{}` is not allowed",
-                            name_expr.id
-                        ));
-                        diag.info(
-                            "See: https://typing.python.org/en/latest/spec/enums.html#enum-members",
-                        );
-                    }
+                    let mut diag = builder.into_diagnostic(format_args!(
+                        "Type annotation on enum member `{}` is not allowed",
+                        name_expr.id
+                    ));
+                    diag.info(
+                        "See: https://typing.python.org/en/latest/spec/enums.html#enum-members",
+                    );
                 }
 
                 self.add_declaration_with_binding(

@@ -268,6 +268,21 @@ reveal_type(Pet6.species)  # revealed: str
 reveal_type(Pet6.CAT.species)  # revealed: str
 ```
 
+An annotation in an enum method declares a local variable. A nested enum still has its own members.
+
+```py
+class Direction(Enum):
+    UP = 1
+
+    def label(self) -> str:
+        text: str = "up"  # ok
+
+        class Style(Enum):
+            SHORT: int = 1  # error: [invalid-enum-member-annotation]
+
+        return text
+```
+
 ### Pure declarations in stubs
 
 In stubs, these should still be treated as non-member attributes rather than enum members:
