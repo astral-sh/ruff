@@ -1062,21 +1062,6 @@ pub(crate) fn check_file_impl(
     }
 }
 
-/// Decide when starting large files early can justify sorting the work queue.
-fn prioritize_large_files(files: usize, workers: usize) -> bool {
-    if workers <= 1 {
-        return false;
-    }
-
-    // Keep the existing policy for large projects. On smaller projects, a
-    // single late file can leave many workers idle. If every file already
-    // fits in the first batch, changing the order cannot help that tail.
-    //
-    // Leave 1,024..2,048 files on the original schedule. Reordering projects
-    // in that range changed diagnostics on Apache Spark.
-    files >= 2_048 || (workers >= 32 && files > workers && files < 1_024)
-}
-
 #[derive(Debug)]
 enum ProjectFiles<'a> {
     OpenFiles(&'a FxHashSet<File>),
@@ -1091,13 +1076,18 @@ impl<'a> ProjectFiles<'a> {
         }
     }
 
-    /// Schedule one check per file, prioritizing larger files in eligible one-shot CLI runs.
+    /// Only parallel, one-shot project checks can benefit from a size-ordered queue
+    /// without reading sources for open files or incremental checks.
+    fn use_size_ordered_queue(&self, db: &dyn Db) -> bool {
+        matches!(self, Self::Indexed(_))
+            && db.files().is_frozen()
+            && rayon::current_num_threads() > 1
+    }
+
+    /// Schedule one check per file, starting larger files first in parallel one-shot checks.
     fn parallel_checks(&self, db: &dyn Db) -> impl ParallelIterator<Item = File> + use<> {
         let mut files: Vec<_> = self.into_iter().collect();
-        if !matches!(self, Self::Indexed(_))
-            || !db.files().is_frozen()
-            || !prioritize_large_files(files.len(), rayon::current_num_threads())
-        {
+        if !self.use_size_ordered_queue(db) {
             return rayon::iter::Either::Left(files.into_par_iter());
         }
 
@@ -1242,6 +1232,9 @@ where
 
 #[cfg(test)]
 mod tests {
+    use rayon::iter::ParallelIterator;
+    use rustc_hash::FxHashSet;
+
     use crate::check_file_impl;
     use crate::db::Db as _;
     use crate::db::testing::TestDb;
@@ -1254,39 +1247,24 @@ mod tests {
     use ty_python_semantic::types::check_types;
 
     #[test]
-    fn large_file_priority_depends_on_worker_and_file_counts() {
-        // SQLAlchemy has 258 files. Only the larger worker pool showed a
-        // substantial benefit from starting its largest modules early.
-        assert!(super::prioritize_large_files(258, 32));
-        assert!(!super::prioritize_large_files(258, 4));
-        assert!(!super::prioritize_large_files(258, 31));
-
-        assert!(!super::prioritize_large_files(32, 32));
-        assert!(super::prioritize_large_files(33, 32));
-        assert!(super::prioritize_large_files(1_023, 32));
-        assert!(!super::prioritize_large_files(1_024, 32));
-        assert!(!super::prioritize_large_files(2_047, 64));
-        assert!(super::prioritize_large_files(2_048, 4));
-        assert!(!super::prioritize_large_files(2_048, 1));
-    }
-
-    #[test]
-    fn large_parallel_check_visits_each_file_once() -> anyhow::Result<()> {
-        use rayon::iter::ParallelIterator;
-        use rustc_hash::FxHashSet;
-
+    fn parallel_one_shot_checks_prioritize_even_small_projects() -> anyhow::Result<()> {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build()?;
         pool.install(|| {
             let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/test"));
             let mut db = TestDb::new(metadata);
-            db.write_files((0..2_048).map(|i| (format!("/test/module_{i}.py"), "")))?;
+            db.write_file("/test/small.py", "")?;
             db.write_file("/test/large.py", "value = 42")?;
-            ruff_db::Db::files(&db).freeze();
 
             let files = super::ProjectFiles::Indexed(db.project().files(&db));
+            assert!(!files.use_size_ordered_queue(&db));
+            ruff_db::Db::files(&db).freeze();
+            assert!(files.use_size_ordered_queue(&db));
+            let open_files = super::ProjectFiles::OpenFiles(db.project().open_files(&db));
+            assert!(!open_files.use_size_ordered_queue(&db));
+
             let expected: FxHashSet<_> = (&files).into_iter().collect();
             let checked: Vec<_> = files.parallel_checks(&db).collect();
-            assert_eq!(checked.len(), 2_049);
+            assert_eq!(checked.len(), 2);
             assert_eq!(checked.into_iter().collect::<FxHashSet<_>>(), expected);
             Ok(())
         })
