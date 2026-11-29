@@ -3,8 +3,47 @@ use std::fs;
 use insta::assert_snapshot;
 use insta_cmd::assert_cmd_snapshot;
 use ruff_python_trivia::textwrap::dedent;
+use serde_json::{Value, json};
 
 use crate::CliTest;
+
+#[test]
+fn notebook_edits_preserve_outputs_and_attachments() -> anyhow::Result<()> {
+    let notebook = json!({
+        "cells": [
+            {"cell_type":"markdown", "source":"heading", "metadata":{},
+             "attachments":{"pic":{"image/png":"QUJD"}}},
+            {"cell_type":"code", "source":["x = missing"], "metadata":{},
+             "outputs":[{"output_type":"stream","name":"stdout","text":["saved output"]}]}
+        ],
+        "metadata":{}, "nbformat":4, "nbformat_minor":4
+    });
+    let case = CliTest::with_file("example.ipynb", &notebook.to_string())?;
+    let path = case.root().join("example.ipynb");
+    let check = case.command().output()?;
+    assert_eq!(check.status.code(), Some(1));
+    assert!(String::from_utf8(check.stdout)?.contains("unresolved-reference"));
+    assert_eq!(fs::read_to_string(&path)?, notebook.to_string());
+
+    let fix = case.command().arg("--add-ignore").output()?;
+    assert!(fix.status.success(), "{fix:?}");
+    let written: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    assert_eq!(
+        written["cells"][0]["attachments"],
+        notebook["cells"][0]["attachments"]
+    );
+    assert_eq!(
+        written["cells"][1]["outputs"],
+        notebook["cells"][1]["outputs"]
+    );
+    assert!(
+        written["cells"][1]["source"]
+            .to_string()
+            .contains("ty: ignore")
+    );
+    assert!(case.command().output()?.status.success());
+    Ok(())
+}
 
 #[test]
 fn add_ignore() -> anyhow::Result<()> {

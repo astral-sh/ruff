@@ -23,6 +23,7 @@ use std::{any::Any, path::PathBuf};
 #[derive(Debug, Clone)]
 pub struct OsSystem {
     inner: Arc<OsSystemInner>,
+    read_only_notebooks: bool,
 }
 
 #[derive(Default, Debug)]
@@ -47,12 +48,20 @@ impl OsSystem {
         );
 
         Self {
+            read_only_notebooks: false,
             // Spreading `..Default` because it isn't possible to feature gate the initializer of a single field.
             inner: Arc::new(OsSystemInner {
                 cwd: cwd.to_path_buf(),
                 ..Default::default()
             }),
         }
+    }
+
+    /// Discard notebook outputs and attachments when the caller will never write notebooks.
+    #[must_use]
+    pub fn with_read_only_notebooks(mut self) -> Self {
+        self.read_only_notebooks = true;
+        self
     }
 
     #[cfg(unix)]
@@ -97,7 +106,11 @@ impl System for OsSystem {
     }
 
     fn read_to_notebook(&self, path: &SystemPath) -> std::result::Result<Notebook, NotebookError> {
-        Notebook::from_path(path.as_std_path())
+        if self.read_only_notebooks {
+            Notebook::from_path_for_check(path.as_std_path())
+        } else {
+            Notebook::from_path(path.as_std_path())
+        }
     }
 
     fn read_virtual_path_to_string(&self, _path: &SystemVirtualPath) -> Result<String> {
@@ -532,12 +545,49 @@ pub(super) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use ruff_notebook::Cell;
     use tempfile::TempDir;
 
     use crate::system::DirectoryEntry;
     use crate::system::walk_directory::tests::DirectoryEntryToString;
 
     use super::*;
+
+    #[test]
+    fn read_only_notebooks_require_opt_in() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = TempDir::new()?;
+        let root = SystemPath::from_std_path(root.path()).unwrap();
+        let path = root.join("mixed.ipynb");
+        let full = OsSystem::new(root);
+        let read_only = full.clone().with_read_only_notebooks();
+        std::fs::write(
+            path.as_std_path(),
+            r#"{
+                "cells": [
+                    {"cell_type":"markdown","source":"heading","metadata":{},"attachments":{"a":{"image/png":"abcd"}}},
+                    {"cell_type":"raw","source":"raw","metadata":{},"attachments":{"b":{"text/plain":"attachment"}}},
+                    {"outputs":[{"data":{"image/png":"abcd"}}],"cell_type":"code","source":["x = 1"],"metadata":{}},
+                    {"cell_type":"code","source":"%%bash\nx","metadata":{},"outputs":[]},
+                    {"cell_type":"code","source":"y = x","metadata":{},"outputs":[]}
+                ],
+                "metadata":{},"nbformat":4,"nbformat_minor":5
+            }"#,
+        )?;
+
+        let original = full.read_to_notebook(&path)?;
+        let projected = read_only.read_to_notebook(&path)?;
+        assert_eq!(original.source_code(), "x = 1\ny = x\n");
+        assert_eq!(original.source_code(), projected.source_code());
+        assert_eq!(original.index(), projected.index());
+        assert!(matches!(&original.cells()[0], Cell::Markdown(cell) if cell.attachments.is_some()));
+        assert!(matches!(&original.cells()[1], Cell::Raw(cell) if cell.attachments.is_some()));
+        assert!(
+            matches!(&projected.cells()[0], Cell::Markdown(cell) if cell.attachments.is_none())
+        );
+        assert!(matches!(&projected.cells()[1], Cell::Raw(cell) if cell.attachments.is_none()));
+        assert!(matches!(&projected.cells()[2], Cell::Code(cell) if cell.outputs.is_empty()));
+        Ok(())
+    }
 
     #[test]
     fn read_directory() {
