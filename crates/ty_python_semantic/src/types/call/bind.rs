@@ -9189,6 +9189,23 @@ pub(crate) fn inferable_typevar_occurrences<'db>(
     ty: Type<'db>,
     inferable: TypeVarSet<'db>,
 ) -> usize {
+    match ty {
+        Type::TypeVar(var) => usize::from(var.identity(db).binder().is_inferable(db, inferable)),
+        Type::NominalInstance(instance) if !instance.is_definition_generic(db) => 0,
+        _ if matches!(TypeKind::from(ty), TypeKind::Atomic) => 0,
+        _ => structured_typevar_occurrences(db, env.program(db), ty, inferable),
+    }
+}
+
+/// Share the count for complete parameter types, including their fresh type variable identities.
+/// Within a type, repeated subtrees contribute once per occurrence along a non-recursive path.
+#[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| 0, heap_size=ruff_memory_usage::heap_size)]
+fn structured_typevar_occurrences<'db>(
+    db: &'db dyn Db,
+    program: crate::Program<'db>,
+    ty: Type<'db>,
+    inferable: TypeVarSet<'db>,
+) -> usize {
     struct InferableTypeVarVisitor<'a, 'db> {
         env: &'a ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
@@ -9245,7 +9262,7 @@ pub(crate) fn inferable_typevar_occurrences<'db>(
     }
 
     let visitor = InferableTypeVarVisitor {
-        env,
+        env: &ProgramEnvironment::from_program(program),
         inferable,
         count: Cell::new(0),
         stack: RefCell::default(),
@@ -12392,6 +12409,32 @@ mod tests {
     use crate::place::global_symbol;
     use crate::types::constraints::resolution::SolutionType::Resolved;
     use crate::types::generics::TypeVarInferenceSolutions;
+
+    #[test]
+    fn occurrence_counts_depend_on_the_inferable_binders() {
+        let db = &setup_db();
+        let env = &db.program_environment();
+        let t = BoundTypeVarInstance::synthetic(
+            db,
+            env,
+            Name::new_static("T"),
+            TypeVarVariance::Invariant,
+        );
+        let fresh = BoundTypeVarInstance::new(
+            db,
+            t.typevar(db),
+            t.binding_context(db),
+            None,
+            TypeVarNonceGenerator::default().next(),
+        );
+        let pair = Type::heterogeneous_tuple(db, env, [Type::TypeVar(t), Type::TypeVar(fresh)]);
+        let ty = Type::heterogeneous_tuple(db, env, [pair, pair, Type::TypeVar(fresh)]);
+        let count =
+            |var| inferable_typevar_occurrences(db, env, ty, TypeVarSet::from_typevars(db, [var]));
+        assert_eq!(count(t), 2);
+        assert_eq!(count(fresh), 3);
+        assert_eq!(count(t), 2);
+    }
 
     fn call_inference<'db>(
         db: &'db TestDb,
