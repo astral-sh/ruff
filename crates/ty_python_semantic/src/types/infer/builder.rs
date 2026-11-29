@@ -11687,20 +11687,28 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         attribute: &ast::ExprAttribute,
         mut value_type: Type<'db>,
     ) -> Result<TypeAndQualifiers<'db>, TypeAndQualifiers<'db>> {
+        /// Yield union members where the attribute is definitely undefined, in union order.
+        /// Overlapping aliases can yield the same type more than once.
         fn union_elements_missing_attribute<'db>(
             db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
-            ty: Type<'db>,
+            union: UnionType<'db>,
             attr_name: &str,
-            missing_types: &mut FxIndexSet<Type<'db>>,
-        ) {
-            if let Some(union) = ty.as_union_like(db) {
-                for element in union.elements(db) {
-                    union_elements_missing_attribute(db, env, *element, attr_name, missing_types);
+        ) -> impl Iterator<Item = Type<'db>> {
+            let mut pending = SmallVec::from_buf([union.elements(db).iter()]);
+            std::iter::from_fn(move || {
+                loop {
+                    let Some(&ty) = pending.last_mut()?.next() else {
+                        pending.pop();
+                        continue;
+                    };
+                    if let Some(nested) = ty.as_union_like(db) {
+                        pending.push(nested.elements(db).iter());
+                    } else if ty.member(db, env, attr_name).place.is_undefined() {
+                        return Some(ty);
+                    }
                 }
-            } else if ty.member(db, env, attr_name).place.is_undefined() {
-                missing_types.insert(ty);
-            }
+            })
         }
 
         let env = self.program_environment();
@@ -11948,6 +11956,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     fallback()
                 }
                 LookupError::PossiblyUndefined(type_when_bound) => {
+                    if !self.context.should_collect_diagnostics() {
+                        return type_when_bound;
+                    }
+
                     // `PossiblyUndefined` is ambiguous here. It could be because an attribute is
                     // conditionally defined, for example:
                     // ```
@@ -11972,40 +11984,34 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     };
 
                     if let Some(union) = union_like_type.as_union_like(db) {
-                        let mut elements_missing_the_attribute = FxIndexSet::default();
-                        for element in union.elements(db) {
-                            union_elements_missing_attribute(
-                                db,
-                                env,
-                                *element,
-                                attr_name,
-                                &mut elements_missing_the_attribute,
-                            );
-                        }
-
-                        if !elements_missing_the_attribute.is_empty() {
+                        let mut missing =
+                            union_elements_missing_attribute(db, env, union, attr_name);
+                        if let Some(first) = missing.next() {
                             if let Some(builder) = self
                                 .context
                                 .report_lint(&MISSING_UNION_ATTRIBUTE, attribute)
                             {
-                                let types = std::iter::once(union_like_type)
-                                    .chain(elements_missing_the_attribute.iter().copied());
-                                let settings =
-                                    DisplaySettings::from_possibly_ambiguous_types(db, env, types);
-                                let missing_types = elements_missing_the_attribute
-                                    .iter()
-                                    .map(|ty| {
-                                        format!("`{}`", ty.display_with(db, env, settings.clone()))
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join(", ");
+                                // Avoid allocating the set for a single missing type like `None`.
+                                let rest: FxIndexSet<_> =
+                                    missing.filter(|ty| *ty != first).collect();
+                                let missing = std::iter::once(first).chain(rest.iter().copied());
+                                let settings = DisplaySettings::from_possibly_ambiguous_types(
+                                    db,
+                                    env,
+                                    std::iter::once(union_like_type).chain(missing.clone()),
+                                );
+                                let missing_types = missing.format_with(", ", |ty, f| {
+                                    f(&format_args!(
+                                        "`{}`",
+                                        ty.display_with(db, env, settings.clone())
+                                    ))
+                                });
 
                                 builder.into_diagnostic(format_args!(
-                                    "Attribute `{attr_name}` is not defined on {} \
+                                    "Attribute `{attr_name}` is not defined on {missing_types} \
                                     in union `{union_like_type}`",
-                                    missing_types,
                                     union_like_type =
-                                        union_like_type.display_with(db, env, settings),
+                                        union_like_type.display_with(db, env, settings.clone()),
                                 ));
                             }
                             return type_when_bound;

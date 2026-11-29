@@ -3283,6 +3283,43 @@ def h[T: list[int] | None](x: T):
     x.append
 ```
 
+Overlapping aliases list each missing member once, in order of first appearance.
+
+```py
+type Left = str | int | None
+type Right = None | int | bytes
+
+def overlapping(x: Left | Right):
+    # error: [missing-union-attribute] "Attribute `strip` is not defined on `int`, `None` in union `Left | Right`"
+    x.strip
+    x.strip  # ty: ignore[missing-union-attribute]
+```
+
+## Disabling missing union attribute errors
+
+A conditional definition still triggers `possibly-missing-attribute` when every member defines the
+attribute. If a member always lacks the attribute, only `missing-union-attribute` applies.
+
+```toml
+[rules]
+missing-union-attribute = "ignore"
+possibly-missing-attribute = "error"
+```
+
+```py
+def _(flag: bool):
+    class A:
+        if flag:
+            x = 1
+
+    class B:
+        x = 2
+
+    def f(a: A | B, b: A | None):
+        a.x  # error: [possibly-missing-attribute]
+        b.x  # no diagnostic
+```
+
 ## Disabling definite missing attribute errors
 
 Disabling `missing-attribute` using its former name still allows ty to report attributes missing
