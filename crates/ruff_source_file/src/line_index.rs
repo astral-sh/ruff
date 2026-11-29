@@ -23,7 +23,9 @@ pub struct LineIndex {
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 struct LineIndexInner {
     line_starts: Vec<TextSize>,
-    kind: IndexKind,
+    /// One bit per line, set if the line contains any non-ASCII bytes.
+    /// Absent for ASCII-only documents.
+    non_ascii_lines: Option<Box<[u8]>>,
 }
 
 impl LineIndex {
@@ -55,19 +57,25 @@ impl LineIndex {
             has_non_ascii |= !byte.is_ascii();
         }
 
-        let kind = if has_non_ascii {
-            IndexKind::Utf8
-        } else {
-            IndexKind::Ascii
-        };
+        let non_ascii_lines = has_non_ascii.then(|| {
+            let mut bits = vec![0; line_starts.len().div_ceil(8)];
+            for (line, start) in line_starts.iter().enumerate() {
+                let end = line_starts
+                    .get(line + 1)
+                    .map_or(bytes.len(), |end| end.to_usize());
+                if !bytes[start.to_usize()..end].is_ascii() {
+                    bits[line / 8] |= 1 << (line % 8);
+                }
+            }
+            bits.into_boxed_slice()
+        });
 
         Self {
-            inner: Arc::new(LineIndexInner { line_starts, kind }),
+            inner: Arc::new(LineIndexInner {
+                line_starts,
+                non_ascii_lines,
+            }),
         }
-    }
-
-    fn kind(&self) -> IndexKind {
-        self.inner.kind
     }
 
     /// Returns the line and column number for an UTF-8 byte offset.
@@ -180,7 +188,7 @@ impl LineIndex {
         let line_start = self.line_start(line, text);
 
         let character_offset =
-            self.characters_between(TextRange::new(line_start, offset), text, encoding);
+            self.characters_between(line, TextRange::new(line_start, offset), text, encoding);
 
         SourceLocation {
             line,
@@ -188,26 +196,19 @@ impl LineIndex {
         }
     }
 
+    /// Counts encoded units in a range contained in a single line.
     fn characters_between(
         &self,
+        line: OneIndexed,
         range: TextRange,
         text: &str,
         encoding: PositionEncoding,
     ) -> usize {
-        if self.is_ascii() {
-            return (range.end() - range.start()).to_usize();
-        }
-
         match encoding {
-            PositionEncoding::Utf8 => (range.end() - range.start()).to_usize(),
-            PositionEncoding::Utf16 => {
-                let up_to_character = &text[range];
-                up_to_character.encode_utf16().count()
-            }
-            PositionEncoding::Utf32 => {
-                let up_to_character = &text[range];
-                up_to_character.chars().count()
-            }
+            PositionEncoding::Utf8 => range.len().to_usize(),
+            _ if self.is_ascii_line(line) => range.len().to_usize(),
+            PositionEncoding::Utf16 => text[range].encode_utf16().count(),
+            PositionEncoding::Utf32 => text[range].chars().count(),
         }
     }
 
@@ -215,7 +216,7 @@ impl LineIndex {
     pub fn line_len(&self, line: OneIndexed, text: &str, encoding: PositionEncoding) -> usize {
         let line_range = self.line_range(line, text);
 
-        self.characters_between(line_range, text, encoding)
+        self.characters_between(line, line_range, text, encoding)
     }
 
     /// Return the number of lines in the source code.
@@ -223,9 +224,14 @@ impl LineIndex {
         self.line_starts().len()
     }
 
-    /// Returns `true` if the text only consists of ASCII characters
-    fn is_ascii(&self) -> bool {
-        self.kind().is_ascii()
+    fn is_ascii_line(&self, line: OneIndexed) -> bool {
+        let Some(bits) = &self.inner.non_ascii_lines else {
+            return true;
+        };
+        // `line_range` also accepts the empty line just past the last one.
+        let line = line.to_zero_indexed();
+        bits.get(line / 8)
+            .is_none_or(|byte| byte & (1 << (line % 8)) == 0)
     }
 
     /// Returns the row number for a given offset.
@@ -493,7 +499,7 @@ impl LineIndex {
         let line_range = self.line_range(position.line, text);
 
         let character_offset = position.character_offset.to_zero_indexed();
-        let character_byte_offset = if self.is_ascii() {
+        let character_byte_offset = if self.inner.non_ascii_lines.is_none() {
             TextSize::try_from(character_offset).unwrap()
         } else {
             let line = &text[line_range];
@@ -546,22 +552,6 @@ impl Deref for LineIndex {
 impl Debug for LineIndex {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.line_starts()).finish()
-    }
-}
-
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-enum IndexKind {
-    /// Optimized index for an ASCII only document
-    Ascii,
-
-    /// Index for UTF8 documents
-    Utf8,
-}
-
-impl IndexKind {
-    const fn is_ascii(self) -> bool {
-        matches!(self, IndexKind::Ascii)
     }
 }
 
@@ -702,7 +692,7 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use crate::line_index::LineIndex;
-    use crate::{LineColumn, OneIndexed};
+    use crate::{LineColumn, OneIndexed, PositionEncoding};
 
     #[test]
     fn ascii_index() {
@@ -854,6 +844,44 @@ mod tests {
             cr_index.line_end_exclusive(OneIndexed::from_zero_indexed(1), cr_contents),
             TextSize::from(3)
         );
+    }
+
+    #[test]
+    fn mixed_line_positions() {
+        let text = "\u{feff}a\r\nb\rc\nd\ne\nf\ng\né\n🙂z";
+        let index = LineIndex::from_source_text(text);
+        for line in 0..index.line_count() {
+            let line = OneIndexed::from_zero_indexed(line);
+            let range = index.line_range(line, text);
+            let contents = &text[range];
+            assert_eq!(index.is_ascii_line(line), contents.is_ascii());
+            assert_eq!(
+                index.line_len(line, text, PositionEncoding::Utf16),
+                contents.encode_utf16().count(),
+            );
+            for (byte, _) in contents.char_indices() {
+                let offset = range.start() + TextSize::try_from(byte).unwrap();
+                let position = index.source_location(offset, text, PositionEncoding::Utf16);
+                assert_eq!(position.line, line);
+                assert_eq!(
+                    position.character_offset.to_zero_indexed(),
+                    contents[..byte].encode_utf16().count(),
+                );
+                assert_eq!(
+                    index.offset(position, text, PositionEncoding::Utf16),
+                    offset
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn line_past_end_of_mixed_file() {
+        // All eight bits are in use, so the empty range at EOF has no corresponding bit.
+        let text = "é\n\n\n\n\n\n\n";
+        let index = LineIndex::from_source_text(text);
+        let line = OneIndexed::from_zero_indexed(index.line_count());
+        assert_eq!(index.line_len(line, text, PositionEncoding::Utf16), 0);
     }
 
     #[test]
