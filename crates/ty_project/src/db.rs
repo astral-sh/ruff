@@ -144,7 +144,9 @@ impl ProjectDatabase {
     /// This is intentionally not exhaustive. It includes the program, the most heavily
     /// read immutable [`Project`] inputs, and every field on files created after this call. Existing
     /// files retain their durability. This must not be used by incremental consumers or checks that
-    /// apply fixes.
+    /// apply fixes. Once frozen, the index for unchecked files can omit function-local
+    /// information. Consumers that need arbitrary expression or scope queries in a
+    /// dependency must leave the database mutable.
     ///
     /// Initial script synchronization only updates `ScriptEnvironment` inputs, which remain mutable.
     pub fn freeze(&mut self) {
@@ -667,6 +669,11 @@ impl SemanticDb for ProjectDatabase {
 
 #[salsa::db]
 impl ty_python_core::Db for ProjectDatabase {
+    fn can_outline_dependency_functions(&self) -> bool {
+        self.project
+            .is_some_and(|project| project.outline_dependency_functions(self))
+    }
+
     fn should_check_file(&self, file: File) -> bool {
         // Avoid creating a dependency on the `should_check_file` query for vendored files.
         if file.path(self).is_vendored_path() {
@@ -966,11 +973,13 @@ pub(crate) mod testing {
 mod tests {
     use ruff_db::Db as _;
     use ruff_db::files::{FileRootKind, system_path_to_file};
+    use ruff_db::parsed::parsed_module;
     use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
     use ruff_python_trivia::textwrap::dedent;
     use salsa::plumbing::current_revision;
     use ty_module_resolver::list_modules;
+    use ty_python_core::semantic_index;
     use ty_python_semantic::Db as _;
 
     use crate::db::testing::TestDb;
@@ -1110,6 +1119,183 @@ mod tests {
 
         assert_eq!(db.check().len(), 1);
 
+        Ok(())
+    }
+
+    #[test]
+    fn frozen_check_outlines_only_independent_dependency_bodies() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let root = SystemPathBuf::from("/project");
+        let client = root.join("client.py");
+        let dependency = root.join("dependency.py");
+        system.memory_file_system().write_files_all([
+            (
+                root.join("ty.toml"),
+                "[analysis]\nreturn-type-inference = 'always'\n",
+            ),
+            (
+                client.clone(),
+                dedent(
+                    r#"
+                    from typing import assert_type, Literal
+                    from dependency import annotated, inferred, outer, gen, state, User
+
+                    assert_type(annotated(), str)
+                    assert_type(inferred(), Literal[42])
+                    assert_type(outer(), int)
+                    assert_type(next(gen()), int)
+                    assert_type(state, Literal[0, "written"])
+                    assert_type(User().name, str)
+                    assert_type(User().display(), str)
+                    assert_type(User().number, int)
+                    annotated("wrong")
+                    "#,
+                )
+                .as_ref(),
+            ),
+            (
+                dependency.clone(),
+                dedent(
+                    r#"
+                    from typing import Iterator
+                    from other import back
+
+                    state = 0
+                    def annotated(arg: int = state) -> str:
+                        result = str(back(arg))
+                        return result
+
+                    def inferred():
+                        answer = 42
+                        return answer
+
+                    def change() -> None:
+                        global state
+                        state = "written"
+
+                    def outer() -> int:
+                        val = 0
+                        def inner() -> None:
+                            nonlocal val
+                            val = 1
+                        inner()
+                        return val
+
+                    def gen() -> Iterator[int]:
+                        yield from [1]
+
+                    def importer() -> None:
+                        if state:
+                            import collections.abc
+
+                    def unimplemented() -> None:
+                        raise NotImplementedError
+
+                    class User:
+                        def __init__(self) -> None:
+                            self.name: str = "example"
+
+                        def display(self) -> str:
+                            text = self.name.upper()
+                            return text
+
+                        def configure(self) -> None:
+                            self.number: int = 42
+                    "#,
+                )
+                .as_ref(),
+            ),
+            (
+                root.join("other.py"),
+                "from dependency import annotated\ndef back(x: int) -> int:\n    return len(annotated(x))\n",
+            ),
+        ])?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        db.project().set_included_paths(&mut db, vec![client]);
+        db.freeze();
+        let diagnostics = db.check();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+        assert_eq!(diagnostics[0].id().as_str(), "invalid-argument-type");
+
+        let file = system_path_to_file(&db, dependency)?;
+        let program_file = db.program_file(file);
+        let index = semantic_index(&db, program_file);
+        let module = parsed_module(&db, program_file.python_file(&db)).load(&db);
+        let scope = |name: &str| {
+            index
+                .scope_ids()
+                .find(|s| s.name(&db, &module) == name)
+                .expect("function in the dependency")
+                .file_scope_id(&db)
+        };
+        let outlined = index.place_table(scope("annotated"));
+        assert!(outlined.symbol_by_name("arg").is_some());
+        assert!(outlined.symbol_by_name("result").is_none());
+        assert!(
+            index
+                .place_table(scope("inferred"))
+                .symbol_by_name("answer")
+                .is_some()
+        );
+        assert!(
+            index
+                .place_table(scope("outer"))
+                .symbol_by_name("inner")
+                .is_some()
+        );
+        assert!(scope("gen").is_generator_function(index));
+        assert!(
+            index
+                .place_table(scope("unimplemented"))
+                .symbol_by_name("NotImplementedError")
+                .is_some()
+        );
+        assert!(
+            index
+                .place_table(scope("display"))
+                .symbol_by_name("text")
+                .is_none()
+        );
+        assert!(
+            index
+                .imported_modules()
+                .iter()
+                .any(|name| name.as_str() == "collections.abc")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unchecked_files_keep_body_information_for_editor_queries() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let root = SystemPathBuf::from("/project");
+        let client = root.join("client.py");
+        let dependency = root.join("dependency.py");
+        system.memory_file_system().write_files_all([
+            (client.clone(), "from dependency import f\nf()\n"),
+            (
+                dependency.clone(),
+                "def f() -> int:\n    local: int = 'bad'\n    return local\n",
+            ),
+        ])?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        db.project().set_included_paths(&mut db, vec![client]);
+        assert!(db.check().is_empty());
+        let file = system_path_to_file(&db, dependency)?;
+        let index = semantic_index(&db, db.program_file(file));
+        assert!(index.scope_ids().any(|scope| {
+            index
+                .place_table(scope.file_scope_id(&db))
+                .symbol_by_name("local")
+                .is_some()
+        }));
+
+        db.project().open_file(&mut db, file);
+        let diagnostics = db.check_file(file);
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+        assert_eq!(diagnostics[0].id().as_str(), "invalid-assignment");
         Ok(())
     }
 

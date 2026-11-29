@@ -9,6 +9,12 @@ use crate::program::{Program, ProgramSettings};
 pub trait Db: ModuleResolverDb {
     /// Returns `true` if the file should be checked.
     fn should_check_file(&self, file: File) -> bool;
+
+    /// Whether the caller only needs signatures from eligible dependency functions.
+    /// IDE queries can request information about arbitrary nodes, even in closed files.
+    fn can_outline_dependency_functions(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(any(test, feature = "testing"))]

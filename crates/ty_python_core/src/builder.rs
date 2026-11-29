@@ -243,6 +243,65 @@ impl ConditionFlowSnapshot {
     }
 }
 
+/// Decide whether a dependency function needs a full body index.
+/// Imports contribute to the file-wide module set, and global and nonlocal writes
+/// introduce bindings in enclosing scopes. Keep the ordinary path for generators
+/// and nested scopes, whose presence is also recorded in the index.
+fn body_needs_index(body: &[ast::Stmt], method: bool) -> bool {
+    #[derive(Default)]
+    struct BodyVisitor {
+        needs_index: bool,
+        method: bool,
+    }
+
+    impl<'a> Visitor<'a> for BodyVisitor {
+        fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
+            if self.needs_index {
+                return;
+            }
+
+            match stmt {
+                ast::Stmt::Global(_)
+                | ast::Stmt::Nonlocal(_)
+                | ast::Stmt::Import(_)
+                | ast::Stmt::ImportFrom(_)
+                | ast::Stmt::FunctionDef(_)
+                | ast::Stmt::ClassDef(_)
+                | ast::Stmt::TypeAlias(_) => self.needs_index = true,
+                _ => walk_stmt(self, stmt),
+            }
+        }
+
+        fn visit_expr(&mut self, expr: &'a ast::Expr) {
+            if self.needs_index {
+                return;
+            }
+
+            match expr {
+                // Attribute writes in a method can define an instance or class member.
+                ast::Expr::Attribute(attr) if self.method && attr.ctx != ast::ExprContext::Load => {
+                    self.needs_index = true;
+                }
+                ast::Expr::Yield(_)
+                | ast::Expr::YieldFrom(_)
+                | ast::Expr::Lambda(_)
+                | ast::Expr::ListComp(_)
+                | ast::Expr::SetComp(_)
+                | ast::Expr::DictComp(_)
+                | ast::Expr::Generator(_) => self.needs_index = true,
+                _ => walk_expr(self, expr),
+            }
+        }
+    }
+
+    let mut visitor = BodyVisitor {
+        method,
+        ..BodyVisitor::default()
+    };
+    visitor.visit_body(body);
+    visitor.needs_index
+}
+
 pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     // Builder state
     db: &'db dyn Db,
@@ -278,6 +337,8 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     resolver_environment: ResolverEnvironment<'db>,
     python_version: PythonVersion,
     source_text: OnceCell<SourceText>,
+    /// Only one-shot checks can leave dependency bodies out of the semantic index.
+    outline_dependency_functions: bool,
     /// Present when the file is checked for diagnostics.
     semantic_checker: Option<SemanticSyntaxChecker>,
     /// Whether the current statement is inside a `try` statement, including its `except`, `else`,
@@ -334,10 +395,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         module_ref: &'ast ParsedModuleRef,
     ) -> Self {
         let source_file = file.file(db);
+        let source_type = source_file.source_type(db);
+        let checked = db.should_check_file(source_file);
         let mut builder = Self {
             db,
             file,
-            source_type: source_file.source_type(db),
+            source_type,
             module: module_ref,
             scope_stack: Vec::new(),
             current_assignments: Vec::new(),
@@ -377,9 +440,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             resolver_environment: file.resolver_environment(db),
             python_version: file.python_version(db),
             source_text: OnceCell::new(),
-            semantic_checker: db
-                .should_check_file(source_file)
-                .then(SemanticSyntaxChecker::default),
+            outline_dependency_functions: !checked
+                && source_type == PySourceType::Python
+                && module_ref.has_valid_syntax()
+                && db.can_outline_dependency_functions(),
+            semantic_checker: checked.then(SemanticSyntaxChecker::default),
             in_try_statement: false,
             semantic_syntax_errors: RefCell::default(),
             narrowing_aliases: NarrowingAliases::default(),
@@ -3919,13 +3984,36 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             builder.visit_annotation(returns);
                         }
 
+                        let parent = &builder.scopes[builder.current_scope()];
+                        let ordinary_method = builder.outline_dependency_functions
+                            && parent.kind().is_class()
+                            && parent.parent().is_some_and(FileScopeId::is_global)
+                            && !ast::helpers::is_dunder(name.id.as_str());
+                        let ordinary_function = builder.outline_dependency_functions
+                            && (builder.current_scope().is_global() || ordinary_method)
+                            && returns.is_some()
+                            && decorator_list.is_empty()
+                            && !function_def.is_async;
                         builder.push_scope(NodeWithScopeRef::Function(function_def));
 
-                        // A leading docstring does not change any bindings. Still visit
-                        // it below to record its scope and statement range.
+                        // A leading docstring does not change any bindings. In the full
+                        // index, still record its scope and statement range.
                         let rest = ast::helpers::body_without_leading_docstring(body);
                         let parameter_only = (!body.is_empty() && rest.is_empty())
                             || ast::helpers::is_stub_body(rest);
+
+                        // Defaults and annotations have already been indexed in the enclosing
+                        // scope. A declared return type prevents return type inference from
+                        // requesting the body. Protocol checks can still query the expression
+                        // in a lone raise to see whether it raises NotImplementedError.
+                        if ordinary_function
+                            && !parameter_only
+                            && !matches!(rest, [ast::Stmt::Raise(_)])
+                            && !body_needs_index(rest, ordinary_method)
+                        {
+                            builder.declare_parameters(parameters, true);
+                            return builder.pop_scope();
+                        }
                         builder.declare_parameters(parameters, parameter_only);
 
                         let mut first_parameter_name = parameters
