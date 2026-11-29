@@ -165,6 +165,7 @@ type PendingCaptures = FxHashMap<Name, SmallVec<[PendingCapture; 1]>>;
 
 #[derive(Debug)]
 struct PendingCapture {
+    module_candidate: Option<ScopedSymbolId>,
     nested_scope: FileScopeId,
     laziness: ScopeLaziness,
     binding_definition_ids: SmallVec<[ScopedDefinitionId; 2]>,
@@ -172,6 +173,9 @@ struct PendingCapture {
 
 #[derive(Debug)]
 struct UnresolvedCapture {
+    /// A free name in an ordinary function for which all intervening scopes
+    /// so far are ordinary functions without a slot for this name.
+    module_candidate: Option<ScopedSymbolId>,
     /// The scope containing the free symbol use. Retaining this lets final resolution apply class
     /// scope visibility rules correctly as the capture is propagated outward.
     nested_scope: FileScopeId,
@@ -634,6 +638,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .entry(capture.name)
             .or_default()
             .push(PendingCapture {
+                module_candidate: capture.module_candidate,
                 nested_scope: capture.nested_scope,
                 laziness: capture.laziness,
                 binding_definition_ids,
@@ -679,15 +684,39 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             reason = "capture resolution and usage marking are order-independent"
         )]
         for (name, captures) in pending_captures {
+            let mut slot = None;
             for capture in captures {
-                if self.resolve_nested_reference_scope(capture.nested_scope, &name)
-                    == Some(popped_scope_id)
-                {
+                let mut module_candidate = capture.module_candidate;
+                let resolves_here = if let Some(nested_id) = module_candidate
+                    && matches!(
+                        self.scopes[popped_scope_id].kind(),
+                        ScopeKind::Function | ScopeKind::Module
+                    ) {
+                    // Captures in this group share one lookup in the finished table.
+                    let table = &self.place_tables[popped_scope_id];
+                    let id = *slot.get_or_insert_with(|| table.symbol_id(&name));
+                    let is_local = id.is_some_and(|id| table.symbol(id).is_local());
+                    if popped_scope_id.is_global() && !self.ast_ids.has_star_imports() {
+                        self.place_tables[capture.nested_scope]
+                            .symbol_mut(nested_id)
+                            .set_module_lookup(id);
+                    } else if id.is_some() {
+                        // Even an unbound symbol may have a narrowing snapshot.
+                        module_candidate = None;
+                    }
+                    is_local
+                } else {
+                    module_candidate = None;
+                    self.resolve_nested_reference_scope(capture.nested_scope, &name)
+                        == Some(popped_scope_id)
+                };
+                if resolves_here {
                     self.use_def_maps[popped_scope_id]
                         .mark_binding_definitions_used(capture.binding_definition_ids);
                 } else {
                     unresolved.push(
                         UnresolvedCapture {
+                            module_candidate,
                             nested_scope: capture.nested_scope,
                             name: name.clone(),
                             laziness: capture.laziness,
@@ -698,9 +727,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             }
         }
 
-        for symbol in self.place_tables[popped_scope_id].symbols() {
+        for (slot, symbol) in self.place_tables[popped_scope_id].symbols().enumerate() {
             if symbol.is_used() && !symbol.is_local() && !symbol.is_global() {
                 unresolved.push(UnresolvedCapture {
+                    module_candidate: (self.scopes[popped_scope_id]
+                        .kind()
+                        .is_non_lambda_function()
+                        && !symbol.is_nonlocal()
+                        && symbol.name() != "__class__")
+                        .then(|| ScopedSymbolId::from_usize(slot)),
                     nested_scope: popped_scope_id,
                     name: symbol.name().clone(),
                     laziness: popped_scope_laziness,

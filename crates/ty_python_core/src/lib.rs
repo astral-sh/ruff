@@ -1228,6 +1228,33 @@ mod tests {
     }
 
     #[test]
+    fn free_name_module_lookup_tracks_shadowing_edits() {
+        let TestCase { mut db, file } = test_case("");
+        let body = "def outer():\n    def inner():\n        return value + value\n";
+        for (suffix, linked) in [
+            ("", true),
+            ("value = 1", true),
+            ("    value = 2\nvalue = 1", false),
+            ("    print(value)\nvalue = 1", false),
+            ("        value = 3\nvalue = 1", false),
+            ("    global value\nvalue = 1", false),
+            ("from library import *\nvalue = 1", false),
+            ("other = 0\nvalue = 1", true),
+        ] {
+            db.write_file("test.py", format!("{body}{suffix}")).unwrap();
+            let index = semantic_index(&db, program_file(&db, file));
+            let inner = index.place_table(FileScopeId::from_u32(2));
+            let value = inner.symbol(inner.symbol_id("value").unwrap());
+            let module = index.place_table(FileScopeId::global());
+            assert_eq!(
+                value.module_lookup().map(|lookup| lookup.symbol),
+                linked.then(|| module.symbol_id("value")),
+                "{suffix}"
+            );
+        }
+    }
+
+    #[test]
     fn singleton_star_import_interleaved_with_regular_definitions() {
         // The star import enters the singleton table last, after definitions on later pages.
         let source = format!("x = 0\nfrom library import *\n{}", "x += 1\n".repeat(64));

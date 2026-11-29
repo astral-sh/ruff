@@ -11,6 +11,24 @@ def f():
     reveal_type(x)  # revealed: Literal[1]
 ```
 
+## Narrowing a global in a nested function
+
+A nested function can see a later module declaration. Each read still reflects the conditions
+at that point in the function.
+
+```py
+def outer():
+    def inner():
+        reveal_type(value)  # revealed: int | None
+        if value is not None:
+            reveal_type(value)  # revealed: int
+        else:
+            reveal_type(value)  # revealed: None
+    return inner
+
+value: int | None = None
+```
+
 ## Explicit global in function
 
 ```py

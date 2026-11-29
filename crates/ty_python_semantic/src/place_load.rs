@@ -16,7 +16,7 @@ use ty_python_core::definition::Definition;
 use ty_python_core::narrowing_constraints::ConstraintKey;
 use ty_python_core::place::{PlaceExpr, PlaceExprRef, ScopedPlaceId};
 use ty_python_core::scope::{NodeWithScopeKind, ScopeId, ScopeKind};
-use ty_python_core::symbol::{ScopedSymbolId, Symbol};
+use ty_python_core::symbol::{ModuleLookup, ScopedSymbolId, Symbol};
 use ty_python_core::{
     AncestorScope, BindingWithConstraintsIterator, BindingsSnapshotId, EnclosingSnapshotResult,
     FileScopeId, ProgramFile, SemanticIndex, use_def_map,
@@ -199,9 +199,12 @@ impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
                         Place::Undefined.into()
                     }
                 }
-                ImplicitPlaceLoad::ExplicitGlobalSymbol { file, name } => {
-                    explicit_global_symbol(db, *file, name)
-                }
+                ImplicitPlaceLoad::ExplicitGlobalSymbol { name, .. } => explicit_global_symbol(
+                    db,
+                    self.procedure.context.index.scope_id(FileScopeId::global()),
+                    name,
+                    self.procedure.module_lookup(),
+                ),
                 ImplicitPlaceLoad::ModuleImplicitGlobal { file, name } => {
                     module_type_implicit_global_symbol(db, *file, name)
                 }
@@ -616,9 +619,20 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
         Some(bindings)
     }
 
+    /// Only indexed operands carry a link to the module table of this file.
+    /// A separately parsed annotation or synthetic place still resolves by name.
+    fn module_lookup(&self) -> Option<ModuleLookup> {
+        self.context.local_operand?;
+        self.place_expr.as_symbol()?.module_lookup()
+    }
+
     fn decide_resolution_path(&mut self) -> PlaceLoadResolutionNode<'db> {
         let file_scope = self.context.scope;
         let place_table = self.context.index.place_table(file_scope);
+
+        if self.module_lookup().is_some() {
+            return PlaceLoadResolutionNode::ExplicitGlobalSource(PlaceLoadSourceRole::Ordinary);
+        }
 
         let mut symbol_is_local = false;
         let place_expr = self.place_expr;
@@ -820,7 +834,8 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
             return None;
         }
 
-        if self.context.uses_enclosing_snapshots() {
+        // Only lazy function bodies have linked names. They have no module snapshot.
+        if self.context.uses_enclosing_snapshots() && self.module_lookup().is_none() {
             match self.context.index.enclosing_snapshot(
                 FileScopeId::global(),
                 self.place_expr,

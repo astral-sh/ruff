@@ -28,6 +28,7 @@ use ty_python_core::reachability_constraints::{
     ReachabilityConstraints, ScopedReachabilityConstraintId,
 };
 use ty_python_core::scope::ScopeId;
+use ty_python_core::symbol::ModuleLookup;
 use ty_python_core::{
     BindingKind, BindingWithConstraints, BindingWithConstraintsIterator, BoundnessAnalysis,
     DeclarationSources, DeclarationWithConstraint, DeclarationsIterator,
@@ -487,6 +488,7 @@ pub(crate) fn symbol<'db>(
         name,
         RequiresExplicitReExport::No,
         considered_definitions,
+        None,
     )
 }
 
@@ -497,18 +499,23 @@ pub(crate) fn symbol<'db>(
 /// `Place::Undefined` for them. Use the (currently test-only) `global_symbol` query to also include
 /// those additional symbols.
 ///
+/// If supplied, `lookup` must refer to `name` in the module `scope`. Special handling for
+/// platform-dependent symbols still applies even when the module table has no entry.
+///
 /// Use [`imported_symbol`] to perform the lookup as seen from outside the file (e.g. via imports).
 pub(crate) fn explicit_global_symbol<'db>(
     db: &'db dyn Db,
-    file: ProgramFile<'db>,
+    scope: ScopeId<'db>,
     name: &str,
+    lookup: Option<ModuleLookup>,
 ) -> PlaceAndQualifiers<'db> {
     symbol_impl(
         db,
-        global_scope(db, file),
+        scope,
         name,
         RequiresExplicitReExport::No,
         ConsideredDefinitions::AllReachable,
+        lookup,
     )
 }
 
@@ -526,7 +533,7 @@ pub(crate) fn global_symbol<'db>(
     name: &str,
 ) -> PlaceAndQualifiers<'db> {
     let env = ProgramEnvironment::from_file(file);
-    explicit_global_symbol(db, file, name).or_fall_back_to(db, &env, || {
+    explicit_global_symbol(db, global_scope(db, file), name, None).or_fall_back_to(db, &env, || {
         module_type_implicit_global_symbol(db, file, name)
     })
 }
@@ -596,6 +603,7 @@ pub(crate) fn imported_symbol<'db>(
             name,
             requires_explicit_reexport,
             ConsideredDefinitions::EndOfScope,
+            None,
         )
     })
     .or_fall_back_to(db, env, || {
@@ -700,6 +708,7 @@ fn builtins_symbol_impl<'db>(
             symbol,
             RequiresExplicitReExport::Yes,
             ConsideredDefinitions::EndOfScope,
+            None,
         )
         .or_fall_back_to(db, env, || {
             // We're looking up in the builtins namespace and not the module, so we should
@@ -1592,6 +1601,7 @@ fn symbol_impl<'db>(
     name: &str,
     requires_explicit_reexport: RequiresExplicitReExport,
     considered_definitions: ConsideredDefinitions,
+    lookup: Option<ModuleLookup>,
 ) -> PlaceAndQualifiers<'db> {
     let _span = tracing::trace_span!("symbol", ?name).entered();
 
@@ -1631,17 +1641,19 @@ fn symbol_impl<'db>(
         }
     }
 
-    place_table(db, scope)
-        .symbol_id(name)
-        .map_or_default(|symbol| {
-            place_by_id(
-                db,
-                scope,
-                symbol.into(),
-                requires_explicit_reexport,
-                considered_definitions,
-            )
-        })
+    let symbol = match lookup {
+        Some(lookup) => lookup.symbol,
+        None => place_table(db, scope).symbol_id(name),
+    };
+    symbol.map_or_default(|symbol| {
+        place_by_id(
+            db,
+            scope,
+            symbol.into(),
+            requires_explicit_reexport,
+            considered_definitions,
+        )
+    })
 }
 
 /// Pre-computed reachability analysis for loop-back bindings in a loop header.

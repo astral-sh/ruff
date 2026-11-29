@@ -12,12 +12,25 @@ use std::ops::{Deref, DerefMut};
 #[derive(Ord, PartialOrd, get_size2::GetSize)]
 pub struct ScopedSymbolId;
 
+/// The result of looking up a function's free name in the completed module table.
+/// An absent slot still allows implicit globals and builtins to supply the value.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct ModuleLookup {
+    pub symbol: Option<ScopedSymbolId>,
+}
+
 /// A symbol in a given scope.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, get_size2::GetSize)]
 pub struct Symbol {
     name: Name,
     flags: SymbolFlags,
+    // Keeping the presence bit in the flags lets the optional ID fit in the
+    // padding after the name on 64-bit targets.
+    module_symbol: Option<ScopedSymbolId>,
 }
+
+#[cfg(target_pointer_width = "64")]
+static_assertions::assert_eq_size!(Symbol, (Name, u8));
 
 impl std::fmt::Display for Symbol {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -31,7 +44,7 @@ bitflags! {
     /// See the doc-comment at the top of [`super::use_def`] for explanations of what it
     /// means for a symbol to be *bound* as opposed to *declared*.
     #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
-    struct SymbolFlags: u8 {
+    struct SymbolFlags: u16 {
         const IS_USED               = 1 << 0;
         const IS_BOUND              = 1 << 1;
         const IS_DECLARED           = 1 << 2;
@@ -41,6 +54,7 @@ bitflags! {
         const IS_REASSIGNED         = 1 << 5;
         const IS_PARAMETER          = 1 << 6;
         const HAS_SCOPE_DECLARATION = 1 << 7;
+        const HAS_MODULE_LOOKUP     = 1 << 8;
     }
 }
 
@@ -51,11 +65,27 @@ impl Symbol {
         Self {
             name,
             flags: SymbolFlags::empty(),
+            module_symbol: None,
         }
     }
 
     pub fn name(&self) -> &Name {
         &self.name
+    }
+
+    /// Returns a module lookup only when no intervening scope can supply a
+    /// binding or narrowing constraint for this free name.
+    pub fn module_lookup(&self) -> Option<ModuleLookup> {
+        self.flags
+            .contains(SymbolFlags::HAS_MODULE_LOOKUP)
+            .then_some(ModuleLookup {
+                symbol: self.module_symbol,
+            })
+    }
+
+    pub(super) fn set_module_lookup(&mut self, symbol: Option<ScopedSymbolId>) {
+        self.insert_flags(SymbolFlags::HAS_MODULE_LOOKUP);
+        self.module_symbol = symbol;
     }
 
     /// Is the symbol used in its containing scope?
@@ -333,6 +363,7 @@ impl SymbolTableBuilder {
 
                 if symbols.len() < u16::BITS as usize {
                     let id = symbols.push(Symbol {
+                        module_symbol: None,
                         name: name.into_owned(),
                         flags,
                     });
@@ -359,6 +390,7 @@ impl SymbolTableBuilder {
             }
             Entry::Vacant(entry) => {
                 let id = symbols.push(Symbol {
+                    module_symbol: None,
                     name: name.into_owned(),
                     flags,
                 });

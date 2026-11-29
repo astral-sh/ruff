@@ -83,6 +83,10 @@ impl<'db> AstIdsBuilder<'db> {
         self.star_import_definitions.entry(key).or_default();
     }
 
+    pub(super) fn has_star_imports(&self) -> bool {
+        !self.star_import_definitions.is_empty()
+    }
+
     /// Records one name bound by a wildcard import. If the alias binds exactly one name,
     /// [`Self::finish`] packs its definition alongside the regular definitions.
     pub(super) fn record_star_import_definition(
