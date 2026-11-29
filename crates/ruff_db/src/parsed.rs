@@ -276,6 +276,7 @@ where
 }
 
 mod indexed {
+    use std::marker::PhantomData;
     use std::sync::Arc;
 
     use ruff_python_ast::visitor::source_order::*;
@@ -378,11 +379,19 @@ mod indexed {
         Wide,
     }
 
-    #[derive(Default)]
+    /// Stages one chunk of exposed addresses and their corresponding kinds in source order.
+    /// Only the first `len` entries of each column belong to the current chunk.
     struct IndexedNodesBuilder<'ast> {
         chunks: Vec<IndexChunk>,
         words: Vec<u64>,
-        pending: Vec<AnyRootNodeRef<'ast>>,
+        addresses: [usize; IndexedNodes::CHUNK_LEN],
+        kinds: [RootNodeKind; IndexedNodes::CHUNK_LEN],
+        len: usize,
+        base: usize,
+        max: usize,
+        aligned: bool,
+        // Keep the borrow of the AST even though we split each reference on insertion.
+        marker: PhantomData<AnyRootNodeRef<'ast>>,
         #[cfg(test)]
         all_nodes: Vec<AnyRootNodeRef<'ast>>,
     }
@@ -390,8 +399,17 @@ mod indexed {
     impl<'ast> IndexedNodesBuilder<'ast> {
         fn new() -> Self {
             Self {
-                pending: Vec::with_capacity(IndexedNodes::CHUNK_LEN),
-                ..Self::default()
+                chunks: Vec::new(),
+                words: Vec::new(),
+                addresses: [0; IndexedNodes::CHUNK_LEN],
+                kinds: [RootNodeKind::Mod; IndexedNodes::CHUNK_LEN],
+                len: 0,
+                base: usize::MAX,
+                max: 0,
+                aligned: true,
+                marker: PhantomData,
+                #[cfg(test)]
+                all_nodes: Vec::new(),
             }
         }
 
@@ -399,15 +417,24 @@ mod indexed {
             #[cfg(test)]
             self.all_nodes.push(node);
 
-            self.pending.push(node);
+            let (kind, pointer) = node.into_raw_parts();
+            let address = pointer.as_ptr().expose_provenance();
+            self.addresses[self.len] = address;
+            self.kinds[self.len] = kind;
+            self.base = self.base.min(address);
+            self.max = self.max.max(address);
+            self.aligned &= address.is_multiple_of(IndexedNodes::ALIGNMENT);
+            self.len += 1;
 
-            if self.pending.len() == IndexedNodes::CHUNK_LEN {
+            if self.len == IndexedNodes::CHUNK_LEN {
                 self.flush();
             }
         }
 
         fn finish(mut self) -> IndexedNodes {
-            self.flush();
+            if self.len != 0 {
+                self.flush();
+            }
 
             IndexedNodes {
                 chunks: self.chunks.into_boxed_slice(),
@@ -415,9 +442,70 @@ mod indexed {
             }
         }
 
+        /// Packs a nonempty chunk at the width determined by the addresses seen so far.
         fn flush(&mut self) {
-            IndexedNodes::extend_from_nodes(&mut self.chunks, &mut self.words, &self.pending);
-            self.pending.clear();
+            let addresses = &self.addresses[..self.len];
+            let kinds = &self.kinds[..self.len];
+            let offset_bits = ((self.max - self.base) / IndexedNodes::ALIGNMENT).bit_width();
+            let relative_bits = u8::try_from(offset_bits)
+                .expect("an address offset cannot require more than u8::MAX bits")
+                + IndexedNodes::KIND_BITS;
+            let word_start = u32::try_from(self.words.len())
+                .expect("indexed AST bitstream should fit in u32 words");
+            let entry_count =
+                u8::try_from(self.len).expect("an index chunk contains at most 64 entries");
+
+            if self.aligned && relative_bits <= 64 {
+                self.chunks.push(IndexChunk {
+                    base: self.base,
+                    word_start,
+                    entry_bits: relative_bits,
+                    entry_count,
+                    layout: IndexChunkLayout::Relative,
+                });
+                let chunk_words = (self.len * usize::from(relative_bits)).div_ceil(64);
+                self.words.resize(self.words.len() + chunk_words, 0);
+                for (entry, (&address, &kind)) in addresses.iter().zip(kinds).enumerate() {
+                    let offset = (address - self.base) / IndexedNodes::ALIGNMENT;
+                    let offset = u64::try_from(offset)
+                        .expect("relative address offset was checked to fit in 64 bits");
+                    IndexedNodes::write_bits(
+                        &mut self.words,
+                        word_start as usize * 64 + entry * usize::from(relative_bits),
+                        (offset << IndexedNodes::KIND_BITS) | u64::from(kind as u8),
+                        relative_bits,
+                    );
+                }
+            } else {
+                // Wide chunks store one address word per entry followed by packed node kinds.
+                self.chunks.push(IndexChunk {
+                    base: 0,
+                    word_start,
+                    entry_bits: IndexedNodes::KIND_BITS,
+                    entry_count,
+                    layout: IndexChunkLayout::Wide,
+                });
+                self.words.extend(addresses.iter().map(|&address| {
+                    u64::try_from(address)
+                        .expect("AST node addresses should fit in a bitstream word")
+                }));
+                let kind_words = (self.len * usize::from(IndexedNodes::KIND_BITS)).div_ceil(64);
+                self.words.resize(self.words.len() + kind_words, 0);
+                for (entry, &kind) in kinds.iter().enumerate() {
+                    IndexedNodes::write_bits(
+                        &mut self.words,
+                        (word_start as usize + self.len) * 64
+                            + entry * usize::from(IndexedNodes::KIND_BITS),
+                        u64::from(kind as u8),
+                        IndexedNodes::KIND_BITS,
+                    );
+                }
+            }
+
+            self.len = 0;
+            self.base = usize::MAX;
+            self.max = 0;
+            self.aligned = true;
         }
     }
 
@@ -427,88 +515,6 @@ mod indexed {
         const KIND_BITS: u8 = 5;
         const KIND_MASK: u64 = (1 << Self::KIND_BITS) - 1;
         const REPORTED_ENTRY_BITS: usize = 32;
-
-        fn extend_from_nodes(
-            chunks: &mut Vec<IndexChunk>,
-            words: &mut Vec<u64>,
-            nodes: &[AnyRootNodeRef<'_>],
-        ) {
-            for node_chunk in nodes.chunks(Self::CHUNK_LEN) {
-                let (base, max, aligned) =
-                    node_chunk
-                        .iter()
-                        .fold((usize::MAX, 0, true), |(base, max, aligned), node| {
-                            let (_, pointer) = node.into_raw_parts();
-                            let address = pointer.as_ptr().expose_provenance();
-                            (
-                                base.min(address),
-                                max.max(address),
-                                aligned && address.is_multiple_of(Self::ALIGNMENT),
-                            )
-                        });
-                let offset_bits = ((max - base) / Self::ALIGNMENT).bit_width();
-                let relative_bits = u8::try_from(offset_bits)
-                    .expect("an address offset cannot require more than u8::MAX bits")
-                    + Self::KIND_BITS;
-                let word_start = u32::try_from(words.len())
-                    .expect("indexed AST bitstream should fit in u32 words");
-
-                if aligned && relative_bits <= 64 {
-                    let entry_count = u8::try_from(node_chunk.len())
-                        .expect("an index chunk contains at most 64 entries");
-                    chunks.push(IndexChunk {
-                        base,
-                        word_start,
-                        entry_bits: relative_bits,
-                        entry_count,
-                        layout: IndexChunkLayout::Relative,
-                    });
-                    let chunk_words = (node_chunk.len() * usize::from(relative_bits)).div_ceil(64);
-                    words.resize(words.len() + chunk_words, 0);
-                    for (entry, node) in node_chunk.iter().enumerate() {
-                        let (kind, pointer) = node.into_raw_parts();
-                        let address = pointer.as_ptr().expose_provenance();
-                        let offset = (address - base) / Self::ALIGNMENT;
-                        let offset = u64::try_from(offset)
-                            .expect("relative address offset was checked to fit in 64 bits");
-                        Self::write_bits(
-                            words,
-                            word_start as usize * 64 + entry * usize::from(relative_bits),
-                            (offset << Self::KIND_BITS) | u64::from(kind as u8),
-                            relative_bits,
-                        );
-                    }
-                } else {
-                    // Wide chunks store one address word per entry followed by packed node kinds.
-                    let entry_count = u8::try_from(node_chunk.len())
-                        .expect("an index chunk contains at most 64 entries");
-                    chunks.push(IndexChunk {
-                        base: 0,
-                        word_start,
-                        entry_bits: Self::KIND_BITS,
-                        entry_count,
-                        layout: IndexChunkLayout::Wide,
-                    });
-                    words.extend(node_chunk.iter().map(|node| {
-                        let (_, pointer) = node.into_raw_parts();
-                        u64::try_from(pointer.as_ptr().expose_provenance())
-                            .expect("AST node addresses should fit in a bitstream word")
-                    }));
-                    let kind_words = (node_chunk.len() * usize::from(Self::KIND_BITS)).div_ceil(64);
-                    words.resize(words.len() + kind_words, 0);
-                    for (entry, node) in node_chunk.iter().enumerate() {
-                        let (kind, _) = node.into_raw_parts();
-                        Self::write_bits(
-                            words,
-                            (word_start as usize + node_chunk.len()) * 64
-                                + entry * usize::from(Self::KIND_BITS),
-                            u64::from(kind as u8),
-                            Self::KIND_BITS,
-                        );
-                    }
-                }
-            }
-        }
 
         fn write_bits(words: &mut [u64], bit: usize, value: u64, bits: u8) {
             debug_assert!((1..=64).contains(&bits));
@@ -919,6 +925,27 @@ mod indexed {
         }
 
         #[test]
+        fn indexed_nodes_wide_then_relative() {
+            let source = "name\n".repeat(32) + "pass\n";
+            let indexed = IndexedModule::new(ruff_python_parser::parse_module(&source).unwrap());
+            let mut builder = IndexedNodesBuilder::new();
+            // Force the wide fallback without relying on allocator placement.
+            builder.aligned = false;
+            for i in 0..65 {
+                builder.push(indexed.get_by_index(NodeIndex::from(i)));
+            }
+            let index = builder.finish();
+
+            assert!(matches!(index.chunks[0].layout, IndexChunkLayout::Wide));
+            let tail = &index.chunks[1];
+            assert!(matches!(tail.layout, IndexChunkLayout::Relative));
+            assert_eq!(tail.entry_bits, IndexedNodes::KIND_BITS);
+            for i in 0..65 {
+                assert_eq!(index.get(i), indexed.index.get(i));
+            }
+        }
+
+        #[test]
         fn indexed_nodes_round_trip() {
             let parsed = ruff_python_parser::parse_module(
                 r#"
@@ -991,14 +1018,15 @@ mod tests {
     use crate::Db;
     use crate::PythonFile;
     use crate::files::{system_path_to_file, vendored_path_to_file};
-    use crate::parsed::parsed_module;
+    use crate::parsed::{parsed_module, parsed_string_annotation};
     use crate::source::source_text;
     use crate::system::{
         DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemVirtualPath,
     };
     use crate::tests::TestDb;
     use crate::vendored::{VendoredFileSystemBuilder, VendoredPath};
-    use ruff_python_ast::PythonVersion;
+    use ruff_python_ast::{HasNodeIndex, NodeIndex, PythonVersion, sub_indices};
+    use ruff_text_size::Ranged;
     use salsa::EventKind;
     use zip::CompressionMethod;
 
@@ -1016,6 +1044,47 @@ mod tests {
 
         assert!(parsed.has_valid_syntax());
 
+        Ok(())
+    }
+
+    #[test]
+    fn indexed_nodes_after_reparse() -> crate::system::Result<()> {
+        let mut db = TestDb::new();
+        let source = "pass\n".repeat(63) + "x: 'list[int]'\n";
+        db.write_file("test.py", &source)?;
+        let file = system_path_to_file(&db, "test.py").unwrap();
+        let file = PythonFile::new(&db, file, PythonVersion::latest_ty());
+        let module = parsed_module(&db, file);
+        let original = module.load(&db);
+        module.clear();
+        let reparsed = module.load(&db);
+
+        assert_eq!(original.node_count(), reparsed.node_count());
+        for i in 0..u32::try_from(original.node_count()).unwrap() {
+            let index = NodeIndex::from(i);
+            let old = original.get_by_index(index);
+            let new = reparsed.get_by_index(index);
+            assert_eq!(old.node_index().load(), index);
+            assert_eq!(new.node_index().load(), index);
+            assert_eq!(old.range(), new.range());
+            let (old_kind, old_pointer) = old.into_raw_parts();
+            let (new_kind, new_pointer) = new.into_raw_parts();
+            assert_eq!(old_kind, new_kind);
+            assert_ne!(old_pointer, new_pointer);
+        }
+
+        let last = u32::try_from(reparsed.node_count() - 1).unwrap();
+        let string = reparsed
+            .get_by_index(NodeIndex::from(last))
+            .try_into()
+            .expect("last node should be the quoted annotation");
+        let annotation = parsed_string_annotation(&source, string).unwrap();
+        let body = &annotation.syntax().body;
+        assert_eq!(
+            body.node_index().load(),
+            NodeIndex::from(sub_indices(last).unwrap().0)
+        );
+        assert_eq!(&source[body.range()], "list[int]");
         Ok(())
     }
 
