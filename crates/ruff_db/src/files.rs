@@ -93,9 +93,7 @@ impl Files {
         self.inner.frozen.store(true, Ordering::Relaxed);
     }
 
-    /// Returns whether newly discovered files get frozen inputs.
-    ///
-    /// Files discovered before [`Self::freeze`] may still have mutable inputs.
+    /// Whether inputs on newly created files are permanently frozen.
     pub fn is_frozen(&self) -> bool {
         self.inner.frozen.load(Ordering::Relaxed)
     }

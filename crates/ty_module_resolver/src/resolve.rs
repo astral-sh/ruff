@@ -2182,7 +2182,6 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn frozen_root_masks_keep_file_and_directory_symlinks() -> anyhow::Result<()> {
-        use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::symlink;
 
         use ruff_db::system::OsSystem;
@@ -2201,13 +2200,18 @@ mod tests {
         symlink(root.join("target/pkg"), extras[4].join("named"))?;
         symlink(root.join("target/src.py"), extras[7].join("linked.py"))?;
         symlink(root.join("missing"), extras[2].join("broken.py"))?;
-        // An undecodable sibling must not hide the actual Python files.
-        std::fs::write(
-            extras[7]
-                .as_std_path()
-                .join(std::ffi::OsStr::from_bytes(b"\xff.py")),
-            b"",
-        )?;
+        // Linux permits undecodable filenames. APFS rejects them at creation time.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::ffi::OsStrExt;
+
+            std::fs::write(
+                extras[7]
+                    .as_std_path()
+                    .join(std::ffi::OsStr::from_bytes(b"\xff.py")),
+                b"",
+            )?;
+        }
         let settings = SearchPathSettings {
             extra_paths: extras.clone(),
             ..SearchPathSettings::empty()
