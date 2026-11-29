@@ -14,6 +14,7 @@ Build with `cargo build --bin ty --features salsa/detailed-trace`. Run
 `uv run specialization_cycles.py path/to/ty [check arguments...]` in the
 project directory. The probe needs a dev build to see trace events. It
 runs one worker, sends diagnostics to stderr and writes counts to stdout.
+On Windows, pass an absolute path to the built ty.exe.
 
 Locations consist of a file, subscript byte range and type parameter index.
 Hits inside validation are attributed to the innermost active location.
@@ -32,6 +33,7 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Iterable
+from pathlib import PureWindowsPath
 
 LOG = (
     "ty_project::db=trace,"
@@ -106,6 +108,8 @@ def main() -> None:
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
     ty, *args = sys.argv[1:]
+    if sys.platform == "win32" and not PureWindowsPath(ty).is_absolute():
+        raise SystemExit("On Windows, pass the absolute path to the built ty.exe.")
     env = os.environ | {
         "TY_LOG": LOG,
         "TY_MAX_PARALLELISM": "1",
