@@ -742,13 +742,21 @@ struct OverrideClass<'db> {
     named_tuple_bases: Vec<ClassType<'db>>,
 }
 
-/// Each declaration in a subclass checks the same bases, in MRO order. Keep their
-/// lookup inputs local to this class check, including any extra generic specializations.
+/// One base in the search for overridden members.
+///
+/// All declarations in a subclass share these entries for the duration of the class check.
+/// We visit bases in MRO order, then check any additional specializations of a generic
+/// base in separate entries so they don't change which method the subclass inherits.
 struct OverrideBase<'db> {
     base: ClassBase<'db>,
     sources: OnceCell<OverrideSources<'db>>,
 }
 
+/// Cached lookup data for a statically defined base.
+///
+/// We start with the class body's symbol table. If the name is absent, we may need the
+/// generator kind to find a synthesized member, such as a dataclass's `__init__`. Only if
+/// that lookup fails do we consult the names assigned on the receiver (e.g., `self.x = 1`).
 struct OverrideSources<'db> {
     scope: ScopeId<'db>,
     table: &'db PlaceTable,
