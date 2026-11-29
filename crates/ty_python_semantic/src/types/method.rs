@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use itertools::Either;
 use ruff_python_ast::name::Name;
+use salsa::plumbing::{AsId, FromId};
 
 use crate::{
     Db, Program, ProgramEnvironment,
@@ -10,8 +11,8 @@ use crate::{
         LiteralValueType, LiteralValueTypeKind, Parameter, Parameters, PropertyInstanceType,
         Signature, StringLiteralType, Type, TypeContext, TypeFormType, TypeMapping, UnionType,
         callable::CallableTypeKind, constraints::ConstraintSet, function::FunctionType,
-        known_instance::InternedConstraintSet, relation::TypeRelationChecker,
-        signatures::CallableSignature, visitor,
+        instance::PlainInstanceId, known_instance::InternedConstraintSet,
+        relation::TypeRelationChecker, signatures::CallableSignature, visitor,
     },
 };
 
@@ -19,8 +20,23 @@ use crate::{
 /// on an instance of a class. For example, the expression `Path("a.txt").touch` creates
 /// a bound method object that represents the `Path.touch` method which is bound to the
 /// instance `Path("a.txt")`.
-#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
-pub struct BoundMethodType<'db> {
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+pub struct BoundMethodType<'db>(BoundMethodRepr<'db>);
+
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+enum BoundMethodRepr<'db> {
+    // Keep the callee available for hover and diagnostics without interning a method object
+    // just to extract the function and its receiver again when checking the call.
+    Instance {
+        function: u32,
+        receiver: PlainInstanceId<'db>,
+        program: u16,
+    },
+    Interned(InternedBoundMethod<'db>),
+}
+
+#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+struct InternedBoundMethod<'db> {
     /// The callable being bound, exposed as `__func__`. A classmethod can bind a callable
     /// instance as well as a Python function.
     #[returns(copy)]
@@ -36,7 +52,7 @@ pub struct BoundMethodType<'db> {
 }
 
 // The Salsa heap is tracked separately.
-impl get_size2::GetSize for BoundMethodType<'_> {}
+impl get_size2::GetSize for InternedBoundMethod<'_> {}
 
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct ConstrainedBoundMethodReceiver<'db> {
@@ -122,6 +138,72 @@ pub(super) fn walk_bound_method_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 
 #[salsa::tracked]
 impl<'db> BoundMethodType<'db> {
+    /// Choose the same representation for descriptor access and subsequent type transformations.
+    /// Narrow only complete Salsa IDs, so a reused slot with a nonzero generation always falls
+    /// back to interning. The caller's program may differ from the function's program.
+    fn new_internal(
+        db: &'db dyn Db,
+        func: Type<'db>,
+        program: Program<'db>,
+        class_method: bool,
+        receiver: BoundMethodReceiver<'db>,
+    ) -> Self {
+        if !class_method
+            && let Type::FunctionLiteral(function) = func
+            && let BoundMethodReceiver::Instance(Type::NominalInstance(instance)) = receiver
+            && let Some(receiver) = PlainInstanceId::from_instance(instance)
+            && let Ok(function) = u32::try_from(function.as_id().as_bits())
+            && let Ok(program) = u16::try_from(program.as_id().as_bits())
+        {
+            return Self(BoundMethodRepr::Instance {
+                function,
+                receiver,
+                program,
+            });
+        }
+        Self(BoundMethodRepr::Interned(InternedBoundMethod::new(
+            db,
+            func,
+            program,
+            class_method,
+            receiver,
+        )))
+    }
+
+    pub(crate) fn func(self, db: &'db dyn Db) -> Type<'db> {
+        match self.0 {
+            BoundMethodRepr::Instance { function, .. } => Type::FunctionLiteral(
+                FunctionType::from_id(salsa::Id::from_bits(u64::from(function))),
+            ),
+            BoundMethodRepr::Interned(method) => method.func(db),
+        }
+    }
+
+    pub(super) fn program(self, db: &'db dyn Db) -> Program<'db> {
+        match self.0 {
+            BoundMethodRepr::Instance { program, .. } => {
+                Program::from_id(salsa::Id::from_bits(u64::from(program)))
+            }
+            BoundMethodRepr::Interned(method) => method.program(db),
+        }
+    }
+
+    pub(super) fn class_method(self, db: &'db dyn Db) -> bool {
+        match self.0 {
+            BoundMethodRepr::Instance { .. } => false,
+            BoundMethodRepr::Interned(method) => method.class_method(db),
+        }
+    }
+
+    fn receiver(self, db: &'db dyn Db) -> BoundMethodReceiver<'db> {
+        match self.0 {
+            BoundMethodRepr::Instance { receiver, .. } => {
+                BoundMethodReceiver::Instance(Type::NominalInstance(receiver.instance()))
+            }
+            BoundMethodRepr::Interned(method) => method.receiver(db),
+        }
+    }
+
     pub(crate) fn from_callable(
         db: &'db dyn Db,
         func: Type<'db>,
@@ -274,13 +356,23 @@ impl<'db> BoundMethodType<'db> {
     ///
     /// Unions retain separate callable alternatives, each of which may contain multiple overloads.
     /// Returns `None` if the wrapped value cannot be converted to callables.
+    pub(crate) fn callables(self, db: &'db dyn Db) -> Option<&'db CallableTypes<'db>> {
+        self.cached_callables(db, self.program(db))
+    }
+
+    /// Intern a query key when converting to a callable. Direct calls bind the method's unbound
+    /// signatures and don't need this query.
     #[salsa::tracked(
         returns(as_ref),
-        cycle_initial=|db, _, _, _| Some(CallableTypes::one(CallableType::bottom(db))),
+        cycle_initial=|db, _, _, _, _| Some(CallableTypes::one(CallableType::bottom(db))),
         heap_size=ruff_memory_usage::heap_size
     )]
-    pub(crate) fn callables(self, db: &'db dyn Db) -> Option<CallableTypes<'db>> {
-        let env = ProgramEnvironment::from_program(self.program(db));
+    fn cached_callables(
+        self,
+        db: &'db dyn Db,
+        program: Program<'db>,
+    ) -> Option<CallableTypes<'db>> {
+        let env = ProgramEnvironment::from_program(program);
         self.callables_with_receiver(
             db,
             &env,
@@ -1157,5 +1249,57 @@ impl WrapperDescriptorKind {
                 )))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ruff_db::files::system_path_to_file;
+    use ruff_db::parsed::parsed_module;
+    use ty_python_core::ProgramFile;
+
+    use super::{BoundMethodRepr, Type};
+    use crate::db::tests::TestDbBuilder;
+    use crate::{HasType, SemanticModel};
+
+    #[test]
+    fn instance_method_callee_keeps_its_inherited_function_and_receiver() -> anyhow::Result<()> {
+        let db = TestDbBuilder::new()
+            .with_file(
+                "/src/example.py",
+                r"
+from typing_extensions import Self
+
+class Base:
+    def clone(self) -> Self:
+        return self
+
+class Child(Base): ...
+
+child = Child()
+child.clone()
+child.clone
+Base.clone
+",
+            )
+            .build()?;
+        let program = db.program_environment().program(&db);
+        let file = ProgramFile::new(&db, system_path_to_file(&db, "/src/example.py")?, program);
+        let parsed = parsed_module(&db, file.python_file(&db)).load(&db);
+        let model = SemanticModel::new(&db, file);
+        let mut expressions = parsed.suite().iter().filter_map(|stmt| stmt.as_expr_stmt());
+        let call = expressions.next().unwrap().value.as_call_expr().unwrap();
+        let saved = &expressions.next().unwrap().value;
+        let unbound = &expressions.next().unwrap().value;
+
+        let Some(Type::BoundMethod(method)) = call.func.inferred_type(&model) else {
+            anyhow::bail!("expected a bound method for the callee");
+        };
+        assert!(matches!(method.0, BoundMethodRepr::Instance { .. }));
+        assert_eq!(method.program(&db), program);
+        assert_eq!(saved.inferred_type(&model), Some(Type::BoundMethod(method)));
+        assert_eq!(unbound.inferred_type(&model), Some(method.func(&db)));
+        assert_eq!(call.inferred_type(&model), Some(method.self_instance(&db)));
+        Ok(())
     }
 }

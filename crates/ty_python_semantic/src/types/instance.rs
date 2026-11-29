@@ -8,6 +8,7 @@ use std::debug_assert_matches;
 use std::marker::PhantomData;
 
 use itertools::Itertools;
+use salsa::plumbing::{AsId, FromId};
 
 use super::class::ClassInstanceFlags;
 use super::protocol_class::{ProtocolInterface, ProtocolInterfaceView, StructuralMemberPriority};
@@ -223,6 +224,33 @@ pub struct NominalInstanceType<'db>(
     // is through the `Type::instance` constructor function.
     NominalInstanceInner<'db>,
 );
+
+/// A compact method receiver. Only a plain static class can be restored from its ID alone,
+/// without consulting the class header or discarding a specialization or instance flags.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+pub(super) struct PlainInstanceId<'db>(u32, PhantomData<&'db ()>);
+
+impl<'db> PlainInstanceId<'db> {
+    pub(super) fn from_instance(instance: NominalInstanceType<'db>) -> Option<Self> {
+        let NominalInstanceInner::NonTuple(NominalInstanceClass::Plain(ClassType::NonGeneric(
+            ClassLiteral::Static(class),
+        ))) = instance.0
+        else {
+            return None;
+        };
+        Some(Self(
+            u32::try_from(class.as_id().as_bits()).ok()?,
+            PhantomData,
+        ))
+    }
+
+    pub(super) fn instance(self) -> NominalInstanceType<'db> {
+        let class = super::StaticClassLiteral::from_id(salsa::Id::from_bits(u64::from(self.0)));
+        NominalInstanceType(NominalInstanceInner::NonTuple(NominalInstanceClass::Plain(
+            ClassType::NonGeneric(ClassLiteral::Static(class)),
+        )))
+    }
+}
 
 pub(super) fn walk_nominal_instance_type<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
     db: &'db dyn Db,
