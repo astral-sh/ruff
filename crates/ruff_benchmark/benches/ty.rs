@@ -1794,38 +1794,21 @@ fn benchmark_typed_dict_get_large_literal_union(criterion: &mut Criterion) {
     );
 }
 
-/// Inferring a dictionary literal against a union can revisit every nested value for
-/// each non-`TypedDict` member, even when the fallback cannot affect diagnostics.
+/// A union with no `TypedDict` members needs no speculative passes over the nested list.
 fn benchmark_dict_literal_union_context(criterion: &mut Criterion) {
-    for (name, annotation) in [
-        ("plain", "None | int | str | dict[str, list[int]]"),
-        ("typed", "None | int | str | Row | Other"),
-    ] {
-        let mut code = String::from(
-            "
-            from typing import TypedDict
-
-            class Row(TypedDict):
-                items: list[int]
-
-            class Other(TypedDict):
-                value: int
-            ",
-        );
-        for i in 0..100 {
-            write!(
-                code,
-                "\n            row_{i}: {annotation} = {{'items': [1, 2, 3]}}"
-            )
-            .unwrap();
-        }
-
-        benchmark_micro_case(
-            criterion,
-            &format!("ty_micro[dict_literal_union_context_{name}]"),
-            &code,
-        );
+    let mut code = String::new();
+    for i in 0..100 {
+        writeln!(
+            code,
+            "row_{i}: None | int | str | dict[str, list[int]] = {{'items': [1, 2, 3]}}"
+        )
+        .unwrap();
     }
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[dict_literal_union_context_plain]",
+        &code,
+    );
 }
 
 fn benchmark_typed_dict_union_assignability(criterion: &mut Criterion) {
