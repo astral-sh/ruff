@@ -15,20 +15,24 @@ use files::{Index, Indexed, IndexedFiles};
 use metadata::settings::Settings;
 pub use metadata::{ProjectMetadata, ProjectMetadataError};
 use rayon::prelude::*;
+use ruff_db::Db as _;
 use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, Severity, Span, SubDiagnostic, SubDiagnosticSeverity,
 };
 use ruff_db::files::{File, system_path_to_directory, system_path_to_file};
 use ruff_db::parsed::parsed_module;
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use salsa::{Database, Durability, Setter};
 pub use script::script_tag;
 use std::backtrace::BacktraceStatus;
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, hash_set};
 use std::iter::FusedIterator;
 use std::panic::{AssertUnwindSafe, UnwindSafe};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use ty_module_resolver::{ImportingFile, ModuleName, resolve_module};
 use ty_python_core::ProgramFile;
 use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, PythonEnvironmentError};
 pub use ty_python_semantic::Db as SemanticDb;
@@ -537,12 +541,30 @@ impl Project {
         let open_files = self.open_files(db);
         let check_start = ruff_db::Instant::now();
 
-        let files: Vec<_> = (&files).into_iter().collect();
-
-        files
+        let mut files: Vec<_> = (&files).into_iter().collect();
+        let workers = rayon::current_num_threads();
+        // Avoid reloading cleared ASTs on incremental checks. Sample two files
+        // per worker only when there is enough work to benefit from ordering.
+        let sample_size = workers * 2;
+        let prioritize = db.files().is_frozen()
+            && self.check_mode(db) == CheckMode::AllFiles
+            && workers > 1
+            && files.len() >= sample_size;
+        if prioritize {
+            prioritize_imported_files(db, &mut files, sample_size);
+        }
+        // Rayon splits indexed iterators into chunks. Claim one file at a time
+        // so different workers can start on adjacent high-priority files.
+        let next = AtomicUsize::new(0);
+        (0..files.len())
             .into_par_iter()
-            .for_each_with_project_db(db, |db, file| {
+            .for_each_with_project_db(db, |db, index| {
                 db.unwind_if_revision_cancelled();
+                let file = files[if prioritize {
+                    next.fetch_add(1, Ordering::Relaxed)
+                } else {
+                    index
+                }];
 
                 if db.uv_environments().is_initialization_pending(db, file) {
                     tracing::debug!(
@@ -1059,6 +1081,68 @@ pub(crate) fn check_file_impl(
     }
 }
 
+/// Give frequently imported modules a head start on indexing. Sampling by path
+/// spreads the work across packages without loading every AST up front.
+fn prioritize_imported_files(db: &dyn Db, files: &mut [File], sample_size: usize) {
+    files.sort_by_cached_key(|file| file.path(db).as_str());
+    let imports: Vec<_> = (0..sample_size)
+        .into_par_iter()
+        .map_with_db(db, |db, i| {
+            let file = files[i * files.len() / sample_size];
+            // Let the regular check report failures. Cancellation still unwinds.
+            let db = AssertUnwindSafe(db);
+            catch(*db, file, || imported_names(*db, file)).unwrap_or_default()
+        })
+        .collect();
+
+    let mut weights = FxHashMap::default();
+    for (file, count) in imports.into_iter().flatten() {
+        *weights.entry(file).or_insert(0usize) += count;
+    }
+
+    files.sort_by_cached_key(|file| Reverse(weights.get(file).copied().unwrap_or_default()));
+}
+
+/// Count top-level imports as a hint for scheduling. No imports are followed
+/// recursively, so a cycle cannot keep either file out of the work queue.
+fn imported_names(db: &dyn Db, file: File) -> Vec<(File, usize)> {
+    // Scripts can have their own resolver environment or be waiting for uv.
+    if script_tag(db, file).is_some()
+        || ruff_db::source::source_text(db, file)
+            .read_error()
+            .is_some()
+    {
+        return Vec::new();
+    }
+    let program_file = db.program_file(file);
+    let module = parsed_module(db, program_file.python_file(db)).load(db);
+    let importing_file = ImportingFile::File(file, program_file.resolver_environment(db));
+    let mut imports = Vec::new();
+    let mut add = |name: ModuleName, weight| {
+        if let Some(target) = resolve_module(db, importing_file, &name).and_then(|m| m.file(db)) {
+            imports.push((target, weight));
+        }
+    };
+    for stmt in &module.syntax().body {
+        match stmt {
+            ruff_python_ast::Stmt::ImportFrom(node) => {
+                if let Ok(name) = ModuleName::from_import_statement(db, importing_file, node) {
+                    add(name, node.names.len());
+                }
+            }
+            ruff_python_ast::Stmt::Import(node) => {
+                for alias in &node.names {
+                    if let Some(name) = ModuleName::new(&alias.name) {
+                        add(name, 1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    imports
+}
+
 #[derive(Debug)]
 enum ProjectFiles<'a> {
     OpenFiles(&'a FxHashSet<File>),
@@ -1191,10 +1275,9 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::check_file_impl;
     use crate::db::Db as _;
     use crate::db::testing::TestDb;
-    use crate::{IncludeResult, ProjectMetadata};
+    use crate::{IncludeResult, ProjectMetadata, check_file_impl, prioritize_imported_files};
     use ruff_db::files::system_path_to_file;
     use ruff_db::parsed::parsed_module;
     use ruff_db::source::source_text;
@@ -1203,6 +1286,33 @@ mod tests {
     use ty_python_core::semantic_index;
     use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
+
+    #[test]
+    fn import_priority_includes_cycles_and_breaks_ties_by_path() -> anyhow::Result<()> {
+        let mut db = TestDb::new(ProjectMetadata::new(
+            "test",
+            SystemPathBuf::from("/project"),
+        ));
+        db.write_files([
+            ("/project/pkg/__init__.py", ""),
+            ("/project/pkg/a.py", "import pkg.shared"),
+            ("/project/pkg/b.py", "from .shared import first, second"),
+            ("/project/pkg/shared.py", "from .a import name"),
+            ("/project/pkg/c.py", "import missing"),
+        ])?;
+        let file = |name| system_path_to_file(&db, SystemPath::new("/project/pkg").join(name));
+        let a = file("a.py")?;
+        let b = file("b.py")?;
+        let c = file("c.py")?;
+        let shared = file("shared.py")?;
+        let mut files = [a, c, shared, b];
+        prioritize_imported_files(&db, &mut files, 4);
+        assert_eq!(files, [shared, a, b, c]);
+        files.reverse();
+        prioritize_imported_files(&db, &mut files, 4);
+        assert_eq!(files, [shared, a, b, c]);
+        Ok(())
+    }
 
     #[test]
     fn check_file_skips_type_checking_when_file_cant_be_read() -> ruff_db::system::Result<()> {
