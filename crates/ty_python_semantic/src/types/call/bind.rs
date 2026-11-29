@@ -3607,6 +3607,7 @@ impl<'db> OverloadFilterCandidate<'db> {
             return false;
         };
         let excludes_object = |ty| match ty {
+            Type::LiteralValue(_) => true,
             Type::NominalInstance(instance) => !instance.is_object(),
             Type::ProtocolInstance(protocol) => {
                 !has_all_protocol_members_defined(db, env, Type::object(), protocol)
