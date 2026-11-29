@@ -37,7 +37,7 @@ use crate::{
             InferenceFlags, TypeExpressionFlags, TypeInferenceBuilder,
             builder::{
                 CallArgumentInference, DeclaredAndInferredType, DeferredExpressionState,
-                TypeAndRange, validate_paramspec_components,
+                validate_paramspec_components,
             },
             function_known_decorator_flags, function_known_decorators, infer_deferred_types,
             infer_function_default_types, infer_statement_types, nearest_enclosing_function,
@@ -160,6 +160,100 @@ fn expected_return_type<'db>(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+enum ReturnError<'db> {
+    Invalid(Type<'db>),
+    Unsound(Type<'db>),
+}
+
+/// Check a return against both the lexical annotation and the public annotation,
+/// whose returned callables may bind their own type variables. Avoid computing the
+/// public signature when the lexical annotation suffices.
+fn check_explicit_return<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+    lexical: impl Fn() -> Type<'db>,
+    public: impl Fn() -> Type<'db>,
+    check_unsound: impl Fn() -> bool,
+) -> Option<ReturnError<'db>> {
+    // NotImplemented is allowed independently of the declared return type.
+    let ty = match ty {
+        Type::Union(union) => union.filter(db, |ty| !ty.is_notimplemented(db)),
+        ty if ty.is_notimplemented(db) => return None,
+        ty => ty,
+    };
+    let accepts = |relation| {
+        let builder = ConstraintSetBuilder::new();
+        let build = builder.unlimited();
+        let check = |target| ty.has_relation_to(db, env, target, build, TypeVarSet::None, relation);
+        let lexical = check(lexical());
+        lexical.is_trivially_always_satisfied()
+            || check(public())
+                .or(db, build, || lexical)
+                .is_always_satisfied(db, env, TypeVarSet::None)
+    };
+
+    if !accepts(TypeRelation::Assignability) {
+        Some(ReturnError::Invalid(ty))
+    } else if check_unsound()
+        && public().is_fully_static(db, env)
+        && !accepts(TypeRelation::Redundancy { pure: true })
+    {
+        // Keep this check in sync with UNSOUND_YIELD and UNSOUND_ASSIGNMENT.
+        Some(ReturnError::Unsound(ty))
+    } else {
+        None
+    }
+}
+
+/// The inferred inputs needed to check the explicit returns in one function.
+#[salsa::interned(heap_size=ruff_memory_usage::heap_size)]
+struct ExplicitReturns<'db> {
+    #[returns(copy)]
+    function: FunctionType<'db>,
+    #[returns(copy)]
+    lexical: Type<'db>,
+    #[returns(deref)]
+    returned: Box<[Type<'db>]>,
+    #[returns(copy)]
+    check_unsound: bool,
+}
+
+/// Validate a function's explicit returns independently of their source positions.
+///
+/// The caller infers the types again after edits. When these inputs and their
+/// dependencies are unchanged, use the cached errors by ordinal, so diagnostic
+/// ranges and suppressions always come from the current document.
+#[salsa::tracked(
+    returns(deref),
+    cycle_initial=|_, _, _, _| Box::default(),
+    heap_size=ruff_memory_usage::heap_size,
+)]
+fn explicit_return_errors<'db>(
+    db: &'db dyn Db,
+    input: ExplicitReturns<'db>,
+) -> Box<[(usize, ReturnError<'db>)]> {
+    let function = input.function(db);
+    let lexical = input.lexical(db);
+    let check_unsound = input.check_unsound(db);
+    let returned = input.returned(db);
+    let env = ProgramEnvironment::from_file(function.program_file(db));
+    let public = LazyCell::new(|| {
+        let signature =
+            function.last_definition_raw_signature(db, ReturnCallableTypeVarScope::Public);
+        expected_return_type(db, &env, signature.return_ty)
+    });
+    returned
+        .iter()
+        .enumerate()
+        .filter_map(|(index, ty)| {
+            check_explicit_return(db, &env, *ty, || lexical, || *public, || check_unsound)
+                .map(|error| (index, error))
+        })
+        .collect()
+}
+
 impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     pub(super) fn infer_function_body(&mut self, function: &'ast ast::StmtFunctionDef) {
         let env = self.program_environment();
@@ -252,20 +346,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 );
                 expected_return_type(db, env, annotation)
             });
-            // A return may satisfy either the lexical annotation or the public annotation,
-            // whose returned callables may bind their own type variables. If the lexical
-            // annotation already accepts the value, the parameter types are unnecessary.
-            let accepts = |ty: Type<'db>, relation| {
-                let builder = ConstraintSetBuilder::new();
-                let build = builder.unlimited();
-                let check =
-                    |target| ty.has_relation_to(db, env, target, build, TypeVarSet::None, relation);
-                let lexical = check(*lexical);
-                lexical.is_trivially_always_satisfied()
-                    || check(*public)
-                        .or(db, build, || lexical)
-                        .is_always_satisfied(db, env, TypeVarSet::None)
-            };
 
             let scope_id = self.index.node_scope(NodeWithScopeRef::Function(function));
             if scope_id.is_generator_function(self.index) {
@@ -347,42 +427,50 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 return;
             }
 
-            for return_statement in
-                self.return_types_and_ranges
-                    .iter()
-                    .copied()
-                    .filter_map(|ty_range| match ty_range.ty {
-                        // We skip `is_assignable_to` checks for `NotImplemented`,
-                        // so we remove it beforehand.
-                        Type::Union(union) => Some(TypeAndRange {
-                            ty: union.filter(db, |ty| !ty.is_notimplemented(db)),
-                            range: ty_range.range,
-                        }),
-                        ty if ty.is_notimplemented(db) => None,
-                        _ => Some(ty_range),
-                    })
-            {
-                if !accepts(return_statement.ty, TypeRelation::Assignability) {
-                    report_invalid_explicit_return(
+            let report = |index: usize, error| {
+                let range = self.return_types_and_ranges[index].range;
+                match error {
+                    ReturnError::Invalid(ty) => report_invalid_explicit_return(
                         &self.context,
-                        return_statement.range,
+                        range,
                         returns.range(),
                         *declared_ty,
-                        return_statement.ty,
-                    );
-                } else if self.context.is_lint_enabled(&UNSOUND_RETURN)
-                    && public.is_fully_static(db, env)
-                    && !accepts(return_statement.ty, TypeRelation::Redundancy { pure: true })
-                {
-                    // N.B. the implementation here is the ~same as for `UNSOUND_YIELD` and `UNSOUND_ASSIGNMENT`;
-                    // update those too if updating this!
-                    report_unsound_return(
+                        ty,
+                    ),
+                    ReturnError::Unsound(ty) => report_unsound_return(
                         &self.context,
-                        return_statement.range,
+                        range,
                         returns.range(),
                         *declared_ty,
-                        return_statement.ty,
-                    );
+                        ty,
+                    ),
+                }
+            };
+            if !self.return_types_and_ranges.is_empty() && db.is_open_file(self.file()) {
+                let returned: Box<[_]> =
+                    self.return_types_and_ranges.iter().map(|r| r.ty).collect();
+                let input = ExplicitReturns::new(
+                    db,
+                    enclosing_function,
+                    *lexical,
+                    returned,
+                    self.context.is_lint_enabled(&UNSOUND_RETURN),
+                );
+                for &(index, error) in explicit_return_errors(db, input) {
+                    report(index, error);
+                }
+            } else {
+                for (index, returned) in self.return_types_and_ranges.iter().enumerate() {
+                    if let Some(error) = check_explicit_return(
+                        db,
+                        env,
+                        returned.ty,
+                        || *lexical,
+                        || *public,
+                        || self.context.is_lint_enabled(&UNSOUND_RETURN),
+                    ) {
+                        report(index, error);
+                    }
                 }
             }
 

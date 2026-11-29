@@ -1161,6 +1161,69 @@ value.bit_count()
 }
 
 #[test]
+fn explicit_return_checks_reuse_types_but_refresh_diagnostics() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    let source =
+        "Alias = int\ndef f(flag: bool) -> Alias:\n    if flag: return 1\n    return 'bad'";
+    let query = "explicit_return_errors";
+
+    db.write_file(
+        path,
+        format!("{source}  # ty: ignore[invalid-explicit-return]"),
+    )?;
+    let file = system_path_to_file(&db, path)?;
+    db.open_file(file);
+    assert_file_diagnostics(&db, path, &[]);
+    let events = db.take_salsa_events();
+    assert!(find_will_execute_event_by_name(&db, query, None, &events).is_some());
+
+    // The returned types are unchanged. Removing the suppression must reveal
+    // the error, and both the return and its annotation have moved.
+    let shifted = format!("# λ\n{source}");
+    db.write_file(path, &shifted)?;
+    let diagnostics = check_types(&db, program_file(&db, file));
+    assert_diagnostic_messages(&diagnostics, &["Return type does not match returned value"]);
+    let annotations = diagnostics[0].annotations();
+    for (annotation, expected) in annotations.iter().zip(["'bad'", "Alias"]) {
+        let range = annotation.get_span().range().unwrap();
+        assert_eq!(range.start().to_usize(), shifted.rfind(expected).unwrap());
+        assert_eq!(range.len().to_usize(), expected.len());
+    }
+    assert_eq!(annotations.len(), 2);
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, query, None, &events);
+
+    // The same function now rejects its first return instead of its second.
+    db.write_file(path, source.replace("Alias = int", "Alias = str"))?;
+    let diagnostics = check_types(&db, program_file(&db, file));
+    assert_diagnostic_messages(&diagnostics, &["Return type does not match returned value"]);
+    let range = diagnostics[0].range().unwrap();
+    assert_eq!(range.start().to_usize(), source.find('1').unwrap());
+    let events = db.take_salsa_events();
+    assert!(find_will_execute_event_by_name(&db, query, None, &events).is_some());
+
+    db.write_file(path, source.replace("-> Alias", "-> int | str"))?;
+    assert_file_diagnostics(&db, path, &[]);
+    Ok(())
+}
+
+#[test]
+fn explicit_return_checks_track_changes_to_inherited_types() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    db.write_file("/src/model.py", "class A: ...\nclass B(A): ...")?;
+    db.write_file(path, "from model import A, B\ndef f(b: B) -> A: return b")?;
+    let file = system_path_to_file(&db, path)?;
+    db.open_file(file);
+    assert_file_diagnostics(&db, path, &[]);
+
+    db.write_file("/src/model.py", "class A: ...\nclass B: ...")?;
+    assert_file_diagnostics(&db, path, &["Return type does not match returned value"]);
+    Ok(())
+}
+
+#[test]
 fn suppressed_call_error_skips_callable_description() -> anyhow::Result<()> {
     let mut db = setup_db();
     let path = "/src/main.py";
