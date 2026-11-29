@@ -3610,7 +3610,7 @@ impl<'db> OverloadFilterCandidate<'db> {
             Type::LiteralValue(_) => true,
             Type::NominalInstance(instance) => !instance.is_object(),
             Type::ProtocolInstance(protocol) => {
-                !has_all_protocol_members_defined(db, env, Type::object(), protocol)
+                !has_all_protocol_members_defined(db, env, Type::object(), Type::object(), protocol)
             }
             _ => false,
         };

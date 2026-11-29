@@ -5150,6 +5150,31 @@ static_assert(not is_assignable_to(Foo, SupportsFooMethod))
 static_assert(is_assignable_to(Foo, SupportsFooAttr))
 ```
 
+The same distinction applies when `__getattr__` supplies a callable. A read-only property can use
+the fallback. An ordinary method must be present on the class, including through inheritance.
+
+```py
+class SupportsFooProperty(Protocol):
+    @property
+    def foo(self) -> Callable[..., object]: ...
+
+class Dynamic:
+    def __getattr__(self, name: str) -> Callable[..., object]:
+        return lambda: None
+
+class Base:
+    def foo(self) -> None: ...
+
+class Inherited(Base, Dynamic): ...
+
+static_assert(not is_assignable_to(Dynamic, SupportsFooMethod))
+static_assert(is_assignable_to(Dynamic, SupportsFooProperty))
+static_assert(is_assignable_to(Inherited, SupportsFooMethod))
+
+def use_dynamic(value: Dynamic) -> SupportsFooMethod:
+    return value  # error: [invalid-explicit-return]
+```
+
 The reason for this is that some methods, such as Python's special methods, are always looked up on
 the class directly. If a class with an `__iter__` instance attribute satisfied the `Iterable`
 protocol, for example, the `Iterable` protocol would not accurately describe the requirements Python

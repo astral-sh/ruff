@@ -1060,7 +1060,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         // below report per-member errors instead.
         let env = self.env;
         if !self.is_context_collection_enabled()
-            && !has_all_protocol_members_defined(db, env, ty, protocol)
+            && !has_all_protocol_members_defined(db, env, ty, receiver, protocol)
         {
             return result;
         }
