@@ -10,6 +10,7 @@ use std::fmt::Display;
 use std::io::{self, BufWriter, Write};
 use std::process::{ExitCode, Termination};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -46,13 +47,17 @@ use crate::logging::{IndicatifWriter, VerbosityLevel, setup_tracing};
 use crate::printer::Printer;
 pub use args::Cli;
 
+// The allocator can still request memory after the progress reporter is dropped.
+static CHECK_FILE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
 pub fn run() -> anyhow::Result<ExitStatus> {
-    run_with_check_setup(|_| {})
+    run_with_check_setup(|_, _| {})
 }
 
 /// Run the CLI, letting the binary configure its allocator for a one-shot check.
+/// The file count starts at zero and is updated by the progress reporter after indexing.
 #[doc(hidden)]
-pub fn run_with_check_setup(setup: fn(usize)) -> anyhow::Result<ExitStatus> {
+pub fn run_with_check_setup(setup: fn(usize, &'static AtomicUsize)) -> anyhow::Result<ExitStatus> {
     ruff_db::set_program_version(crate::version::version().to_string()).unwrap();
 
     let args = wild::args_os();
@@ -106,7 +111,10 @@ fn version(output_format: HelpFormat) -> Result<()> {
     Ok(())
 }
 
-fn run_check(args: CheckCommand, setup: fn(usize)) -> anyhow::Result<ExitStatus> {
+fn run_check(
+    args: CheckCommand,
+    setup: fn(usize, &'static AtomicUsize),
+) -> anyhow::Result<ExitStatus> {
     // Enabled ANSI colors on Windows 10.
     #[cfg(windows)]
     assert!(colored::control::set_virtual_terminal(true).is_ok());
@@ -170,7 +178,11 @@ fn run_check(args: CheckCommand, setup: fn(usize)) -> anyhow::Result<ExitStatus>
     let exit_zero = args.exit_zero;
     let memory_report = std::env::var(EnvVars::TY_MEMORY_REPORT).ok();
     let freeze = !watch && matches!(mode, MainLoopMode::Check) && memory_report.is_none();
-    setup_rayon(if freeze { setup } else { |_| {} });
+    setup_rayon(|workers| {
+        if freeze {
+            setup(workers, &CHECK_FILE_COUNT);
+        }
+    });
 
     let config_file = args
         .config_file
@@ -835,6 +847,7 @@ impl IndicatifReporter {
 
 impl ty_project::ProgressReporter for IndicatifReporter {
     fn set_files(&mut self, files: usize) {
+        CHECK_FILE_COUNT.store(files, Ordering::Relaxed);
         self.collector.set_files(files);
 
         self.bar.set_length(files as u64);
@@ -1011,7 +1024,7 @@ fn current_directory() -> Result<SystemPathBuf> {
 
 /// Initializes the global Rayon thread pool. A positive `TY_MAX_PARALLELISM` takes
 /// precedence over `RAYON_NUM_THREADS` for both file discovery and type checking.
-fn setup_rayon(setup: fn(usize)) {
+fn setup_rayon(setup: impl FnOnce(usize)) {
     if let Ok(value) = std::env::var(EnvVars::TY_MAX_PARALLELISM)
         && let Ok(limit) = value.parse()
     {

@@ -8,9 +8,11 @@ use std::ffi::{CStr, CString, c_char, c_uint, c_void};
 use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tikv_jemalloc_sys::{extent_hooks_t, mallctl};
 
 struct Hooks {
+    file_count: &'static AtomicUsize,
     original: &'static extent_hooks_t,
     replacement: extent_hooks_t,
 }
@@ -20,7 +22,7 @@ static HOOKS: OnceLock<Hooks> = OnceLock::new();
 /// Configure the automatic arenas before the check workers start. Jemalloc
 /// chooses its metadata hooks when an arena is first initialized.
 #[expect(unsafe_code)]
-pub(super) fn enable(workers: usize) {
+pub(super) fn enable(workers: usize, file_count: &'static AtomicUsize) {
     // Custom hooks can interfere with non-default settings such as guard
     // pages. Leave explicitly configured allocators alone.
     // SAFETY: jemalloc's per-binary configuration is initialized before main and
@@ -82,6 +84,7 @@ pub(super) fn enable(workers: usize) {
             return;
         };
         let hooks = HOOKS.get_or_init(|| Hooks {
+            file_count,
             original,
             replacement: extent_hooks_t {
                 alloc: Some(allocate),
@@ -135,6 +138,7 @@ unsafe extern "C" fn allocate(
     arena: c_uint,
 ) -> *mut c_void {
     const HUGE_PAGE: usize = 2 * 1024 * 1024;
+    const LARGE_PROJECT_FILES: usize = 1024;
 
     // The allocator can invoke this while holding arena locks. Never allocate
     // or wait here. HOOKS is initialized before installing the callback.
@@ -156,9 +160,13 @@ unsafe extern "C" fn allocate(
             arena,
         )
     };
-    // Leave the small initial growth extents unhinted. Metadata extents
-    // already request huge-page alignment and can benefit after the first one.
-    let large = size >= 4 * HUGE_PAGE || (size >= 2 * HUGE_PAGE && alignment >= HUGE_PAGE);
+    // On a large check, many workers can each allocate tens of MiB before any
+    // single extent reaches 8 MiB. Hint earlier growth there, but always skip
+    // the initial 2 MiB extents to avoid backing mostly idle workers' heaps.
+    // Before indexing completes, use the same thresholds as for small checks.
+    let large = size >= 4 * HUGE_PAGE
+        || (size >= 2 * HUGE_PAGE && alignment >= HUGE_PAGE)
+        || (size > HUGE_PAGE && hooks.file_count.load(Ordering::Relaxed) >= LARGE_PROJECT_FILES);
     if !ptr.is_null() && large {
         // SAFETY: The allocator just mapped this memory. The hint doesn't
         // change the contents or protection of any pages.
