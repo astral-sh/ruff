@@ -434,8 +434,8 @@ def f():
 
 ### Narrowing through forwarding declarations
 
-A lazy function can retain a constraint from an intermediate scope that declares a name
-`nonlocal` without assigning to it. A module binding can still change after the function is defined.
+A lazy function can retain a constraint from an intermediate scope that declares a name `nonlocal`
+without assigning to it. A module binding can still change after the function is defined.
 
 ```py
 global_value: str | None = "g"
