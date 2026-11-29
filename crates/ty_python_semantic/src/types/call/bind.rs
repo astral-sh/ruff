@@ -5257,10 +5257,15 @@ pub(crate) enum MatchingOverloadIndex {
     Multiple(Vec<usize>),
 }
 
-#[derive(Default, Clone, Copy)]
-struct ParameterInfo {
-    matched: bool,
-    suppress_missing_error: bool,
+bitflags::bitflags! {
+    #[derive(Clone, Copy)]
+    struct ParameterInfo: u8 {
+        const MATCHED = 1 << 0;
+        /// A keyword targeting this positional-only parameter already produced a diagnostic.
+        const SUPPRESS_MISSING_ERROR = 1 << 1;
+        /// Reserved for a named argument or a required key in a known keyword unpack.
+        const EXPLICIT_KEYWORD = 1 << 2;
+    }
 }
 
 struct ArgumentMatcher<'a, 'db> {
@@ -5270,19 +5275,15 @@ struct ArgumentMatcher<'a, 'db> {
     is_partial_application: bool,
 
     argument_matches: Vec<MatchedArgument<'db>>,
-    parameter_info: Vec<ParameterInfo>,
+    // On 64-bit targets, 16 one-byte entries fit inline in the space of a Vec.
+    parameter_info: SmallVec<[ParameterInfo; 16]>,
     next_positional: usize,
     first_excess_positional: Option<usize>,
     num_synthetic_args: usize,
     /// Forwarded argument indices and the lengths of their fixed tuple prefixes and suffixes.
     variable_length_positional_arguments: SmallVec<[(usize, usize, usize); 1]>,
     variadic_argument_matched_to_variadic_parameter: bool,
-
-    /// Parameter indices that have explicit keyword arguments (e.g., `foo=value`).
-    ///
-    /// This is used to prevent variadic arguments from greedily matching parameters that will be
-    /// explicitly provided via keyword arguments.
-    explicit_keyword_parameters: FxHashSet<usize>,
+    explicit_keywords_marked: bool,
 }
 
 impl<'a, 'db> ArgumentMatcher<'a, 'db> {
@@ -5292,41 +5293,44 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         errors: &'a mut Vec<BindingError<'db>>,
         is_partial_application: bool,
     ) -> Self {
-        let mut explicit_keyword_parameters: FxHashSet<usize> = arguments
-            .iter()
-            .filter_map(|argument| {
-                let argument = argument.kind();
-                if let Argument::Keyword(name) = argument {
-                    parameters.keyword_by_name(name).map(|(idx, _)| idx)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        for argument in arguments.iter() {
-            if let CallArgument::Keywords(keywords) = argument {
-                explicit_keyword_parameters.extend(
-                    keywords.explicit_keyword_names().filter_map(|name| {
-                        parameters.keyword_by_name(name).map(|(index, _)| index)
-                    }),
-                );
-            }
-        }
-
         Self {
             arguments,
             parameters,
             errors,
             is_partial_application,
             argument_matches: vec![MatchedArgument::default(); arguments.len()],
-            parameter_info: vec![ParameterInfo::default(); parameters.len()],
+            parameter_info: smallvec![ParameterInfo::empty(); parameters.len()],
             next_positional: 0,
             first_excess_positional: None,
             num_synthetic_args: 0,
             variable_length_positional_arguments: SmallVec::new(),
             variadic_argument_matched_to_variadic_parameter: false,
-            explicit_keyword_parameters,
+            explicit_keywords_marked: false,
         }
+    }
+
+    /// Mark parameters that a variable-length positional unpack must leave for keywords.
+    /// For example, in `f(*items, limit=10)`, the variable part of `items` stops at `limit`.
+    fn mark_explicit_keywords(&mut self) {
+        let mut mark = |name: &str| {
+            if let Some((index, _)) = self.parameters.keyword_by_name(name) {
+                self.parameter_info[index].insert(ParameterInfo::EXPLICIT_KEYWORD);
+            }
+        };
+        for argument in self.arguments.iter() {
+            match argument {
+                CallArgument::Keyword { name, .. } => mark(name),
+                CallArgument::Keywords(keywords) => {
+                    for name in keywords.explicit_keyword_names() {
+                        mark(name);
+                    }
+                }
+                CallArgument::Synthetic(_)
+                | CallArgument::Positional(_)
+                | CallArgument::Variadic(_) => {}
+            }
+        }
+        self.explicit_keywords_marked = true;
     }
 
     fn has_later_positional_input(&self, argument_index: usize) -> bool {
@@ -5373,7 +5377,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         (self.next_positional..self.parameters.len())
             .take_while(|index| {
                 self.parameters.get_positional(*index).is_some()
-                    && !self.explicit_keyword_parameters.contains(index)
+                    && !self.parameter_info[*index].contains(ParameterInfo::EXPLICIT_KEYWORD)
             })
             .count()
     }
@@ -5402,7 +5406,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         positional: bool,
         variable_argument_length: bool,
     ) {
-        if self.parameter_info[parameter_index].matched
+        if self.parameter_info[parameter_index].contains(ParameterInfo::MATCHED)
             && !parameter.is_variadic()
             && !parameter.is_keyword_variadic()
             // Repeated explicit keywords are already reported as syntax errors.
@@ -5437,7 +5441,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
             provenance,
         });
         matched_argument.matched = true;
-        self.parameter_info[parameter_index].matched = true;
+        self.parameter_info[parameter_index].insert(ParameterInfo::MATCHED);
     }
 
     fn match_positional(
@@ -5495,7 +5499,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
                         argument_index: self.get_argument_index(argument_index),
                         parameter: ParameterContext::new(parameter, parameter_index, true),
                     });
-                self.parameter_info[parameter_index].suppress_missing_error = true;
+                self.parameter_info[parameter_index].insert(ParameterInfo::SUPPRESS_MISSING_ERROR);
             } else {
                 self.errors.push(BindingError::UnknownArgument {
                     argument_name: ast::name::Name::new(name),
@@ -5541,6 +5545,9 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
             env,
             !has_variadic_parameter && !self.has_later_positional_input(argument_index),
         );
+        if unpacked.length.is_variable() && !self.explicit_keywords_marked {
+            self.mark_explicit_keywords();
+        }
         // Choose an unpacked length that leaves room for later positional values. Resizing
         // preserves both fixed ends: truncating the element iterator could discard a required
         // suffix, or treat the variable element as a required value when that segment is empty.
@@ -5604,9 +5611,8 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         // positional parameter, because the shorter members would still be missing that argument.
         if has_fixed_union_tail {
             while let Some(parameter) = self.parameters.get_positional(self.next_positional) {
-                if self
-                    .explicit_keyword_parameters
-                    .contains(&self.next_positional)
+                if self.parameter_info[self.next_positional]
+                    .contains(ParameterInfo::EXPLICIT_KEYWORD)
                 {
                     break;
                 }
@@ -5706,7 +5712,8 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
             self.match_typed_dict_openness(argument_index, openness);
         } else {
             for (parameter_index, parameter) in self.parameters.iter().enumerate() {
-                if self.parameter_info[parameter_index].matched && !parameter.is_keyword_variadic()
+                if self.parameter_info[parameter_index].contains(ParameterInfo::MATCHED)
+                    && !parameter.is_keyword_variadic()
                 {
                     continue;
                 }
@@ -5756,7 +5763,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
 
         if has_explicit_extra_items {
             for (parameter_index, parameter) in self.parameters.iter().enumerate() {
-                if self.parameter_info[parameter_index].matched
+                if self.parameter_info[parameter_index].contains(ParameterInfo::MATCHED)
                     || parameter.keyword_name().is_none()
                 {
                     continue;
@@ -5925,28 +5932,19 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         let paramspec = self.parameters.as_paramspec();
 
         let mut missing = vec![];
-        for (
-            index,
-            ParameterInfo {
-                matched,
-                suppress_missing_error,
-            },
-        ) in self.parameter_info.iter().copied().enumerate()
-        {
-            if !matched {
-                if suppress_missing_error {
-                    continue;
-                }
-                let param = &self.parameters[index];
-                if paramspec.is_none() && (param.is_variadic() || param.is_keyword_variadic())
-                    || param.has_default()
-                {
-                    // variadic/keywords and defaulted arguments are not required
-                    // (unless the parameters represent a ParamSpec)
-                    continue;
-                }
-                missing.push(ParameterContext::new(param, index, false));
+        for (index, info) in self.parameter_info.iter().enumerate() {
+            if info.intersects(ParameterInfo::MATCHED | ParameterInfo::SUPPRESS_MISSING_ERROR) {
+                continue;
             }
+            let param = &self.parameters[index];
+            if paramspec.is_none() && (param.is_variadic() || param.is_keyword_variadic())
+                || param.has_default()
+            {
+                // variadic/keywords and defaulted arguments are not required
+                // (unless the parameters represent a ParamSpec)
+                continue;
+            }
+            missing.push(ParameterContext::new(param, index, false));
         }
         self.match_unpacked_variadic(db, env, &mut missing);
         // Callers supply the remaining arguments when they invoke the partial. Defer this
