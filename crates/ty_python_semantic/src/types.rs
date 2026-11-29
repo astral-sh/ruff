@@ -7084,6 +7084,14 @@ impl<'db> Type<'db> {
             }
         }
 
+        // Package literals depend on the importing file, but usually resolve to the same
+        // namespace member. Share that lookup after checking for an imported submodule.
+        if let Type::ModuleLiteral(module) = self
+            && module.importing_file(db).is_some()
+        {
+            return module.static_member(db, env, name);
+        }
+
         let key = MemberLookupKey::new(db, env.program(db), self, name, policy);
         match receiver {
             Some(receiver) => member_lookup_with_policy_and_receiver_inner(db, key, receiver),
@@ -12921,15 +12929,12 @@ impl<'db> ModuleLiteralType<'db> {
     /// example.missing  # Invalid call; the recovery type is str.
     /// ```
     fn try_module_getattr(
-        self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
+        file: Option<ProgramFile<'db>>,
         name: &str,
     ) -> MemberLookupResult<'db> {
-        if let Some(file) = self
-            .module(db)
-            .file(db)
-            .map(|file| ProgramFile::new(db, file, env.program(db)))
+        if let Some(file) = file
             && let Place::Defined(place) =
                 imported_symbol(db, env, Some(file), "__getattr__", None).place
         {
@@ -13001,6 +13006,21 @@ impl<'db> ModuleLiteralType<'db> {
             return Place::bound(submodule).into();
         }
 
+        if self.importing_file(db).is_some() {
+            package_namespace_member(db, PackageMemberKey::new(db, env.program(db), module, name))
+        } else {
+            Self::namespace_member(db, env, module, name)
+        }
+    }
+
+    /// Looks up a module global, including the implicit attributes of `types.ModuleType`
+    /// and any module-level `__getattr__` fallback.
+    fn namespace_member(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        module: Module<'db>,
+        name: &str,
+    ) -> MemberLookupResult<'db> {
         let file = module
             .file(db)
             .map(|file| ProgramFile::new(db, file, env.program(db)));
@@ -13008,7 +13028,7 @@ impl<'db> ModuleLiteralType<'db> {
 
         // If the normal lookup failed, try to call the module's `__getattr__` function
         if place_and_qualifiers.place.is_undefined() {
-            return self.try_module_getattr(db, env, name);
+            return Self::try_module_getattr(db, env, file, name);
         }
 
         // typeshed re-exports some special forms across modules (e.g. `collections.abc.Callable`
@@ -13017,7 +13037,7 @@ impl<'db> ModuleLiteralType<'db> {
         // import-path identity here while it's still observable.
         if let Place::Defined(defined) = place_and_qualifiers.place
             && let Type::SpecialForm(special) = defined.ty
-            && let Some(import_module) = self.module(db).known(db)
+            && let Some(import_module) = module.known(db)
         {
             let rewrapped = special.rewrap_for_import_module(name, import_module);
             if rewrapped != special {
@@ -13034,6 +13054,38 @@ impl<'db> ModuleLiteralType<'db> {
 
         place_and_qualifiers.into()
     }
+}
+
+#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+struct PackageMemberKey<'db> {
+    #[returns(copy)]
+    program: Program<'db>,
+    #[returns(copy)]
+    module: Module<'db>,
+    #[returns(ref)]
+    name: Name,
+}
+
+/// Shares a package's namespace lookup across importing files. Callers must give explicitly
+/// imported submodules precedence, as those can differ between files.
+#[salsa::tracked(
+    returns(copy),
+    cycle_initial=|_, id, _, _| Place::bound(Type::divergent(id)).into(),
+    cycle_fn=|db, cycle, previous: &MemberLookupResult<'db>, member: MemberLookupResult<'db>, key: PackageMemberKey<'db>| {
+        cycle_normalized_member_lookup(db, &ProgramEnvironment::from_program(key.program(db)), member, *previous, cycle)
+    },
+    heap_size=ruff_memory_usage::heap_size
+)]
+fn package_namespace_member<'db>(
+    db: &'db dyn Db,
+    key: PackageMemberKey<'db>,
+) -> MemberLookupResult<'db> {
+    ModuleLiteralType::namespace_member(
+        db,
+        &ProgramEnvironment::from_program(key.program(db)),
+        key.module(db),
+        key.name(db),
+    )
 }
 
 /// Either the explicit `metaclass=` keyword of the class, or the inferred metaclass of one of its base classes.

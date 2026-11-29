@@ -1281,6 +1281,48 @@ fn assert_imported_place_stays_cached(binding: &str, expected: &str) -> anyhow::
 }
 
 #[test]
+fn package_namespace_lookup_is_shared_until_a_submodule_is_imported() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let source = "import pkg\nvalue = pkg.child";
+    db.write_files([
+        (
+            "/src/pkg/__init__.py",
+            "def __getattr__(name: str) -> str: ...",
+        ),
+        ("/src/pkg/child.py", ""),
+        ("/src/a.py", source),
+        ("/src/b.py", source),
+    ])?;
+    let a = system_path_to_file(&db, "/src/a.py")?;
+    let b = system_path_to_file(&db, "/src/b.py")?;
+    let value = |db: &TestDb, file| {
+        global_symbol(db, file, "value")
+            .place
+            .expect_type()
+            .display(db, &db.program_environment())
+            .to_string()
+    };
+
+    let query = "package_namespace_member";
+    db.clear_salsa_events();
+    assert_eq!(value(&db, a), "str");
+    let events = db.take_salsa_events();
+    assert!(find_will_execute_event_by_name(&db, query, None, &events).is_some());
+    assert_eq!(value(&db, b), "str");
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, query, None, &events);
+
+    db.write_file("/src/b.py", "import pkg.child\nvalue = pkg.child")?;
+    assert_eq!(value(&db, b), "<module 'pkg.child'>");
+    db.write_file("/src/pkg/__init__.py", "child = 1")?;
+    assert_eq!(value(&db, a), "Literal[1]");
+    assert_eq!(value(&db, b), "<module 'pkg.child'>");
+    db.write_file("/src/b.py", source)?;
+    assert_eq!(value(&db, b), "Literal[1]");
+    Ok(())
+}
+
+#[test]
 fn project_builtins_follow_file_creation_and_removal() -> anyhow::Result<()> {
     let mut db = setup_db();
     let main = "/src/main.py";
