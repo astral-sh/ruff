@@ -1897,6 +1897,29 @@ fn collection_type_follows_edits_to_its_receiver() -> anyhow::Result<()> {
 }
 
 #[test]
+fn comparison_follows_changes_to_the_reflected_method() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file(
+        "/src/main.py",
+        "\
+from typing_extensions import reveal_type
+from source import Value
+
+def compare(value: Value):
+    reveal_type(0 < value)
+",
+    )?;
+    for result in ["bool", "str", "bool"] {
+        db.write_file(
+            "/src/source.pyi",
+            format!("class Value:\n    def __gt__(self, other: int) -> {result}: ..."),
+        )?;
+        assert_revealed_type(&db, "/src/main.py", result);
+    }
+    Ok(())
+}
+
+#[test]
 fn iteration_follows_changes_to_the_iterator() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_file(
