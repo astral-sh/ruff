@@ -36,7 +36,8 @@ use crate::place::{DefinedPlace, Definedness, Place};
 use crate::subscript::PyIndex;
 use crate::types::ProgramEnvironment;
 use crate::types::call::arguments::{
-    CallArgument, CallArgumentExpansions, Expansion, KeywordArgument, VariadicArgument,
+    CallArgument, CallArgumentExpansions, Expansion, InferredArgument, KeywordArgument,
+    VariadicArgument,
 };
 use crate::types::constraints::projection::{ProjectionTypeBudget, SolutionBudget};
 use crate::types::constraints::resolution::SolutionType;
@@ -6407,6 +6408,63 @@ fn parameter_context_specialization<'db>(
     }
 }
 
+/// Inputs to checking a single generic overload after matching and freshening.
+#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+struct MatchedCall<'db> {
+    #[returns(copy)]
+    program: Program<'db>,
+    #[returns(ref)]
+    signature: Signature<'db>,
+    #[returns(copy)]
+    signature_type: Type<'db>,
+    #[returns(copy)]
+    return_ty: Type<'db>,
+    #[returns(copy)]
+    constructor: Option<ConstructorContext<'db>>,
+    #[returns(copy)]
+    tcx: TypeContext<'db>,
+    #[returns(deref)]
+    matches: Box<[MatchedArgument<'db>]>,
+    #[returns(deref)]
+    arguments: Box<[InferredArgument<'db>]>,
+}
+
+#[derive(Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+struct CheckedCall<'db> {
+    inferable_typevars: TypeVarSet<'db>,
+    inference: Option<TypeVarInference<'db>>,
+    return_ty: Type<'db>,
+    ignored_declared_constraints: bool,
+    parameter_tys: Box<[Option<Type<'db>>]>,
+    errors: Box<[BindingError<'db>]>,
+}
+
+/// Solve and validate one overload. Errors refer to argument indices, so each
+/// caller can report them at its own source location. On a cycle, check locally.
+#[salsa::tracked(
+    returns(as_ref),
+    cycle_result=|_, _, _| None,
+    heap_size=ruff_memory_usage::heap_size
+)]
+fn check_matched_call<'db>(db: &'db dyn Db, key: MatchedCall<'db>) -> Option<CheckedCall<'db>> {
+    let env = ProgramEnvironment::from_program(key.program(db));
+    let mut binding = Binding::single(key.signature_type(db), key.signature(db).clone());
+    binding.constructor_context = key.constructor(db);
+    binding.return_ty = key.return_ty(db);
+    binding.argument_matches = key.matches(db).into();
+    binding.parameter_tys = vec![None; binding.signature.parameters().len()].into_boxed_slice();
+    let arguments = InferredArgument::as_arguments(key.arguments(db));
+    binding.check_types_uncached(db, &env, &arguments, key.tcx(db));
+    Some(CheckedCall {
+        inferable_typevars: binding.inferable_typevars,
+        inference: binding.inference,
+        return_ty: binding.return_ty,
+        ignored_declared_constraints: binding.ignored_declared_constraints,
+        parameter_tys: binding.parameter_tys,
+        errors: binding.errors.into_boxed_slice(),
+    })
+}
+
 /// Inputs to generic inference, including the source and strength of any
 /// constraint supplied by the expected return type.
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
@@ -8890,7 +8948,7 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
 
 /// Information about which parameter(s) an argument was matched against. This is tracked
 /// separately for each overload.
-#[derive(Clone, Debug, Default, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub struct MatchedArgument<'db> {
     /// The parameters that an argument was matched against. A splatted argument might be matched
     /// against multiple parameters.
@@ -8903,7 +8961,7 @@ pub struct MatchedArgument<'db> {
 }
 
 /// One parameter matched to an argument.
-#[derive(Clone, Copy, Debug, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub struct MatchedParameter<'db> {
     /// The index of the matched parameter.
     pub index: usize,
@@ -10215,6 +10273,48 @@ impl<'db> Binding<'db> {
         arguments: &CallArguments<'_, 'db>,
         call_expression_tcx: TypeContext<'db>,
     ) {
+        if self.signature.generic_context.is_some()
+            && matches!(self.signature.parameters().kind(), ParametersKind::Standard)
+            && !self.is_partial_application
+            && self.errors.is_empty()
+            && self.parameter_tys.iter().all(Option::is_none)
+            && self.parameter_tys.len() == self.signature.parameters().len()
+            && let Some(arguments) = arguments
+                .iter()
+                .map(InferredArgument::from_argument)
+                .collect::<Option<SmallVec<[_; 4]>>>()
+        {
+            let key = MatchedCall::new(
+                db,
+                env.program(db),
+                &self.signature,
+                self.signature_type,
+                self.return_ty,
+                self.constructor_context,
+                call_expression_tcx,
+                &*self.argument_matches,
+                arguments.as_slice(),
+            );
+            if let Some(checked) = check_matched_call(db, key) {
+                self.inferable_typevars = checked.inferable_typevars;
+                self.inference = checked.inference;
+                self.return_ty = checked.return_ty;
+                self.ignored_declared_constraints = checked.ignored_declared_constraints;
+                self.parameter_tys.copy_from_slice(&checked.parameter_tys);
+                self.errors.extend_from_slice(&checked.errors);
+                return;
+            }
+        }
+        self.check_types_uncached(db, env, arguments, call_expression_tcx);
+    }
+
+    fn check_types_uncached(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        arguments: &CallArguments<'_, 'db>,
+        call_expression_tcx: TypeContext<'db>,
+    ) {
         // Each overload is an independent inference problem. Two candidates can contain
         // typevars with the same identity but different specialized bounds, so sharing a
         // builder would make the second candidate reuse the first candidate's bounds.
@@ -11039,7 +11139,7 @@ impl<'db> ForwardedParameterSource<'db> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) enum InvalidArgumentTypeProvenance<'db> {
     Argument,
     OpenTypedDictExtraItems,

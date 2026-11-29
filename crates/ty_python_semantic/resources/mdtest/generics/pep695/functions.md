@@ -7228,6 +7228,27 @@ def make[T, U = Node[T]](value: T) -> U:
     raise NotImplementedError
 ```
 
+## Repeated calls
+
+Each call uses its own argument and expected types. Repeated invalid calls report errors at both
+locations.
+
+```py
+from typing import assert_type
+
+def wrap[T](value: T, *, flag: bool = False) -> list[T]:
+    return [value]
+
+def check(number: int, text: str):
+    assert_type(wrap(number), list[int])
+    assert_type(wrap(number), list[int])
+    assert_type(wrap(text), list[str])
+    wider: list[object] = wrap(number)
+    assert_type(wider, list[object])
+    wrap(number, flag=text)  # error: [invalid-argument-type]
+    wrap(number, flag=text)  # error: [invalid-argument-type]
+```
+
 ## Type arguments in annotation metadata
 
 Expressions in `Annotated` metadata can call constructors specialized with the enclosing function's

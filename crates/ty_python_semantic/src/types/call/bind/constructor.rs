@@ -730,7 +730,7 @@ impl<'db> ConstructorBinding<'db> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct ConstructorContext<'db> {
     instance_type: Type<'db>,
     kind: ConstructorCallableKind,
@@ -760,7 +760,7 @@ impl<'db> ConstructorContext<'db> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize)]
 pub(crate) enum ConstructorCallableKind {
     /// A metaclass `__call__` method.
     MetaclassCall,

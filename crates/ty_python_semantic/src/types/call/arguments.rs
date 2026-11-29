@@ -584,6 +584,70 @@ impl<'db> CallArgumentTypes<'db> {
     }
 }
 
+/// An ordinary argument with at most one contextual inference, owned independently
+/// of the syntax tree so it can participate in a tracked query.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+pub(super) struct InferredArgument<'db> {
+    kind: InferredArgumentKind,
+    fallback: Option<Type<'db>>,
+    contextual: Option<(Type<'db>, Type<'db>)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize)]
+enum InferredArgumentKind {
+    Synthetic,
+    Positional,
+    Keyword(Name),
+}
+
+impl<'db> InferredArgument<'db> {
+    /// Leave unpacking and arguments inferred against several annotations to the caller.
+    pub(super) fn from_argument(argument: &CallArgument<'_, 'db>) -> Option<Self> {
+        let kind = match argument {
+            CallArgument::Synthetic(_) => InferredArgumentKind::Synthetic,
+            CallArgument::Positional(_) => InferredArgumentKind::Positional,
+            CallArgument::Keyword { name, .. } => InferredArgumentKind::Keyword(Name::new(name)),
+            CallArgument::Variadic(_) | CallArgument::Keywords(_) => return None,
+        };
+        let types = argument.source_types();
+        let contextual = match types.types {
+            ContextualTypes::Empty => None,
+            ContextualTypes::One(key, ty) => Some((key, ty)),
+            ContextualTypes::Many(_) => return None,
+        };
+        Some(Self {
+            kind,
+            fallback: types.fallback_type,
+            contextual,
+        })
+    }
+
+    pub(super) fn as_arguments(arguments: &[Self]) -> CallArguments<'_, 'db> {
+        CallArguments {
+            items: arguments
+                .iter()
+                .map(|argument| {
+                    let types = CallArgumentTypes {
+                        fallback_type: argument.fallback,
+                        types: argument
+                            .contextual
+                            .map_or(ContextualTypes::Empty, |(key, ty)| {
+                                ContextualTypes::One(key, ty)
+                            }),
+                    };
+                    match &argument.kind {
+                        InferredArgumentKind::Synthetic => CallArgument::Synthetic(types),
+                        InferredArgumentKind::Positional => CallArgument::Positional(types),
+                        InferredArgumentKind::Keyword(name) => {
+                            CallArgument::Keyword { name, types }
+                        }
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
 impl<'a, 'db> CallArguments<'a, 'db> {
     /// Create `CallArguments` from AST arguments. We will use the provided callback to obtain the
     /// type of each splatted argument, so that we can determine its length. All other arguments
