@@ -1250,6 +1250,35 @@ alias_type_in_union: PersonOrIdAliasType | str = {"name": "Alice", "age": 30}
 reveal_type(alias_type_in_union)  # revealed: Person
 ```
 
+A mapping can accept a literal even when it precedes an aliased `TypedDict`. If the mapping rejects
+the literal, the single `TypedDict` still reports errors for its fields.
+
+```py
+from collections.abc import Mapping
+
+type Names = Mapping[str, str]
+
+fallback_first: Names | PersonOrId = {"nickname": "Ali"}  # ok
+
+# error: [unknown-typed-dict-constructor-key]
+bad_fallback: Names | PersonOrId = {"name": "Alice", "age": 30, "nickname": "Ali"}
+```
+
+With multiple `TypedDict`s, a matching field takes precedence over a compatible mapping. Errors in
+the chosen field's value are reported once.
+
+```py
+class Label(TypedDict):
+    label: str
+
+def make_label(name: str) -> str:
+    return name
+
+# error: [too-many-positional-arguments]
+label: Names | PersonOrId | Label = {"label": make_label("name", "extra")}
+reveal_type(label)  # revealed: Label
+```
+
 A dictionary constructed with keyword arguments uses the same aliased `TypedDict` context:
 
 ```py
