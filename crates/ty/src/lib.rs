@@ -159,9 +159,10 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
     let watch = args.watch;
     let exit_zero = args.exit_zero;
     let memory_report = std::env::var(EnvVars::TY_MEMORY_REPORT).ok();
-    let read_only_check = !watch && matches!(mode, MainLoopMode::Check) && memory_report.is_none();
+    let skip_notebook_outputs =
+        !watch && matches!(mode, MainLoopMode::Check) && memory_report.is_none();
     let mut system = OsSystem::new(&cwd);
-    if read_only_check {
+    if skip_notebook_outputs {
         system = system.with_read_only_notebooks();
     }
     let config_file = args
@@ -227,7 +228,7 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
     // unnecessary Salsa dependencies. Watch mode updates inputs incrementally, fix modes apply
     // source-text overrides, and memory reports measure the database without this optimization, so
     // they must keep the inputs mutable.
-    if read_only_check {
+    if !watch && matches!(mode, MainLoopMode::Check) && memory_report.is_none() {
         db.freeze();
     }
 
