@@ -131,7 +131,7 @@ pub(crate) use literal::{
 pub use special_form::SpecialFormType;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::place::ScopedPlaceId;
-use ty_python_core::scope::ScopeId;
+use ty_python_core::scope::{ScopeId, ScopeKind};
 use ty_python_core::{ProgramFile, Truthiness, place_table, semantic_index, use_def_map};
 
 mod abstract_methods;
@@ -210,7 +210,38 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     let mut diagnostics = TypeCheckDiagnostics::default();
     let mut legacy_aliases = Vec::new();
 
+    // In a one-shot check, most function bodies are only visited here. A request for an
+    // inferred return type can re-enter the body through a cycle, so keep the full scope
+    // query whenever return type inference is enabled.
+    let one_shot = (db.files().is_frozen()
+        && !db
+            .analysis_settings(source_file)
+            .return_type_inference
+            .is_active())
+    .then(|| {
+        (
+            ProgramEnvironment::from_file(file),
+            parsed_module(db, file.python_file(db)).load(db),
+        )
+    });
+
     for scope_id in index.scope_ids() {
+        if let Some((env, module)) = &one_shot {
+            let id = scope_id.file_scope_id(db);
+            // A nested scope can depend on this body's expression types. For example, a
+            // lambda default that reads the attribute being assigned can put its enclosing
+            // function in a cycle. Keep that function in the tracked query for recovery.
+            if index.scope(id).kind() == ScopeKind::Function
+                && index.child_scopes(id).next().is_none()
+            {
+                let (scope_diagnostics, aliases) =
+                    infer::check_function_scope(db, scope_id, env, index, module);
+                diagnostics.extend(&scope_diagnostics);
+                legacy_aliases.extend(aliases);
+                continue;
+            }
+        }
+
         // Scopes that may require type context are inferred during the inference of
         // their outer scope.
         if scope_id.accepts_type_context(db) {

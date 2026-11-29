@@ -148,9 +148,9 @@ use crate::types::{
     KnownBoundMethodType, KnownClass, KnownInstanceType, KnownUnion, LiteralValueType,
     LiteralValueTypeKind, MemberLookupPolicy, ParamSpecAttrKind, Parameter, Parameters,
     ProgramEnvironment, PropertyDeprecations, SentinelInstance, Signature, SpecialFormType,
-    SubclassOfType, Type, TypeAliasType, TypeAndQualifiers, TypeContext, TypeQualifiers,
-    TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, TypingModule, UnionAccumulator,
-    UnionBuilder, UnionType, any_over_type, binding_type,
+    SubclassOfType, Type, TypeAliasType, TypeAndQualifiers, TypeCheckDiagnostics, TypeContext,
+    TypeQualifiers, TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, TypingModule,
+    UnionAccumulator, UnionBuilder, UnionType, any_over_type, binding_type,
     extract_fixed_length_iterable_element_types, infer_complete_scope_types, infer_scope_types,
     is_discarded_dict_key_assignment, todo_type,
 };
@@ -13172,6 +13172,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         Some(return_type.build())
+    }
+
+    /// The builder needs all expression types while checking the body, including deferred
+    /// definitions. Only diagnostics, used suppressions, and legacy aliases leave this check.
+    pub(super) fn finish_scope_check(
+        mut self,
+    ) -> (TypeCheckDiagnostics, FxIndexSet<Definition<'db>>) {
+        self.infer_region();
+        (
+            self.context.finish_uncompacted().diagnostics,
+            self.legacy_aliases,
+        )
     }
 
     pub(super) fn finish_scope(mut self) -> ScopeInference<'db> {

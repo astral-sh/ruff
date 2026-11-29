@@ -45,7 +45,7 @@
 
 use crate::ProgramEnvironment;
 use itertools::Either;
-use ruff_db::parsed::parsed_module;
+use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashMap;
@@ -569,6 +569,28 @@ pub(crate) fn infer_scope_types_impl<'db>(
         &module,
     )
     .finish_scope()
+}
+
+/// Check a function body directly in the file check. If a consumer later needs expression
+/// types, it can still ask the normal scope query for a complete result.
+pub(super) fn check_function_scope<'db>(
+    db: &'db dyn Db,
+    scope: ScopeId<'db>,
+    env: &ProgramEnvironment<'db>,
+    index: &'db SemanticIndex<'db>,
+    module: &ParsedModuleRef,
+) -> (TypeCheckDiagnostics, FxIndexSet<Definition<'db>>) {
+    let file = scope.program_file(db);
+    TypeInferenceBuilder::new(
+        db,
+        env,
+        InferenceRegion::Scope(scope, TypeContext::default()),
+        file.file(db),
+        file,
+        index,
+        module,
+    )
+    .finish_scope_check()
 }
 
 /// Infer all types for an [`Expression`] (including sub-expressions).

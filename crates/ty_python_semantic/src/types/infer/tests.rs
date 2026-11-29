@@ -20,7 +20,7 @@ use salsa::Database as _;
 use salsa::plumbing::AsId;
 use ty_python_core::definition::Definition;
 use ty_python_core::program::Program;
-use ty_python_core::scope::FileScopeId;
+use ty_python_core::scope::{FileScopeId, NodeWithScopeRef};
 use ty_python_core::{
     ProgramFile, TestProgramDb as _, global_scope, place_table, semantic_index, use_def_map,
 };
@@ -212,6 +212,88 @@ fn program_file_changes_with_python_version() -> anyhow::Result<()> {
     assert_ne!(program_file_id, program_file.as_id());
     assert_eq!(program_file.python_version(&db), PythonVersion::PY312);
     assert_ne!(py311, program_file.python_file(&db).as_id());
+    Ok(())
+}
+
+#[test]
+fn one_shot_function_checks_preserve_types_for_later_queries() -> anyhow::Result<()> {
+    for frozen in [false, true] {
+        let mut db = setup_db();
+        db.write_dedented(
+            "/src/main.py",
+            r#"
+            from typing import TypeAlias
+
+            def run() -> int:
+                (1).upper()
+                x: int = "bad"  # ty: ignore[invalid-assignment]
+                Local: TypeAlias = "list[Missing]"
+                return 42
+            "#,
+        )?;
+        if frozen {
+            db.files().freeze();
+        }
+        let file = system_path_to_file(&db, "/src/main.py")?;
+        db.clear_salsa_events();
+        let diagnostics = check_types(&db, program_file(&db, file));
+        let events = db.take_salsa_events();
+        let ids = diagnostics
+            .iter()
+            .map(|d| d.id().as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["missing-attribute", "unresolved-reference"]);
+
+        let file = program_file(&db, file);
+        let index = semantic_index(&db, file);
+        let module = parsed_module(&db, file.python_file(&db)).load(&db);
+        let function = module.syntax().body[1].as_function_def_stmt().unwrap();
+        let scope = index.scope_id(index.node_scope(NodeWithScopeRef::Function(function)));
+        let key = InferScope::Bare(scope);
+        if frozen {
+            assert_function_query_was_not_run(&db, infer_scope_types_impl, key, &events);
+        } else {
+            assert_function_query_was_run(&db, infer_scope_types_impl, key, &events);
+        }
+
+        // A consumer that needs expression types can still request a complete scope.
+        let value = function
+            .body
+            .last()
+            .unwrap()
+            .as_return_stmt()
+            .unwrap()
+            .value
+            .as_deref()
+            .unwrap();
+        assert_eq!(
+            infer_complete_scope_types(&db, scope).try_expression_type(value),
+            Some(Type::int_literal(42))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn one_shot_preserves_lambda_default_cycle_recovery() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        from typing import reveal_type
+
+        class C:
+            def f(self: "C"):
+                self.a = lambda x=self.a: x
+                reveal_type(self.a)
+        "#,
+    )?;
+    db.files().freeze();
+    assert_revealed_type(
+        &db,
+        "/src/main.py",
+        "(x=...) -> Unknown | ((x=...) -> Divergent)",
+    );
     Ok(())
 }
 
