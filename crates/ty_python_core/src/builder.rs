@@ -302,6 +302,8 @@ fn body_needs_index(body: &[ast::Stmt], method: bool) -> bool {
     visitor.needs_index
 }
 
+// File settings, conditional blocks, and exception handling are independent.
+#[expect(clippy::struct_excessive_bools)]
 pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     // Builder state
     db: &'db dyn Db,
