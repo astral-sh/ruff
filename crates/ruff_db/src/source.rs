@@ -36,12 +36,12 @@ pub(crate) fn read_source_text(db: &dyn Db, file: File) -> SourceText {
             })
             .into()
     } else {
-        file.read_to_string(db)
+        file.read_source(db)
             .unwrap_or_else(|error| {
                 tracing::debug!("Failed to read file '{path}': {error}");
 
                 read_error = Some(SourceTextError::FailedToReadFile(error.to_string()));
-                String::new()
+                Cow::Borrowed("")
             })
             .into()
     };
@@ -119,7 +119,7 @@ impl SourceText {
     #[must_use]
     pub fn with_text(&self, new_text: String, source_map: &SourceMap) -> Self {
         let new_kind = match &self.inner.kind {
-            SourceTextKind::Text(_) => SourceTextKind::Text(new_text),
+            SourceTextKind::Text(_) => SourceTextKind::Text(Cow::Owned(new_text)),
 
             SourceTextKind::Notebook { notebook } => {
                 let mut new_notebook = notebook.as_ref().clone();
@@ -186,7 +186,7 @@ struct SourceTextInner {
 
 #[derive(Eq, PartialEq, get_size2::GetSize, Clone)]
 enum SourceTextKind {
-    Text(String),
+    Text(Cow<'static, str>),
     Notebook {
         // Jupyter notebooks are not very relevant for memory profiling, and contain
         // arbitrary JSON values that do not implement the `GetSize` trait.
@@ -197,6 +197,12 @@ enum SourceTextKind {
 
 impl From<String> for SourceTextKind {
     fn from(value: String) -> Self {
+        SourceTextKind::Text(Cow::Owned(value))
+    }
+}
+
+impl From<Cow<'static, str>> for SourceTextKind {
+    fn from(value: Cow<'static, str>) -> Self {
         SourceTextKind::Text(value)
     }
 }

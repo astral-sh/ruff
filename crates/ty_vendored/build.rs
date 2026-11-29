@@ -10,9 +10,9 @@ use std::io::Write;
 use std::path::Path;
 
 use path_slash::PathExt;
-use zip::CompressionMethod;
 use zip::result::ZipResult;
 use zip::write::{SimpleFileOptions, ZipWriter};
+use zip::{CompressionMethod, ZipArchive};
 
 const TYPESHED_SOURCE_DIR: &str = "vendor/typeshed";
 const TY_EXTENSIONS_STUBS: &[(&str, &str)] = &[
@@ -30,6 +30,18 @@ const TY_EXTENSIONS_STUBS: &[(&str, &str)] = &[
     ),
 ];
 const TYPESHED_ZIP_LOCATION: &str = "/zipped_typeshed.zip";
+
+/// Keep the three common imports readable in place on native builds. The other
+/// members still use the configured compression, including all WASM stubs.
+const BORROWED_STUBS: &[&str] = if cfg!(feature = "zstd") {
+    &[
+        "stdlib/builtins.pyi",
+        "stdlib/typing.pyi",
+        "stdlib/os/__init__.pyi",
+    ]
+} else {
+    &[]
+};
 
 /// Recursively zip the contents of the entire typeshed directory and patch typeshed
 /// on the fly to include the `ty_extensions` module.
@@ -67,7 +79,12 @@ fn write_zipped_typeshed_to(writer: File) -> ZipResult<File> {
         // Some unzip tools unzip files with directory paths correctly, some do not!
         if absolute_path.is_file() {
             println!("adding file {absolute_path:?} as {normalized_relative_path:?} ...");
-            zip.start_file(&*normalized_relative_path, options)?;
+            let entry_options = if BORROWED_STUBS.contains(&normalized_relative_path.as_ref()) {
+                options.compression_method(CompressionMethod::Stored)
+            } else {
+                options
+            };
+            zip.start_file(&*normalized_relative_path, entry_options)?;
             let mut f = File::open(absolute_path)?;
             std::io::copy(&mut f, &mut zip).unwrap();
 
@@ -95,6 +112,26 @@ fn write_zipped_typeshed_to(writer: File) -> ZipResult<File> {
     zip.finish()
 }
 
+/// Read offsets from the completed archive so ZIP headers and alignment stay
+/// entirely under the writer's control. The generated constants borrow the same
+/// bytes included by the library, without a second copy in the executable.
+fn write_source_index(archive_path: &str, out_dir: &str) -> ZipResult<()> {
+    let mut out = File::create(Path::new(out_dir).join("stub_sources.rs"))?;
+    let mut archive = ZipArchive::new(File::open(archive_path)?)?;
+    writeln!(out, "&[")?;
+    for path in BORROWED_STUBS {
+        let entry = archive.by_name(path)?;
+        assert_eq!(entry.compression(), CompressionMethod::Stored);
+        let start = entry
+            .data_start()
+            .expect("opening a member reads its local header");
+        let len = entry.size();
+        writeln!(out, "({path:?}, stub_text({start}, {len})),")?;
+    }
+    writeln!(out, "]")?;
+    Ok(())
+}
+
 fn main() {
     assert!(
         Path::new(TYPESHED_SOURCE_DIR).is_dir(),
@@ -110,6 +147,7 @@ fn main() {
     // which can't be done at compile time.)
     let zipped_typeshed_location = format!("{out_dir}{TYPESHED_ZIP_LOCATION}");
 
-    let zipped_typeshed_file = File::create(zipped_typeshed_location).unwrap();
+    let zipped_typeshed_file = File::create(&zipped_typeshed_location).unwrap();
     write_zipped_typeshed_to(zipped_typeshed_file).unwrap();
+    write_source_index(&zipped_typeshed_location, &out_dir).unwrap();
 }

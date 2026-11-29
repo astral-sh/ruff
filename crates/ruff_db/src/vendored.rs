@@ -40,16 +40,29 @@ pub struct VendoredFileSystem {
 
 impl VendoredFileSystem {
     pub fn new_static(raw_bytes: &'static [u8]) -> Result<Self> {
-        Self::new_impl(ArchiveData::Static(raw_bytes))
+        Self::new_static_with_sources(raw_bytes, &[])
+    }
+
+    /// Use the build-time source index only with the archive it was generated
+    /// from. Every path must be a normalized file name in that archive and its
+    /// text must be identical to a normal read (including UTF-8 validation).
+    pub fn new_static_with_sources(
+        raw_bytes: &'static [u8],
+        sources: &'static [(&'static str, &'static str)],
+    ) -> Result<Self> {
+        Self::new_impl(ArchiveData::Static(raw_bytes), sources)
     }
 
     pub fn new(raw_bytes: Vec<u8>) -> Result<Self> {
-        Self::new_impl(ArchiveData::Owned(raw_bytes.into()))
+        Self::new_impl(ArchiveData::Owned(raw_bytes.into()), &[])
     }
 
-    fn new_impl(data: ArchiveData) -> Result<Self> {
+    fn new_impl(
+        data: ArchiveData,
+        sources: &'static [(&'static str, &'static str)],
+    ) -> Result<Self> {
         Ok(Self {
-            inner: Arc::new(VendoredZipArchive::new(data)?),
+            inner: Arc::new(VendoredZipArchive::new(data, sources)?),
         })
     }
 
@@ -97,6 +110,23 @@ impl VendoredFileSystem {
     pub fn is_file(&self, path: impl AsRef<VendoredPath>) -> bool {
         self.metadata(path)
             .is_ok_and(|metadata| metadata.kind().is_file())
+    }
+
+    /// Borrow any source already indexed by the build script. Compressed
+    /// members and dynamically constructed archives use the usual ZIP reader.
+    pub fn read_source(&self, path: &VendoredPath) -> Result<Cow<'static, str>> {
+        if !self.inner.1.is_empty() {
+            let normalized = NormalizedVendoredPath::from(path);
+            if let Some(&(_, text)) = self
+                .inner
+                .1
+                .iter()
+                .find(|(name, _)| *name == normalized.0.as_ref())
+            {
+                return Ok(Cow::Borrowed(text));
+            }
+        }
+        self.read_to_string(path).map(Cow::Owned)
     }
 
     /// Read the entire contents of the zip file at `path` into a string
@@ -361,11 +391,14 @@ impl AsRef<[u8]> for ArchiveData {
 
 /// Newtype wrapper around a ZipArchive.
 #[derive(Clone, Debug)]
-struct VendoredZipArchive(ZipArchive<io::Cursor<ArchiveData>>);
+struct VendoredZipArchive(
+    ZipArchive<io::Cursor<ArchiveData>>,
+    &'static [(&'static str, &'static str)],
+);
 
 impl VendoredZipArchive {
-    fn new(data: ArchiveData) -> Result<Self> {
-        Ok(Self(ZipArchive::new(io::Cursor::new(data))?))
+    fn new(data: ArchiveData, sources: &'static [(&'static str, &'static str)]) -> Result<Self> {
+        Ok(Self(ZipArchive::new(io::Cursor::new(data))?, sources))
     }
 
     fn index_for_path(&self, path: &NormalizedVendoredPath) -> Option<usize> {

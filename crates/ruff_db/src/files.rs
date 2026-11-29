@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
@@ -400,11 +401,11 @@ struct SyncPathResult {
 }
 
 impl File {
-    /// Reads the content of the file into a [`String`].
+    /// Reads the content of the file, borrowing immutable embedded source where possible.
     ///
     /// Reading the same file multiple times isn't guaranteed to return the same content. It's possible
     /// that the file has been modified in between the reads.
-    pub(crate) fn read_to_string(&self, db: &dyn Db) -> crate::system::Result<String> {
+    pub(crate) fn read_source(&self, db: &dyn Db) -> crate::system::Result<Cow<'static, str>> {
         let path = self.path(db);
 
         match path {
@@ -412,14 +413,16 @@ impl File {
                 // Add a dependency on the revision to ensure the operation gets re-executed when the file changes.
                 let _ = self.revision(db);
 
-                db.system().read_to_string(system)
+                db.system().read_to_string(system).map(Cow::Owned)
             }
-            FilePath::Vendored(vendored) => db.vendored().read_to_string(vendored),
+            FilePath::Vendored(vendored) => db.vendored().read_source(vendored),
             FilePath::SystemVirtual(system_virtual) => {
                 // Add a dependency on the revision to ensure the operation gets re-executed when the file changes.
                 let _ = self.revision(db);
 
-                db.system().read_virtual_path_to_string(system_virtual)
+                db.system()
+                    .read_virtual_path_to_string(system_virtual)
+                    .map(Cow::Owned)
             }
         }
     }
