@@ -2905,3 +2905,46 @@ fn call_type_doesnt_rerun_when_only_callee_changed() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn bound_annotations_share_evaluation_across_sites_and_follow_rebinding() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file("/src/classes.py", "class A: pass\nclass B: pass\n")?;
+    db.write_file(
+        "/src/plain.py",
+        "from __future__ import annotations\nfrom typing_extensions import reveal_type\nfrom classes import A\ndef f(x: list[A | None]): reveal_type(x)\n",
+    )?;
+    let quoted = |class| {
+        format!(
+            "from typing_extensions import reveal_type\nfrom classes import {class} as Item\ndef g(x: \"list[Item | None]\"): reveal_type(x)\n"
+        )
+    };
+    db.write_file("/src/quoted.py", quoted("A"))?;
+    let queries = ["evaluate_union", "evaluate_application"];
+    db.clear_salsa_events();
+    assert_revealed_type(&db, "/src/plain.py", "list[A | None]");
+    let events = db.take_salsa_events();
+    for query in queries {
+        assert!(
+            find_will_execute_event_by_name(&db, query, None, &events).is_some(),
+            "{query}"
+        );
+    }
+
+    assert_revealed_type(&db, "/src/quoted.py", "list[A | None]");
+    let events = db.take_salsa_events();
+    for query in queries {
+        assert_function_query_was_not_run_by_name(&db, query, None, &events);
+    }
+
+    db.write_file("/src/quoted.py", quoted("B"))?;
+    assert_revealed_type(&db, "/src/quoted.py", "list[B | None]");
+    let events = db.take_salsa_events();
+    for query in queries {
+        assert!(
+            find_will_execute_event_by_name(&db, query, None, &events).is_some(),
+            "{query}"
+        );
+    }
+    Ok(())
+}

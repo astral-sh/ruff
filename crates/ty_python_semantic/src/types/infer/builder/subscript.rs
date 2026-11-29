@@ -7,6 +7,7 @@ use ruff_text_size::Ranged;
 use ty_module_resolver::file_to_module;
 
 use super::TypeInferenceBuilder;
+use super::bound_annotation::Arguments;
 use super::post_inference::type_param_validation::check_no_default_after_typevar_tuple;
 use crate::place::{DefinedPlace, Definedness, Place};
 use crate::place_load::ConstraintKeys;
@@ -31,16 +32,54 @@ use crate::types::typed_dict::{
 };
 use crate::types::typevar::{BindingContext, TypeVarKind, TypeVarSet};
 use crate::types::{
-    BoundTypeVarInstance, CallArguments, CallDunderError, CallableBinding, ClassType,
-    CycleDetector, DisplaySettings, DynamicType, InternedType, KnownClass, KnownInstanceType,
-    LintDiagnosticGuard, MemberLookupPolicy, Parameter, Parameters, SpecialFormType,
-    StaticClassLiteral, Type, TypeAliasType, TypeContext, TypeMapping, TypeVarBoundOrConstraints,
-    UnionType, UnionTypeInstance,
+    BoundTypeVarInstance, CallArguments, CallDunderError, CallableBinding, CycleDetector,
+    DisplaySettings, DynamicType, InternedType, KnownClass, KnownInstanceType, LintDiagnosticGuard,
+    MemberLookupPolicy, Parameter, Parameters, SpecialFormType, StaticClassLiteral, Type,
+    TypeAliasType, TypeContext, TypeMapping, TypeVarBoundOrConstraints, UnionType,
+    UnionTypeInstance,
 };
 use crate::{Db, FxOrderSet, ProgramEnvironment};
 use ty_python_core::definition::Definition;
 use ty_python_core::scope::FileScopeId;
 use ty_python_core::{SemanticIndex, place_table};
+
+#[derive(Clone, Copy)]
+pub(super) enum ClassSpecializationKind {
+    Value,
+    Annotation,
+}
+
+#[derive(Clone, Copy)]
+enum SpecializationTarget<'a, 'db> {
+    Custom(&'a dyn Fn(&[Option<Type<'db>>]) -> Type<'db>),
+    Class(
+        StaticClassLiteral<'db>,
+        GenericContext<'db>,
+        ClassSpecializationKind,
+    ),
+}
+
+impl<'db> SpecializationTarget<'_, 'db> {
+    fn apply(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        types: &[Option<Type<'db>>],
+    ) -> Type<'db> {
+        match self {
+            Self::Custom(specialize) => specialize(types),
+            Self::Class(class, context, kind) => {
+                let class = class.apply_specialization(db, |_| {
+                    context.specialize_partial(db, types.iter().copied())
+                });
+                match kind {
+                    ClassSpecializationKind::Value => Type::from(class),
+                    ClassSpecializationKind::Annotation => Type::instance(db, env, class),
+                }
+            }
+        }
+    }
+}
 
 /// Given a string literal or a union of string literals, return an iterator over the contained
 /// strings, or `None` if the type is neither.
@@ -276,7 +315,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         value_ty,
                         class,
                         generic_context,
-                        Type::from,
+                        ClassSpecializationKind::Value,
                     ));
                 }
             }
@@ -509,15 +548,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         value_ty: Type<'db>,
         generic_class: StaticClassLiteral<'db>,
         generic_context: GenericContext<'db>,
-        make_type: impl Fn(ClassType<'db>) -> Type<'db>,
+        kind: ClassSpecializationKind,
     ) -> Type<'db> {
         let env = self.program_environment();
         let db = self.db();
-        let specialize = &|types: &[Option<Type<'db>>]| {
-            make_type(generic_class.apply_specialization(db, |_| {
-                generic_context.specialize_partial(db, types.iter().copied())
-            }))
-        };
+        let specialize = SpecializationTarget::Class(generic_class, generic_context, kind);
 
         // Avoid constructing an identity specialization and a full protocol interface for the
         // many generic protocols that do not directly declare `__class__`.
@@ -545,12 +580,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     .replace(InferenceFlags::DISABLE_INT_FLOAT_SPECIAL_CASE, true)
             });
 
-        let result = self.infer_explicit_callable_specialization(
-            subscript,
-            value_ty,
-            Some(generic_context),
-            specialize,
-        );
+        let result =
+            self.infer_specialization(subscript, value_ty, Some(generic_context), specialize);
 
         if let Some(previously_disabled_int_float_special_case) =
             previously_disabled_int_float_special_case
@@ -608,6 +639,21 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         generic_context: Option<GenericContext<'db>>,
         specialize: &dyn Fn(&[Option<Type<'db>>]) -> Type<'db>,
     ) -> Type<'db> {
+        self.infer_specialization(
+            subscript,
+            value_ty,
+            generic_context,
+            SpecializationTarget::Custom(specialize),
+        )
+    }
+
+    fn infer_specialization(
+        &mut self,
+        subscript: &ast::ExprSubscript,
+        value_ty: Type<'db>,
+        generic_context: Option<GenericContext<'db>>,
+        specialize: SpecializationTarget<'_, 'db>,
+    ) -> Type<'db> {
         let previously_allowed_paramspec = self
             .context
             .inference_flags
@@ -630,7 +676,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         subscript: &ast::ExprSubscript,
         value_ty: Type<'db>,
         generic_context: Option<GenericContext<'db>>,
-        specialize: &dyn Fn(&[Option<Type<'db>>]) -> Type<'db>,
+        specialize: SpecializationTarget<'_, 'db>,
     ) -> Type<'db> {
         enum ExplicitSpecializationError {
             InvalidParamSpec,
@@ -672,6 +718,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             is_unpack: bool,
             /// The index of the original source argument before any `Unpack` expansion.
             source_index: usize,
+        }
+
+        impl<'db> TypeArgument<'_, 'db> {
+            fn ordinary(self) -> Option<Type<'db>> {
+                if self.is_unpack { None } else { self.ty }
+            }
         }
 
         let env = self.program_environment();
@@ -989,6 +1041,40 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             expanded_type_arguments
         };
 
+        // Argument expressions have already been checked and recorded at this occurrence.
+        // Keep the tuple slice's IDE type local even when the application itself is shared.
+        let store_arguments = |builder: &mut Self, arguments: Vec<Option<Type<'db>>>| {
+            if store_inferred_type_arguments {
+                builder.store_expression_type(
+                    slice_node,
+                    Type::heterogeneous_tuple(
+                        db,
+                        env,
+                        arguments
+                            .into_iter()
+                            .map(|ty| ty.unwrap_or(Type::unknown())),
+                    ),
+                );
+            }
+        };
+        if let SpecializationTarget::Class(class, context, ClassSpecializationKind::Annotation) =
+            specialize
+            && typevartuple_index.is_none()
+            && typevars_len == expanded_type_arguments.len()
+            && let Some(arguments) = match expanded_type_arguments.as_slice() {
+                [a] => a.ordinary().map(Arguments::One),
+                [a, b] => a
+                    .ordinary()
+                    .zip(b.ordinary())
+                    .map(|(a, b)| Arguments::Two(a, b)),
+                _ => None,
+            }
+            && let Some(ty) = arguments.specialize(db, env, class, context)
+        {
+            store_arguments(self, inferred_type_arguments);
+            return ty;
+        }
+
         let mut specialization_types = Vec::with_capacity(typevars_len);
         let mut typevar_with_defaults = 0;
         let mut missing_typevars = vec![];
@@ -1246,18 +1332,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
         }
 
-        if store_inferred_type_arguments {
-            self.store_expression_type(
-                slice_node,
-                Type::heterogeneous_tuple(
-                    db,
-                    env,
-                    inferred_type_arguments
-                        .into_iter()
-                        .map(|ty| ty.unwrap_or(Type::unknown())),
-                ),
-            );
-        }
+        store_arguments(self, inferred_type_arguments);
 
         match error {
             Some(ExplicitSpecializationError::NonGeneric) => Type::unknown(),
@@ -1277,7 +1352,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         })
                     })
                     .collect::<Vec<_>>();
-                specialize(&unknowns)
+                specialize.apply(db, env, &unknowns)
             }
             Some(
                 ExplicitSpecializationError::UnsatisfiedBound
@@ -1285,7 +1360,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 | ExplicitSpecializationError::InvalidParamSpec
                 | ExplicitSpecializationError::ParamSpecForTypeVar,
             )
-            | None => specialize(&specialization_types),
+            | None => specialize.apply(db, env, &specialization_types),
         }
     }
 

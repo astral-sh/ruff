@@ -9418,6 +9418,21 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// Interpret a resolved class literal in a type expression.
+    /// See <https://typing.python.org/en/latest/spec/special-types.html#special-cases-for-float-and-complex>.
+    fn class_annotation(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        class: ClassLiteral<'db>,
+        disable_int_float: bool,
+    ) -> Type<'db> {
+        match class.known(db) {
+            Some(KnownClass::Complex) => KnownUnion::Complex.to_type(db, env),
+            Some(KnownClass::Float) if !disable_int_float => KnownUnion::Float.to_type(db, env),
+            _ => Type::instance(db, env, class.default_specialization(db)),
+        }
+    }
+
     /// If we see a value of this type used as a type expression, what type does it name?
     ///
     /// For example, the builtin `int` as a value expression is of type
@@ -9460,21 +9475,12 @@ impl<'db> Type<'db> {
             Type::RecursiveVar(_) => {
                 unreachable!("semantic operation on an unbound recursive variable")
             }
-            // Special cases for `float` and `complex`
-            // https://typing.python.org/en/latest/spec/special-types.html#special-cases-for-float-and-complex
-            Type::ClassLiteral(class) => {
-                let ty = match class.known(db) {
-                    Some(KnownClass::Complex) => KnownUnion::Complex.to_type(db, env),
-                    Some(KnownClass::Float)
-                        if !inference_flags
-                            .contains(InferenceFlags::DISABLE_INT_FLOAT_SPECIAL_CASE) =>
-                    {
-                        KnownUnion::Float.to_type(db, env)
-                    }
-                    _ => Type::instance(db, env, class.default_specialization(db)),
-                };
-                Ok(ty)
-            }
+            Type::ClassLiteral(class) => Ok(Self::class_annotation(
+                db,
+                env,
+                *class,
+                inference_flags.contains(InferenceFlags::DISABLE_INT_FLOAT_SPECIAL_CASE),
+            )),
             Type::GenericAlias(alias) => Ok(Type::instance(db, env, ClassType::from(*alias))),
 
             Type::SubclassOf(_)

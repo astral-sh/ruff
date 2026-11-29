@@ -180,6 +180,7 @@ mod annotation_expression;
 mod attribute_assignment;
 mod awaitable;
 mod binary_expressions;
+mod bound_annotation;
 mod class;
 mod dict;
 mod dynamic_class;

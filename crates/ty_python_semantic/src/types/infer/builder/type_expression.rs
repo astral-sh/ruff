@@ -9,6 +9,7 @@ use ruff_python_ast::{self as ast, PythonVersion};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange};
 
+use super::subscript::ClassSpecializationKind;
 use super::{DeferredExpressionState, InferenceRegion, TypeInferenceBuilder};
 use crate::types::call::CallArguments;
 use crate::types::diagnostic::{
@@ -205,7 +206,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         ty
     }
 
-    fn with_type_expression_context<R>(&mut self, infer: impl FnOnce(&mut Self) -> R) -> R {
+    pub(super) fn with_type_expression_context<R>(
+        &mut self,
+        infer: impl FnOnce(&mut Self) -> R,
+    ) -> R {
         let previous_deferred_state = self.deferred_state;
         let was_in_type_expression = self
             .inference_flags()
@@ -549,11 +553,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         self.infer_eager_union_type_expression(binary, false)
                             .annotation
                     }
-                    ast::Operator::BitOr => {
-                        let left = self.infer_type_expression(&binary.left);
-                        let right = self.infer_type_expression(&binary.right);
-                        UnionType::from_two_elements_leave_aliases(db, env, left, right)
-                    }
+                    ast::Operator::BitOr => self.infer_bound_union(binary),
                     ast::Operator::BitAnd => {
                         if let Some(builder) =
                             self.context.report_lint(&EXPERIMENTAL_SYNTAX, binary)
@@ -2330,7 +2330,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             value_ty,
                             static_class,
                             generic_context,
-                            |class| Type::instance(db, env, class),
+                            ClassSpecializationKind::Annotation,
                         ),
                     _ => {
                         if !self.in_string_annotation() {

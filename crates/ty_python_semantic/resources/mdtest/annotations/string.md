@@ -580,3 +580,50 @@ error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
    |              |
    |              Unexpected token at the end of an expression
 ```
+
+## Repeated unions and generic annotations at different sites
+
+Each operand and type argument is resolved in its own scope, including inside quotes. Two classes
+can use the same annotation spelling for different types.
+
+```py
+from __future__ import annotations
+
+class First:
+    class Item: ...
+
+    def method(self, plain: Item | None, quoted: "Item | None", items: dict[str, list[Item]]):
+        reveal_type(plain)  # revealed: Item | None
+        reveal_type(quoted)  # revealed: Item | None
+        reveal_type(items)  # revealed: dict[str, list[Item]]
+
+class Second:
+    class Item: ...
+
+    def method(self, plain: Item | None, quoted: "Item | None", items: "dict[str, list[Item]]"):
+        reveal_type(plain)  # revealed: Item | None
+        reveal_type(quoted)  # revealed: Item | None
+        reveal_type(items)  # revealed: dict[str, list[Item]]
+        wrong: First.Item | None = quoted  # error: [invalid-assignment]
+```
+
+## Repeated invalid type arguments and missing names
+
+Validation and suppression apply separately to each use, including after a valid specialization.
+
+```py
+from typing import Generic, TypeVar
+
+T = TypeVar("T", bound=int)
+
+class Box(Generic[T]): ...
+
+def f(
+    valid: "Box[int] | None",
+    first: "Box[str] | None",  # error: [invalid-type-arguments]
+    second: "Box[str] | None",  # error: [invalid-type-arguments]
+    wrong_arity: "dict[str]",  # error: [invalid-type-arguments]
+    suppressed: "Missing | None",  # ty: ignore[unresolved-reference]
+    reported: "Missing | None",  # error: [unresolved-reference]
+): ...
+```
