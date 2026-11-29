@@ -25,13 +25,14 @@ pub(super) fn check_files(
     files: Vec<File>,
     check: impl Fn(&ProjectDatabase, File) + Send + Sync,
 ) {
+    const FILES_PER_JOB: usize = 2;
+
     let threads = rayon::current_num_threads();
     if !db.is_frozen() || files.len() < 1024 || threads < 4 {
         files.into_par_iter().for_each_with_project_db(db, check);
         return;
     }
 
-    const FILES_PER_JOB: usize = 2;
     let initial_jobs = (threads / 2).min(4);
     let (initial, rest) = files.split_at(initial_jobs * FILES_PER_JOB);
     let started_rest = AtomicBool::new(false);
