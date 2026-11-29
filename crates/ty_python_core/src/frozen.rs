@@ -238,9 +238,9 @@ impl ExpressionEntries {
         slots.into_boxed_slice()
     }
 
-    fn get(&self, key: &ExpressionNodeKey) -> Option<FrozenValueIndex> {
+    fn get(&self, key: ExpressionNodeKey) -> Option<FrozenValueIndex> {
         let encoded = match self {
-            Self::Sparse(entries) => return entries.get(key).copied(),
+            Self::Sparse(entries) => return entries.get(&key).copied(),
             Self::Dense8 { first, slots } => {
                 let offset = key.index().as_u32()?.checked_sub(*first)?;
                 u32::from(*slots.get(offset as usize)?)
@@ -317,7 +317,7 @@ impl<V> FrozenExpressionMap<V> {
     }
 
     pub fn get(&self, key: &ExpressionNodeKey) -> Option<&V> {
-        self.entries.get(key).map(|index| &self.values[index])
+        self.entries.get(*key).map(|index| &self.values[index])
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (ExpressionNodeKey, V)> + '_
