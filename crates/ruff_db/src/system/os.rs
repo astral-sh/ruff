@@ -548,8 +548,11 @@ mod tests {
     use ruff_notebook::Cell;
     use tempfile::TempDir;
 
-    use crate::system::DirectoryEntry;
+    use crate::files::system_path_to_file;
+    use crate::source::source_text;
     use crate::system::walk_directory::tests::DirectoryEntryToString;
+    use crate::system::{DbWithTestSystem as _, DirectoryEntry};
+    use crate::tests::TestDb;
 
     use super::*;
 
@@ -586,6 +589,36 @@ mod tests {
         );
         assert!(matches!(&projected.cells()[1], Cell::Raw(cell) if cell.attachments.is_none()));
         assert!(matches!(&projected.cells()[2], Cell::Code(cell) if cell.outputs.is_empty()));
+
+        let mut db = TestDb::new();
+        db.use_system(read_only);
+        let file = system_path_to_file(&db, &path)?;
+        assert!(source_text(&db, file).to_bytes().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn read_only_notebooks_validate_output_values()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = TempDir::new()?;
+        let root = SystemPath::from_std_path(root.path()).unwrap();
+        let path = root.join("malformed.ipynb");
+        let full = OsSystem::new(root);
+        let check = full.clone().with_read_only_notebooks();
+        let prefix = br#"{"cells":[{"cell_type":"code","source":"x","metadata":{},"outputs":["#;
+        let suffix = br#"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}"#;
+        for bad_output in [
+            b"1e999".as_slice(),
+            br#""\ud800""#,
+            b"\"\xff\"",
+            br#"{"x":}"#,
+        ] {
+            let bytes = [prefix.as_slice(), bad_output, suffix.as_slice()].concat();
+            std::fs::write(path.as_std_path(), bytes)?;
+            let full_error = full.read_to_notebook(&path).unwrap_err();
+            let check_error = check.read_to_notebook(&path).unwrap_err();
+            assert_eq!(check_error.to_string(), full_error.to_string());
+        }
         Ok(())
     }
 
