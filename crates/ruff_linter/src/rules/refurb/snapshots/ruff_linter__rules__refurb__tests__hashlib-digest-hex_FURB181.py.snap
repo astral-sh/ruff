@@ -307,13 +307,121 @@ FURB181 [*] Use of hashlib's `.digest().hex()`
    |
 help: Replace with `.hexdigest()`
    |
-60 | hashed = (
-   -     sha512(b"some data")
+61 |     sha512(b"some data")
    -     .digest(
-   -         # text
-   -     )
+62 +     .hexdigest(
+63 |         # text
+64 |     )
    -     .hex()
-61 +     sha512(b"some data").hexdigest()
-62 | )
+65 | )
    |
 note: This is an unsafe fix and may change runtime behavior
+
+FURB181 [*] Use of hashlib's `.digest().hex()`
+  --> FURB181.py:69:1
+   |
+68 | # Parenthesized expressions (https://github.com/astral-sh/ruff/issues/30424)
+69 | (sha256().digest()).hex()
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+70 | (sha256().digest)().hex()
+71 | ((sha256().digest()).hex)()
+   |
+help: Replace with `.hexdigest()`
+   |
+68 | # Parenthesized expressions (https://github.com/astral-sh/ruff/issues/30424)
+   - (sha256().digest()).hex()
+69 + (sha256().hexdigest())
+70 | (sha256().digest)().hex()
+   |
+
+FURB181 [*] Use of hashlib's `.digest().hex()`
+  --> FURB181.py:70:1
+   |
+68 | # Parenthesized expressions (https://github.com/astral-sh/ruff/issues/30424)
+69 | (sha256().digest()).hex()
+70 | (sha256().digest)().hex()
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+71 | ((sha256().digest()).hex)()
+72 | (sha256()).digest().hex()
+   |
+help: Replace with `.hexdigest()`
+   |
+69 | (sha256().digest()).hex()
+   - (sha256().digest)().hex()
+70 + (sha256().hexdigest)()
+71 | ((sha256().digest()).hex)()
+   |
+
+FURB181 [*] Use of hashlib's `.digest().hex()`
+  --> FURB181.py:71:1
+   |
+69 | (sha256().digest()).hex()
+70 | (sha256().digest)().hex()
+71 | ((sha256().digest()).hex)()
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+72 | (sha256()).digest().hex()
+73 | (sha256().digest().hex())
+   |
+help: Replace with `.hexdigest()`
+   |
+70 | (sha256().digest)().hex()
+   - ((sha256().digest()).hex)()
+71 + ((sha256().hexdigest()))
+72 | (sha256()).digest().hex()
+   |
+
+FURB181 [*] Use of hashlib's `.digest().hex()`
+  --> FURB181.py:72:1
+   |
+70 | (sha256().digest)().hex()
+71 | ((sha256().digest()).hex)()
+72 | (sha256()).digest().hex()
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+73 | (sha256().digest().hex())
+74 | digest = (
+   |
+help: Replace with `.hexdigest()`
+   |
+71 | ((sha256().digest()).hex)()
+   - (sha256()).digest().hex()
+72 + (sha256()).hexdigest()
+73 | (sha256().digest().hex())
+   |
+
+FURB181 [*] Use of hashlib's `.digest().hex()`
+  --> FURB181.py:73:2
+   |
+71 | ((sha256().digest()).hex)()
+72 | (sha256()).digest().hex()
+73 | (sha256().digest().hex())
+   |  ^^^^^^^^^^^^^^^^^^^^^^^
+74 | digest = (
+75 |     hashlib.sha256(b"hello")
+   |
+help: Replace with `.hexdigest()`
+   |
+72 | (sha256()).digest().hex()
+   - (sha256().digest().hex())
+73 + (sha256().hexdigest())
+74 | digest = (
+   |
+
+FURB181 [*] Use of hashlib's `.digest().hex()`
+  --> FURB181.py:74:10
+   |
+72 |   (sha256()).digest().hex()
+73 |   (sha256().digest().hex())
+74 |   digest = (
+   |  __________^
+75 | |     hashlib.sha256(b"hello")
+76 | |     .digest()
+77 | | ).hex()
+   | |_______^
+help: Replace with `.hexdigest()`
+   |
+75 |     hashlib.sha256(b"hello")
+   -     .digest()
+   - ).hex()
+76 +     .hexdigest()
+77 + )
+   |

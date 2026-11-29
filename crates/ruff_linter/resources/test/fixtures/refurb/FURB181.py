@@ -64,3 +64,14 @@ hashed = (
     )
     .hex()
 )
+
+# Parenthesized expressions (https://github.com/astral-sh/ruff/issues/30424)
+(sha256().digest()).hex()
+(sha256().digest)().hex()
+((sha256().digest()).hex)()
+(sha256()).digest().hex()
+(sha256().digest().hex())
+digest = (
+    hashlib.sha256(b"hello")
+    .digest()
+).hex()

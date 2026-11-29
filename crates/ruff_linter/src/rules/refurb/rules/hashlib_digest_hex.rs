@@ -1,5 +1,6 @@
 use ruff_diagnostics::Applicability;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
+use ruff_python_ast::token::parenthesized_range;
 use ruff_python_ast::{Expr, ExprAttribute, ExprCall};
 use ruff_python_semantic::Modules;
 use ruff_text_size::{Ranged, TextRange};
@@ -62,30 +63,42 @@ pub(crate) fn hashlib_digest_hex(checker: &Checker, call: &ExprCall) {
         return;
     }
 
-    let Expr::Attribute(ExprAttribute { attr, value, .. }) = call.func.as_ref() else {
-        return;
-    };
-
-    if attr.as_str() != "hex" {
-        return;
-    }
-
-    let Expr::Call(ExprCall {
-        func, arguments, ..
-    }) = value.as_ref()
+    let Expr::Attribute(ExprAttribute {
+        attr: hex_attr,
+        value: hex_value,
+        ..
+    }) = call.func.as_ref()
     else {
         return;
     };
 
-    let Expr::Attribute(ExprAttribute { attr, value, .. }) = func.as_ref() else {
-        return;
-    };
-
-    if attr.as_str() != "digest" {
+    if hex_attr.as_str() != "hex" {
         return;
     }
 
-    let Expr::Call(ExprCall { func, .. }) = value.as_ref() else {
+    let Expr::Call(ExprCall {
+        func: digest_func,
+        arguments: digest_arguments,
+        ..
+    }) = hex_value.as_ref()
+    else {
+        return;
+    };
+
+    let Expr::Attribute(ExprAttribute {
+        attr: digest_attr,
+        value: digest_value,
+        ..
+    }) = digest_func.as_ref()
+    else {
+        return;
+    };
+
+    if digest_attr.as_str() != "digest" {
+        return;
+    }
+
+    let Expr::Call(ExprCall { func, .. }) = digest_value.as_ref() else {
         return;
     };
 
@@ -116,19 +129,48 @@ pub(crate) fn hashlib_digest_hex(checker: &Checker, call: &ExprCall) {
         })
     {
         let mut diagnostic = checker.report_diagnostic(HashlibDigestHex, call.range());
-        if arguments.is_empty() {
-            let replacement_range = TextRange::new(value.end(), call.func.end());
-
-            let applicability = if checker.comment_ranges().intersects(replacement_range) {
+        if digest_arguments.is_empty() {
+            let applicability = if checker.comment_ranges().intersects(call.range()) {
                 Applicability::Unsafe
             } else {
                 Applicability::Safe
             };
 
-            diagnostic.set_fix(Fix::applicable_edit(
-                Edit::range_replacement(".hexdigest".to_string(), replacement_range),
-                applicability,
-            ));
+            let digest_edit = Edit::range_replacement("hexdigest".to_string(), digest_attr.range());
+            let hex_value_end = parenthesized_range(
+                hex_value.as_ref().into(),
+                call.func.as_ref().into(),
+                checker.tokens(),
+            )
+            .map_or(hex_value.end(), TextRange::end);
+
+            let fix = if parenthesized_range(
+                call.func.as_ref().into(),
+                call.into(),
+                checker.tokens(),
+            )
+            .is_some()
+            {
+                Fix::applicable_edits(
+                    digest_edit,
+                    [
+                        Edit::range_deletion(TextRange::new(hex_value_end, hex_attr.end())),
+                        Edit::range_deletion(call.arguments.range()),
+                    ],
+                    applicability,
+                )
+            } else {
+                Fix::applicable_edits(
+                    digest_edit,
+                    [Edit::range_deletion(TextRange::new(
+                        hex_value_end,
+                        call.arguments.end(),
+                    ))],
+                    applicability,
+                )
+            };
+
+            diagnostic.set_fix(fix);
         }
     }
 }
