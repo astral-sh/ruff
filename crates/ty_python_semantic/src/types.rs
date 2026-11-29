@@ -4898,6 +4898,63 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// The metaclass contributes the same instance storage to every class it creates.
+    /// Cache that contribution before mixing in the class's own or inherited bindings.
+    /// Keep the specialized metaclass in the key, since a declaration can use its type parameters.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "Salsa supplies None when the metaclass member lookup encounters a cycle"
+    )]
+    fn metaclass_instance_member(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        name: &str,
+    ) -> PlaceAndQualifiers<'db> {
+        fn lookup<'db>(
+            db: &'db dyn Db,
+            env: &ProgramEnvironment<'db>,
+            metaclass: Type<'db>,
+            name: &str,
+        ) -> PlaceAndQualifiers<'db> {
+            metaclass
+                .to_instance_approximation(db, env)
+                .and_then(|instance| instance.nominal_class(db, env))
+                .map_or_else(PlaceAndQualifiers::unbound, |class| {
+                    class.instance_member(db, env, name)
+                })
+        }
+
+        // A dedicated key keeps Salsa's memo slot off ordinary member lookups.
+        #[salsa::interned(heap_size=ruff_memory_usage::heap_size)]
+        struct MetaclassMemberKey<'db> {
+            #[returns(copy)]
+            program: Program<'db>,
+            #[returns(copy)]
+            metaclass: Type<'db>,
+            #[returns(ref)]
+            name: Name,
+        }
+
+        #[salsa::tracked(
+            returns(copy),
+            cycle_initial=|_, _, _, _| None,
+            heap_size=ruff_memory_usage::heap_size
+        )]
+        fn cached<'db>(
+            db: &'db dyn Db,
+            key: MetaclassMemberKey<'db>,
+        ) -> Option<PlaceAndQualifiers<'db>> {
+            let env = ProgramEnvironment::from_program(key.program(db));
+            Some(lookup(db, &env, key.metaclass(db), key.name(db)))
+        }
+
+        // The raw storage lookup has no policy. Descriptor precedence is applied by the caller.
+        let key = MetaclassMemberKey::new(db, env.program(db), self, name);
+        // During a cycle, let the enclosing class-member query recover as it did without the cache.
+        cached(db, key).unwrap_or_else(|| lookup(db, env, self, name))
+    }
+
     /// Look up metaclass instance members in a constructed class's namespace.
     ///
     /// A class object is an instance of its metaclass, and its instance storage is also the class
@@ -4930,15 +4987,10 @@ impl<'db> Type<'db> {
         let class_attr = self
             .find_name_in_mro_with_policy(db, env, name, policy)
             .expect("The meta-type of an instance-like type should always have an MRO");
-        let Some(metaclass) = class
+        let metaclass_member = class
             .inferred_metaclass(db)
             .for_inheritance(db, env)
-            .to_instance_approximation(db, env)
-            .and_then(|metaclass| metaclass.nominal_class(db, env))
-        else {
-            return class_attr;
-        };
-        let metaclass_member = metaclass.instance_member(db, env, name);
+            .metaclass_instance_member(db, env, name);
         if metaclass_member.is_undefined() {
             return class_attr;
         }
