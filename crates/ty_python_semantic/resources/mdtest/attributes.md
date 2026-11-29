@@ -2742,8 +2742,8 @@ reveal_type(OptionallyInstalled().installed)  # revealed: int | str
 
 ### Sharing a metaclass across unrelated classes
 
-A descriptor supplied by a metaclass binds to each instance separately. An explicit binding in
-one class also leaves the metaclass's declaration available to the other classes.
+A descriptor supplied by a metaclass binds to each instance separately. An explicit binding in one
+class also leaves the metaclass's declaration available to the other classes.
 
 ```py
 from typing import ClassVar, Literal, TypeVar
