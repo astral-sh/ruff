@@ -2248,6 +2248,60 @@ def _(kwargs1: dict[Any, int], kwargs2: dict[Unknown, int]) -> None:
     f(**kwargs2)
 ```
 
+### Key-dependent values at multiple call sites
+
+Both calls unpack the same mapping. Its keys are strings, but only the first call accepts the string
+value supplied for `user`.
+
+```py
+from typing import Literal, overload
+
+class Headers:
+    def keys(self) -> list[str]:
+        return ["user", "limit"]
+
+    @overload
+    def __getitem__(self, key: Literal["user"]) -> str: ...
+    @overload
+    def __getitem__(self, key: Literal["limit"]) -> int: ...
+    @overload
+    def __getitem__(self, key: str) -> object: ...
+    def __getitem__(self, key: str) -> object: ...
+
+def send(*, user: str, limit: int) -> None: ...
+def retry(*, user: int, limit: int) -> None: ...
+
+def _(headers: Headers):
+    send(**headers)  # ok
+    # error: [invalid-argument-type] "Argument to function `retry` is incorrect: Expected `int`, found `str`"
+    retry(**headers)
+```
+
+### Inferring the return type of a recursive `keys` method
+
+Checking the call inside `keys` asks for the return type of the method being inferred.
+
+```toml
+[analysis]
+return-type-inference = "always"
+```
+
+```py
+def send(**kwargs: int) -> None: ...
+
+class Headers:
+    def keys(self):
+        send(**self)
+        return ["limit"]
+
+    def __getitem__(self, key: str) -> int:
+        return 1
+
+def _(headers: Headers):
+    send(**headers)
+    reveal_type(headers.keys())  # revealed: list[str] | Unknown
+```
+
 ### Invalid value type
 
 ```py

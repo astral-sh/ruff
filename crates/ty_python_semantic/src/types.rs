@@ -7223,7 +7223,46 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<(Type<'db>, Type<'db>)> {
-        let key_ty = match self
+        let key_ty = self.unpacked_key_type(db, env)?;
+        Some((key_ty, self.unpacked_value_type(db, env, None)))
+    }
+
+    /// The element type of `mapping.keys()`, or `None` if the keys cannot be iterated.
+    /// Checking `f(**mapping)` needs it both before and during overload resolution.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "Salsa supplies Err during cycle recovery"
+    )]
+    fn unpacked_key_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<Type<'db>> {
+        #[salsa::tracked(
+            returns(copy),
+            cycle_result=|_, _, _, _| Err(()),
+            heap_size=ruff_memory_usage::heap_size
+        )]
+        fn cached_unpacked_key_type<'db>(
+            db: &'db dyn Db,
+            program: Program<'db>,
+            mapping: Type<'db>,
+        ) -> Result<Option<Type<'db>>, ()> {
+            Ok(mapping.compute_unpacked_key_type(db, &ProgramEnvironment::from_program(program)))
+        }
+
+        // If `keys` itself unpacks the mapping, let return type inference recover the
+        // cycle. An ordinary missing or unusable `keys` method is a cacheable result.
+        cached_unpacked_key_type(db, env.program(db), self)
+            .unwrap_or_else(|()| self.compute_unpacked_key_type(db, env))
+    }
+
+    fn compute_unpacked_key_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<Type<'db>> {
+        match self
             .member_lookup_with_policy(db, env, "keys", MemberLookupPolicy::NO_INSTANCE_FALLBACK)
             .place
         {
@@ -7231,23 +7270,17 @@ impl<'db> Type<'db> {
                 ty: keys_method,
                 definedness: Definedness::AlwaysDefined,
                 ..
-            }) => keys_method
-                .try_call(db, env, &CallArguments::none())
-                .ok()
-                .and_then(|bindings| {
-                    Some(
-                        bindings
-                            .return_type(db, env)
-                            .try_iterate(db, env)
-                            .ok()?
-                            .homogeneous_element_type(db, env),
-                    )
-                })?,
-
-            _ => return None,
-        };
-
-        Some((key_ty, self.unpacked_value_type(db, env, None)))
+            }) => {
+                let keys = keys_method.try_call(db, env, &CallArguments::none()).ok()?;
+                Some(
+                    keys.return_type(db, env)
+                        .try_iterate(db, env)
+                        .ok()?
+                        .homogeneous_element_type(db, env),
+                )
+            }
+            _ => None,
+        }
     }
 
     /// Returns a [`Bindings`] that can be used to analyze a call to this type. You must call

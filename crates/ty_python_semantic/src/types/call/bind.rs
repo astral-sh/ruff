@@ -6068,7 +6068,7 @@ fn validate_keyword_unpack_key_type<'db>(
         return KeywordUnpackKeyTypeCheck::NotApplicable;
     }
 
-    let Some((key_type, _)) = argument_type.unpack_keys_and_items(db, env) else {
+    let Some(key_type) = argument_type.unpacked_key_type(db, env) else {
         return KeywordUnpackKeyTypeCheck::NotApplicable;
     };
 
