@@ -2270,7 +2270,6 @@ class Headers:
 
 def send(*, user: str, limit: int) -> None: ...
 def retry(*, user: int, limit: int) -> None: ...
-
 def _(headers: Headers):
     send(**headers)  # ok
     # error: [invalid-argument-type] "Argument to function `retry` is incorrect: Expected `int`, found `str`"
