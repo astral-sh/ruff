@@ -3438,6 +3438,7 @@ mod tests {
     use ruff_python_parser::{Mode, ParseOptions};
     use ruff_python_trivia::textwrap::dedent;
     use ty_module_resolver::ModuleName;
+    use ty_project::Db as _;
 
     use crate::CompletionCapabilities;
     use crate::completion::{Completion, completion};
@@ -8296,6 +8297,46 @@ td["<CURSOR>"]
         right :: Literal["right"]
         "#,
         );
+    }
+
+    #[test]
+    fn string_literal_completions_typed_dict_keys_follow_open_state() {
+        let mut builder = CursorTest::builder()
+            .source(
+                "schema.py",
+                "from typing import TypedDict\nclass Row(TypedDict):\n    left: int\n",
+            )
+            .source(
+                "main.py",
+                r#"
+from schema import Row
+
+def read(row: Row):
+    row["<CURSOR>"]
+"#,
+            )
+            .completion_test_builder()
+            .skip_auto_import();
+        let file = builder.cursor_test.cursor.file;
+        let project = builder.db().project();
+
+        project.close_file(&mut builder.cursor_test.db, file);
+        builder.build().not_contains("left");
+
+        project.open_file(&mut builder.cursor_test.db, file);
+        builder.build().contains("left");
+
+        builder
+            .cursor_test
+            .write_file(
+                "schema.py",
+                "from typing import TypedDict\nclass Row(TypedDict):\n    right: int\n",
+            )
+            .expect("edit schema");
+        builder.build().contains("right").not_contains("left");
+
+        project.close_file(&mut builder.cursor_test.db, file);
+        builder.build().not_contains("right");
     }
 
     #[test]

@@ -967,7 +967,9 @@ mod tests {
     use ruff_db::Db as _;
     use ruff_db::files::{FileRootKind, system_path_to_file};
     use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
-    use ruff_db::testing::assert_function_query_was_not_run_by_name;
+    use ruff_db::testing::{
+        assert_function_query_was_not_run, assert_function_query_was_not_run_by_name,
+    };
     use ruff_python_trivia::textwrap::dedent;
     use salsa::plumbing::current_revision;
     use ty_module_resolver::list_modules;
@@ -1093,6 +1095,22 @@ mod tests {
             assert_function_query_was_not_run_by_name(&db, query, None, &events);
         }
 
+        Ok(())
+    }
+
+    #[test]
+    fn ordinary_subscripts_do_not_query_open_state() -> anyhow::Result<()> {
+        let root = SystemPathBuf::from("/project");
+        let mut db = TestDb::new(ProjectMetadata::new("app", root.clone()));
+        db.write_file(
+            root.join("main.py"),
+            "def read(seq: list[int] | tuple[int, ...], items: dict[str, int]):\n    return seq[0], items['key']\n",
+        )?;
+        let file = system_path_to_file(&db, root.join("main.py"))?;
+
+        assert!(db.check_file(file).is_empty());
+        let events = db.take_salsa_events();
+        assert_function_query_was_not_run(&db, super::is_open_file_impl, file, &events);
         Ok(())
     }
 

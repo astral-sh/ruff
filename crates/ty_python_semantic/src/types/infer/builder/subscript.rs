@@ -67,6 +67,14 @@ fn string_literal_values<'db>(
 
 impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     pub(super) fn typed_dict_key_expected_type(&self, ty: Type<'db>) -> Option<Type<'db>> {
+        self.typed_dict_key_expected_type_if(ty, || true)
+    }
+
+    fn typed_dict_key_expected_type_if(
+        &self,
+        ty: Type<'db>,
+        should_compute: impl Fn() -> bool,
+    ) -> Option<Type<'db>> {
         struct TypedDictKeyExpectedType;
         type TypedDictKeyExpectedTypeVisitor<'db> =
             CycleDetector<'db, TypedDictKeyExpectedType, Type<'db>, Option<Type<'db>>, 3>;
@@ -76,9 +84,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             visitor: &TypedDictKeyExpectedTypeVisitor<'db>,
+            should_compute: &impl Fn() -> bool,
         ) -> Option<Type<'db>> {
             match ty {
                 Type::TypedDict(typed_dict) => {
+                    // Only depend on the file's open state once we encounter a TypedDict,
+                    // including inside unions, intersections and aliases.
+                    if !should_compute() {
+                        return None;
+                    }
                     if typed_dict.explicit_extra_items(db).is_some() {
                         return Some(KnownClass::Str.to_instance(db, env));
                     }
@@ -93,7 +107,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     let keys = union
                         .elements(db)
                         .iter()
-                        .filter_map(|element| imp(db, env, *element, visitor))
+                        .filter_map(|element| imp(db, env, *element, visitor, should_compute))
                         .collect_vec();
                     (!keys.is_empty()).then(|| UnionType::from_elements(db, env, keys))
                 }
@@ -101,13 +115,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     let keys = intersection
                         .positive(db)
                         .iter()
-                        .filter_map(|element| imp(db, env, *element, visitor))
+                        .filter_map(|element| imp(db, env, *element, visitor, should_compute))
                         .collect_vec();
                     (!keys.is_empty()).then(|| UnionType::from_elements(db, env, keys))
                 }
-                Type::TypeAlias(_) | Type::Recursive(_) => {
-                    visitor.visit(db, ty, || imp(db, env, ty.resolve_type_alias(db), visitor))
-                }
+                Type::TypeAlias(_) | Type::Recursive(_) => visitor.visit(db, ty, || {
+                    imp(db, env, ty.resolve_type_alias(db), visitor, should_compute)
+                }),
                 _ => None,
             }
         }
@@ -118,12 +132,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.program_environment(),
             ty,
             &TypedDictKeyExpectedTypeVisitor::default(),
+            &should_compute,
         )
     }
 
     fn store_typed_dict_key_expected_type(&mut self, slice: &ast::Expr, value_ty: Type<'db>) {
-        if let Some(expected_key_ty) = self.typed_dict_key_expected_type(value_ty) {
-            self.store_expected_type(slice, expected_key_ty);
+        // Subscripts use the key type only for completions. Dict literals also need it for inference.
+        if let Some(expected_key_ty) =
+            self.typed_dict_key_expected_type_if(value_ty, || self.collects_expected_types())
+        {
+            self.expected_types.insert(slice.into(), expected_key_ty);
         }
     }
 
