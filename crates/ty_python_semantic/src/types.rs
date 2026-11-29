@@ -4901,6 +4901,10 @@ impl<'db> Type<'db> {
     /// The metaclass contributes the same instance storage to every class it creates.
     /// Cache that contribution before mixing in the class's own or inherited bindings.
     /// Keep the specialized metaclass in the key, since a declaration can use its type parameters.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "Salsa supplies None when the metaclass member lookup encounters a cycle"
+    )]
     fn metaclass_instance_member(
         self,
         db: &'db dyn Db,
