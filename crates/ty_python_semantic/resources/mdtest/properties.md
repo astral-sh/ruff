@@ -452,6 +452,8 @@ class C:
 c = C()
 c.attr = 1
 
+reveal_type(C.attr)  # revealed: property
+
 # error: [not-callable] "property has no getter"
 C.attr.__get__(c, C)
 # error: [not-callable] "property has no getter"

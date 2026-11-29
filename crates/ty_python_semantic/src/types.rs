@@ -1846,6 +1846,37 @@ impl<'db> PropertyInstanceType<'db> {
         self.instance_class(db).to_instance(db, env)
     }
 
+    /// Resolves a built-in property read without binding the synthesized `property.__get__`
+    /// overloads. Returns `None` when we need the full descriptor call to resolve the
+    /// return type or report an error.
+    fn try_builtin_get(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        instance: Type<'db>,
+        owner: Type<'db>,
+    ) -> Option<Type<'db>> {
+        // Some non-nominal receivers, such as type variable objects, have their own
+        // return types in `property.__get__`.
+        if self.instance_class(db) != PropertyInstanceClass::Builtin
+            || !matches!(instance, Type::NominalInstance(_))
+            || !owner.is_assignable_to(db, env, KnownClass::Type.to_instance(db, env))
+        {
+            return None;
+        }
+
+        // Class access returns the property itself, even if it has no getter.
+        if instance.is_none(db) {
+            return Some(Type::PropertyInstance(self));
+        }
+
+        let getter = self.getter(db)?;
+        let bindings = getter
+            .try_call(db, env, &CallArguments::positional([instance]))
+            .ok()?;
+        Some(bindings.return_type(db, env))
+    }
+
     /// Returns the [`PropertyAccessorRole`] that `def` plays in this property, or `None` when
     /// `def` is not one of this property's accessors.
     ///
@@ -5437,28 +5468,10 @@ impl<'db> Type<'db> {
 
             let instance_ty = instance.unwrap_or_else(|| Type::none(db, env));
 
-            // For a built-in property and a valid owner, we can skip binding the two
-            // synthesized `property.__get__` overloads. Restrict this to nominal instances
-            // because some other receivers (e.g. type variable objects) have special
-            // return types. Fall through on failure to preserve the descriptor call error.
             if let Type::PropertyInstance(property) = ty
-                && property.instance_class(db) == PropertyInstanceClass::Builtin
-                && matches!(instance_ty, Type::NominalInstance(_))
-                && owner.is_assignable_to(db, env, KnownClass::Type.to_instance(db, env))
+                && let Some(return_type) = property.try_builtin_get(db, env, instance_ty, owner)
             {
-                if instance_ty.is_none(db) {
-                    return descriptor_get_result(ty, AttributeKind::DataDescriptor, None);
-                }
-                if let Some(getter) = property.getter(db)
-                    && let Ok(bindings) =
-                        getter.try_call(db, env, &CallArguments::positional([instance_ty]))
-                {
-                    return descriptor_get_result(
-                        bindings.return_type(db, env),
-                        AttributeKind::DataDescriptor,
-                        None,
-                    );
-                }
+                return descriptor_get_result(return_type, AttributeKind::DataDescriptor, None);
             }
 
             let kind = if ty.is_data_descriptor(db, env) {
