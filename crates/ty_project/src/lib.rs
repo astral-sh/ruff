@@ -15,11 +15,13 @@ use files::{Index, Indexed, IndexedFiles};
 use metadata::settings::Settings;
 pub use metadata::{ProjectMetadata, ProjectMetadataError};
 use rayon::prelude::*;
+use ruff_db::Db as _;
 use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, Severity, Span, SubDiagnostic, SubDiagnosticSeverity,
 };
 use ruff_db::files::{File, system_path_to_directory, system_path_to_file};
 use ruff_db::parsed::parsed_module;
+use ruff_db::source::source_text;
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
 use rustc_hash::FxHashSet;
 use salsa::{Database, Durability, Setter};
@@ -29,8 +31,8 @@ use std::collections::{BTreeSet, hash_set};
 use std::iter::FusedIterator;
 use std::panic::{AssertUnwindSafe, UnwindSafe};
 use std::sync::Arc;
-use ty_python_core::ProgramFile;
 use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, PythonEnvironmentError};
+use ty_python_core::{ProgramFile, semantic_index};
 pub use ty_python_semantic::Db as SemanticDb;
 use ty_python_semantic::dependency::{DependencyMetadata, DependencyProjectKind};
 use ty_python_semantic::lint::RuleSelection;
@@ -539,9 +541,19 @@ impl Project {
 
         let files: Vec<_> = (&files).into_iter().collect();
 
-        files
-            .into_par_iter()
-            .for_each_with_project_db(db, |db, file| {
+        let batch_size = if db.files().is_frozen() {
+            CHECK_BATCH_SIZE
+        } else {
+            1
+        };
+
+        let check_batch = |db: &ProjectDatabase, batch: &[File]| {
+            let prepared = if batch.len() > 1 {
+                prepare_batch(db, batch)
+            } else {
+                [const { Ok(None) }; CHECK_BATCH_SIZE]
+            };
+            for (&file, prepared) in batch.iter().zip(prepared) {
                 db.unwind_if_revision_cancelled();
 
                 if db.uv_environments().is_initialization_pending(db, file) {
@@ -550,13 +562,20 @@ impl Project {
                         file.path(db)
                     );
                     reporter.report_checked_file(db, file, &[]);
-                    return;
+                    continue;
                 }
 
                 let check_file_span =
                     tracing::debug_span!(parent: &project_span, "check_file", ?file);
                 let _entered = check_file_span.entered();
-                let program_file = db.program_file(file);
+                let program_file = match prepared {
+                    Ok(Some(program_file)) => program_file,
+                    Ok(None) => db.program_file(file),
+                    Err(diagnostic) => {
+                        reporter.report_checked_file(db, file, std::slice::from_ref(&diagnostic));
+                        continue;
+                    }
+                };
 
                 match check_file_impl(db, program_file) {
                     Ok(diagnostics) => {
@@ -585,7 +604,11 @@ impl Project {
                         reporter.report_checked_file(db, file, std::slice::from_ref(io_error));
                     }
                 }
-            });
+            }
+        };
+        files
+            .par_chunks(batch_size)
+            .for_each_with_project_db(db, check_batch);
 
         tracing::debug!(
             "Checking all files took {:.3}s",
@@ -1011,6 +1034,55 @@ pub enum ProjectReloadResult {
     },
 }
 
+const CHECK_BATCH_SIZE: usize = 4;
+const MAX_STAGED_FILE_SIZE: usize = 32 * 1024;
+
+/// Populate the parse and semantic-index queries in separate passes on one worker.
+/// The size limit bounds the source bytes for eagerly constructed ASTs in a batch.
+/// Scripts must wait for their environment and settings checks before parsing.
+fn prepare_batch<'db>(
+    db: &'db dyn Db,
+    files: &[File],
+) -> [Result<Option<ProgramFile<'db>>, Diagnostic>; CHECK_BATCH_SIZE] {
+    let mut prepared = [const { Ok(None) }; CHECK_BATCH_SIZE];
+    for (&file, result) in files.iter().zip(&mut prepared) {
+        db.unwind_if_revision_cancelled();
+        *result = catch(
+            db,
+            file,
+            AssertUnwindSafe(|| {
+                if script_tag(db, file).is_some() {
+                    return None;
+                }
+                let source = source_text(db, file);
+                if source.read_error().is_some() || source.as_str().len() > MAX_STAGED_FILE_SIZE {
+                    return None;
+                }
+                let program_file = db.program_file(file);
+                parsed_module(db, program_file.python_file(db));
+                Some(program_file)
+            }),
+        );
+    }
+    for (&file, result) in files.iter().zip(&mut prepared) {
+        if let Ok(Some(program_file)) = *result {
+            db.unwind_if_revision_cancelled();
+            if let Err(diagnostic) = catch(
+                db,
+                file,
+                AssertUnwindSafe(|| semantic_index(db, program_file)),
+            ) {
+                // The parse succeeded, but this file won't reach the usual AST cleanup.
+                if !db.project().open_files(db).contains(&file) {
+                    parsed_module(db, program_file.python_file(db)).clear();
+                }
+                *result = Err(diagnostic);
+            }
+        }
+    }
+    prepared
+}
+
 #[salsa::tracked(returns(as_deref), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn check_file_impl(
     db: &dyn Db,
@@ -1191,18 +1263,48 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::check_file_impl;
     use crate::db::Db as _;
     use crate::db::testing::TestDb;
-    use crate::{IncludeResult, ProjectMetadata};
+    use crate::{
+        IncludeResult, MAX_STAGED_FILE_SIZE, ProjectMetadata, check_file_impl, prepare_batch,
+    };
     use ruff_db::files::system_path_to_file;
     use ruff_db::parsed::parsed_module;
     use ruff_db::source::source_text;
     use ruff_db::system::{DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf};
-    use ruff_db::testing::assert_function_query_was_not_run;
+    use ruff_db::testing::{assert_function_query_was_not_run, assert_function_query_was_run};
     use ty_python_core::semantic_index;
     use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
+
+    #[test]
+    fn prepare_batch_skips_scripts_large_and_unreadable_files() -> ruff_db::system::Result<()> {
+        let mut db = TestDb::new(ProjectMetadata::new("test", SystemPathBuf::from("/")));
+        let paths = ["small.py", "script.py", "large.py", "missing.py"].map(SystemPath::new);
+        db.write_file(paths[0], "a = 1")?;
+        db.write_file(
+            paths[1],
+            "# /// script\n# dependencies = [\n# ///\ninvalid syntax!",
+        )?;
+        db.write_file(paths[2], "#".repeat(MAX_STAGED_FILE_SIZE + 1))?;
+        db.write_file(paths[3], "")?;
+        let files = paths.map(|path| system_path_to_file(&db, path).unwrap());
+        db.memory_file_system().remove_file(paths[3])?;
+        files[3].sync(&mut db);
+
+        let prepared = prepare_batch(&db, &files);
+        assert!(matches!(
+            prepared,
+            [Ok(Some(_)), Ok(None), Ok(None), Ok(None)]
+        ));
+        let events = db.take_salsa_events();
+        assert_function_query_was_run(&db, semantic_index, db.program_file(files[0]), &events);
+        for &file in &files[1..] {
+            let python_file = db.program_file(file).python_file(&db);
+            assert_function_query_was_not_run(&db, parsed_module, python_file, &events);
+        }
+        Ok(())
+    }
 
     #[test]
     fn check_file_skips_type_checking_when_file_cant_be_read() -> ruff_db::system::Result<()> {
