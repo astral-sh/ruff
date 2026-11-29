@@ -1145,7 +1145,13 @@ impl<'db> FunctionLiteral<'db> {
     /// For functions without an implementation (e.g., overloaded functions),
     /// returns [`FunctionBodyKind::Stub`].
     fn body_kind(self, db: &'db dyn Db) -> FunctionBodyKind {
-        #[salsa::tracked(returns(copy))]
+        // Inferring the exception in `raise P.f()` can ask whether `P.f` itself
+        // is abstract. Treat the body as regular until inference establishes
+        // that it always raises `NotImplementedError`.
+        #[salsa::tracked(
+            returns(copy),
+            cycle_initial=|_, _, _, _| FunctionBodyKind::Regular,
+        )]
         fn implementation_body_kind<'db>(
             db: &'db dyn Db,
             implementation: OverloadLiteral<'db>,

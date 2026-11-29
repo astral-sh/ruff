@@ -298,6 +298,41 @@ fn one_shot_preserves_lambda_default_cycle_recovery() -> anyhow::Result<()> {
 }
 
 #[test]
+fn one_shot_preserves_abstract_method_call_diagnostics_in_cycles() -> anyhow::Result<()> {
+    // With no module-level calls, we first classify each method while checking its body.
+    // In one-shot mode the body check itself isn't a tracked query that can recover the cycle.
+    for frozen in [false, true] {
+        let mut db = setup_db();
+        db.write_dedented(
+            "/src/main.py",
+            r#"
+            from typing import Protocol
+
+            class P(Protocol):
+                @staticmethod
+                def unannotated():
+                    raise P.unannotated()
+
+                @classmethod
+                def implicit(cls) -> NotImplementedError:
+                    """Raise an error."""
+                    raise P.implicit()
+            "#,
+        )?;
+        if frozen {
+            db.files().freeze();
+        }
+
+        assert_file_diagnostics(
+            &db,
+            "/src/main.py",
+            &["Cannot call `implicit` on class object"],
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn expected_types_are_collected_only_for_open_files() -> anyhow::Result<()> {
     let has_expected_type = |open_file: bool| -> anyhow::Result<bool> {
         let mut db = setup_db();
