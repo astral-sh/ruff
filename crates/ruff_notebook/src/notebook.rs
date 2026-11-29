@@ -123,11 +123,23 @@ impl Notebook {
     }
 
     fn from_file_for_check(mut file: File, buffer_limit: usize) -> Result<Self, NotebookError> {
-        let (raw, trailing_newline) = if let Ok(len) = usize::try_from(file.metadata()?.len())
+        let metadata = file.metadata()?;
+        let buffered = if metadata.is_file()
+            && let Ok(len) = usize::try_from(metadata.len())
             && len <= buffer_limit
         {
-            let mut input = Vec::with_capacity(len);
-            file.read_to_end(&mut input)?;
+            // A concurrent writer can grow a file after we read its length.
+            // Read one byte past that length, then fall back to streaming on growth.
+            let mut input = Vec::with_capacity(len.saturating_add(1));
+            Read::by_ref(&mut file)
+                .take(metadata.len().saturating_add(1))
+                .read_to_end(&mut input)?;
+            (input.len() <= len).then_some(input)
+        } else {
+            None
+        };
+
+        let (raw, trailing_newline) = if let Some(input) = buffered {
             // Reader and slice deserializers can report different positions for
             // malformed UTF-8. Use the original reader for errors on the same bytes.
             let raw = serde_json::from_slice::<RawNotebook<IgnoredAny>>(&input)
