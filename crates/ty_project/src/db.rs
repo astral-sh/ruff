@@ -974,7 +974,7 @@ mod tests {
     use ty_python_semantic::Db as _;
 
     use crate::db::testing::TestDb;
-    use crate::watch::{ChangeEvent, CreatedKind};
+    use crate::watch::ChangeEvent;
     use crate::{Db, ProjectDatabase, ProjectMetadata};
 
     #[test]
@@ -1045,7 +1045,7 @@ mod tests {
         ])?;
         db.apply_changes(&[ChangeEvent::Created {
             path: root.join("packages/new"),
-            kind: CreatedKind::Directory,
+            kind: crate::watch::CreatedKind::Directory,
         }]);
         let files = project.files(&db);
         assert_eq!(files.len(), 3);
