@@ -30,9 +30,9 @@ use crate::path::{ModuleDirectory, ModuleDirectoryEntry, ModulePath, SearchPath}
 
 use super::{
     CandidateOrigin, ComponentFileFilter, ModuleNameIngredient, ModuleResolutionCandidate,
-    ModuleResolveMode, PyTyped, ResolvedModule, ResolvedNames, ResolverContext, StubPackageIndex,
-    StubPackagePaths, normalize_candidates, resolve_component, resolve_stub_package_in_search_path,
-    search_paths, stub_package_index,
+    ModuleResolveMode, PyTyped, ResolvedModule, ResolvedNames, ResolverContext, RootSearchHints,
+    RootSearchIndex, normalize_candidates, resolve_component, resolve_stub_package_in_search_path,
+    root_name_bit, root_search_index, search_paths,
 };
 
 /// Recursively lists all available modules and submodules.
@@ -694,16 +694,15 @@ impl<'db> TypingModeResolver<'db> {
     ) -> Option<Self> {
         let resolver = match paths {
             RootSearchPaths::Configured => {
-                let (extra_stub_package_paths, _) =
-                    stub_package_index(context.db, context.resolver_environment)
-                        .split_by_extra_paths();
+                let (extra_hints, _) = root_search_index(context.db, context.resolver_environment)
+                    .split_by_extra_paths();
                 let root_candidates = discover_roots(
                     context,
                     prefix.as_str(),
                     false,
                     search_paths(context.db, context.resolver_environment, context.mode)
                         .take_while(|path| path.is_extra()),
-                    extra_stub_package_paths,
+                    extra_hints,
                 );
                 let stub_override_candidates =
                     normalize_candidates(context, root_candidates.clone(), true);
@@ -859,8 +858,8 @@ impl<'db> TypingModeResolver<'db> {
     /// on first access if needed.
     fn full_search_candidates(&self, context: &ResolverContext<'db>) -> &ResolvedNames<'db> {
         self.full_search_candidates.get_or_init(|| {
-            let (_, remaining_stub_package_paths) =
-                stub_package_index(context.db, context.resolver_environment).split_by_extra_paths();
+            let (_, remaining_hints) =
+                root_search_index(context.db, context.resolver_environment).split_by_extra_paths();
 
             // Combine candidates across all search paths before traversing the
             // module name prefix, so that an ordinary package in one search path
@@ -876,7 +875,7 @@ impl<'db> TypingModeResolver<'db> {
                 false,
                 search_paths(context.db, context.resolver_environment, context.mode)
                     .skip_while(|path| path.is_extra()),
-                remaining_stub_package_paths,
+                remaining_hints,
             ));
             candidates = normalize_candidates(context, candidates, true);
 
@@ -1021,26 +1020,26 @@ impl<'db> RootSearchPaths<'db> {
         // Typing mode requires us to consider stub-only packages (such as the package named
         // `acme-stubs`, which only contains `.pyi` files) when resolving a module name
         // (e.g., the name `acme`), so we must select all stub package paths here.
-        let stub_packages = context.mode.is_typing().then(|| match self {
+        let index = context.mode.is_typing().then(|| match self {
             Self::Configured => {
-                Cow::Borrowed(stub_package_index(context.db, context.resolver_environment))
+                Cow::Borrowed(root_search_index(context.db, context.resolver_environment))
             }
-            Self::Supplied(paths) => Cow::Owned(StubPackageIndex::from_search_paths(
+            Self::Supplied(paths) => Cow::Owned(RootSearchIndex::from_search_paths(
                 context.db,
                 paths.iter(),
+                0,
             )),
         });
 
-        // Runtime resolution ignores stub packages, so we can pass the default value for stub
-        // package paths (i.e., no stub package paths at all).
-        let stub_paths = stub_packages.as_ref().map_or_default(|index| index.all());
+        // Runtime resolution ignores stub packages and uses the original search path order.
+        let hints = index.as_ref().map_or_default(|index| index.all());
 
         let candidates = discover_roots(
             context,
             name.first_component(),
             is_non_shadowable,
             self.iter(context),
-            stub_paths,
+            hints,
         );
 
         normalize_candidates(context, candidates, for_module_name_prefix)
@@ -1080,25 +1079,34 @@ fn discover_roots<'db, 'a>(
     root_component: &str,
     is_non_shadowable: bool,
     search_paths: impl Iterator<Item = &'a SearchPath>,
-    stub_paths: StubPackagePaths<'_>,
+    hints: RootSearchHints<'_>,
 ) -> ResolvedNames<'db> {
     let mut cur_candidates = Vec::new();
-    let stub_name =
-        (!stub_paths.is_empty() && !is_non_shadowable).then(|| format!("{root_component}-stubs"));
+    let stub_name = (!hints.stub_paths_are_empty() && !is_non_shadowable)
+        .then(|| format!("{root_component}-stubs"));
     let mut pending_stub_paths = Vec::new();
 
     if let Some(stub_name) = &stub_name {
-        cur_candidates.extend(stub_paths.before_stdlib.iter().filter_map(|search_path| {
+        cur_candidates.extend(hints.before_stdlib.iter().filter_map(|search_path| {
             resolve_stub_package_in_search_path(context, search_path, stub_name)
         }));
         // Defer file probes after stdlib until we know that stdlib does not win.
-        pending_stub_paths.extend(stub_paths.after_stdlib.iter().filter(|search_path| {
+        pending_stub_paths.extend(hints.after_stdlib.iter().filter(|search_path| {
             ModuleDirectory::new(context, search_path.to_module_path(), Some(true))
                 .may_contain_name(stub_name)
         }));
     }
 
-    for search_path in search_paths {
+    let bit = (!hints.masks.is_empty()).then(|| root_name_bit(root_component));
+    for (index, search_path) in search_paths.enumerate() {
+        // Masks cover only the leading static roots. The stdlib boundary and dynamic
+        // roots always run through the original precedence and fallback rules.
+        if let Some(bit) = bit
+            && hints.masks.get(index).is_some_and(|mask| mask & bit == 0)
+        {
+            continue;
+        }
+
         // When a builtin module is imported, standard module resolution is bypassed:
         // the module name always resolves to the stdlib module,
         // even if there's a module of the same name in the first-party root

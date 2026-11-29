@@ -36,6 +36,7 @@ mod search;
 
 use std::borrow::Cow;
 use std::fmt;
+use std::hash::BuildHasher;
 use std::iter::FusedIterator;
 use std::sync::LazyLock;
 
@@ -44,7 +45,9 @@ use memchr::memmem::Finder;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use ruff_db::PythonFile;
-use ruff_db::files::{File, FilePath, FileRootKind, directory_listing, system_path_to_file};
+use ruff_db::files::{
+    DirectoryListing, File, FilePath, FileRootKind, directory_listing, system_path_to_file,
+};
 use ruff_db::source::source_text;
 use ruff_db::system::{System, SystemPath, SystemPathBuf};
 use ruff_db::vendored::VendoredFileSystem;
@@ -507,51 +510,78 @@ pub fn search_paths<'db>(
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-struct StubPackagePaths<'a> {
+struct RootSearchHints<'a> {
+    /// One mask per static root, in the order searched by this phase.
+    masks: &'a [u64],
     before_stdlib: &'a [SearchPath],
     after_stdlib: &'a [SearchPath],
 }
 
-impl StubPackagePaths<'_> {
-    fn is_empty(self) -> bool {
+impl RootSearchHints<'_> {
+    fn stub_paths_are_empty(self) -> bool {
         self.before_stdlib.is_empty() && self.after_stdlib.is_empty()
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, get_size2::GetSize)]
-struct StubPackageIndex {
+struct RootSearchIndex {
+    /// One mask per static root, or empty when filtering is disabled.
+    masks: Box<[u64]>,
+    /// Number of masks in the extra-path phase of a typing search.
+    extra_count: usize,
     paths: Box<[SearchPath]>,
     stdlib_offset: usize,
 }
 
-impl StubPackageIndex {
-    /// Indexes search paths that may contain a stub package, preserving their position relative to
-    /// the standard library.
+impl RootSearchIndex {
+    /// Collects stub package paths in search order. Optionally builds name masks for the
+    /// first `static_root_count` paths using the very same directory listings.
     fn from_search_paths<'a>(
         db: &dyn Db,
         search_paths: impl Iterator<Item = &'a SearchPath>,
+        static_root_count: usize,
     ) -> Self {
         let mut paths = Vec::new();
         let mut stdlib_offset = None;
+        let mut masks = Vec::with_capacity(static_root_count);
+        let mut extra_count = 0;
 
-        for search_path in search_paths {
+        for (index, search_path) in search_paths.enumerate() {
             if search_path.is_standard_library() {
                 stdlib_offset = Some(paths.len());
-            } else if search_path_may_contain_stub_package(db, search_path) {
+                continue;
+            }
+
+            let listing = search_path
+                .as_system_path()
+                .and_then(|path| directory_listing(db, path).ok());
+
+            if index < static_root_count {
+                // Conservatively fall back to the ordinary search for unavailable directories.
+                masks.push(listing.map_or(u64::MAX, root_name_mask));
+                extra_count += usize::from(search_path.is_extra());
+            }
+
+            if listing
+                .is_some_and(|listing| listing.iter().any(|(name, _)| name.ends_with("-stubs")))
+            {
                 paths.push(search_path.clone());
             }
         }
 
         let stdlib_offset = stdlib_offset.unwrap_or(paths.len());
         Self {
+            masks: masks.into_boxed_slice(),
+            extra_count,
             paths: paths.into_boxed_slice(),
             stdlib_offset,
         }
     }
 
     /// Returns all indexed paths in normal typing-resolution order.
-    fn all(&self) -> StubPackagePaths<'_> {
-        StubPackagePaths {
+    fn all(&self) -> RootSearchHints<'_> {
+        RootSearchHints {
+            masks: &self.masks,
             before_stdlib: self.before_stdlib(),
             after_stdlib: self.after_stdlib(),
         }
@@ -563,17 +593,20 @@ impl StubPackageIndex {
     /// candidates from the remaining paths with those already discovered in extra paths.
     ///
     /// Extra paths all precede stdlib. The remaining paths retain their positions relative to stdlib.
-    fn split_by_extra_paths(&self) -> (StubPackagePaths<'_>, StubPackagePaths<'_>) {
+    fn split_by_extra_paths(&self) -> (RootSearchHints<'_>, RootSearchHints<'_>) {
         let before_stdlib = self.before_stdlib();
+        let (extra_masks, remaining_masks) = self.masks.split_at(self.extra_count);
         let (extra, remaining) =
             before_stdlib.split_at(before_stdlib.partition_point(SearchPath::is_extra));
 
         (
-            StubPackagePaths {
+            RootSearchHints {
+                masks: extra_masks,
                 before_stdlib: extra,
                 after_stdlib: &[],
             },
-            StubPackagePaths {
+            RootSearchHints {
+                masks: remaining_masks,
                 before_stdlib: remaining,
                 after_stdlib: self.after_stdlib(),
             },
@@ -591,26 +624,53 @@ impl StubPackageIndex {
     }
 }
 
-/// Returns an index of search paths that may contain a top-level stub package, preserving their
-/// resolution order relative to stdlib.
+/// Indexes stub-package roots and, for one-shot checks with many static roots, the
+/// top-level names each root might provide. Mutable databases keep the original
+/// stub-only index so unrelated directory changes cannot invalidate more queries.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-fn stub_package_index(
+fn root_search_index(
     db: &dyn Db,
     resolver_environment: ResolverEnvironment<'_>,
-) -> StubPackageIndex {
-    StubPackageIndex::from_search_paths(
+) -> RootSearchIndex {
+    // Small projects rarely walk enough roots to amortize filtering each search.
+    const MIN_STATIC_ROOTS: usize = 8;
+    let mut static_root_count = resolver_environment.search_paths(db).static_paths.len();
+    if static_root_count < MIN_STATIC_ROOTS || !db.files().is_frozen() {
+        static_root_count = 0;
+    }
+
+    RootSearchIndex::from_search_paths(
         db,
         search_paths(db, resolver_environment, ModuleResolveMode::Typing),
+        static_root_count,
     )
 }
 
-fn search_path_may_contain_stub_package(db: &dyn Db, search_path: &SearchPath) -> bool {
-    let Some(path) = search_path.as_system_path() else {
-        return false;
-    };
+/// A collision permits another lookup. Only an unset bit can rule out a root.
+fn root_name_bit(name: &str) -> u64 {
+    1 << (FxBuildHasher.hash_one(name) % u64::from(u64::BITS))
+}
 
-    directory_listing(db, path)
-        .is_ok_and(|listing| listing.iter().any(|(name, _)| name.ends_with("-stubs")))
+/// Record directory and Python file names using the same spelling as the listing.
+/// Include symlinks without resolving their targets. Bound the work for large
+/// directories, even when the hash distribution keeps the mask from filling.
+fn root_name_mask(listing: &DirectoryListing) -> u64 {
+    const MAX_ENTRIES: usize = 256;
+    let mut mask = 0;
+    for (index, (name, _)) in listing.iter().enumerate() {
+        if index == MAX_ENTRIES {
+            return u64::MAX;
+        }
+        let stem = name
+            .strip_suffix(".py")
+            .or_else(|| name.strip_suffix(".pyi"))
+            .unwrap_or(name);
+        mask |= root_name_bit(stem);
+        if mask == u64::MAX {
+            break;
+        }
+    }
+    mask
 }
 
 /// Get the search-paths for desperate resolution of absolute imports in this file.
@@ -2051,6 +2111,148 @@ mod tests {
 
     fn path_to_module<'db>(db: &'db TestDb, path: &FilePath) -> Option<Module<'db>> {
         super::path_to_module(db, db.resolver_environment(), path)
+    }
+
+    #[test]
+    fn frozen_root_masks_preserve_precedence_and_stub_overrides() {
+        let mut builder = TestCaseBuilder::new()
+            .with_mocked_typeshed(MockedTypeshed {
+                stdlib_files: &[("os.pyi", "")],
+                versions: "os: 3.8-",
+            })
+            .with_src_files(&[
+                ("acme/runtime.py", ""),
+                ("project.py", ""),
+                ("project.pyi", ""),
+                ("ns/right.py", ""),
+            ])
+            .with_site_packages_files(&[
+                ("os-stubs/__init__.pyi", ""),
+                ("dist-stubs/__init__.pyi", ""),
+                ("dist-stubs/py.typed", "partial\n"),
+                ("dist/__init__.py", ""),
+                ("dist/runtime.py", ""),
+            ])
+            .with_extra_path("/overlay", &[("acme/custom.pyi", ""), ("ns/left.py", "")])
+            .with_extra_path(
+                "/first",
+                &[("local-stubs/__init__.pyi", ""), ("café.py", "")],
+            );
+        for i in 0..6 {
+            builder = builder.with_extra_path(format!("/empty{i}"), &[]);
+        }
+
+        let TestCase { db, .. } = builder.build();
+        db.files().freeze();
+        let index = root_search_index(&db, db.resolver_environment());
+        let (extra, remaining) = index.split_by_extra_paths();
+        assert_eq!(extra.masks.len(), 8);
+        assert_eq!(remaining.masks.len(), 1);
+        assert_eq!(extra.masks[2], 0);
+        for (name, expected) in [
+            ("acme.custom", "/overlay/acme/custom.pyi"),
+            ("acme.runtime", "/src/acme/runtime.py"),
+            ("ns.left", "/overlay/ns/left.py"),
+            ("ns.right", "/src/ns/right.py"),
+            ("project", "/src/project.pyi"),
+            ("local", "/first/local-stubs/__init__.pyi"),
+            ("dist", "/site-packages/dist-stubs/__init__.pyi"),
+            ("dist.runtime", "/site-packages/dist/runtime.py"),
+            ("os", "/typeshed/stdlib/os.pyi"),
+            ("café", "/first/café.py"),
+        ] {
+            let module = resolve_module_confident(&db, &ModuleName::new(name).unwrap()).unwrap();
+            assert_eq!(
+                module.file(&db).unwrap().path(&db).as_system_path(),
+                Some(SystemPath::new(expected)),
+                "{name}"
+            );
+        }
+        let project = ModuleName::new_static("project").unwrap();
+        let real = resolve_real_module_confident(&db, &project).unwrap();
+        assert_eq!(
+            real.file(&db).unwrap().path(&db).as_system_path(),
+            Some(SystemPath::new("/src/project.py"))
+        );
+        for missing in ["unknown", "Café", "acme.missing"] {
+            assert!(resolve_module_confident(&db, &ModuleName::new(missing).unwrap()).is_none());
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn frozen_root_masks_keep_file_and_directory_symlinks() -> anyhow::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::symlink;
+
+        use ruff_db::system::OsSystem;
+
+        let tmp = tempfile::tempdir()?;
+        let tmp_path = tmp.path().canonicalize()?;
+        let root = SystemPath::from_std_path(&tmp_path).unwrap();
+        let mut db = TestDb::new();
+        db.use_system(OsSystem::new(root));
+        let extras: Vec<_> = (0..8).map(|i| root.join(format!("extra{i}"))).collect();
+        for path in &extras {
+            std::fs::create_dir(path.as_std_path())?;
+        }
+        db.write_file(root.join("target/pkg/__init__.py"), "")?;
+        db.write_file(root.join("target/src.py"), "")?;
+        symlink(root.join("target/pkg"), extras[4].join("named"))?;
+        symlink(root.join("target/src.py"), extras[7].join("linked.py"))?;
+        symlink(root.join("missing"), extras[2].join("broken.py"))?;
+        // An undecodable sibling must not hide the actual Python files.
+        std::fs::write(
+            extras[7]
+                .as_std_path()
+                .join(std::ffi::OsStr::from_bytes(b"\xff.py")),
+            b"",
+        )?;
+        let settings = SearchPathSettings {
+            extra_paths: extras.clone(),
+            ..SearchPathSettings::empty()
+        };
+        db.set_search_paths(settings.to_search_paths(
+            db.system(),
+            db.vendored(),
+            &FallibleStrategy,
+        )?);
+        db.files().freeze();
+
+        for (name, path) in [
+            ("named", extras[4].join("named/__init__.py")),
+            ("linked", extras[7].join("linked.py")),
+        ] {
+            let module = resolve_module_confident(&db, &ModuleName::new(name).unwrap()).unwrap();
+            assert_eq!(module.file(&db).unwrap().path(&db), &path);
+        }
+        assert!(
+            resolve_module_confident(&db, &ModuleName::new_static("broken").unwrap()).is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn mutable_search_paths_still_track_new_modules() -> anyhow::Result<()> {
+        let mut builder = TestCaseBuilder::new();
+        for i in 0..8 {
+            builder = builder.with_extra_path(format!("/extra{i}"), &[]);
+        }
+        let TestCase { mut db, .. } = builder.build();
+        let name = ModuleName::new_static("appears").unwrap();
+        assert!(
+            root_search_index(&db, db.resolver_environment())
+                .masks
+                .is_empty()
+        );
+        assert!(resolve_module_confident(&db, &name).is_none());
+        db.write_file("/extra3/appears.py", "")?;
+        let module = resolve_module_confident(&db, &name).unwrap();
+        assert_eq!(
+            module.file(&db).unwrap().path(&db).as_system_path(),
+            Some(SystemPath::new("/extra3/appears.py"))
+        );
+        Ok(())
     }
 
     #[test]
