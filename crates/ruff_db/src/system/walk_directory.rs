@@ -10,6 +10,9 @@ pub trait IgnoreIncremental {
     fn is_ignored(&mut self, path: &SystemPath, is_directory: bool) -> bool;
 }
 
+/// Applied to child directories before the walker opens them.
+pub type DirectoryFilter = Box<dyn Fn(&SystemPath) -> bool + Send + Sync>;
+
 /// A builder for constructing a directory recursive traversal.
 pub struct WalkDirectoryBuilder {
     /// The implementation that does the directory walking.
@@ -21,6 +24,8 @@ pub struct WalkDirectoryBuilder {
     ignore_hidden: bool,
 
     standard_filters: bool,
+
+    directory_filter: Option<DirectoryFilter>,
 }
 
 impl WalkDirectoryBuilder {
@@ -33,6 +38,7 @@ impl WalkDirectoryBuilder {
             paths: vec![path.as_ref().to_path_buf()],
             ignore_hidden: true,
             standard_filters: true,
+            directory_filter: None,
         }
     }
 
@@ -71,12 +77,27 @@ impl WalkDirectoryBuilder {
         self
     }
 
+    /// Visits a child directory and its subtree only if the predicate returns true.
+    ///
+    /// The predicate is never called for explicit walk roots, files or symlinks.
+    /// It runs before a directory is opened. An implementation may still open a
+    /// rejected directory to report errors in its ignore files. This predicate only
+    /// applies to walks, independently of [`Self::incremental_matcher`].
+    pub fn filter_directory(
+        mut self,
+        filter: impl Fn(&SystemPath) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.directory_filter = Some(Box::new(filter));
+        self
+    }
+
     /// Creates a matcher for determining whether paths are ignored during incremental walking.
     pub fn incremental_matcher(self) -> Box<dyn IgnoreIncremental> {
         let configuration = WalkDirectoryConfiguration {
             paths: self.paths,
             ignore_hidden: self.ignore_hidden,
             standard_filters: self.standard_filters,
+            directory_filter: self.directory_filter,
         };
         self.walker.incremental_matcher(configuration)
     }
@@ -97,6 +118,7 @@ impl WalkDirectoryBuilder {
             paths: self.paths,
             ignore_hidden: self.ignore_hidden,
             standard_filters: self.standard_filters,
+            directory_filter: self.directory_filter,
         };
 
         self.walker.walk(builder, configuration);
@@ -157,6 +179,7 @@ pub struct WalkDirectoryConfiguration {
     pub paths: Vec<SystemPathBuf>,
     pub ignore_hidden: bool,
     pub standard_filters: bool,
+    pub directory_filter: Option<DirectoryFilter>,
 }
 
 /// An entry in a directory.
