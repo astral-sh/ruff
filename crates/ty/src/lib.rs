@@ -809,7 +809,7 @@ enum CheckResult {
 }
 
 /// Everything needed to print a quiet summary and choose the exit status.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 struct DiagnosticSummary {
     count: usize,
     max_severity: Option<Severity>,
