@@ -5,7 +5,7 @@
 
 mod attributes;
 
-use std::cell::LazyCell;
+use std::cell::{LazyCell, OnceCell};
 
 use bitflags::bitflags;
 use ruff_db::{
@@ -50,7 +50,7 @@ use crate::{
 use ty_python_core::{
     attribute_scopes,
     definition::{Definition, DefinitionKind},
-    place::ScopedPlaceId,
+    place::{PlaceTable, ScopedPlaceId},
     place_table,
     scope::ScopeId,
     semantic_index,
@@ -150,7 +150,13 @@ pub(super) fn check_class<'db>(
         kind: CodeGeneratorKind::from_class(db, class.into()),
         enum_info: enum_metadata(db, class.into()),
         receiver_written_names: class.implicit_attribute_definition_names(db),
-        bases,
+        bases: bases
+            .into_iter()
+            .map(|base| OverrideBase {
+                base,
+                sources: OnceCell::new(),
+            })
+            .collect(),
         named_tuple_bases,
     };
 
@@ -732,8 +738,22 @@ struct OverrideClass<'db> {
     kind: Option<CodeGeneratorKind<'db>>,
     enum_info: Option<&'db EnumMetadata<'db>>,
     receiver_written_names: &'db [Name],
-    bases: Vec<ClassBase<'db>>,
+    bases: Vec<OverrideBase<'db>>,
     named_tuple_bases: Vec<ClassType<'db>>,
+}
+
+/// Each declaration in a subclass checks the same bases, in MRO order. Keep their
+/// lookup inputs local to this class check, including any extra generic specializations.
+struct OverrideBase<'db> {
+    base: ClassBase<'db>,
+    sources: OnceCell<OverrideSources<'db>>,
+}
+
+struct OverrideSources<'db> {
+    scope: ScopeId<'db>,
+    table: &'db PlaceTable,
+    receiver_names: OnceCell<&'db [Name]>,
+    generator: OnceCell<Option<CodeGeneratorKind<'db>>>,
 }
 
 fn check_class_declaration<'db>(
@@ -987,8 +1007,8 @@ fn check_class_declaration<'db>(
     let mut immediate_parent_variable_kind: Option<(ClassType<'db>, VariableKind)> = None;
 
     if !is_private_member {
-        for &class_base in bases {
-            let superclass = match class_base {
+        for base in bases {
+            let superclass = match base.base {
                 ClassBase::Protocol | ClassBase::Generic => continue,
                 ClassBase::Any | ClassBase::Dynamic(_) => {
                     has_dynamic_superclass = true;
@@ -1011,14 +1031,21 @@ fn check_class_declaration<'db>(
                 if let Some((superclass_literal, superclass_specialization)) =
                     superclass.static_class_literal(db)
                 {
-                    let superclass_scope = superclass_literal.body_scope(db);
-                    let superclass_symbol_table = place_table(db, superclass_scope);
-                    if let Some(id) = superclass_symbol_table.symbol_id(&member.name) {
-                        let superclass_symbol = superclass_symbol_table.symbol(id);
+                    let sources = base.sources.get_or_init(|| {
+                        let scope = superclass_literal.body_scope(db);
+                        OverrideSources {
+                            scope,
+                            table: place_table(db, scope),
+                            receiver_names: OnceCell::new(),
+                            generator: OnceCell::new(),
+                        }
+                    });
+                    if let Some(id) = sources.table.symbol_id(&member.name) {
+                        let superclass_symbol = sources.table.symbol(id);
                         if !(superclass_symbol.is_bound() || superclass_symbol.is_declared()) {
                             continue;
                         }
-                        (Some((superclass_scope, id)), MethodKind::default())
+                        (Some((sources.scope, id)), MethodKind::default())
                     } else {
                         // A method can declare an instance attribute without adding its name
                         // to the class-body symbol table:
@@ -1033,26 +1060,36 @@ fn check_class_declaration<'db>(
                         // ```
                         //
                         // Keep this base as an override target even without a class-body symbol.
+                        let generator = || {
+                            *sources.generator.get_or_init(|| {
+                                CodeGeneratorKind::from_class(db, superclass_literal.into())
+                            })
+                        };
                         if superclass_literal
-                            .own_synthesized_member(
+                            .own_synthesized_member_with_generator(
                                 db,
                                 env,
                                 superclass_specialization,
                                 None,
                                 &member.name,
+                                generator,
                             )
                             .is_none()
-                            && superclass
-                                .own_instance_member(db, env, &member.name)
-                                .is_undefined()
                         {
-                            continue;
+                            // With no class-body symbol, only a receiver assignment can
+                            // supply an instance member. Check the name before its type.
+                            let names = sources.receiver_names.get_or_init(|| {
+                                superclass_literal.implicit_attribute_definition_names(db)
+                            });
+                            if names.binary_search(&member.name).is_err()
+                                || superclass
+                                    .own_instance_member(db, env, &member.name)
+                                    .is_undefined()
+                            {
+                                continue;
+                            }
                         }
-                        (
-                            None,
-                            CodeGeneratorKind::from_class(db, superclass_literal.into())
-                                .map_or_default(MethodKind::Synthesized),
-                        )
+                        (None, generator().map_or_default(MethodKind::Synthesized))
                     }
                 } else if matches!(
                     superclass.class_literal(db),
@@ -1475,7 +1512,7 @@ fn bind_new_for_override<'db>(
 fn is_inherited_method_violation<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    bases: &[ClassBase<'db>],
+    bases: &[OverrideBase<'db>],
     method_owner: ClassType<'db>,
     superclass: ClassType<'db>,
     superclass_type: Type<'db>,
@@ -1485,7 +1522,7 @@ fn is_inherited_method_violation<'db>(
     // ancestor that inherits the method actually selected by the child's MRO.
     bases
         .iter()
-        .filter_map(|base| base.into_class())
+        .filter_map(|base| base.base.into_class())
         .filter(|parent| {
             parent
                 .iter_mro(db)
