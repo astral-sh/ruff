@@ -133,6 +133,7 @@ use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::place::ScopedPlaceId;
 use ty_python_core::scope::ScopeId;
 use ty_python_core::static_dunder_all::static_dunder_all;
+use ty_python_core::symbol::Symbol;
 use ty_python_core::{
     FileScopeId, ProgramFile, Truthiness, place_table, semantic_index, use_def_map,
 };
@@ -219,7 +220,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
         && index
             .place_table(FileScopeId::global())
             .symbol_by_name("__all__")
-            .is_some_and(|symbol| symbol.is_bound())
+            .is_some_and(Symbol::is_bound)
     {
         let _ = static_dunder_all(db, file);
     }

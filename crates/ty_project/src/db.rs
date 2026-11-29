@@ -973,6 +973,7 @@ mod tests {
     use ruff_python_trivia::textwrap::dedent;
     use salsa::plumbing::current_revision;
     use ty_module_resolver::list_modules;
+    use ty_python_core::symbol::Symbol;
     use ty_python_core::{FileScopeId, semantic_index};
     use ty_python_semantic::Db as _;
 
@@ -1154,7 +1155,7 @@ mod tests {
                 index
                     .place_table(FileScopeId::global())
                     .symbol_by_name("answer")
-                    .is_some_and(|symbol| symbol.is_local())
+                    .is_some_and(Symbol::is_local)
             );
             assert_eq!(parsed.get_heap_size() != 0, reloaded, "{exports}");
         }
