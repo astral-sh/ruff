@@ -1062,6 +1062,21 @@ pub(crate) fn check_file_impl(
     }
 }
 
+/// Decide when starting large files early can justify sorting the work queue.
+fn prioritize_large_files(files: usize, workers: usize) -> bool {
+    if workers <= 1 {
+        return false;
+    }
+
+    // Keep the existing policy for large projects. On smaller projects, a
+    // single late file can leave many workers idle. If every file already
+    // fits in the first batch, changing the order cannot help that tail.
+    //
+    // Leave 1,024..2,048 files on the original schedule. Reordering projects
+    // in that range changed diagnostics on Apache Spark.
+    files >= 2_048 || (workers >= 32 && files > workers && files < 1_024)
+}
+
 #[derive(Debug)]
 enum ProjectFiles<'a> {
     OpenFiles(&'a FxHashSet<File>),
@@ -1076,17 +1091,12 @@ impl<'a> ProjectFiles<'a> {
         }
     }
 
-    /// Schedule one check per file, prioritizing larger files in large one-shot CLI runs.
+    /// Schedule one check per file, prioritizing larger files in eligible one-shot CLI runs.
     fn parallel_checks(&self, db: &dyn Db) -> impl ParallelIterator<Item = File> + use<> {
-        // Smaller projects can pay the sorting cost with little benefit. Changing the
-        // order of checks can also affect inference in import cycles.
-        const MIN_FILES_TO_PRIORITIZE: usize = 2_048;
-
         let mut files: Vec<_> = self.into_iter().collect();
-        if files.len() < MIN_FILES_TO_PRIORITIZE
-            || rayon::current_num_threads() == 1
-            || !matches!(self, Self::Indexed(_))
+        if !matches!(self, Self::Indexed(_))
             || !db.files().is_frozen()
+            || !prioritize_large_files(files.len(), rayon::current_num_threads())
         {
             return rayon::iter::Either::Left(files.into_par_iter());
         }
@@ -1242,6 +1252,23 @@ mod tests {
     use ruff_db::testing::assert_function_query_was_not_run;
     use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
+
+    #[test]
+    fn large_file_priority_depends_on_worker_and_file_counts() {
+        // SQLAlchemy has 258 files. Only the larger worker pool showed a
+        // substantial benefit from starting its largest modules early.
+        assert!(super::prioritize_large_files(258, 32));
+        assert!(!super::prioritize_large_files(258, 4));
+        assert!(!super::prioritize_large_files(258, 31));
+
+        assert!(!super::prioritize_large_files(32, 32));
+        assert!(super::prioritize_large_files(33, 32));
+        assert!(super::prioritize_large_files(1_023, 32));
+        assert!(!super::prioritize_large_files(1_024, 32));
+        assert!(!super::prioritize_large_files(2_047, 64));
+        assert!(super::prioritize_large_files(2_048, 4));
+        assert!(!super::prioritize_large_files(2_048, 1));
+    }
 
     #[test]
     fn large_parallel_check_visits_each_file_once() -> anyhow::Result<()> {
