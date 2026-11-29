@@ -542,7 +542,7 @@ class Incompatible(Parent):
     def __new__(cls, value: str) -> Self: ...  # error: [incompatible-method-override]
 ```
 
-## Overrides of functional `NamedTuple` constructors
+## Overrides on functional `NamedTuple` bases
 
 The functional `NamedTuple` form also generates a constructor from its declared fields. A compatible
 override accepts those fields rather than the iterable accepted by `tuple.__new__`:
@@ -559,6 +559,17 @@ class Compatible(Parent):
 class Incompatible(Parent):
     @override
     def __new__(cls, value: str) -> Self: ...  # error: [incompatible-method-override] "Parent.__new__"
+```
+
+The named tuple doesn't define `handle`, so we check the override against `Mixin.handle`.
+
+```pyi
+class Mixin:
+    def handle(self) -> int: ...
+
+class Child(Parent, Mixin):
+    @override
+    def handle(self) -> str: ...  # error: [incompatible-method-override] "Mixin.handle"
 ```
 
 ## Constructor overrides with inherited incompatibilities

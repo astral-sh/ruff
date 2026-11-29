@@ -150,13 +150,7 @@ pub(super) fn check_class<'db>(
         kind: CodeGeneratorKind::from_class(db, class.into()),
         enum_info: enum_metadata(db, class.into()),
         receiver_written_names: class.implicit_attribute_definition_names(db),
-        bases: bases
-            .into_iter()
-            .map(|base| OverrideBase {
-                base,
-                sources: OnceCell::new(),
-            })
-            .collect(),
+        bases: bases.into_iter().map(OverrideBase::new).collect(),
         named_tuple_bases,
     };
 
@@ -752,6 +746,15 @@ struct OverrideBase<'db> {
     sources: OnceCell<OverrideSources<'db>>,
 }
 
+impl<'db> OverrideBase<'db> {
+    fn new(base: ClassBase<'db>) -> Self {
+        Self {
+            base,
+            sources: OnceCell::new(),
+        }
+    }
+}
+
 /// Cached lookup data for a statically defined base.
 ///
 /// We start with the class body's symbol table. If the name is absent, we may need the
@@ -762,6 +765,112 @@ struct OverrideSources<'db> {
     table: &'db PlaceTable,
     receiver_names: OnceCell<&'db [Name]>,
     generator: OnceCell<Option<CodeGeneratorKind<'db>>>,
+}
+
+/// A member defined on the base itself. Synthesized members and receiver
+/// assignments can be override targets even when they have no class-body symbol.
+struct OverrideTarget<'db> {
+    symbol: Option<(ScopeId<'db>, ScopedSymbolId)>,
+    method_kind: MethodKind<'db>,
+}
+
+impl<'db> OverrideTarget<'db> {
+    /// Resolve the class-body definition only when a diagnostic needs its location.
+    fn definition(&self, db: &'db dyn Db) -> Option<Definition<'db>> {
+        self.symbol
+            .and_then(|(scope, id)| symbol_definition(db, scope, id))
+    }
+}
+
+/// Find an override target on this base before binding the member to the receiver.
+/// Reuse the base's lookup data across declarations in the subclass.
+fn find_override_target<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    superclass: ClassType<'db>,
+    sources: &OnceCell<OverrideSources<'db>>,
+    name: &Name,
+) -> Option<OverrideTarget<'db>> {
+    let (literal, specialization) = superclass.class_literal_and_specialization(db);
+    let literal = match literal {
+        ClassLiteral::Static(literal) => literal,
+        // Functional named tuples have synthesized members but no class body.
+        ClassLiteral::DynamicNamedTuple(_) => {
+            if superclass
+                .own_class_member(db, env, None, name)
+                .is_undefined()
+            {
+                return None;
+            }
+            return Some(OverrideTarget {
+                symbol: None,
+                method_kind: MethodKind::Synthesized(CodeGeneratorKind::NamedTuple),
+            });
+        }
+        ClassLiteral::Dynamic(_)
+        | ClassLiteral::DynamicTypedDict(_)
+        | ClassLiteral::DynamicEnum(_) => {
+            return None;
+        }
+    };
+
+    let sources = sources.get_or_init(|| {
+        let scope = literal.body_scope(db);
+        OverrideSources {
+            scope,
+            table: place_table(db, scope),
+            receiver_names: OnceCell::new(),
+            generator: OnceCell::new(),
+        }
+    });
+
+    if let Some(id) = sources.table.symbol_id(name) {
+        let symbol = sources.table.symbol(id);
+        if !(symbol.is_bound() || symbol.is_declared()) {
+            return None;
+        }
+        return Some(OverrideTarget {
+            symbol: Some((sources.scope, id)),
+            method_kind: MethodKind::NotSynthesized,
+        });
+    }
+
+    let generator = || {
+        *sources
+            .generator
+            .get_or_init(|| CodeGeneratorKind::from_class(db, literal.into()))
+    };
+    if literal
+        .own_synthesized_member_with_generator(db, env, specialization, None, name, generator)
+        .is_none()
+    {
+        // A method can declare an instance attribute without adding its name
+        // to the class-body symbol table:
+        //
+        // ```python
+        // class Base:
+        //     def __init__(self):
+        //         self.value: int = 0
+        //
+        // class Child(Base):
+        //     value: str  # Incompatible with Base.value.
+        // ```
+        //
+        // Check the name before looking up its type.
+        let names = sources
+            .receiver_names
+            .get_or_init(|| literal.implicit_attribute_definition_names(db));
+        if names.binary_search(name).is_err()
+            || superclass.own_instance_member(db, env, name).is_undefined()
+        {
+            return None;
+        }
+    }
+
+    Some(OverrideTarget {
+        symbol: None,
+        method_kind: generator().map_or_default(MethodKind::Synthesized),
+    })
 }
 
 fn check_class_declaration<'db>(
@@ -1015,14 +1124,10 @@ fn check_class_declaration<'db>(
     let mut immediate_parent_variable_kind: Option<(ClassType<'db>, VariableKind)> = None;
 
     if !is_private_member {
-        for base in bases {
-            let superclass = match base.base {
+        for OverrideBase { base, sources } in bases {
+            let superclass = match *base {
                 ClassBase::Protocol | ClassBase::Generic => continue,
-                ClassBase::Any | ClassBase::Dynamic(_) => {
-                    has_dynamic_superclass = true;
-                    continue;
-                }
-                ClassBase::Divergent(_) => {
+                ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => {
                     has_dynamic_superclass = true;
                     continue;
                 }
@@ -1033,83 +1138,10 @@ fn check_class_declaration<'db>(
                 ClassBase::Class(class) => class,
             };
 
-            // If the member is not defined on the class itself, skip it. Functional named tuples
-            // have synthesized members but no class body in which to look up their definitions.
-            let (superclass_symbol, method_kind) =
-                if let Some((superclass_literal, superclass_specialization)) =
-                    superclass.static_class_literal(db)
-                {
-                    let sources = base.sources.get_or_init(|| {
-                        let scope = superclass_literal.body_scope(db);
-                        OverrideSources {
-                            scope,
-                            table: place_table(db, scope),
-                            receiver_names: OnceCell::new(),
-                            generator: OnceCell::new(),
-                        }
-                    });
-                    if let Some(id) = sources.table.symbol_id(&member.name) {
-                        let superclass_symbol = sources.table.symbol(id);
-                        if !(superclass_symbol.is_bound() || superclass_symbol.is_declared()) {
-                            continue;
-                        }
-                        (Some((sources.scope, id)), MethodKind::default())
-                    } else {
-                        // A method can declare an instance attribute without adding its name
-                        // to the class-body symbol table:
-                        //
-                        // ```python
-                        // class Base:
-                        //     def __init__(self):
-                        //         self.value: int = 0
-                        //
-                        // class Child(Base):
-                        //     value: str  # Incompatible with Base.value.
-                        // ```
-                        //
-                        // Keep this base as an override target even without a class-body symbol.
-                        let generator = || {
-                            *sources.generator.get_or_init(|| {
-                                CodeGeneratorKind::from_class(db, superclass_literal.into())
-                            })
-                        };
-                        if superclass_literal
-                            .own_synthesized_member_with_generator(
-                                db,
-                                env,
-                                superclass_specialization,
-                                None,
-                                &member.name,
-                                generator,
-                            )
-                            .is_none()
-                        {
-                            // With no class-body symbol, only a receiver assignment can
-                            // supply an instance member. Check the name before its type.
-                            let names = sources.receiver_names.get_or_init(|| {
-                                superclass_literal.implicit_attribute_definition_names(db)
-                            });
-                            if names.binary_search(&member.name).is_err()
-                                || superclass
-                                    .own_instance_member(db, env, &member.name)
-                                    .is_undefined()
-                            {
-                                continue;
-                            }
-                        }
-                        (None, generator().map_or_default(MethodKind::Synthesized))
-                    }
-                } else if matches!(
-                    superclass.class_literal(db),
-                    ClassLiteral::DynamicNamedTuple(_)
-                ) && !superclass
-                    .own_class_member(db, env, None, &member.name)
-                    .is_undefined()
-                {
-                    (None, MethodKind::Synthesized(CodeGeneratorKind::NamedTuple))
-                } else {
-                    continue;
-                };
+            let Some(target) = find_override_target(db, env, superclass, sources, &member.name)
+            else {
+                continue;
+            };
 
             let Place::Defined(DefinedPlace {
                 ty: type_on_subclass_instance,
@@ -1139,11 +1171,10 @@ fn check_class_declaration<'db>(
                 && missing_override_target.is_none()
                 && !is_constructor_like_method(&member.name)
             {
-                missing_override_target = Some(MissingOverrideTarget::for_superclass(
-                    db,
+                missing_override_target = Some(MissingOverrideTarget {
                     superclass,
-                    superclass_symbol,
-                ));
+                    definition: target.definition(db),
+                });
             }
 
             let own_class_member =
@@ -1172,7 +1203,7 @@ fn check_class_declaration<'db>(
 
             if configuration.check_final_method_overridden()
                 && overridden_final_method.is_none()
-                && let Some((superclass_scope, superclass_symbol_id)) = superclass_symbol
+                && let Some((superclass_scope, superclass_symbol_id)) = target.symbol
                 && let Some(ty) = own_class_member.ignore_possibly_undefined()
             {
                 // TODO: `@final` should be more like a type qualifier:
@@ -1196,7 +1227,7 @@ fn check_class_declaration<'db>(
                     .contains(TypeQualifiers::FINAL)
             {
                 // Find the declaration definition in the superclass for the secondary annotation.
-                let superclass_definition = superclass_symbol.and_then(|(scope, id)| {
+                let superclass_definition = target.symbol.and_then(|(scope, id)| {
                     use_def_map(db, scope)
                         .end_of_scope_symbol_declarations(id)
                         .find_map(|decl| decl.declaration.definition())
@@ -1264,14 +1295,12 @@ fn check_class_declaration<'db>(
                             continue;
                         }
 
-                        let superclass_definition = superclass_symbol
-                            .and_then(|(scope, id)| symbol_definition(db, scope, id));
                         report_invalid_attribute_override(
                             context,
                             &member.name,
                             *first_reachable_definition,
                             superclass,
-                            superclass_definition,
+                            target.definition(db),
                             subclass_kind,
                             superclass_variable_kind,
                         );
@@ -1300,8 +1329,7 @@ fn check_class_declaration<'db>(
                             superclass,
                             &member.name,
                             *first_reachable_definition,
-                            superclass_symbol
-                                .and_then(|(scope, id)| symbol_definition(db, scope, id)),
+                            target.definition(db),
                         );
                         liskov_check_complete = context.is_lint_enabled(violation.rule());
                         continue;
@@ -1382,7 +1410,7 @@ fn check_class_declaration<'db>(
                     subclass_function,
                     superclass,
                     superclass_type,
-                    method_kind,
+                    target.method_kind,
                     || {
                         subclass_override_type.assignability_error_context(
                             db,
@@ -2209,21 +2237,6 @@ struct MissingOverrideTarget<'db> {
     superclass: ClassType<'db>,
     /// The source definition for the overridden superclass member, if one is available.
     definition: Option<Definition<'db>>,
-}
-
-impl<'db> MissingOverrideTarget<'db> {
-    fn for_superclass(
-        db: &'db dyn Db,
-        superclass: ClassType<'db>,
-        superclass_symbol: Option<(ScopeId<'db>, ScopedSymbolId)>,
-    ) -> Self {
-        let definition = superclass_symbol.and_then(|(scope, id)| symbol_definition(db, scope, id));
-
-        Self {
-            superclass,
-            definition,
-        }
-    }
 }
 
 fn check_missing_overrides<'db>(
