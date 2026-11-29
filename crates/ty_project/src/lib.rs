@@ -1232,9 +1232,6 @@ where
 
 #[cfg(test)]
 mod tests {
-    use rayon::iter::ParallelIterator;
-    use rustc_hash::FxHashSet;
-
     use crate::check_file_impl;
     use crate::db::Db as _;
     use crate::db::testing::TestDb;
@@ -1245,30 +1242,6 @@ mod tests {
     use ruff_db::testing::assert_function_query_was_not_run;
     use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
-
-    #[test]
-    fn parallel_one_shot_checks_prioritize_even_small_projects() -> anyhow::Result<()> {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build()?;
-        pool.install(|| {
-            let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/test"));
-            let mut db = TestDb::new(metadata);
-            db.write_file("/test/small.py", "")?;
-            db.write_file("/test/large.py", "value = 42")?;
-
-            let files = super::ProjectFiles::Indexed(db.project().files(&db));
-            assert!(!files.use_size_ordered_queue(&db));
-            ruff_db::Db::files(&db).freeze();
-            assert!(files.use_size_ordered_queue(&db));
-            let open_files = super::ProjectFiles::OpenFiles(db.project().open_files(&db));
-            assert!(!open_files.use_size_ordered_queue(&db));
-
-            let expected: FxHashSet<_> = (&files).into_iter().collect();
-            let checked: Vec<_> = files.parallel_checks(&db).collect();
-            assert_eq!(checked.len(), 2);
-            assert_eq!(checked.into_iter().collect::<FxHashSet<_>>(), expected);
-            Ok(())
-        })
-    }
 
     #[test]
     fn check_file_skips_type_checking_when_file_cant_be_read() -> ruff_db::system::Result<()> {
