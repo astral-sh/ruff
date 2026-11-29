@@ -391,6 +391,18 @@ impl<'db> NominalInstanceType<'db> {
         }
     }
 
+    /// Exact tuples can carry type variables in their element types.
+    pub(super) fn is_unchanged_by_specialization(self, db: &'db dyn Db) -> bool {
+        match self.0 {
+            NominalInstanceInner::ExactTuple(_) => false,
+            NominalInstanceInner::SysVersionInfo | NominalInstanceInner::Object => true,
+            NominalInstanceInner::NonTuple(class) => match class.class(db) {
+                ClassType::NonGeneric(_) => true,
+                ClassType::Generic(alias) => alias.is_unchanged_by_specialization(db),
+            },
+        }
+    }
+
     /// If this type is an *exact* tuple type (*not* a subclass of `tuple`), returns the
     /// tuple spec.
     ///

@@ -9986,12 +9986,6 @@ impl<'db> Type<'db> {
         specialization: Specialization<'db>,
         specialize_self_domain: bool,
     ) -> Type<'db> {
-        if let Type::NominalInstance(instance) = self
-            && !instance.is_definition_generic(db)
-        {
-            return self;
-        }
-
         if let Type::TypeVar(typevar) = self
             && !typevar.is_paramspec(db)
         {
@@ -10002,7 +9996,25 @@ impl<'db> Type<'db> {
             }
         }
 
-        if matches!(
+        if self.is_unchanged_by_specialization(db) {
+            return self;
+        }
+
+        self.apply_specialization_inner(db, specialization, specialize_self_domain)
+    }
+
+    /// Returns true for types we know are unchanged by any type-variable substitution.
+    ///
+    /// Generic classes record this for their arguments, so checking even
+    /// `dict[str, list[Column[bool]]]` doesn't require walking the nested types.
+    fn is_unchanged_by_specialization(self, db: &'db dyn Db) -> bool {
+        match self {
+            Type::NominalInstance(instance) => return instance.is_unchanged_by_specialization(db),
+            Type::GenericAlias(alias) => return alias.is_unchanged_by_specialization(db),
+            _ => {}
+        }
+
+        matches!(
             self,
             Type::Dynamic(_)
                 | Type::Divergent(_)
@@ -10051,11 +10063,7 @@ impl<'db> Type<'db> {
                         | KnownBoundMethodType::ConstraintSetIsTriviallyNeverSatisfied(_)
                         | KnownBoundMethodType::ConstraintSetWithDetailedDisplay(_)
                 )
-        ) {
-            return self;
-        }
-
-        self.apply_specialization_inner(db, specialization, specialize_self_domain)
+        )
     }
 
     #[salsa::tracked(

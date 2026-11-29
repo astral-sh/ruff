@@ -3413,6 +3413,33 @@ def check(child: Child[str]) -> None:
     child.items.append(1)  # error: [invalid-argument-type]
 ```
 
+## Nested class arguments with and without type variables
+
+Specializing a column changes the value type while preserving the comparison type and the explicit
+`Any` in the lookup table.
+
+```py
+from __future__ import annotations
+
+from typing import Any, Self, assert_type
+
+class Column[T]:
+    comparisons: list[Column[bool]]
+    lookup: dict[Column[Any], set[Column[T]]]
+
+    def compare(self, other: Column[T]) -> Column[bool]:
+        return Column[bool]()
+
+    def pairs(self) -> list[tuple[Self, T]]:
+        return []
+
+def check(col: Column[int]) -> None:
+    assert_type(col.comparisons, list[Column[bool]])
+    assert_type(col.lookup, dict[Column[Any], set[Column[int]]])
+    assert_type(col.compare(col), Column[bool])
+    assert_type(col.pairs(), list[tuple[Column[int], int]])
+```
+
 ## Calling differently specialized bound methods
 
 Each arm retains the relationship between its receiver and the class's type argument, whether the

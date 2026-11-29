@@ -406,12 +406,14 @@ impl<'db> CodeGeneratorKind<'db> {
 }
 
 /// A specialization of a generic class with a particular assignment of types to typevars.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(debug, constructor = new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct GenericAlias<'db> {
     #[returns(copy)]
     pub(crate) origin: StaticClassLiteral<'db>,
     #[returns(copy)]
     pub(crate) specialization: Specialization<'db>,
+    #[returns(copy)]
+    pub(super) is_unchanged_by_specialization: bool,
 }
 
 pub(super) fn walk_generic_alias<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
@@ -426,6 +428,21 @@ pub(super) fn walk_generic_alias<'db, V: super::visitor::TypeVisitor<'db> + ?Siz
 impl get_size2::GetSize for GenericAlias<'_> {}
 
 impl<'db> GenericAlias<'db> {
+    /// Classify the arguments using only interned type structure. Inspecting an alias value
+    /// or a type-variable bound here could introduce a cycle while constructing the class.
+    pub(crate) fn new(
+        db: &'db dyn Db,
+        origin: StaticClassLiteral<'db>,
+        specialization: Specialization<'db>,
+    ) -> Self {
+        let is_unchanged_by_specialization = specialization.tuple(db).is_none()
+            && specialization
+                .types(db)
+                .iter()
+                .all(|ty| ty.is_unchanged_by_specialization(db));
+        Self::new_internal(db, origin, specialization, is_unchanged_by_specialization)
+    }
+
     /// Merge two cycle iterations that specialize the same class origin.
     ///
     /// A semantic union of these class objects is not a valid class base. Keep the shared class
@@ -470,6 +487,17 @@ impl<'db> GenericAlias<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Self {
+        // Specialization with materialization only materializes substituted types.
+        // An existing `Any` in the arguments is unchanged by either substitution.
+        if matches!(
+            type_mapping,
+            TypeMapping::ApplySpecialization(_)
+                | TypeMapping::ApplySpecializationWithMaterialization { .. }
+        ) && self.is_unchanged_by_specialization(db)
+        {
+            return self;
+        }
+
         let tcx = if type_mapping.is_structural() {
             &[]
         } else {
