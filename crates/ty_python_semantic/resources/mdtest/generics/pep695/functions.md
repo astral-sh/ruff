@@ -4578,6 +4578,39 @@ def f(
     reveal_type(close_and_return(g))  # revealed: Unknown
 ```
 
+## Identity decorators with a callable bound
+
+A decorator that accepts any function and returns its type preserves method binding, keyword
+arguments, and defaults.
+
+```py
+from collections.abc import Callable
+from typing import Any
+
+def mark[F: Callable[..., Any]](f: F, /) -> F:
+    return f
+
+class Handler:
+    @mark
+    def handle(self, *, value: int = int("1")) -> int:
+        return value
+
+reveal_type(Handler().handle())  # revealed: int
+Handler().handle(value="wrong")  # error: [invalid-argument-type]
+```
+
+A more specific callable bound still restricts which functions can be decorated.
+
+```py
+def takes_int[F: Callable[[int], Any]](f: F) -> F:
+    return f
+
+# error: [invalid-argument-type]
+@takes_int
+def text(value: str) -> str:
+    return value
+```
+
 ## Generic decorators on methods returning `Self`
 
 A method returning `Self` can pass through a generic decorator. Calling the decorated method accepts

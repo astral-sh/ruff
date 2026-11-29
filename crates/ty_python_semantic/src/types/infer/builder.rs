@@ -446,6 +446,62 @@ pub(super) struct TypeInferenceBuilder<'db, 'ast> {
     dataclass_field_specifiers: SmallVec<[Type<'db>; NUM_FIELD_SPECIFIERS_INLINE]>,
 }
 
+/// Recognize a decorator whose only type variable is inferred directly from the function.
+///
+/// ```python
+/// def mark[F: Callable[..., Any]](f: F) -> F: ...
+/// ```
+///
+/// Every plain function satisfies this bound, regardless of its signature. With no other
+/// arguments or expected return type, inference returns the original function literal.
+fn is_identity_function_decorator<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    decorator: FunctionType<'db>,
+) -> bool {
+    // Known functions can override the declared return type, and overload selection
+    // can report deprecations even if the selected signature looks like an identity.
+    if decorator.known(db).is_some()
+        || decorator.callable_type_kind(db) != CallableTypeKind::FunctionLike
+        || decorator.has_known_decorator(db, FunctionDecorators::OVERLOAD)
+    {
+        return false;
+    }
+
+    let [signature] = decorator.signature(db).overloads.as_slice() else {
+        return false;
+    };
+    let Type::TypeVar(variable) = signature.return_ty else {
+        return false;
+    };
+    let [parameter] = signature.parameters().as_slice() else {
+        return false;
+    };
+    if !parameter.is_positional()
+        || !matches!(
+            variable.kind(db),
+            TypeVarKind::LegacyTypeVar | TypeVarKind::Pep695TypeVar
+        )
+        || parameter.annotated_type() != signature.return_ty
+        || signature
+            .generic_context
+            .is_none_or(|context| context.variables(db).ne([variable]))
+    {
+        return false;
+    }
+
+    let Some(Type::Callable(bound)) = variable.typevar(db).upper_bound(db, env) else {
+        return false;
+    };
+    let [bound_signature] = bound.signatures(db).overloads.as_slice() else {
+        return false;
+    };
+    bound.is_regular(db)
+        && bound_signature.generic_context.is_none()
+        && bound_signature.parameters().is_fully_gradual()
+        && bound_signature.return_ty == Type::any()
+}
+
 fn transparent_callable_decorator_result<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
@@ -5919,7 +5975,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // computing the signature requires evaluating those defaults which may trigger
         // deferred inference.
         let propagatable_kind = match decorated_ty {
-            Type::FunctionLiteral(func) => Some(func.callable_type_kind(db)),
+            Type::FunctionLiteral(func) => {
+                let kind = func.callable_type_kind(db);
+                if let Type::FunctionLiteral(decorator) = decorator_ty
+                    && kind == CallableTypeKind::FunctionLike
+                    && is_identity_function_decorator(db, env, decorator)
+                    && !func.has_known_decorator(db, FunctionDecorators::OVERLOAD)
+                {
+                    return decorated_ty;
+                }
+                Some(kind)
+            }
             _ => decorated_ty
                 .try_upcast_to_callable(db, env)
                 .and_then(|callables| {
