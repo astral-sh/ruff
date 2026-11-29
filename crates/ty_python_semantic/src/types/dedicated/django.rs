@@ -1,4 +1,5 @@
-use ruff_db::parsed::parsed_module;
+use ruff_db::parsed::{ParsedModuleRef, parsed_module};
+use ruff_python_ast::ExprCall;
 use ruff_python_ast::name::Name;
 use ty_module_resolver::KnownModule;
 use ty_python_core::{
@@ -23,6 +24,21 @@ pub(in crate::types) fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral
         .skip(1)
         .filter_map(ClassBase::into_class)
         .any(|base| base.is_known(db, KnownClass::DjangoModel))
+}
+
+/// The call from which we read field metadata. Other bindings (including aliases to
+/// previously constructed fields) have default metadata.
+fn field_constructor<'db, 'ast>(
+    db: &'db dyn Db,
+    definition: Definition<'db>,
+    module: &'ast ParsedModuleRef,
+) -> Option<&'ast ExprCall> {
+    let value = match definition.kind(db) {
+        DefinitionKind::Assignment(assignment) => assignment.value(module),
+        DefinitionKind::AnnotatedAssignment(assignment) => assignment.value(module)?,
+        _ => return None,
+    };
+    value.as_call_expr()
 }
 
 /// The type of a Django model field, and metadata extracted from the field construction.
@@ -53,18 +69,7 @@ impl<'db> Field<'db> {
             metadata: FieldMetadata::default(),
         };
         let module = parsed_module(db, definition.python_file(db)).load(db);
-        let kind = definition.kind(db);
-        let value = match &kind {
-            DefinitionKind::Assignment(assignment) => assignment.value(&module),
-            DefinitionKind::AnnotatedAssignment(assignment) => {
-                let Some(value) = assignment.value(&module) else {
-                    return field;
-                };
-                value
-            }
-            _ => return field,
-        };
-        let Some(call) = value.as_call_expr() else {
+        let Some(call) = field_constructor(db, definition, &module) else {
             return field;
         };
 
@@ -306,11 +311,31 @@ fn primary_key_member<'db>(
         .to_instance_approximation(db, env)
 }
 
+/// Only explicit `primary_key` keywords can set the primary key in `Field::from_definition`.
+/// Check the same live bindings and call syntax before inferring all the model's fields.
+/// In particular, the value can be an expression whose literal type is only known after inference.
+#[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
+fn has_primary_key_keyword<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> bool {
+    let scope = class.body_scope(db);
+    let module = parsed_module(db, scope.python_file(db)).load(db);
+    use_def_map(db, scope)
+        .all_end_of_scope_symbol_bindings()
+        .flat_map(|(_, bindings)| bindings)
+        .filter_map(|binding| binding.binding.definition())
+        .any(|definition| {
+            field_constructor(db, definition, &module)
+                .is_some_and(|call| call.arguments.find_keyword("primary_key").is_some())
+        })
+}
+
 /// Find a field constructed with `primary_key=True` in this class body.
 fn own_primary_key<'db>(
     db: &'db dyn Db,
     class: StaticClassLiteral<'db>,
 ) -> Option<&'db Field<'db>> {
+    if !has_primary_key_keyword(db, class) {
+        return None;
+    }
     own_model_fields(db, class)
         .iter()
         .find(|field| field.metadata.primary_key)
