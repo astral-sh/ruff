@@ -4,7 +4,6 @@
 )]
 use crate::glob::{GlobFilterCheckMode, IncludeResult};
 use crate::metadata::options::{OptionDiagnostic, ToProgramSettingsError};
-use crate::parallel::ParallelIteratorExt;
 use crate::script::Script;
 use crate::walk::{ProjectFilesFilter, ProjectFilesWalker};
 #[cfg(feature = "testing")]
@@ -14,7 +13,6 @@ use files::{Index, Indexed, IndexedFiles};
 
 use metadata::settings::Settings;
 pub use metadata::{ProjectMetadata, ProjectMetadataError};
-use rayon::prelude::*;
 use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, Severity, Span, SubDiagnostic, SubDiagnosticSeverity,
 };
@@ -539,53 +537,50 @@ impl Project {
 
         let files: Vec<_> = (&files).into_iter().collect();
 
-        files
-            .into_par_iter()
-            .for_each_with_project_db(db, |db, file| {
-                db.unwind_if_revision_cancelled();
+        parallel::check_files(db, files, |db, file| {
+            db.unwind_if_revision_cancelled();
 
-                if db.uv_environments().is_initialization_pending(db, file) {
-                    tracing::debug!(
-                        "Deferring diagnostics for `{}` until its first uv sync completes",
-                        file.path(db)
-                    );
-                    reporter.report_checked_file(db, file, &[]);
-                    return;
-                }
+            if db.uv_environments().is_initialization_pending(db, file) {
+                tracing::debug!(
+                    "Deferring diagnostics for `{}` until its first uv sync completes",
+                    file.path(db)
+                );
+                reporter.report_checked_file(db, file, &[]);
+                return;
+            }
 
-                let check_file_span =
-                    tracing::debug_span!(parent: &project_span, "check_file", ?file);
-                let _entered = check_file_span.entered();
-                let program_file = db.program_file(file);
+            let check_file_span = tracing::debug_span!(parent: &project_span, "check_file", ?file);
+            let _entered = check_file_span.entered();
+            let program_file = db.program_file(file);
 
-                match check_file_impl(db, program_file) {
-                    Ok(diagnostics) => {
-                        reporter.report_checked_file(db, file, diagnostics);
+            match check_file_impl(db, program_file) {
+                Ok(diagnostics) => {
+                    reporter.report_checked_file(db, file, diagnostics);
 
-                        // This is outside `check_file_impl` to avoid that opening or closing
-                        // a file invalidates the `check_file_impl` query of every file!
-                        // Scripts with invalid settings are never parsed by `check_file_impl`, so
-                        // they have no AST to clear.
-                        if !open_files.contains(&file)
-                            && Script::for_file(db, file)
-                                .is_none_or(|script| script.has_valid_settings(db))
-                        {
-                            let python_file = program_file.python_file(db);
-                            // The module has already been parsed by `check_file_impl`.
-                            // We only retrieve it here so that we can call `clear` on it.
-                            let parsed = parsed_module(db, python_file);
+                    // This is outside `check_file_impl` to avoid that opening or closing
+                    // a file invalidates the `check_file_impl` query of every file!
+                    // Scripts with invalid settings are never parsed by `check_file_impl`, so
+                    // they have no AST to clear.
+                    if !open_files.contains(&file)
+                        && Script::for_file(db, file)
+                            .is_none_or(|script| script.has_valid_settings(db))
+                    {
+                        let python_file = program_file.python_file(db);
+                        // The module has already been parsed by `check_file_impl`.
+                        // We only retrieve it here so that we can call `clear` on it.
+                        let parsed = parsed_module(db, python_file);
 
-                            // Drop the AST now that we are done checking this file. It is not currently open,
-                            // so it is unlikely to be accessed again soon. If any queries need to access the AST
-                            // from across files, it will be re-parsed.
-                            parsed.clear();
-                        }
-                    }
-                    Err(io_error) => {
-                        reporter.report_checked_file(db, file, std::slice::from_ref(io_error));
+                        // Drop the AST now that we are done checking this file. It is not currently open,
+                        // so it is unlikely to be accessed again soon. If any queries need to access the AST
+                        // from across files, it will be re-parsed.
+                        parsed.clear();
                     }
                 }
-            });
+                Err(io_error) => {
+                    reporter.report_checked_file(db, file, std::slice::from_ref(io_error));
+                }
+            }
+        });
 
         tracing::debug!(
             "Checking all files took {:.3}s",

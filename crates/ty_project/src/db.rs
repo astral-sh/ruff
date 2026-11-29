@@ -107,6 +107,7 @@ pub struct ProjectDatabase {
     // Structural reloads must update the existing `Project` in place via salsa
     // setters instead of swapping in a freshly constructed handle.
     project: Option<Project>,
+    frozen: bool,
     files: Files,
     uv_environments: UvEnvironments,
 
@@ -150,6 +151,12 @@ impl ProjectDatabase {
     pub fn freeze(&mut self) {
         self.project().freeze(self);
         self.files.freeze();
+        self.frozen = true;
+    }
+
+    /// Whether inputs were frozen for a one-shot check.
+    pub(super) fn is_frozen(&self) -> bool {
+        self.frozen
     }
 
     /// Permanently marks the project as never having open files.
@@ -174,6 +181,7 @@ impl ProjectDatabase {
     {
         let mut db = Self {
             project: None,
+            frozen: false,
             storage: salsa::Storage::new(if tracing::enabled!(tracing::Level::TRACE) {
                 Some(Box::new({
                     move |event: Event| {

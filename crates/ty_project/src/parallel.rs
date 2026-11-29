@@ -1,6 +1,9 @@
 //! Helpers for parallel operations that need an independent Salsa database on each Rayon job.
 
-use rayon::iter::ParallelIterator;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use rayon::prelude::*;
+use ruff_db::files::File;
 
 use crate::{Db, ProjectDatabase};
 
@@ -14,6 +17,39 @@ pub fn minimum_parallel_job_len(item_count: usize, maximum: usize) -> usize {
 
     let target_jobs = rayon::current_num_threads().saturating_mul(TARGET_JOBS_PER_THREAD);
     item_count.div_ceil(target_jobs).clamp(1, maximum.max(1))
+}
+
+/// Checks a few files first to reduce contention on shared queries in a cold Salsa database.
+pub(super) fn check_files(
+    db: &ProjectDatabase,
+    files: Vec<File>,
+    check: impl Fn(&ProjectDatabase, File) + Send + Sync,
+) {
+    let threads = rayon::current_num_threads();
+    if !db.is_frozen() || files.len() < 1024 || threads < 4 {
+        files.into_par_iter().for_each_with_project_db(db, check);
+        return;
+    }
+
+    const FILES_PER_JOB: usize = 2;
+    let initial_jobs = (threads / 2).min(4);
+    let (initial, rest) = files.split_at(initial_jobs * FILES_PER_JOB);
+    let started_rest = AtomicBool::new(false);
+
+    // Let the first job to finish start the rest of the check. Waiting for all the
+    // initial files could leave workers idle for the duration of one expensive check.
+    initial
+        .par_chunks(FILES_PER_JOB)
+        .for_each_with(db.clone(), |db, chunk| {
+            for &file in chunk {
+                salsa::attach_allow_change(db, || check(db, file));
+            }
+            if !started_rest.swap(true, Ordering::Relaxed) {
+                rest.par_iter()
+                    .copied()
+                    .for_each_with_project_db(db, &check);
+            }
+        });
 }
 
 /// Extension methods for Rayon parallel iterators that need a Salsa database.
@@ -72,5 +108,72 @@ struct ParallelDb(Box<dyn Db>);
 impl Clone for ParallelDb {
     fn clone(&self) -> Self {
         Self(Db::dyn_clone(&*self.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use parking_lot::Mutex;
+    use ruff_db::Db as _;
+    use ruff_db::system::{SystemPathBuf, SystemVirtualPath, TestSystem};
+    use rustc_hash::FxHashSet;
+
+    use super::check_files;
+    use crate::{ProjectDatabase, ProjectMetadata};
+
+    #[test]
+    fn checks_each_file_once_across_scheduling_thresholds() -> anyhow::Result<()> {
+        let metadata = ProjectMetadata::new("app", SystemPathBuf::from("/project"));
+        let mut db = ProjectDatabase::fallible(metadata, TestSystem::default())?;
+        db.freeze();
+        let files: Vec<_> = (0..1025)
+            .map(|i| {
+                let path = format!("untitled:{i}.py");
+                db.files()
+                    .virtual_file(&db, SystemVirtualPath::new(&path))
+                    .file()
+            })
+            .collect();
+
+        for threads in [1, 3, 4, 8] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()?;
+            for count in [1023, 1024, 1025] {
+                let files = &files[..count];
+                let db = db.clone();
+                pool.install(move || {
+                    let remaining = Mutex::new(files.iter().copied().collect::<FxHashSet<_>>());
+                    check_files(&db, files.to_vec(), |_, file| {
+                        assert!(remaining.lock().remove(&file));
+                    });
+                    assert!(remaining.into_inner().is_empty());
+                });
+            }
+        }
+
+        // On four threads the second pair must be able to release the rest of the
+        // files while the first pair is still running.
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build()?;
+        pool.install(move || {
+            let slow = files[0];
+            let fast = files[3];
+            let tail = files[4];
+            let (sender, receiver) = crossbeam::channel::bounded(1);
+            let fast_finished = Mutex::new(false);
+            check_files(&db, files, |_, file| {
+                if file == slow {
+                    assert!(receiver.recv_timeout(Duration::from_secs(30)).is_ok());
+                } else if file == fast {
+                    *fast_finished.lock() = true;
+                } else if file == tail {
+                    assert!(*fast_finished.lock());
+                    assert!(sender.send(()).is_ok());
+                }
+            });
+        });
+        Ok(())
     }
 }
