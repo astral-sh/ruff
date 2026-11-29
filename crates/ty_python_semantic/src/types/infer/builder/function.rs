@@ -431,7 +431,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if let Some(decorator_inference) = decorator_inference.as_ref() {
             self.context.extend(decorator_inference.context_result());
             self.expressions
-                .extend(decorator_inference.expression_types());
+                .extend_region(&decorator_inference.expression_types);
             self.deferred_name_loads
                 .extend(decorator_inference.deferred_name_loads.iter().copied());
             self.bindings.extend(decorator_inference.bindings());

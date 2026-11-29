@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 use ty_python_core::ExpressionNodeKey;
-use ty_python_core::frozen::FrozenMap;
+use ty_python_core::frozen::{FrozenMap, FrozenValueMap};
 
 use crate::types::Type;
 
@@ -9,16 +11,23 @@ use crate::types::Type;
 /// Inference usually visits nodes close to their AST order. Keeping those entries sorted
 /// lets us append whole child regions and freeze the result without sorting it again.
 #[derive(Default, Debug)]
-pub(super) struct ExpressionMap<'db> {
+pub(super) struct LocalExpressions<'db> {
     sorted: Vec<(ExpressionNodeKey, Type<'db>)>,
     /// When present, holds all entries and leaves `sorted` empty. Boxing it keeps
     /// the builder small when the vector alone suffices.
-    spill: Option<Box<FxHashMap<ExpressionNodeKey, Type<'db>>>>,
+    spill: Option<Box<Spill<'db>>>,
     /// Total number of entries shifted by out-of-order insertions.
     moved: usize,
 }
 
-impl<'db> ExpressionMap<'db> {
+#[derive(Debug)]
+struct Spill<'db> {
+    entries: FxHashMap<ExpressionNodeKey, Type<'db>>,
+    first: ExpressionNodeKey,
+    last: ExpressionNodeKey,
+}
+
+impl<'db> LocalExpressions<'db> {
     /// Record a type and return any previous type for the same node.
     ///
     /// If inserting into the sorted vector would exceed the cumulative shift budget,
@@ -31,7 +40,9 @@ impl<'db> ExpressionMap<'db> {
         const SHIFTS_PER_ENTRY: usize = 32;
 
         if let Some(map) = &mut self.spill {
-            return map.insert(key, value);
+            map.first = map.first.min(key);
+            map.last = map.last.max(key);
+            return map.entries.insert(key, value);
         }
         if self.sorted.last().is_none_or(|&(last, _)| last < key) {
             self.sorted.push((key, value));
@@ -57,10 +68,16 @@ impl<'db> ExpressionMap<'db> {
             Err(i) => {
                 self.moved += self.sorted.len() - i;
                 if self.moved > SHIFTS_PER_ENTRY * self.sorted.len() {
-                    let mut map: FxHashMap<_, _> =
+                    let first = self.sorted[0].0.min(key);
+                    let last = self.sorted[self.sorted.len() - 1].0.max(key);
+                    let mut entries: FxHashMap<_, _> =
                         std::mem::take(&mut self.sorted).into_iter().collect();
-                    map.insert(key, value);
-                    self.spill = Some(Box::new(map));
+                    entries.insert(key, value);
+                    self.spill = Some(Box::new(Spill {
+                        entries,
+                        first,
+                        last,
+                    }));
                 } else {
                     self.sorted.insert(i, (key, value));
                 }
@@ -71,7 +88,7 @@ impl<'db> ExpressionMap<'db> {
 
     pub(super) fn get(&self, key: ExpressionNodeKey) -> Option<&Type<'db>> {
         if let Some(map) = &self.spill {
-            return map.get(&key);
+            return map.entries.get(&key);
         }
         self.sorted
             .binary_search_by_key(&key, |&(k, _)| k)
@@ -79,19 +96,18 @@ impl<'db> ExpressionMap<'db> {
             .map(|i| &self.sorted[i].1)
     }
 
-    pub(super) fn len(&self) -> usize {
-        self.spill
-            .as_ref()
-            .map_or(self.sorted.len(), |map| map.len())
-    }
-
-    /// Visit every node once, in unspecified order until the map is frozen.
-    pub(super) fn iter(&self) -> impl Iterator<Item = (ExpressionNodeKey, Type<'db>)> + '_ {
-        self.sorted.iter().copied().chain(
-            self.spill
-                .iter()
-                .flat_map(|map| map.iter().map(|(k, v)| (*k, *v))),
-        )
+    fn intersects(&self, first: ExpressionNodeKey, last: ExpressionNodeKey) -> bool {
+        if let Some(map) = &self.spill {
+            if last < map.first || map.last < first {
+                return false;
+            }
+            return map.entries.keys().any(|key| (first..=last).contains(key));
+        }
+        if self.sorted.last().is_none_or(|&(key, _)| key < first) {
+            return false;
+        }
+        let index = self.sorted.partition_point(|(key, _)| *key < first);
+        self.sorted.get(index).is_some_and(|(key, _)| *key <= last)
     }
 
     pub(super) fn extend(
@@ -119,16 +135,334 @@ impl<'db> ExpressionMap<'db> {
     /// Return entries in node order, sorting only if we switched to a hash map.
     pub(super) fn into_sorted(self) -> Vec<(ExpressionNodeKey, Type<'db>)> {
         if let Some(map) = self.spill {
-            let mut entries: Vec<_> = map.into_iter().collect();
+            let mut entries: Vec<_> = map.entries.into_iter().collect();
             entries.sort_unstable_by_key(|(key, _)| *key);
             entries
         } else {
             self.sorted
         }
     }
+}
 
-    pub(super) fn freeze(self) -> FrozenMap<ExpressionNodeKey, Type<'db>> {
-        FrozenMap::from_sorted(self.into_sorted())
+type Entry<'db> = (ExpressionNodeKey, Type<'db>);
+
+/// Keep small frozen slices directly in the result to avoid reference counting tiny regions.
+const SHARE_FROM: usize = 8;
+
+/// A query publishes only an immutable view of the expression results it owns or imports.
+/// Its Salsa key still distinguishes the file, region and inference context. No mutable result
+/// can escape to a sibling, a discarded speculative builder, or a previous cycle iteration.
+#[derive(Debug, get_size2::GetSize, salsa::SalsaValue)]
+pub(in crate::types::infer) enum FrozenExpressions<'db> {
+    Small(FrozenMap<ExpressionNodeKey, Type<'db>>),
+    Shared(Arc<Region<'db>>),
+}
+
+#[cfg(test)]
+impl<'db> FromIterator<Entry<'db>> for FrozenExpressions<'db> {
+    fn from_iter<T: IntoIterator<Item = Entry<'db>>>(iter: T) -> Self {
+        let mut expressions = ExpressionMap::default();
+        expressions.extend(iter);
+        expressions.freeze()
+    }
+}
+
+impl Default for FrozenExpressions<'_> {
+    fn default() -> Self {
+        Self::Small(FrozenMap::default())
+    }
+}
+
+/// Each child covers a disjoint, ordered range. A range may have holes (e.g. nested scopes).
+#[derive(Debug, get_size2::GetSize, salsa::SalsaValue)]
+pub(in crate::types::infer) struct Region<'db> {
+    first: ExpressionNodeKey,
+    last: ExpressionNodeKey,
+    len: usize,
+    depth: u8,
+    entries: Entries<'db>,
+}
+
+#[derive(Debug, get_size2::GetSize, salsa::SalsaValue)]
+enum Entries<'db> {
+    Direct(FrozenMap<ExpressionNodeKey, Type<'db>>),
+    Packed(FrozenValueMap<ExpressionNodeKey, Type<'db>>),
+    Children(Box<[Arc<Region<'db>>]>),
+}
+
+impl<'db> Region<'db> {
+    fn leaf(entries: Vec<Entry<'db>>, packed: bool) -> Arc<Self> {
+        Arc::new(Self {
+            first: entries[0].0,
+            last: entries[entries.len() - 1].0,
+            len: entries.len(),
+            depth: 0,
+            entries: if packed {
+                Entries::Packed(FrozenValueMap::from_sorted(entries))
+            } else {
+                Entries::Direct(FrozenMap::from_sorted(entries))
+            },
+        })
+    }
+
+    fn get(&self, key: &ExpressionNodeKey) -> Option<&Type<'db>> {
+        match &self.entries {
+            Entries::Direct(entries) => entries.get(key),
+            Entries::Packed(entries) => entries.get(key),
+            Entries::Children(children) => {
+                let index = children.partition_point(|child| child.last < *key);
+                let child = children.get(index)?;
+                if *key < child.first {
+                    return None;
+                }
+                child.get(key)
+            }
+        }
+    }
+
+    fn visit(&self, f: &mut impl FnMut(Entry<'db>)) {
+        match &self.entries {
+            Entries::Direct(entries) => entries.iter().copied().for_each(f),
+            Entries::Packed(entries) => entries.iter().for_each(f),
+            Entries::Children(children) => {
+                for child in children {
+                    child.visit(f);
+                }
+            }
+        }
+    }
+}
+
+impl<'db> FrozenExpressions<'db> {
+    fn from_sorted(entries: Vec<Entry<'db>>, packed: bool) -> Self {
+        if entries.len() < SHARE_FROM {
+            Self::Small(FrozenMap::from_sorted(entries))
+        } else {
+            Self::Shared(Region::leaf(entries, packed))
+        }
+    }
+
+    pub(in crate::types::infer) fn get(&self, key: &ExpressionNodeKey) -> Option<&Type<'db>> {
+        match self {
+            Self::Small(entries) => entries.get(key),
+            Self::Shared(region) => region.get(key),
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Small(entries) => entries.iter().len(),
+            Self::Shared(region) => region.len,
+        }
+    }
+
+    fn visit(&self, mut f: impl FnMut(Entry<'db>)) {
+        match self {
+            Self::Small(entries) => entries.iter().copied().for_each(f),
+            Self::Shared(region) => region.visit(&mut f),
+        }
+    }
+
+    #[cfg(test)]
+    fn to_sorted(&self) -> Vec<Entry<'db>> {
+        let mut entries = Vec::with_capacity(self.len());
+        self.visit(|entry| entries.push(entry));
+        entries
+    }
+
+    /// A cycle may widen even two nodes that originally shared a type in different ways.
+    /// Normalize a private copy, leaving every other query's view unchanged.
+    pub(in crate::types::infer) fn map_values(
+        &mut self,
+        packed: bool,
+        mut map: impl FnMut(ExpressionNodeKey, Type<'db>) -> Type<'db>,
+    ) {
+        let mut entries = Vec::with_capacity(self.len());
+        self.visit(|(key, value)| entries.push((key, map(key, value))));
+        *self = Self::from_sorted(entries, packed);
+    }
+}
+
+// Salsa compares values across revisions and cycle iterations. The same logical map can have
+// different boundaries after a different sequence of speculative merges or normalization.
+impl PartialEq for FrozenExpressions<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Small(a), Self::Small(b)) => return a == b,
+            (Self::Shared(a), Self::Shared(b)) => {
+                if Arc::ptr_eq(a, b) {
+                    return true;
+                }
+                match (&a.entries, &b.entries) {
+                    (Entries::Direct(a), Entries::Direct(b)) => return a == b,
+                    (Entries::Packed(a), Entries::Packed(b)) => return a == b,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        if self.len() != other.len() {
+            return false;
+        }
+        let mut equal = true;
+        self.visit(|(key, ty)| equal = equal && other.get(&key) == Some(&ty));
+        equal
+    }
+}
+
+impl Eq for FrozenExpressions<'_> {}
+
+/// Locally written entries and ordered immutable results from nested inference. The ranges
+/// of shared regions never contain local keys. This lets both views answer lookups directly.
+#[derive(Debug, Default)]
+pub(super) struct ExpressionMap<'db> {
+    local: LocalExpressions<'db>,
+    shared: Vec<Arc<Region<'db>>>,
+}
+
+impl<'db> ExpressionMap<'db> {
+    fn position(&self, key: ExpressionNodeKey) -> usize {
+        if self.shared.last().is_none_or(|last| last.last < key) {
+            self.shared.len()
+        } else {
+            self.shared.partition_point(|child| child.last < key)
+        }
+    }
+
+    #[inline]
+    pub(super) fn insert(&mut self, key: ExpressionNodeKey, ty: Type<'db>) -> Option<Type<'db>> {
+        if !self.shared.is_empty() {
+            let pos = self.position(key);
+            if let Some(child) = self.shared.get(pos)
+                && child.first <= key
+            {
+                if child.get(&key) == Some(&ty) {
+                    return Some(ty);
+                }
+                // A rewrite inside a child, including a write into a gap in its range, must
+                // remain private. Only detach the affected leaf; its siblings stay shared.
+                let child = self.shared.remove(pos);
+                match &child.entries {
+                    Entries::Children(children) => {
+                        self.shared.splice(pos..pos, children.iter().cloned());
+                        return self.insert(key, ty);
+                    }
+                    _ => child.visit(&mut |(key, value)| {
+                        self.local.insert(key, value);
+                    }),
+                }
+            }
+        }
+        self.local.insert(key, ty)
+    }
+
+    pub(super) fn get(&self, key: ExpressionNodeKey) -> Option<&Type<'db>> {
+        if !self.shared.is_empty()
+            && let Some(child) = self.shared.get(self.position(key))
+            && child.first <= key
+        {
+            return child.get(&key);
+        }
+        self.local.get(key)
+    }
+
+    pub(super) fn extend(&mut self, entries: impl IntoIterator<Item = Entry<'db>>) {
+        for (key, ty) in entries {
+            self.insert(key, ty);
+        }
+    }
+
+    pub(super) fn extend_region(&mut self, region: &FrozenExpressions<'db>) {
+        match region {
+            FrozenExpressions::Small(entries) => {
+                if self.shared.is_empty() {
+                    self.local.extend_sorted(entries.iter().as_slice());
+                } else {
+                    self.extend(entries.iter().copied());
+                }
+            }
+            FrozenExpressions::Shared(region) => self.attach(region),
+        }
+    }
+
+    fn attach(&mut self, region: &Arc<Region<'db>>) {
+        let pos = self.position(region.first);
+        if let Some(child) = self.shared.get(pos)
+            && Arc::ptr_eq(child, region)
+        {
+            return;
+        }
+        if self
+            .shared
+            .get(pos)
+            .is_none_or(|next| region.last < next.first)
+            && !self.local.intersects(region.first, region.last)
+        {
+            self.shared.insert(pos, Arc::clone(region));
+            return;
+        }
+        // Descend only when ranges overlap. A shared RHS can be published by several targets;
+        // pointer identity above avoids revisiting the same results in subsequent targets.
+        match &region.entries {
+            Entries::Children(children) => {
+                for child in children {
+                    self.attach(child);
+                }
+            }
+            _ => region.visit(&mut |(key, ty)| {
+                self.insert(key, ty);
+            }),
+        }
+    }
+
+    pub(super) fn freeze(self) -> FrozenExpressions<'db> {
+        self.freeze_inner(false)
+    }
+
+    pub(super) fn freeze_scope(self) -> FrozenExpressions<'db> {
+        self.freeze_inner(true)
+    }
+
+    fn freeze_inner(mut self, packed: bool) -> FrozenExpressions<'db> {
+        let entries = self.local.into_sorted();
+        if self.shared.is_empty() {
+            return FrozenExpressions::from_sorted(entries, packed);
+        }
+        if entries.is_empty() && self.shared.len() == 1 {
+            return FrozenExpressions::Shared(self.shared.remove(0));
+        }
+        let mut children = Vec::with_capacity(self.shared.len() + 1);
+        let mut entries = entries.into_iter();
+        for child in self.shared {
+            let count = entries
+                .as_slice()
+                .partition_point(|(key, _)| *key < child.first);
+            if count != 0 {
+                children.push(Region::leaf(entries.by_ref().take(count).collect(), packed));
+            }
+            children.push(child);
+        }
+        if !entries.as_slice().is_empty() {
+            children.push(Region::leaf(entries.collect(), packed));
+        }
+        debug_assert!(children.windows(2).all(|w| w[0].last < w[1].first));
+        let len = children.iter().map(|child| child.len).sum();
+        let depth = 1 + children.iter().map(|child| child.depth).max().unwrap_or(0);
+        // Bound recursion and lookup chains even for artificially deep input.
+        if depth > 32 {
+            let mut entries = Vec::with_capacity(len);
+            for child in children {
+                child.visit(&mut |entry| entries.push(entry));
+            }
+            return FrozenExpressions::from_sorted(entries, packed);
+        }
+        FrozenExpressions::Shared(Arc::new(Region {
+            first: children[0].first,
+            last: children[children.len() - 1].last,
+            len,
+            depth,
+            entries: Entries::Children(children.into_boxed_slice()),
+        }))
     }
 }
 
@@ -144,7 +478,10 @@ mod tests {
         ExpressionNodeKey, ProgramFile, Truthiness, global_scope, semantic_index,
     };
 
-    use super::ExpressionMap;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use super::{Entries, ExpressionMap, FrozenExpressions};
     use crate::db::tests::setup_db;
     use crate::types::infer::{InferenceRegion, TypeInferenceBuilder};
     use crate::types::{Type, TypeContext};
@@ -164,20 +501,32 @@ mod tests {
             assert_eq!(map.insert(key(index), Type::unknown()), Some(Type::Never));
             assert_eq!(map.get(key(index)), Some(&Type::unknown()));
         }
-        assert!(map.spill.is_none());
-        assert!(map.freeze().iter().map(|(k, _)| *k).eq((0..9).map(key)));
+        assert!(map.local.spill.is_none());
+        assert!(
+            map.freeze()
+                .to_sorted()
+                .iter()
+                .map(|(k, _)| *k)
+                .eq((0..9).map(key))
+        );
     }
 
     #[test]
     fn reversed_keys_switch_to_hashing() {
         let mut map = ExpressionMap::default();
         map.extend((0..128).rev().map(|i| (key(i), Type::Never)));
-        assert!(map.spill.is_some());
+        assert!(map.local.spill.is_some());
         assert_eq!(map.insert(key(100), Type::unknown()), Some(Type::Never));
         assert_eq!(map.get(key(100)), Some(&Type::unknown()));
-        assert_eq!(map.iter().count(), 128);
+
         let frozen = map.freeze();
-        assert!(frozen.iter().map(|(k, _)| *k).eq((0..128).map(key)));
+        assert!(
+            frozen
+                .to_sorted()
+                .iter()
+                .map(|(k, _)| *k)
+                .eq((0..128).map(key))
+        );
         assert_eq!(frozen.get(&key(100)), Some(&Type::unknown()));
     }
 
@@ -188,11 +537,11 @@ mod tests {
         sorted.extend(entries.clone());
         let mut reversed = ExpressionMap::default();
         reversed.extend(entries.rev());
-        assert!(reversed.spill.is_some());
+        assert!(reversed.local.spill.is_some());
 
         assert_eq!(
-            FrozenValueMap::from_sorted(sorted.into_sorted()),
-            FrozenValueMap::from_sorted(reversed.into_sorted())
+            FrozenValueMap::from_sorted(sorted.freeze().to_sorted()),
+            FrozenValueMap::from_sorted(reversed.freeze().to_sorted())
         );
     }
 
@@ -216,23 +565,51 @@ mod tests {
             &module,
         );
 
-        builder.extend_sorted(&[]);
-        builder.extend_sorted(&[(key(0), Type::Never)]);
-        builder.extend_sorted(&[(key(2), Type::Never), (key(3), Type::Never)]);
-        builder.extend_sorted(&[(key(1), Type::Never), (key(2), Type::unknown())]);
+        fn merge<'db>(
+            builder: &mut TypeInferenceBuilder<'db, '_>,
+            entries: &[(ExpressionNodeKey, Type<'db>)],
+        ) {
+            let mut map = ExpressionMap::default();
+            map.extend(entries.iter().copied());
+            builder.extend_expressions(&map.freeze());
+        }
+        merge(&mut builder, &[]);
+        merge(&mut builder, &[(key(0), Type::Never)]);
+        merge(
+            &mut builder,
+            &[(key(2), Type::Never), (key(3), Type::Never)],
+        );
+        merge(
+            &mut builder,
+            &[(key(1), Type::Never), (key(2), Type::unknown())],
+        );
         builder
             .comparison_truthiness
             .insert(key(2), Truthiness::AlwaysTrue);
         builder
             .comparison_truthiness
             .insert(key(3), Truthiness::AlwaysFalse);
-        builder.extend_sorted(&[(key(3), Type::unknown())]);
+        merge(&mut builder, &[(key(3), Type::unknown())]);
+
+        let mut shared = ExpressionMap::default();
+        shared.extend((10..26).step_by(2).map(|i| (key(i), Type::Never)));
+        let shared = shared.freeze();
+        builder.extend_expressions(&shared);
+        builder
+            .comparison_truthiness
+            .insert(key(12), Truthiness::AlwaysTrue);
+        builder
+            .comparison_truthiness
+            .insert(key(13), Truthiness::AlwaysFalse);
+        builder.extend_expressions(&shared);
 
         let _ = builder.context.finish();
+        assert!(!builder.comparison_truthiness.contains_key(&key(12)));
+        assert!(builder.comparison_truthiness.contains_key(&key(13)));
         assert!(builder.comparison_truthiness.contains_key(&key(2)));
         assert!(!builder.comparison_truthiness.contains_key(&key(3)));
         assert_eq!(
-            builder.expressions.freeze().iter().as_slice(),
+            &builder.expressions.freeze().to_sorted()[..4],
             &[
                 (key(0), Type::Never),
                 (key(1), Type::Never),
@@ -241,5 +618,104 @@ mod tests {
             ]
         );
         Ok(())
+    }
+
+    #[test]
+    fn nested_results_share_the_original_leaf_and_isolate_overwrites() {
+        let mut child = ExpressionMap::default();
+        child.extend((10..26).step_by(2).map(|i| (key(i), Type::Never)));
+        let original = child.freeze();
+        let FrozenExpressions::Shared(leaf) = &original else {
+            panic!("expected shared leaf");
+        };
+        let mut parent = ExpressionMap::default();
+        parent.insert(key(0), Type::unknown());
+        parent.extend_region(&original);
+        parent.insert(key(27), Type::unknown());
+        let parent = parent.freeze_scope();
+        let FrozenExpressions::Shared(branch) = &parent else {
+            panic!("expected branch");
+        };
+        let Entries::Children(parts) = &branch.entries else {
+            panic!("expected children");
+        };
+        assert!(Arc::ptr_eq(leaf, &parts[1]));
+        let mut outer = ExpressionMap::default();
+        outer.extend_region(&parent);
+        outer.extend_region(&parent);
+        assert_eq!(outer.insert(key(11), Type::unknown()), None);
+        assert_eq!(outer.insert(key(12), Type::unknown()), Some(Type::Never));
+        assert_eq!(parent.get(&key(11)), None);
+        assert_eq!(original.get(&key(12)), Some(&Type::Never));
+        let mut normalized = outer.freeze();
+        normalized.map_values(false, |_, _| Type::unknown());
+        assert_eq!(normalized.get(&key(14)), Some(&Type::unknown()));
+        assert_eq!(parent.get(&key(14)), Some(&Type::Never));
+    }
+
+    #[test]
+    fn arbitrary_merges_match_last_write_wins_and_content_equality() {
+        let mut seed = 42_u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed >> 16
+        };
+        let mut expected = BTreeMap::new();
+        let mut previous = FrozenExpressions::default();
+        for round in 0..90 {
+            let mut actual = ExpressionMap::default();
+            actual.extend_region(&previous);
+            for _ in 0..12 {
+                let start = next() % 300;
+                let step = 1 + next() % 4;
+                let count = next() % 24;
+                let mut child = ExpressionMap::default();
+                for offset in 0..count {
+                    let key = key(start + step * offset);
+                    let ty = Type::int_literal(i64::from(next() % 5));
+                    child.insert(key, ty);
+                    expected.insert(key, ty);
+                }
+                let child = if next() % 2 == 0 {
+                    child.freeze()
+                } else {
+                    child.freeze_scope()
+                };
+                actual.extend_region(&child);
+                let k = key(next() % 390);
+                assert_eq!(
+                    actual.insert(k, Type::Never),
+                    expected.insert(k, Type::Never)
+                );
+            }
+            previous = if round % 2 == 0 {
+                actual.freeze()
+            } else {
+                actual.freeze_scope()
+            };
+            let flat = expected.iter().map(|(&k, &v)| (k, v)).collect::<Vec<_>>();
+            assert_eq!(previous.to_sorted(), flat);
+            assert_eq!(previous, FrozenExpressions::from_sorted(flat, false));
+        }
+    }
+
+    #[test]
+    fn deep_nesting_bounds_lookup_depth_without_losing_entries() {
+        let mut initial = ExpressionMap::default();
+        initial.extend((0..8).map(|i| (key(i), Type::Never)));
+        let mut result = initial.freeze();
+        for i in 8..110 {
+            let mut parent = ExpressionMap::default();
+            parent.extend_region(&result);
+            parent.insert(key(i), Type::unknown());
+            result = parent.freeze();
+        }
+        assert_eq!(result.len(), 110);
+        assert_eq!(result.get(&key(0)), Some(&Type::Never));
+        assert_eq!(result.get(&key(109)), Some(&Type::unknown()));
+        let FrozenExpressions::Shared(region) = result else {
+            panic!("expected shared region");
+        };
+        assert!(region.depth <= 32);
     }
 }

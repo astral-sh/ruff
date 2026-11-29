@@ -30,7 +30,7 @@ use ty_python_core::statement::StatementInner;
 use super::{
     CollectionUseConstraints, DeferredAndUndecorated, DefinitionInference,
     DefinitionInferenceExtra, DefinitionTypes, ExpressionInference, ExpressionInferenceExtra,
-    FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference, InferenceRegion,
+    FrozenMap, FrozenSet, FunctionDecoratorInference, InferenceRegion,
     OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra, infer_deferred_types,
     infer_definition_types, infer_expression_types, infer_unpack_types,
 };
@@ -202,6 +202,7 @@ mod typeguard;
 mod typevar;
 
 use super::comparisons;
+pub(super) use expression_map::FrozenExpressions;
 
 /// How to determine the binding type for a definition that also declares its target.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -779,7 +780,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         #[cfg(debug_assertions)]
         assert_eq!(self.scope, inference.scope);
 
-        self.extend_sorted(inference.expressions.iter().as_slice());
+        self.extend_expressions(&inference.expressions);
         self.declarations.extend(inference.declarations(definition));
 
         if self.region.collects_bindings() {
@@ -868,7 +869,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         #[cfg(debug_assertions)]
         assert_eq!(self.scope, inference.scope);
 
-        self.extend_sorted(inference.expressions.iter().as_slice());
+        self.extend_expressions(&inference.expressions);
         self.declarations.extend(inference.declarations());
 
         if self.region.collects_bindings() {
@@ -916,36 +917,19 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    /// Merge a frozen region's entries, which have unique keys in ascending order.
-    ///
-    /// Append a disjoint range directly when no truthiness overrides need clearing.
-    fn extend_sorted(&mut self, entries: &[(ExpressionNodeKey, Type<'db>)]) {
-        if self.comparison_truthiness.is_empty() {
-            self.expressions.extend_sorted(entries);
-        } else {
-            self.extend_expression_types(entries.iter().copied());
+    /// A replacement also supersedes any old comparison truthiness for the same node.
+    /// Check just the sparse overrides, including when the new result is shared unchanged.
+    fn extend_expressions(&mut self, expressions: &FrozenExpressions<'db>) {
+        if !self.comparison_truthiness.is_empty() {
+            self.comparison_truthiness
+                .retain(|key, _| expressions.get(key).is_none());
         }
-    }
-
-    /// Replacing an expression's type also replaces any truthiness override. A newly inferred
-    /// comparison may no longer need an override, so extending the sparse map alone is not enough.
-    fn extend_expression_types(
-        &mut self,
-        expressions: impl IntoIterator<Item = (ExpressionNodeKey, Type<'db>)>,
-    ) {
-        if self.comparison_truthiness.is_empty() {
-            self.expressions.extend(expressions);
-        } else {
-            for (expression, ty) in expressions {
-                self.expressions.insert(expression, ty);
-                self.comparison_truthiness.remove(&expression);
-            }
-        }
+        self.expressions.extend_region(expressions);
     }
 
     /// Merges expression results without claiming bindings owned by their enclosing statement.
     fn extend_expression_without_bindings(&mut self, inference: &ExpressionInference<'db>) {
-        self.extend_sorted(inference.expressions.iter().as_slice());
+        self.extend_expressions(&inference.expressions);
 
         if let Some(extra) = &inference.extra {
             self.legacy_aliases
@@ -982,7 +966,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         #[cfg(debug_assertions)]
         assert_eq!(self.scope, inference.scope);
 
-        self.extend_expression_types(inference.expressions.iter());
+        self.extend_expressions(&inference.expressions);
         self.comparison_truthiness.extend(
             inference
                 .comparison_truthiness
@@ -1030,7 +1014,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 
     fn extend_scope(&mut self, inference: &ScopeInference<'db>) {
-        self.extend_expression_types(inference.expressions.iter());
+        self.extend_expressions(&inference.expressions);
 
         if let Some(extra) = &inference.extra {
             self.legacy_aliases
@@ -12717,7 +12701,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             .into_expression_inference(region)
     }
 
-    /// Consume the results already collected by this builder without compacting them.
+    /// Preserve the auxiliary builder collections and freeze the shareable expression results.
     fn into_expression_cache_entry(self) -> FullExpressionCacheEntry<'db> {
         let Self {
             legacy_aliases,
@@ -12767,7 +12751,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         FullExpressionCacheEntry {
             legacy_aliases,
-            expressions,
+            expressions: expressions.freeze(),
             comparison_truthiness,
             type_expression_flags,
             collection_use_constraints,
@@ -13244,7 +13228,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         });
 
         ScopeInference {
-            expressions: FrozenValueMap::from_sorted(expressions.into_sorted()),
+            expressions: expressions.freeze_scope(),
             extra,
         }
     }
@@ -13385,7 +13369,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             "speculative `TypeInferenceBuilder` should only be used for expression inference"
         );
 
-        self.extend_expression_types(expressions.freeze().iter().copied());
+        self.extend_expressions(&expressions.freeze());
         self.comparison_truthiness.extend(comparison_truthiness);
         self.context.extend(&context);
         self.extend_cycle_recovery(cycle_recovery);
@@ -13511,11 +13495,11 @@ enum ExpressionCacheEntry<'db> {
 
 /// The full inference results for an expression region.
 ///
-/// Unlike [`ExpressionInference`], this type is short-lived, and avoids the cost of compaction
-/// that is otherwise performed for Salsa results.
+/// Only expression results are frozen so cache hits can share them. The other fields remain
+/// in their builder representation until this result is published to Salsa.
 struct FullExpressionCacheEntry<'db> {
     legacy_aliases: FxIndexSet<Definition<'db>>,
-    expressions: ExpressionMap<'db>,
+    expressions: FrozenExpressions<'db>,
     comparison_truthiness: FxHashMap<ExpressionNodeKey, Truthiness>,
     type_expression_flags: FxHashMap<ExpressionNodeKey, TypeExpressionFlags>,
     collection_use_constraints: CollectionUseConstraints<'db>,
@@ -13533,7 +13517,7 @@ struct FullExpressionCacheEntry<'db> {
 impl<'db> FullExpressionCacheEntry<'db> {
     fn expression_type(&self, expression: ExpressionNodeKey) -> Type<'db> {
         self.expressions
-            .get(expression)
+            .get(&expression)
             .copied()
             .or(self.cycle_recovery)
             .unwrap_or_else(Type::unknown)
@@ -13541,7 +13525,7 @@ impl<'db> FullExpressionCacheEntry<'db> {
 
     fn is_single_expression(&self, expression: ExpressionNodeKey, ty: Type<'db>) -> bool {
         self.expressions.len() == 1
-            && self.expressions.get(expression) == Some(&ty)
+            && self.expressions.get(&expression) == Some(&ty)
             && !self.has_extra()
     }
 
@@ -13591,7 +13575,7 @@ impl<'db> FullExpressionCacheEntry<'db> {
         });
 
         ExpressionInference {
-            expressions: self.expressions.freeze(),
+            expressions: self.expressions,
             extra,
             #[cfg(debug_assertions)]
             scope: self.scope,
