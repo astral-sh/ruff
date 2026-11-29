@@ -1,0 +1,72 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1214,28 +1214,23 @@
+     #[inline]
+     pub fn push(&mut self, value: A::Item) {
+         unsafe {
+-            if self.spilled() {
+-                let (mut ptr, mut len_ptr) = self.data.heap_mut();
+-                if *len_ptr == self.capacity {
+-                    self.reserve_one_unchecked();
+-                    let (heap_ptr, heap_len) = self.data.heap_mut();
+-                    ptr = heap_ptr;
+-                    len_ptr = heap_len;
+-                }
+-                ptr::write(ptr.as_ptr().add(*len_ptr), value);
+-                *len_ptr += 1;
+-            } else {
+-                let mut ptr = self.data.inline_mut();
+-                let mut len_ptr = &mut self.capacity;
+-                if *len_ptr == Self::inline_capacity() {
+-                    self.reserve_one_unchecked();
+-                    let (heap_ptr, heap_len) = self.data.heap_mut();
+-                    ptr = heap_ptr;
+-                    len_ptr = heap_len;
+-                }
+-                ptr::write(ptr.as_ptr().add(*len_ptr), value);
+-                *len_ptr += 1;
+-            };
++            // In inline mode, capacity holds the length. One comparison
++            // checks both the storage mode and room for another item.
++            if self.capacity < Self::inline_capacity() {
++                let ptr = self.data.inline_mut();
++                ptr::write(ptr.as_ptr().add(self.capacity), value);
++                self.capacity += 1;
++                return;
++            }
++
++            // A full inline buffer spills on growth (or panics for a
++            // zero-sized item at usize::MAX). Otherwise the heap is active.
++            if !self.spilled() || self.data.heap().1 == self.capacity {
++                self.reserve_one_unchecked();
++            }
++            let (ptr, len_ptr) = self.data.heap_mut();
++            ptr::write(ptr.as_ptr().add(*len_ptr), value);
++            *len_ptr += 1;
+         }
+     }
+
+@@ -2257,7 +2252,22 @@
+     #[cfg(not(feature = "specialization"))]
+     #[inline]
+     fn from(slice: &'a [A::Item]) -> SmallVec<A> {
+-        slice.iter().cloned().collect()
++        if slice.len() > Self::inline_capacity() {
++            return slice.iter().cloned().collect();
++        }
++
++        let mut v = Self::new();
++        // SAFETY: All items fit inline. Record each initialized item in case
++        // a later call to clone panics.
++        unsafe {
++            let ptr = v.data.inline_mut();
++            let mut len = SetLenOnDrop::new(&mut v.capacity);
++            for item in slice {
++                ptr::write(ptr.as_ptr().add(len.get()), item.clone());
++                len.increment_len(1);
++            }
++        }
++        v
+     }
+
+     #[cfg(feature = "specialization")]

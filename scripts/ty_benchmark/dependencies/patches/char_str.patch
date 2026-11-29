@@ -1,0 +1,103 @@
+--- a/src/char_str.rs
++++ b/src/char_str.rs
+@@ -330,7 +330,7 @@
+ impl PartialEq for CharStr {
+     #[inline]
+     fn eq(&self, other: &Self) -> bool {
+-        self.0.content_eq(&other.0)
++        self.0.frozen_eq(&other.0)
+     }
+ }
+
+--- a/src/repr.rs
++++ b/src/repr.rs
+@@ -195,6 +195,13 @@
+         }
+     }
+
++    #[inline]
++    const fn tail(&self) -> usize {
++        // SAFETY: `Repr` has the size and alignment of `[usize; 2]`. Its second
++        // word consists of initialized bytes and a one-byte tag, without padding.
++        unsafe { *(self as *const _ as *const usize).add(1) }
++    }
++
+     #[cfg(target_pointer_width = "64")]
+     #[inline]
+     pub(crate) const fn len(&self) -> usize {
+@@ -207,11 +214,7 @@
+         };
+
+         let mut len = {
+-            // SAFETY: `Repr` has the same size as `[usize; 2]` and is aligned as `usize`
+-            let tail = unsafe {
+-                let ptr = (self as *const _ as *const usize).add(1);
+-                usize::from_le(*ptr)
+-            };
++            let tail = usize::from_le(self.tail());
+             tail & (usize::MAX >> 8)
+         };
+
+@@ -269,12 +272,15 @@
+
+     #[inline]
+     pub(crate) const fn as_bytes(&self) -> &[u8] {
+-        let len = self.len();
+-
+-        let ptr = if self.last_byte() >= LastByte::ExactHeapMarker as u8 {
+-            self.0 as *const u8
++        let tag = self.last_byte();
++        let short_len = (tag as usize).wrapping_sub(LastByte::MASK_1100_0000 as usize);
++        let inline = self as *const _ as *const u8;
++        let (ptr, len) = if short_len < MAX_INLINE_SIZE {
++            (inline, short_len)
++        } else if tag < LastByte::ExactHeapMarker as u8 {
++            (inline, MAX_INLINE_SIZE)
+         } else {
+-            self as *const _ as *const u8
++            (self.0 as *const u8, self.len())
+         };
+
+         // SAFETY: data (`ptr`) is valid, aligned, and part of the same contiguous allocated `len`
+@@ -293,6 +299,21 @@
+     }
+
+     #[inline]
++    pub(crate) fn frozen_eq(&self, other: &Self) -> bool {
++        if self.2 != other.2 {
++            // Inline tags encode the length or the final byte at full capacity.
++            if self.2 < LastByte::ExactHeapMarker && other.2 < LastByte::ExactHeapMarker {
++                return false;
++            }
++        } else if (self.0 == other.0) & (self.tail() == other.tail()) {
++            // Identical inline contents or identical external pointers and lengths.
++            return true;
++        }
++        // Unused inline bytes can differ after freezing a truncated CharString.
++        self.content_eq(other)
++    }
++
++    #[inline]
+     pub(crate) fn content_eq(&self, other: &Self) -> bool {
+         let this = self.as_bytes();
+         let other = other.as_bytes();
+--- a/tests/char_str.rs
++++ b/tests/char_str.rs
+@@ -320,3 +320,17 @@
+     assert_eq!(frozen, "a string longer than the inline limit");
+     assert!(frozen.is_heap_allocated());
+ }
++
++#[test]
++fn frozen_equality_ignores_truncated_bytes() {
++    let full = "z".repeat(INLINE_LIMIT);
++    for len in 0..=INLINE_LIMIT {
++        let mut value = CharString::from(full.as_str());
++        value.truncate(len);
++        let frozen = value.freeze();
++        let expected = &full[..len];
++        assert_eq!(frozen, CharStr::from(expected));
++        assert_eq!(frozen, CharStr::new_heap(expected));
++        assert_ne!(frozen, CharStr::from("y".repeat(len.max(1))));
++    }
++}

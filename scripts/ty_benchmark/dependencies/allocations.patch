@@ -1,0 +1,100 @@
+--- a/crates/ty/src/main.rs
++++ b/crates/ty/src/main.rs
+@@ -2,6 +2,82 @@
+ use std::io;
+ use ty::{ExitStatus, run};
+
++use std::alloc::{GlobalAlloc, Layout};
++use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
++
++/// Records requests at Rust's global allocator boundary, including failed attempts.
++struct Counting<A>(A);
++
++struct Requests {
++    count: AtomicUsize,
++    bytes: AtomicUsize,
++}
++
++impl Requests {
++    const fn new() -> Self {
++        Self {
++            count: AtomicUsize::new(0),
++            bytes: AtomicUsize::new(0),
++        }
++    }
++
++    fn record(&self, size: usize) {
++        self.count.fetch_add(1, Relaxed);
++        self.bytes.fetch_add(size, Relaxed);
++    }
++}
++
++static ALLOC: Requests = Requests::new();
++static ZEROED: Requests = Requests::new();
++static REALLOC: Requests = Requests::new();
++static REALLOC_OLD_BYTES: AtomicUsize = AtomicUsize::new(0);
++static DEALLOC: Requests = Requests::new();
++
++// SAFETY: Every operation forwards its original arguments to the same allocator.
++// Updating the counters cannot allocate or unwind.
++#[allow(unsafe_code)]
++unsafe impl<A: GlobalAlloc> GlobalAlloc for Counting<A> {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        ALLOC.record(layout.size());
++        unsafe { self.0.alloc(layout) }
++    }
++
++    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        ZEROED.record(layout.size());
++        unsafe { self.0.alloc_zeroed(layout) }
++    }
++
++    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
++        REALLOC.record(new_size);
++        REALLOC_OLD_BYTES.fetch_add(layout.size(), Relaxed);
++        unsafe { self.0.realloc(ptr, layout, new_size) }
++    }
++
++    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
++        DEALLOC.record(layout.size());
++        unsafe { self.0.dealloc(ptr, layout) }
++    }
++}
++
++/// Sample the process-wide totals before formatting. Live worker threads
++/// can update counters between loads. Process shutdown is outside the sample.
++fn report_allocations() {
++    use std::io::Write;
++
++    let totals = [
++        ALLOC.count.load(Relaxed),
++        ALLOC.bytes.load(Relaxed),
++        ZEROED.count.load(Relaxed),
++        ZEROED.bytes.load(Relaxed),
++        REALLOC.count.load(Relaxed),
++        REALLOC.bytes.load(Relaxed),
++        REALLOC_OLD_BYTES.load(Relaxed),
++        DEALLOC.count.load(Relaxed),
++        DEALLOC.bytes.load(Relaxed),
++    ];
++    writeln!(std::io::stderr().lock(), "TY_ALLOC_COUNTS {totals:?}").ok();
++}
++
+ #[cfg(all(
+     not(target_os = "macos"),
+     not(target_os = "windows"),
+@@ -16,10 +92,12 @@
+     )
+ ))]
+ #[global_allocator]
+-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
++static GLOBAL: Counting<tikv_jemallocator::Jemalloc> = Counting(tikv_jemallocator::Jemalloc);
+
+ fn main() -> ExitStatus {
+-    run().unwrap_or_else(|error| {
++    let result = run();
++    report_allocations();
++    result.unwrap_or_else(|error| {
+         use io::Write;
+
+         // Exit "gracefully" on broken pipe errors.

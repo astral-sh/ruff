@@ -1,0 +1,20 @@
+--- a/src/map.rs
++++ b/src/map.rs
+@@ -872,6 +872,7 @@
+     /// Return the item index for `key`, if it is present, else `None`.
+     ///
+     /// Computes in **O(1)** time (average).
++    #[inline]
+     pub fn get_index_of<Q>(&self, key: &Q) -> Option<usize>
+     where
+         Q: ?Sized + Hash + Equivalent<K>,
+--- a/src/inner.rs
++++ b/src/inner.rs
+@@ -299,6 +299,7 @@
+     }
+
+     /// Return the index in `entries` where an equivalent key can be found
++    #[inline]
+     pub(crate) fn get_index_of<Q>(&self, hash: HashValue, key: &Q) -> Option<usize>
+     where
+         Q: ?Sized + Equivalent<K>,

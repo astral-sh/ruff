@@ -1,0 +1,26 @@
+--- a/src/raw.rs
++++ b/src/raw.rs
+@@ -1125,6 +1125,12 @@
+     ) -> Result<Bucket<T>, usize> {
+         self.reserve(1, hasher);
+
++        // With no live entries, the first probe slot must be empty or deleted.
++        // Either is a valid insertion slot after the reservation above.
++        if self.table.items == 0 {
++            return Err(self.table.probe_seq(hash).pos);
++        }
++
+         unsafe {
+             // SAFETY:
+             // 1. We know for sure that there is at least one empty `bucket` in the table.
+@@ -3275,7 +3281,9 @@
+         //
+         // Note that in this context `leading_zeros` refers to the bytes at the end of a group, while
+         // `trailing_zeros` refers to the bytes at the beginning of a group.
+-        let ctrl = if empty_before.leading_zeros() + empty_after.trailing_zeros() >= Group::WIDTH {
++        let ctrl = if self.bucket_mask >= Group::WIDTH
++            && empty_before.leading_zeros() + empty_after.trailing_zeros() >= Group::WIDTH
++        {
+             Tag::DELETED
+         } else {
+             self.growth_left += 1;

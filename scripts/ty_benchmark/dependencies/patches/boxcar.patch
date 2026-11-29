@@ -1,0 +1,39 @@
+--- a/src/buckets.rs
++++ b/src/buckets.rs
+@@ -24,6 +24,8 @@
+ /// The `BUCKETS` generic parameter controls the maximum capacity, and the inline size, of the
+ /// type. See [`buckets_for_index_bits`] for a convenient way to calculate its desired value.
+ pub struct Buckets<T, const BUCKETS: usize> {
++    // Store the largest bucket first. Since the bucket number is derived from
++    // ilog2, its reversed index is the leading zero count plus a constant.
+     buckets: [AtomicPtr<T>; BUCKETS],
+ }
+
+@@ -68,13 +70,13 @@
+     /// Get the bucket at the given index.
+     fn bucket(&self, i: BucketIndex<BUCKETS>) -> &AtomicPtr<T> {
+         // Safety: Ensured by the invariant of `BucketIndex`.
+-        unsafe { self.buckets.get_unchecked(i.0) }
++        unsafe { self.buckets.get_unchecked(BUCKETS - 1 - i.0) }
+     }
+
+     /// Get a unique reference to the bucket at the given index.
+     fn bucket_mut(&mut self, i: BucketIndex<BUCKETS>) -> &mut AtomicPtr<T> {
+         // Safety: Ensured by the invariant of `BucketIndex`.
+-        unsafe { self.buckets.get_unchecked_mut(i.0) }
++        unsafe { self.buckets.get_unchecked_mut(BUCKETS - 1 - i.0) }
+     }
+
+     /// Take ownership over the bucket at the given index.
+@@ -792,7 +794,10 @@
+         //
+         // Which is obviously true: `i + 1` is contained between the powers of two beneath and
+         // above it.
+-        let entry = self.inner.get() - bucket_len.get();
++        //
++        // Subtracting the bucket length clears the highest set bit of the raw
++        // index. XOR lets the compiler use a single bit toggle for this.
++        let entry = self.inner.get() ^ bucket_len.get();
+
+         // By definition, `b = bucket + SKIPPED_BUCKETS`, so `bucket = b - SKIPPED_BUCKETS`.
+         //
