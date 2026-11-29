@@ -190,6 +190,7 @@ mod named_tuple;
 mod new_class;
 mod paramspec_validation;
 mod post_inference;
+mod reusable_body;
 mod subscript;
 mod suspicious_conditions;
 mod type_call;
@@ -5682,10 +5683,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    fn infer_return_statement(&mut self, ret: &ast::StmtReturn) {
+    /// The declared type that supplies context to a return expression.
+    fn return_context(&self, ret: &ast::StmtReturn) -> TypeContext<'db> {
         let db = self.db();
         let env = self.program_environment();
-        let tcx = if ret.value.is_some() {
+        if ret.value.is_some() {
             nearest_enclosing_function(db, self.index, self.scope()).map_or_default(|func| {
                 // When inferring expressions within a function body,
                 // the expected type passed should be the "raw" type,
@@ -5715,7 +5717,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             })
         } else {
             TypeContext::default()
-        };
+        }
+    }
+
+    fn infer_return_statement(&mut self, ret: &ast::StmtReturn) {
+        let db = self.db();
+        let env = self.program_environment();
+        let tcx = self.return_context(ret);
         if let Some(ty) = self.infer_optional_expression(ret.value.as_deref(), tcx) {
             let range = ret
                 .value

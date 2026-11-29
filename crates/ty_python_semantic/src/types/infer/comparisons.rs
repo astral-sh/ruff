@@ -4,9 +4,10 @@ use ruff_python_ast as ast;
 use ruff_text_size::TextRange;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::ProgramEnvironment;
+use crate::types::bool::BoolError;
 use crate::types::call::{CallArguments, CallDunderError};
 use crate::types::constraints::ConstraintSetBuilder;
 use crate::types::context::InferContext;
@@ -25,7 +26,7 @@ use crate::types::{
     LiteralValueTypeKind, MemberLookupPolicy, PropertyInstanceType, Type, TypeContext,
     TypeTransformer, TypeVarBoundOrConstraints, UnionBuilder,
 };
-use ty_python_core::Truthiness;
+use ty_python_core::{ProgramFile, Truthiness};
 
 impl<'db> Type<'db> {
     /// Upcast `self` to a type that conservatively describes its possible runtime objects in an
@@ -763,21 +764,22 @@ pub(super) fn infer_literal_membership_comparison<'db>(
     let db = context.db();
     let env = context.program_environment();
     let elements = extract_literal_container_element_types(db, env, right, expression_type)?;
-    let truthiness = fixed_membership_truthiness(context, left, &elements).negate_if(negate);
+    let truthiness =
+        fixed_membership_truthiness(db, env, context.file(), left, &elements).negate_if(negate);
     Some(Type::from_truthiness(db, env, truthiness))
 }
 
 /// Evaluate membership using the supplied element types and identity-or-equality semantics.
 /// An ambiguous comparison does not prevent a later element from proving membership.
 fn fixed_membership_truthiness<'db>(
-    context: &InferContext<'db, '_>,
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    file: ruff_db::files::File,
     needle: Type<'db>,
     elements: &[Type<'db>],
 ) -> Truthiness {
-    let db = context.db();
-    let env = context.program_environment();
     let soundness_policy =
-        ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(context.file()));
+        ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(file));
     let mut equality = ContainerElementEqualityEvaluator::new(db, env, soundness_policy);
     let mut truthiness = Truthiness::AlwaysFalse;
     for &element in elements {
@@ -794,6 +796,37 @@ fn fixed_membership_truthiness<'db>(
     truthiness
 }
 
+struct ComparisonContext<'db, 'a> {
+    db: &'db dyn Db,
+    env: &'a ProgramEnvironment<'db>,
+    file: ruff_db::files::File,
+    report: &'a dyn Fn(&BoolError<'db>),
+}
+
+/// Infer a single equality comparison without depending on its source position.
+/// If a tuple element requires a truthiness diagnostic, the caller must infer
+/// the comparison at its current location.
+pub(super) fn try_body_comparison<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+    lhs: Type<'db>,
+    op: ast::CmpOp,
+    rhs: Type<'db>,
+) -> Option<Type<'db>> {
+    if !matches!(op, ast::CmpOp::Eq | ast::CmpOp::NotEq) {
+        return None;
+    }
+    let needs_diagnostic = Cell::new(false);
+    let context = ComparisonContext {
+        db,
+        env: &ProgramEnvironment::from_file(file),
+        file: file.file(db),
+        report: &|_| needs_diagnostic.set(true),
+    };
+    let ty = binary_type_comparison(&context, lhs, op, rhs).ok()?;
+    (!needs_diagnostic.get()).then_some(ty)
+}
+
 /// Infers the type of a binary comparison (e.g. 'left == right'). See
 /// `TypeInferenceBuilder::infer_compare_expression` for the higher level logic dealing with
 /// multi-comparison expressions.
@@ -807,8 +840,23 @@ pub(super) fn infer_binary_type_comparison<'db>(
     right: Type<'db>,
     range: TextRange,
 ) -> Result<Type<'db>, UnsupportedComparisonError<'db>> {
-    let db = context.db();
-    let env = &context.program_environment();
+    let comparison = ComparisonContext {
+        db: context.db(),
+        env: context.program_environment(),
+        file: context.file(),
+        report: &|err| err.report_diagnostic(context, range),
+    };
+    binary_type_comparison(&comparison, left, op, right)
+}
+
+fn binary_type_comparison<'db>(
+    context: &ComparisonContext<'db, '_>,
+    left: Type<'db>,
+    op: ast::CmpOp,
+    right: Type<'db>,
+) -> Result<Type<'db>, UnsupportedComparisonError<'db>> {
+    let db = context.db;
+    let env = context.env;
 
     let op = match op {
         ast::CmpOp::Is | ast::CmpOp::IsNot => {
@@ -832,21 +880,19 @@ pub(super) fn infer_binary_type_comparison<'db>(
         left,
         op,
         right,
-        range,
         &BinaryComparisonVisitor::new(Ok(Type::bool_literal(true))),
     )
 }
 
 fn infer_binary_type_comparison_inner<'db>(
-    context: &InferContext<'db, '_>,
+    context: &ComparisonContext<'db, '_>,
     left: Type<'db>,
     op: NonIdentityOperator,
     right: Type<'db>,
-    range: TextRange,
     visitor: &BinaryComparisonVisitor<'db>,
 ) -> Result<Type<'db>, UnsupportedComparisonError<'db>> {
-    let db = context.db();
-    let env = &context.program_environment();
+    let db = context.db;
+    let env = context.env;
 
     if let Some(comparison) = WideLiteralComparison::new(db, env, left, right) {
         if let NonIdentityOperator::Rich(
@@ -860,32 +906,27 @@ fn infer_binary_type_comparison_inner<'db>(
         }
 
         let (left, right) = comparison.widened_operands(db, env);
-        return infer_binary_type_comparison_inner(context, left, op, right, range, visitor);
+        return infer_binary_type_comparison_inner(context, left, op, right, visitor);
     }
 
-    let try_dunder = |policy: MemberLookupPolicy| {
-        let rich_comparison = |op| infer_rich_comparison(context, left, right, op, policy);
-        let membership_test_comparison = |op, range: TextRange| {
-            infer_membership_test_comparison(context, left, right, op, range)
-        };
-
-        match op {
-            NonIdentityOperator::Rich(rich_op) => rich_comparison(rich_op),
-            NonIdentityOperator::Membership(membership_op) => {
-                membership_test_comparison(membership_op, range)
-            }
+    let try_dunder = |policy: MemberLookupPolicy| match op {
+        NonIdentityOperator::Rich(rich_op) => {
+            infer_rich_comparison(context, left, right, rich_op, policy)
+        }
+        NonIdentityOperator::Membership(membership_op) => {
+            infer_membership_test_comparison(context, left, right, membership_op)
         }
     };
 
     let soundness_policy =
-        ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(context.file()));
+        ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(context.file));
 
     if let NonIdentityOperator::Rich(rich_op) = op
         && let Some(left_tuple) = left.tuple_instance_spec(db, env)
         && let Some(right_tuple) = right.tuple_instance_spec(db, env)
     {
         return visitor.visit(db, (left, op, right), || {
-            infer_tuple_rich_comparison(context, &left_tuple, rich_op, &right_tuple, range, visitor)
+            infer_tuple_rich_comparison(context, &left_tuple, rich_op, &right_tuple, visitor)
         });
     }
 
@@ -893,8 +934,9 @@ fn infer_binary_type_comparison_inner<'db>(
         && let Some(right_tuple) = right.tuple_instance_spec(db, env)
         && let Tuple::Fixed(right_tuple) = &*right_tuple
     {
-        let truthiness = fixed_membership_truthiness(context, left, right_tuple.elements_slice())
-            .negate_if(op.is_not_in());
+        let truthiness =
+            fixed_membership_truthiness(db, env, context.file, left, right_tuple.elements_slice())
+                .negate_if(op.is_not_in());
         return Ok(Type::from_truthiness(db, env, truthiness));
     }
 
@@ -913,7 +955,6 @@ fn infer_binary_type_comparison_inner<'db>(
             complement.remaining_literal_union(db, env),
             op,
             right,
-            range,
             visitor,
         )),
         (left, Type::EnumComplement(complement)) => Some(infer_binary_type_comparison_inner(
@@ -921,7 +962,6 @@ fn infer_binary_type_comparison_inner<'db>(
             left,
             op,
             complement.remaining_literal_union(db, env),
-            range,
             visitor,
         )),
 
@@ -929,7 +969,7 @@ fn infer_binary_type_comparison_inner<'db>(
             let mut builder = UnionBuilder::new(db, env);
             for element in union.elements(db) {
                 builder = builder.add(infer_binary_type_comparison_inner(
-                    context, *element, op, other, range, visitor,
+                    context, *element, op, other, visitor,
                 )?);
             }
             Some(Ok(builder.build()))
@@ -938,7 +978,7 @@ fn infer_binary_type_comparison_inner<'db>(
             let mut builder = UnionBuilder::new(db, env);
             for element in union.elements(db) {
                 builder = builder.add(infer_binary_type_comparison_inner(
-                    context, other, op, *element, range, visitor,
+                    context, other, op, *element, visitor,
                 )?);
             }
             Some(Ok(builder.build()))
@@ -956,7 +996,6 @@ fn infer_binary_type_comparison_inner<'db>(
                 intersection.with_expanded_typevars_and_newtypes(db, env),
                 op,
                 right,
-                range,
                 visitor,
             ))
         }
@@ -972,7 +1011,6 @@ fn infer_binary_type_comparison_inner<'db>(
                 left,
                 op,
                 intersection.with_expanded_typevars_and_newtypes(db, env),
-                range,
                 visitor,
             ))
         }
@@ -984,7 +1022,6 @@ fn infer_binary_type_comparison_inner<'db>(
                 op,
                 right,
                 IntersectionOn::Left,
-                range,
                 visitor,
             )
             .map_err(|err| UnsupportedComparisonError {
@@ -1000,7 +1037,6 @@ fn infer_binary_type_comparison_inner<'db>(
                 op,
                 left,
                 IntersectionOn::Right,
-                range,
                 visitor,
             )
             .map_err(|err| UnsupportedComparisonError {
@@ -1017,7 +1053,6 @@ fn infer_binary_type_comparison_inner<'db>(
                     left.resolve_type_alias(db),
                     op,
                     right,
-                    range,
                     visitor,
                 )
             }))
@@ -1030,7 +1065,6 @@ fn infer_binary_type_comparison_inner<'db>(
                     left,
                     op,
                     right.resolve_type_alias(db),
-                    range,
                     visitor,
                 )
             }))
@@ -1050,7 +1084,6 @@ fn infer_binary_type_comparison_inner<'db>(
                         newtype.concrete_base_type(db),
                         op,
                         right,
-                        range,
                         visitor,
                     )
                 })
@@ -1064,7 +1097,6 @@ fn infer_binary_type_comparison_inner<'db>(
                         left,
                         op,
                         newtype.concrete_base_type(db),
-                        range,
                         visitor,
                     )
                 })
@@ -1083,9 +1115,7 @@ fn infer_binary_type_comparison_inner<'db>(
                 Some(TypeVarBoundOrConstraints::UpperBound(bound)) => {
                     Some(try_dunder(MemberLookupPolicy::default()).or_else(|_| {
                         visitor.visit(db, (left, op, right), || {
-                            infer_binary_type_comparison_inner(
-                                context, bound, op, bound, range, visitor,
-                            )
+                            infer_binary_type_comparison_inner(context, bound, op, bound, visitor)
                         })
                     }))
                 }
@@ -1094,7 +1124,7 @@ fn infer_binary_type_comparison_inner<'db>(
                     let mut builder = UnionBuilder::new(db, env);
                     for &constraint in constraints.elements(db) {
                         builder = builder.add(infer_binary_type_comparison_inner(
-                            context, constraint, op, constraint, range, visitor,
+                            context, constraint, op, constraint, visitor,
                         )?);
                     }
                     Some(Ok(builder.build()))
@@ -1112,7 +1142,7 @@ fn infer_binary_type_comparison_inner<'db>(
                 } else {
                     (left, replacement)
                 };
-                infer_binary_type_comparison_inner(context, left, op, right, range, visitor)
+                infer_binary_type_comparison_inner(context, left, op, right, visitor)
             };
 
             match typevar.typevar(db).bound_or_constraints(db, env) {
@@ -1169,7 +1199,6 @@ fn infer_binary_type_comparison_inner<'db>(
                         Type::int_literal(n.as_i64()),
                         op,
                         Type::int_literal(i64::from(b)),
-                        range,
                         visitor,
                     )
                     .map_err(|_| UnsupportedComparisonError {
@@ -1184,7 +1213,6 @@ fn infer_binary_type_comparison_inner<'db>(
                         Type::int_literal(i64::from(b)),
                         op,
                         Type::int_literal(m.as_i64()),
-                        range,
                         visitor,
                     )
                     .map_err(|_| UnsupportedComparisonError {
@@ -1199,7 +1227,6 @@ fn infer_binary_type_comparison_inner<'db>(
                         Type::int_literal(i64::from(a)),
                         op,
                         Type::int_literal(i64::from(b)),
-                        range,
                         visitor,
                     )
                     .map_err(|_| UnsupportedComparisonError {
@@ -1345,12 +1372,11 @@ fn infer_binary_type_comparison_inner<'db>(
 }
 
 fn infer_binary_intersection_type_comparison<'db>(
-    context: &InferContext<'db, '_>,
+    context: &ComparisonContext<'db, '_>,
     intersection: IntersectionType<'db>,
     op: NonIdentityOperator,
     other: Type<'db>,
     intersection_on: IntersectionOn,
-    range: TextRange,
     visitor: &BinaryComparisonVisitor<'db>,
 ) -> Result<Type<'db>, UnsupportedComparisonError<'db>> {
     enum State<'db> {
@@ -1363,16 +1389,16 @@ fn infer_binary_intersection_type_comparison<'db>(
         Supported,
     }
 
-    let db = context.db();
-    let env = &context.program_environment();
+    let db = context.db;
+    let env = context.env;
 
     if let Some(alternatives) = intersection.finite_alternative_union(db, env) {
         return match intersection_on {
             IntersectionOn::Left => {
-                infer_binary_type_comparison_inner(context, alternatives, op, other, range, visitor)
+                infer_binary_type_comparison_inner(context, alternatives, op, other, visitor)
             }
             IntersectionOn::Right => {
-                infer_binary_type_comparison_inner(context, other, op, alternatives, range, visitor)
+                infer_binary_type_comparison_inner(context, other, op, alternatives, visitor)
             }
         };
     }
@@ -1420,7 +1446,7 @@ fn infer_binary_intersection_type_comparison<'db>(
             return Ok(result);
         }
         let soundness_policy =
-            ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(context.file()));
+            ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(context.file));
         let comparison_truthiness = op.truthiness(db, env, left, right, soundness_policy);
         if comparison_truthiness != Truthiness::Ambiguous {
             return Ok(Type::from_truthiness(db, env, comparison_truthiness));
@@ -1436,10 +1462,10 @@ fn infer_binary_intersection_type_comparison<'db>(
     for pos in intersection.positive(db) {
         let result = match intersection_on {
             IntersectionOn::Left => {
-                infer_binary_type_comparison_inner(context, *pos, op, other, range, visitor)
+                infer_binary_type_comparison_inner(context, *pos, op, other, visitor)
             }
             IntersectionOn::Right => {
-                infer_binary_type_comparison_inner(context, other, op, *pos, range, visitor)
+                infer_binary_type_comparison_inner(context, other, op, *pos, visitor)
             }
         };
 
@@ -1501,10 +1527,10 @@ fn infer_binary_intersection_type_comparison<'db>(
     for pos in intersection.positive(db) {
         let result = match intersection_on {
             IntersectionOn::Left => {
-                infer_binary_type_comparison_inner(context, *pos, op, other, range, visitor)
+                infer_binary_type_comparison_inner(context, *pos, op, other, visitor)
             }
             IntersectionOn::Right => {
-                infer_binary_type_comparison_inner(context, other, op, *pos, range, visitor)
+                infer_binary_type_comparison_inner(context, other, op, *pos, visitor)
             }
         };
 
@@ -1539,22 +1565,12 @@ fn infer_binary_intersection_type_comparison<'db>(
         State::NoPositiveElements => {
             // We didn't see any positive elements, check if the operation is supported on `object`:
             match intersection_on {
-                IntersectionOn::Left => infer_binary_type_comparison_inner(
-                    context,
-                    Type::object(),
-                    op,
-                    other,
-                    range,
-                    visitor,
-                ),
-                IntersectionOn::Right => infer_binary_type_comparison_inner(
-                    context,
-                    other,
-                    op,
-                    Type::object(),
-                    range,
-                    visitor,
-                ),
+                IntersectionOn::Left => {
+                    infer_binary_type_comparison_inner(context, Type::object(), op, other, visitor)
+                }
+                IntersectionOn::Right => {
+                    infer_binary_type_comparison_inner(context, other, op, Type::object(), visitor)
+                }
             }
         }
         State::UnsupportedOnAllElements(error) => Err(error),
@@ -1566,14 +1582,14 @@ fn infer_binary_intersection_type_comparison<'db>(
 /// This function performs rich comparison between two types and returns the resulting type.
 /// see `<https://docs.python.org/3/reference/datamodel.html#object.__lt__>`
 fn infer_rich_comparison<'db>(
-    context: &InferContext<'db, '_>,
+    context: &ComparisonContext<'db, '_>,
     left: Type<'db>,
     right: Type<'db>,
     op: RichCompareOperator,
     policy: MemberLookupPolicy,
 ) -> Result<Type<'db>, UnsupportedComparisonError<'db>> {
-    let db = context.db();
-    let env = &context.program_environment();
+    let db = context.db;
+    let env = context.env;
     Type::try_call_rich_comparison_dunder(
         db,
         env,
@@ -1609,14 +1625,13 @@ fn infer_rich_comparison<'db>(
 /// See `<https://docs.python.org/3/reference/datamodel.html#object.__contains__>`
 /// and `<https://docs.python.org/3/reference/expressions.html#membership-test-details>`
 fn infer_membership_test_comparison<'db>(
-    context: &InferContext<'db, '_>,
+    context: &ComparisonContext<'db, '_>,
     left: Type<'db>,
     right: Type<'db>,
     op: MembershipOperator,
-    range: TextRange,
 ) -> Result<Type<'db>, UnsupportedComparisonError<'db>> {
-    let db = context.db();
-    let env = &context.program_environment();
+    let db = context.db;
+    let env = context.env;
 
     if let Some(key) = left.as_string_literal()
         && let Some(typed_dict) = right.as_typed_dict()
@@ -1653,7 +1668,7 @@ fn infer_membership_test_comparison<'db>(
             }
 
             let truthiness = ty.try_bool(db, env).unwrap_or_else(|err| {
-                err.report_diagnostic(context, range);
+                (context.report)(&err);
                 err.fallback_truthiness()
             });
 
@@ -1675,15 +1690,14 @@ fn infer_membership_test_comparison<'db>(
 /// basically it's based on cpython's `tuple_richcompare`
 /// see `<https://github.com/python/cpython/blob/9d6366b60d01305fc5e45100e0cd13e358aa397d/Objects/tupleobject.c#L637>`
 fn infer_tuple_rich_comparison<'db>(
-    context: &InferContext<'db, '_>,
+    context: &ComparisonContext<'db, '_>,
     left: &TupleSpec<'db>,
     op: RichCompareOperator,
     right: &TupleSpec<'db>,
-    range: TextRange,
     visitor: &BinaryComparisonVisitor<'db>,
 ) -> Result<Type<'db>, UnsupportedComparisonError<'db>> {
-    let db = context.db();
-    let env = &context.program_environment();
+    let db = context.db;
+    let env = context.env;
     match (left, right) {
         // Both fixed-length: perform full lexicographic comparison.
         (TupleSpec::Fixed(left), TupleSpec::Fixed(right)) => {
@@ -1692,7 +1706,7 @@ fn infer_tuple_rich_comparison<'db>(
 
             let mut builder = UnionBuilder::new(db, env);
             let soundness_policy = ComparisonSoundnessPolicy::from_analysis_settings(
-                db.analysis_settings(context.file()),
+                db.analysis_settings(context.file),
             );
             let mut equality = ContainerElementEqualityEvaluator::new(db, env, soundness_policy);
 
@@ -1702,7 +1716,7 @@ fn infer_tuple_rich_comparison<'db>(
                     .unwrap_or_else(|err| {
                         // TODO: We should, whenever possible, pass the range of the left and right elements
                         //   instead of the range of the whole tuple.
-                        err.report_diagnostic(context, range);
+                        (context.report)(&err);
                         Truthiness::Ambiguous
                     });
 
@@ -1728,7 +1742,6 @@ fn infer_tuple_rich_comparison<'db>(
                                 l_ty,
                                 NonIdentityOperator::Rich(op),
                                 r_ty,
-                                range,
                                 visitor,
                             )?,
                             // For `==` and `!=`, the equality evaluator has already determined
@@ -1788,7 +1801,6 @@ fn infer_tuple_rich_comparison<'db>(
                     l_ty,
                     NonIdentityOperator::Rich(op),
                     r_ty,
-                    range,
                     visitor,
                 )?);
                 Ok::<_, UnsupportedComparisonError<'db>>(())

@@ -196,7 +196,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         });
         self.validate_unpacked_typed_dict_kwargs(parameters);
 
-        self.infer_scope_body(&function.body);
+        if !self.try_reuse_body(function) {
+            self.infer_scope_body(&function.body);
+        }
 
         if let Some(returns) = function.returns.as_deref() {
             // An implicit return already satisfies a literal None annotation, regardless

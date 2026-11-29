@@ -20,7 +20,7 @@ use salsa::Database as _;
 use salsa::plumbing::AsId;
 use ty_python_core::definition::Definition;
 use ty_python_core::program::Program;
-use ty_python_core::scope::FileScopeId;
+use ty_python_core::scope::{FileScopeId, NodeWithScopeRef};
 use ty_python_core::{
     ProgramFile, TestProgramDb as _, global_scope, place_table, semantic_index, use_def_map,
 };
@@ -1202,6 +1202,198 @@ fn redundant_cast_without_closing_parenthesis() -> anyhow::Result<()> {
 }
 
 // Incremental inference tests
+fn body_query_ran(db: &mut TestDb) -> bool {
+    let events = db.take_salsa_events();
+    find_will_execute_event_by_name(db, "infer_reusable_body", None, &events).is_some()
+}
+
+#[test]
+fn reusable_body_uses_current_nodes_and_diagnostic_ranges() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    let source = r#"class Item:
+    value: int
+    label: str
+
+def sibling():
+    pass
+
+def compare(left: Item, right: Item) -> str:
+    """Compare the values."""
+    return left.value == right.value
+"#;
+    db.write_file(path, source)?;
+    let file = system_path_to_file(&db, path)?;
+    db.open_file(file);
+    let mismatch = &["Return type does not match returned value"];
+    assert_file_diagnostics(&db, path, mismatch);
+    assert!(body_query_ran(&mut db));
+
+    // Change both the byte offsets and the node indices in the unchanged function.
+    let source = source.replace("pass", "text = '雪'\n    return len(text)");
+    db.write_file(path, &source)?;
+    let main = program_file(&db, file);
+    let diagnostics = check_types(&db, main);
+    assert_diagnostic_messages(&diagnostics, mismatch);
+    let expression = "left.value == right.value";
+    let diagnostic = &diagnostics[0];
+    assert_eq!(&source[diagnostic.range().unwrap()], expression);
+    let annotation = diagnostic.annotations()[1].get_span().range().unwrap();
+    assert_eq!(annotation.start().to_usize(), source.rfind("str").unwrap());
+    assert_eq!(&source[annotation], "str");
+
+    let module = parsed_module(&db, main.python_file(&db)).load(&db);
+    let function = module.syntax().body[2].as_function_def_stmt().unwrap();
+    let ret = function.body[1].as_return_stmt().unwrap();
+    let comparison = ret.value.as_ref().unwrap().as_compare_expr().unwrap();
+    let scope = semantic_index(&db, main).node_scope(NodeWithScopeRef::Function(function));
+    let types = infer_complete_scope_types(&db, scope.to_scope_id(&db, main));
+    assert_eq!(
+        types.expression_type(&comparison.operands[0]),
+        KnownClass::Int.to_instance(&db, &db.program_environment())
+    );
+    assert!(!body_query_ran(&mut db));
+
+    db.write_file(path, source.replace(expression, "left.label"))?;
+    assert_file_diagnostics(&db, path, &[]);
+    assert!(body_query_ran(&mut db));
+    db.write_file(path, source.replace(expression, "left.value"))?;
+    assert_file_diagnostics(&db, path, mismatch);
+    assert!(body_query_ran(&mut db));
+    Ok(())
+}
+
+#[test]
+fn reusable_body_tracks_local_and_imported_member_types() -> anyhow::Result<()> {
+    let path = "/src/main.py";
+    let function = "def read(item: Alias) -> int: return item.value";
+    for imported in [false, true] {
+        let mut db = setup_db();
+        let class = "class Item: value: int";
+        let (definition_path, source) = if imported {
+            db.write_file(path, format!("from model import Item as Alias\n{function}"))?;
+            ("/src/model.py", class.to_owned())
+        } else {
+            (path, format!("{class}\nAlias = Item\n{function}"))
+        };
+        db.write_file(definition_path, &source)?;
+        db.open_file(system_path_to_file(&db, path)?);
+        assert_file_diagnostics(&db, path, &[]);
+        assert!(body_query_ran(&mut db));
+
+        db.write_file(definition_path, source.replace("value: int", "value: str"))?;
+        assert_file_diagnostics(&db, path, &["Return type does not match returned value"]);
+        assert!(body_query_ran(&mut db));
+    }
+    Ok(())
+}
+
+#[test]
+fn reusable_body_tracks_rebound_globals() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    let source = "value = 1\ndef read() -> int: return value";
+    db.write_file(path, source)?;
+    db.open_file(system_path_to_file(&db, path)?);
+    assert_file_diagnostics(&db, path, &[]);
+    assert!(body_query_ran(&mut db));
+
+    db.write_file(path, source.replace("= 1", "= 'x'"))?;
+    assert_file_diagnostics(&db, path, &["Return type does not match returned value"]);
+    assert!(body_query_ran(&mut db));
+    Ok(())
+}
+
+#[test]
+fn reusable_body_keeps_string_literal_completion_context_current() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    let source = "from typing import Literal\ndef fruit() -> Literal['apple']: return 'apple'";
+    db.write_file(path, source)?;
+    let file = system_path_to_file(&db, path)?;
+    db.open_file(file);
+    assert_file_diagnostics(&db, path, &[]);
+    assert!(body_query_ran(&mut db));
+
+    db.write_file(path, source.replace("['apple']", "['orange']"))?;
+    assert_file_diagnostics(&db, path, &["Return type does not match returned value"]);
+    let main = program_file(&db, file);
+    let module = parsed_module(&db, main.python_file(&db)).load(&db);
+    let function = module.syntax().body[1].as_function_def_stmt().unwrap();
+    let ret = function.body[0].as_return_stmt().unwrap();
+    let scope = semantic_index(&db, main).node_scope(NodeWithScopeRef::Function(function));
+    let types = infer_complete_scope_types(&db, scope.to_scope_id(&db, main));
+    let expected = types.try_expected_type(ret.value.as_deref().unwrap());
+    assert_eq!(
+        expected
+            .and_then(Type::as_string_literal)
+            .map(|literal| literal.value(&db)),
+        Some("orange")
+    );
+    assert!(!body_query_ran(&mut db));
+    Ok(())
+}
+
+#[test]
+fn reusable_body_fallback_uses_current_suppressions() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    db.write_dedented(
+        "/src/model.py",
+        r#"
+        class NotBoolable:
+            __bool__: None = None
+
+        class Item:
+            def __eq__(self, other) -> NotBoolable:
+                return NotBoolable()
+        "#,
+    )?;
+    db.write_file(path, "")?;
+    let file = system_path_to_file(&db, path)?;
+    db.open_file(file);
+    for (source, lint, expression) in [
+        (
+            "def read(item: int): return item.missing",
+            "missing-attribute",
+            "item.missing",
+        ),
+        (
+            "from model import Item\ndef differs(x: tuple[Item], y: tuple[Item]) -> bool: return x != y",
+            "unsupported-bool-conversion",
+            "x != y",
+        ),
+    ] {
+        db.write_file(path, format!("{source}  # ty: ignore[{lint}]"))?;
+        assert_file_diagnostics(&db, path, &[]);
+        assert!(body_query_ran(&mut db));
+
+        let source = format!("# 雪\n{source}");
+        db.write_file(path, &source)?;
+        let diagnostics = check_types(&db, program_file(&db, file));
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].name(), lint);
+        assert_eq!(&source[diagnostics[0].range().unwrap()], expression);
+        assert!(!body_query_ran(&mut db));
+    }
+    Ok(())
+}
+
+#[test]
+fn reusable_body_skips_closed_files_and_multistatement_functions() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_files([
+        ("/src/closed.py", "def f() -> str: return 1"),
+        ("/src/open.py", "def f() -> str:\n    x = 1\n    return x"),
+    ])?;
+    db.open_file(system_path_to_file(&db, "/src/open.py")?);
+    for path in ["/src/closed.py", "/src/open.py"] {
+        assert_file_diagnostics(&db, path, &["Return type does not match returned value"]);
+        assert!(!body_query_ran(&mut db));
+    }
+    Ok(())
+}
+
 #[track_caller]
 fn first_public_binding<'db>(db: &'db TestDb, file: File, name: &str) -> Definition<'db> {
     let scope = global_scope(db, program_file(db, file));
