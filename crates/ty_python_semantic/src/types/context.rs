@@ -287,6 +287,16 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
             && !self.is_in_no_type_check()
     }
 
+    /// Separate diagnostics while resolving the inputs of a lowered body. Their position in
+    /// the diagnostic stream is determined by the original evaluation order.
+    pub(super) fn take_diagnostics(&mut self) -> TypeCheckDiagnostics {
+        std::mem::take(self.diagnostics.get_mut())
+    }
+
+    pub(super) fn append_diagnostics(&mut self, diagnostics: &TypeCheckDiagnostics) {
+        self.diagnostics.get_mut().extend(diagnostics);
+    }
+
     pub(super) fn has_diagnostics(&self) -> bool {
         !self.diagnostics.borrow().is_empty()
     }

@@ -24,7 +24,7 @@ enum BinaryExpressionOperandTypes<'db> {
     TypedDictResult(Type<'db>),
 }
 
-type BinaryExpressionVisitor<'db> =
+pub(super) type BinaryExpressionVisitor<'db> =
     CycleDetector<'db, ast::Operator, (Type<'db>, ast::Operator, Type<'db>), Option<Type<'db>>, 1>;
 
 fn is_union_type_operand(ty: Type<'_>) -> bool {
@@ -447,6 +447,64 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         })
     }
 
+    /// Raise a diagnostic if the given type cannot be divided by zero.
+    ///
+    /// Expects the resolved type of the left side of the binary expression.
+    pub(super) fn check_division_by_zero(
+        &self,
+        node: AnyNodeRef<'_>,
+        op: ast::Operator,
+        left: Type<'db>,
+    ) -> bool {
+        let db = self.db();
+        if !is_numeric_operand(db, left) {
+            return false;
+        }
+
+        let (op, by_zero) = match op {
+            ast::Operator::Div => ("divide", "by zero"),
+            ast::Operator::FloorDiv => ("floor divide", "by zero"),
+            ast::Operator::Mod => ("reduce", "modulo zero"),
+            _ => return false,
+        };
+
+        if let Some(builder) = self.context.report_lint(&DIVISION_BY_ZERO, node) {
+            builder.into_diagnostic(format_args!(
+                "Cannot {op} object of type `{}` {by_zero}",
+                left.display(db, self.program_environment())
+            ));
+        }
+
+        true
+    }
+}
+
+pub(super) fn is_numeric_operand(db: &dyn Db, left: Type<'_>) -> bool {
+    match left {
+        Type::LiteralValue(literal)
+            if matches!(
+                literal.kind(),
+                LiteralValueTypeKind::Bool(_) | LiteralValueTypeKind::Int(_)
+            ) => {}
+        Type::NominalInstance(instance)
+            if matches!(
+                instance.known_class(db),
+                Some(KnownClass::Float | KnownClass::Int | KnownClass::Bool)
+            ) => {}
+        _ => return false,
+    }
+
+    true
+}
+
+/// The operator rules need types and the program environment. The ordinary visitor reports
+/// errors at AST nodes, while a lowered function records the same errors at body-local offsets.
+pub(super) trait BinaryContext<'db, Node: Copy> {
+    fn db(&self) -> &'db dyn Db;
+    fn program_environment(&self) -> &ProgramEnvironment<'db>;
+    fn check_division_by_zero(&self, node: Node, op: ast::Operator, left: Type<'db>) -> bool;
+    fn union_operand_types(&self, operands: [Type<'db>; 2]) -> Option<Type<'db>>;
+
     /// Collect deprecations from the selected operator methods while reusing cached resolution.
     fn infer_binary_dunder(
         &self,
@@ -470,9 +528,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
     /// Infer the result type and collect deprecated methods for the enclosing operation.
     /// The caller reports them together after expanding union operands and in-place fallbacks.
-    pub(super) fn infer_binary_expression_type(
-        &mut self,
-        node: AnyNodeRef<'_>,
+    fn infer_binary_expression_type(
+        &self,
+        node: Node,
         left_ty: Type<'db>,
         right_ty: Type<'db>,
         op: ast::Operator,
@@ -490,8 +548,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     }
 
     fn infer_binary_expression_type_impl(
-        &mut self,
-        node: AnyNodeRef<'_>,
+        &self,
+        node: Node,
         left_ty: Type<'db>,
         right_ty: Type<'db>,
         op: ast::Operator,
@@ -648,7 +706,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             {
                 match left_tvar.typevar(db).bound_or_constraints(db, env) {
                     Some(TypeVarBoundOrConstraints::Constraints(constraints)) => {
-                        Self::map_constrained_typevar_constraints(
+                        TypeInferenceBuilder::map_constrained_typevar_constraints(
                             db,
                             env,
                             left_ty,
@@ -675,7 +733,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             (Type::TypeVar(left_tvar), rhs, _) if !rhs.is_type_var() => {
                 match left_tvar.typevar(db).bound_or_constraints(db, env) {
                     Some(TypeVarBoundOrConstraints::Constraints(constraints)) => {
-                        Self::map_constrained_typevar_constraints(
+                        TypeInferenceBuilder::map_constrained_typevar_constraints(
                             db,
                             env,
                             left_ty,
@@ -697,7 +755,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             (lhs, Type::TypeVar(right_tvar), _) if !lhs.is_type_var() => {
                 match right_tvar.typevar(db).bound_or_constraints(db, env) {
                     Some(TypeVarBoundOrConstraints::Constraints(constraints)) => {
-                        Self::map_constrained_typevar_constraints(
+                        TypeInferenceBuilder::map_constrained_typevar_constraints(
                             db,
                             env,
                             right_ty,
@@ -910,7 +968,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         let lhs = lhs.value(db);
                         let rhs = rhs.value(db);
                         let new_length = lhs.len().saturating_add(rhs.len());
-                        let ty = if new_length <= Self::MAX_STRING_LITERAL_SIZE {
+                        let ty = if new_length <= TypeInferenceBuilder::MAX_STRING_LITERAL_SIZE {
                             Type::bytes_literal(db, &[lhs, rhs].concat())
                         } else {
                             KnownClass::Bytes.to_instance(db, env)
@@ -926,7 +984,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         let lhs_value = lhs.value(db);
                         let rhs_value = rhs.value(db);
                         let new_length = lhs_value.len() + rhs_value.len();
-                        let ty = if new_length <= Self::MAX_STRING_LITERAL_SIZE {
+                        let ty = if new_length <= TypeInferenceBuilder::MAX_STRING_LITERAL_SIZE {
                             let mut value = CompactString::with_capacity(new_length);
                             value.push_str(lhs_value);
                             value.push_str(rhs_value);
@@ -958,7 +1016,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         } else if let Ok(n) = usize::try_from(n.as_i64())
                             && let value = s.value(db)
                             && n.checked_mul(value.len()).is_some_and(|new_length| {
-                                new_length <= Self::MAX_STRING_LITERAL_SIZE
+                                new_length <= TypeInferenceBuilder::MAX_STRING_LITERAL_SIZE
                             })
                         {
                             let new_literal = value.repeat(n);
@@ -1128,13 +1186,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     && (is_union_type_operand(right) || right.is_none(db)))
                     || (left.is_none(db) && is_union_type_operand(right)) =>
             {
-                Some(UnionTypeInstance::from_value_expression_types(
-                    db,
-                    [left_ty, right_ty],
-                    self.scope(),
-                    self.typevar_binding_context,
-                    self.inference_flags(),
-                ))
+                self.union_operand_types([left_ty, right_ty])
             }
 
             // We avoid calling `type.__(r)or__`, as typeshed annotates these methods as
@@ -1234,45 +1286,33 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             ) => self.infer_binary_dunder(state, left_ty, op, right_ty),
         }
     }
+}
 
-    /// Raise a diagnostic if the given type cannot be divided by zero.
-    ///
-    /// Expects the resolved type of the left side of the binary expression.
+impl<'db, 'node> BinaryContext<'db, AnyNodeRef<'node>> for TypeInferenceBuilder<'db, '_> {
+    fn db(&self) -> &'db dyn Db {
+        TypeInferenceBuilder::db(self)
+    }
+
+    fn program_environment(&self) -> &ProgramEnvironment<'db> {
+        TypeInferenceBuilder::program_environment(self)
+    }
+
     fn check_division_by_zero(
-        &mut self,
-        node: AnyNodeRef<'_>,
+        &self,
+        node: AnyNodeRef<'node>,
         op: ast::Operator,
         left: Type<'db>,
     ) -> bool {
-        let db = self.db();
-        match left {
-            Type::LiteralValue(literal)
-                if matches!(
-                    literal.kind(),
-                    LiteralValueTypeKind::Bool(_) | LiteralValueTypeKind::Int(_)
-                ) => {}
-            Type::NominalInstance(instance)
-                if matches!(
-                    instance.known_class(db),
-                    Some(KnownClass::Float | KnownClass::Int | KnownClass::Bool)
-                ) => {}
-            _ => return false,
-        }
+        TypeInferenceBuilder::check_division_by_zero(self, node, op, left)
+    }
 
-        let (op, by_zero) = match op {
-            ast::Operator::Div => ("divide", "by zero"),
-            ast::Operator::FloorDiv => ("floor divide", "by zero"),
-            ast::Operator::Mod => ("reduce", "modulo zero"),
-            _ => return false,
-        };
-
-        if let Some(builder) = self.context.report_lint(&DIVISION_BY_ZERO, node) {
-            builder.into_diagnostic(format_args!(
-                "Cannot {op} object of type `{}` {by_zero}",
-                left.display(db, self.program_environment())
-            ));
-        }
-
-        true
+    fn union_operand_types(&self, operands: [Type<'db>; 2]) -> Option<Type<'db>> {
+        Some(UnionTypeInstance::from_value_expression_types(
+            self.db(),
+            operands,
+            self.scope(),
+            self.typevar_binding_context,
+            self.inference_flags(),
+        ))
     }
 }

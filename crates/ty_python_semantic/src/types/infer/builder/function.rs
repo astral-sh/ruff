@@ -149,7 +149,7 @@ impl MethodReceiverKind {
 }
 
 /// The type that a return expression must produce for a given annotation.
-fn expected_return_type<'db>(
+pub(super) fn expected_return_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     annotation: Type<'db>,
@@ -196,7 +196,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         });
         self.validate_unpacked_typed_dict_kwargs(parameters);
 
-        self.infer_scope_body(&function.body);
+        let accepted_return = match self.try_infer_lowered_body(function) {
+            Ok(accepted) => accepted,
+            Err(()) => {
+                self.infer_scope_body(&function.body);
+                None
+            }
+        };
 
         if let Some(returns) = function.returns.as_deref() {
             // An implicit return already satisfies a literal None annotation, regardless
@@ -362,7 +368,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         _ => Some(ty_range),
                     })
             {
-                if !accepts(return_statement.ty, TypeRelation::Assignability) {
+                if accepted_return != Some(return_statement.ty)
+                    && !accepts(return_statement.ty, TypeRelation::Assignability)
+                {
                     report_invalid_explicit_return(
                         &self.context,
                         return_statement.range,

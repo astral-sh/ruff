@@ -104,7 +104,7 @@ use crate::types::generics::{
     GenericContext, Specialization, SpecializationBuilder, bind_typevar, typing_self,
 };
 use crate::types::infer::builder::binary_expressions::{
-    BinaryInferenceState, has_in_place_operator,
+    BinaryContext, BinaryInferenceState, has_in_place_operator,
 };
 use crate::types::infer::builder::expression_map::ExpressionMap;
 use crate::types::infer::builder::named_tuple::NamedTupleKind;
@@ -180,6 +180,7 @@ mod annotation_expression;
 mod attribute_assignment;
 mod awaitable;
 mod binary_expressions;
+mod body;
 mod class;
 mod dict;
 mod dynamic_class;
@@ -5737,10 +5738,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    fn infer_return_statement(&mut self, ret: &ast::StmtReturn) {
+    fn return_type_context(&self, ret: &ast::StmtReturn) -> TypeContext<'db> {
         let db = self.db();
         let env = self.program_environment();
-        let tcx = if ret.value.is_some() {
+        if ret.value.is_some() {
             nearest_enclosing_function(db, self.index, self.scope()).map_or_default(|func| {
                 // When inferring expressions within a function body,
                 // the expected type passed should be the "raw" type,
@@ -5770,7 +5771,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             })
         } else {
             TypeContext::default()
-        };
+        }
+    }
+
+    fn infer_return_statement(&mut self, ret: &ast::StmtReturn) {
+        let db = self.db();
+        let env = self.program_environment();
+        let tcx = self.return_type_context(ret);
         if let Some(ty) = self.infer_optional_expression(ret.value.as_deref(), tcx) {
             let range = ret
                 .value
@@ -7445,21 +7452,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn apply_type_context(
         &mut self,
         expression: &ast::Expr,
-        mut ty: Type<'db>,
+        ty: Type<'db>,
         tcx: TypeContext<'db>,
     ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
-        // Avoid promoting explicitly annotated literal values.
-        if let Type::LiteralValue(literal) = ty
-            && let Some(tcx) = tcx.expected_type()
-            && let literal_tcx @ (Type::Union(_) | Type::LiteralValue(_)) = tcx
-                .resolve_type_alias(db)
-                .filter_union(db, env, |ty| ty.as_literal_value().is_some())
-            && ty.is_assignable_to(db, env, literal_tcx)
-        {
-            ty = Type::LiteralValue(literal.to_unpromotable());
-        }
+        let ty = apply_literal_context(db, env, ty, tcx);
 
         if let Some(tcx) = tcx.expected_type()
             && let Some(collection_def) = self.index.unannotated_collection_initializer(expression)
@@ -14311,4 +14309,24 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
 enum BoundOrConstraintsNodes<'ast> {
     Bound(&'ast ast::Expr),
     Constraints(&'ast [ast::Expr]),
+}
+
+fn apply_literal_context<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    mut ty: Type<'db>,
+    tcx: TypeContext<'db>,
+) -> Type<'db> {
+    // Avoid promoting explicitly annotated literal values.
+    if let Type::LiteralValue(literal) = ty
+        && let Some(tcx) = tcx.expected_type()
+        && let literal_tcx @ (Type::Union(_) | Type::LiteralValue(_)) = tcx
+            .resolve_type_alias(db)
+            .filter_union(db, env, |ty| ty.as_literal_value().is_some())
+        && ty.is_assignable_to(db, env, literal_tcx)
+    {
+        ty = Type::LiteralValue(literal.to_unpromotable());
+    }
+
+    ty
 }

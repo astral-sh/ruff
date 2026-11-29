@@ -2905,3 +2905,95 @@ fn call_type_doesnt_rerun_when_only_callee_changed() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn lowered_body_reuses_moved_sibling_and_rechecks_inputs() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    let body = "def scaled(x: int) -> int:\n    offset = x + factor\n    return offset * 2\n";
+    let query = "infer_lowered_body";
+    db.write_file(path, format!("{body}factor = 2\ndef other(): return 1\n"))?;
+    assert_file_diagnostics(&db, path, &[]);
+    let events = db.take_salsa_events();
+    assert!(find_will_execute_event_by_name(&db, query, None, &events).is_some());
+
+    db.write_file(
+        path,
+        format!("def added(): return 0\n\n{body}factor = 2\ndef other(): return 7\n"),
+    )?;
+    assert_file_diagnostics(&db, path, &[]);
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, query, None, &events);
+
+    db.write_file(path, format!("{body}factor = 'bad'\n"))?;
+    assert_file_diagnostics(&db, path, &["Unsupported `+` operation"]);
+    let events = db.take_salsa_events();
+    assert!(find_will_execute_event_by_name(&db, query, None, &events).is_some());
+    Ok(())
+}
+
+#[test]
+fn lowered_body_tracks_missing_and_captured_names() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    let src =
+        "def outer(x: int):\n    def inner() -> int:\n        return x + later\n    return inner\n";
+    db.write_file(path, src)?;
+    assert_file_diagnostics(&db, path, &["Name `later` used when not defined"]);
+    db.write_file(path, format!("{src}later = 1\n"))?;
+    assert_file_diagnostics(&db, path, &[]);
+    db.write_file(
+        path,
+        format!("{}later = 1\n", src.replace("x: int", "x: str")),
+    )?;
+    let file = system_path_to_file(&db, path)?;
+    assert!(!check_types(&db, program_file(&db, file)).is_empty());
+    db.write_file(path, src)?;
+    assert_file_diagnostics(&db, path, &["Name `later` used when not defined"]);
+    Ok(())
+}
+
+#[test]
+fn lowered_body_reprojects_suppression_and_recovers_after_parse_error() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    let src = "def bad(x: int):\n    return x + 's'";
+    db.write_file(path, src)?;
+    let file = system_path_to_file(&db, path)?;
+    assert_eq!(check_types(&db, program_file(&db, file)).len(), 1);
+    db.clear_salsa_events();
+    db.write_file(
+        path,
+        format!("\n\n{src}  # ty: ignore[unsupported-operator]\n"),
+    )?;
+    assert_file_diagnostics(&db, path, &[]);
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, "infer_lowered_body", None, &events);
+    db.write_file(path, "def bad(x: int):\n    return x + (\n")?;
+    let _ = check_types(&db, program_file(&db, file));
+    db.write_file(path, src)?;
+    assert_eq!(check_types(&db, program_file(&db, file)).len(), 1);
+    Ok(())
+}
+
+#[test]
+fn lowered_body_executes_only_changed_arithmetic() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    let source = "def left(x: int) -> int:\n    return x + 1\n\ndef right(y: int) -> int:\n    return (y - 3) * 2\n";
+    db.write_file(path, source)?;
+    assert_file_diagnostics(&db, path, &[]);
+    db.clear_salsa_events();
+    db.write_file(path, source.replace("x + 1", "x + 12345"))?;
+    assert_file_diagnostics(&db, path, &[]);
+    let events = db.take_salsa_events();
+    let executed = events
+        .iter()
+        .filter(|event| {
+            matches!(event.kind, salsa::EventKind::WillExecute { database_key }
+            if db.ingredient_debug_name(database_key.ingredient_index()) == "infer_lowered_body")
+        })
+        .count();
+    assert_eq!(executed, 1);
+    Ok(())
+}
