@@ -8438,6 +8438,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         infer_elt_expression: &mut dyn FnMut(&mut Self, ArgExpr<'db, 'expr>) -> Type<'db>,
         tcx: TypeContext<'db>,
     ) -> Option<Type<'db>> {
+        const MAX_SCALAR_BOUNDS: usize = 4;
+
         let db = self.db();
         let env = self.program_environment();
 
@@ -8712,7 +8714,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // For the bundled collections, promoted builtin literals contribute independent
         // lower bounds. Keep a small prefix in source order so we can replay it if a later
         // element needs the general solver. Never buffer expressions or infer them twice.
-        const MAX_SCALAR_BOUNDS: usize = 4;
         let mut scalar_bounds = (tcx.expected_type().is_none()
             && !has_dict_unpack
             && class.body_scope(db).file(db).path(db).is_vendored_path())

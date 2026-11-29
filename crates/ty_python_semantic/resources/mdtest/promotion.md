@@ -109,6 +109,7 @@ reveal_type({"enabled": False, "name": "fr", "alias": "fr-ca"})  # revealed: dic
 reveal_type({"enabled": True, "count": 3})  # revealed: dict[str, int]
 reveal_type([b"bytes", "text", 4])  # revealed: list[bytes | str | int]
 reveal_type({"first", "second", 1})  # revealed: set[str | int]
+reveal_type([1, "a", 2, "b", 3, b"c"])  # revealed: list[int | str | bytes]
 ```
 
 If a later element adds a different kind of bound, we keep the earlier bounds in source order. A
