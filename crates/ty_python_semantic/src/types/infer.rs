@@ -63,7 +63,7 @@ use crate::types::{
 use crate::{Db, FxIndexSet};
 
 use builder::TypeInferenceBuilder;
-pub(super) use comparisons::UnsupportedComparisonError;
+pub(super) use comparisons::{RichCompareOperator, UnsupportedComparisonError};
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::expression::{Expression, ExpressionKind};
 use ty_python_core::scope::ScopeId;
