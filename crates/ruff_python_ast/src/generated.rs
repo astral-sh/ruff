@@ -4735,6 +4735,53 @@ impl Stmt {
     }
 }
 
+impl Stmt {
+    /// Records this root and its concrete index, then visits its children in source order.
+    /// This combines index lookup and traversal in one match and skips the visitor's
+    /// `enter_node` and `leave_node` hooks for this root.
+    pub fn visit_indexed_source_order<'a, V>(
+        &'a self,
+        visitor: &mut V,
+        record: impl FnOnce(&mut V, &'a Self, &crate::AtomicNodeIndex),
+    ) where
+        V: SourceOrderVisitor<'a> + ?Sized,
+    {
+        macro_rules! visit {
+            ($node:ident) => {{
+                record(visitor, self, &$node.node_index);
+                $node.visit_source_order(visitor);
+            }};
+        }
+        match self {
+            Self::FunctionDef(node) => visit!(node),
+            Self::ClassDef(node) => visit!(node),
+            Self::Return(node) => visit!(node),
+            Self::Delete(node) => visit!(node),
+            Self::TypeAlias(node) => visit!(node),
+            Self::Assign(node) => visit!(node),
+            Self::AugAssign(node) => visit!(node),
+            Self::AnnAssign(node) => visit!(node),
+            Self::For(node) => visit!(node),
+            Self::While(node) => visit!(node),
+            Self::If(node) => visit!(node),
+            Self::With(node) => visit!(node),
+            Self::Match(node) => visit!(node),
+            Self::Raise(node) => visit!(node),
+            Self::Try(node) => visit!(node),
+            Self::Assert(node) => visit!(node),
+            Self::Import(node) => visit!(node),
+            Self::ImportFrom(node) => visit!(node),
+            Self::Global(node) => visit!(node),
+            Self::Nonlocal(node) => visit!(node),
+            Self::Expr(node) => visit!(node),
+            Self::Pass(node) => visit!(node),
+            Self::Break(node) => visit!(node),
+            Self::Continue(node) => visit!(node),
+            Self::IpyEscapeCommand(node) => visit!(node),
+        }
+    }
+}
+
 impl Expr {
     #[allow(unused)]
     pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
@@ -4775,6 +4822,61 @@ impl Expr {
             Expr::Tuple(node) => node.visit_source_order(visitor),
             Expr::Slice(node) => node.visit_source_order(visitor),
             Expr::IpyEscapeCommand(node) => node.visit_source_order(visitor),
+        }
+    }
+}
+
+impl Expr {
+    /// Records this root and its concrete index, then visits its children in source order.
+    /// This combines index lookup and traversal in one match and skips the visitor's
+    /// `enter_node` and `leave_node` hooks for this root.
+    pub fn visit_indexed_source_order<'a, V>(
+        &'a self,
+        visitor: &mut V,
+        record: impl FnOnce(&mut V, &'a Self, &crate::AtomicNodeIndex),
+    ) where
+        V: SourceOrderVisitor<'a> + ?Sized,
+    {
+        macro_rules! visit {
+            ($node:ident) => {{
+                record(visitor, self, &$node.node_index);
+                $node.visit_source_order(visitor);
+            }};
+        }
+        match self {
+            Self::BoolOp(node) => visit!(node),
+            Self::Named(node) => visit!(node),
+            Self::BinOp(node) => visit!(node),
+            Self::UnaryOp(node) => visit!(node),
+            Self::Lambda(node) => visit!(node),
+            Self::If(node) => visit!(node),
+            Self::Dict(node) => visit!(node),
+            Self::Set(node) => visit!(node),
+            Self::ListComp(node) => visit!(node),
+            Self::SetComp(node) => visit!(node),
+            Self::DictComp(node) => visit!(node),
+            Self::Generator(node) => visit!(node),
+            Self::Await(node) => visit!(node),
+            Self::Yield(node) => visit!(node),
+            Self::YieldFrom(node) => visit!(node),
+            Self::Compare(node) => visit!(node),
+            Self::Call(node) => visit!(node),
+            Self::FString(node) => visit!(node),
+            Self::TString(node) => visit!(node),
+            Self::StringLiteral(node) => visit!(node),
+            Self::BytesLiteral(node) => visit!(node),
+            Self::NumberLiteral(node) => visit!(node),
+            Self::BooleanLiteral(node) => visit!(node),
+            Self::NoneLiteral(node) => visit!(node),
+            Self::EllipsisLiteral(node) => visit!(node),
+            Self::Attribute(node) => visit!(node),
+            Self::Subscript(node) => visit!(node),
+            Self::Starred(node) => visit!(node),
+            Self::Name(node) => visit!(node),
+            Self::List(node) => visit!(node),
+            Self::Tuple(node) => visit!(node),
+            Self::Slice(node) => visit!(node),
+            Self::IpyEscapeCommand(node) => visit!(node),
         }
     }
 }

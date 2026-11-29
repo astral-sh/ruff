@@ -693,11 +693,19 @@ mod indexed {
             T: HasNodeIndex,
             AnyRootNodeRef<'ast>: From<&'ast T>,
         {
+            self.record(node, node.node_index());
+        }
+
+        /// Assign the index on the concrete AST node and keep its enclosing root for lookup.
+        fn record<T>(&mut self, node: &'ast T, index: &AtomicNodeIndex)
+        where
+            AnyRootNodeRef<'ast>: From<&'ast T>,
+        {
             // Only check on write (the maximum is orders of magnitude less than u32::MAX)
             if self.index > self.max_index {
                 self.overflowed = true;
             } else {
-                node.node_index().set(NodeIndex::from(self.index));
+                index.set(NodeIndex::from(self.index));
             }
 
             if let Some(nodes) = &mut self.nodes {
@@ -710,8 +718,7 @@ mod indexed {
     impl<'a> SourceOrderVisitor<'a> for Visitor<'a> {
         #[inline]
         fn visit_stmt(&mut self, stmt: &'a Stmt) {
-            self.visit_node(stmt);
-            walk_stmt(self, stmt);
+            stmt.visit_indexed_source_order(self, Self::record);
         }
 
         #[inline]
@@ -722,8 +729,7 @@ mod indexed {
 
         #[inline]
         fn visit_expr(&mut self, expr: &'a Expr) {
-            self.visit_node(expr);
-            walk_expr(self, expr);
+            expr.visit_indexed_source_order(self, Self::record);
         }
 
         #[inline]

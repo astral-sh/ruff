@@ -506,6 +506,38 @@ def write_owned_enum(out: list[str], ast: Ast) -> None:
             }
         """)
 
+        if group.owned_enum_ty not in {"Stmt", "Expr"}:
+            continue
+
+        out.append(f"impl {group.owned_enum_ty} {{")
+        out.append("""
+            /// Records this root and its concrete index, then visits its children in source order.
+            /// This combines index lookup and traversal in one match and skips the visitor's
+            /// `enter_node` and `leave_node` hooks for this root.
+            pub fn visit_indexed_source_order<'a, V>(
+                &'a self,
+                visitor: &mut V,
+                record: impl FnOnce(&mut V, &'a Self, &crate::AtomicNodeIndex),
+            )
+            where
+                V: SourceOrderVisitor<'a> + ?Sized,
+            {
+                macro_rules! visit {
+                    ($node:ident) => {{
+                        record(visitor, self, &$node.node_index);
+                        $node.visit_source_order(visitor);
+                    }};
+                }
+                match self {
+        """)
+        for node in group.nodes:
+            out.append(f"Self::{node.variant}(node) => visit!(node),")
+        out.append("""
+                }
+            }
+        }
+        """)
+
 
 # ------------------------------------------------------------------------------
 # Ref enum
