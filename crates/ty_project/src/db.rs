@@ -1043,8 +1043,9 @@ mod tests {
             // No event for this sibling yet. The incremental walk must not index it.
             ("/project/packages/other/src/main.py", ""),
         ])?;
+        // Match the walker's native separators in the simulated directory event.
         db.apply_changes(&[ChangeEvent::Created {
-            path: root.join("packages/new"),
+            path: fs.canonicalize(root.join("packages/new"))?,
             kind: crate::watch::CreatedKind::Directory,
         }]);
         let files = project.files(&db);
@@ -1054,7 +1055,8 @@ mod tests {
             "packages/new/src/main.py",
             "packages/new/dist/reincluded.py",
         ] {
-            assert!(files.contains(system_path_to_file(&db, root.join(relative))?));
+            let path = fs.canonicalize(root.join(relative))?;
+            assert!(files.contains(system_path_to_file(&db, path)?));
         }
 
         Ok(())
