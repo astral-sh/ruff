@@ -964,18 +964,26 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::io::Write as _;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::time::{Duration, SystemTime};
+
     use ruff_db::Db as _;
     use ruff_db::files::{FileRootKind, system_path_to_file};
-    use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
+    use ruff_db::source::source_text;
+    use ruff_db::system::{DbWithWritableSystem as _, OsSystem, SystemPathBuf, TestSystem};
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
     use ruff_python_trivia::textwrap::dedent;
+    use salsa::Setter as _;
     use salsa::plumbing::current_revision;
     use ty_module_resolver::list_modules;
     use ty_python_semantic::Db as _;
 
     use crate::db::testing::TestDb;
-    use crate::watch::ChangeEvent;
-    use crate::{Db, ProjectDatabase, ProjectMetadata};
+    use crate::watch::{ChangeEvent, ChangedKind, CreatedKind, DeletedKind};
+    use crate::{CheckMode, Db, ProjectDatabase, ProjectMetadata};
 
     #[test]
     fn checks_use_available_script_environment_without_running_uv() -> anyhow::Result<()> {
@@ -1032,6 +1040,156 @@ mod tests {
         ))]);
 
         assert_eq!(current_revision(&db), revision);
+
+        Ok(())
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Exercise real mtimes and Unix permission changes"
+    )]
+    fn watch_rewrite_then_restore_original_timestamp() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = SystemPathBuf::from_path_buf(temp.path().to_owned()).unwrap();
+        let path = root.join("version.py");
+        let save = |text: &str, seconds: u64| -> anyhow::Result<()> {
+            let mut file = fs::File::create(path.as_std_path())?;
+            file.write_all(text.as_bytes())?;
+            file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))?;
+            Ok(())
+        };
+        let original = "from typing import Literal\nVERSION: Literal[1] = 1\n";
+        let changed = "from typing import Literal\nVERSION: Literal[2] = 2\n";
+        save(original, 100)?;
+        fs::write(
+            root.join("main.py").as_std_path(),
+            "from typing import Literal\nfrom version import VERSION\nv: Literal[1] = VERSION\n",
+        )?;
+        let metadata = ProjectMetadata::new("test", root.clone());
+        let mut db = ProjectDatabase::fallible(metadata, OsSystem::new(&root))?;
+        let event = ChangeEvent::file_content_changed(path.clone());
+        // The first check must run even if a notification arrived before indexing.
+        assert!(!db.apply_watch_changes(std::slice::from_ref(&event)).1);
+        assert!(db.check().is_empty());
+        let file = system_path_to_file(&db, &path)?;
+        let initial = file.revision(&db);
+
+        save(original, 200)?;
+        let (_, reusable) = db.apply_watch_changes(&[event.clone(), event.clone()]);
+        assert!(reusable);
+        assert_ne!(file.revision(&db), initial);
+        assert!(db.check().is_empty());
+
+        // This edit restores the original timestamp and changes only a literal in an import.
+        save(changed, 100)?;
+        assert!(!db.apply_watch_changes(std::slice::from_ref(&event)).1);
+        assert_eq!(file.revision(&db), initial);
+        let diagnostics = db.check();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].id().as_str(), "invalid-assignment");
+
+        save(changed, 300)?;
+        assert!(db.apply_watch_changes(std::slice::from_ref(&event)).1);
+        assert_eq!(db.check(), diagnostics);
+
+        // Without a new revision the old memo is not evidence that the contents match.
+        assert!(!db.apply_watch_changes(std::slice::from_ref(&event)).1);
+
+        #[cfg(unix)]
+        {
+            save(changed, 400)?;
+            let mut permissions = fs::metadata(path.as_std_path())?.permissions();
+            permissions.set_mode(permissions.mode() ^ 0o100);
+            fs::set_permissions(path.as_std_path(), permissions)?;
+            assert!(!db.apply_watch_changes(std::slice::from_ref(&event)).1);
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn watch_replay_requires_every_event_to_be_an_ordinary_rewrite() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        let root = SystemPathBuf::from("/project");
+        let plain = root.join("main.py");
+        let other = root.join("other.pyi");
+        let notebook = root.join("demo.ipynb");
+        let script = root.join("script.py");
+        let notebook_json = r#"{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}"#;
+        let script_text = "# /// script\n# dependencies = []\n# ///\n";
+        fs.write_files_all([
+            (&plain, "x: int = 1"),
+            (&other, "y: str"),
+            (&notebook, notebook_json),
+            (&script, script_text),
+        ])?;
+        let mut db = ProjectDatabase::fallible(ProjectMetadata::new("test", root), system)?;
+        assert!(db.check().is_empty());
+        let changed = |path: &SystemPathBuf| ChangeEvent::file_content_changed(path.clone());
+        fs.touch(&plain)?;
+        fs.touch(&other)?;
+        assert!(
+            db.apply_watch_changes(&[changed(&plain), changed(&other)])
+                .1
+        );
+
+        fs.touch(&plain)?;
+        fs.write_file(&other, "y: int")?;
+        assert!(
+            !db.apply_watch_changes(&[changed(&plain), changed(&other)])
+                .1
+        );
+        assert!(db.check().is_empty());
+
+        fs.touch(&notebook)?;
+        assert!(!db.apply_watch_changes(&[changed(&notebook)]).1);
+        fs.touch(&script)?;
+        let (result, reusable) = db.apply_watch_changes(&[changed(&script)]);
+        assert!(!reusable);
+        assert_eq!(result.scripts_to_synchronize(&db).len(), 1);
+        assert!(
+            !db.apply_watch_changes(&[ChangeEvent::Changed {
+                path: plain.clone(),
+                kind: ChangedKind::FileMetadata,
+            }])
+            .1
+        );
+
+        db.set_check_mode(CheckMode::OpenFiles);
+        fs.touch(&plain)?;
+        assert!(!db.apply_watch_changes(&[changed(&plain)]).1);
+        db.set_check_mode(CheckMode::AllFiles);
+        db.check();
+
+        let file = system_path_to_file(&db, &plain)?;
+        let original = source_text(&db, file);
+        file.set_source_text_override(&mut db).to(Some(original));
+        fs.touch(&plain)?;
+        assert!(!db.apply_watch_changes(&[changed(&plain)]).1);
+        assert!(file.source_text_override(&db).is_none());
+
+        fs.write_file(&plain, [0xff])?;
+        assert!(!db.apply_watch_changes(&[changed(&plain)]).1);
+        assert!(source_text(&db, file).read_error().is_some());
+        fs.write_file(&plain, "x: int = 1")?;
+        assert!(!db.apply_watch_changes(&[changed(&plain)]).1);
+
+        fs.remove_file(&plain)?;
+        let deleted = ChangeEvent::Deleted {
+            path: plain.clone(),
+            kind: DeletedKind::Any,
+        };
+        assert!(!db.apply_watch_changes(&[changed(&plain), deleted]).1);
+        assert!(!db.project().files(&db).contains(file));
+        fs.write_file(&plain, "x: int = 'wrong'")?;
+        let created = ChangeEvent::Created {
+            path: plain,
+            kind: CreatedKind::File,
+        };
+        assert!(!db.apply_watch_changes(&[created]).1);
+        assert_eq!(db.check().len(), 1);
 
         Ok(())
     }

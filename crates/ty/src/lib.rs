@@ -374,6 +374,9 @@ impl MainLoop {
         tracing::debug!("Starting main loop");
 
         let mut revision = 0u64;
+        // Keep only the most recent completed watch result. Diagnostics are shared with the
+        // query cache and can be rendered again after an identical rewrite.
+        let mut watch_diagnostics: Option<Vec<Diagnostic>> = None;
         let uv_sync_wakeups = db.uv_environments().sync_wakeups();
         let (check_sender, check_receiver) = crossbeam_channel::bounded(1);
 
@@ -398,6 +401,7 @@ impl MainLoop {
                     request_check(&check_sender);
                 }
                 MainLoopMessage::CheckWorkspace => {
+                    watch_diagnostics = None;
                     // Synchronization may have started after this request was queued.
                     if db.uv_environments().has_pending_synchronizations() {
                         tracing::debug!("Deferring check until uv synchronization completes");
@@ -552,6 +556,11 @@ impl MainLoop {
                     }
 
                     if self.watcher.is_some() {
+                        if matches!(self.mode, MainLoopMode::Check)
+                            && matches!(exit_status, ExitStatus::Success | ExitStatus::Failure)
+                        {
+                            watch_diagnostics = result.ok();
+                        }
                         continue;
                     }
 
@@ -559,6 +568,7 @@ impl MainLoop {
                 }
 
                 MainLoopMessage::PollUvEnvironments => {
+                    watch_diagnostics = None;
                     let environments = db.uv_environments().clone();
                     let changes = environments.poll_sync(db);
                     if !changes.is_empty() {
@@ -578,14 +588,27 @@ impl MainLoop {
 
                 MainLoopMessage::ApplyChanges(changes) => {
                     revision += 1;
-                    // Automatically cancels any pending queries and waits for them to complete.
-                    let result = db.apply_changes(&changes);
+                    // Applying changes cancels any pending queries and waits for them to complete.
+                    let (result, reusable) = if watch_diagnostics.is_some() {
+                        db.apply_watch_changes(&changes)
+                    } else {
+                        (db.apply_changes(&changes), false)
+                    };
                     self.synchronize_environments(db, &result)?;
 
                     if let Some(watcher) = self.watcher.as_mut() {
                         watcher.update(db);
                     }
 
+                    if reusable
+                        && let Some(diagnostics) = &watch_diagnostics
+                        && !db.uv_environments().has_pending_synchronizations()
+                    {
+                        self.write_diagnostics(db, diagnostics, None)?;
+                        continue;
+                    }
+
+                    watch_diagnostics = None;
                     request_check(&check_sender);
                 }
                 MainLoopMessage::Exit => {

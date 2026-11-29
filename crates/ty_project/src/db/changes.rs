@@ -1,14 +1,15 @@
-use crate::db::{Db, ProjectDatabase};
+use crate::db::{CheckMode, Db, ProjectDatabase};
 use crate::script::script_tag;
-use crate::watch::{ChangeEvent, CreatedKind, DeletedKind};
+use crate::watch::{ChangeEvent, ChangedKind, CreatedKind, DeletedKind};
 use crate::{GlobFilterCheckMode, ProjectMetadata, ProjectReloadResult, UvWorkspace};
 use std::collections::BTreeSet;
 
 use crate::walk::{ProjectFilesWalker, create_walker_builder};
 use ruff_db::Db as _;
 use ruff_db::files::{File, Files, system_path_to_file};
+use ruff_db::source::{is_notebook, source_text};
 use ruff_db::system::{SystemPath, SystemPathBuf};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ty_module_resolver::system_module_search_paths;
 use ty_python_core::program::FallibleStrategy;
 use ty_python_semantic::{PythonEnvironment, VirtualEnvironmentCandidates};
@@ -90,6 +91,87 @@ impl ChangedFiles {
 }
 
 impl ProjectDatabase {
+    /// Applies a watch batch and reports whether the previous check's diagnostics are still valid.
+    ///
+    /// Only use this after completing a whole-project check. Before adding an ordinary file to
+    /// the index, the walker calls `script_tag`, which memoizes its source text. This lets us
+    /// read the previous text even if the file has already been overwritten on disk.
+    ///
+    /// Synchronize the physical revision even for an identical rewrite. A later edit may restore
+    /// the original timestamp. Other consumers can continue to use [`Self::apply_changes`].
+    pub fn apply_watch_changes(&mut self, changes: &[ChangeEvent]) -> (ChangeResult, bool) {
+        let previous = (|| {
+            if self.project().check_mode(self) != CheckMode::AllFiles {
+                return None;
+            }
+            let crate::files::Index::Indexed(index) = self.project().file_set(self).get() else {
+                return None;
+            };
+            if !index.diagnostics().is_empty() || changes.is_empty() {
+                return None;
+            }
+
+            let mut previous = FxHashMap::default();
+            for change in changes {
+                let ChangeEvent::Changed {
+                    path,
+                    kind: ChangedKind::FileContent,
+                } = change
+                else {
+                    return None;
+                };
+                if !matches!(path.extension(), Some("py" | "pyi")) {
+                    return None;
+                }
+                let file = self.files().try_system(self, path)?;
+                if previous.contains_key(&file) {
+                    continue;
+                }
+                if !index.contains(file)
+                    || index.scripts().contains(&file)
+                    || !file.exists(self)
+                    || file.source_text_override(self).is_some()
+                    || is_notebook(self, file)
+                {
+                    return None;
+                }
+
+                let source = source_text(self, file);
+                if source.read_error().is_some() {
+                    return None;
+                }
+                previous.insert(file, (file.revision(self), file.permissions(self), source));
+            }
+            Some(previous)
+        })();
+
+        let result = self.apply_changes(changes);
+
+        // A path used for e.g. an explicit configuration file can have a Python extension.
+        // Only accept ordinary changes that are still in the set of changed project files.
+        let reusable = previous.is_some_and(|previous| {
+            let ChangedFiles::Known(changed_files) = &result.changed_files else {
+                return false;
+            };
+            !result.project_changed
+                && result.project_sync_path.is_none()
+                && changed_files.len() == previous.len()
+                && previous
+                    .into_iter()
+                    .all(|(file, (revision, permissions, source))| {
+                        changed_files.contains(&file)
+                        && file.exists(self)
+                        && file.permissions(self) == permissions
+                        // A matching timestamp doesn't establish content equality. Don't
+                        // mistake the old Salsa memo for a fresh read.
+                        && file.revision(self) != revision
+                        && source_text(self, file) == source
+                    })
+        });
+
+        (result, reusable)
+    }
+
     /// Applies file changes to the database.
     ///
     /// Any required uv synchronization is returned in [`ChangeResult`] for the caller to schedule.
