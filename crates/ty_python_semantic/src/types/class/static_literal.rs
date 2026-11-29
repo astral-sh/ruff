@@ -1916,13 +1916,34 @@ impl<'db> StaticClassLiteral<'db> {
         inherited_generic_context: Option<GenericContext<'db>>,
         name: &str,
     ) -> Option<Type<'db>> {
-        self.own_generated_member(
+        self.own_synthesized_member_with_generator(
             db,
             env,
             specialization,
             inherited_generic_context,
             name,
             || CodeGeneratorKind::from_static_class(db, self),
+        )
+    }
+
+    /// Look up synthesized members while allowing the caller to reuse the generator
+    /// classification when it checks many names on this class.
+    pub(in crate::types) fn own_synthesized_member_with_generator(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        specialization: Option<Specialization<'db>>,
+        inherited_generic_context: Option<GenericContext<'db>>,
+        name: &str,
+        code_generator: impl FnOnce() -> Option<CodeGeneratorKind<'db>>,
+    ) -> Option<Type<'db>> {
+        self.own_generated_member(
+            db,
+            env,
+            specialization,
+            inherited_generic_context,
+            name,
+            code_generator,
         )
         .or_else(|| {
             self.implicit_hash(db, env, name)?
