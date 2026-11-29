@@ -5436,6 +5436,31 @@ impl<'db> Type<'db> {
             };
 
             let instance_ty = instance.unwrap_or_else(|| Type::none(db, env));
+
+            // For a built-in property and a valid owner, we can skip binding the two
+            // synthesized `property.__get__` overloads. Restrict this to nominal instances
+            // because some other receivers (e.g. type variable objects) have special
+            // return types. Fall through on failure to preserve the descriptor call error.
+            if let Type::PropertyInstance(property) = ty
+                && property.instance_class(db) == PropertyInstanceClass::Builtin
+                && matches!(instance_ty, Type::NominalInstance(_))
+                && owner.is_assignable_to(db, env, KnownClass::Type.to_instance(db, env))
+            {
+                if instance_ty.is_none(db) {
+                    return descriptor_get_result(ty, AttributeKind::DataDescriptor, None);
+                }
+                if let Some(getter) = property.getter(db)
+                    && let Ok(bindings) =
+                        getter.try_call(db, env, &CallArguments::positional([instance_ty]))
+                {
+                    return descriptor_get_result(
+                        bindings.return_type(db, env),
+                        AttributeKind::DataDescriptor,
+                        None,
+                    );
+                }
+            }
+
             let kind = if ty.is_data_descriptor(db, env) {
                 AttributeKind::DataDescriptor
             } else {
