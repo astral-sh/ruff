@@ -845,6 +845,21 @@ fn infer_binary_type_comparison_inner<'db>(
     range: TextRange,
     visitor: &BinaryComparisonVisitor<'db>,
 ) -> Result<Type<'db>, UnsupportedComparisonError<'db>> {
+    // A dynamic left operand has no nominal class that could give the right operand
+    // priority. None of these right operand types is a subtype of a dynamic type,
+    // either. The left method therefore runs first, accepts any argument, and
+    // returns the same dynamic type. A dynamic *right* operand can still reach a
+    // typed left method, including one with a non-boolean return type.
+    if matches!(op, NonIdentityOperator::Rich(_))
+        && matches!(left, Type::Dynamic(DynamicType::Any | DynamicType::Unknown))
+        && matches!(
+            right,
+            Type::Dynamic(_) | Type::LiteralValue(_) | Type::NominalInstance(_)
+        )
+    {
+        return Ok(left);
+    }
+
     let db = context.db();
     let env = &context.program_environment();
 

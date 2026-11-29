@@ -253,6 +253,30 @@ reveal_type(A() < B())  # revealed: A
 reveal_type(A() > B())  # revealed: A
 ```
 
+## Dynamic comparison operands
+
+With `Any` or `Unknown` on the left, the comparison method accepts the right operand and returns the
+same dynamic type. In the other order a typed method can determine the result. When that method is
+missing, the reflected method on the dynamic operand supplies the result.
+
+```py
+from typing import Any
+
+class Symbol:
+    def __lt__(self, other: object) -> str:
+        return "less"
+
+def compare(dynamic: Any, unknown, symbol: Symbol, either: Symbol | int):
+    reveal_type(dynamic == 0)  # revealed: Any
+    reveal_type(unknown != dynamic)  # revealed: Unknown
+    reveal_type(unknown < symbol)  # revealed: Unknown
+    reveal_type(symbol < unknown)  # revealed: str
+    reveal_type(symbol > dynamic)  # revealed: Any
+    reveal_type(dynamic < either)  # revealed: Any
+    reveal_type(either < dynamic)  # revealed: str | bool
+    reveal_type(unknown in [symbol])  # revealed: bool
+```
+
 ## Operations involving instances of classes inheriting from `Any`
 
 `Any` and `Unknown` represent a set of possible runtime objects, wherein the bounds of the set are
