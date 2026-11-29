@@ -9904,8 +9904,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         {
             let mapping_type = self.expression_type(&keyword.value);
 
+            // Infer the values here even though we only need the keys to validate the unpack.
+            // In `f(**a, **b)`, inferring `b.keys()` before `a.__getitem__` can change
+            // how we resolve a cycle between attributes read by the two methods.
             if mapping_type.as_paramspec_typevar(self.db()).is_some()
-                || mapping_type.unpacked_key_type(db, env).is_some()
+                || mapping_type.unpack_keys_and_items(db, env).is_some()
             {
                 continue;
             }

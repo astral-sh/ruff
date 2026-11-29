@@ -2276,6 +2276,50 @@ def _(headers: Headers):
     retry(**headers)
 ```
 
+### Unpacking mappings with mutually dependent attributes
+
+After `advance`, the second mapping supplies `b={"a": 1}`. Inferring `Current.keys` before
+`Previous.__getitem__` can lose the nested dictionary type when resolving the cycle between
+`previous` and `current`.
+
+```toml
+[analysis]
+return-type-inference = "always"
+```
+
+```py
+class Previous:
+    def __init__(self):
+        self.previous = self.current = {"a": 1}
+
+    def advance(self) -> None:
+        self.previous = self.current
+        self.current = {"b": self.previous}
+
+    def keys(self) -> list[str]:
+        return list(self.previous)
+
+    def __getitem__(self, key: str):
+        return self.previous[key]
+
+state = Previous()
+state.advance()
+
+class Current:
+    def keys(self):
+        return state.current.keys()
+
+    def __getitem__(self, key: str):
+        return state.current[key]
+
+def send(**kwargs: int) -> None: ...
+
+send(
+    **state,
+    **Current(),  # error: [invalid-argument-type]
+)
+```
+
 ### Inferring the return type of a recursive `keys` method
 
 Checking the call inside `keys` asks for the return type of the method being inferred.
