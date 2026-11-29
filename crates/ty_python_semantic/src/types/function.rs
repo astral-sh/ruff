@@ -941,18 +941,16 @@ impl<'db> FunctionLiteral<'db> {
 
     /// Whether every definition is explicitly or implicitly a classmethod.
     fn is_classmethod(self, db: &'db dyn Db) -> bool {
-        if !self.overloaded {
-            return self.last_definition_is_classmethod;
-        }
-        self.all_definitions_match(db, |definition| definition.is_classmethod(db))
+        self.last_definition_is_classmethod
+            && (!self.overloaded
+                || self.all_definitions_match(db, |definition| definition.is_classmethod(db)))
     }
 
     /// Whether every definition is explicitly or implicitly a staticmethod.
     fn is_staticmethod(self, db: &'db dyn Db) -> bool {
-        if !self.overloaded {
-            return self.last_definition_is_staticmethod;
-        }
-        self.all_definitions_match(db, |definition| definition.is_staticmethod(db))
+        self.last_definition_is_staticmethod
+            && (!self.overloaded
+                || self.all_definitions_match(db, |definition| definition.is_staticmethod(db)))
     }
 
     /// Check all overloads and the implementation. During cycle recovery, overload
