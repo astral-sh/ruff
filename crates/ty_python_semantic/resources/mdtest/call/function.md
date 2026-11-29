@@ -24,10 +24,14 @@ def use(callback: Any, other):
     reveal_type(callback())  # revealed: Any
     reveal_type(other(1, mode="x"))  # revealed: Unknown
     reveal_type(other.method(callback(1)))  # revealed: Unknown
+    callback((value := 1), key=reveal_type(value))  # revealed: Literal[1]
 
     callback(needs_int("x"))  # error: [invalid-argument-type]
     callback(key=missing)  # error: [unresolved-reference]
-    callback(*42)  # error: [not-iterable]
+    callback(
+        needs_int("x"),  # error: [invalid-argument-type]
+        *42,  # error: [not-iterable]
+    )
     callback(**42)  # error: [invalid-argument-type]
 ```
 
