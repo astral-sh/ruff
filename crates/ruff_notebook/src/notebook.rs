@@ -1,5 +1,6 @@
 use rand::{RngExt, SeedableRng};
 use serde::Serialize;
+use serde::de::IgnoredAny;
 use serde_json::error::Category;
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -77,6 +78,8 @@ pub struct Notebook {
     valid_code_cells: Vec<u32>,
     /// Flag to indicate if the JSON string of the notebook has a trailing newline.
     trailing_newline: bool,
+    /// A notebook loaded without its outputs must never be written back.
+    read_only: bool,
 }
 
 impl Notebook {
@@ -93,13 +96,81 @@ impl Notebook {
     /// See also the black implementation
     /// <https://github.com/psf/black/blob/69ca0a4c7a365c5f5eea519a90980bab72cab764/src/black/__init__.py#L1017-L1046>
     pub fn from_path(path: &Path) -> Result<Self, NotebookError> {
-        let mut reader = BufReader::new(File::open(path)?);
+        let (reader, trailing_newline) = Self::reader(File::open(path)?)?;
+        Self::from_json(serde_json::from_reader(reader), trailing_newline)
+    }
+
+    fn reader(file: File) -> Result<(BufReader<File>, bool), NotebookError> {
+        let mut reader = BufReader::new(file);
         let trailing_newline = reader.seek(SeekFrom::End(-1)).is_ok_and(|_| {
             let mut buf = [0; 1];
             reader.read_exact(&mut buf).is_ok_and(|()| buf[0] == b'\n')
         });
         reader.rewind()?;
-        Self::from_json(serde_json::from_reader(reader), trailing_newline)
+        Ok((reader, trailing_newline))
+    }
+
+    /// Load a notebook for a read-only check. The result cannot be written back.
+    ///
+    /// Serde buffers each internally tagged cell while it determines the cell type.
+    /// From a byte slice it can borrow unescaped strings (including base64 images)
+    /// while it does so. We then discard each output or attachment when decoding
+    /// the buffered cell, before it becomes part of the cached notebook.
+    pub fn from_path_for_check(path: &Path) -> Result<Self, NotebookError> {
+        // Bound the temporary input buffer per worker on large notebooks.
+        const BUFFER_LIMIT: usize = 16 * 1024 * 1024;
+        Self::from_file_for_check(File::open(path)?, BUFFER_LIMIT)
+    }
+
+    fn from_file_for_check(mut file: File, buffer_limit: usize) -> Result<Self, NotebookError> {
+        let (raw, trailing_newline) = if let Ok(len) = usize::try_from(file.metadata()?.len())
+            && len <= buffer_limit
+        {
+            let mut input = Vec::with_capacity(len);
+            file.read_to_end(&mut input)?;
+            // Reader and slice deserializers can report different positions for
+            // malformed UTF-8. Use the original reader for errors on the same bytes.
+            let raw = serde_json::from_slice::<RawNotebook<IgnoredAny>>(&input)
+                .or_else(|_| serde_json::from_reader(input.as_slice()));
+            (raw, input.ends_with(b"\n"))
+        } else {
+            let (reader, trailing_newline) = Self::reader(file)?;
+            (serde_json::from_reader(reader), trailing_newline)
+        };
+
+        let raw = raw.map(|notebook| RawNotebook {
+            cells: notebook
+                .cells
+                .into_iter()
+                .map(|cell| match cell {
+                    Cell::Code(cell) => Cell::Code(schema::CodeCell {
+                        id: cell.id,
+                        execution_count: cell.execution_count,
+                        metadata: cell.metadata,
+                        source: cell.source,
+                        outputs: Vec::new(),
+                    }),
+                    Cell::Markdown(cell) => Cell::Markdown(schema::MarkdownCell {
+                        id: cell.id,
+                        metadata: cell.metadata,
+                        source: cell.source,
+                        attachments: None,
+                    }),
+                    Cell::Raw(cell) => Cell::Raw(schema::RawCell {
+                        id: cell.id,
+                        metadata: cell.metadata,
+                        source: cell.source,
+                        attachments: None,
+                    }),
+                })
+                .collect(),
+            metadata: notebook.metadata,
+            nbformat: notebook.nbformat,
+            nbformat_minor: notebook.nbformat_minor,
+        });
+        let mut notebook = Self::from_json(raw, trailing_newline)?;
+        notebook.read_only = true;
+        Ok(notebook)
     }
 
     fn from_json(
@@ -194,6 +265,7 @@ impl Notebook {
             cell_offsets,
             valid_code_cells,
             trailing_newline,
+            read_only: false,
         })
     }
 
@@ -478,6 +550,13 @@ impl Notebook {
 
     /// Write the notebook back to the given [`Write`] implementer.
     pub fn write(&self, writer: &mut dyn Write) -> Result<(), NotebookError> {
+        if self.read_only {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "cannot write a notebook loaded without outputs",
+            )
+            .into());
+        }
         // https://github.com/psf/black/blob/69ca0a4c7a365c5f5eea519a90980bab72cab764/src/black/__init__.py#LL1041
         let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
         let mut serializer = serde_json::Serializer::with_formatter(writer, formatter);
@@ -493,7 +572,8 @@ impl Notebook {
 
 impl PartialEq for Notebook {
     fn eq(&self, other: &Self) -> bool {
-        self.trailing_newline == other.trailing_newline
+        self.read_only == other.read_only
+            && self.trailing_newline == other.trailing_newline
             && self.raw == other.raw
             && self.source_code == other.source_code
             && self.cell_offsets == other.cell_offsets
@@ -506,6 +586,7 @@ impl Eq for Notebook {}
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::fs::File;
     use std::path::Path;
 
     use anyhow::Result;
@@ -528,6 +609,42 @@ mod tests {
     fn is_python_notebook(filename: &str, expected: bool) {
         let notebook = Notebook::from_path(&notebook_path(filename)).unwrap();
         assert_eq!(notebook.is_python_notebook(), expected);
+    }
+
+    #[test_case(0)]
+    #[test_case(usize::MAX)]
+    fn read_only_notebook_retains_cell_positions(buffer_limit: usize) -> Result<()> {
+        let path = notebook_path("valid.ipynb");
+        let full = Notebook::from_path(&path)?;
+        let check = Notebook::from_file_for_check(File::open(&path)?, buffer_limit)?;
+
+        assert_eq!(check.source_code(), full.source_code());
+        assert_eq!(check.cell_offsets(), full.cell_offsets());
+        assert_eq!(check.index(), full.index());
+        assert_eq!(check.trailing_newline(), full.trailing_newline());
+        assert_eq!(check.is_python_notebook(), full.is_python_notebook());
+        assert_matches!(&full.cells()[0], Cell::Code(cell) if !cell.outputs.is_empty());
+        assert_matches!(&check.cells()[0], Cell::Code(cell) if cell.outputs.is_empty());
+
+        let mut bytes = Vec::new();
+        assert_matches!(check.clone().write(&mut bytes), Err(NotebookError::Io(_)));
+        assert!(bytes.is_empty());
+        full.write(&mut bytes)?;
+        assert!(!bytes.is_empty());
+        Ok(())
+    }
+
+    #[test_case("invalid_extension.ipynb")]
+    #[test_case("wrong_schema.ipynb")]
+    #[test_case("not_json.ipynb")]
+    fn read_only_notebook_reports_original_errors(filename: &str) -> Result<()> {
+        let path = notebook_path(filename);
+        let error = Notebook::from_path(&path).unwrap_err().to_string();
+        for limit in [0, usize::MAX] {
+            let check = Notebook::from_file_for_check(File::open(&path)?, limit).unwrap_err();
+            assert_eq!(check.to_string(), error);
+        }
+        Ok(())
     }
 
     #[test]
