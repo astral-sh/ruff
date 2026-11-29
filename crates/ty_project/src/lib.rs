@@ -1068,6 +1068,55 @@ enum ProjectFiles<'a> {
     Indexed(files::Indexed<'a>),
 }
 
+/// Spreads the most expensive files across the ranges that Rayon can steal.
+///
+/// Rayon splits an indexed iterator at its midpoint. A newly stolen half starts
+/// at that midpoint, so we put the next most expensive file there and repeat
+/// breadth first. The first file of the left half is already in place.
+fn distribute_by_cost<T: Copy>(files: &mut [T]) {
+    if files.len() < 2 {
+        return;
+    }
+
+    let ordered = files.to_vec();
+    let mut ranges = std::collections::VecDeque::from([(0, files.len())]);
+    let mut next = 1;
+    while let Some((start, end)) = ranges.pop_front() {
+        if end - start < 2 {
+            continue;
+        }
+
+        let mid = start + (end - start) / 2;
+        files[mid] = ordered[next];
+        next += 1;
+        ranges.push_back((start, mid));
+        ranges.push_back((mid, end));
+    }
+}
+
+#[cfg(test)]
+mod distribution_tests {
+    use super::distribute_by_cost;
+
+    #[test]
+    fn each_split_starts_with_a_large_file() {
+        let mut files = [0, 1, 2, 3, 4, 5, 6, 7];
+        distribute_by_cost(&mut files);
+        assert_eq!(files, [0, 4, 2, 5, 1, 6, 3, 7]);
+    }
+
+    #[test]
+    fn every_file_is_visited_once() {
+        for size in 0..=257 {
+            let mut files: Vec<_> = (0..size).collect();
+            let ordered = files.clone();
+            distribute_by_cost(&mut files);
+            files.sort_unstable();
+            assert_eq!(files, ordered);
+        }
+    }
+}
+
 impl<'a> ProjectFiles<'a> {
     fn new(db: &'a dyn Db, project: Project) -> Self {
         match project.check_mode(db) {
@@ -1088,7 +1137,7 @@ impl<'a> ProjectFiles<'a> {
             || !matches!(self, Self::Indexed(_))
             || !db.files().is_frozen()
         {
-            return rayon::iter::Either::Left(files.into_par_iter());
+            return files.into_par_iter();
         }
 
         // A large file started late can leave most workers idle. Discovery has already
@@ -1103,15 +1152,8 @@ impl<'a> ProjectFiles<'a> {
             std::cmp::Reverse(bytes)
         });
 
-        // Rayon splits the work into contiguous ranges. Keep its job granularity
-        // but give each worker the next file when it's ready. The counter only
-        // assigns unique indices into an immutable list.
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        rayon::iter::Either::Right(
-            (0..files.len())
-                .into_par_iter()
-                .map(move |_| files[next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)]),
-        )
+        distribute_by_cost(&mut files);
+        files.into_par_iter()
     }
 
     fn diagnostics(&self) -> &[Diagnostic] {
