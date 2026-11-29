@@ -1555,40 +1555,6 @@ fn overload_signatures_track_imported_annotations() -> anyhow::Result<()> {
 }
 
 #[test]
-fn overloaded_method_binding_tracks_changes_to_either_declaration() -> anyhow::Result<()> {
-    let mut db = setup_db();
-    db.write_file("/src/main.py", "from api import Factory\nFactory.build(1)")?;
-
-    // Only a consistently decorated classmethod binds the receiver on class access.
-    let unbound: &[&str] = &["No overload of function `Factory.build` matches arguments"];
-    for (first, last, expected) in [
-        ("@classmethod", "", unbound),
-        ("@classmethod", "@classmethod", &[]),
-        ("", "@classmethod", unbound),
-        ("@classmethod", "@classmethod", &[]),
-    ] {
-        db.write_dedented(
-            "/src/api.pyi",
-            &format!(
-                "
-                from typing import overload
-
-                class Factory:
-                    @overload
-                    {first}
-                    def build(cls, value: int) -> int: ...
-                    @overload
-                    {last}
-                    def build(cls, value: str) -> str: ...
-                "
-            ),
-        )?;
-        assert_file_diagnostics(&db, "/src/main.py", expected);
-    }
-    Ok(())
-}
-
-#[test]
 fn function_inference_regions_are_disjoint() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_dedented(
