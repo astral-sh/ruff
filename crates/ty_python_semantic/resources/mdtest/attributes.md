@@ -2740,6 +2740,47 @@ class OptionallyInstalled(InstalledBase, metaclass=InstallingMeta): ...
 reveal_type(OptionallyInstalled().installed)  # revealed: int | str
 ```
 
+### Sharing a metaclass across unrelated classes
+
+A descriptor supplied by a metaclass binds to each instance separately. An explicit binding in
+one class also leaves the metaclass's declaration available to the other classes.
+
+```py
+from typing import ClassVar, Literal, TypeVar
+
+T = TypeVar("T")
+
+class Identity:
+    def __get__(self, instance: T, owner: type[T]) -> T:
+        return instance
+
+    def __set__(self, instance: object, value: int) -> None:
+        pass
+
+class BaseMeta(type):
+    field: Identity
+    tag: int
+
+class Meta(BaseMeta): ...
+
+class Left(metaclass=Meta): ...
+class Right(metaclass=Meta): ...
+
+class Explicit(metaclass=Meta):
+    tag: ClassVar[Literal[1]] = 1
+
+left = Left()
+right = Right()
+reveal_type(left.field)  # revealed: Left
+reveal_type(right.field)  # revealed: Right
+reveal_type(left.tag)  # revealed: int
+reveal_type(Explicit().tag)  # revealed: Literal[1]
+reveal_type(right.tag)  # revealed: int
+reveal_type(Left.field)  # revealed: Meta
+left.field = 1  # ok
+right.field = "wrong"  # error: [invalid-assignment]
+```
+
 ## Precedence between class and metaclass attributes
 
 However, the metaclass attribute only takes precedence over a class-level attribute if it is a data
