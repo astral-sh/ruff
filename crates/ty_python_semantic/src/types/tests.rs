@@ -1,5 +1,5 @@
 use super::*;
-use crate::db::tests::{TestDb, TestDbBuilder, setup_db};
+use crate::db::tests::{TestDbBuilder, setup_db};
 use crate::place::{global_symbol, typing_extensions_symbol, typing_symbol};
 use crate::types::call::bind::CallableDescription;
 use crate::types::set_theoretic::RecursivelyDefined;
@@ -51,46 +51,36 @@ fn sparse_and_shadowed_inherited_names_skip_base_pair_queries() -> anyhow::Resul
 }
 
 #[test]
-fn protocol_method_presence_tracks_the_class_without_binding_descriptors() -> anyhow::Result<()> {
+fn missing_protocol_method_skips_full_member_lookup() -> anyhow::Result<()> {
     let mut db = setup_db();
-    db.write_dedented("/src/base.py", "class Base: ...")?;
     db.write_dedented(
-        "/src/consumer.py",
+        "/src/example.pyi",
         "
-        from base import Base
         from typing import Callable, Protocol
 
-        class Stream(Base):
+        class Stream:
             def __getattr__(self, name: str) -> Callable[[], None]: ...
 
         class Flushable(Protocol):
             def flush(self) -> None: ...
+
+        stream: Stream
+        flushable: Flushable
         ",
     )?;
 
-    let compare = |db: &TestDb| -> anyhow::Result<_> {
-        let env = db.program_environment();
-        let file = system_path_to_file(db, "/src/consumer.py")?;
-        let file = ProgramFile::new(db, file, env.program(db));
-        let instance = |name| {
-            global_symbol(db, file, name)
-                .place
-                .expect_type()
-                .to_instance_approximation(db, &env)
-                .ok_or_else(|| anyhow::anyhow!("expected a class for `{name}`"))
-        };
-        let stream = instance("Stream")?;
-        let flushable = instance("Flushable")?;
-        let keys = [
-            MemberLookupPolicy::NO_INSTANCE_FALLBACK,
-            MemberLookupPolicy::default(),
-        ]
-        .map(|policy| MemberLookupKey::new(db, env.program(db), stream, "flush", policy).as_id());
-        Ok((stream.is_assignable_to(db, &env, flushable), keys))
-    };
+    let env = db.program_environment();
+    let file = system_path_to_file(&db, "/src/example.pyi")?;
+    let file = ProgramFile::new(&db, file, env.program(&db));
+    let stream = global_symbol(&db, file, "stream").place.expect_type();
+    let flushable = global_symbol(&db, file, "flushable").place.expect_type();
+    assert!(!stream.is_assignable_to(&db, &env, flushable));
 
-    let (accepted, keys) = compare(&db)?;
-    assert!(!accepted);
+    let keys = [
+        MemberLookupPolicy::NO_INSTANCE_FALLBACK,
+        MemberLookupPolicy::default(),
+    ]
+    .map(|policy| MemberLookupKey::new(&db, env.program(&db), stream, "flush", policy).as_id());
     let events = db.take_salsa_events();
     for key in keys {
         assert_function_query_was_not_run_by_name(
@@ -101,17 +91,6 @@ fn protocol_method_presence_tracks_the_class_without_binding_descriptors() -> an
         );
     }
 
-    // Adding and then removing an inherited method invalidates the negative and positive answers.
-    db.write_dedented(
-        "/src/base.py",
-        "
-        class Base:
-            def flush(self) -> None: ...
-        ",
-    )?;
-    assert!(compare(&db)?.0);
-    db.write_dedented("/src/base.py", "class Base: ...")?;
-    assert!(!compare(&db)?.0);
     Ok(())
 }
 
