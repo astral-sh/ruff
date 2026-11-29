@@ -344,11 +344,11 @@ impl InternedPlaceStateId {
     }
 }
 
-struct PlaceStateInterner {
+struct PlaceStateInterner<'a> {
     interned_bindings: RetainedBindingsBuilder,
-    interned_ids_by_bindings: hashbrown::HashTable<InternedBindingsId>,
+    interned_ids_by_bindings: &'a mut hashbrown::HashTable<InternedBindingsId>,
     interned_declarations: RetainedDeclarationsBuilder,
-    interned_ids_by_declarations: hashbrown::HashTable<InternedDeclarationsId>,
+    interned_ids_by_declarations: &'a mut hashbrown::HashTable<InternedDeclarationsId>,
     // Undeclared states are common and can be interned by their dense constraint IDs.
     undeclared_declarations_by_constraint:
         IndexVec<ScopedReachabilityConstraintId, Option<InternedDeclarationsId>>,
@@ -357,13 +357,24 @@ struct PlaceStateInterner {
     always_undeclared_declarations: Option<InternedDeclarationsId>,
 }
 
-impl PlaceStateInterner {
-    fn with_capacity(bindings: usize, declaration_map: usize, declarations: usize) -> Self {
+impl<'a> PlaceStateInterner<'a> {
+    fn with_capacity(
+        interner: &'a mut UseDefMapInterner,
+        bindings: usize,
+        declaration_map: usize,
+        declarations: usize,
+    ) -> Self {
         Self {
             interned_bindings: RetainedBindingsBuilder::with_capacity(bindings),
-            interned_ids_by_bindings: hashbrown::HashTable::with_capacity(bindings),
+            interned_ids_by_bindings: UseDefMapInterner::prepare_lookup(
+                &mut interner.bindings_lookup,
+                bindings,
+            ),
             interned_declarations: RetainedDeclarationsBuilder::with_capacity(declarations),
-            interned_ids_by_declarations: hashbrown::HashTable::with_capacity(declaration_map),
+            interned_ids_by_declarations: UseDefMapInterner::prepare_lookup(
+                &mut interner.declarations_lookup,
+                declaration_map,
+            ),
             undeclared_declarations_by_constraint: IndexVec::new(),
             always_unbound_bindings: None,
             always_undeclared_declarations: None,
@@ -987,6 +998,9 @@ impl ScopeReachability {
 /// identical tables can share storage without sharing the scope-specific data they reference.
 #[derive(Default)]
 pub(super) struct UseDefMapInterner {
+    // Scratch space shared by successive scopes. IDs must never cross scope boundaries.
+    bindings_lookup: hashbrown::HashTable<InternedBindingsId>,
+    declarations_lookup: hashbrown::HashTable<InternedDeclarationsId>,
     bindings: hashbrown::HashTable<(u64, Arc<RetainedBindings>)>,
     declarations: hashbrown::HashTable<(u64, Arc<RetainedDeclarations>)>,
     stub_layouts: FxHashMap<SmallVec<[bool; 8]>, StubParameterLayout>,
@@ -1054,6 +1068,29 @@ impl StubParameterLayout {
 }
 
 impl UseDefMapInterner {
+    /// Lends an empty lookup table to a scope. The previous scope must have recycled it.
+    fn prepare_lookup<T>(
+        table: &mut hashbrown::HashTable<T>,
+        capacity: usize,
+    ) -> &mut hashbrown::HashTable<T> {
+        debug_assert!(table.is_empty());
+        if table.capacity() < capacity {
+            *table = hashbrown::HashTable::with_capacity(capacity);
+        }
+        table
+    }
+
+    /// Removes the finished scope's IDs. Discard large tables to bound the amount
+    /// of memory that each subsequent scope has to clear.
+    fn recycle_lookup<T>(table: &mut hashbrown::HashTable<T>) {
+        const MAX_BUCKETS: usize = 256;
+        if table.num_buckets() > MAX_BUCKETS {
+            *table = hashbrown::HashTable::new();
+        } else {
+            table.clear();
+        }
+    }
+
     /// Reuses the layout of an earlier stub in this file when the same parameter positions
     /// have annotations. The first occurrence and signatures with duplicate names build
     /// their binding and declaration tables from the individual parameters.
@@ -3783,6 +3820,7 @@ impl<'db> UseDefMapBuilder<'db> {
         let interned_ids_by_declarations_capacity =
             definitions_with_declarations_count + self.member_states.len();
         let mut place_state_interner = PlaceStateInterner::with_capacity(
+            interner,
             interned_bindings_capacity,
             interned_ids_by_declarations_capacity,
             interned_declarations_capacity,
@@ -3840,6 +3878,8 @@ impl<'db> UseDefMapBuilder<'db> {
             interned_declarations,
             ..
         } = place_state_interner;
+        UseDefMapInterner::recycle_lookup(&mut interner.bindings_lookup);
+        UseDefMapInterner::recycle_lookup(&mut interner.declarations_lookup);
 
         // We only walk the fields that are copied through to the UseDefMap when we finish building
         // it.
@@ -3922,7 +3962,7 @@ impl<'db> UseDefMapBuilder<'db> {
     fn intern_reachable_place_states<I: Idx>(
         end_of_scope: IndexVec<I, InternedPlaceStateId>,
         reachable: IndexVec<I, ReachableDefinitions>,
-        place_state_interner: &mut PlaceStateInterner,
+        place_state_interner: &mut PlaceStateInterner<'_>,
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
     ) -> FrozenIndexVec<I, RetainedPlaceStates> {
         assert_eq!(end_of_scope.len(), reachable.len());
@@ -3969,7 +4009,7 @@ impl<'db> UseDefMapBuilder<'db> {
             Definition<'db>,
             DefinitionsAtDefinition<Bindings, Declarations>,
         >,
-        place_state_interner: &mut PlaceStateInterner,
+        place_state_interner: &mut PlaceStateInterner<'_>,
     ) -> FrozenMap<
         Definition<'db>,
         DefinitionsAtDefinition<InternedBindingsId, InternedDeclarationsId>,
@@ -4007,7 +4047,7 @@ impl<'db> UseDefMapBuilder<'db> {
 
     fn intern_enclosing_snapshots(
         enclosing_snapshots: EnclosingSnapshots,
-        place_state_interner: &mut PlaceStateInterner,
+        place_state_interner: &mut PlaceStateInterner<'_>,
     ) -> IndexVec<ScopedEnclosingSnapshotId, InternedEnclosingSnapshotId> {
         let mut interned_ids_by_snapshot: IndexVec<
             ScopedEnclosingSnapshotId,
@@ -4028,5 +4068,29 @@ impl<'db> UseDefMapBuilder<'db> {
         }
 
         interned_ids_by_snapshot
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UseDefMapInterner;
+
+    #[test]
+    fn lookup_reuses_small_allocations_without_retaining_scope_ids() {
+        let mut table = hashbrown::HashTable::new();
+        let first = UseDefMapInterner::prepare_lookup(&mut table, 16);
+        first.insert_unique(0, 0_u32, |_| 0);
+        let capacity = first.capacity();
+        UseDefMapInterner::recycle_lookup(first);
+
+        let second = UseDefMapInterner::prepare_lookup(&mut table, 1);
+        assert_eq!(second.capacity(), capacity);
+        assert!(second.is_empty());
+        UseDefMapInterner::recycle_lookup(second);
+
+        let large = UseDefMapInterner::prepare_lookup(&mut table, 1024);
+        large.insert_unique(0, 0_u32, |_| 0);
+        UseDefMapInterner::recycle_lookup(large);
+        assert_eq!(table.capacity(), 0);
     }
 }
