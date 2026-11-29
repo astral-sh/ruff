@@ -64,12 +64,13 @@ use crate::scope::{
     ScopeLaziness,
 };
 use crate::statement::StatementInner;
+use crate::stub_class::ScopeMapBuilder;
 use crate::symbol::{ScopedSymbolId, Symbol};
 use crate::unpack::{Unpack, UnpackKind, UnpackPosition, UnpackValue};
 use crate::use_def::{
     BindingKind, EnclosingSnapshotKey, FlowSnapshot, FutureDefinitions, ImportedQualifierAction,
     LiveBinding, LiveBindingStatus, PreviousDefinitions, ScopedDefinitionId,
-    ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMapInterner,
+    ScopedEnclosingSnapshotId, StubParameter, UseDefMapInterner,
 };
 use crate::{
     AncestorsIter, EvaluationMode, LoopHeader, LoopHeaderId, NarrowingAliasPredicate,
@@ -289,8 +290,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     scope_ids_by_scope: IndexVec<FileScopeId, ScopeId<'db>>,
     place_tables: IndexVec<FileScopeId, PlaceTableBuilder>,
     ast_ids: AstIdsBuilder<'db>,
-    // Box to avoid copying large builders when this index grows.
-    use_def_maps: IndexVec<FileScopeId, Box<UseDefMapBuilder<'db>>>,
+    use_def_maps: IndexVec<FileScopeId, ScopeMapBuilder<'db>>,
     scopes_by_node: FxHashMap<NodeWithScopeKey, FileScopeId>,
     expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
     unpacks_by_target: FxHashMap<ExpressionNodeKey, Unpack<'db>>,
@@ -527,8 +527,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
         let file_scope_id = self.scopes.push(scope);
         self.place_tables.push(PlaceTableBuilder::default());
-        self.use_def_maps
-            .push(Box::new(UseDefMapBuilder::new(scope_kind)));
+        self.use_def_maps.push(ScopeMapBuilder::new(
+            scope_kind,
+            self.source_type.is_stub() && self.semantic_checker.is_none(),
+        ));
 
         let scope_id = ScopeId::new(self.db, self.file, file_scope_id);
 
@@ -1067,12 +1069,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         &mut self.place_tables[scope_id]
     }
 
-    fn current_use_def_map_mut(&mut self) -> &mut UseDefMapBuilder<'db> {
+    fn current_use_def_map_mut(&mut self) -> &mut ScopeMapBuilder<'db> {
         let scope_id = self.current_scope();
         &mut self.use_def_maps[scope_id]
     }
 
-    fn current_use_def_map(&self) -> &UseDefMapBuilder<'db> {
+    fn current_use_def_map(&self) -> &ScopeMapBuilder<'db> {
         let scope_id = self.current_scope();
         &self.use_def_maps[scope_id]
     }
@@ -1674,7 +1676,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     fn record_binding_with(
         &mut self,
         definition: Definition<'db>,
-        record: impl FnOnce(&mut UseDefMapBuilder<'db>, ScopedPlaceId),
+        record: impl FnOnce(&mut ScopeMapBuilder<'db>, ScopedPlaceId),
     ) {
         let place = definition.place(self.db);
         let is_loop_header = definition.kind(self.db).is_loop_header();
@@ -2261,7 +2263,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     /// another outer boolean test. The [`super::UseDefMap`] answers these queries by storing
     /// [`NodeIndex`]es for each outermost boolean test in any given scope.
     ///
-    /// [`Self::visit_boolean_test`] is responsible for instructing the [`UseDefMapBuilder`]
+    /// [`Self::visit_boolean_test`] is responsible for instructing the [`ScopeMapBuilder`]
     /// to record a new outermost boolean test. The method is called whenever we visit a boolean
     /// test such as an `if` condition, `while` condition, `assert` condition or `not` operand,
     /// and it consults the [`Self::active_boolean_test_scope`] field to inform its decision:
@@ -3425,7 +3427,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             use_def_maps: self
                 .use_def_maps
                 .into_iter()
-                .map(|builder| use_def_map_interner.finish(builder))
+                .map(|builder| builder.finish(&mut use_def_map_interner))
                 .collect(),
             enclosing_lambda_statements: FrozenMap::from(self.enclosing_lambda_statements),
             collections_by_use: FrozenMap::from(self.collections_by_use),

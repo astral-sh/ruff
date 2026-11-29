@@ -54,9 +54,9 @@ pub(super) fn is_final_attribute_initializer(
 /// The index marks attributes on the first parameter of the enclosing method, provided the
 /// parameter is visible through any intervening scopes. Static methods also have a first
 /// parameter, so check whether the enclosing function has an implicit receiver.
-pub(super) fn is_instance_attribute_assignment(
-    db: &dyn Db,
-    index: &SemanticIndex,
+pub(super) fn is_instance_attribute_assignment<'db>(
+    db: &'db dyn Db,
+    index: &SemanticIndex<'db>,
     scope: ScopeId,
     target: &ast::ExprAttribute,
 ) -> bool {

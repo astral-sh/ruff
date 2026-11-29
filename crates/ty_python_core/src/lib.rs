@@ -61,6 +61,7 @@ pub mod reachability_constraints;
 pub mod scope;
 pub mod statement;
 pub mod static_dunder_all;
+mod stub_class;
 pub mod symbol;
 pub mod unpack;
 mod use_def;
@@ -107,7 +108,7 @@ pub fn use_def_map<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> Arc<UseDefMap<'
     let program_file = scope.program_file(db);
     let _span = tracing::trace_span!("use_def_map", scope=?scope.as_id(), ?program_file).entered();
     let index = semantic_index(db, program_file);
-    Arc::clone(&index.use_def_maps[scope.file_scope_id(db)])
+    Arc::clone(index.use_def_maps[scope.file_scope_id(db)].get())
 }
 
 /// All the bindings made in a loop, which are visible to the entire loop via "loop header
@@ -313,7 +314,7 @@ pub struct SemanticIndex<'db> {
     scope_ids_by_scope: FrozenIndexVec<FileScopeId, ScopeId<'db>>,
 
     /// Use-def map for each scope in this file.
-    use_def_maps: FrozenIndexVec<FileScopeId, Arc<UseDefMap<'db>>>,
+    use_def_maps: FrozenIndexVec<FileScopeId, stub_class::ScopeMap<'db>>,
 
     /// Definitions, lexical scopes and scope-local use IDs recorded at source occurrences.
     ///
@@ -401,7 +402,7 @@ impl<'db> SemanticIndex<'db> {
     /// use-def map for a single scope.
     #[track_caller]
     pub fn use_def_map(&self, scope_id: FileScopeId) -> &UseDefMap<'db> {
-        &self.use_def_maps[scope_id]
+        self.use_def_maps[scope_id].get()
     }
 
     /// Returns the modules imported anywhere in this file, including their parent packages.
@@ -820,7 +821,8 @@ impl<'db> SemanticIndex<'db> {
                         nested_laziness: ScopeLaziness::Lazy,
                     };
                     if let Some(id) = self.enclosing_snapshots.get(&key) {
-                        return self.use_def_maps[enclosing_scope]
+                        return self
+                            .use_def_map(enclosing_scope)
                             .enclosing_snapshot(*id, key.nested_laziness);
                     }
                 }
@@ -839,7 +841,8 @@ impl<'db> SemanticIndex<'db> {
         let Some(id) = self.enclosing_snapshots.get(&key) else {
             return EnclosingSnapshotResult::NotFound;
         };
-        self.use_def_maps[enclosing_scope].enclosing_snapshot(*id, key.nested_laziness)
+        self.use_def_map(enclosing_scope)
+            .enclosing_snapshot(*id, key.nested_laziness)
     }
 
     pub fn semantic_syntax_errors(&self) -> &[SemanticSyntaxError] {
@@ -1477,6 +1480,60 @@ mod tests {
             .unwrap();
 
         assert_matches!(binding.kind(&db), DefinitionKind::AugmentedAssignment(_));
+    }
+
+    #[test]
+    fn stub_class_replay_preserves_definition_order_and_use_ids() {
+        let TestCase { db, file } =
+            test_case("class C:\n    def f(self): ...\n    def f(self): ...\n");
+        let index = semantic_index(&db, program_file(&db, file));
+        let class = index.child_scopes(FileScopeId::global()).next().unwrap().0;
+        let member = index.place_table(class).symbol_id("f").unwrap();
+        let definitions: Vec<_> = index
+            .use_def_map(class)
+            .reachable_symbol_bindings(member)
+            .filter_map(|b| b.binding.definition())
+            .collect();
+        assert_eq!(definitions.len(), 2);
+
+        // Compare an uninterrupted replay and a fallback after the first declaration.
+        for needs_snapshot in [false, true] {
+            let build = |defer| {
+                let mut builder = stub_class::ScopeMapBuilder::new(ScopeKind::Class, defer);
+                builder.add_place(member.into());
+                for (i, &definition) in definitions.iter().enumerate() {
+                    // Method names are uses too, so overloads see the previous definition.
+                    assert_eq!(
+                        builder.record_use(member.into()),
+                        ScopedUseId::from_usize(i)
+                    );
+                    assert_eq!(
+                        builder.next_definition_id(),
+                        ScopedDefinitionId::from_usize(i + 1)
+                    );
+                    builder.record_combined_definition(
+                        member.into(),
+                        definition,
+                        definition::DefinitionCategory::DeclarationAndBinding,
+                    );
+                    if needs_snapshot && i == 0 {
+                        let _ = builder.snapshot();
+                    }
+                }
+                builder.finish(&mut use_def::UseDefMapInterner::default())
+            };
+            let map = build(true);
+            assert_eq!(
+                matches!(map, stub_class::ScopeMap::Deferred(_)),
+                !needs_snapshot
+            );
+            assert_eq!(map.get(), build(false).get());
+            assert_eq!(
+                map.get().first_binding_at_use(ScopedUseId::from_usize(1)),
+                Some(definitions[0])
+            );
+            assert!(Arc::ptr_eq(map.get(), map.get()));
+        }
     }
 
     #[test]
