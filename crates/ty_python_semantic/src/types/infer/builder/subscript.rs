@@ -1081,6 +1081,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     // against bounds/constraints, but recording the expression for deferred
                     // checking at end of scope. This would avoid a lot of cycles caused by eagerly
                     // doing assignment checks here.
+                    tracing::trace!(
+                        "Begin explicit type argument validation {}:{:?}#{index}",
+                        self.file().path(db),
+                        subscript.range(),
+                    );
                     let bound_or_constraints = typevar.typevar(db).bound_or_constraints(db, env);
                     let type_to_check = if bound_or_constraints.is_some() {
                         // Defaults such as `Box[T]` may be inferred before `T` has a binding context.
@@ -1167,6 +1172,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             specialization_types.push(Some(provided_type));
                         }
                     }
+                    tracing::trace!(
+                        "End explicit type argument validation bounded={}",
+                        bound_or_constraints.is_some()
+                    );
                 }
                 EitherOrBoth::Left(typevar) => {
                     if typevar.default_type(db).is_none() {

@@ -931,6 +931,36 @@ Stop2T = TypeVar("Stop2T", default=int)
 class Bad(Generic[Start2T, Stop2T, StepT]): ...
 ```
 
+## Checking a protocol bound while inferring a protocol member
+
+Checking the return type of `read` requires its own signature. `Bad.read` requires an extra
+argument, so `Bad` fails the protocol bound and the returned box's item has type `Unknown`.
+
+```py
+from __future__ import annotations
+
+from typing import Generic, Protocol, TypeVar
+
+class Source(Protocol):
+    def read(self) -> object: ...
+
+T = TypeVar("T", bound=Source)
+
+class Box(Generic[T]):
+    item: T
+
+class Good:
+    def read(self) -> Box[Good]:
+        raise NotImplementedError
+
+class Bad:
+    def read(self, index: int) -> Box[Bad]:  # error: [invalid-type-arguments]
+        raise NotImplementedError
+
+reveal_type(Good().read().item)  # revealed: Good
+reveal_type(Bad().read(0).item)  # revealed: Unknown
+```
+
 ## Specializing generic class objects from context
 
 A `type[...]` annotation informs the specialization of a bare generic class, taking precedence over
