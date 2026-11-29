@@ -1424,7 +1424,15 @@ def _(args: list[str]) -> None:
     f(*args, 1.0, c=1)  # ok
 ```
 
-Unpacking a dictionary afterwards does not prevent the positional argument from filling `b`:
+A keyword supplied by a dictionary literal also reserves its parameter. This leaves room for `1.0`
+to fill `b` even when several iterables precede it.
+
+```py
+def _(left: list[str], right: list[str]) -> None:
+    f(*left, *right, 1.0, **{"c": 1})  # no diagnostic
+```
+
+A dictionary with unknown keys leaves `b` available for the positional argument.
 
 ```py
 def g(a: str, b: float) -> None: ...
