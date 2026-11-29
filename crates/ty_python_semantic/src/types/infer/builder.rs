@@ -8709,6 +8709,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
         }
 
+        // For the bundled collections, promoted builtin literals contribute independent
+        // lower bounds. Keep a small prefix in source order so we can replay it if a later
+        // element needs the general solver. Never buffer expressions or infer them twice.
+        const MAX_SCALAR_BOUNDS: usize = 4;
+        let mut scalar_bounds = (tcx.expected_type().is_none()
+            && !has_dict_unpack
+            && class.body_scope(db).file(db).path(db).is_vendored_path())
+        .then(SmallVec::<[(BoundTypeVarInstance<'db>, Type<'db>); MAX_SCALAR_BOUNDS]>::new);
+
         if tcx.expected_type().is_none()
             && let Some(collection_expr) = collection_expr
             && let InferenceRegion::Expression(current_expr, _) = self.region
@@ -8723,6 +8732,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             for (statement, use_expression) in
                 self.index.constraining_collection_uses(collection_def)
             {
+                // These bounds can affect both type parameters, even for an empty literal.
+                scalar_bounds = None;
                 let statement_use_types = infer_statement_types(self.db(), statement);
 
                 if let Some(divergent) = statement_use_types
@@ -8920,12 +8931,41 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 );
 
                 if !covered_by_context && !repeated {
-                    builder
-                        .infer(Type::TypeVar(elt_ty), inferred_type_for_typevar)
-                        .ok()?;
+                    if let Some(bounds) = &mut scalar_bounds
+                        && literal_class.is_some()
+                        && bounds.len() < MAX_SCALAR_BOUNDS
+                    {
+                        bounds.push((elt_ty, inferred_type_for_typevar));
+                    } else {
+                        if let Some(bounds) = scalar_bounds.take() {
+                            for (variable, bound) in bounds {
+                                builder.infer(Type::TypeVar(variable), bound).ok()?;
+                            }
+                        }
+                        builder
+                            .infer(Type::TypeVar(elt_ty), inferred_type_for_typevar)
+                            .ok()?;
+                    }
                     previous_evidence[i] = Some(inferred_type_for_typevar);
                 }
             }
+        }
+
+        if let Some(bounds) = scalar_bounds {
+            // With only independent lower bounds, each solution is their union. Unmapped
+            // variables (empty collections) still use the generic context's normal defaults.
+            let class_type = class.apply_specialization(db, |context| {
+                context.specialize_recursive(
+                    db,
+                    context.variables(db).map(|variable| {
+                        bounds
+                            .iter()
+                            .filter_map(|(var, bound)| (*var == variable).then_some(*bound))
+                            .reduce(|a, b| UnionType::from_two_elements(db, env, a, b))
+                    }),
+                )
+            });
+            return Type::from(class_type).to_instance_approximation(db, env);
         }
 
         let solve = |builder: &mut SpecializationBuilder<'db, '_>| {

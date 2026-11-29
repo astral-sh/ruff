@@ -99,6 +99,41 @@ reveal_type((1, 2, 3))  # revealed: tuple[Literal[1], Literal[2], Literal[3]]
 reveal_type(frozenset((1, 2, 3)))  # revealed: frozenset[Literal[1, 2, 3]]
 ```
 
+## Combining promoted elements
+
+Dictionary keys and values contribute independent bounds. Promoted types still simplify when one
+subsumes another, as `int` does for `bool`.
+
+```py
+reveal_type({"enabled": False, "name": "fr", "alias": "fr-ca"})  # revealed: dict[str, bool | str]
+reveal_type({"enabled": True, "count": 3})  # revealed: dict[str, int]
+reveal_type([b"bytes", "text", 4])  # revealed: list[bytes | str | int]
+reveal_type({"first", "second", 1})  # revealed: set[str | int]
+```
+
+If a later element adds a different kind of bound, we keep the earlier bounds in source order. A
+tuple literal still participates in tuple-size promotion.
+
+```py
+from typing import Literal
+
+pairs = {"x": 1, "y": (1,), "z": (2, 3)}
+reveal_type(pairs)  # revealed: dict[str, int | tuple[int, ...]]
+
+def f(s: Literal["pin"], more: list[str]) -> None:
+    reveal_type([1, s])  # revealed: list[int | Literal["pin"]]
+    reveal_type(["prefix", *more, 3])  # revealed: list[str | int]
+    reveal_type({"prefix": 3, **{"k": "val"}})  # revealed: dict[str, int | str]
+```
+
+Later mutations can also constrain the initial element type.
+
+```py
+items = [1]
+items.append("str")
+reveal_type(items)  # revealed: list[str | int]
+```
+
 ## Callable defaults are not promoted
 
 Promoting a callable as a collection element does not change its default values. This applies both
