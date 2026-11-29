@@ -964,13 +964,16 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use get_size2::GetSize as _;
     use ruff_db::Db as _;
     use ruff_db::files::{FileRootKind, system_path_to_file};
+    use ruff_db::parsed::parsed_module;
     use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
     use ruff_python_trivia::textwrap::dedent;
     use salsa::plumbing::current_revision;
     use ty_module_resolver::list_modules;
+    use ty_python_core::{FileScopeId, semantic_index};
     use ty_python_semantic::Db as _;
 
     use crate::db::testing::TestDb;
@@ -1110,6 +1113,51 @@ mod tests {
 
         assert_eq!(db.check().len(), 1);
 
+        Ok(())
+    }
+
+    #[test]
+    fn wildcard_import_after_check() -> anyhow::Result<()> {
+        for (frozen, exports, reloaded) in [
+            (true, "__all__ = ['answer']", false),
+            (false, "__all__ = ['answer']", true),
+            (true, "__all__ = []\n__all__.append('answer')", true),
+        ] {
+            let root = SystemPathBuf::from("/project");
+            let provider = root.join("provider.py");
+            let importer = root.join("importer.py");
+            let system = TestSystem::default();
+            system
+                .memory_file_system()
+                .write_file_all(&provider, format!("{exports}\nanswer = 42\n"))?;
+            system
+                .memory_file_system()
+                .write_file_all(&importer, "from provider import *\n")?;
+
+            let metadata = ProjectMetadata::discover(&root, &system)?;
+            let mut db = ProjectDatabase::fallible(metadata, system)?;
+            db.project()
+                .set_included_paths(&mut db, vec![provider.clone()]);
+            if frozen {
+                db.freeze();
+            }
+            assert!(db.check().is_empty());
+
+            let provider = db.program_file(system_path_to_file(&db, &provider)?);
+            let parsed = parsed_module(&db, provider.python_file(&db));
+            // Inspecting the size of the cache slot does not itself load the AST.
+            assert_eq!(parsed.get_heap_size(), 0);
+
+            let importer = db.program_file(system_path_to_file(&db, &importer)?);
+            let index = semantic_index(&db, importer);
+            assert!(
+                index
+                    .place_table(FileScopeId::global())
+                    .symbol_by_name("answer")
+                    .is_some_and(|symbol| symbol.is_local())
+            );
+            assert_eq!(parsed.get_heap_size() != 0, reloaded, "{exports}");
+        }
         Ok(())
     }
 

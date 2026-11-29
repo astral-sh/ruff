@@ -132,7 +132,10 @@ pub use special_form::SpecialFormType;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::place::ScopedPlaceId;
 use ty_python_core::scope::ScopeId;
-use ty_python_core::{ProgramFile, Truthiness, place_table, semantic_index, use_def_map};
+use ty_python_core::static_dunder_all::static_dunder_all;
+use ty_python_core::{
+    FileScopeId, ProgramFile, Truthiness, place_table, semantic_index, use_def_map,
+};
 
 mod abstract_methods;
 mod annotation_target;
@@ -207,6 +210,20 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     let start = Instant::now();
 
     let index = semantic_index(db, file);
+
+    // One-shot checks drop the AST after checking each file. A later wildcard import
+    // would have to reparse the file just to read its literal `__all__`. Cache the
+    // names while the AST is resident. This query never resolves imports or starts
+    // type inference, even if two modules import each other.
+    if db.files().is_frozen()
+        && index
+            .place_table(FileScopeId::global())
+            .symbol_by_name("__all__")
+            .is_some_and(|symbol| symbol.is_bound())
+    {
+        let _ = static_dunder_all(db, file);
+    }
+
     let mut diagnostics = TypeCheckDiagnostics::default();
     let mut legacy_aliases = Vec::new();
 
