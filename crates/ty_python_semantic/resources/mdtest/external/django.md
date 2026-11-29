@@ -195,8 +195,8 @@ def _(ebook: Ebook):
 
 ### Primary key expressions
 
-A field on an annotated assignment can use a constant to mark the primary key. We still check
-that the call constructs a field and that the keyword evaluates to `True`.
+A field on an annotated assignment can use a constant to mark the primary key. We still check that
+the call constructs a field and that the keyword evaluates to `True`.
 
 ```py
 from typing import Final
@@ -210,15 +210,15 @@ def marker(*, primary_key: bool) -> str:
 class Book(models.Model):
     label = marker(primary_key=True)
     pages = models.IntegerField(primary_key=False)
-    isbn: models.CharField = models.CharField(primary_key=IS_KEY)
+    isbn: models.CharField[str] = models.CharField(primary_key=IS_KEY)
 
 def _(book: Book):
     reveal_type(book.pk)  # revealed: str
     book.id  # error: [missing-attribute]
 ```
 
-A later assignment can replace a field that was declared as the primary key. The replacement
-leaves the model with its automatic key.
+A later assignment can replace a field that was declared as the primary key. The replacement leaves
+the model with its automatic key.
 
 ```py
 class Edition(models.Model):
