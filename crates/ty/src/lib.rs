@@ -47,6 +47,13 @@ use crate::printer::Printer;
 pub use args::Cli;
 
 pub fn run() -> anyhow::Result<ExitStatus> {
+    run_with_check_cleanup(None)
+}
+
+/// Let the CLI binary reclaim idle worker memory while it prints a one-shot check's diagnostics.
+/// Other callers use `run` and keep their own allocator policy.
+#[doc(hidden)]
+pub fn run_with_check_cleanup(before_report: Option<fn()>) -> anyhow::Result<ExitStatus> {
     setup_rayon();
     ruff_db::set_program_version(crate::version::version().to_string()).unwrap();
 
@@ -56,7 +63,7 @@ pub fn run() -> anyhow::Result<ExitStatus> {
     let args = Cli::parse_from(args);
 
     match args.command {
-        Command::Check(check_args) => run_check(check_args),
+        Command::Check(check_args) => run_check(check_args, before_report),
         Command::Server(server_args) => server::run(&server_args),
         Command::Version { output_format } => version(output_format).map(|()| ExitStatus::Success),
         Command::GenerateShellCompletion { shell } => {
@@ -97,7 +104,7 @@ fn version(output_format: HelpFormat) -> Result<()> {
     Ok(())
 }
 
-fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
+fn run_check(args: CheckCommand, before_report: Option<fn()>) -> anyhow::Result<ExitStatus> {
     // Enabled ANSI colors on Windows 10.
     #[cfg(windows)]
     assert!(colored::control::set_virtual_terminal(true).is_ok());
@@ -223,9 +230,13 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
     // unnecessary Salsa dependencies. Watch mode updates inputs incrementally, fix modes apply
     // source-text overrides, and memory reports measure the database without this optimization, so
     // they must keep the inputs mutable.
-    if !watch && matches!(mode, MainLoopMode::Check) && memory_report.is_none() {
+    let before_report = if !watch && matches!(mode, MainLoopMode::Check) && memory_report.is_none()
+    {
         db.freeze();
-    }
+        before_report
+    } else {
+        None
+    };
 
     let (main_loop, main_loop_cancellation_token) = MainLoop::new(mode, printer, progress);
 
@@ -239,7 +250,7 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
         }
     })?;
 
-    let exit_status = main_loop.run(&mut db, watch)?;
+    let exit_status = main_loop.run(&mut db, watch, before_report)?;
     tracing::debug!("Exiting main loop");
 
     let mut stdout = printer.stream_for_requested_summary().lock();
@@ -370,7 +381,12 @@ impl MainLoop {
         Ok(())
     }
 
-    fn run(mut self, db: &mut ProjectDatabase, watch: bool) -> Result<ExitStatus> {
+    fn run(
+        mut self,
+        db: &mut ProjectDatabase,
+        watch: bool,
+        before_report: Option<fn()>,
+    ) -> Result<ExitStatus> {
         tracing::debug!("Starting main loop");
 
         let mut revision = 0u64;
@@ -458,6 +474,9 @@ impl MainLoop {
                                 return Ok(ExitStatus::Success);
                             }
 
+                            if let Some(cleanup) = before_report {
+                                cleanup();
+                            }
                             self.write_diagnostics(db, &result, None)?;
 
                             if self.cancellation_token.is_cancelled() {

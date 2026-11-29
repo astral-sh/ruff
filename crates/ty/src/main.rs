@@ -1,6 +1,9 @@
 use colored::Colorize;
 use std::io;
-use ty::{ExitStatus, run};
+use ty::ExitStatus;
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod worker_purge;
 
 #[cfg(all(
     not(target_os = "macos"),
@@ -19,7 +22,12 @@ use ty::{ExitStatus, run};
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 fn main() -> ExitStatus {
-    run().unwrap_or_else(|error| {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let status = ty::run_with_check_cleanup(Some(worker_purge::start));
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let status = ty::run();
+
+    status.unwrap_or_else(|error| {
         use io::Write;
 
         // Exit "gracefully" on broken pipe errors.

@@ -4695,6 +4695,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "test-case",
+ "tikv-jemalloc-sys",
  "tikv-jemallocator",
  "toml 1.1.8+spec-1.1.0",
  "tracing",
