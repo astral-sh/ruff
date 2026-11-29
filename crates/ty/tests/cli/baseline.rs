@@ -481,6 +481,36 @@ fn unsupported_baseline_version_is_reported() -> anyhow::Result<()> {
 
     ----- stderr -----
     "#);
+
+    // Replacing the baseline doesn't require interpreting its previous version.
+    let output = case
+        .command()
+        .args(["--baseline", "baseline.json", "--update-baseline"])
+        .output()?;
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let written: serde_json::Value =
+        serde_json::from_slice(&fs::read(case.root().join("baseline.json"))?)?;
+    assert_eq!(written, serde_json::json!({"version": 0, "files": {}}));
+    Ok(())
+}
+
+#[test]
+fn update_baseline_reports_write_failure() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        ("test.py", "x: int = 'wrong'\n"),
+        ("state/keep.txt", "untouched"),
+    ])?;
+    let output = case
+        .command()
+        .args(["--baseline", "state", "--update-baseline"])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Failed to write baseline"));
+    assert_eq!(
+        fs::read_to_string(case.root().join("state/keep.txt"))?,
+        "untouched"
+    );
     Ok(())
 }
 

@@ -197,10 +197,13 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
     let mut db = ProjectDatabase::fallible(project_metadata, system)?;
     let project = db.project();
 
-    if matches!(mode, MainLoopMode::UpdateBaseline) && project.settings(&db).baseline().is_none() {
-        return Err(anyhow!(
-            "`--update-baseline` requires a baseline path from `--baseline` or configuration"
-        ));
+    if matches!(mode, MainLoopMode::UpdateBaseline) {
+        if project.settings(&db).baseline().is_none() {
+            return Err(anyhow!(
+                "`--update-baseline` requires a baseline path from `--baseline` or configuration"
+            ));
+        }
+        project.prepare_baseline_update(&mut db);
     }
 
     project.set_verbose(&mut db, verbosity >= VerbosityLevel::Verbose);
@@ -220,10 +223,11 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
     db.freeze_open_files();
 
     // A one-shot check never mutates these heavily read inputs, so freezing them avoids recording
-    // unnecessary Salsa dependencies. Watch mode updates inputs incrementally, fix modes apply
+    // unnecessary Salsa dependencies. Baseline updates write the output only after checking and
+    // never feed it back to the database. Watch mode updates inputs incrementally, fix modes apply
     // source-text overrides, and memory reports measure the database without this optimization, so
     // they must keep the inputs mutable.
-    if !watch && matches!(mode, MainLoopMode::Check) && memory_report.is_none() {
+    if !watch && !matches!(mode, MainLoopMode::Fix(_)) && memory_report.is_none() {
         db.freeze();
     }
 

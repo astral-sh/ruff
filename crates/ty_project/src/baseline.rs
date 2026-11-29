@@ -85,9 +85,17 @@ use crate::Db;
 
 const BASELINE_VERSION: u32 = 0;
 
+/// Updating replaces the entire baseline. Matching its previous entries would only add
+/// notes and change severities, neither of which is recorded by the writer.
+fn baseline_input_path(db: &dyn Db) -> Option<&SystemPath> {
+    let project = db.project();
+    let path = project.settings(db).baseline()?;
+    (!project.baseline_output_only(db)).then_some(path)
+}
+
 /// Returns a diagnostic if the configured baseline cannot be loaded.
 pub(crate) fn settings_diagnostic(db: &dyn Db) -> Option<Diagnostic> {
-    db.project().settings(db).baseline()?;
+    baseline_input_path(db)?;
     baselines(db).err().map(Error::to_diagnostic)
 }
 
@@ -186,7 +194,7 @@ struct FileBaseline<'a> {
 /// Returns the baseline for `file` without depending on the query when baselines are disabled.
 fn baseline(db: &dyn Db, file: File) -> Option<FileBaseline<'_>> {
     let project = db.project();
-    let path = project.settings(db).baseline()?;
+    let path = baseline_input_path(db)?;
 
     let Ok(Some(baseline)) = baselines(db) else {
         return None;
@@ -201,8 +209,7 @@ fn baseline(db: &dyn Db, file: File) -> Option<FileBaseline<'_>> {
 /// Loads and validates the configured baseline.
 #[salsa::tracked(returns(as_ref), heap_size = ruff_memory_usage::heap_size)]
 fn baselines(db: &dyn Db) -> Result<Option<BaselineFile>, Error> {
-    let project = db.project();
-    let Some(path) = project.settings(db).baseline() else {
+    let Some(path) = baseline_input_path(db) else {
         return Ok(None);
     };
 
@@ -429,12 +436,44 @@ mod tests {
     use ruff_db::files::system_path_to_file;
     use ruff_db::system::DbWithWritableSystem as _;
     use ruff_db::testing::assert_const_function_query_was_not_run;
+    use salsa::Setter;
 
-    use crate::ProjectMetadata;
     use crate::db::testing::TestDb;
+    use crate::metadata::Options;
+    use crate::metadata::value::RelativePathBuf;
+    use crate::{Db, ProjectMetadata};
     use ty_python_semantic::Db as _;
 
     use super::baselines;
+
+    #[test]
+    fn baseline_update_skips_matching_and_loading() -> anyhow::Result<()> {
+        let mut metadata = ProjectMetadata::new("test", "/project".into());
+        metadata.set_override_options(Options {
+            baseline: Some(RelativePathBuf::cli("/project/baseline.json")),
+            ..Options::default()
+        });
+        let mut db = TestDb::new(metadata);
+        db.write_file("/project/test.py", "x: int = 'wrong'\n")?;
+        db.write_file(
+            "/project/baseline.json",
+            r#"{"version":0,"files":{"test.py":[{"rule":"invalid-assignment","startColumn":9,"endColumn":16,"lineCount":1}]}}"#,
+        )?;
+        let file = system_path_to_file(&db, "/project/test.py")?;
+        let project = db.project();
+        project.prepare_baseline_update(&mut db);
+        db.take_salsa_events();
+
+        assert!(project.check_settings(&db).is_empty());
+        assert_eq!(db.check_file(file)[0].severity(), Severity::Error);
+        let events = db.take_salsa_events();
+        assert_const_function_query_was_not_run(&db, baselines, &events);
+
+        // The same database should honor the configured baseline on a subsequent normal check.
+        project.set_baseline_output_only(&mut db).to(false);
+        assert_eq!(db.check_file(file)[0].severity(), Severity::Hint);
+        Ok(())
+    }
 
     #[test]
     fn disabled_baseline_does_not_run_baseline_query() -> anyhow::Result<()> {
