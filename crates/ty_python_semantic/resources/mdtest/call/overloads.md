@@ -1641,6 +1641,35 @@ def _(value: Any):
     reveal_type(select(value))  # revealed: str
 ```
 
+### Literal parameters and an argument of type `Any`
+
+No union of service names covers every value of `Any`. The fallback overload still contributes to
+the result when the name is dynamic.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import Literal, overload
+
+@overload
+def client(name: Literal["storage"]) -> int: ...
+@overload
+def client(name: Literal["logs", "metrics"]) -> int: ...
+@overload
+def client(name: object) -> str: ...
+```
+
+```py
+from typing import Any
+from overloaded import client
+
+def _(name: Any):
+    reveal_type(client(name))  # revealed: Unknown
+
+reveal_type(client("storage"))  # revealed: int
+reveal_type(client("other"))  # revealed: str
+```
+
 ### Single list argument
 
 `overloaded.pyi`:
