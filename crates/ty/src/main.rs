@@ -1,8 +1,16 @@
 use colored::Colorize;
 use std::io;
-use ty::{ExitStatus, run};
+use ty::ExitStatus;
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod buffer_hints;
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[global_allocator]
+static GLOBAL: buffer_hints::HintingJemalloc = buffer_hints::HintingJemalloc;
 
 #[cfg(all(
+    not(all(target_os = "linux", target_arch = "x86_64")),
     not(target_os = "macos"),
     not(target_os = "windows"),
     not(target_os = "openbsd"),
@@ -19,7 +27,12 @@ use ty::{ExitStatus, run};
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 fn main() -> ExitStatus {
-    run().unwrap_or_else(|error| {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let result = ty::run_with_check_setup(buffer_hints::enable);
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let result = ty::run();
+
+    result.unwrap_or_else(|error| {
         use io::Write;
 
         // Exit "gracefully" on broken pipe errors.
