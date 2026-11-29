@@ -71,6 +71,24 @@ class C(A, B): ...
 reveal_mro(C)  # revealed: (<class 'C'>, <class 'A'>, <class 'B'>, <class 'object'>)
 ```
 
+## A shared ancestor listed again as a direct base
+
+The shared ancestor comes after all three branches and appears only once, even when the class lists
+it and `object` as direct bases.
+
+```py
+from ty_extensions._internal import reveal_mro
+
+class Root: ...
+class Left(Root): ...
+class Middle(Root): ...
+class Right(Root): ...
+class Leaf(Left, Middle, Right, Root, object): ...
+
+# revealed: (<class 'Leaf'>, <class 'Left'>, <class 'Middle'>, <class 'Right'>, <class 'Root'>, <class 'object'>)
+reveal_mro(Leaf)
+```
+
 ## Complex diamond inheritance (1)
 
 This is "ex_2" from <https://docs.python.org/3/howto/mro.html#the-end>

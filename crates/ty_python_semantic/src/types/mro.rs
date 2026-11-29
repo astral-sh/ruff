@@ -1,7 +1,8 @@
 use crate::Db;
 use crate::FxIndexMap;
 use crate::ProgramEnvironment;
-use std::ops::Deref;
+use std::hash::BuildHasherDefault;
+use std::ops::{Deref, Range};
 
 use rustc_hash::FxHashSet;
 
@@ -123,7 +124,7 @@ impl<'db> Mro<'db> {
             //
             // This *could* theoretically be handled by the final branch below,
             // but it's a common case (i.e., worth optimizing for),
-            // and the `c3_merge` function requires lots of allocations.
+            // and a C3 merge requires additional allocations.
             [single_base]
                 if !class.has_pep_695_type_params(db)
                     && !matches!(
@@ -205,39 +206,47 @@ impl<'db> Mro<'db> {
                     maybe_add_generic(&mut resolved_bases, original_bases, &[]);
                 }
 
-                let mut seqs = vec![vec![ClassBase::Class(class)]];
-                for base in &resolved_bases {
+                // A single parent's MRO can also supply the implicit Generic and object
+                // at its end. In either case all C3 constraints already hold in that MRO.
+                let self_base = ClassBase::Class(class);
+                let mut parents = resolved_bases.as_slice();
+                let first_mro = if let [base] | [base, ClassBase::Generic] = parents {
                     if base.has_cyclic_mro(db) {
                         return Err(
                             StaticMroErrorKind::InheritanceCycle.into_mro_error(db, env, class)
                         );
                     }
-                    seqs.push(base.mro(db, env, specialization).collect());
-                }
-                // A single parent's MRO can also supply the implicit Generic and object
-                // at its end. In either case all C3 constraints already hold in that MRO.
-                let one_parent_order = match resolved_bases.as_slice() {
-                    [_] => true,
-                    [base, ClassBase::Generic] if *base != ClassBase::Generic => {
-                        seqs[1].ends_with(&seqs[2])
-                    }
-                    _ => false,
-                };
-                if one_parent_order {
-                    let mut seen = FxHashSet::default();
-                    seen.insert(ClassBase::Class(class).mro_identity(db));
-                    if seqs[1]
-                        .iter()
-                        .all(|base| seen.insert(base.mro_identity(db)))
+                    let parent: Vec<_> = base.mro(db, env, specialization).collect();
+                    if resolved_bases.len() == 1
+                        || (*base != ClassBase::Generic
+                            && parent.ends_with(&[ClassBase::Generic, ClassBase::object(db, env)]))
                     {
-                        return Ok(std::mem::take(&mut seqs[1]).into_boxed_slice());
+                        let mut seen = FxHashSet::default();
+                        seen.insert(self_base.mro_identity(db));
+                        if parent.iter().all(|base| seen.insert(base.mro_identity(db))) {
+                            return Ok(parent.into_boxed_slice());
+                        }
                     }
-                }
-                // The direct bases constrain their order. The preceding MROs already
-                // supply each base with the specialization used for member lookup.
-                seqs.push(resolved_bases.clone());
+                    parents = &parents[1..];
+                    Some(parent)
+                } else {
+                    None
+                };
 
-                if let Some(mro) = c3_merge(db, seqs) {
+                let mut merge = C3Merge::new(resolved_bases.len());
+                merge.push_sequence(db, [self_base]);
+                if let Some(first_mro) = first_mro {
+                    merge.push_sequence(db, first_mro);
+                }
+                for base in parents {
+                    if base.has_cyclic_mro(db) {
+                        return Err(
+                            StaticMroErrorKind::InheritanceCycle.into_mro_error(db, env, class)
+                        );
+                    }
+                    merge.push_sequence(db, base.mro(db, env, specialization));
+                }
+                if let Some(mro) = merge.finish(db, &resolved_bases) {
                     return Ok(mro.0.into_vec().into_iter().skip(1).collect());
                 }
 
@@ -396,17 +405,17 @@ impl<'db> Mro<'db> {
         }
 
         // Build MRO sequences and check for inheritance cycles.
-        let mut seqs = vec![vec![self_base]];
+        let mut merge = C3Merge::new(resolved_bases.len());
+        merge.push_sequence(db, [self_base]);
         for base in &resolved_bases {
             if base.has_cyclic_mro(db) {
                 return Err(DynamicMroErrorKind::InheritanceCycle.into_error(db, env, dynamic));
             }
-            seqs.push(base.mro(db, env, None).collect());
+            merge.push_sequence(db, base.mro(db, env, None));
         }
-        seqs.push(resolved_bases.clone());
 
         // Try C3 merge.
-        if let Some(mro) = c3_merge(db, seqs) {
+        if let Some(mro) = merge.finish(db, &resolved_bases) {
             return Ok(mro);
         }
 
@@ -489,7 +498,8 @@ impl<'db> Mro<'db> {
         // Standard C3 linearization: build sequences from each base's MRO, plus the
         // bases list itself, then merge. See `of_static_class` and `of_dynamic_class`
         // for the same pattern.
-        let mut seqs = vec![vec![self_base]];
+        let mut merge = C3Merge::new(resolved_bases.len());
+        merge.push_sequence(db, [self_base]);
         for base in &resolved_bases {
             if base.has_cyclic_mro(db) {
                 return Err(DynamicMroError {
@@ -497,14 +507,15 @@ impl<'db> Mro<'db> {
                     fallback_mro: fallback_mro(),
                 });
             }
-            seqs.push(base.mro(db, env, None).collect());
+            merge.push_sequence(db, base.mro(db, env, None));
         }
-        seqs.push(resolved_bases.clone());
 
-        c3_merge(db, seqs).ok_or_else(|| DynamicMroError {
-            kind: DynamicMroErrorKind::UnresolvableMro,
-            fallback_mro: fallback_mro(),
-        })
+        merge
+            .finish(db, &resolved_bases)
+            .ok_or_else(|| DynamicMroError {
+                kind: DynamicMroErrorKind::UnresolvableMro,
+                fallback_mro: fallback_mro(),
+            })
     }
 
     /// Compute a fallback MRO for a dynamic class when `of_dynamic_class` fails.
@@ -827,7 +838,7 @@ pub(super) enum StaticMroErrorKind<'db> {
 
     /// The MRO is otherwise unresolvable through the C3-merge algorithm.
     ///
-    /// See [`c3_merge`] for more details.
+    /// See [`C3Merge`] for more details.
     UnresolvableMro {
         bases_list: Box<[Type<'db>]>,
         /// If the error can be resolved by moving a `Generic[]` base
@@ -863,65 +874,94 @@ pub(super) struct DuplicateBaseError<'db> {
     pub(super) later_indices: Box<[usize]>,
 }
 
+struct Candidate<'db> {
+    base: ClassBase<'db>,
+    /// Occurrences of this runtime identity that are still behind a sequence head.
+    in_tails: usize,
+}
+
 /// Implementation of the [C3-merge algorithm] for calculating a Python class's
 /// [method resolution order].
 ///
 /// [C3-merge algorithm]: https://docs.python.org/3/howto/mro.html#python-2-3-mro
 /// [method resolution order]: https://docs.python.org/3/glossary.html#term-method-resolution-order
-fn c3_merge<'db>(db: &'db dyn Db, sequences: Vec<Vec<ClassBase<'db>>>) -> Option<Mro<'db>> {
-    // A class can be emitted once it is at the head of every sequence that contains it.
-    // Count the occurrences that are still behind a head, using the runtime identity so
-    // that different specializations of the same class share a count.
-    struct Candidate<'db> {
-        base: ClassBase<'db>,
-        in_tails: usize,
+struct C3Merge<'db> {
+    entries: FxIndexMap<Type<'db>, Candidate<'db>>,
+    indices: Vec<usize>,
+    sequences: Vec<Range<usize>>,
+    in_order: bool,
+}
+
+impl<'db> C3Merge<'db> {
+    fn new(num_bases: usize) -> Self {
+        Self {
+            entries: FxIndexMap::with_capacity_and_hasher(
+                num_bases + 2,
+                BuildHasherDefault::default(),
+            ),
+            // Each base usually contributes at least itself and object, and appears
+            // again in the ordered list of direct bases.
+            indices: Vec::with_capacity(3 * num_bases + 1),
+            // The class itself and the ordered list of direct bases each add a sequence.
+            sequences: Vec::with_capacity(num_bases + 2),
+            in_order: true,
+        }
     }
 
-    let mut entries = FxIndexMap::default();
-    let mut in_order = true;
-    let mut sequences: Vec<_> = sequences
-        .into_iter()
-        .map(|sequence| {
-            let mut next_index = 0;
-            sequence
-                .into_iter()
-                .enumerate()
-                .map(|(position, base)| {
-                    let entry = entries.entry(base.mro_identity(db));
-                    let index = entry.index();
-                    in_order &= index >= next_index;
-                    next_index = index + 1;
-                    let entry = entry.or_insert(Candidate { base, in_tails: 0 });
-                    entry.in_tails += usize::from(position != 0);
-                    index
-                })
-                .collect::<Vec<_>>()
-                .into_iter()
-        })
-        .collect();
-    // If the order of first occurrence already respects every parent, each of its
-    // entries is C3's leftmost eligible head when its turn comes.
-    if in_order {
-        return Some(entries.into_values().map(|entry| entry.base).collect());
+    /// Record the sequence in a shared buffer of candidate indices. The first occurrence
+    /// of a runtime identity determines which parent's specialization wins.
+    fn push_sequence(
+        &mut self,
+        db: &'db dyn Db,
+        sequence: impl IntoIterator<Item = ClassBase<'db>>,
+    ) {
+        let start = self.indices.len();
+        let mut next_index = 0;
+        for (position, base) in sequence.into_iter().enumerate() {
+            let entry = self.entries.entry(base.mro_identity(db));
+            let index = entry.index();
+            self.in_order &= index >= next_index;
+            next_index = index + 1;
+            let entry = entry.or_insert(Candidate { base, in_tails: 0 });
+            entry.in_tails += usize::from(position != 0);
+            self.indices.push(index);
+        }
+        self.sequences.push(start..self.indices.len());
     }
-    let mut mro = Vec::with_capacity(entries.len());
-    while mro.len() < entries.len() {
-        let index = sequences.iter().find_map(|sequence| {
-            let &head = sequence.as_slice().first()?;
-            (entries[head].in_tails == 0).then_some(head)
-        })?;
-        // If two parents contribute the same class, the leftmost parent's specialization wins.
-        mro.push(entries[index].base);
-        for sequence in &mut sequences {
-            if sequence.as_slice().first() == Some(&index) {
-                sequence.next();
-                if let Some(&next) = sequence.as_slice().first() {
-                    entries[next].in_tails -= 1;
+
+    /// Apply the declared order of the direct bases after their MROs have supplied
+    /// the specializations for member lookup. Return `None` if the orders conflict.
+    fn finish(mut self, db: &'db dyn Db, bases: &[ClassBase<'db>]) -> Option<Mro<'db>> {
+        self.push_sequence(db, bases.iter().copied());
+        // If the order of first occurrence already respects every parent, each of its
+        // entries is C3's leftmost eligible head when its turn comes.
+        if self.in_order {
+            return Some(self.entries.into_values().map(|entry| entry.base).collect());
+        }
+        let mut sequences: Vec<_> = self
+            .sequences
+            .into_iter()
+            .map(|range| &self.indices[range])
+            .collect();
+        let mut mro = Vec::with_capacity(self.entries.len());
+        while mro.len() < self.entries.len() {
+            // A class can be emitted once it is at the head of every sequence that contains it.
+            let index = sequences.iter().find_map(|sequence| {
+                let &head = sequence.first()?;
+                (self.entries[head].in_tails == 0).then_some(head)
+            })?;
+            mro.push(self.entries[index].base);
+            for sequence in &mut sequences {
+                if sequence.first() == Some(&index) {
+                    *sequence = &sequence[1..];
+                    if let Some(&next) = sequence.first() {
+                        self.entries[next].in_tails -= 1;
+                    }
                 }
             }
         }
+        Some(Mro::from(mro))
     }
-    Some(Mro::from(mro))
 }
 
 /// Determine if an `inconsistent-mro` error could be resolved by moving
@@ -958,15 +998,14 @@ fn check_generic_reorder_fixes_mro<'db>(
     let mut reordered = resolved_bases.to_vec();
     let generic = reordered.remove(single_index);
     reordered.push(generic);
-    let mut seqs: Vec<Vec<ClassBase<'db>>> = Vec::with_capacity(reordered.len() + 1);
+    let mut merge = C3Merge::new(reordered.len());
     for base in &reordered {
         if base.has_cyclic_mro(db) {
             return None;
         }
-        seqs.push(base.mro(db, env, None).collect());
+        merge.push_sequence(db, base.mro(db, env, None));
     }
-    seqs.push(reordered);
-    c3_merge(db, seqs)?;
+    merge.finish(db, &reordered)?;
     Some(single_index)
 }
 
