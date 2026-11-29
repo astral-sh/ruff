@@ -138,16 +138,16 @@ impl SourceText {
         }
     }
 
-    pub fn to_bytes(&self) -> Cow<'_, [u8]> {
+    /// Serialize a complete source file for writing. A read-only notebook
+    /// cannot be serialized because its original outputs are unavailable.
+    pub fn to_bytes(&self) -> std::io::Result<Cow<'_, [u8]>> {
         match &self.inner.kind {
-            SourceTextKind::Text(source) => Cow::Borrowed(source.as_bytes()),
+            SourceTextKind::Text(source) => Ok(Cow::Borrowed(source.as_bytes())),
             SourceTextKind::Notebook { notebook } => {
                 let mut output: Vec<u8> = Vec::new();
-                notebook
-                    .write(&mut output)
-                    .expect("writing to a Vec should never fail");
+                notebook.write(&mut output).map_err(std::io::Error::other)?;
 
-                Cow::Owned(output)
+                Ok(Cow::Owned(output))
             }
         }
     }

@@ -627,7 +627,7 @@ mod tests {
         assert_matches!(&check.cells()[0], Cell::Code(cell) if cell.outputs.is_empty());
 
         let mut bytes = Vec::new();
-        assert_matches!(check.clone().write(&mut bytes), Err(NotebookError::Io(_)));
+        assert_matches!(check.write(&mut bytes), Err(NotebookError::Io(_)));
         assert!(bytes.is_empty());
         full.write(&mut bytes)?;
         assert!(!bytes.is_empty());
