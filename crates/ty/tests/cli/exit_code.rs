@@ -299,3 +299,62 @@ fn exit_zero_is_true() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn quiet_summary_combines_files_and_warning_policy() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        ("a.py", "print(missing)"),
+        (
+            "b.py",
+            "from typing_extensions import reveal_type\nreveal_type(1)",
+        ),
+    ])?;
+
+    let output = case
+        .command()
+        .args([
+            "-q",
+            "--warn",
+            "unresolved-reference",
+            "--exit-zero-on-warning",
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"Found 2 diagnostics\n");
+    assert!(output.stderr.is_empty());
+
+    let output = case
+        .command()
+        .args([
+            "-qq",
+            "--warn",
+            "unresolved-reference",
+            "--error-on-warning",
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+
+    let output = case
+        .command()
+        .args(["-q", "--output-format=github"])
+        .output()?;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn quiet_summary_preserves_io_exit_with_type_errors() -> anyhow::Result<()> {
+    let case = CliTest::with_file("test.py", "print(missing)")?;
+    let output = case
+        .command()
+        .args(["-q", "test.py", "missing.py"])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout, b"Found 2 diagnostics\n");
+    assert!(output.stderr.is_empty());
+    Ok(())
+}

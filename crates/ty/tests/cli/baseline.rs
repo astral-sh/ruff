@@ -592,3 +592,37 @@ fn baseline_entries_are_sorted_and_matched_by_file_path() -> anyhow::Result<()> 
     "#);
     Ok(())
 }
+
+#[test]
+fn quiet_summary_counts_only_visible_diagnostics() -> anyhow::Result<()> {
+    let case = CliTest::with_file("test.py", "x: int = 'wrong'")?;
+    let baseline = ["--baseline", "baseline.json"];
+
+    let update = case
+        .command()
+        .args(baseline)
+        .args(["-qq", "--update-baseline"])
+        .output()?;
+    assert!(update.status.success());
+    assert!(update.stdout.is_empty());
+    assert!(case.root().join("baseline.json").exists());
+
+    // The previously failing lint is now a hidden hint.
+    let clean = case.command().args(baseline).arg("-q").output()?;
+    assert!(clean.status.success());
+    assert!(clean.stdout.is_empty());
+
+    case.write_file("other.py", "print(missing)")?;
+    let output = case.command().args(baseline).arg("-q").output()?;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"Found 1 diagnostic\n");
+
+    // Baseline load failures come from the settings reporter, not the file checker.
+    let missing = case
+        .command()
+        .args(["-q", "--baseline", "missing.json"])
+        .output()?;
+    assert_eq!(missing.status.code(), Some(1));
+    assert_eq!(missing.stdout, b"Found 3 diagnostics\n");
+    Ok(())
+}

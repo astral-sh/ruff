@@ -289,8 +289,14 @@ pub enum ExitStatus {
 }
 
 impl ExitStatus {
-    const fn is_internal_error(self) -> bool {
-        matches!(self, ExitStatus::InternalError)
+    fn warn_if_internal_error(self) {
+        if matches!(self, ExitStatus::InternalError) {
+            tracing::warn!(
+                "A fatal error occurred while checking some files. \
+                Not all project files were analyzed. \
+                See the diagnostics list above for details."
+            );
+        }
     }
 }
 
@@ -377,6 +383,13 @@ impl MainLoop {
         let uv_sync_wakeups = db.uv_environments().sync_wakeups();
         let (check_sender, check_receiver) = crossbeam_channel::bounded(1);
 
+        // Fixes and baseline updates need the full diagnostics even when their output is quiet.
+        // Keep watch and memory reports on the ordinary reporting path.
+        let summary_only = matches!(self.mode, MainLoopMode::Check)
+            && !watch
+            && !self.printer.stream_for_details().is_enabled()
+            && std::env::var_os(EnvVars::TY_MEMORY_REPORT).is_none();
+
         self.spawn_indexing_task(db);
 
         // Apply all queued changes before starting a pending check because every applied change
@@ -412,9 +425,15 @@ impl MainLoop {
                     // to prevent blocking the main loop here.
                     rayon::spawn(move || {
                         match salsa::Cancelled::catch(|| {
-                            let mut reporter = IndicatifReporter::new(progress);
-                            db.check_with_reporter(&mut reporter);
-                            reporter.into_sorted_diagnostics(&db)
+                            if summary_only {
+                                let mut reporter = SummaryReporter::default();
+                                db.check_with_reporter(&mut reporter);
+                                CheckResult::Summary(reporter.finish())
+                            } else {
+                                let mut reporter = IndicatifReporter::new(progress);
+                                db.check_with_reporter(&mut reporter);
+                                CheckResult::Diagnostics(reporter.into_sorted_diagnostics(&db))
+                            }
                         }) {
                             Ok(result) => {
                                 // Send the result back to the main loop for printing.
@@ -446,7 +465,23 @@ impl MainLoop {
                         tracing::warn!("No python files found under the given path(s)");
                     }
 
-                    let mut result = result;
+                    let mut result = match result {
+                        CheckResult::Diagnostics(diagnostics) => diagnostics,
+                        CheckResult::Summary(summary) => {
+                            // Only one-shot checks can finish with a summary. No other mode can
+                            // consume the diagnostics after this point.
+                            let terminal = db.project().settings(db).terminal();
+                            if summary.count > 0 {
+                                self.write_failure_summary(terminal, summary.count, None)?;
+                            }
+                            if self.cancellation_token.is_cancelled() {
+                                return Ok(ExitStatus::Interrupted);
+                            }
+                            let status = summary.exit_status(terminal);
+                            status.warn_if_internal_error();
+                            return Ok(status);
+                        }
+                    };
                     if !matches!(self.mode, MainLoopMode::UpdateBaseline) {
                         retain_visible_diagnostics(&mut result);
                     }
@@ -538,18 +573,13 @@ impl MainLoop {
                         Ok([]) => ExitStatus::Success,
                         Ok(diagnostics) => {
                             let terminal_settings = db.project().settings(db).terminal();
-                            exit_status_from_diagnostics(diagnostics, terminal_settings)
+                            DiagnosticSummary::from_diagnostics(diagnostics)
+                                .exit_status(terminal_settings)
                         }
                         Err(Canceled) => ExitStatus::Interrupted,
                     };
 
-                    if exit_status.is_internal_error() {
-                        tracing::warn!(
-                            "A fatal error occurred while checking some files. \
-                            Not all project files were analyzed. \
-                            See the diagnostics list above for details."
-                        );
-                    }
+                    exit_status.warn_if_internal_error();
 
                     if self.watcher.is_some() {
                         continue;
@@ -712,27 +742,41 @@ impl MainLoop {
                     stdout.flush()?;
                 }
 
-                if !self.cancellation_token.is_cancelled() && is_human_readable {
-                    if let Some(fixed) = fixed_diagnostics {
-                        let total = fixed + diagnostics_count;
-                        writeln!(
-                            self.printer.stream_for_failure_summary(),
-                            "Found {total} diagnostic{} \
-                            ({fixed} fixed, {diagnostics_count} remaining).",
-                            if total == 1 { "" } else { "s" }
-                        )?;
-                    } else {
-                        writeln!(
-                            self.printer.stream_for_failure_summary(),
-                            "Found {} diagnostic{}",
-                            diagnostics_count,
-                            if diagnostics_count > 1 { "s" } else { "" }
-                        )?;
-                    }
-                }
+                self.write_failure_summary(
+                    terminal_settings,
+                    diagnostics_count,
+                    fixed_diagnostics,
+                )?;
             }
         }
 
+        Ok(())
+    }
+
+    fn write_failure_summary(
+        &self,
+        terminal: &TerminalSettings,
+        count: usize,
+        fixed: Option<usize>,
+    ) -> anyhow::Result<()> {
+        if self.cancellation_token.is_cancelled() || !terminal.output_format.is_human_readable() {
+            return Ok(());
+        }
+
+        if let Some(fixed) = fixed {
+            let total = fixed + count;
+            writeln!(
+                self.printer.stream_for_failure_summary(),
+                "Found {total} diagnostic{} ({fixed} fixed, {count} remaining).",
+                if total == 1 { "" } else { "s" }
+            )?;
+        } else {
+            writeln!(
+                self.printer.stream_for_failure_summary(),
+                "Found {count} diagnostic{}",
+                if count > 1 { "s" } else { "" }
+            )?;
+        }
         Ok(())
     }
 }
@@ -750,43 +794,89 @@ enum FixMode {
     ApplyFixes,
 }
 
-fn retain_visible_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
-    diagnostics.retain(|diagnostic| {
-        !(diagnostic.severity() == Severity::Hint && diagnostic.id().is_lint())
-    });
+fn is_visible(diagnostic: &Diagnostic) -> bool {
+    !(diagnostic.severity() == Severity::Hint && diagnostic.id().is_lint())
 }
 
-fn exit_status_from_diagnostics(
-    diagnostics: &[Diagnostic],
-    terminal_settings: &TerminalSettings,
-) -> ExitStatus {
-    if diagnostics.is_empty() {
-        return ExitStatus::Success;
-    }
+fn retain_visible_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
+    diagnostics.retain(is_visible);
+}
 
-    let mut max_severity = Severity::Info;
-    let mut io_error = false;
+#[derive(Debug)]
+enum CheckResult {
+    Diagnostics(Vec<Diagnostic>),
+    Summary(DiagnosticSummary),
+}
 
-    for diagnostic in diagnostics {
-        max_severity = max_severity.max(diagnostic.severity());
-        io_error = io_error || matches!(diagnostic.id(), DiagnosticId::Io);
-    }
+/// Everything needed to print a quiet summary and choose the exit status.
+#[derive(Debug, Default)]
+struct DiagnosticSummary {
+    count: usize,
+    max_severity: Option<Severity>,
+    io_error: bool,
+}
 
-    if !max_severity.is_fatal() && io_error {
-        return ExitStatus::Error;
-    }
-
-    match max_severity {
-        Severity::Hint | Severity::Info => ExitStatus::Success,
-        Severity::Warning => {
-            if terminal_settings.error_on_warning {
-                ExitStatus::Failure
-            } else {
-                ExitStatus::Success
-            }
+impl DiagnosticSummary {
+    fn from_diagnostics<'a>(diagnostics: impl IntoIterator<Item = &'a Diagnostic>) -> Self {
+        let mut summary = Self::default();
+        for diagnostic in diagnostics {
+            summary.count += 1;
+            summary.max_severity = summary.max_severity.max(Some(diagnostic.severity()));
+            summary.io_error |= matches!(diagnostic.id(), DiagnosticId::Io);
         }
-        Severity::Error => ExitStatus::Failure,
-        Severity::Fatal => ExitStatus::InternalError,
+        summary
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.count += other.count;
+        self.max_severity = self.max_severity.max(other.max_severity);
+        self.io_error |= other.io_error;
+    }
+
+    fn exit_status(&self, terminal_settings: &TerminalSettings) -> ExitStatus {
+        match self.max_severity {
+            Some(Severity::Fatal) => ExitStatus::InternalError,
+            _ if self.io_error => ExitStatus::Error,
+            Some(Severity::Error) => ExitStatus::Failure,
+            Some(Severity::Warning) if terminal_settings.error_on_warning => ExitStatus::Failure,
+            Some(Severity::Hint | Severity::Info | Severity::Warning) | None => ExitStatus::Success,
+        }
+    }
+}
+
+/// A quiet check only needs a count, the maximum severity, and whether there was an I/O error.
+/// After baseline matching, summarize each file without cloning its diagnostics for a project-wide sort.
+#[derive(Default)]
+struct SummaryReporter(Mutex<DiagnosticSummary>);
+
+impl SummaryReporter {
+    fn finish(self) -> DiagnosticSummary {
+        self.0.into_inner().unwrap()
+    }
+
+    fn report(&self, diagnostics: &[Diagnostic]) {
+        if diagnostics.is_empty() {
+            return;
+        }
+
+        let summary = DiagnosticSummary::from_diagnostics(
+            diagnostics
+                .iter()
+                .filter(|diagnostic| is_visible(diagnostic)),
+        );
+        self.0.lock().unwrap().merge(summary);
+    }
+}
+
+impl ty_project::ProgressReporter for SummaryReporter {
+    fn set_files(&mut self, _files: usize) {}
+
+    fn report_checked_file(&self, _db: &ProjectDatabase, _file: File, diagnostics: &[Diagnostic]) {
+        self.report(diagnostics);
+    }
+
+    fn report_diagnostics(&mut self, _db: &ProjectDatabase, diagnostics: Vec<Diagnostic>) {
+        self.report(&diagnostics);
     }
 }
 
@@ -975,7 +1065,7 @@ enum MainLoopMessage {
     CheckWorkspace,
     CheckCompleted {
         /// The diagnostics that were found during the check.
-        result: Vec<Diagnostic>,
+        result: CheckResult,
         revision: u64,
     },
     PollUvEnvironments,
@@ -1014,4 +1104,31 @@ fn setup_rayon() {
         .stack_size(STACK_SIZE)
         .build_global()
         .unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiet_summary_preserves_fatal_errors_over_io_errors() {
+        let reporter = SummaryReporter::default();
+        reporter.report(&[Diagnostic::new(
+            DiagnosticId::Panic,
+            Severity::Fatal,
+            "panic",
+        )]);
+        reporter.report(&[Diagnostic::new(
+            DiagnosticId::Io,
+            Severity::Error,
+            "unreadable",
+        )]);
+
+        let summary = reporter.finish();
+        assert_eq!(summary.count, 2);
+        assert!(matches!(
+            summary.exit_status(&TerminalSettings::default()),
+            ExitStatus::InternalError
+        ));
+    }
 }
