@@ -11,7 +11,7 @@ use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
 use std::collections::BTreeSet;
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use thiserror::Error;
 
 /// Filter that decides which files are included in the project.
@@ -131,7 +131,7 @@ pub(crate) struct ProjectFilesWalker {
     ///
     /// Otherwise, the visitor walks all paths recursively, except paths that are excluded or
     /// not included by the project.
-    incremental_paths: Option<BTreeSet<SystemPathBuf>>,
+    incremental_paths: Option<Arc<BTreeSet<SystemPathBuf>>>,
 }
 
 impl ProjectFilesWalker {
@@ -144,7 +144,7 @@ impl ProjectFilesWalker {
     /// Creates a walker for indexing newly added project files incrementally.
     pub(crate) fn incremental(paths: impl IntoIterator<Item = SystemPathBuf>) -> Self {
         Self {
-            incremental_paths: Some(deduplicate_nested_paths(paths).collect()),
+            incremental_paths: Some(Arc::new(deduplicate_nested_paths(paths).collect())),
         }
     }
 
@@ -180,8 +180,19 @@ impl ProjectFilesWalker {
             return (Vec::new(), Vec::new());
         };
 
+        let src = project.settings(db).src();
+        let src_filter = Arc::clone(&src.files);
+        let incremental = self.incremental_paths.clone();
+        // The parallel walker lists each directory before its visitor can skip it.
+        // Reject child directories when we encounter them in the parent instead.
+        let walker = walker.filter_directory(move |path| {
+            incremental
+                .as_ref()
+                .is_none_or(|paths| should_visit_incremental_path(path, paths))
+                && visit_directory(&src_filter, path, GlobFilterCheckMode::TopDown)
+        });
         let filter = ProjectFilesFilter::from_project(db, project);
-        let exclude_scripts = project.settings(db).src().exclude_scripts;
+        let exclude_scripts = src.exclude_scripts;
         let files = std::sync::Mutex::new(Vec::new());
         let diagnostics = std::sync::Mutex::new(Vec::new());
         let cancellation = OnceLock::new();
@@ -203,6 +214,12 @@ impl ProjectFilesWalker {
 
                     match entry {
                         Ok(entry) => {
+                            let directory = entry.file_type().is_directory();
+                            // Child directories already passed both filters in the parent.
+                            if directory && entry.depth() > 0 {
+                                return WalkState::Continue;
+                            }
+
                             if incremental_paths.as_ref().is_some_and(|incremental_paths| {
                                 !should_visit_incremental_path(entry.path(), incremental_paths)
                             }) {
@@ -215,30 +232,10 @@ impl ProjectFilesWalker {
                                 GlobFilterCheckMode::TopDown
                             };
 
-                            // Skip excluded directories, including explicitly passed ones with `--force-exclude`.
-                            if entry.file_type().is_directory() {
-                                if entry.depth() > 0 || force_exclude {
-                                    let directory_included =
-                                        filter.is_directory_included(entry.path(), match_mode);
-                                    return match directory_included {
-                                        IncludeResult::Included { .. } => WalkState::Continue,
-                                        IncludeResult::Excluded => {
-                                            tracing::debug!(
-                                                "Skipping directory '{path}' because it is excluded by \
-                                                a default or `src.exclude` pattern",
-                                                path = entry.path()
-                                            );
-                                            WalkState::Skip
-                                        }
-                                        IncludeResult::NotIncluded => {
-                                            tracing::debug!(
-                                                "Skipping directory `{path}` because it doesn't match \
-                                                any `src.include` pattern or path specified on the CLI",
-                                                path = entry.path()
-                                            );
-                                            WalkState::Skip
-                                        }
-                                    };
+                            if directory {
+                                // Walk roots are always visited unless --force-exclude applies.
+                                if force_exclude && !visit_directory(filter.src_filter, entry.path(), match_mode) {
+                                    return WalkState::Skip;
                                 }
                             } else {
                                 // For all files, except the ones that were explicitly passed to the walker (CLI),
@@ -361,6 +358,29 @@ where
     }
 
     Some(builder)
+}
+
+/// Check a directory reached from a walk root, or the root itself with `--force-exclude`.
+fn visit_directory(
+    filter: &IncludeExcludeFilter,
+    path: &SystemPath,
+    mode: GlobFilterCheckMode,
+) -> bool {
+    match filter.is_directory_maybe_included(path, mode) {
+        IncludeResult::Included { .. } => true,
+        IncludeResult::Excluded => {
+            tracing::debug!(
+                "Skipping directory '{path}' because it is excluded by a default or `src.exclude` pattern"
+            );
+            false
+        }
+        IncludeResult::NotIncluded => {
+            tracing::debug!(
+                "Skipping directory `{path}` because it doesn't match any `src.include` pattern or path specified on the CLI"
+            );
+            false
+        }
+    }
 }
 
 fn should_visit_incremental_path(

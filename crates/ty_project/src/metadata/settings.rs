@@ -90,14 +90,14 @@ impl Default for TerminalSettings {
 pub struct SrcSettings {
     pub(crate) respect_ignore_files: bool,
     pub(crate) exclude_scripts: bool,
-    pub(crate) files: IncludeExcludeFilter,
+    pub(crate) files: Arc<IncludeExcludeFilter>,
 }
 impl SrcSettings {
     pub(crate) fn default(project_root: &SystemPath) -> Self {
         Self {
             respect_ignore_files: true,
             exclude_scripts: false,
-            files: IncludeExcludeFilter::default_for_root(project_root),
+            files: Arc::new(IncludeExcludeFilter::default_for_root(project_root)),
         }
     }
 }

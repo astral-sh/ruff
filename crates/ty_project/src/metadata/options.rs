@@ -1318,7 +1318,7 @@ impl SrcOptions {
             DEFAULT_SRC_EXCLUDES,
             GlobFilterContext::SrcRoot,
         )?;
-        let files = IncludeExcludeFilter::new(include, exclude);
+        let files = Arc::new(IncludeExcludeFilter::new(include, exclude));
 
         Ok(SrcSettings {
             respect_ignore_files: self.respect_ignore_files.unwrap_or(true),
