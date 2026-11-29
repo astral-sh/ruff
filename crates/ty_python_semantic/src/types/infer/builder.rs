@@ -10059,6 +10059,45 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }))
     }
 
+    /// For `Any` and `Unknown`, `Signature::dynamic` accepts every argument, gives it
+    /// no expected type, and returns the callee's type. We can skip binding unless
+    /// the call needs additional checks or contributes to collection inference.
+    fn can_skip_dynamic_call_binding(
+        &self,
+        call: &ast::ExprCall,
+        callable_type: Type<'db>,
+    ) -> bool {
+        if !matches!(
+            callable_type,
+            Type::Dynamic(DynamicType::Any | DynamicType::Unknown)
+        ) {
+            return false;
+        }
+
+        // Check for unpacking before inferring any arguments. Even a trailing
+        // `*args` or `**kwargs` sends the entire call through `prepare_call_arguments`.
+        if call
+            .arguments
+            .iter_source_order()
+            .any(ArgOrKeyword::is_variadic)
+        {
+            return false;
+        }
+
+        let Some(attribute) = call.func.as_attribute_expr() else {
+            return true;
+        };
+
+        // The full call path validates TypedDict keys and records constraints
+        // on the element types of unannotated collections.
+        let receiver = &attribute.value;
+        !matches!(self.expression_type(receiver), Type::TypedDict(_))
+            && self
+                .index
+                .unannotated_collection_initializer(receiver)
+                .is_none()
+    }
+
     fn infer_call_expression_impl(
         &mut self,
         call_expression: &ast::ExprCall,
@@ -10119,6 +10158,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 .place
                 .ignore_possibly_undefined()
                 .unwrap_or(callable_type);
+        }
+
+        if self.can_skip_dynamic_call_binding(call_expression, callable_type) {
+            for argument in arguments.iter_source_order() {
+                self.infer_expression(argument.value(), TypeContext::default());
+            }
+            return callable_type;
         }
 
         // Semantic indexing recognizes only bare empty constructor calls. Confirm that the name
