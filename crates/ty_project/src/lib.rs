@@ -123,6 +123,11 @@ pub struct Project {
     #[default]
     #[returns(copy)]
     force_exclude_flag: bool,
+
+    /// Only a frozen one-shot check may omit local information in unchecked files.
+    #[default]
+    #[returns(copy)]
+    outline_dependency_functions: bool,
 }
 
 /// Controls discovery of indexed project members.
@@ -264,6 +269,10 @@ impl Project {
         self.set_force_exclude_flag(db)
             .with_durability(durability)
             .to(force_exclude);
+
+        self.set_outline_dependency_functions(db)
+            .with_durability(durability)
+            .to(true);
 
         IndexedFiles::freeze(db, self);
     }

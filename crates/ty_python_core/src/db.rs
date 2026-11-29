@@ -10,6 +10,12 @@ pub trait Db: ModuleResolverDb {
     /// Whether indexing and type inference should collect diagnostics for this file.
     /// An editor can collect diagnostics for closed files and report them when opened.
     fn should_check_file(&self, file: File) -> bool;
+
+    /// Whether the caller only needs signatures from eligible dependency functions.
+    /// IDE queries can request information about arbitrary nodes, even in closed files.
+    fn can_outline_dependency_functions(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(any(test, feature = "testing"))]
