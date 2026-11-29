@@ -4894,192 +4894,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     self.flow_merge(break_state);
                 }
             }
-            ast::Stmt::Match(ast::StmtMatch {
-                subject,
-                cases,
-                range: _,
-                node_index: _,
-            }) => {
-                debug_assert_eq!(self.current_match_case, None);
-
-                let subject_expr = self.add_standalone_expression(subject);
-                self.visit_expr(subject);
-                if cases.is_empty() {
-                    return;
-                }
-
-                // A match subject is evaluated once. Retain the bindings read by each place so
-                // that case predicates constrain those values rather than later rebindings.
-                let subject_places = match_subject_place_expressions(subject)
-                    .into_iter()
-                    .filter_map(|expression| {
-                        let place = PlaceExpr::try_from_expr(expression).and_then(|place| {
-                            self.current_place_table().place_id((&place).into())
-                        })?;
-                        Some((
-                            place,
-                            self.ast_ids
-                                .try_scoped_use(self.current_scope(), expression),
-                        ))
-                    })
-                    .collect::<SmallVec<[_; 2]>>();
-                let mut subject_targets =
-                    SmallVec::<[(ScopedPlaceId, SmallVec<[ScopedDefinitionId; 2]>); 2]>::new();
-                for &(place, use_id) in &subject_places {
-                    let bindings = if let Some(use_id) = use_id {
-                        self.current_use_def_map()
-                            .bindings_at_use(use_id)
-                            .map(LiveBinding::binding)
-                            .collect()
-                    } else {
-                        // A named-expression subject creates its target binding instead of reading
-                        // one, so snapshot the binding that was just created.
-                        self.current_use_def_map_mut()
-                            .current_bindings(place)
-                            .map(|binding| LiveBinding::binding(&binding))
-                            .collect()
-                    };
-                    subject_targets.push((place, bindings));
-                }
-                let subject_place = PlaceExpr::try_from_expr(subject.as_ref())
-                    .and_then(|place| self.current_place_table().place_id((&place).into()));
-                let places = self.current_place_table();
-                let scope = self.current_scope();
-                let ast_ids = &self.ast_ids;
-                let mut sequence_subject_targets =
-                    SmallVec::<[(ScopedPlaceId, ScopedUseId, ExpressionNodeKey); 2]>::new();
-                let mut subject_elements: Vec<&ast::Expr> = match subject.as_ref() {
-                    ast::Expr::List(list) => list.elts.iter().collect(),
-                    ast::Expr::Tuple(tuple) => tuple.elts.iter().collect(),
-                    _ => Vec::new(),
-                };
-                while let Some(element) = subject_elements.pop() {
-                    match element {
-                        ast::Expr::List(list) => subject_elements.extend(&list.elts),
-                        ast::Expr::Tuple(tuple) => subject_elements.extend(&tuple.elts),
-                        _ => {
-                            let Some(target) = PlaceExpr::try_from_expr(element)
-                                .and_then(|place| places.place_id((&place).into()))
-                                .zip(ast_ids.try_scoped_use(scope, element))
-                            else {
-                                continue;
-                            };
-                            sequence_subject_targets.push((
-                                target.0,
-                                target.1,
-                                ExpressionNodeKey::from(element),
-                            ));
-                        }
-                    }
-                }
-
-                let mut no_case_matched = self.flow_snapshot();
-
-                let has_catchall = cases
-                    .last()
-                    .is_some_and(|case| case.guard.is_none() && case.pattern.is_wildcard());
-
-                let mut post_case_snapshots = vec![];
-                let mut previous_pattern: Option<PatternPredicate<'_>> = None;
-
-                for (i, case) in cases.iter().enumerate() {
-                    let match_pattern_predicate = self.create_pattern_predicate(
-                        subject_expr,
-                        &case.pattern,
-                        case.guard.as_deref(),
-                        previous_pattern,
-                    );
-                    self.current_match_case = Some(CurrentMatchCase::new(
-                        &case.pattern,
-                        match_pattern_predicate,
-                    ));
-                    self.record_exception_checkpoint_if(Self::pattern_can_raise(&case.pattern));
-                    self.visit_pattern(&case.pattern);
-                    self.current_match_case = None;
-                    if let Some((ScopedPlaceId::Symbol(symbol), bindings)) = subject_targets
-                        .iter_mut()
-                        .find(|(place, _)| Some(*place) == subject_place)
-                    {
-                        self.extend_match_subject_bindings(&case.pattern, *symbol, bindings);
-                    }
-                    // unlike in [Stmt::If], we don't reset [no_case_matched]
-                    // here because the effects of visiting a pattern is binding
-                    // symbols, and this doesn't occur unless the pattern
-                    // actually matches
-                    let is_catchall = has_catchall && i == cases.len() - 1;
-                    let (match_predicate, match_narrowing_id) = self
-                        .add_pattern_narrowing_constraint(
-                            match_pattern_predicate,
-                            &subject_targets,
-                            &sequence_subject_targets,
-                            is_catchall,
-                        );
-                    previous_pattern = Some(match_pattern_predicate);
-                    let reachability_constraint =
-                        self.record_reachability_constraint_id(match_narrowing_id);
-
-                    // For a pattern `P` and guard `G`, the case body is reached through `P && G`,
-                    // while the next case is reached through `!P || (P && !G)`. Save `P && !G`
-                    // separately so it can be merged with the pattern-failure state after the body.
-                    let match_success_guard_failure = case.guard.as_ref().map(|guard| {
-                        self.visit_condition(guard);
-                        let condition_flow_snapshot = self.flow_snapshot_for_condition(guard);
-                        let falsy = if let Some(snapshots) = condition_flow_snapshot.into_branches()
-                        {
-                            self.flow_restore(snapshots.truthy);
-                            snapshots.falsy
-                        } else {
-                            self.flow_snapshot()
-                        };
-
-                        let guard_predicate = self.build_predicate(
-                            guard,
-                            ExpressionContext::Condition,
-                            match_pattern_predicate.guard(self.db),
-                        );
-                        let guard_predicate_id = self.record_narrowing_constraint(guard_predicate);
-                        let guard_reachability_constraint =
-                            self.record_reachability_constraint_id(guard_predicate_id);
-                        let guard_success = self.flow_restore(falsy);
-                        self.record_negated_narrowing_constraint(
-                            guard_predicate,
-                            guard_predicate_id,
-                        );
-                        self.record_negated_reachability_constraint(guard_reachability_constraint);
-                        self.flow_restore(guard_success)
-                    });
-
-                    self.visit_body(&case.body);
-
-                    post_case_snapshots.push(self.flow_snapshot());
-
-                    if i != cases.len() - 1 || !has_catchall {
-                        // We need to restore the state after each case, but not after the last
-                        // one. The last one will just become the state that we merge the other
-                        // snapshots into.
-                        self.flow_restore(no_case_matched.clone());
-                        self.record_negated_narrowing_constraint(
-                            match_predicate,
-                            match_narrowing_id,
-                        );
-                        self.record_negated_reachability_constraint(reachability_constraint);
-                        if let Some(match_success_guard_failure) = match_success_guard_failure {
-                            self.flow_merge(match_success_guard_failure);
-                        } else {
-                            assert!(case.guard.is_none());
-                        }
-                    } else {
-                        debug_assert!(match_success_guard_failure.is_none());
-                        debug_assert!(case.guard.is_none());
-                    }
-
-                    no_case_matched = self.flow_snapshot();
-                }
-
-                for post_clause_state in post_case_snapshots {
-                    self.flow_merge(post_clause_state);
-                }
-            }
+            ast::Stmt::Match(node) => self.visit_match_statement(node),
             ast::Stmt::Try(ast::StmtTry {
                 body,
                 handlers,
@@ -5578,6 +5393,187 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             _ => {
                 walk_stmt(self, stmt);
             }
+        }
+    }
+
+    /// Keep the case flow snapshots out of the stack frame for other statements.
+    #[inline(never)]
+    fn visit_match_statement(&mut self, node: &'ast ast::StmtMatch) {
+        let ast::StmtMatch {
+            subject,
+            cases,
+            range: _,
+            node_index: _,
+        } = node;
+        debug_assert_eq!(self.current_match_case, None);
+
+        let subject_expr = self.add_standalone_expression(subject);
+        self.visit_expr(subject);
+        if cases.is_empty() {
+            return;
+        }
+
+        // A match subject is evaluated once. Retain the bindings read by each place so
+        // that case predicates constrain those values rather than later rebindings.
+        let subject_places = match_subject_place_expressions(subject)
+            .into_iter()
+            .filter_map(|expression| {
+                let place = PlaceExpr::try_from_expr(expression)
+                    .and_then(|place| self.current_place_table().place_id((&place).into()))?;
+                Some((
+                    place,
+                    self.ast_ids
+                        .try_scoped_use(self.current_scope(), expression),
+                ))
+            })
+            .collect::<SmallVec<[_; 2]>>();
+        let mut subject_targets =
+            SmallVec::<[(ScopedPlaceId, SmallVec<[ScopedDefinitionId; 2]>); 2]>::new();
+        for &(place, use_id) in &subject_places {
+            let bindings = if let Some(use_id) = use_id {
+                self.current_use_def_map()
+                    .bindings_at_use(use_id)
+                    .map(LiveBinding::binding)
+                    .collect()
+            } else {
+                // A named-expression subject creates its target binding instead of reading
+                // one, so snapshot the binding that was just created.
+                self.current_use_def_map_mut()
+                    .current_bindings(place)
+                    .map(|binding| LiveBinding::binding(&binding))
+                    .collect()
+            };
+            subject_targets.push((place, bindings));
+        }
+        let subject_place = PlaceExpr::try_from_expr(subject.as_ref())
+            .and_then(|place| self.current_place_table().place_id((&place).into()));
+        let places = self.current_place_table();
+        let scope = self.current_scope();
+        let ast_ids = &self.ast_ids;
+        let mut sequence_subject_targets =
+            SmallVec::<[(ScopedPlaceId, ScopedUseId, ExpressionNodeKey); 2]>::new();
+        let mut subject_elements: Vec<&ast::Expr> = match subject.as_ref() {
+            ast::Expr::List(list) => list.elts.iter().collect(),
+            ast::Expr::Tuple(tuple) => tuple.elts.iter().collect(),
+            _ => Vec::new(),
+        };
+        while let Some(element) = subject_elements.pop() {
+            match element {
+                ast::Expr::List(list) => subject_elements.extend(&list.elts),
+                ast::Expr::Tuple(tuple) => subject_elements.extend(&tuple.elts),
+                _ => {
+                    let Some(target) = PlaceExpr::try_from_expr(element)
+                        .and_then(|place| places.place_id((&place).into()))
+                        .zip(ast_ids.try_scoped_use(scope, element))
+                    else {
+                        continue;
+                    };
+                    sequence_subject_targets.push((
+                        target.0,
+                        target.1,
+                        ExpressionNodeKey::from(element),
+                    ));
+                }
+            }
+        }
+
+        let mut no_case_matched = self.flow_snapshot();
+
+        let has_catchall = cases
+            .last()
+            .is_some_and(|case| case.guard.is_none() && case.pattern.is_wildcard());
+
+        let mut post_case_snapshots = vec![];
+        let mut previous_pattern: Option<PatternPredicate<'_>> = None;
+
+        for (i, case) in cases.iter().enumerate() {
+            let match_pattern_predicate = self.create_pattern_predicate(
+                subject_expr,
+                &case.pattern,
+                case.guard.as_deref(),
+                previous_pattern,
+            );
+            self.current_match_case = Some(CurrentMatchCase::new(
+                &case.pattern,
+                match_pattern_predicate,
+            ));
+            self.record_exception_checkpoint_if(Self::pattern_can_raise(&case.pattern));
+            self.visit_pattern(&case.pattern);
+            self.current_match_case = None;
+            if let Some((ScopedPlaceId::Symbol(symbol), bindings)) = subject_targets
+                .iter_mut()
+                .find(|(place, _)| Some(*place) == subject_place)
+            {
+                self.extend_match_subject_bindings(&case.pattern, *symbol, bindings);
+            }
+            // unlike in [Stmt::If], we don't reset [no_case_matched]
+            // here because the effects of visiting a pattern is binding
+            // symbols, and this doesn't occur unless the pattern
+            // actually matches
+            let is_catchall = has_catchall && i == cases.len() - 1;
+            let (match_predicate, match_narrowing_id) = self.add_pattern_narrowing_constraint(
+                match_pattern_predicate,
+                &subject_targets,
+                &sequence_subject_targets,
+                is_catchall,
+            );
+            previous_pattern = Some(match_pattern_predicate);
+            let reachability_constraint =
+                self.record_reachability_constraint_id(match_narrowing_id);
+
+            // For a pattern `P` and guard `G`, the case body is reached through `P && G`,
+            // while the next case is reached through `!P || (P && !G)`. Save `P && !G`
+            // separately so it can be merged with the pattern-failure state after the body.
+            let match_success_guard_failure = case.guard.as_ref().map(|guard| {
+                self.visit_condition(guard);
+                let condition_flow_snapshot = self.flow_snapshot_for_condition(guard);
+                let falsy = if let Some(snapshots) = condition_flow_snapshot.into_branches() {
+                    self.flow_restore(snapshots.truthy);
+                    snapshots.falsy
+                } else {
+                    self.flow_snapshot()
+                };
+
+                let guard_predicate = self.build_predicate(
+                    guard,
+                    ExpressionContext::Condition,
+                    match_pattern_predicate.guard(self.db),
+                );
+                let guard_predicate_id = self.record_narrowing_constraint(guard_predicate);
+                let guard_reachability_constraint =
+                    self.record_reachability_constraint_id(guard_predicate_id);
+                let guard_success = self.flow_restore(falsy);
+                self.record_negated_narrowing_constraint(guard_predicate, guard_predicate_id);
+                self.record_negated_reachability_constraint(guard_reachability_constraint);
+                self.flow_restore(guard_success)
+            });
+
+            self.visit_body(&case.body);
+
+            post_case_snapshots.push(self.flow_snapshot());
+
+            if i != cases.len() - 1 || !has_catchall {
+                // We need to restore the state after each case, but not after the last
+                // one. The last one will just become the state that we merge the other
+                // snapshots into.
+                self.flow_restore(no_case_matched.clone());
+                self.record_negated_narrowing_constraint(match_predicate, match_narrowing_id);
+                self.record_negated_reachability_constraint(reachability_constraint);
+                if let Some(match_success_guard_failure) = match_success_guard_failure {
+                    self.flow_merge(match_success_guard_failure);
+                } else {
+                    assert!(case.guard.is_none());
+                }
+            } else {
+                debug_assert!(match_success_guard_failure.is_none());
+                debug_assert!(case.guard.is_none());
+            }
+
+            no_case_matched = self.flow_snapshot();
+        }
+
+        for post_clause_state in post_case_snapshots {
+            self.flow_merge(post_clause_state);
         }
     }
 }
