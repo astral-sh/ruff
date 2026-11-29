@@ -4925,6 +4925,17 @@ impl<'db> Type<'db> {
                 })
         }
 
+        // A dedicated key keeps Salsa's memo slot off ordinary member lookups.
+        #[salsa::interned(heap_size=ruff_memory_usage::heap_size)]
+        struct MetaclassMemberKey<'db> {
+            #[returns(copy)]
+            program: Program<'db>,
+            #[returns(copy)]
+            metaclass: Type<'db>,
+            #[returns(ref)]
+            name: Name,
+        }
+
         #[salsa::tracked(
             returns(copy),
             cycle_initial=|_, _, _, _| None,
@@ -4932,20 +4943,14 @@ impl<'db> Type<'db> {
         )]
         fn cached<'db>(
             db: &'db dyn Db,
-            key: MemberLookupKey<'db>,
+            key: MetaclassMemberKey<'db>,
         ) -> Option<PlaceAndQualifiers<'db>> {
             let env = ProgramEnvironment::from_program(key.program(db));
-            Some(lookup(db, &env, key.ty(db), key.name(db)))
+            Some(lookup(db, &env, key.metaclass(db), key.name(db)))
         }
 
         // The raw storage lookup has no policy. Descriptor precedence is applied by the caller.
-        let key = MemberLookupKey::new(
-            db,
-            env.program(db),
-            self,
-            name,
-            MemberLookupPolicy::default(),
-        );
+        let key = MetaclassMemberKey::new(db, env.program(db), self, name);
         // During a cycle, let the enclosing class-member query recover as it did without the cache.
         cached(db, key).unwrap_or_else(|| lookup(db, env, self, name))
     }
