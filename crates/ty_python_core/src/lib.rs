@@ -29,6 +29,7 @@ use expression::Expression;
 use member::ScopedMemberId;
 use narrowing_constraints::ScopedNarrowingConstraint;
 pub use place::{PlaceExprRef, PlaceTable};
+use predicate::PatternPredicate;
 pub use reachability_constraints::ReachabilityConstraintsBuilder;
 pub use scope::FileScopeId;
 use scope::{NodeWithScopeKey, NodeWithScopeRef, Scope, ScopeId, ScopeKind, ScopeLaziness};
@@ -348,6 +349,9 @@ pub struct SemanticIndex<'db> {
     /// When a predicate references an alias variable (e.g., `is_none` from `is_none = x is None`),
     /// the alias Name node is mapped to its aliased expression for constraint-generation time.
     narrowing_alias_predicates: FrozenMap<ExpressionNodeKey, NarrowingAliasPredicate<'db>>,
+
+    /// Only long literal prefixes need an entry. The predicates already link to preceding cases.
+    literal_match_prefixes: FrozenMap<u64, PatternPredicate<'db>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
@@ -360,6 +364,13 @@ pub struct NarrowingAliasPredicate<'db> {
 }
 
 impl<'db> SemanticIndex<'db> {
+    /// Last predicate in a match's initial run of unguarded string and integer literals.
+    pub fn literal_match_prefix(&self, subject: Expression<'db>) -> Option<PatternPredicate<'db>> {
+        self.literal_match_prefixes
+            .get(&subject.as_id().as_bits())
+            .copied()
+    }
+
     /// Returns the recorded use of an expression, if it loads a tracked place.
     pub fn try_expression_use_id(
         &self,

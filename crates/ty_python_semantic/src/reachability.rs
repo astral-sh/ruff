@@ -202,8 +202,8 @@ use crate::{
     place::{DefinedPlace, Definedness, Place, RequiresExplicitReExport, imported_symbol},
     types::{
         CallableType, ComparisonSoundnessPolicy, EnumClassLiteral, IntersectionType,
-        KnownInstanceType, NarrowingConstraint, SpecialFormType, Type, TypeContext, UnionType,
-        class_pattern_coverage_target, definite_match_pattern_type,
+        KnownInstanceType, LiteralValueTypeKind, NarrowingConstraint, SpecialFormType, Type,
+        TypeContext, UnionType, class_pattern_coverage_target, definite_match_pattern_type,
         definite_match_pattern_type_for_subject, equality_truthiness, expand_type,
         infer_narrowing_constraints, infer_predicate_truthiness, infer_same_file_expression_type,
         mapping_pattern_type, pattern_binding_fallthrough_type, same_enum_or_pattern_type,
@@ -214,6 +214,7 @@ use ruff_index::{Idx, IndexSlice};
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 use rustc_hash::{FxHashMap, FxHashSet};
+use salsa::plumbing::AsId;
 use smallvec::SmallVec;
 use ty_python_core::{
     BindingWithConstraints, DeclarationWithConstraint, DeclarationsIterator, EvaluationMode,
@@ -221,6 +222,7 @@ use ty_python_core::{
     Truthiness, UseDefMap,
     definition::{DefinitionKind, DefinitionState},
     expression::Expression,
+    frozen::FrozenMap,
     narrowing_constraints::{
         InteriorNode as NarrowingNode, NarrowingConstraints, ScopedNarrowingConstraint,
     },
@@ -234,7 +236,7 @@ use ty_python_core::{
         InteriorNode, ReachabilityConstraints, ScopedReachabilityConstraintId,
     },
     scope::ScopeId,
-    use_def_map,
+    semantic_index, use_def_map,
 };
 
 /// Controls whether the inferred match subject type is expanded before narrowing it by preceding
@@ -518,6 +520,90 @@ fn analyze_enum_literal_union_pattern_predicate<'db>(
     }
 }
 
+/// Value equality on bare strings and integers agrees with equality of these keys. In particular
+/// the key omits promotion flags, and excludes booleans, enums and other types that can compare
+/// equal across distinct literal kinds.
+fn literal_case_key(ty: Type<'_>) -> Option<LiteralValueTypeKind<'_>> {
+    let Type::LiteralValue(literal) = ty else {
+        return None;
+    };
+    if literal.recursively_defined().is_yes() {
+        return None;
+    }
+    match literal.kind() {
+        key @ (LiteralValueTypeKind::String(_) | LiteralValueTypeKind::Int(_)) => Some(key),
+        _ => None,
+    }
+}
+
+/// Remove the members covered by an unguarded value or OR pattern. A value may occur more than
+/// once in the same pattern or have been matched in an earlier case.
+fn remove_literal_matches<'db>(
+    db: &'db dyn Db,
+    kind: &PatternPredicateKind<'db>,
+    remaining: &mut FxHashSet<LiteralValueTypeKind<'db>>,
+) -> Option<()> {
+    match kind {
+        PatternPredicateKind::Value(expression) => {
+            let ty = infer_same_file_expression_type(db, *expression, TypeContext::default());
+            remaining.remove(&literal_case_key(ty)?);
+        }
+        PatternPredicateKind::Or(alternatives) => {
+            for alternative in alternatives {
+                remove_literal_matches(db, alternative, remaining)?;
+            }
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+/// Compute reachability for the whole literal prefix without building a new residual union for
+/// every case. Only the per-case answers survive the query. Captures and type narrowing still use
+/// the ordered subject type, and a guard or structural pattern ends the fast path.
+///
+/// The index only includes literal syntax. Inferring a later pattern here therefore cannot follow
+/// a reference to a binding whose type depends on the reachability of an earlier case.
+#[salsa::tracked(returns(ref), heap_size = ruff_memory_usage::heap_size)]
+fn literal_case_reachability<'db>(
+    db: &'db dyn Db,
+    last: PatternPredicate<'db>,
+    subject: UnionType<'db>,
+) -> Option<FrozenMap<u64, Truthiness>> {
+    let mut remaining = subject
+        .elements(db)
+        .iter()
+        .copied()
+        .map(literal_case_key)
+        .collect::<Option<FxHashSet<_>>>()?;
+    let mut cases = Vec::new();
+    let mut current = Some(last);
+    while let Some(case) = current {
+        cases.push(case);
+        current = case.previous_predicate(db).copied();
+    }
+
+    let mut answers = Vec::with_capacity(cases.len());
+    for case in cases.into_iter().rev() {
+        if remaining.is_empty() {
+            // Let the general analysis decide how to classify the pattern on an empty subject.
+            break;
+        }
+        let before = remaining.len();
+        remove_literal_matches(db, case.kind(db), &mut remaining)?;
+        let truthiness = if remaining.len() == before {
+            Truthiness::AlwaysFalse
+        } else if remaining.is_empty() {
+            Truthiness::AlwaysTrue
+        } else {
+            Truthiness::Ambiguous
+        };
+        answers.push((case.as_id().as_bits(), truthiness));
+    }
+
+    Some(answers.into_iter().collect())
+}
+
 /// Analyze a pattern predicate to determine its static truthiness.
 ///
 /// This is a Salsa tracked function to enable memoization. Without memoization, for a match
@@ -533,6 +619,28 @@ fn analyze_pattern_predicate<'db>(db: &'db dyn Db, predicate: PatternPredicate<'
     let env = ProgramEnvironment::from_scope(predicate.subject(db).scope(db));
     let subject_ty =
         infer_same_file_expression_type(db, predicate.subject(db), TypeContext::default());
+
+    // A named literal domain (e.g. `Opcode: TypeAlias = Literal[...]`) expands to its
+    // underlying union for reachability. Nested aliases can use the general expansion below.
+    let literal_subject = match subject_ty {
+        Type::TypeAlias(alias) => alias.value_type(db),
+        _ => subject_ty,
+    };
+    if let Type::Union(union) = literal_subject
+        && !union.recursively_defined(db).is_yes()
+        && union
+            .elements(db)
+            .first()
+            .copied()
+            .and_then(literal_case_key)
+            .is_some()
+        && let Some(last) = semantic_index(db, predicate.program_file(db))
+            .literal_match_prefix(predicate.subject(db))
+        && let Some(answers) = literal_case_reachability(db, last, union)
+        && let Some(truthiness) = answers.get(&predicate.as_id().as_bits())
+    {
+        return *truthiness;
+    }
 
     if let Some(truthiness) =
         analyze_enum_literal_union_pattern_predicate(db, &env, predicate, subject_ty)
@@ -2359,7 +2467,6 @@ mod tests {
     use ty_python_core::ProgramFile;
     use ty_python_core::narrowing_constraints::InteriorNode;
     use ty_python_core::predicate::Predicates;
-    use ty_python_core::semantic_index;
 
     #[test]
     fn sparse_paths_reuse_checkpoint_segments() {
@@ -2395,6 +2502,61 @@ mod tests {
         // Sharing aligned segments should keep the average work to a short walk per level.
         let interval = REACHABILITY_CHECKPOINT_INTERVAL as usize;
         assert!(visits <= LENGTH * interval * levels);
+    }
+
+    #[test]
+    fn literal_case_coverage_tracks_edits() -> anyhow::Result<()> {
+        fn check(db: &dyn Db, expected: Truthiness) {
+            let file = system_path_to_file(db, "/src/dispatch.py").unwrap();
+            let file = db.program_file(file);
+            let index = semantic_index(db, file);
+            let function = index.child_scopes(FileScopeId::global()).next().unwrap().0;
+            let first = index
+                .use_def_map(function)
+                .predicates()
+                .iter()
+                .find_map(|p| {
+                    if let PredicateNode::Pattern(case) = p.node {
+                        Some(case)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap();
+            let last = index.literal_match_prefix(first.subject(db)).unwrap();
+            let ty = infer_same_file_expression_type(db, last.subject(db), TypeContext::default());
+            let answers = literal_case_reachability(db, last, ty.as_union().unwrap())
+                .as_ref()
+                .unwrap();
+            assert_eq!(
+                answers.get(&first.as_id().as_bits()),
+                Some(&Truthiness::Ambiguous)
+            );
+            assert_eq!(answers.get(&last.as_id().as_bits()), Some(&expected));
+            assert_eq!(analyze_pattern_predicate(db, last), expected);
+        }
+
+        let mut db = setup_db();
+        let source = concat!(
+            "from typing import Literal\n",
+            "def dispatch(tag: Literal[0, 1, 2, 3, 4, 5, 6, 7]) -> int:\n",
+            "    match tag:\n",
+            "        case 0: return 0\n",
+            "        case 1: return 1\n",
+            "        case 2: return 2\n",
+            "        case 3: return 3\n",
+            "        case 4: return 4\n",
+            "        case 5: return 5\n",
+            "        case 6: return 6\n",
+            "        case 7: return 7\n",
+        );
+        db.write_file("/src/dispatch.py", source)?;
+        check(&db, Truthiness::AlwaysTrue);
+        db.write_file("/src/dispatch.py", source.replace("case 7:", "case 1:"))?;
+        check(&db, Truthiness::AlwaysFalse);
+        db.write_file("/src/dispatch.py", source)?;
+        check(&db, Truthiness::AlwaysTrue);
+        Ok(())
     }
 
     #[test]

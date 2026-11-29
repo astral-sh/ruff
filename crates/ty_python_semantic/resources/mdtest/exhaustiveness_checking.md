@@ -92,6 +92,109 @@ def exhaustiveness_using_containment_checks():
         assert_never(norm_str)
 ```
 
+## Literal dispatch tables
+
+Case order matters even when the subject is a finite set of literal values. A repeated alternative
+cannot cover a new value, and an integer and a string with the same spelling are distinct.
+
+```py
+from typing import Literal
+
+def dispatch(value: Literal[0, 1, 2, 3, 4, 5, 6, "6", "end"]) -> int:
+    match value:
+        case 0 | 1:
+            return 1
+        case 1:
+            unreachable
+        case 2 | 0:
+            return 2
+        case 3:
+            return 3
+        case 4:
+            return 4
+        case 5:
+            return 5
+        case 6:
+            return 6
+        case "6" | "end":
+            return 7
+
+def missing_value(value: Literal[0, 1, 2, 3, 4, 5, 6, 7]) -> int:  # error: [invalid-implicit-return]
+    match value:
+        case 0:
+            return 0
+        case 1:
+            return 1
+        case 2:
+            return 2
+        case 3:
+            return 3
+        case 4:
+            return 4
+        case 5:
+            return 5
+        case 6:
+            return 6
+        case 0 | 2:
+            unreachable
+```
+
+A guard can leave its value available to a later capture. The capture retains the original order of
+the remaining literals.
+
+```py
+from typing import Literal, reveal_type
+
+def guarded(value: Literal[9, 0, 1, 2, 3, 8, 4, 5, 6, 7], flag: bool):
+    match value:
+        case 0:
+            return
+        case 1:
+            return
+        case 2:
+            return
+        case 3:
+            return
+        case 4:
+            return
+        case 5:
+            return
+        case 6:
+            return
+        case 7:
+            return
+        case 8 if flag:
+            return
+        case other:
+            reveal_type(other)  # revealed: Literal[9, 8]
+```
+
+Integer patterns also match booleans with the same numeric value. A subject that includes a boolean
+therefore needs Python's equality semantics.
+
+```py
+from typing import Literal
+
+def includes_bool(value: Literal[True, 1, 2, 3, 4, 5, 6, 7, 8]) -> int:
+    match value:
+        case 1:
+            return 1
+        case 2:
+            return 2
+        case 3:
+            return 3
+        case 4:
+            return 4
+        case 5:
+            return 5
+        case 6:
+            return 6
+        case 7:
+            return 7
+        case 8:
+            return 8
+```
+
 ## Checks on fixed-length tuples
 
 Finite tuple elements are expanded into their Cartesian product when checking whether a `match`

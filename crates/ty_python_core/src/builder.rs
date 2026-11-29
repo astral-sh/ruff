@@ -6,6 +6,7 @@ use except_handlers::{ExceptionContextStackManager, ExceptionHandlers};
 use itertools::Itertools;
 use ruff_python_ast::helpers::{Truthiness, any_over_expr, is_dotted_name};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use salsa::plumbing::AsId;
 
 use ruff_db::parsed::ParsedModuleRef;
 
@@ -325,6 +326,9 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
 
     /// Alias metadata for predicate leaf names in the current file.
     alias_predicates: FxHashMap<ExpressionNodeKey, NarrowingAliasPredicate<'db>>,
+
+    /// Last predicate of each long run of literal cases at the start of a match.
+    literal_match_prefixes: Vec<(u64, PatternPredicate<'db>)>,
 }
 
 impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
@@ -384,6 +388,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             semantic_syntax_errors: RefCell::default(),
             narrowing_aliases: NarrowingAliases::default(),
             alias_predicates: FxHashMap::default(),
+            literal_match_prefixes: Vec::new(),
         };
 
         builder.push_scope_with_parent(NodeWithScopeRef::Module, None);
@@ -2701,6 +2706,25 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         }
     }
 
+    /// Only literal expressions can be inferred for later arms without reading a binding
+    /// that depends on an earlier arm's reachability.
+    fn is_literal_case_pattern(pattern: &ast::Pattern) -> bool {
+        match pattern {
+            ast::Pattern::MatchValue(value) => matches!(
+                value.value.as_ref(),
+                ast::Expr::StringLiteral(_)
+                    | ast::Expr::NumberLiteral(ast::ExprNumberLiteral {
+                        value: ast::Number::Int(_),
+                        ..
+                    })
+            ),
+            ast::Pattern::MatchOr(pattern) => {
+                pattern.patterns.iter().all(Self::is_literal_case_pattern)
+            }
+            _ => false,
+        }
+    }
+
     fn predicate_kind(&mut self, pattern: &ast::Pattern) -> PatternPredicateKind<'db> {
         match pattern {
             ast::Pattern::MatchValue(pattern) => {
@@ -3438,6 +3462,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             async_comprehensions: FrozenSet::from(self.async_comprehensions),
             annotations: self.annotations.into_boxed_slice(),
             narrowing_alias_predicates: FrozenMap::from(self.alias_predicates),
+            literal_match_prefixes: FrozenMap::from_entries(self.literal_match_prefixes),
         }
     }
 
@@ -4900,6 +4925,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 range: _,
                 node_index: _,
             }) => {
+                const MIN_LITERAL_CASES: usize = 8;
+
                 debug_assert_eq!(self.current_match_case, None);
 
                 let subject_expr = self.add_standalone_expression(subject);
@@ -4982,6 +5009,19 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 let mut post_case_snapshots = vec![];
                 let mut previous_pattern: Option<PatternPredicate<'_>> = None;
 
+                // Short matches rarely amortize a separate coverage table. A non-literal
+                // pattern or guard ends the run, even if later cases are literals again.
+                let literal_prefix = if cases.len() >= MIN_LITERAL_CASES {
+                    cases
+                        .iter()
+                        .take_while(|case| {
+                            case.guard.is_none() && Self::is_literal_case_pattern(&case.pattern)
+                        })
+                        .count()
+                } else {
+                    0
+                };
+
                 for (i, case) in cases.iter().enumerate() {
                     let match_pattern_predicate = self.create_pattern_predicate(
                         subject_expr,
@@ -5015,6 +5055,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             is_catchall,
                         );
                     previous_pattern = Some(match_pattern_predicate);
+                    if literal_prefix >= MIN_LITERAL_CASES && i + 1 == literal_prefix {
+                        self.literal_match_prefixes
+                            .push((subject_expr.as_id().as_bits(), match_pattern_predicate));
+                    }
                     let reachability_constraint =
                         self.record_reachability_constraint_id(match_narrowing_id);
 
