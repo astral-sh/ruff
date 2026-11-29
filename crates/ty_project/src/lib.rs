@@ -20,6 +20,7 @@ use ruff_db::diagnostic::{
 };
 use ruff_db::files::{File, system_path_to_directory, system_path_to_file};
 use ruff_db::parsed::parsed_module;
+use ruff_db::source::source_text;
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
 use rustc_hash::FxHashSet;
 use salsa::{Database, Durability, Setter};
@@ -29,6 +30,7 @@ use std::collections::{BTreeSet, hash_set};
 use std::iter::FusedIterator;
 use std::panic::{AssertUnwindSafe, UnwindSafe};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use ty_python_core::ProgramFile;
 use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, PythonEnvironmentError};
 pub use ty_python_semantic::Db as SemanticDb;
@@ -536,6 +538,7 @@ impl Project {
         let reporter: &dyn ProgressReporter = reporter;
         let open_files = self.open_files(db);
         let check_start = ruff_db::Instant::now();
+        let retention_budget = AstRetentionBudget::new();
 
         let files: Vec<_> = (&files).into_iter().collect();
 
@@ -569,6 +572,7 @@ impl Project {
                         if !open_files.contains(&file)
                             && Script::for_file(db, file)
                                 .is_none_or(|script| script.has_valid_settings(db))
+                            && !retention_budget.try_reserve(|| source_text(db, file).len())
                         {
                             let python_file = program_file.python_file(db);
                             // The module has already been parsed by `check_file_impl`.
@@ -1059,6 +1063,38 @@ pub(crate) fn check_file_impl(
     }
 }
 
+/// Leave some large modules available for queries from files checked later.
+/// Source length is cheap to obtain after parsing and approximates the cost of
+/// a reparse. We budget source bytes because AST sizes vary.
+struct AstRetentionBudget {
+    remaining: AtomicUsize,
+}
+
+impl AstRetentionBudget {
+    const MIN_FILE_SIZE: usize = 32 * 1024;
+    const BUDGET: usize = 2 * 1024 * 1024;
+
+    fn new() -> Self {
+        Self {
+            remaining: AtomicUsize::new(Self::BUDGET),
+        }
+    }
+
+    fn try_reserve(&self, source_len: impl FnOnce() -> usize) -> bool {
+        if self.remaining.load(Ordering::Relaxed) < Self::MIN_FILE_SIZE {
+            return false;
+        }
+        let bytes = source_len();
+        bytes >= Self::MIN_FILE_SIZE
+            && self
+                .remaining
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                    left.checked_sub(bytes)
+                })
+                .is_ok()
+    }
+}
+
 #[derive(Debug)]
 enum ProjectFiles<'a> {
     OpenFiles(&'a FxHashSet<File>),
@@ -1194,7 +1230,7 @@ mod tests {
     use crate::check_file_impl;
     use crate::db::Db as _;
     use crate::db::testing::TestDb;
-    use crate::{IncludeResult, ProjectMetadata};
+    use crate::{AstRetentionBudget, IncludeResult, ProjectMetadata};
     use ruff_db::files::system_path_to_file;
     use ruff_db::parsed::parsed_module;
     use ruff_db::source::source_text;
@@ -1203,6 +1239,20 @@ mod tests {
     use ty_python_core::semantic_index;
     use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
+
+    #[test]
+    fn ast_retention_budget_skips_small_and_oversized_files() {
+        let budget = AstRetentionBudget::new();
+        let min = AstRetentionBudget::MIN_FILE_SIZE;
+        let max = AstRetentionBudget::BUDGET;
+
+        assert!(!budget.try_reserve(|| min - 1));
+        assert!(!budget.try_reserve(|| max + 1));
+        assert!(budget.try_reserve(|| max - min));
+        assert!(!budget.try_reserve(|| min + 1));
+        assert!(budget.try_reserve(|| min));
+        assert!(!budget.try_reserve(|| panic!("budget is exhausted")));
+    }
 
     #[test]
     fn check_file_skips_type_checking_when_file_cant_be_read() -> ruff_db::system::Result<()> {
