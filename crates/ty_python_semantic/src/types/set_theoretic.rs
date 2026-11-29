@@ -22,7 +22,7 @@ mod generic_gradual_intersections;
 
 pub(crate) use builder::{IntersectionBuilder, UnionBuilder};
 
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct UnionType<'db> {
     /// The union type includes values in any of these types.
     #[returns(deref)]
@@ -31,6 +31,9 @@ pub struct UnionType<'db> {
     /// If `Yes`, union literal widening is performed early.
     #[returns(copy)]
     pub(crate) recursively_defined: RecursivelyDefined,
+    /// Whether every element is known to exclude type variables and provisional markers.
+    #[returns(copy)]
+    pub(super) excludes_typevars: bool,
 }
 
 // Whole-input memoization pays for its key on wider unions, where the individual
@@ -92,6 +95,18 @@ impl get_size2::GetSize for UnionType<'_> {}
 
 #[salsa::tracked]
 impl<'db> UnionType<'db> {
+    /// Intern the elements as given, recording only what their structure already guarantees.
+    /// Computing the summary here also covers unions constructed without normalization.
+    pub(super) fn new(
+        db: &'db dyn Db,
+        elements: Box<[Type<'db>]>,
+        recursively_defined: RecursivelyDefined,
+    ) -> Self {
+        let excludes_typevars =
+            !recursively_defined.is_yes() && elements.iter().all(|ty| ty.excludes_typevars(db));
+        Self::new_internal(db, elements, recursively_defined, excludes_typevars)
+    }
+
     /// Create a union from a list of elements
     /// (which may be eagerly simplified into a different variant of [`Type`] altogether).
     ///

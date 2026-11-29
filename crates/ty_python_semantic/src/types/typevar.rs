@@ -63,7 +63,25 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// Can a non-lazy search rule out bound type variables, type-variable instances and
+    /// provisional markers? This also applies to searches that inspect alias arguments.
+    /// Only use immutable type structure here, since the result is interned with unions.
+    pub(super) fn excludes_typevars(self, db: &'db dyn Db) -> bool {
+        match self {
+            Self::Union(union) => union.excludes_typevars(db),
+            // Ordinary instances visit only their class literal. Exact tuples and
+            // specializations can carry type variables in their elements or arguments.
+            Self::NominalInstance(instance) => !instance.is_definition_generic(db),
+            // A union can be built inside a recursive binder, before semantic walks are valid.
+            Self::RecursiveVar(_) => false,
+            _ => matches!(TypeKind::from(self), TypeKind::Atomic) && !self.is_provisional_marker(),
+        }
+    }
+
     pub(crate) fn has_typevar(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+        if self.excludes_typevars(db) {
+            return false;
+        }
         any_over_type(db, env, self, false, |ty| matches!(ty, Type::TypeVar(_)))
     }
 
@@ -73,6 +91,9 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         typevar_id: TypeVarIdentity<'db>,
     ) -> bool {
+        if self.excludes_typevars(db) {
+            return false;
+        }
         any_over_type(db, env, self, false, |ty| match ty {
             Type::TypeVar(bound_typevar) => typevar_id == bound_typevar.typevar(db).identity(db),
             Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) => {
@@ -103,6 +124,9 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         typevar_id: TypeVarIdentity<'db>,
     ) -> bool {
+        if self.excludes_typevars(db) {
+            return false;
+        }
         any_over_type_including_alias_arguments(db, env, self, |ty| match ty {
             Type::TypeVar(typevar) => typevar_id == typevar.typevar(db).identity(db),
             Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) => {
@@ -117,6 +141,9 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
+        if self.excludes_typevars(db) {
+            return false;
+        }
         any_over_type(
             db,
             env,
@@ -131,6 +158,9 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
+        if self.excludes_typevars(db) {
+            return false;
+        }
         any_over_type(db, env, self, false, |ty| {
             matches!(
                 ty,
@@ -144,6 +174,9 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
+        if self.excludes_typevars(db) {
+            return false;
+        }
         // Contextual inference must not adopt an alias whose arguments still
         // contain placeholders from an enclosing generic call.
         any_over_type_including_alias_arguments(db, env, self, |ty| {
@@ -156,6 +189,9 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
+        if self.excludes_typevars(db) {
+            return false;
+        }
         any_over_type(db, env, self, false, Self::is_provisional_marker)
     }
 
@@ -2647,6 +2683,7 @@ mod tests {
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
 
     use crate::db::tests::setup_db;
+    use crate::types::set_theoretic::RecursivelyDefined;
 
     fn bound_typevar<'db>(
         db: &'db dyn Db,
@@ -2671,6 +2708,49 @@ mod tests {
             None,
             freshness,
         )
+    }
+
+    #[test]
+    fn union_typevar_summary() {
+        let db = setup_db();
+        let db = &db;
+        let env = db.program_environment();
+        let t = BoundTypeVarInstance::synthetic(
+            db,
+            &env,
+            Name::new_static("T"),
+            TypeVarVariance::Invariant,
+        );
+        let union = |ty| {
+            Type::Union(UnionType::new(
+                db,
+                Box::new([Type::int_literal(1), ty]),
+                RecursivelyDefined::No,
+            ))
+        };
+
+        let concrete = union(KnownClass::Str.to_instance(db, &env));
+        assert!(concrete.excludes_typevars(db));
+        assert!(!concrete.has_typevar(db, &env));
+        assert!(!concrete.references_typevar(db, &env, t.typevar(db).identity(db)));
+
+        let nested = union(Type::homogeneous_tuple(db, &env, Type::TypeVar(t)));
+        assert!(nested.has_typevar(db, &env));
+        assert!(nested.has_non_self_typevar(db, &env));
+        assert!(nested.references_typevar_through_aliases(db, &env, t.typevar(db).identity(db)));
+
+        let instance = union(Type::KnownInstance(KnownInstanceType::TypeVar(
+            t.typevar(db),
+        )));
+        assert!(instance.has_typevar_or_typevar_instance(db, &env));
+        assert!(instance.references_typevar(db, &env, t.typevar(db).identity(db)));
+
+        let provisional = union(Type::Dynamic(DynamicType::UnspecializedTypeVar));
+        assert!(provisional.has_unspecialized_type_var(db, &env));
+        assert!(provisional.has_provisional_marker(db, &env));
+        let lambda = union(Type::Dynamic(DynamicType::UnknownLambdaParameter));
+        assert!(lambda.has_provisional_marker(db, &env));
+        assert!(!lambda.has_unspecialized_type_var(db, &env));
     }
 
     #[test]
