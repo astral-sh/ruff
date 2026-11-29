@@ -1,5 +1,9 @@
+use std::borrow::Cow;
+
+use ruff_notebook::NotebookIndex;
+
 use crate::diagnostic::{
-    Diagnostic, DisplayDiagnosticConfig, Severity,
+    Diagnostic, DiagnosticSource, DisplayDiagnosticConfig, Severity, UnifiedFile,
     stylesheet::{DiagnosticStylesheet, fmt_styled, fmt_with_hyperlink},
 };
 
@@ -8,6 +12,14 @@ use super::{FileResolver, Renderer};
 pub struct ConciseRenderer<'a> {
     resolver: &'a dyn FileResolver,
     config: &'a DisplayDiagnosticConfig,
+}
+
+/// Diagnostics usually arrive in file order. Keep only the current file's rendering data,
+/// loading the source and notebook index lazily because whole-file spans only need a path.
+struct CurrentFile<'a> {
+    file: &'a UnifiedFile,
+    path: Cow<'a, str>,
+    source: Option<(DiagnosticSource, Option<NotebookIndex>)>,
 }
 
 impl<'a> ConciseRenderer<'a> {
@@ -25,27 +37,36 @@ impl Renderer for ConciseRenderer<'_> {
         };
 
         let sep = fmt_styled(":", stylesheet.separator);
+        let mut current: Option<CurrentFile<'_>> = None;
         for diag in diagnostics {
             if self.config.is_canceled() {
                 return Ok(());
             }
 
-            if let Some(span) = diag.primary_span() {
-                write!(
-                    f,
-                    "{path}",
-                    path = fmt_styled(
-                        span.file().relative_path(self.resolver).to_string_lossy(),
-                        stylesheet.emphasis
-                    )
-                )?;
+            if let Some(span) = diag.primary_span_ref() {
+                let file = span.file();
+                let current = match &mut current {
+                    Some(current) if current.file == file => current,
+                    _ => current.insert(CurrentFile {
+                        file,
+                        path: file.relative_path(self.resolver).to_string_lossy(),
+                        source: None,
+                    }),
+                };
+                write!(f, "{}", fmt_styled(&current.path, stylesheet.emphasis))?;
                 if let Some(range) = span.range() {
-                    let diagnostic_source = span.file().diagnostic_source(self.resolver);
+                    let (diagnostic_source, notebook_index) =
+                        current.source.get_or_insert_with(|| {
+                            (
+                                file.diagnostic_source(self.resolver),
+                                self.resolver.notebook_index(file),
+                            )
+                        });
                     let start = diagnostic_source
                         .as_source_code()
                         .line_column(range.start());
 
-                    if let Some(notebook_index) = self.resolver.notebook_index(span.file()) {
+                    if let Some(notebook_index) = notebook_index {
                         write!(
                             f,
                             "{sep}cell {cell}{sep}{line}{sep}{col}",
@@ -130,10 +151,17 @@ impl Renderer for ConciseRenderer<'_> {
 #[cfg(test)]
 mod tests {
     use ruff_diagnostics::Applicability;
+    use ruff_source_file::SourceFileBuilder;
+    use ruff_text_size::{TextRange, TextSize};
 
+    use super::{ConciseRenderer, Renderer};
+    use crate::diagnostic::render::DummyFileResolver;
     use crate::diagnostic::render::tests::{
         DiagnosticFormat, TestEnvironment, create_diagnostics, create_notebook_diagnostics,
         create_syntax_error_diagnostics,
+    };
+    use crate::diagnostic::{
+        Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, Severity, Span,
     };
 
     #[test]
@@ -205,6 +233,36 @@ mod tests {
         notebook.ipynb:cell 2:2:8: error[F401] `math` imported but unused
         notebook.ipynb:cell 3:4:5: error[F841] Local variable `x` is assigned to but never used
         ");
+    }
+
+    #[test]
+    fn interleaved_notebook_and_python_locations() {
+        let (mut env, mut diagnostics) = create_notebook_diagnostics(DiagnosticFormat::Concise);
+        env.add("other.py", "x\n");
+        let mut whole_file = env.err().build();
+        whole_file.annotate(Annotation::primary(env.path("other.py")));
+        diagnostics.insert(1, whole_file);
+        diagnostics.insert(2, env.err().primary("other.py", "1", "1", "").build());
+
+        let individual: String = diagnostics.iter().map(|diag| env.render(diag)).collect();
+        assert_eq!(env.render_diagnostics(&diagnostics), individual);
+    }
+
+    #[test]
+    fn same_file_name_with_different_contents() {
+        let diagnostics = ["xy", "\ny"].map(|text| {
+            let file = SourceFileBuilder::new("input.py", text).finish();
+            let mut diag = Diagnostic::new(DiagnosticId::InvalidSyntax, Severity::Error, "invalid");
+            let span = Span::from(file).with_range(TextRange::empty(TextSize::from(1)));
+            diag.annotate(Annotation::primary(span));
+            diag
+        });
+        let config = DisplayDiagnosticConfig::new("ruff");
+        let renderer = ConciseRenderer::new(&DummyFileResolver, &config);
+        assert_eq!(
+            renderer.display(&diagnostics).to_string(),
+            "input.py:1:2: error[invalid-syntax] invalid\ninput.py:2:1: error[invalid-syntax] invalid\n"
+        );
     }
 
     #[test]
