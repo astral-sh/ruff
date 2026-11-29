@@ -1369,6 +1369,21 @@ impl<'db> NarrowingConstraint<'db> {
             }
             NarrowingConstraintKind::Empty => Type::Never,
             NarrowingConstraintKind::Combined(combined) => {
+                // A single guard already forms a conjunction with the original type.
+                // Avoid retaining that pair when neither operand is a union to distribute.
+                if let ([pair], []) | ([], [pair]) = (
+                    combined.intersection_disjuncts.as_slice(),
+                    combined.replacement_disjuncts.as_slice(),
+                ) && let [
+                    NarrowingOperation::Intersection(left),
+                    NarrowingOperation::Intersection(right),
+                ] = pair.conjuncts.as_slice()
+                    && !left.is_union()
+                    && !right.is_union()
+                {
+                    let ty = pair.evaluate_constraint_type(db, env);
+                    return UnionType::normalize_place_types(db, env, &[ty]);
+                }
                 NarrowingInput::new(db, env.program(db), combined).evaluate(db)
             }
         }
