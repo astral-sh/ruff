@@ -5727,11 +5727,18 @@ impl<'db> Parameters<'db> {
 
         // Parameters are in contravariant position, so we need to flip the type mapping.
         let type_mapping = type_mapping.flip();
-        let value: Box<[_]> = self
-            .iter()
-            .map(|param| param.apply_type_mapping_impl(db, &type_mapping, tcx, visitor))
-            .collect();
-        let parameters = Self::new(value, kind);
+        // Mapping can change only the annotation and the default. Copy the parameter list
+        // on the first change, preserving all source and syntax metadata.
+        let mut value = (kind != self.data.kind).then(|| self.data.value.clone());
+        for (i, param) in self.iter().enumerate() {
+            let (annotation, default) = param.mapped_types(db, &type_mapping, tcx, visitor);
+            if annotation != param.annotated_type || default != param.default() {
+                let value = value.get_or_insert_with(|| self.data.value.clone());
+                value[i].set_types(annotation, default);
+            }
+        }
+        let mapped = value.map(|value| Self::new(value, kind));
+        let parameters = mapped.as_ref().unwrap_or(self);
         if matches!(type_mapping, TypeMapping::FreshenBoundTypeVars { .. })
             && let Some((_, variadic)) = parameters.variadic()
             && variadic.has_starred_annotation()
@@ -5742,7 +5749,7 @@ impl<'db> Parameters<'db> {
         {
             // Resolving typevar identities does not specialize a pack. Keep its fixed boundaries
             // in the starred annotation so call binding can infer the residual tuple shape.
-            parameters
+            mapped.unwrap_or_else(|| self.clone())
         } else {
             // TODO: Make expansion an explicit operation for consumers that need it. Type
             // mappings can otherwise introduce positional suffixes after unsolved variadics,
@@ -6247,20 +6254,39 @@ impl<'db> Parameter<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Self {
-        Self {
-            annotated_type: self.annotated_type.apply_type_mapping_impl(
-                db,
-                type_mapping,
-                tcx,
-                visitor,
-            ),
-            definition: self.definition,
-            kind: self
-                .kind
-                .apply_type_mapping_impl(db, type_mapping, tcx, visitor),
-            inferred_annotation: self.inferred_annotation,
-            annotation_kind: self.annotation_kind,
-            source_parameter_index: self.source_parameter_index,
+        let (annotation, default) = self.mapped_types(db, type_mapping, tcx, visitor);
+        let mut mapped = self.clone();
+        mapped.set_types(annotation, default);
+        mapped
+    }
+
+    fn mapped_types(
+        &self,
+        db: &'db dyn Db,
+        type_mapping: &TypeMapping<'_, 'db>,
+        tcx: TypeContext<'db>,
+        visitor: &ApplyTypeMappingVisitor<'_, 'db>,
+    ) -> (Type<'db>, Option<ParameterDefault<'db>>) {
+        let annotation =
+            self.annotated_type
+                .apply_type_mapping_impl(db, type_mapping, tcx, visitor);
+        let default = self.default().map(|default| match type_mapping {
+            TypeMapping::ReplaceParameterDefaults => ParameterDefault::Inferred(Type::unknown()),
+            // Defaults describe values, not the set of accepted arguments. Promoting the
+            // enclosing callable must not widen those values.
+            TypeMapping::Promote(..) => default,
+            _ => default.map_type(|ty| ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor)),
+        });
+        (annotation, default)
+    }
+
+    fn set_types(&mut self, annotation: Type<'db>, default: Option<ParameterDefault<'db>>) {
+        self.annotated_type = annotation;
+        match &mut self.kind {
+            ParameterKind::PositionalOnly { default_type, .. }
+            | ParameterKind::PositionalOrKeyword { default_type, .. }
+            | ParameterKind::KeywordOnly { default_type, .. } => *default_type = default,
+            ParameterKind::Variadic { .. } | ParameterKind::KeywordVariadic { .. } => {}
         }
     }
 
@@ -6716,43 +6742,6 @@ impl<'db> ParameterKind<'db> {
             _ => self.clone(),
         }
     }
-
-    fn apply_type_mapping_impl<'a>(
-        &self,
-        db: &'db dyn Db,
-        type_mapping: &TypeMapping<'a, 'db>,
-        tcx: TypeContext<'db>,
-        visitor: &ApplyTypeMappingVisitor<'_, 'db>,
-    ) -> Self {
-        let apply_to_default_type = |default_type: &Option<ParameterDefault<'db>>| {
-            default_type.map(|default| match type_mapping {
-                TypeMapping::ReplaceParameterDefaults => {
-                    ParameterDefault::Inferred(Type::unknown())
-                }
-                // Defaults describe values, not the set of accepted arguments. Promoting the
-                // enclosing callable must not widen those values.
-                TypeMapping::Promote(..) => default,
-                _ => default
-                    .map_type(|ty| ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor)),
-            })
-        };
-
-        match self {
-            Self::PositionalOnly { default_type, name } => Self::PositionalOnly {
-                default_type: apply_to_default_type(default_type),
-                name: name.clone(),
-            },
-            Self::PositionalOrKeyword { default_type, name } => Self::PositionalOrKeyword {
-                default_type: apply_to_default_type(default_type),
-                name: name.clone(),
-            },
-            Self::KeywordOnly { default_type, name } => Self::KeywordOnly {
-                default_type: apply_to_default_type(default_type),
-                name: name.clone(),
-            },
-            Self::Variadic { .. } | Self::KeywordVariadic { .. } => self.clone(),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -6805,6 +6794,38 @@ mod tests {
                 "source-backed parameter should have a definition"
             );
         }
+    }
+
+    #[test]
+    fn mapping_shares_unchanged_parameters_and_copies_changed_defaults() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let visitor = ApplyTypeMappingVisitor::new(&env);
+        let parameters = Parameters::standard([
+            Parameter::positional_only(None),
+            Parameter::keyword_only(Name::new_static("value"))
+                .with_default_type(Type::int_literal(1))
+                .with_source_parameter_index(Some(1)),
+        ]);
+        let mapped = parameters.apply_type_mapping_impl(
+            &db,
+            &TypeMapping::ReplaceParameterDefaults,
+            TypeContext::default(),
+            &visitor,
+        );
+        assert_eq!(
+            parameters[1].eager_default_type(),
+            Some(Type::int_literal(1))
+        );
+        assert_eq!(mapped[1].eager_default_type(), Some(Type::unknown()));
+        assert_eq!(mapped[1].source_parameter_index(), Some(1));
+        let unchanged = mapped.apply_type_mapping_impl(
+            &db,
+            &TypeMapping::ReplaceParameterDefaults,
+            TypeContext::default(),
+            &visitor,
+        );
+        assert!(Arc::ptr_eq(&mapped.data, &unchanged.data));
     }
 
     #[test]
