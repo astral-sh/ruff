@@ -115,6 +115,42 @@ fn final_without_value_tracks_imported_qualifier() -> anyhow::Result<()> {
 }
 
 #[test]
+fn adding_and_removing_an_inherited_getter_updates_specialized_attributes() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY312)
+        .build()?;
+    db.write_file("src/base.pyi", "class Base[T]: ...")?;
+    db.write_dedented(
+        "src/main.py",
+        r#"
+        from typing import reveal_type
+        from base import Base
+
+        class Field[T](Base[T]): ...
+        class Owner:
+            a = Field[int]()
+            b = Field[str]()
+
+        reveal_type((Owner().a, Owner().b))
+        "#,
+    )?;
+    assert_revealed_type(&db, "src/main.py", "tuple[Field[int], Field[str]]");
+
+    db.write_dedented(
+        "src/base.pyi",
+        r#"
+        class Base[T]:
+            def __get__(self, instance: object, owner: type) -> T: ...
+        "#,
+    )?;
+    assert_revealed_type(&db, "src/main.py", "tuple[int, str]");
+
+    db.write_file("src/base.pyi", "class Base[T]: ...")?;
+    assert_revealed_type(&db, "src/main.py", "tuple[Field[int], Field[str]]");
+    Ok(())
+}
+
+#[test]
 fn same_file_at_different_python_versions() -> anyhow::Result<()> {
     let mut db = TestDbBuilder::new()
         .with_python_version(PythonVersion::PY311)

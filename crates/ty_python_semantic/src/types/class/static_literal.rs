@@ -23,8 +23,8 @@ use crate::{
     types::{
         ApplyTypeMappingVisitor, BindingContext, BoundTypeVarIdentity, BoundTypeVarInstance,
         CallArguments, CallableType, ClassBase, ClassLiteral, ClassType, DATACLASS_FLAGS,
-        DataclassFlags, DataclassParams, GenericAlias, GenericContext, KnownClass,
-        KnownInstanceType, MaterializationKind, MemberLookupPolicy, MetaclassCandidate,
+        DataclassFlags, DataclassParams, DescriptorMethods, GenericAlias, GenericContext,
+        KnownClass, KnownInstanceType, MaterializationKind, MemberLookupPolicy, MetaclassCandidate,
         MetaclassTransformInfo, Parameter, Parameters, PropertyInstanceType, SelfTypeVarOrigin,
         Signature, SpecialFormType, StaticMroError, SubclassOfType, Type, TypeContext, TypeMapping,
         TypeVarVariance, TypingModule, UnionBuilder, UnionType,
@@ -1654,6 +1654,86 @@ impl<'db> StaticClassLiteral<'db> {
         }
 
         member
+    }
+
+    /// Check presence at the origin. Specializing an ordinary class changes its
+    /// members' types, but cannot add names to the namespaces in its MRO.
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| DescriptorMethods::all(), heap_size=ruff_memory_usage::heap_size)]
+    pub(in crate::types) fn possible_descriptor_methods(
+        self,
+        db: &'db dyn Db,
+    ) -> DescriptorMethods {
+        // Class namespace lookup also considers instance storage on the metaclass.
+        let Ok((ClassMetaclass::Selected(Type::ClassLiteral(ClassLiteral::Static(meta))), _)) =
+            self.try_metaclass(db)
+        else {
+            return DescriptorMethods::all();
+        };
+        if !meta.is_known(db, KnownClass::Type) {
+            return DescriptorMethods::all();
+        }
+        let mut methods = if self == meta {
+            DescriptorMethods::empty()
+        } else {
+            meta.possible_descriptor_methods(db)
+        };
+
+        let Ok(ancestors) = self.try_mro_ancestors(db, None) else {
+            return DescriptorMethods::all();
+        };
+        methods |= self.own_possible_descriptor_methods(db);
+        for base in ancestors {
+            if methods.is_all() {
+                break;
+            }
+            match base {
+                ClassBase::Generic => {}
+                ClassBase::Class(base) => {
+                    let ClassLiteral::Static(base) = base.class_literal(db) else {
+                        return DescriptorMethods::all();
+                    };
+                    methods |= base.own_possible_descriptor_methods(db);
+                }
+                _ => return DescriptorMethods::all(),
+            }
+        }
+        methods
+    }
+
+    /// Count even conditional declarations and receiver assignments as possible members.
+    fn own_possible_descriptor_methods(self, db: &'db dyn Db) -> DescriptorMethods {
+        let namespace = self.class_namespace(db);
+        let known = self.known(db);
+        // This includes code generators and slots, whose names need not appear
+        // in the class body. Some builtins also have hard-coded descriptor methods.
+        if namespace.may_have_slot_descriptors
+            || matches!(
+                known,
+                Some(KnownClass::FunctionType | KnownClass::Property | KnownClass::EnumProperty)
+            )
+        {
+            return DescriptorMethods::all();
+        }
+
+        let implicit = self.implicit_attribute_definition_names(db);
+        let may_define = |name: &str| {
+            namespace.sources.table.symbol_id(name).is_some()
+                || implicit
+                    .binary_search_by(|candidate| candidate.as_str().cmp(name))
+                    .is_ok()
+        };
+        if may_define("__getattr__")
+            || (!matches!(known, Some(KnownClass::Object | KnownClass::Type))
+                && may_define("__getattribute__"))
+        {
+            return DescriptorMethods::all();
+        }
+
+        let mut methods = DescriptorMethods::empty();
+        methods.set(DescriptorMethods::GET, may_define("__get__"));
+        methods.set(DescriptorMethods::SET, may_define("__set__"));
+        methods.set(DescriptorMethods::DELETE, may_define("__delete__"));
+        methods
     }
 
     /// Collects the namespace and generated-member sources for a class lookup.

@@ -1628,6 +1628,18 @@ impl<'db> PropertyInstanceClass<'db> {
     }
 }
 
+bitflags! {
+    /// A clear bit proves that ordinary class lookup cannot find the method.
+    #[derive(Copy, Clone, Debug, Eq, PartialEq)]
+    struct DescriptorMethods: u8 {
+        const GET = 1;
+        const SET = 2;
+        const DELETE = 4;
+    }
+}
+
+impl get_size2::GetSize for DescriptorMethods {}
+
 /// Identifies the actual implementation, rather than a method with the same name on a subclass.
 fn is_property_method<'db>(
     db: &'db dyn Db,
@@ -5317,6 +5329,22 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// Only nominal instances use the ordinary class and metaclass namespaces here.
+    /// Other types can supply descriptor methods independently of their nominal class.
+    fn possible_descriptor_methods(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> DescriptorMethods {
+        if let Self::NominalInstance(instance) = self
+            && let ClassLiteral::Static(class) = instance.class(db, env).class_literal(db)
+        {
+            class.possible_descriptor_methods(db)
+        } else {
+            DescriptorMethods::all()
+        }
+    }
+
     /// Looks up `__get__` on the meta-type of `self` and calls it with `self`, `instance`, and
     /// `owner`. Unlike other dunder methods, `__get__` is not itself looked up using the
     /// descriptor protocol.
@@ -5496,6 +5524,13 @@ impl<'db> Type<'db> {
                 return_type: instance.map_or(self, |_| descriptor.value_type(db)),
                 kind: AttributeKind::DataDescriptor,
             }));
+        }
+
+        if !self
+            .possible_descriptor_methods(db, env)
+            .contains(DescriptorMethods::GET)
+        {
+            return Ok(None);
         }
 
         try_call_dunder_get_inner(db, env.program(db), self, instance, owner)
@@ -5717,11 +5752,23 @@ impl<'db> Type<'db> {
     /// Looks for a concrete `__set__` or `__delete__` method. A type such as `type[Any]`
     /// can hold a data descriptor without declaring either method.
     fn has_data_descriptor_method(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+        let methods = self.possible_descriptor_methods(db, env);
         matches!(self, Type::PropertyInstance(_) | Type::SlotDescriptor(_))
-            || ["__set__", "__delete__"].into_iter().any(|name| {
-                !self
-                    .class_member_with_policy(db, env, name, MemberLookupPolicy::REQUIRE_CONCRETE)
-                    .is_undefined()
+            || [
+                (DescriptorMethods::SET, "__set__"),
+                (DescriptorMethods::DELETE, "__delete__"),
+            ]
+            .into_iter()
+            .any(|(method, name)| {
+                methods.contains(method)
+                    && !self
+                        .class_member_with_policy(
+                            db,
+                            env,
+                            name,
+                            MemberLookupPolicy::REQUIRE_CONCRETE,
+                        )
+                        .is_undefined()
             })
     }
 
