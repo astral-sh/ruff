@@ -116,8 +116,8 @@ impl Server {
             }),
         )?;
 
-        // An edit can wait for database snapshots held by queued jobs. Workers must be
-        // able to return their results while the main loop waits for those snapshots.
+        // Workers must be able to return results and release their database handles
+        // while the main loop waits for an edit to acquire exclusive access.
         let (main_loop_sender, main_loop_receiver) = crossbeam::channel::unbounded();
         let client = Client::new(main_loop_sender.clone(), connection.sender.clone());
 

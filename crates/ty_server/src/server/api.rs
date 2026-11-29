@@ -1,4 +1,5 @@
-use crate::server::schedule::Task;
+use crate::server::schedule::{BackgroundFn, QueuedFn, Task};
+use crate::session::RequestCancellationToken;
 use crate::session::Session;
 use anyhow::anyhow;
 use lsp_server as server;
@@ -263,48 +264,36 @@ where
     let retry = R::RETRY_ON_CANCELLATION.then(|| req.clone());
     let (id, mut params) = cast_request::<R>(req)?;
 
-    let build = move |session: &Session| -> Box<dyn FnOnce(&Client) + Send> {
-        let cancellation_token = session
-            .request_queue()
-            .incoming()
-            .cancellation_token(&id)
-            .expect("request should have been tested for cancellation before scheduling");
-
+    let admit = move |session: &Session| {
         R::prepare_params(session, &mut params);
-
-        // SAFETY: The `snapshot` is safe to move across the unwind boundary because it is not used
-        // after unwinding.
-        let snapshot = AssertUnwindSafe(session.snapshot_session());
-        let log_guidance = snapshot.0.client_name().log_guidance();
-
-        Box::new(move |client| {
-            let _span = tracing::debug_span!("request", %id, method = %R::METHOD).entered();
-
-            // Test again if the request was cancelled since it was scheduled on the background task
-            // and, if so, return early
-            if cancellation_token.is_cancelled() {
-                tracing::debug!(
-                    "Ignoring request id={id} method={} because it was cancelled",
-                    R::METHOD
-                );
-
-                // We don't need to send a response here because the `cancel` notification
-                // handler already responded with a message.
-                return;
-            }
-
-            if let Err(error) = ruff_db::panic::catch_unwind(|| {
-                let snapshot = snapshot;
-                R::handle_request(&id, snapshot.0, client, params);
-            }) {
-                panic_response::<R>(&id, client, &error, retry, log_guidance);
-            }
-        })
+        when_runnable::<R>(
+            session,
+            id,
+            retry,
+            move |session, id, cancellation_token, retry| {
+                // SAFETY: the snapshot is dropped on unwind.
+                let snapshot = AssertUnwindSafe(session.snapshot_session());
+                let log_guidance = snapshot.0.client_name().log_guidance();
+                Box::new(move |client| {
+                    let _span = tracing::debug_span!("request", %id, method = %R::METHOD).entered();
+                    if cancellation_token.is_cancelled() {
+                        return;
+                    }
+                    let client = &client.for_request(&cancellation_token);
+                    if let Err(error) = ruff_db::panic::catch_unwind(|| {
+                        let snapshot = snapshot;
+                        R::handle_request(&id, snapshot.0, client, params);
+                    }) {
+                        panic_response::<R>(&id, client, &error, retry, log_guidance);
+                    }
+                })
+            },
+        )
     };
     Ok(Task::background(
         schedule,
         Some(R::salsa_cancellation_error),
-        build,
+        admit,
     ))
 }
 
@@ -318,68 +307,102 @@ where
     let retry = R::RETRY_ON_CANCELLATION.then(|| req.clone());
     let (id, params) = cast_request::<R>(req)?;
 
-    let build = move |session: &Session| -> Box<dyn FnOnce(&Client) + Send> {
-        let cancellation_token = session
-            .request_queue()
-            .incoming()
-            .cancellation_token(&id)
-            .expect("request should have been tested for cancellation before scheduling");
-
+    let admit = move |session: &Session| -> QueuedFn {
         let uri = R::document_uri(&params);
-
+        // This is just the target (including its version), settings and encoding.
+        // It holds neither a project database nor a reference to the session index.
         let Ok(snapshot) = session.snapshot_document(&uri) else {
             let reason = format!("Document {uri} is neither open nor a supported closed file");
-            tracing::warn!(
-                "Ignoring request id={id} method={} because {reason}",
-                R::METHOD
-            );
-            return Box::new(|client| {
-                respond_silent_error(
-                    id,
-                    client,
-                    lsp_server::ResponseError {
-                        code: lsp_server::ErrorCode::InvalidParams as i32,
-                        message: reason,
-                        data: None,
-                    },
-                );
+            let token = session.request_queue().incoming().cancellation_token(&id);
+            return Box::new(move |_, client| {
+                if let Some(token) = token
+                    && !token.is_cancelled()
+                {
+                    respond_silent_error(
+                        id,
+                        &client.for_request(&token),
+                        lsp_server::ResponseError {
+                            code: lsp_server::ErrorCode::InvalidParams as i32,
+                            message: reason,
+                            data: None,
+                        },
+                    );
+                }
+                None
             });
         };
 
-        let path = snapshot.document().notebook_or_file_path();
-        let db = session.project_db(path).clone();
-        let log_guidance = snapshot.client_name().log_guidance();
-
-        Box::new(move |client| {
-            let _span = tracing::debug_span!("request", %id, method = %R::METHOD).entered();
-
-            // Test again if the request was cancelled since it was scheduled on the background task
-            // and, if so, return early
-            if cancellation_token.is_cancelled() {
-                tracing::debug!(
-                    "Ignoring request id={id} method={} because it was cancelled",
-                    R::METHOD
-                );
-
-                // We don't need to send a response here because the `cancel` notification
-                // handler already responded with a message.
-                return;
-            }
-
-            if let Err(error) = ruff_db::panic::catch_unwind(|| {
-                salsa::attach(&db, || {
-                    R::handle_request(&id, &db, snapshot, client, params);
-                });
-            }) {
-                panic_response::<R>(&id, client, &error, retry, log_guidance);
-            }
-        })
+        when_runnable::<R>(
+            session,
+            id,
+            retry,
+            move |session, id, cancellation_token, retry| {
+                let path = snapshot.document().notebook_or_file_path();
+                let db = session.project_db(path).clone();
+                let log_guidance = snapshot.client_name().log_guidance();
+                Box::new(move |client| {
+                    let _span = tracing::debug_span!("request", %id, method = %R::METHOD).entered();
+                    if cancellation_token.is_cancelled() {
+                        return;
+                    }
+                    let client = &client.for_request(&cancellation_token);
+                    if let Err(error) = ruff_db::panic::catch_unwind(|| {
+                        salsa::attach(&db, || {
+                            R::handle_request(&id, &db, snapshot, client, params);
+                        });
+                    }) {
+                        panic_response::<R>(&id, client, &error, retry, log_guidance);
+                    }
+                })
+            },
+        )
     };
     Ok(Task::background(
         schedule,
         Some(R::salsa_cancellation_error),
-        build,
+        admit,
     ))
+}
+
+/// Capture the original request and its cancellation token at admission. In particular,
+/// looking the token up by ID at promotion could revive an already-cancelled request
+/// if the editor reused its ID. Only handlers that already retry after a Salsa write
+/// can interpret their parameters in a newer revision.
+fn when_runnable<R: traits::RetriableRequestHandler>(
+    session: &Session,
+    id: RequestId,
+    retry: Option<server::Request>,
+    build: impl FnOnce(
+        &Session,
+        RequestId,
+        RequestCancellationToken,
+        Option<server::Request>,
+    ) -> BackgroundFn
+    + 'static,
+) -> QueuedFn {
+    let revision = session.revision();
+    let token = session
+        .request_queue()
+        .incoming()
+        .cancellation_token(&id)
+        .expect("a request is registered before admission");
+    Box::new(move |session, client| {
+        if token.is_cancelled() {
+            return None;
+        }
+        if session.revision() != revision || session.is_shutdown_requested() {
+            let client = client.for_request(&token);
+            if let Some(request) = retry
+                && !session.is_shutdown_requested()
+            {
+                client.retry(request);
+            } else {
+                respond_silent_error(id, &client, R::salsa_cancellation_error());
+            }
+            return None;
+        }
+        Some(build(session, id, token, retry))
+    })
 }
 
 fn panic_response<R>(
@@ -493,7 +516,10 @@ where
             }
         })
     };
-    Ok(Task::background(schedule, None, build))
+    Ok(Task::background(schedule, None, move |session| {
+        let notification = build(session);
+        Box::new(move |_, _| Some(notification))
+    }))
 }
 
 /// Tries to cast a serialized request from the server into

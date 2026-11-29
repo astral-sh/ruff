@@ -142,7 +142,7 @@ impl PendingRequest {
 /// Token to cancel a specific request.
 ///
 /// Can be shared between threads to check for cancellation *after* a request has been scheduled.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct RequestCancellationToken(Arc<AtomicBool>);
 
 impl RequestCancellationToken {
@@ -154,10 +154,6 @@ impl RequestCancellationToken {
     /// Signals that the request should not be processed because it was cancelled.
     fn cancel(&self) {
         self.0.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    fn clone(this: &Self) -> Self {
-        RequestCancellationToken(this.0.clone())
     }
 }
 

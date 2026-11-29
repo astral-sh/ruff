@@ -45,6 +45,7 @@ use crate::server::{
 use crate::session::client::Client;
 use crate::session::file_watcher::LspFileWatcher;
 use crate::session::index::Document;
+pub(crate) use crate::session::request_queue::RequestCancellationToken;
 use crate::session::request_queue::RequestQueue;
 use crate::system::{AnySystemPath, LSPSystem};
 use crate::{PositionEncoding, TextDocument};
@@ -240,6 +241,16 @@ impl Session {
         self.resume_suspended_workspace_diagnostic_request(client);
     }
 
+    pub(crate) fn discard_cancelled_workspace_diagnostics(&mut self, id: &lsp_server::RequestId) {
+        if self
+            .suspended_workspace_diagnostics_request
+            .as_ref()
+            .is_some_and(|request| &request.id == id)
+        {
+            self.suspended_workspace_diagnostics_request = None;
+        }
+    }
+
     pub(crate) fn take_suspended_workspace_diagnostic_request(
         &mut self,
     ) -> Option<SuspendedWorkspaceDiagnosticRequest> {
@@ -257,7 +268,11 @@ impl Session {
             .suspended_workspace_diagnostics_request
             .take()
             .and_then(|request| {
-                if !self.request_queue.incoming().is_pending(&request.id) {
+                let Some(token) = self
+                    .request_queue
+                    .incoming()
+                    .cancellation_token(&request.id)
+                else {
                     // Clear out the suspended request if the request has been cancelled.
                     tracing::debug!(
                         "Skipping suspended workspace diagnostics request `{}` \
@@ -265,9 +280,9 @@ impl Session {
                         request.id
                     );
                     return None;
-                }
+                };
 
-                request.resume_if_revision_changed(self.revision, client)
+                request.resume_if_revision_changed(self.revision, &client.for_request(&token))
             });
     }
 
@@ -397,6 +412,10 @@ impl Session {
             );
             progress.for_script(client, capabilities, display_path)
         });
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Bumps the revision.
@@ -704,6 +723,7 @@ impl Session {
         {
             client.send_request::<lsp_types::DiagnosticRefreshRequest>(self, (), |_, ()| {});
         }
+        self.bump_revision();
         self.workspace_configuration_initialized = true;
     }
 
@@ -1469,6 +1489,8 @@ impl Session {
     /// references when dropped. This guard holds the only reference to the index and allows
     /// modifying it.
     fn index_mut(&mut self) -> MutIndexGuard<'_> {
+        // Even a version-only edit invalidates a queued cursor position.
+        self.bump_revision();
         let index = self.index.take().unwrap();
 
         for db in self.projects_mut() {
@@ -2050,6 +2072,7 @@ impl OpenDocumentHandle {
         let Some(file) = db.files().try_system(db, system_path) else {
             return;
         };
+        let revision = salsa::plumbing::current_revision(db);
         Session::request_script_sync(
             db,
             file,
@@ -2058,6 +2081,9 @@ impl OpenDocumentHandle {
             availability,
             &script_progress,
         );
+        if salsa::plumbing::current_revision(db) != revision {
+            session.bump_revision();
+        }
     }
 
     pub(crate) fn update_text_document(

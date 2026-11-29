@@ -37,16 +37,17 @@
 //!
 //! ## Back pressure
 //!
-//! The `Jobs` queue lets a hover request wait for a worker while the main loop handles
-//! other messages. If the queue is already full, the main loop replies with
+//! The main loop keeps a FIFO of waiting request intents (`Jobs`). Each captures the
+//! request revision, parameters and cancellation token. Only when a worker is
+//! available does the main loop acquire a database snapshot and hand it to the worker. If the queue is already full, the main loop replies with
 //! `RequestFailed` and the editor can drop the request or retry it later. Waiting for
 //! space would prevent the main loop from forwarding completed responses or handling
 //! `shutdown`.
 //!
 //! The `Actions` queue is unbounded so workers can return results even when the main
 //! loop is waiting for them. For example, applying an edit can require the main loop to
-//! wait for queued jobs to release their database snapshots. If all workers were blocked
-//! trying to return results, those queued jobs could never run. In practice, most jobs
+//! wait for running jobs to release their database snapshots. Workers signal their
+//! availability after dropping those handles. In practice, most jobs
 //! produce a single response. When responses accumulate, the main loop drains ready
 //! actions before reading more requests from the editor.
 //!
@@ -61,8 +62,8 @@
 //! while it is pending, the main loop marks it cancelled and replies immediately with
 //! a cancellation error so the editor doesn't have to wait for a worker.
 //!
-//! - If the job is still queued, it stays in `Jobs` until a worker picks it up. The
-//!   worker checks for cancellation at that point and skips the request.
+//! - If the job is still queued, the main loop skips it when a worker becomes available.
+//!   A request from an older revision follows its handler's Salsa cancellation policy.
 //! - If a worker has already started processing the request, it returns the result
 //!   through `Actions`. Before forwarding the result, the main loop checks
 //!   whether the request is still pending. It discards the result because it already

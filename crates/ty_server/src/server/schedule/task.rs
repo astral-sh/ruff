@@ -6,13 +6,17 @@ use crate::session::client::Client;
 
 type LocalFn = Box<dyn FnOnce(&mut Session, &Client)>;
 
-type BackgroundFn = Box<dyn FnOnce(&Client) + Send + 'static>;
+pub(in crate::server) type BackgroundFn = Box<dyn FnOnce(&Client) + Send + 'static>;
 
-type BackgroundFnBuilder = Box<dyn FnOnce(&Session) -> BackgroundFn>;
+/// Binds the database handles on the main loop when a worker is free.
+/// A cancelled request can finish here without occupying that worker.
+pub(in crate::server) type QueuedFn = Box<dyn FnOnce(&Session, &Client) -> Option<BackgroundFn>>;
+
+type BackgroundFnBuilder = Box<dyn FnOnce(&Session) -> QueuedFn>;
 
 /// Describes how the task should be run.
 #[derive(Clone, Copy, Debug, Default)]
-pub(in crate::server) enum BackgroundSchedule {
+pub(crate) enum BackgroundSchedule {
     /// The task should be run on the background thread designated
     /// for formatting actions. This is a high priority thread.
     #[expect(dead_code)]
@@ -40,14 +44,8 @@ pub(in crate::server) enum Task {
     Sync(SyncTask),
 }
 
-// The reason why this isn't just a 'static background closure
-// is because we need to take a snapshot of the session before sending
-// this task to the background, and the inner closure can't take the session
-// as an immutable reference since it's used mutably elsewhere. So instead,
-// a background task is built using an outer closure that borrows the session to take a snapshot,
-// that the inner closure can capture. This builder closure has a lifetime linked to the scheduler.
-// When the task is dispatched, the scheduler runs the synchronous builder, which takes the session
-// as a reference, to create the inner 'static closure. That closure is then moved to a background task pool.
+/// Admission captures only request metadata. The queued closure borrows the session
+/// again to acquire a database handle immediately before handing work to a worker.
 pub(in crate::server) struct BackgroundTaskBuilder {
     pub(super) schedule: BackgroundSchedule,
     /// A database modification can cause Salsa to cancel a running request. If the handler
@@ -74,7 +72,7 @@ impl Task {
         func: F,
     ) -> Self
     where
-        F: FnOnce(&Session) -> Box<dyn FnOnce(&Client) + Send + 'static> + 'static,
+        F: FnOnce(&Session) -> QueuedFn + 'static,
     {
         Self::Background(BackgroundTaskBuilder {
             schedule,

@@ -1,4 +1,4 @@
-use crate::server::schedule::{Scheduler, Task};
+use crate::server::schedule::{BackgroundSchedule, Scheduler, Task};
 use crate::server::{MAX_QUEUED_REQUESTS, Server, api};
 use crate::session::client::{Client, ClientResponseHandler};
 use crate::session::{ClientOptions, Session, SuspendedWorkspaceDiagnosticRequest};
@@ -50,7 +50,7 @@ impl Server {
                                     "Received request `{}` after server shutdown was requested, discarding",
                                     &req.method
                                 );
-                                client.respond_err(
+                                client.for_pending(&self.session, &req.id).respond_err(
                                     req.id,
                                     ResponseError {
                                         code: ErrorCode::InvalidRequest as i32,
@@ -107,7 +107,11 @@ impl Server {
                         }
                     }
                 }
-                Event::Action(action) => match action {
+                Event::Action(_, Some(token)) if token.is_cancelled() => continue,
+                Event::Action(action, _) => match action {
+                    Action::WorkerFinished(schedule) => {
+                        scheduler.worker_finished(schedule, &self.session, &client)?;
+                    }
                     Action::SendResponse(response) => {
                         // Filter out responses for already canceled requests.
                         if let Some((start_time, method)) = self
@@ -244,11 +248,22 @@ fn dispatch_request(
     if session.is_shutdown_requested()
         && let Some(cancelled) = retry_error
     {
-        client.respond_err(id, cancelled());
+        client
+            .for_pending(session, &id)
+            .respond_err(id, cancelled());
         return Ok(());
     }
 
-    match scheduler.dispatch(task, session, client) {
+    // A synchronous response also waits on the main-loop channel. Keep it bound to
+    // its original request if cancellation and ID reuse are handled first.
+    let bound;
+    let dispatch_client = if matches!(task, Task::Sync(_)) {
+        bound = client.for_pending(session, &id);
+        &bound
+    } else {
+        client
+    };
+    match scheduler.dispatch(task, session, dispatch_client) {
         Ok(()) => Ok(()),
         Err(TrySendError::Full(())) => {
             tracing::warn!(
@@ -266,7 +281,7 @@ fn dispatch_request(
                     data: None,
                 },
             };
-            client.respond_err(id, error);
+            client.for_pending(session, &id).respond_err(id, error);
             Ok(())
         }
         Err(TrySendError::Disconnected(())) => anyhow::bail!("Worker pool disconnected"),
@@ -282,6 +297,9 @@ enum RequestAttempt {
 /// An action that should be performed on the main loop.
 #[derive(Debug)]
 pub(crate) enum Action {
+    /// A worker dropped its snapshot and can accept another request.
+    WorkerFinished(BackgroundSchedule),
+
     /// Send a response to the client
     SendResponse(lsp_server::Response),
 
@@ -303,7 +321,7 @@ pub(crate) enum Event {
     /// An incoming message from the LSP client.
     Message(lsp_server::Message),
 
-    Action(Action),
+    Action(Action, Option<crate::session::RequestCancellationToken>),
 
     PollUvEnvironments {
         project_root: SystemPathBuf,
@@ -366,6 +384,7 @@ impl UvSyncWakeups {
 mod tests {
     use std::num::NonZeroUsize;
     use std::sync::Arc;
+    use std::time::Duration;
 
     use crossbeam::channel::unbounded;
     use lsp_server::{ErrorCode, Request};
@@ -375,10 +394,259 @@ mod tests {
 
     use super::{Action, Event, RequestAttempt, dispatch_request};
     use crate::PositionEncoding;
+    use crate::TextDocument;
     use crate::capabilities::ResolvedClientCapabilities;
-    use crate::server::schedule::Scheduler;
+    use crate::server::MAX_QUEUED_REQUESTS;
+    use crate::server::schedule::{BackgroundSchedule, Scheduler, Task};
     use crate::session::client::Client;
     use crate::session::{ClientName, InitializationOptions, Session};
+
+    struct QueueTest {
+        session: Session,
+        scheduler: Scheduler,
+        client: Client,
+        actions: crossbeam::channel::Receiver<Event>,
+        messages: crossbeam::channel::Receiver<lsp_server::Message>,
+    }
+
+    impl QueueTest {
+        fn new() -> anyhow::Result<Self> {
+            let system = TestSystem::default();
+            system
+                .memory_file_system()
+                .write_file_all("/project/example.py", "x = 1")?;
+            let root: lsp_types::Uri = serde_json::from_value(json!("file:///project"))?;
+            let (sender, actions) = unbounded();
+            let (writer, messages) = unbounded();
+            let client = Client::new(sender, writer);
+            let mut session = Session::new(
+                ResolvedClientCapabilities::empty(),
+                PositionEncoding::default(),
+                vec![root.clone()],
+                InitializationOptions::default(),
+                Arc::new(system),
+                ClientName::Other,
+                true,
+            )?;
+            session.initialize_workspace_folders(&client, vec![(root, Default::default())]);
+            let mut scheduler = Scheduler::new(NonZeroUsize::MIN);
+            // Hold the completion event. The single worker has dropped all handles,
+            // but the scheduler cannot promote another request until we deliver it.
+            scheduler.dispatch(
+                Task::background(BackgroundSchedule::Worker, None, |_| {
+                    Box::new(|_, _| Some(Box::new(|_| {})))
+                }),
+                &mut session,
+                &client,
+            )?;
+            loop {
+                if let Event::Action(Action::WorkerFinished(_), _) =
+                    actions.recv_timeout(Duration::from_secs(5))?
+                {
+                    break;
+                }
+            }
+            messages.try_iter().for_each(drop);
+            Ok(Self {
+                session,
+                scheduler,
+                client,
+                actions,
+                messages,
+            })
+        }
+
+        fn request(&mut self, id: i32, method: &str) -> anyhow::Result<()> {
+            let request = Request::new(
+                id.into(),
+                method.to_owned(),
+                json!({
+                    "textDocument": {"uri": "file:///project/example.py"},
+                    "position": {"line": 0, "character": 0},
+                    "previousResultIds": [],
+                }),
+            );
+            self.session
+                .request_queue_mut()
+                .incoming_mut()
+                .register(request.id.clone(), request.method.clone());
+            dispatch_request(
+                &mut self.scheduler,
+                request,
+                &mut self.session,
+                &self.client,
+                RequestAttempt::Initial,
+            )
+        }
+
+        fn edit(&mut self) -> anyhow::Result<()> {
+            // Requires exclusive access to the session index and the project database.
+            self.session.open_text_document(
+                &self.client,
+                TextDocument::new(
+                    serde_json::from_value(json!("file:///project/example.py"))?,
+                    "different = 'text'".to_owned(),
+                    2,
+                    lsp_types::LanguageKind::Python,
+                ),
+            );
+            Ok(())
+        }
+
+        fn resume(&mut self) -> anyhow::Result<()> {
+            self.scheduler.worker_finished(
+                BackgroundSchedule::Worker,
+                &self.session,
+                &self.client,
+            )?;
+            Ok(())
+        }
+
+        fn response_error(
+            &self,
+            id: i32,
+            code: ErrorCode,
+        ) -> anyhow::Result<Option<serde_json::Value>> {
+            let Event::Action(Action::SendResponse(response), Some(_)) =
+                self.actions.recv_timeout(Duration::from_secs(5))?
+            else {
+                anyhow::bail!("expected a response");
+            };
+            assert_eq!(response.id, id.into());
+            let error = response.response_result.unwrap_err();
+            assert_eq!(error.code, code as i32);
+            Ok(error.data)
+        }
+    }
+
+    #[test]
+    fn queued_requests_observe_edits_and_method_policies() -> anyhow::Result<()> {
+        let mut q = QueueTest::new()?;
+        q.request(1, "textDocument/hover")?;
+        q.request(2, "textDocument/diagnostic")?;
+        q.request(3, "workspace/diagnostic")?;
+        q.request(4, "textDocument/completion")?;
+        q.edit()?;
+        q.resume()?;
+        q.response_error(1, ErrorCode::ContentModified)?;
+        for id in [2, 3] {
+            assert_eq!(
+                q.response_error(id, ErrorCode::ServerCancelled)?,
+                Some(json!({"retriggerRequest": true}))
+            );
+        }
+        let Event::Action(Action::RetryRequest(req), _) = q.actions.try_recv()? else {
+            anyhow::bail!("completion must retry with its original parameters");
+        };
+        assert_eq!(req.id, 4.into());
+        assert_eq!(req.params["position"], json!({"line": 0, "character": 0}));
+        assert!(q.actions.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_before_promotion_cannot_revive_a_reused_id() -> anyhow::Result<()> {
+        let mut q = QueueTest::new()?;
+        q.request(1, "textDocument/hover")?;
+        q.client.cancel(&mut q.session, 1.into());
+        let lsp_server::Message::Response(response) = q.messages.try_recv()? else {
+            anyhow::bail!("expected client cancellation response");
+        };
+        assert_eq!(
+            response.response_result.unwrap_err().code,
+            ErrorCode::RequestCanceled as i32
+        );
+        q.request(1, "textDocument/diagnostic")?;
+        q.edit()?;
+        q.resume()?;
+        q.response_error(1, ErrorCode::ServerCancelled)?;
+        assert!(q.actions.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_after_promotion_invalidates_queued_actions() -> anyhow::Result<()> {
+        let mut q = QueueTest::new()?;
+        q.request(1, "textDocument/completion")?;
+        q.request(2, "textDocument/hover")?;
+        q.edit()?;
+        q.resume()?;
+        // Both a retry and an error have reached the main-loop channel. Leave
+        // them there until the editor has received cancellation and reused the IDs.
+        for id in [1, 2] {
+            q.client.cancel(&mut q.session, id.into());
+            q.session
+                .request_queue_mut()
+                .incoming_mut()
+                .register(id.into(), "textDocument/diagnostic".to_owned());
+        }
+        for _ in 0..2 {
+            let Event::Action(_, Some(token)) = q.actions.try_recv()? else {
+                anyhow::bail!("expected a request-bound action");
+            };
+            assert!(token.is_cancelled());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_synchronous_response_stays_bound_to_original_id() -> anyhow::Result<()> {
+        let mut q = QueueTest::new()?;
+        q.request(1, "ty/unknownMethod")?;
+        q.client.cancel(&mut q.session, 1.into());
+        q.request(1, "textDocument/hover")?;
+        let Event::Action(Action::SendResponse(_), Some(token)) = q.actions.try_recv()? else {
+            anyhow::bail!("expected a request-bound synchronous error");
+        };
+        assert!(token.is_cancelled());
+        Ok(())
+    }
+
+    #[test]
+    fn queue_stays_bounded_and_fifo_across_priorities() -> anyhow::Result<()> {
+        let mut q = QueueTest::new()?;
+        let (tx, rx) = unbounded();
+        for id in 0..MAX_QUEUED_REQUESTS {
+            let tx = tx.clone();
+            let schedule = if id % 2 == 0 {
+                BackgroundSchedule::Worker
+            } else {
+                BackgroundSchedule::LatencySensitive
+            };
+            q.scheduler.dispatch(
+                Task::background(schedule, None, move |_| {
+                    Box::new(move |_, _| {
+                        tx.send(id).unwrap();
+                        None
+                    })
+                }),
+                &mut q.session,
+                &q.client,
+            )?;
+        }
+        q.request(9, "textDocument/hover")?;
+        q.response_error(9, ErrorCode::RequestFailed)?;
+        assert!(rx.is_empty());
+        q.resume()?;
+        assert!(rx.try_iter().eq(0..MAX_QUEUED_REQUESTS));
+        Ok(())
+    }
+
+    #[test]
+    fn shutdown_drains_queued_requests_without_retrying() -> anyhow::Result<()> {
+        let mut q = QueueTest::new()?;
+        q.request(1, "textDocument/completion")?;
+        q.request(2, "textDocument/diagnostic")?;
+        q.scheduler.dispatch(
+            Task::sync(|session, _| session.set_shutdown_requested(true)),
+            &mut q.session,
+            &q.client,
+        )?;
+        q.response_error(1, ErrorCode::ContentModified)?;
+        q.response_error(2, ErrorCode::ServerCancelled)?;
+        assert!(q.actions.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn shutdown_finishes_pending_completion_retry() -> anyhow::Result<()> {
@@ -417,7 +685,7 @@ mod tests {
         )?;
         drop(scheduler);
 
-        let Event::Action(Action::SendResponse(response)) = actions.try_recv()? else {
+        let Event::Action(Action::SendResponse(response), _) = actions.try_recv()? else {
             anyhow::bail!("expected a response to the pending completion request");
         };
         assert_eq!(response.id, id);

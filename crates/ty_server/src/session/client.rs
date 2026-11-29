@@ -1,6 +1,7 @@
 use crate::Session;
 use crate::server::{Action, ConnectionSender, SendRequest};
 use crate::server::{Event, MainLoopSender};
+use crate::session::RequestCancellationToken;
 use lsp_server::{ErrorCode, Message, Notification, RequestId, ResponseError};
 use serde_json::Value;
 use std::fmt::Display;
@@ -9,6 +10,7 @@ use std::fmt::Display;
 pub(crate) struct Client {
     /// Channel to send messages back to the main loop.
     main_loop_sender: MainLoopSender,
+    request_token: Option<RequestCancellationToken>,
     /// Channel to send messages directly to the LSP client without going through the main loop.
     ///
     /// This is generally preferred because it reduces pressure on the main loop but it may not always be
@@ -20,8 +22,27 @@ impl Client {
     pub(crate) fn new(main_loop_sender: MainLoopSender, client_sender: ConnectionSender) -> Self {
         Self {
             main_loop_sender,
+            request_token: None,
             client_sender,
         }
+    }
+
+    /// Keep responses and retries associated with their original request until the
+    /// main loop consumes them. An editor may reuse an ID after receiving cancellation.
+    pub(crate) fn for_request(&self, token: &RequestCancellationToken) -> Self {
+        Self {
+            request_token: Some(token.clone()),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn for_pending(&self, session: &Session, id: &RequestId) -> Self {
+        let token = session
+            .request_queue()
+            .incoming()
+            .cancellation_token(id)
+            .expect("a request is registered until the main loop responds or cancels it");
+        self.for_request(&token)
     }
 
     /// Sends a request of kind `R` to the client, with associated parameters.
@@ -65,13 +86,11 @@ impl Client {
     ) where
         R: lsp_types::Request,
     {
-        self.main_loop_sender
-            .send(Event::Action(Action::SendRequest(SendRequest {
-                method: R::METHOD.to_string(),
-                params: serde_json::to_value(params).expect("Params to be serializable"),
-                response_handler: ClientResponseHandler::for_request::<R>(response_handler),
-            })))
-            .unwrap();
+        self.queue_action(Action::SendRequest(SendRequest {
+            method: R::METHOD.to_string(),
+            params: serde_json::to_value(params).expect("Params to be serializable"),
+            response_handler: ClientResponseHandler::for_request::<R>(response_handler),
+        }));
     }
 
     pub(crate) fn send_request_raw(&self, session: &Session, request: SendRequest) {
@@ -164,9 +183,7 @@ impl Client {
             }
         };
 
-        self.main_loop_sender
-            .send(Event::Action(Action::SendResponse(response)))
-            .unwrap();
+        self.queue_action(Action::SendResponse(response));
     }
 
     /// Sends an error response to the client for a given request ID.
@@ -178,9 +195,7 @@ impl Client {
             response_result: Err(error),
         };
 
-        self.main_loop_sender
-            .send(Event::Action(Action::SendResponse(response)))
-            .unwrap();
+        self.queue_action(Action::SendResponse(response));
     }
 
     /// Shows a message to the user.
@@ -230,19 +245,28 @@ impl Client {
     ///
     /// The main loop will skip the retry if the client cancelled the request in the  meantime.
     pub(crate) fn retry(&self, request: lsp_server::Request) {
-        self.main_loop_sender
-            .send(Event::Action(Action::RetryRequest(request)))
-            .unwrap();
+        self.queue_action(Action::RetryRequest(request));
     }
 
     pub(crate) fn queue_action(&self, action: Action) {
-        self.main_loop_sender.send(Event::Action(action)).unwrap();
+        let token = match &action {
+            Action::SendResponse(_)
+            | Action::RetryRequest(_)
+            | Action::SuspendWorkspaceDiagnostics(_) => self.request_token.clone(),
+            Action::WorkerFinished(_)
+            | Action::SendRequest(_)
+            | Action::InitializeWorkspaces(_) => None,
+        };
+        self.main_loop_sender
+            .send(Event::Action(action, token))
+            .unwrap();
     }
 
     pub(crate) fn cancel(&self, session: &mut Session, id: RequestId) {
         let method_name = session.request_queue_mut().incoming_mut().cancel(&id);
 
         if let Some(method_name) = method_name {
+            session.discard_cancelled_workspace_diagnostics(&id);
             tracing::debug!("Cancelled request id={id} method={method_name}");
             let error = ResponseError {
                 code: ErrorCode::RequestCanceled as i32,
