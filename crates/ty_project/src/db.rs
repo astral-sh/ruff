@@ -1195,9 +1195,12 @@ mod tests {
                         def __init__(self) -> None:
                             self.name: str = "example"
 
-                        def display(self) -> str:
-                            text = self.name.upper()
-                            return text
+                        def label(self) -> str:
+                            return "User"
+
+                        def display(this) -> str:
+                            text = this.name.upper()
+                            return text.strip() if this.name else ""
 
                         def configure(self) -> None:
                             self.number: int = 42
@@ -1251,11 +1254,17 @@ mod tests {
                 .symbol_by_name("NotImplementedError")
                 .is_some()
         );
-        assert!(
-            index
-                .place_table(scope("display"))
-                .symbol_by_name("text")
-                .is_none()
+        // The two methods have the same parameter layout, but only display reads a
+        // receiver attribute. Keep that member once and omit the method's local places.
+        assert_eq!(index.place_table(scope("label")).members().count(), 0);
+        let display = index.place_table(scope("display"));
+        assert!(display.symbol_by_name("text").is_none());
+        assert_eq!(
+            display
+                .members()
+                .map(|member| member.as_instance_attribute())
+                .collect::<Vec<_>>(),
+            [Some("name")]
         );
         assert!(
             index
@@ -1263,6 +1272,117 @@ mod tests {
                 .iter()
                 .any(|name| name.as_str() == "collections.abc")
         );
+        Ok(())
+    }
+
+    /// Compare fresh databases so the frozen check cannot reuse a complete dependency index.
+    fn check_receiver_read_diagnostics(
+        dependency: &str,
+        client: &str,
+    ) -> anyhow::Result<Vec<&'static str>> {
+        let check = |frozen: bool| -> anyhow::Result<Vec<&'static str>> {
+            let system = TestSystem::default();
+            let root = SystemPathBuf::from("/project");
+            let client_path = root.join("client.py");
+            system.memory_file_system().write_files_all([
+                (
+                    root.join("ty.toml"),
+                    "[environment]\npython-version = '3.12'\n",
+                ),
+                (root.join("dependency.py"), dedent(dependency).as_ref()),
+                (client_path.clone(), dedent(client).as_ref()),
+            ])?;
+            let metadata = ProjectMetadata::discover(&root, &system)?;
+            let mut db = ProjectDatabase::fallible(metadata, system)?;
+            db.project().set_included_paths(&mut db, vec![client_path]);
+            if frozen {
+                db.freeze();
+            }
+            Ok(db.check().iter().map(|d| d.id().as_str()).collect())
+        };
+
+        let full = check(false)?;
+        assert_eq!(check(true)?, full);
+        Ok(full)
+    }
+
+    #[test]
+    fn frozen_check_preserves_receiver_reads_for_variance() -> anyhow::Result<()> {
+        let diagnostics = check_receiver_read_diagnostics(
+            r#"
+            from typing import Generic, TypeVar
+
+            T = TypeVar("T", infer_variance=True)
+
+            class Descriptor(Generic[T]):
+                value: T
+                def __get__(self, obj: object, owner: type) -> None: ...
+
+            class Box(Generic[T]):
+                field: Descriptor[T]
+                def peek(self) -> None:
+                    print(self.field)
+            "#,
+            r"
+            from dependency import Box
+
+            def widen(box: Box[int]) -> Box[object]:
+                return box
+            ",
+        )?;
+        // Widening would allow a caller to store a non-int in the descriptor's mutable value.
+        assert_eq!(diagnostics, ["invalid-explicit-return"]);
+        Ok(())
+    }
+
+    #[test]
+    fn frozen_check_preserves_receiver_reads_for_inherited_conflicts() -> anyhow::Result<()> {
+        let diagnostics = check_receiver_read_diagnostics(
+            r"
+            class Mixin:
+                def look(self) -> None:
+                    self.foo()
+
+            class Left:
+                def foo(self) -> int: ...
+
+            class Right:
+                def foo(self) -> str: ...
+            ",
+            r"
+            from dependency import Mixin, Left, Right
+
+            class Combined(Mixin, Left, Right): ...
+            ",
+        )?;
+        // Either mode should follow the same rule for a mixin that only reads the method.
+        assert!(
+            diagnostics
+                .iter()
+                .all(|id| *id == "incompatible-method-override")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn frozen_check_preserves_receiver_reads_for_member_enumeration() -> anyhow::Result<()> {
+        let diagnostics = check_receiver_read_diagnostics(
+            r"
+            class Proxy:
+                def __getattr__(self, name: str) -> str:
+                    return name
+                def peek(self) -> str:
+                    return self.dynamic
+            ",
+            r#"
+            from ty_extensions import static_assert
+            from ty_extensions._internal import has_member
+            from dependency import Proxy
+
+            static_assert(has_member(Proxy(), "dynamic"))
+            "#,
+        )?;
+        assert!(diagnostics.is_empty());
         Ok(())
     }
 

@@ -42,7 +42,7 @@ use crate::definition::{
 };
 use crate::expression::{Expression, ExpressionContext, ExpressionKind};
 use crate::frozen::{FrozenMap, FrozenSet};
-use crate::member::MemberExprBuilder;
+use crate::member::{Member, MemberExprBuilder};
 use crate::place::{
     PlaceExpr, PlaceTable, PlaceTableBuilder, PossiblyNarrowedPlacesBuilder, ScopedPlaceId,
     match_subject_place_expressions,
@@ -243,18 +243,26 @@ impl ConditionFlowSnapshot {
     }
 }
 
-/// Decide whether a dependency function needs a full body index.
+/// Collect the receiver reads needed to outline a dependency function, or return
+/// `None` if the body needs a full index.
+///
 /// Imports contribute to the file-wide module set, and global and nonlocal writes
 /// introduce bindings in enclosing scopes. Keep the ordinary path for generators
 /// and nested scopes, whose presence is also recorded in the index.
-fn body_needs_index(body: &[ast::Stmt], method: bool) -> bool {
+fn outlined_receiver_reads<'ast>(
+    body: &'ast [ast::Stmt],
+    method: bool,
+    first_parameter_name: Option<&'ast str>,
+) -> Option<SmallVec<[Member; 1]>> {
     #[derive(Default)]
-    struct BodyVisitor {
+    struct BodyVisitor<'ast> {
         needs_index: bool,
         method: bool,
+        first_parameter_name: Option<&'ast str>,
+        receiver_reads: SmallVec<[Member; 1]>,
     }
 
-    impl<'a> Visitor<'a> for BodyVisitor {
+    impl<'a> Visitor<'a> for BodyVisitor<'a> {
         fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
             if self.needs_index {
                 return;
@@ -282,6 +290,22 @@ fn body_needs_index(body: &[ast::Stmt], method: bool) -> bool {
                 ast::Expr::Attribute(attr) if self.method && attr.ctx != ast::ExprContext::Load => {
                     self.needs_index = true;
                 }
+                // Class member enumeration observes direct receiver reads, even when the
+                // method never assigns the attribute. Nested scopes always get a full index,
+                // so there is no intermediate scope that could shadow the first parameter.
+                ast::Expr::Attribute(attr)
+                    if self.method
+                        && attr.value.as_name_expr().is_some_and(|name| {
+                            Some(name.id.as_str()) == self.first_parameter_name
+                        }) =>
+                {
+                    if let Some(PlaceExpr::Member(mut member)) = PlaceExpr::try_from_expr(expr) {
+                        member.mark_instance_attribute();
+                        self.receiver_reads.push(member);
+                    } else {
+                        self.needs_index = true;
+                    }
+                }
                 ast::Expr::Yield(_)
                 | ast::Expr::YieldFrom(_)
                 | ast::Expr::Lambda(_)
@@ -296,10 +320,11 @@ fn body_needs_index(body: &[ast::Stmt], method: bool) -> bool {
 
     let mut visitor = BodyVisitor {
         method,
+        first_parameter_name,
         ..BodyVisitor::default()
     };
     visitor.visit_body(body);
-    visitor.needs_index
+    (!visitor.needs_index).then_some(visitor.receiver_reads)
 }
 
 // File settings, conditional blocks, and exception handling are independent.
@@ -4003,6 +4028,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         let rest = ast::helpers::body_without_leading_docstring(body);
                         let parameter_only = (!body.is_empty() && rest.is_empty())
                             || ast::helpers::is_stub_body(rest);
+                        let mut first_parameter_name = parameters
+                            .iter_non_variadic_params()
+                            .next()
+                            .map(|first_param| first_param.parameter.name.id().as_str());
 
                         // Defaults and annotations have already been indexed in the enclosing
                         // scope. A declared return type prevents return type inference from
@@ -4011,17 +4040,20 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         if ordinary_function
                             && !parameter_only
                             && !matches!(rest, [ast::Stmt::Raise(_)])
-                            && !body_needs_index(rest, ordinary_method)
+                            && let Some(reads) =
+                                outlined_receiver_reads(rest, ordinary_method, first_parameter_name)
                         {
-                            builder.declare_parameters(parameters, true);
+                            // The shared parameter-only layout has no use-def entries for
+                            // members. Give each read an unbound, undeclared place so class
+                            // queries can look up its definitions alongside other methods.
+                            builder.declare_parameters(parameters, reads.is_empty());
+                            for member in reads {
+                                builder.add_place(PlaceExpr::Member(member));
+                            }
                             return builder.pop_scope();
                         }
                         builder.declare_parameters(parameters, parameter_only);
 
-                        let mut first_parameter_name = parameters
-                            .iter_non_variadic_params()
-                            .next()
-                            .map(|first_param| first_param.parameter.name.id().as_str());
                         std::mem::swap(
                             &mut builder.current_first_parameter_name,
                             &mut first_parameter_name,
