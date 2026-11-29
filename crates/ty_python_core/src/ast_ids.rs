@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use ruff_index::{IndexVec, newtype_index};
 use ruff_python_ast as ast;
 use ruff_python_ast::ExprRef;
@@ -29,6 +31,39 @@ struct NodeIds {
     place_plus_one: u32,
 }
 
+// Bound the spare capacity on each indexing thread to 256 KiB, even after a large file.
+const MAX_SPARE_NODES: usize = 256 * 1024 / size_of::<NodeIds>();
+
+thread_local! {
+    static SPARE_NODE_IDS: RefCell<Vec<NodeIds>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Takes ownership of the scratch buffer so nested indexing can use a separate one.
+fn take_node_ids(node_count: usize) -> Vec<NodeIds> {
+    let mut rows = SPARE_NODE_IDS.with_borrow_mut(|spare| {
+        if spare.capacity() >= node_count {
+            std::mem::take(spare)
+        } else {
+            Vec::new()
+        }
+    });
+    rows.resize(node_count, NodeIds::default());
+    rows
+}
+
+/// Keeps the larger buffer if a nested builder has already returned one.
+fn recycle_node_ids(mut rows: Vec<NodeIds>) {
+    if rows.capacity() > MAX_SPARE_NODES {
+        return;
+    }
+    rows.clear();
+    SPARE_NODE_IDS.with_borrow_mut(|spare| {
+        if rows.capacity() > spare.capacity() {
+            std::mem::swap(spare, &mut rows);
+        }
+    });
+}
+
 /// A read of a lexical place in a particular scope.
 ///
 /// ```python
@@ -54,7 +89,7 @@ pub struct PlaceUse {
 pub(super) struct AstIdsBuilder<'db> {
     definitions: IndexVec<NodeDefinitionId, Definition<'db>>,
     star_import_definitions: FxHashMap<DefinitionNodeKey, Vec<Definition<'db>>>,
-    root: Box<[NodeIds]>,
+    root: Vec<NodeIds>,
 }
 
 fn root_index(node: ast::NodeIndex) -> usize {
@@ -105,7 +140,7 @@ impl<'db> AstIdsBuilder<'db> {
         Self {
             definitions: IndexVec::new(),
             star_import_definitions: FxHashMap::default(),
-            root: vec![NodeIds::default(); node_count].into_boxed_slice(),
+            root: take_node_ids(node_count),
         }
     }
 
@@ -209,6 +244,7 @@ impl<'db> AstIdsBuilder<'db> {
                 definition_mask,
             });
         }
+        recycle_node_ids(self.root);
         AstIds {
             pages: pages.into_boxed_slice(),
             definitions: definitions.into_boxed_slice(),
@@ -488,6 +524,60 @@ pub(crate) mod node_key {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reused_node_ids_are_reset_after_a_shorter_file() {
+        let mut rows = take_node_ids(65);
+        let ptr = rows.as_ptr();
+        rows[64] = NodeIds {
+            definition: Some(NodeDefinitionId::from_usize(0)),
+            scope: Some(FileScopeId::from_usize(0)),
+            use_id: Some(ScopedUseId::from_usize(0)),
+            place_plus_one: 1,
+        };
+        recycle_node_ids(rows);
+
+        let short = AstIdsBuilder::with_node_count(1);
+        assert_eq!(short.root.len(), 1);
+        assert_eq!(short.root.as_ptr(), ptr);
+        short.finish();
+
+        let rows = take_node_ids(65);
+        assert_eq!(rows.as_ptr(), ptr);
+        assert!(rows[64].definition.is_none());
+        assert!(rows[64].scope.is_none());
+        assert!(rows[64].use_id.is_none());
+        assert_eq!(rows[64].place_plus_one, 0);
+    }
+
+    #[test]
+    fn nested_builders_keep_their_own_ids() {
+        let node = 0u32.into();
+        let scope = FileScopeId::from_usize(1);
+        let mut outer = AstIdsBuilder::with_node_count(65);
+        let ptr = outer.root.as_ptr();
+        outer.entry(node).scope = Some(scope);
+
+        let inner = AstIdsBuilder::with_node_count(1).finish();
+        let outer = outer.finish();
+        let next = AstIdsBuilder::with_node_count(65);
+        assert_eq!(next.root.as_ptr(), ptr);
+        assert_eq!(next.finish().scope_at(node), None);
+        assert_eq!(inner.scope_at(node), None);
+        assert_eq!(outer.scope_at(node), Some(scope));
+    }
+
+    #[test]
+    fn oversized_file_preserves_the_spare_buffer() {
+        let small = take_node_ids(65);
+        let ptr = small.as_ptr();
+        recycle_node_ids(small);
+        recycle_node_ids(take_node_ids(MAX_SPARE_NODES + 1));
+
+        let rows = take_node_ids(65);
+        assert_eq!(rows.as_ptr(), ptr);
+        assert!(rows.capacity() <= MAX_SPARE_NODES);
+    }
 
     #[test]
     fn scopes_across_empty_pages() {
