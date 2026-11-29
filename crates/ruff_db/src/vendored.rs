@@ -4,6 +4,8 @@ use std::fmt::{self, Debug};
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 
+use ruff_python_ast::{ModModule, PythonVersion};
+use ruff_python_parser::Parsed;
 use zip::result::{ZipError, ZipResult};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, read::ZipFile};
@@ -14,6 +16,8 @@ use crate::file_revision::FileRevision;
 mod path;
 
 type Result<T> = io::Result<T>;
+
+type Preparsed = fn(&VendoredPath, PythonVersion) -> Option<Parsed<ModModule>>;
 
 /// File system that stores all content in a static zip archive
 /// bundled as part of the Ruff binary.
@@ -36,6 +40,7 @@ type Result<T> = io::Result<T>;
 #[derive(Clone)]
 pub struct VendoredFileSystem {
     inner: Arc<VendoredZipArchive>,
+    preparsed: Option<Preparsed>,
 }
 
 impl VendoredFileSystem {
@@ -50,7 +55,24 @@ impl VendoredFileSystem {
     fn new_impl(data: ArchiveData) -> Result<Self> {
         Ok(Self {
             inner: Arc::new(VendoredZipArchive::new(data)?),
+            preparsed: None,
         })
+    }
+
+    /// Attaches a provider for syntax prepared from this specific archive.
+    #[must_use]
+    pub fn with_preparsed(mut self, provider: Preparsed) -> Self {
+        self.preparsed = Some(provider);
+        self
+    }
+
+    /// Reconstructs syntax when an archive has a recipe for this path and version.
+    pub fn preparsed(
+        &self,
+        path: &VendoredPath,
+        version: PythonVersion,
+    ) -> Option<Parsed<ModModule>> {
+        self.preparsed?(path, version)
     }
 
     pub fn exists(&self, path: impl AsRef<VendoredPath>) -> bool {

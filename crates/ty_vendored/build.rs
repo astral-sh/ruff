@@ -10,9 +10,14 @@ use std::io::Write;
 use std::path::Path;
 
 use path_slash::PathExt;
+use ruff_python_ast::{PySourceType, PythonVersion};
+use ruff_python_parser::{ParseOptions, parse_unchecked};
 use zip::CompressionMethod;
 use zip::result::ZipResult;
 use zip::write::{SimpleFileOptions, ZipWriter};
+
+#[path = "src/recipe.rs"]
+mod recipe;
 
 const TYPESHED_SOURCE_DIR: &str = "vendor/typeshed";
 const TY_EXTENSIONS_STUBS: &[(&str, &str)] = &[
@@ -112,4 +117,25 @@ fn main() {
 
     let zipped_typeshed_file = File::create(zipped_typeshed_location).unwrap();
     write_zipped_typeshed_to(zipped_typeshed_file).unwrap();
+
+    for (index, name) in recipe::STUBS.iter().enumerate() {
+        let source = std::fs::read_to_string(Path::new(TYPESHED_SOURCE_DIR).join(name)).unwrap();
+        let parse = |version| {
+            parse_unchecked(
+                &source,
+                ParseOptions::from(PySourceType::Stub).with_target_version(version),
+            )
+            .try_into_module()
+            .unwrap()
+        };
+        let bytes = recipe::encode(&parse(PythonVersion::latest_ty()));
+        let reconstructed = recipe::decode(&bytes);
+        for version in PythonVersion::iter().filter(|v| *v >= PythonVersion::PY38) {
+            assert!(
+                reconstructed == parse(version),
+                "Bundled syntax changed for {name} on {version}"
+            );
+        }
+        std::fs::write(format!("{out_dir}/syntax{index}.bin"), bytes).unwrap();
+    }
 }

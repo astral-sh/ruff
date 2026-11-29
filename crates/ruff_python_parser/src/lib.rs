@@ -400,6 +400,16 @@ pub struct Parsed<T> {
 }
 
 impl<T> Parsed<T> {
+    /// Restores validated syntax and tokens prepared at build time.
+    pub fn from_valid_syntax(syntax: T, tokens: Tokens) -> Self {
+        Self {
+            syntax,
+            tokens,
+            errors: Vec::new(),
+            unsupported_syntax_errors: Vec::new(),
+        }
+    }
+
     /// Returns the syntax node represented by this parsed output.
     pub fn syntax(&self) -> &T {
         &self.syntax

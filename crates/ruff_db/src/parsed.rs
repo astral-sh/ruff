@@ -49,7 +49,10 @@ pub(super) fn disable_eviction(db: &mut dyn Db) {
 fn parsed_module_impl(db: &dyn Db, file: File, target_version: PythonVersion) -> Parsed<ModModule> {
     // A bundled stub's AST is often enough for type inference. Only cache its decompressed
     // source if a caller asks for the text itself.
-    let source = if file.path(db).is_vendored_path() {
+    let source = if let Some(path) = file.path(db).as_vendored_path() {
+        if let Some(parsed) = db.vendored().preparsed(path, target_version) {
+            return parsed;
+        }
         read_source_text(db, file)
     } else {
         source_text(db, file)
