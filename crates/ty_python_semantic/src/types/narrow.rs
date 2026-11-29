@@ -510,7 +510,7 @@ pub(crate) fn pattern_success_types<'db>(
 ///
 /// A "classinfo" argument is either a class or a tuple of classes, or a tuple of tuples of classes
 /// (etc. for arbitrary levels of recursion)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub enum ClassInfoConstraintFunction {
     /// `builtins.isinstance`
     IsInstance,
@@ -519,11 +519,16 @@ pub enum ClassInfoConstraintFunction {
 }
 
 impl ClassInfoConstraintFunction {
-    /// Generate a constraint from the type of a `classinfo` argument to `isinstance` or `issubclass`.
+    /// Compute the narrowing target shared by checks against the same runtime classes.
     ///
-    /// The `classinfo` argument can be a class literal, a tuple of (tuples of) class literals. PEP 604
-    /// union types are not yet supported. Returns `None` if the `classinfo` argument has a wrong type.
-    fn generate_constraint<'db>(
+    /// For example, both guards below need the same union and its complement.
+    /// Each guard still applies them to its own subject.
+    ///
+    /// ```python
+    /// if isinstance(x, (int, str)): ...
+    /// if isinstance(y, (int, str)): ...
+    /// ```
+    fn narrowing_target<'db>(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -531,14 +536,39 @@ impl ClassInfoConstraintFunction {
         is_positive: bool,
         use_generic_filtering: bool,
     ) -> Option<Type<'db>> {
-        ClassInfoConstraint {
-            function: self,
-            env,
+        #[salsa::tracked(
+            returns(copy),
+            cycle_initial=|_, _, _, _, _, _, _, _| None,
+            heap_size=ruff_memory_usage::heap_size
+        )]
+        fn class_info_narrowing_target<'db>(
+            db: &'db dyn Db,
+            program: crate::Program<'db>,
+            function: ClassInfoConstraintFunction,
+            classinfo: Type<'db>,
+            is_positive: bool,
+            use_generic_filtering: bool,
+        ) -> Option<Type<'db>> {
+            let env = ProgramEnvironment::from_program(program);
+            let target = ClassInfoConstraint {
+                function,
+                env: &env,
+                is_positive,
+                use_generic_filtering,
+                visitor: CycleDetector::new(is_positive.then_some(Type::Never)),
+            }
+            .generate(db, classinfo)?;
+            Some(target.negate_if(db, &env, !is_positive))
+        }
+
+        class_info_narrowing_target(
+            db,
+            env.program(db),
+            self,
+            classinfo,
             is_positive,
             use_generic_filtering,
-            visitor: CycleDetector::new(is_positive.then_some(Type::Never)),
-        }
-        .generate(db, classinfo)
+        )
     }
 }
 
@@ -1559,7 +1589,7 @@ fn positive_class_pattern_type<'db>(
             KnownClass::Type.to_instance(db, env),
         ) =>
         {
-            ClassInfoConstraintFunction::IsInstance.generate_constraint(
+            ClassInfoConstraintFunction::IsInstance.narrowing_target(
                 db,
                 env,
                 class_expression_ty,
@@ -4762,17 +4792,16 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                         .analysis_settings(self.scope().file(self.db))
                         .strict_generic_narrowing;
                 function
-                    .generate_constraint(
+                    .narrowing_target(
                         db,
                         &self.env,
                         class_info_ty,
                         is_positive,
                         use_generic_filtering,
                     )
-                    .map(|target| {
-                        let constraint_type = target.negate_if(db, &self.env, !is_positive);
+                    .map(|constraint_type| {
                         let constraint = if use_generic_filtering {
-                            NarrowingConstraint::generic_filtering(target)
+                            NarrowingConstraint::generic_filtering(constraint_type)
                         } else {
                             NarrowingConstraint::intersection(constraint_type)
                         };
