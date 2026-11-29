@@ -22,8 +22,40 @@ pub(crate) fn run(args: &ServerCommand) -> Result<ExitStatus> {
     if args.find_executable {
         return find_executable();
     }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if let Err(err) = set_server_decay() {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "Failed to configure jemalloc for the language server: {err}"
+        );
+    }
     ty_server::run_server()?;
     Ok(ExitStatus::Success)
+}
+
+/// Purge unused dirty pages immediately in the long-lived server. Muzzy decay
+/// already defaults to zero. Respect an explicit jemalloc configuration.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn set_server_decay() -> tikv_jemalloc_ctl::Result<()> {
+    use tikv_jemalloc_ctl::{Access, AsName, Mib, arenas, epoch};
+
+    if std::env::var_os("_RJEM_MALLOC_CONF").is_some() {
+        return Ok(());
+    }
+
+    // Set the default for new arenas before taking a snapshot of existing ones.
+    b"arenas.dirty_decay_ms\0".name().write(0_isize)?;
+    epoch::advance()?;
+    let mut initialized: Mib<[usize; 3]> = b"arena.0.initialized\0".name().mib()?;
+    let mut decay: Mib<[usize; 3]> = b"arena.0.dirty_decay_ms\0".name().mib()?;
+    for index in 0..arenas::narenas::read()? as usize {
+        initialized[1] = index;
+        if initialized.read()? {
+            decay[1] = index;
+            decay.write(0_isize)?;
+        }
+    }
+    Ok(())
 }
 
 fn find_executable() -> Result<ExitStatus> {
