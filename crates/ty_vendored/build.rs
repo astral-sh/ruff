@@ -5,6 +5,9 @@
 //! whenever the script itself changes, or whenever any files
 //! in `crates/ty_vendored/vendor/typeshed` change.
 
+#[path = "build_interface.rs"]
+mod interface;
+
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -110,6 +113,7 @@ fn main() {
     // which can't be done at compile time.)
     let zipped_typeshed_location = format!("{out_dir}{TYPESHED_ZIP_LOCATION}");
 
-    let zipped_typeshed_file = File::create(zipped_typeshed_location).unwrap();
+    let zipped_typeshed_file = File::create(&zipped_typeshed_location).unwrap();
     write_zipped_typeshed_to(zipped_typeshed_file).unwrap();
+    interface::compile(Path::new(&zipped_typeshed_location), Path::new(&out_dir));
 }

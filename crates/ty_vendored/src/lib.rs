@@ -4,6 +4,10 @@
 )]
 use ruff_db::vendored::VendoredFileSystem;
 use std::sync::LazyLock;
+use ty_python_core::interface::{
+    InterfaceFunction, InterfaceParameter, InterfaceParameterKind, ModuleInterface,
+    SourceDefinition,
+};
 
 /// The source commit of the vendored typeshed.
 pub const SOURCE_COMMIT: &str =
@@ -19,6 +23,15 @@ pub fn file_system() -> &'static VendoredFileSystem {
     static VENDORED_TYPESHED_STUBS: LazyLock<VendoredFileSystem> =
         LazyLock::new(|| VendoredFileSystem::new_static(TYPESHED_ZIP_BYTES).unwrap());
     &VENDORED_TYPESHED_STUBS
+}
+
+pub fn interfaces() -> &'static [ModuleInterface] {
+    // A named static keeps one copy even when this accessor is inlined into
+    // different codegen units. Promoting the slice at each call site duplicates
+    // both its data and its dynamic relocations in the linked checker.
+    #[allow(clippy::unreadable_literal, reason = "generated source byte offsets")]
+    static INTERFACES: &[ModuleInterface] = include!(concat!(env!("OUT_DIR"), "/interfaces.rs"));
+    INTERFACES
 }
 
 #[cfg(test)]

@@ -667,6 +667,10 @@ impl SemanticDb for ProjectDatabase {
 
 #[salsa::db]
 impl ty_python_core::Db for ProjectDatabase {
+    fn vendored_interfaces(&self) -> &'static [ty_python_core::interface::ModuleInterface] {
+        ty_vendored::interfaces()
+    }
+
     fn should_check_file(&self, file: File) -> bool {
         // Avoid creating a dependency on the `should_check_file` query for vendored files.
         if file.path(self).is_vendored_path() {

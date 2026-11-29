@@ -158,6 +158,10 @@ pub(crate) mod tests {
 
     #[salsa::db]
     impl ty_python_core::Db for TestDb {
+        fn vendored_interfaces(&self) -> &'static [ty_python_core::interface::ModuleInterface] {
+            ty_vendored::interfaces()
+        }
+
         fn should_check_file(&self, file: File) -> bool {
             !file.path(self).is_vendored_path()
         }

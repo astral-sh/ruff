@@ -7,6 +7,11 @@ use crate::program::{Program, ProgramSettings};
 /// Database giving access to semantic information about a Python program.
 #[salsa::db]
 pub trait Db: ModuleResolverDb {
+    /// Compiled alongside the immutable vendored file system provided by this database.
+    fn vendored_interfaces(&self) -> &'static [crate::interface::ModuleInterface] {
+        &[]
+    }
+
     /// Returns `true` if the file should be checked.
     fn should_check_file(&self, file: File) -> bool;
 }

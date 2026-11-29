@@ -48,6 +48,7 @@ mod db;
 pub mod definition;
 pub mod expression;
 pub mod frozen;
+pub mod interface;
 mod interned_nodes;
 pub(crate) mod member;
 pub mod narrowing_constraints;

@@ -56,6 +56,30 @@ pub struct AstNodeRef<T> {
 }
 
 impl<T> AstNodeRef<T> {
+    pub(crate) fn from_interface(
+        db: &dyn crate::Db,
+        file: crate::ProgramFile<'_>,
+        index: NodeIndex,
+        kind: ruff_python_ast::NodeKind,
+        range: ruff_text_size::TextRange,
+    ) -> Self {
+        #[cfg(not(debug_assertions))]
+        let _ = (db, file, kind, range);
+
+        Self {
+            index,
+            #[cfg(debug_assertions)]
+            file: file.file(db),
+            #[cfg(debug_assertions)]
+            python_version: file.python_version(db),
+            #[cfg(debug_assertions)]
+            kind,
+            #[cfg(debug_assertions)]
+            range,
+            _node: PhantomData,
+        }
+    }
+
     pub fn index(&self) -> NodeIndex {
         self.index
     }

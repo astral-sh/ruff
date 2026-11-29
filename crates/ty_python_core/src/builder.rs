@@ -42,6 +42,7 @@ use crate::definition::{
 };
 use crate::expression::{Expression, ExpressionContext, ExpressionKind};
 use crate::frozen::{FrozenMap, FrozenSet};
+use crate::interface::{ModuleInterface, SourceDefinition, interface_scope, module_interface};
 use crate::member::MemberExprBuilder;
 use crate::place::{
     PlaceExpr, PlaceTable, PlaceTableBuilder, PossiblyNarrowedPlacesBuilder, ScopedPlaceId,
@@ -247,6 +248,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     // Builder state
     db: &'db dyn Db,
     file: ProgramFile<'db>,
+    interface: Option<&'static ModuleInterface>,
     source_type: PySourceType,
     module: &'ast ParsedModuleRef,
     scope_stack: Vec<ScopeInfo<'ast>>,
@@ -337,6 +339,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let mut builder = Self {
             db,
             file,
+            interface: module_interface(db, file),
             source_type: source_file.source_type(db),
             module: module_ref,
             scope_stack: Vec::new(),
@@ -386,6 +389,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             alias_predicates: FxHashMap::default(),
         };
 
+        if builder.interface.is_some() {
+            tracing::debug!(path = %source_file.path(db), "indexing stub with compiled interface");
+        }
         builder.push_scope_with_parent(NodeWithScopeRef::Module, None);
         builder
     }
@@ -530,7 +536,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.use_def_maps
             .push(Box::new(UseDefMapBuilder::new(scope_kind)));
 
-        let scope_id = ScopeId::new(self.db, self.file, file_scope_id);
+        let scope_id = if self
+            .interface
+            .is_some_and(|m| m.scopes.binary_search(&file_scope_id.as_u32()).is_ok())
+        {
+            interface_scope(self.db, self.file, file_scope_id)
+        } else {
+            ScopeId::new(self.db, self.file, file_scope_id)
+        };
 
         self.scope_ids_by_scope.push(scope_id);
         let previous = self.scopes_by_node.insert(node.node_key(), file_scope_id);
@@ -1530,8 +1543,25 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let node = definition_node.into();
         let kind = node.into_owned(self.module);
         let is_reexported = kind.is_reexported();
-        let definition =
-            Definition::new(self.db, self.current_scope_id(), place, kind, is_reexported);
+        let shared = if let Some(interface) = self.interface {
+            match node {
+                DefinitionNodeRef::Function(f) if f.decorator_list.is_empty() => {
+                    Some(SourceDefinition::from_node(f, place.expect_symbol(), true))
+                }
+                DefinitionNodeRef::Parameter(ParameterDefinitionNodeRef::Parameter(p)) => {
+                    Some(SourceDefinition::from_node(p, place.expect_symbol(), false))
+                }
+                _ => None,
+            }
+            .filter(|source| interface.nodes.binary_search(&source.node).is_ok())
+        } else {
+            None
+        };
+        let definition = if let Some(source) = shared {
+            source.definition(self.db, self.current_scope_id())
+        } else {
+            Definition::new(self.db, self.current_scope_id(), place, kind, is_reexported)
+        };
 
         match node {
             // Loop headers are retrieved through the loop token.

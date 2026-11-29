@@ -158,6 +158,7 @@ mod generics;
 pub mod ide_support;
 mod infer;
 mod instance;
+pub(crate) mod interface;
 mod iteration;
 mod known_instance;
 pub mod list_members;

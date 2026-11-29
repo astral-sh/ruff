@@ -136,6 +136,10 @@ impl ty_module_resolver::Db for Db {}
 
 #[salsa::db]
 impl ty_python_core::Db for Db {
+    fn vendored_interfaces(&self) -> &'static [ty_python_core::interface::ModuleInterface] {
+        ty_vendored::interfaces()
+    }
+
     fn should_check_file(&self, file: File) -> bool {
         !file.path(self).is_vendored_path()
     }

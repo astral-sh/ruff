@@ -570,6 +570,9 @@ impl<'db> OverloadLiteral<'db> {
     pub(crate) fn signature(self, db: &'db dyn Db) -> Signature<'db> {
         let scope = self.body_scope(db);
         let program_file = scope.program_file(db);
+        if let Some(signature) = super::interface::signature(db, self, program_file) {
+            return signature;
+        }
         let python_file = program_file.python_file(db);
         let mut signature = if self.is_overload(db) {
             self.public_overload_signature(db).clone()
@@ -890,6 +893,15 @@ impl<'db> FunctionLiteral<'db> {
                 || last_definition
                     .previous_overload(db, index, node, definition)
                     .is_some(),
+        }
+    }
+
+    pub(super) fn from_interface(db: &'db dyn Db, last_definition: OverloadLiteral<'db>) -> Self {
+        Self {
+            last_definition,
+            overloaded: false,
+            last_definition_is_classmethod: last_definition.is_classmethod(db),
+            last_definition_is_staticmethod: last_definition.is_staticmethod(db),
         }
     }
 

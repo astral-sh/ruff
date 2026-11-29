@@ -1191,6 +1191,13 @@ pub struct FunctionDefinitionKind {
 }
 
 impl FunctionDefinitionKind {
+    pub(crate) fn undecorated(node: AstNodeRef<ast::StmtFunctionDef>) -> Self {
+        Self {
+            node,
+            has_decorators: false,
+        }
+    }
+
     pub fn node<'ast>(&self, module: &'ast ParsedModuleRef) -> &'ast ast::StmtFunctionDef {
         self.node.node(module)
     }

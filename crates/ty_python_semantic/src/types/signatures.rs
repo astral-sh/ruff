@@ -5673,14 +5673,26 @@ impl<'db> Parameters<'db> {
             )
         });
 
-        Self::from_annotation(
+        Self::from_source(
             db,
             positional_only
                 .into_iter()
                 .chain(positional_or_keyword)
                 .chain(variadic)
                 .chain(keyword_only)
-                .chain(keywords)
+                .chain(keywords),
+        )
+    }
+
+    /// Keep the source position for diagnostics before normalizing the parameters.
+    pub(super) fn from_source(
+        db: &'db dyn Db,
+        parameters: impl IntoIterator<Item = Parameter<'db>>,
+    ) -> Self {
+        Self::from_annotation(
+            db,
+            parameters
+                .into_iter()
                 .enumerate()
                 .map(|(index, parameter)| parameter.with_source_parameter_index(Some(index))),
         )
@@ -6194,12 +6206,20 @@ impl<'db> Parameter<'db> {
         self
     }
 
-    pub(crate) fn with_default_type(mut self, default: Type<'db>) -> Self {
+    pub(super) fn with_deferred_default(self, definition: Definition<'db>) -> Self {
+        self.with_parameter_default(ParameterDefault::Deferred(definition))
+    }
+
+    pub(crate) fn with_default_type(self, default: Type<'db>) -> Self {
+        self.with_parameter_default(ParameterDefault::Inferred(default))
+    }
+
+    fn with_parameter_default(mut self, default: ParameterDefault<'db>) -> Self {
         match &mut self.kind {
             ParameterKind::PositionalOnly { default_type, .. }
             | ParameterKind::PositionalOrKeyword { default_type, .. }
             | ParameterKind::KeywordOnly { default_type, .. } => {
-                *default_type = Some(ParameterDefault::Inferred(default));
+                *default_type = Some(default);
             }
             ParameterKind::Variadic { .. } | ParameterKind::KeywordVariadic { .. } => {
                 panic!("cannot set default value for variadic parameter")

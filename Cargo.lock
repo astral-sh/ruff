@@ -5072,7 +5072,11 @@ version = "0.0.23"
 dependencies = [
  "path-slash",
  "ruff_db",
+ "ruff_python_ast",
+ "salsa",
  "static_assertions",
+ "ty_module_resolver",
+ "ty_python_core",
  "walkdir",
  "zip",
 ]

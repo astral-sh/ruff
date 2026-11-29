@@ -11,11 +11,17 @@ repository = { workspace = true }
 license = { workspace = true }
 
 [dependencies]
+ty_python_core = { workspace = true }
 ruff_db = { workspace = true }
 static_assertions = { workspace = true }
 zip = { workspace = true }
 
 [build-dependencies]
+ruff_db = { workspace = true, features = ["testing"] }
+ruff_python_ast = { workspace = true }
+salsa = { workspace = true }
+ty_module_resolver = { workspace = true }
+ty_python_core = { workspace = true }
 path-slash = { workspace = true }
 walkdir = { workspace = true }
 zip = { workspace = true }

@@ -582,6 +582,9 @@ pub(crate) fn imported_symbol<'db>(
     // dynamic imports; we shouldn't use it for `ModuleLiteral` types where we know exactly which
     // module we're dealing with.
     file.map_or_default(|file| {
+        if let Some(place) = crate::types::interface::import(db, file, name) {
+            return place.into();
+        }
         let requires_explicit_reexport = requires_explicit_reexport.unwrap_or_else(|| {
             if file.file(db).is_stub(db) {
                 RequiresExplicitReExport::Yes
