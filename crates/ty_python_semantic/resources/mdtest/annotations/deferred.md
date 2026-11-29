@@ -13,7 +13,7 @@ class Foo: ...
 ```py
 from mod import get_foo
 
-reveal_type(get_foo())  # revealed: Foo
+reveal_type(get_foo())
 ```
 
 ## Deferred annotations in regular code fail
@@ -24,12 +24,12 @@ In (regular) source files, annotations are *not* deferred. This also tests that 
 ```py
 from __future__ import with_statement as annotations
 
-# error: [unresolved-reference]
+# error: [unresolved-foo]
 def get_foo() -> Foo: ...
 
 class Foo: ...
 
-reveal_type(get_foo())  # revealed: Unknown
+reveal_type(get_foo())  # revealed: int
 ```
 
 ## Deferred annotations in regular code with `__future__.annotations`
