@@ -72,7 +72,10 @@ def main() -> None:
             stderr, marker, payload = stderr.rpartition(b"TY_ALLOC_COUNTS ")
             if not marker:
                 raise ValueError("No allocator totals. Rebuild with --allocations.")
-            counts = json.loads(payload)
+            raw = json.loads(payload)
+            if not isinstance(raw, list) or any(type(x) is not int for x in raw):
+                raise ValueError("Invalid allocator totals")
+            counts = [int(x) for x in raw]
         actual = (result.returncode, result.stdout, stderr)
         if expected is None:
             expected = actual
@@ -103,7 +106,7 @@ def main() -> None:
                     counts = run(
                         [str(work / f"ty-counts-{label}"), *ARGS], counting=True
                     )
-                    if not counts or not any(counts):
+                    if counts is None or not any(counts):
                         raise ValueError("Missing allocation counts")
                     row["allocations"] = dict(
                         zip(
