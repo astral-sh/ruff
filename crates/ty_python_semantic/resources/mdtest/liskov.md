@@ -1068,6 +1068,33 @@ class EmptyMiddle(ReturnsStr, Empty, ReturnsInt): ...  # error: [incompatible-me
 class EmptyLast(ReturnsStr, ReturnsInt, Empty): ...  # error: [incompatible-method-override]
 ```
 
+### Different bases share different names
+
+A method can conflict with one base while an attribute conflicts with another. An explicit override
+that satisfies both method signatures leaves the attribute conflict in place.
+
+```pyi
+from typing import NoReturn
+
+class First:
+    size: str
+    label: str
+    def read(self) -> int: ...
+
+class Second:
+    def read(self) -> str: ...
+
+class Third:
+    size: int
+
+# error: [incompatible-attribute-override]
+# error: [incompatible-method-override]
+class Both(First, Second, Third): ...
+
+class AttributeOnly(First, Second, Third):  # error: [incompatible-attribute-override]
+    def read(self) -> NoReturn: ...
+```
+
 ### An earlier compatible method satisfies both contracts
 
 `SatisfiesBoth.method` is compatible with both later definitions because it returns `NoReturn`. It

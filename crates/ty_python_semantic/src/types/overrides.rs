@@ -8,6 +8,7 @@ mod attributes;
 use std::cell::LazyCell;
 
 use bitflags::bitflags;
+use itertools::Itertools;
 use ruff_db::{
     diagnostic::{Annotation, Span},
     files::FileRange,
@@ -18,7 +19,7 @@ use ruff_python_stdlib::identifiers::is_mangled_private;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-    Db, FxIndexMap, FxIndexSet, Program, ProgramEnvironment,
+    Db, FxIndexSet, FxOrderMap, Program, ProgramEnvironment,
     lint::{LintId, LintMetadata},
     place::{DefinedPlace, Place, PlaceAndQualifiers, TypeOrigin},
     types::{
@@ -181,19 +182,18 @@ fn check_inherited_conflicts<'db>(
     };
     let db = context.db();
     let env = &context.program_environment();
-    let mut seen: FxHashSet<Name> = own_members
+    let mut seen: FxHashSet<&Name> = own_members
         .iter()
-        .map(|member| member.member.name.clone())
+        .map(|member| &member.member.name)
         .collect();
-    seen.extend(class.slot_names(db).unwrap_or_default().iter().cloned());
+    seen.extend(class.slot_names(db).unwrap_or_default());
     seen.extend(
         declared_instance_attribute_names(db, class.body_scope(db))
             .iter()
             .filter(|name| {
                 matches!(class_type.own_instance_member(db, env, name).inner.place,
                     Place::Defined(place) if place.origin == TypeOrigin::Declared)
-            })
-            .cloned(),
+            }),
     );
     // Only MRO entries select the member. Other paths to a generic base can supply additional
     // contracts, so keep their specializations after the MRO in the order they were declared.
@@ -208,6 +208,7 @@ fn check_inherited_conflicts<'db>(
         mro
     };
 
+    let mut shared = Vec::new();
     for (index, candidate_owner) in contracts[..mro_len].iter().copied().enumerate() {
         if first_dynamic_base.is_some_and(|position| index >= position) {
             break;
@@ -232,33 +233,42 @@ fn check_inherited_conflicts<'db>(
         // ```
         let candidates = inherited_member_candidates(db, literal);
         // An empty base, or one whose names were all overridden, needs no pairwise lookups.
-        let mut owners_by_name = LazyCell::new(|| {
-            let mut owners: FxHashMap<&Name, smallvec::SmallVec<[usize; 4]>> = FxHashMap::default();
-            for (other_index, &other) in contracts.iter().enumerate() {
-                if index == other_index {
-                    continue;
-                }
-                let mut add = |name| owners.entry(name).or_default().push(other_index);
-                // Bound the number of cached pairs per base by the number of names it contributes.
-                // Otherwise a wide hierarchy of single-member mixins can cache mostly empty lists.
-                if candidates.len() >= contracts.len() - 1 {
-                    shared_inherited_names(db, env.program(db), literal, other)
-                        .iter()
-                        .for_each(add);
-                } else {
-                    visit_shared_inherited_names(db, env, candidates, other, &mut add);
-                }
-            }
-            owners
-        });
-        for (name, &definition) in candidates {
-            if is_mangled_private(name) || name == "__hash__" || !seen.insert(name.clone()) {
+        if candidates
+            .keys()
+            .all(|name| is_mangled_private(name) || name == "__hash__" || seen.contains(name))
+        {
+            continue;
+        }
+
+        shared.clear();
+        for (other_index, &other) in contracts.iter().enumerate() {
+            if index == other_index {
                 continue;
             }
-            let Some(owners) = owners_by_name.get_mut(name) else {
-                // A conflict requires two bases to supply this name.
+            let add = |candidate| shared.push((candidate, other_index));
+            // Bound the number of cached pairs per base by the number of names it contributes.
+            // Otherwise a wide hierarchy of single-member mixins can cache mostly empty lists.
+            if candidates.len() >= contracts.len() - 1 {
+                shared_inherited_names(db, env.program(db), literal, other)
+                    .iter()
+                    .copied()
+                    .for_each(add);
+            } else {
+                visit_shared_inherited_names(db, env, candidates, other, add);
+            }
+        }
+
+        // A name listed on a later base is necessarily shared with that base. So only
+        // shared names need to enter `seen`. Visit them in declaration order, with each
+        // name's owners in MRO order.
+        shared.sort_unstable();
+        for owners in shared.chunk_by(|left, right| left.0 == right.0) {
+            let (name, &definition) = candidates
+                .get_index(owners[0].0)
+                .expect("shared names are indices into this base's candidates");
+            if !seen.insert(name) {
                 continue;
-            };
+            }
             if class
                 .own_synthesized_member(db, env, None, None, name)
                 .is_some()
@@ -267,10 +277,8 @@ fn check_inherited_conflicts<'db>(
             }
             // Names listed on an earlier base are already in `seen`. Any earlier owner in this
             // list was found by member lookup, including synthesized members without a declaration.
-            let position = owners.partition_point(|&other| other < index);
-            owners.insert(position, index);
-            let (&owner_index, later_owners) =
-                owners.split_first().expect("the candidate was inserted");
+            let mut owners = owners.iter().map(|&(_, i)| i).merge([index]);
+            let owner_index = owners.next().expect("the candidate was inserted");
             let owner = contracts[owner_index];
 
             // Only a source definition on the selected owner goes to the method checker.
@@ -284,9 +292,8 @@ fn check_inherited_conflicts<'db>(
                     class,
                     class_type,
                     owner,
-                    later_owners
-                        .iter()
-                        .copied()
+                    owners
+                        .clone()
                         .take_while(|&i| i < mro_len)
                         .map(|i| contracts[i]),
                     name,
@@ -299,7 +306,7 @@ fn check_inherited_conflicts<'db>(
                     class,
                     class_type,
                     owner,
-                    later_owners.iter().map(|&i| contracts[i]),
+                    owners.map(|i| contracts[i]),
                     name,
                 );
             }
@@ -540,13 +547,14 @@ fn inherited_conflict_mro<'db>(
 }
 
 /// Source declarations, receiver attributes, and slots in their lookup order. Only a source
-/// declaration can supply the definition for an inherited method diagnostic.
-#[salsa::tracked(returns(ref), cycle_initial=|_, _, _, _| FxIndexMap::default(), heap_size=ruff_memory_usage::heap_size)]
+/// declaration can supply the definition for an inherited method diagnostic. Order must
+/// participate in equality because `shared_inherited_names` caches indices into this map.
+#[salsa::tracked(returns(ref), cycle_initial=|_, _, _, _| FxOrderMap::default(), heap_size=ruff_memory_usage::heap_size)]
 fn inherited_member_candidates<'db>(
     db: &'db dyn Db,
     class: StaticClassLiteral<'db>,
-) -> FxIndexMap<Name, Option<Definition<'db>>> {
-    let mut names = FxIndexMap::default();
+) -> FxOrderMap<Name, Option<Definition<'db>>> {
+    let mut names = FxOrderMap::default();
     for member in all_end_of_scope_members(db, class.body_scope(db)) {
         names
             .entry(member.member.name)
@@ -562,7 +570,8 @@ fn inherited_member_candidates<'db>(
     names
 }
 
-/// Names listed by one base that could participate in an override check with another.
+/// Indices of names in `source`'s candidate list that could participate in an override
+/// check with `other`.
 ///
 /// A declaration, receiver use, or slot on both bases is enough to retain a name; the normal
 /// check resolves its type for the subclass. When only one base lists the name, use member
@@ -573,14 +582,14 @@ fn shared_inherited_names<'db>(
     program: Program<'db>,
     source: StaticClassLiteral<'db>,
     other: ClassType<'db>,
-) -> Box<[Name]> {
+) -> Box<[usize]> {
     let mut names = Vec::new();
     visit_shared_inherited_names(
         db,
         &ProgramEnvironment::from_program(program),
         inherited_member_candidates(db, source),
         other,
-        |name| names.push(name.clone()),
+        |index| names.push(index),
     );
     names.into_boxed_slice()
 }
@@ -589,9 +598,9 @@ fn shared_inherited_names<'db>(
 fn visit_shared_inherited_names<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    candidates: &'db FxIndexMap<Name, Option<Definition<'db>>>,
+    candidates: &'db FxOrderMap<Name, Option<Definition<'db>>>,
     other: ClassType<'db>,
-    visit: impl FnMut(&'db Name),
+    visit: impl FnMut(usize),
 ) {
     let Some((literal, specialization)) = other.static_class_literal(db) else {
         // All the MRO entries are static. Extra specializations only supply attribute contracts,
@@ -604,8 +613,9 @@ fn visit_shared_inherited_names<'db>(
     let specialization = specialization.map(|s| s.tuple_runtime_element_specialization(db));
     candidates
         .keys()
-        .filter(|name| !is_mangled_private(name) && *name != "__hash__")
-        .filter(|name| {
+        .enumerate()
+        .filter(|(_, name)| !is_mangled_private(name) && *name != "__hash__")
+        .filter(|(_, name)| {
             if listed.contains_key(*name) {
                 return true;
             }
@@ -628,6 +638,7 @@ fn visit_shared_inherited_names<'db>(
             !other.own_class_member(db, env, None, name).is_undefined()
                 || !other.own_instance_member(db, env, name).is_undefined()
         })
+        .map(|(index, _)| index)
         .for_each(visit);
 }
 

@@ -96,6 +96,36 @@ fn assert_revealed_type(db: &TestDb, filename: &str, expected: &str) {
 }
 
 #[test]
+fn inherited_conflict_tracks_reordered_base_members() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "src/main.py",
+        r#"
+        from base import Base
+
+        class Other:
+            value: int
+
+        class Child(Base, Other):
+            pass
+        "#,
+    )?;
+
+    for source in [
+        "class Base:\n    value: str\n    label: str",
+        "class Base:\n    label: str\n    value: str",
+    ] {
+        db.write_file("src/base.py", source)?;
+        assert_file_diagnostics(
+            &db,
+            "src/main.py",
+            &["Incompatible inherited attribute `value`"],
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn final_without_value_tracks_imported_qualifier() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_file("src/qual.py", "from builtins import int as Q")?;
