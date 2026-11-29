@@ -117,16 +117,19 @@ mod tests {
 
     use parking_lot::Mutex;
     use ruff_db::Db as _;
+    use ruff_db::files::File;
     use ruff_db::system::{SystemPathBuf, SystemVirtualPath, TestSystem};
     use rustc_hash::FxHashSet;
 
     use super::check_files;
     use crate::{ProjectDatabase, ProjectMetadata};
 
-    #[test]
-    fn checks_each_file_once_across_scheduling_thresholds() -> anyhow::Result<()> {
-        let metadata = ProjectMetadata::new("app", SystemPathBuf::from("/project"));
-        let mut db = ProjectDatabase::fallible(metadata, TestSystem::default())?;
+    fn frozen_project() -> anyhow::Result<(ProjectDatabase, Vec<File>)> {
+        let system = TestSystem::default();
+        let root = SystemPathBuf::from("/project");
+        system.memory_file_system().create_directory_all(&root)?;
+        let metadata = ProjectMetadata::new("app", root);
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
         db.freeze();
         let files: Vec<_> = (0..1025)
             .map(|i| {
@@ -137,6 +140,12 @@ mod tests {
             })
             .collect();
 
+        Ok((db, files))
+    }
+
+    #[test]
+    fn checks_each_file_once_across_scheduling_thresholds() -> anyhow::Result<()> {
+        let (db, files) = frozen_project()?;
         for threads in [1, 3, 4, 8] {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(threads)
@@ -154,6 +163,12 @@ mod tests {
             }
         }
 
+        Ok(())
+    }
+
+    #[test]
+    fn slow_initial_file_does_not_delay_the_rest_of_the_check() -> anyhow::Result<()> {
+        let (db, files) = frozen_project()?;
         // On four threads the second pair must be able to release the rest of the
         // files while the first pair is still running.
         let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build()?;
