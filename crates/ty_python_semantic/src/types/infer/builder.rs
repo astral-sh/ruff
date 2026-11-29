@@ -10128,6 +10128,30 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 .unwrap_or(callable_type);
         }
 
+        // `Signature::dynamic` accepts every argument, supplies no type context, and
+        // returns the callee's type. Still infer the arguments in source order so their
+        // diagnostics and any nested calls are preserved. Unpacking needs validation,
+        // and some attribute calls have extra checks or constrain a collection's type.
+        if matches!(
+            callable_type,
+            Type::Dynamic(DynamicType::Any | DynamicType::Unknown)
+        ) && !arguments
+            .iter_source_order()
+            .any(ast::ArgOrKeyword::is_variadic)
+            && !func.as_attribute_expr().is_some_and(|attribute| {
+                matches!(self.expression_type(&attribute.value), Type::TypedDict(_))
+                    || self
+                        .index
+                        .unannotated_collection_initializer(&attribute.value)
+                        .is_some()
+            })
+        {
+            for argument in arguments.iter_source_order() {
+                self.infer_expression(argument.value(), TypeContext::default());
+            }
+            return callable_type;
+        }
+
         // Semantic indexing recognizes only bare empty constructor calls. Confirm that the name
         // still resolves to the corresponding builtin before using later collection constraints.
         let collection_initializer_class = if arguments.is_empty()
