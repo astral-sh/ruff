@@ -13,8 +13,8 @@ def f():
 
 ## Narrowing a global in a nested function
 
-A nested function can see a later module declaration. Each read still reflects the conditions
-at that point in the function.
+A nested function can see a later module declaration. Each read still reflects the conditions at
+that point in the function.
 
 ```py
 def outer():
