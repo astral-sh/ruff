@@ -8,7 +8,7 @@ use compact_str::CompactString;
 use itertools::Itertools;
 use ruff_db::diagnostic::{Annotation, Span, SubDiagnostic, SubDiagnosticSeverity};
 use ruff_db::files::File;
-use ruff_db::parsed::ParsedModuleRef;
+use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_db::source::source_text;
 use ruff_diagnostics::{Edit, Fix};
 use ruff_python_ast::helpers::is_dotted_name;
@@ -645,6 +645,94 @@ impl<'a> MethodCall<'a> {
 /// Expected types for string completions are only read for files open in the editor.
 fn collects_expected_types(db: &dyn Db, file: File) -> bool {
     db.is_open_file(file)
+}
+
+/// Results of checking a file's scopes. Both paths collect diagnostics (including
+/// used suppressions) and legacy aliases. A later expression lookup can still
+/// request the complete, tracked scope.
+pub(in crate::types) struct FileScopeChecks<'db> {
+    pub(in crate::types) index: &'db SemanticIndex<'db>,
+    pub(in crate::types) diagnostics: TypeCheckDiagnostics,
+    pub(in crate::types) legacy_aliases: Vec<Definition<'db>>,
+}
+
+impl<'db> FileScopeChecks<'db> {
+    /// Check each independent scope in this file. Only this traversal can bypass the
+    /// tracked scope query, so the scope, index and parsed module always belong together.
+    pub(in crate::types) fn check(db: &'db dyn Db, file: ProgramFile<'db>) -> Self {
+        let index = semantic_index(db, file);
+        let source_file = file.file(db);
+        let mut checks = Self {
+            index,
+            diagnostics: TypeCheckDiagnostics::default(),
+            legacy_aliases: Vec::new(),
+        };
+
+        // Inferring a return type can re-enter the body through a cycle, even for
+        // functions without child scopes. Keep those checks in Salsa for recovery.
+        let one_shot = (db.files().is_frozen()
+            && !db
+                .analysis_settings(source_file)
+                .return_type_inference
+                .is_active())
+        .then(|| {
+            (
+                ProgramEnvironment::from_file(file),
+                parsed_module(db, file.python_file(db)).load(db),
+            )
+        });
+
+        for scope_id in index.scope_ids() {
+            let id = scope_id.file_scope_id(db);
+            let kind = index.scope(id).kind();
+            // Lambdas and comprehensions get their type context from their parent.
+            if kind.accepts_type_context() {
+                continue;
+            }
+
+            // A nested scope can depend on its enclosing body's expression types, e.g.
+            // the default in `self.a = lambda x=self.a: x`. Keep that body in the
+            // tracked query so it can participate in cycle recovery.
+            if let Some((env, module)) = &one_shot
+                && kind == ScopeKind::Function
+                && index.child_scopes(id).next().is_none()
+            {
+                let mut builder = TypeInferenceBuilder::new(
+                    db,
+                    env,
+                    InferenceRegion::Scope(scope_id, TypeContext::default()),
+                    source_file,
+                    file,
+                    index,
+                    module,
+                );
+                // Keep the expression map through deferred inference, then drop it
+                // without packing it into a cached scope result.
+                builder.infer_region();
+                let context = builder.context.finish_uncompacted();
+                checks.record(&context.diagnostics, builder.legacy_aliases);
+            } else {
+                let result = infer_scope_types(db, scope_id, TypeContext::default());
+                if let Some(extra) = &result.extra {
+                    checks.record(
+                        &extra.context.diagnostics,
+                        extra.legacy_aliases.iter().copied(),
+                    );
+                }
+            }
+        }
+
+        checks
+    }
+
+    fn record(
+        &mut self,
+        diagnostics: &TypeCheckDiagnostics,
+        aliases: impl IntoIterator<Item = Definition<'db>>,
+    ) {
+        self.diagnostics.extend(diagnostics);
+        self.legacy_aliases.extend(aliases);
+    }
 }
 
 impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
@@ -13172,18 +13260,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         Some(return_type.build())
-    }
-
-    /// The builder needs all expression types while checking the body, including deferred
-    /// definitions. Only diagnostics, used suppressions, and legacy aliases leave this check.
-    pub(super) fn finish_scope_check(
-        mut self,
-    ) -> (TypeCheckDiagnostics, FxIndexSet<Definition<'db>>) {
-        self.infer_region();
-        (
-            self.context.finish_uncompacted().diagnostics,
-            self.legacy_aliases,
-        )
     }
 
     pub(super) fn finish_scope(mut self) -> ScopeInference<'db> {

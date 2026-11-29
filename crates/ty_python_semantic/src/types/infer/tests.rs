@@ -2,6 +2,7 @@ use std::assert_matches;
 use std::fmt::Write;
 
 use super::builder::TypeInferenceBuilder;
+use crate::ReturnTypeInference;
 use crate::db::tests::{TestDb, TestDbBuilder, setup_db};
 use crate::lint::{LintSource, RuleSelection};
 use crate::place::symbol;
@@ -217,18 +218,25 @@ fn program_file_changes_with_python_version() -> anyhow::Result<()> {
 
 #[test]
 fn one_shot_function_checks_preserve_types_for_later_queries() -> anyhow::Result<()> {
-    for frozen in [false, true] {
-        let mut db = setup_db();
+    for (frozen, return_inference, expect_one_shot) in [
+        (false, ReturnTypeInference::Never, false),
+        (true, ReturnTypeInference::Never, true),
+        (true, ReturnTypeInference::Always, false),
+    ] {
+        let mut db = TestDbBuilder::new()
+            .with_return_type_inference(return_inference)
+            .build()?;
         db.write_dedented(
             "/src/main.py",
             r#"
             from typing import TypeAlias
 
-            def run() -> int:
-                (1).upper()
-                x: int = "bad"  # ty: ignore[invalid-assignment]
-                Local: TypeAlias = "list[Missing]"
-                return 42
+            def outer() -> None:
+                def run():
+                    (1).upper()
+                    x: int = "bad"  # ty: ignore[invalid-assignment]
+                    Local: TypeAlias = "list[Missing]"
+                    return 42
             "#,
         )?;
         if frozen {
@@ -247,10 +255,20 @@ fn one_shot_function_checks_preserve_types_for_later_queries() -> anyhow::Result
         let file = program_file(&db, file);
         let index = semantic_index(&db, file);
         let module = parsed_module(&db, file.python_file(&db)).load(&db);
-        let function = module.syntax().body[1].as_function_def_stmt().unwrap();
+        // Even in a frozen file, only the leaf can skip the tracked scope query.
+        let outer = module.syntax().body[1].as_function_def_stmt().unwrap();
+        let outer_scope = index.scope_id(index.node_scope(NodeWithScopeRef::Function(outer)));
+        assert_function_query_was_run(
+            &db,
+            infer_scope_types_impl,
+            InferScope::Bare(outer_scope),
+            &events,
+        );
+
+        let function = outer.body[0].as_function_def_stmt().unwrap();
         let scope = index.scope_id(index.node_scope(NodeWithScopeRef::Function(function)));
         let key = InferScope::Bare(scope);
-        if frozen {
+        if expect_one_shot {
             assert_function_query_was_not_run(&db, infer_scope_types_impl, key, &events);
         } else {
             assert_function_query_was_run(&db, infer_scope_types_impl, key, &events);
@@ -266,10 +284,23 @@ fn one_shot_function_checks_preserve_types_for_later_queries() -> anyhow::Result
             .value
             .as_deref()
             .unwrap();
-        assert_eq!(
-            infer_complete_scope_types(&db, scope).try_expression_type(value),
-            Some(Type::int_literal(42))
-        );
+        let full = infer_complete_scope_types(&db, scope);
+        assert_eq!(full.try_expression_type(value), Some(Type::int_literal(42)));
+        let expected_return = match return_inference {
+            ReturnTypeInference::Never => Type::unknown(),
+            ReturnTypeInference::Always => Type::int_literal(42),
+        };
+        assert_eq!(full.return_type(), expected_return);
+        let key_id = key.as_id();
+        let events = db.take_salsa_events();
+        let ran_full_query = find_will_execute_event_by_name(
+            &db,
+            stringify!(infer_scope_types_impl),
+            Some(key_id),
+            &events,
+        )
+        .is_some();
+        assert_eq!(ran_full_query, expect_one_shot);
     }
     Ok(())
 }

@@ -45,7 +45,7 @@
 
 use crate::ProgramEnvironment;
 use itertools::Either;
-use ruff_db::parsed::{ParsedModuleRef, parsed_module};
+use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashMap;
@@ -62,8 +62,8 @@ use crate::types::{
 };
 use crate::{Db, FxIndexSet};
 
-pub(super) use builder::MethodCall;
 use builder::TypeInferenceBuilder;
+pub(super) use builder::{FileScopeChecks, MethodCall};
 pub(super) use comparisons::{RichCompareOperator, UnsupportedComparisonError};
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::expression::{Expression, ExpressionKind};
@@ -569,28 +569,6 @@ pub(crate) fn infer_scope_types_impl<'db>(
         &module,
     )
     .finish_scope()
-}
-
-/// Check a function body directly in the file check. If a consumer later needs expression
-/// types, it can still ask the normal scope query for a complete result.
-pub(super) fn check_function_scope<'db>(
-    db: &'db dyn Db,
-    scope: ScopeId<'db>,
-    env: &ProgramEnvironment<'db>,
-    index: &'db SemanticIndex<'db>,
-    module: &ParsedModuleRef,
-) -> (TypeCheckDiagnostics, FxIndexSet<Definition<'db>>) {
-    let file = scope.program_file(db);
-    TypeInferenceBuilder::new(
-        db,
-        env,
-        InferenceRegion::Scope(scope, TypeContext::default()),
-        file.file(db),
-        file,
-        index,
-        module,
-    )
-    .finish_scope_check()
 }
 
 /// Infer all types for an [`Expression`] (including sub-expressions).
@@ -1147,18 +1125,6 @@ impl<'db> ScopeInference<'db> {
             .as_deref()
             .and_then(|extra| extra.return_type)
             .unwrap_or_else(Type::unknown)
-    }
-
-    pub(crate) fn diagnostics(&self) -> Option<&TypeCheckDiagnostics> {
-        self.extra
-            .as_deref()
-            .map(|extra| &extra.context.diagnostics)
-    }
-
-    pub(crate) fn legacy_aliases(&self) -> &[Definition<'db>] {
-        self.extra
-            .as_deref()
-            .map_or(&[], |extra| &extra.legacy_aliases)
     }
 
     pub(crate) fn expression_type(&self, expression: impl Into<ExpressionNodeKey>) -> Type<'db> {
