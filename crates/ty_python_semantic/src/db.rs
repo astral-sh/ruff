@@ -46,9 +46,7 @@ pub(crate) mod tests {
     use anyhow::Context;
     use ty_python_core::platform::PythonPlatform;
 
-    use crate::{
-        ProgramEnvironment, ReturnTypeInference, check_file_unwrap, default_lint_registry,
-    };
+    use crate::{ProgramEnvironment, check_file_unwrap, default_lint_registry};
     use ruff_db::Db as SourceDb;
     use ruff_db::files::Files;
     use ruff_db::system::{
@@ -78,7 +76,7 @@ pub(crate) mod tests {
     }
 
     impl TestDb {
-        fn new(analysis_settings: AnalysisSettings) -> Self {
+        fn new() -> Self {
             let events = Events::default();
             let vendored = ty_vendored::file_system().clone();
             let program_settings = ProgramSettings::empty(&vendored);
@@ -96,7 +94,7 @@ pub(crate) mod tests {
                 events,
                 files: Files::default(),
                 rule_selection: Arc::new(RuleSelection::from_registry(default_lint_registry())),
-                analysis_settings: analysis_settings.into(),
+                analysis_settings: AnalysisSettings::default().into(),
                 open_files: rustc_hash::FxHashSet::default(),
                 program_settings,
             }
@@ -237,7 +235,6 @@ pub(crate) mod tests {
         /// Whether module resolution should include packages from the synthetic virtual environment.
         third_party_packages: bool,
         rule_selection: Option<RuleSelection>,
-        analysis_settings: AnalysisSettings,
     }
 
     impl<'a> TestDbBuilder<'a> {
@@ -249,7 +246,6 @@ pub(crate) mod tests {
                 files: vec![],
                 third_party_packages: false,
                 rule_selection: None,
-                analysis_settings: AnalysisSettings::default(),
             }
         }
 
@@ -273,11 +269,6 @@ pub(crate) mod tests {
             self
         }
 
-        pub(crate) fn with_return_type_inference(mut self, mode: ReturnTypeInference) -> Self {
-            self.analysis_settings.return_type_inference = mode;
-            self
-        }
-
         pub(crate) fn with_file(
             mut self,
             path: &'a (impl AsRef<SystemPath> + ?Sized),
@@ -297,7 +288,7 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn build(self) -> anyhow::Result<TestDb> {
-            let mut db = TestDb::new(self.analysis_settings);
+            let mut db = TestDb::new();
 
             if let Some(selection) = self.rule_selection {
                 db.rule_selection = Arc::new(selection);
