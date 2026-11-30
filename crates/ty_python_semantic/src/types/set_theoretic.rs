@@ -11,8 +11,9 @@ use crate::place::{
 use crate::types::class::KnownClass;
 use crate::types::enums::EnumComplement;
 use crate::types::{
-    ApplyTypeMappingVisitor, InstanceProjection, LiteralValueType, PromotionKind, PromotionMode,
-    RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, TypePair, TypeQualifiers,
+    ApplyTypeMappingVisitor, ArgumentRecursion, InstanceProjection, LiteralValueType,
+    PromotionKind, PromotionMode, RecursiveTypeNormalizer, Type, TypeContext, TypeMapping,
+    TypePair, TypeQualifiers,
 };
 use crate::types::{TypeVarBoundOrConstraints, visitor};
 use crate::{Db, FxOrderSet, Program};
@@ -750,7 +751,7 @@ impl<'db> UnionType<'db> {
                 .iter()
                 .all(|ty| ty.is_nominal_instance() && seen.insert(*ty))
         };
-        let mut empty = true;
+        let mut deferred = Vec::new();
         for (index, ty) in elements.iter().enumerate() {
             let normalized = if nested {
                 // list[T | Divergent] => list[Divergent]
@@ -766,11 +767,16 @@ impl<'db> UnionType<'db> {
                     builder = builder.or_recursively_defined(RecursivelyDefined::Yes);
                     continue;
                 }
+                normalizer.recursion = ArgumentRecursion::None;
                 ty.normalize_recursive(db, normalizer, nested)
                     .unwrap_or(div)
             };
+            // For `f = base | (lambda: f())`, use `base` to infer the call result
+            // before feeding the lambda back into `f`. Otherwise a copy of `f` can
+            // keep the provisional callable in the union even after its return type resolves.
+            let defer = !nested && normalizer.recursion == ArgumentRecursion::Projected;
             if unchanged {
-                if normalized == *ty {
+                if normalized == *ty && !defer {
                     continue;
                 }
                 for previous in &elements[..index] {
@@ -778,14 +784,23 @@ impl<'db> UnionType<'db> {
                 }
                 unchanged = false;
             }
+            if defer {
+                deferred.push(normalized);
+                continue;
+            }
             builder.add_in_place(normalized);
-            empty = false;
         }
         if unchanged {
             return Some(Type::Union(self));
         }
-        if empty {
-            builder.add_in_place(div);
+        if builder.is_empty() {
+            // Without independent evidence, keep the constructors and their unresolved parts.
+            if deferred.is_empty() {
+                return Some(div);
+            }
+            for ty in deferred {
+                builder.add_in_place(ty);
+            }
         }
         Some(builder.build())
     }

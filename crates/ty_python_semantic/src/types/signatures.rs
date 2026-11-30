@@ -11,6 +11,7 @@
 //! arguments must match _at least one_ overload.
 
 use crate::ProgramEnvironment;
+use crate::types::RecursiveTypeNormalizer;
 use std::cell::LazyCell;
 use std::fmt;
 use std::num::NonZeroU32;
@@ -295,11 +296,20 @@ impl<'db> CallableSignature<'db> {
         div: Type<'db>,
         nested: bool,
     ) -> Option<Self> {
+        self.normalize_recursive(db, &mut RecursiveTypeNormalizer::new(env, div), nested)
+    }
+
+    pub(super) fn normalize_recursive(
+        &self,
+        db: &'db dyn Db,
+        normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
+        nested: bool,
+    ) -> Option<Self> {
         Some(Self {
             overloads: self
                 .overloads
                 .iter()
-                .map(|signature| signature.recursive_type_normalized_impl(db, env, div, nested))
+                .map(|signature| signature.normalize_recursive(db, normalizer, nested))
                 .collect::<Option<SmallVec<_>>>()?,
         })
     }
@@ -1230,21 +1240,15 @@ impl<'db> Signature<'db> {
         }
     }
 
-    fn recursive_type_normalized_impl(
+    fn normalize_recursive(
         &self,
         db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
-        let return_ty = if nested {
-            self.return_ty
-                .recursive_type_normalized_impl(db, env, div, true)?
-        } else {
-            self.return_ty
-                .recursive_type_normalized_impl(db, env, div, true)
-                .unwrap_or(div)
-        };
+        let env = normalizer.env;
+        let div = normalizer.div;
+        let return_ty = normalizer.normalize_argument(db, self.return_ty, nested)?;
         let parameters = {
             let mut parameters = Vec::with_capacity(self.parameters.len());
             for param in &self.parameters {

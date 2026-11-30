@@ -44,7 +44,7 @@
 //! be considered a bug.)
 
 use crate::ProgramEnvironment;
-use itertools::Either;
+use itertools::{Either, Itertools};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
@@ -65,7 +65,7 @@ use crate::{Db, FxIndexSet};
 pub(super) use builder::MethodCall;
 use builder::TypeInferenceBuilder;
 pub(super) use comparisons::{RichCompareOperator, UnsupportedComparisonError};
-use ty_python_core::definition::{Definition, DefinitionKind};
+use ty_python_core::definition::{Definition, DefinitionKind, DefinitionNodeKey};
 use ty_python_core::expression::{Expression, ExpressionKind};
 use ty_python_core::scope::ScopeId;
 use ty_python_core::statement::StatementInner;
@@ -686,7 +686,68 @@ fn expression_cycle_initial<'db>(
 ) -> ExpressionInference<'db> {
     let (expression, _) = input.into_inner(db);
     let cycle_recovery = Type::divergent(id);
-    ExpressionInference::cycle_initial(expression.scope(db), cycle_recovery)
+    let mut inference = ExpressionInference::cycle_initial(expression.scope(db), cycle_recovery);
+    if let Some(assignment) = expression.assigned_to(db) {
+        let module = parsed_module(db, expression.python_file(db)).load(db);
+        let assignment = assignment.node(&module);
+        let index = semantic_index(db, expression.program_file(db));
+        // Full-scope inference can enter the cycle at the binding or its RHS.
+        // Both must expose the collection so later uses can constrain its arguments.
+        if let Some(binding) = single_assignment_definition(index, assignment)
+            && has_collection_uses(index, binding)
+        {
+            let value = assignment.value.as_ref();
+            let env = ProgramEnvironment::from_scope(expression.scope(db));
+            if let Some(ty) = collection_cycle_initial(db, &env, value, cycle_recovery) {
+                inference.expressions = FrozenMap::from_iter([(value.into(), ty)]);
+            }
+        }
+    }
+    inference
+}
+
+fn has_collection_uses<'db>(index: &SemanticIndex<'db>, binding: Definition<'db>) -> bool {
+    index.constraining_collection_uses(binding).next().is_some()
+}
+
+fn single_assignment_definition<'db>(
+    index: &SemanticIndex<'db>,
+    assignment: &ast::StmtAssign,
+) -> Option<Definition<'db>> {
+    let key = DefinitionNodeKey::from_assignment(assignment)
+        .exactly_one()
+        .ok()?;
+    index.try_definition(key)
+}
+
+fn collection_cycle_initial<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    value: &ast::Expr,
+    marker: Type<'db>,
+) -> Option<Type<'db>> {
+    let known = match value {
+        ast::Expr::Set(_) => KnownClass::Set,
+        ast::Expr::List(_) => KnownClass::List,
+        ast::Expr::Dict(_) => KnownClass::Dict,
+        _ => return None,
+    };
+    let class = known.try_to_class_literal(db, env)?;
+    Some(divergent_collection(db, env, class, marker))
+}
+
+/// Seed each type argument with a projection of the collection. An element read from
+/// `xs` and `xs` itself have different effects when appended back to the collection.
+fn divergent_collection<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    class: StaticClassLiteral<'db>,
+    marker: Type<'db>,
+) -> Type<'db> {
+    let class = class.apply_specialization(db, |context| {
+        context.repeat_specialization(db, marker.project_divergent())
+    });
+    Type::instance(db, env, class)
 }
 
 /// Infers the type of an `expression` that is guaranteed to be in the same file as the calling query.
@@ -1622,23 +1683,10 @@ impl<'db> DefinitionInference<'db> {
             let program_file = definition.program_file(db);
             let python_file = program_file.python_file(db);
             let module = parsed_module(db, python_file).load(db);
-            let known_collection = match assignment.value(&module) {
-                ast::Expr::Set(_) => Some(KnownClass::Set),
-                ast::Expr::List(_) => Some(KnownClass::List),
-                ast::Expr::Dict(_) => Some(KnownClass::Dict),
-                _ => None,
-            };
-
-            if let Some(known_collection) = known_collection {
-                if let Some(collection_class) = known_collection.try_to_class_literal(db, &env) {
-                    let divergent_collection = collection_class
-                        .apply_specialization(db, |generic_context| {
-                            generic_context.repeat_specialization(db, cycle_recovery)
-                        });
-
-                    types =
-                        DefinitionTypes::Binding(Type::instance(db, &env, divergent_collection));
-                }
+            if let Some(collection) =
+                collection_cycle_initial(db, &env, assignment.value(&module), cycle_recovery)
+            {
+                types = DefinitionTypes::Binding(collection);
             }
         } else if let DefinitionKind::AnnotatedAssignment(assignment) = definition.kind(db) {
             let program_file = definition.program_file(db);
