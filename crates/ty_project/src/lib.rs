@@ -537,10 +537,8 @@ impl Project {
         let open_files = self.open_files(db);
         let check_start = ruff_db::Instant::now();
 
-        let files: Vec<_> = (&files).into_iter().collect();
-
         files
-            .into_par_iter()
+            .parallel_checks(db)
             .for_each_with_project_db(db, |db, file| {
                 db.unwind_if_revision_cancelled();
 
@@ -1071,6 +1069,44 @@ impl<'a> ProjectFiles<'a> {
             CheckMode::OpenFiles => ProjectFiles::OpenFiles(project.open_files(db)),
             CheckMode::AllFiles => ProjectFiles::Indexed(project.files(db)),
         }
+    }
+
+    /// Only parallel, one-shot project checks can benefit from a size-ordered queue
+    /// without reading sources for open files or incremental checks.
+    fn use_size_ordered_queue(&self, db: &dyn Db) -> bool {
+        matches!(self, Self::Indexed(_))
+            && db.files().is_frozen()
+            && rayon::current_num_threads() > 1
+    }
+
+    /// Schedule one check per file, starting larger files first in parallel one-shot checks.
+    fn parallel_checks(&self, db: &dyn Db) -> impl ParallelIterator<Item = File> + use<> {
+        let mut files: Vec<_> = self.into_iter().collect();
+        if !self.use_size_ordered_queue(db) {
+            return rayon::iter::Either::Left(files.into_par_iter());
+        }
+
+        // A large file started late can leave most workers idle. Discovery has already
+        // read ordinary sources to scan for script tags. Don't load notebooks just to sort.
+        files.sort_by_cached_key(|&file| {
+            db.unwind_if_revision_cancelled();
+            let bytes = if ruff_db::source::is_notebook(db, file) {
+                0
+            } else {
+                ruff_db::source::source_text(db, file).as_str().len()
+            };
+            std::cmp::Reverse(bytes)
+        });
+
+        // Rayon splits the work into contiguous ranges. Keep its job granularity
+        // but give each worker the next file when it's ready. The counter only
+        // assigns unique indices into an immutable list.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        rayon::iter::Either::Right(
+            (0..files.len())
+                .into_par_iter()
+                .map(move |_| files[next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)]),
+        )
     }
 
     fn diagnostics(&self) -> &[Diagnostic] {
