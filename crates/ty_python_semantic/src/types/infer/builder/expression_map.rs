@@ -1,4 +1,5 @@
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 use ty_python_core::ExpressionNodeKey;
 use ty_python_core::frozen::FrozenMap;
 
@@ -10,7 +11,8 @@ use crate::types::Type;
 /// lets us append whole child regions and freeze the result without sorting it again.
 #[derive(Default, Debug)]
 pub(super) struct ExpressionMap<'db> {
-    sorted: Vec<(ExpressionNodeKey, Type<'db>)>,
+    // Avoid a minimum-capacity vector (and a later shrink) for short regions.
+    sorted: SmallVec<[(ExpressionNodeKey, Type<'db>); 4]>,
     /// When present, holds all entries and leaves `sorted` empty. Boxing it keeps
     /// the builder small when the vector alone suffices.
     spill: Option<Box<FxHashMap<ExpressionNodeKey, Type<'db>>>>,
@@ -122,8 +124,12 @@ impl<'db> ExpressionMap<'db> {
             let mut entries: Vec<_> = map.into_iter().collect();
             entries.sort_unstable_by_key(|(key, _)| *key);
             entries
+        } else if self.sorted.spilled() {
+            self.sorted.into_vec()
         } else {
-            self.sorted
+            // Copy the inline slice directly: collecting the SmallVec iterator can
+            // allocate spare capacity that we would immediately have to shrink.
+            self.sorted.to_vec()
         }
     }
 
