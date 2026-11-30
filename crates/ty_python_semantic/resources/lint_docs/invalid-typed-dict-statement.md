@@ -14,8 +14,8 @@ Supported statements must be one of the following:
 
 A `TypedDict` class declaration exists primarily for type-checking purposes. At runtime,
 "instantiating" a `TypedDict` simply creates an instance of `dict`. Any methods defined on the
-class, or any values assigned in the field body, will not be available on "instances" of the
-`TypedDict`, and therefore likely indicate a mistake on the part of the author of the code.
+class, or any values assigned to fields in the class body, will not be available on "instances" of
+the `TypedDict`, and therefore likely indicate a mistake on the part of the author of the code.
 
 ## Example
 

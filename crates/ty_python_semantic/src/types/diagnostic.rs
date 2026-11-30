@@ -1024,7 +1024,8 @@ declare_lint! {
 declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/missing-type-argument.md")]
     pub(crate) static MISSING_TYPE_ARGUMENT = {
-        summary: "detects generic types used without explicit type parameters in type expressions",
+        summary: "detects cases where omitting a type argument causes ty to implicitly specialize \
+                  a generic type with `Unknown`",
         status: LintStatus::stable("0.0.45"),
         default_level: Level::Ignore,
     }
@@ -1528,7 +1529,7 @@ declare_lint! {
 declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/missing-typed-dict-key.md")]
     pub(crate) static MISSING_TYPED_DICT_KEY = {
-        summary: "detects missing required keys in `TypedDict` constructors",
+        summary: "detects missing required keys when constructing `TypedDict` instances",
         status: LintStatus::stable("0.0.1-alpha.20"),
         default_level: Level::Error,
     }
