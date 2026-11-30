@@ -1,5 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{ExprLambda, Parameters, StmtFunctionDef};
+use ruff_python_ast::{self as ast, Parameters};
 use ruff_python_semantic::ScopeKind;
 use ruff_python_semantic::analyze::visibility::is_override;
 use ruff_python_stdlib::str;
@@ -63,23 +63,23 @@ impl Violation for NonLowercaseParameterName {
 /// N803
 pub(crate) fn non_lowercase_parameter_name_function(
     checker: &Checker,
-    function_def: &StmtFunctionDef,
+    function_def: ast::StmtFunctionDef<'_>,
 ) {
     let semantic = checker.semantic();
     let scope = semantic.current_scope();
 
     if matches!(scope.kind, ScopeKind::Class(_))
-        && is_override(&function_def.decorator_list, semantic)
+        && is_override(function_def.decorator_list(), semantic)
     {
         return;
     }
 
-    non_lowercase_parameter_name(checker, &function_def.parameters);
+    non_lowercase_parameter_name(checker, function_def.parameters());
 }
 
 /// N803
-pub(crate) fn non_lowercase_parameter_name_lambda(checker: &Checker, lambda: &ExprLambda) {
-    let Some(parameters) = &lambda.parameters else {
+pub(crate) fn non_lowercase_parameter_name_lambda(checker: &Checker, lambda: ast::ExprLambda<'_>) {
+    let Some(parameters) = lambda.parameters() else {
         return;
     };
 
@@ -87,7 +87,7 @@ pub(crate) fn non_lowercase_parameter_name_lambda(checker: &Checker, lambda: &Ex
 }
 
 /// N803
-fn non_lowercase_parameter_name(checker: &Checker, parameters: &Parameters) {
+fn non_lowercase_parameter_name(checker: &Checker, parameters: Parameters<'_>) {
     let ignore_names = &checker.settings().pep8_naming.ignore_names;
 
     for parameter in parameters.iter_source_order() {

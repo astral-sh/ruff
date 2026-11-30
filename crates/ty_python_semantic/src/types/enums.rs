@@ -23,11 +23,10 @@ use crate::{
     },
 };
 use ty_python_core::{
-    ast_ids::HasScopedUseId,
     definition::{Definition, DefinitionKind},
     place_table,
     scope::ScopeId,
-    use_def_map,
+    semantic_index, use_def_map,
 };
 
 /// A resolved enum method, retaining both whether it is analyzable and who defines it.
@@ -1141,12 +1140,12 @@ fn assigned_local_name<'db>(db: &'db dyn Db, definition: Definition<'db>) -> Opt
     let module = parsed_module(db, definition.python_file(db)).load(db);
     let rhs = definition.kind(db).value(&module)?.as_name_expr()?;
     let scope = definition.scope(db);
-    let bindings =
-        use_def_map(db, scope).bindings_at_use(rhs.scoped_use_id(db, definition.program_file(db)));
+    let index = semantic_index(db, definition.program_file(db));
+    let bindings = use_def_map(db, scope).bindings_at_use(index.scoped_use_id(rhs));
     place_from_bindings(db, &ProgramEnvironment::from_scope(scope), bindings)
         .place
         .is_definitely_bound()
-        .then(|| rhs.id.clone())
+        .then(|| rhs.id().clone())
 }
 
 /// List all members of an enum.

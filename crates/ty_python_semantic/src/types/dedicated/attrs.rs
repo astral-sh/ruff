@@ -6,10 +6,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ty_module_resolver::{KnownModule, file_to_module};
 use ty_python_core::{
     DeclarationsIterator, ScopedDefinitionId,
-    ast_ids::HasScopedUseId,
     definition::{Definition, DefinitionKind},
     place::ScopedPlaceId,
-    use_def_map,
+    semantic_index, use_def_map,
 };
 
 use crate::place::known_module_symbol;
@@ -201,18 +200,19 @@ impl<'db> FieldDecorators<'db> {
         }
 
         let module = parsed_module(db, definition.python_file(db)).load(db);
+        let index = semantic_index(db, definition.program_file(db));
         let use_def = use_def_map(db, definition.scope(db));
-        for decorator in &function.node(&module).decorator_list {
-            if let Some(attr) = decorator.expression.as_attribute_expr()
-                && matches!(attr.attr.id.as_str(), "default" | "converter")
-                && let Some(name) = attr.value.as_name_expr()
+        for decorator in function.node(&module).decorator_list() {
+            if let Some(attr) = decorator.expression().as_attribute_expr()
+                && matches!(attr.attr().as_str(), "default" | "converter")
+                && let Some(name) = attr.value().as_name_expr()
                 && let Ok(binding) = use_def
-                    .bindings_at_use(name.scoped_use_id(db, definition.program_file(db)))
+                    .bindings_at_use(index.scoped_use_id(name))
                     .exactly_one()
                 && let Some(field) = binding.binding.definition()
             {
                 let place = field.place(db);
-                if attr.attr.id == "default" {
+                if attr.attr().as_str() == "default" {
                     self.defaults.insert(place);
                 } else {
                     // attrs applies converters in source order, which can differ from symbol order.

@@ -1,7 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{
-    Expr, ExprName, Identifier, StmtAnnAssign, StmtAssign, StmtClassDef, StmtFunctionDef,
-};
+use ruff_python_ast::StmtClassDef;
 use ruff_python_semantic::analyze::class::{
     ClassMemberBoundness, ClassMemberKind, any_member_declaration,
 };
@@ -76,7 +74,7 @@ impl Violation for EqWithoutHash {
 }
 
 /// PLW1641
-pub(crate) fn object_without_hash_method(checker: &Checker, class: &StmtClassDef) {
+pub(crate) fn object_without_hash_method(checker: &Checker, class: StmtClassDef<'_>) {
     if checker.source_type.is_stub() {
         return;
     }
@@ -88,7 +86,7 @@ pub(crate) fn object_without_hash_method(checker: &Checker, class: &StmtClassDef
             hash: HasMethod::No
         }
     ) {
-        checker.report_diagnostic(EqWithoutHash, class.name.range());
+        checker.report_diagnostic(EqWithoutHash, class.name().range());
     }
 }
 
@@ -99,7 +97,7 @@ struct EqHash {
 }
 
 impl EqHash {
-    fn from_class(class: &StmtClassDef) -> Self {
+    fn from_class(class: StmtClassDef<'_>) -> Self {
         let (mut has_eq, mut has_hash) = (HasMethod::No, HasMethod::No);
 
         any_member_declaration(class, |declaration| {
@@ -110,22 +108,19 @@ impl EqHash {
             };
 
             match declaration.kind() {
-                ClassMemberKind::Assign(StmtAssign { targets, .. }) => {
-                    for target in targets {
-                        if let Expr::Name(ExprName { id, .. }) = target {
-                            record_member(id);
+                ClassMemberKind::Assign(assign) => {
+                    for target in assign.targets() {
+                        if let Some(name) = target.as_name_expr() {
+                            record_member(name.id().as_str());
                         }
                     }
                 }
-                ClassMemberKind::AnnAssign(StmtAnnAssign { target, .. }) => {
-                    if let Expr::Name(ExprName { id, .. }) = target.as_ref() {
-                        record_member(id);
+                ClassMemberKind::AnnAssign(assign) => {
+                    if let Some(name) = assign.target().as_name_expr() {
+                        record_member(name.id().as_str());
                     }
                 }
-                ClassMemberKind::FunctionDef(StmtFunctionDef {
-                    name: Identifier { id, .. },
-                    ..
-                }) => record_member(id.as_str()),
+                ClassMemberKind::FunctionDef(function) => record_member(function.name().as_str()),
             }
 
             !has_eq.is_no() && !has_hash.is_no()

@@ -1,5 +1,5 @@
 use ruff_index::{IndexVec, newtype_index};
-use ruff_python_ast as ast;
+use ruff_python_ast::{self as ast, Expr, ExprKind, Number, UnaryOp};
 use ruff_text_size::{TextLen as _, TextRange, TextSize};
 
 use bitflags::bitflags;
@@ -171,13 +171,13 @@ pub(crate) struct MemberExpr {
 
 impl MemberExpr {
     /// Build a member path from an attribute or a supported subscript.
-    pub(super) fn try_from_expr(expression: ast::ExprRef<'_>) -> Option<Self> {
+    pub(super) fn try_from_expr(expression: ExprKind<'_>) -> Option<Self> {
         // Direct attribute accesses have one segment. Avoid collecting and copying
         // two temporary vectors of path parts and segment metadata.
-        if let ast::ExprRef::Attribute(attribute) = expression
-            && let ast::Expr::Name(name) = attribute.value.as_ref()
+        if let ExprKind::Attribute(attribute) = expression
+            && let Some(name) = attribute.value().as_name_expr()
         {
-            let name = name.id.as_str();
+            let name = name.id().as_str();
             let segment = SegmentInfo::new(SegmentKind::Attribute, name.text_len());
             let segments = if let Some(small) = SmallSegments::try_from_slice(&[segment]) {
                 Segments::Small(small)
@@ -185,7 +185,7 @@ impl MemberExpr {
                 Segments::Heap(Box::new([segment]))
             };
             return Some(Self {
-                path: CharStr::concat(&[name, attribute.attr.id.as_str()]),
+                path: CharStr::concat(&[name, attribute.attr().id().as_str()]),
                 segments,
             });
         }
@@ -239,18 +239,17 @@ pub(super) struct MemberExprBuilder {
 }
 
 impl MemberExprBuilder {
-    pub(super) fn visit_expr(expr: ast::ExprRef) -> Option<MemberExprBuilder> {
-        match expr {
-            ast::ExprRef::Name(name) => {
-                return Some(MemberExprBuilder {
-                    path: CharStr::from(name.id.clone()),
-                    segments: SmallVec::new_const(),
-                });
-            }
-            ast::ExprRef::Named(named) if named.target.is_name_expr() => {
-                return Self::visit_expr(ast::ExprRef::from(named.target.as_ref()));
-            }
-            _ => {}
+    pub(super) fn visit_expr(expr: ExprKind<'_>) -> Option<MemberExprBuilder> {
+        let name = match expr {
+            ExprKind::Name(name) => Some(name),
+            ExprKind::Named(named) => Some(named.target().as_name_expr()?),
+            _ => None,
+        };
+        if let Some(name) = name {
+            return Some(MemberExprBuilder {
+                path: CharStr::from(name.id().clone()),
+                segments: SmallVec::new_const(),
+            });
         }
 
         let mut parts = SmallVec::new_const();
@@ -265,52 +264,39 @@ impl MemberExprBuilder {
     }
 
     fn collect_expr<'a>(
-        expr: ast::ExprRef<'a>,
+        expr: ExprKind<'a>,
         parts: &mut SmallVec<[MemberPathPart<'a>; 8]>,
         segments: &mut SmallVec<[SegmentInfo; 8]>,
         path_len: &mut TextSize,
     ) -> Option<()> {
         match expr {
-            ast::ExprRef::Name(name) => {
-                let text = name.id.as_str();
+            ExprKind::Name(name) => {
+                let text = name.id().as_str();
                 *path_len += text.text_len();
                 parts.push(MemberPathPart::Borrowed(text));
                 Some(())
             }
-            ast::ExprRef::Named(named) if named.target.is_name_expr() => Self::collect_expr(
-                ast::ExprRef::from(named.target.as_ref()),
-                parts,
-                segments,
-                path_len,
-            ),
-            ast::ExprRef::Named(_) => None,
+            ExprKind::Named(named) => {
+                let name = named.target().as_name_expr()?;
+                Self::collect_expr(ExprKind::Name(name), parts, segments, path_len)
+            }
 
-            ast::ExprRef::Attribute(attribute) => {
-                Self::collect_expr(
-                    ast::ExprRef::from(&attribute.value),
-                    parts,
-                    segments,
-                    path_len,
-                )?;
+            ExprKind::Attribute(attribute) => {
+                Self::collect_expr(attribute.value().classify(), parts, segments, path_len)?;
 
                 let start_offset = *path_len;
-                let text = attribute.attr.id.as_str();
+                let text = attribute.attr().id().as_str();
                 *path_len += text.text_len();
                 parts.push(MemberPathPart::Borrowed(text));
                 segments.push(SegmentInfo::new(SegmentKind::Attribute, start_offset));
 
                 Some(())
             }
-            ast::ExprRef::Subscript(subscript) => {
-                Self::collect_expr(
-                    ast::ExprRef::from(&subscript.value),
-                    parts,
-                    segments,
-                    path_len,
-                )?;
+            ExprKind::Subscript(subscript) => {
+                Self::collect_expr(subscript.value().classify(), parts, segments, path_len)?;
 
                 let start_offset = *path_len;
-                let (kind, part) = Self::subscript_part(&subscript.slice)?;
+                let (kind, part) = Self::subscript_part(subscript.slice())?;
                 *path_len += part.as_ref().text_len();
                 parts.push(part);
                 segments.push(SegmentInfo::new(kind, start_offset));
@@ -323,71 +309,60 @@ impl MemberExprBuilder {
 
     pub(super) fn visit_subscript_expr(
         subscript_value: &MemberExprBuilder,
-        subscript_slice: &ast::Expr,
+        subscript_slice: Expr<'_>,
     ) -> Option<MemberExprBuilder> {
-        let start_offset = subscript_value.path.text_len();
         let (kind, part) = Self::subscript_part(subscript_slice)?;
-        let path = CharStr::concat(&[subscript_value.path.as_str(), part.as_ref()]);
-        let mut segments = subscript_value.segments.clone();
-        segments.push(SegmentInfo::new(kind, start_offset));
-
-        Some(MemberExprBuilder { path, segments })
+        Some(subscript_value.with_subscript(kind, part.as_ref()))
     }
 
-    fn subscript_part(subscript_slice: &ast::Expr) -> Option<(SegmentKind, MemberPathPart<'_>)> {
-        match subscript_slice {
+    pub(super) fn with_integer_subscript(&self, index: usize) -> Self {
+        self.with_subscript(SegmentKind::IntSubscript, &format_char!("{index}"))
+    }
+
+    fn with_subscript(&self, kind: SegmentKind, part: &str) -> Self {
+        let start_offset = self.path.text_len();
+        let path = CharStr::concat(&[self.path.as_str(), part]);
+        let mut segments = self.segments.clone();
+        segments.push(SegmentInfo::new(kind, start_offset));
+        Self { path, segments }
+    }
+
+    fn subscript_part(subscript_slice: Expr<'_>) -> Option<(SegmentKind, MemberPathPart<'_>)> {
+        match subscript_slice.classify() {
             // Handle integer subscripts, like `x[0]`.
-            ast::Expr::NumberLiteral(ast::ExprNumberLiteral {
-                value: ast::Number::Int(index),
-                ..
-            }) => Some((
-                SegmentKind::IntSubscript,
-                MemberPathPart::Owned(format_char!("{index}")),
-            )),
-            // Handle negative integer subscripts, like `x[-1]`.
-            ast::Expr::UnaryOp(ast::ExprUnaryOp {
-                op: ast::UnaryOp::USub,
-                operand,
-                ..
-            }) => match operand.as_ref() {
-                ast::Expr::NumberLiteral(ast::ExprNumberLiteral {
-                    value: ast::Number::Int(index),
-                    ..
-                }) => Some((
-                    SegmentKind::IntSubscript,
-                    MemberPathPart::Owned(format_char!("-{index}")),
-                )),
-                _ => None,
-            },
-            // Handle positive integer subscripts with explicit plus, like `x[+1]`.
-            ast::Expr::UnaryOp(ast::ExprUnaryOp {
-                op: ast::UnaryOp::UAdd,
-                operand,
-                ..
-            }) => match operand.as_ref() {
-                ast::Expr::NumberLiteral(ast::ExprNumberLiteral {
-                    value: ast::Number::Int(index),
-                    ..
-                }) => Some((
+            ast::ExprKind::NumberLiteral(number) => {
+                let Number::Int(index) = number.value() else {
+                    return None;
+                };
+                Some((
                     SegmentKind::IntSubscript,
                     MemberPathPart::Owned(format_char!("{index}")),
-                )),
-                _ => None,
-            },
+                ))
+            }
+            // Handle signed integer subscripts, like `x[-1]` and `x[+1]`.
+            ast::ExprKind::UnaryOp(unary) => {
+                let index = unary.operand().as_int_literal()?;
+                let index = match unary.op() {
+                    UnaryOp::USub => format_char!("-{index}"),
+                    UnaryOp::UAdd => format_char!("{index}"),
+                    UnaryOp::Not | UnaryOp::Invert => return None,
+                };
+                Some((SegmentKind::IntSubscript, MemberPathPart::Owned(index)))
+            }
             // Handle boolean subscripts, like `x[True]` or `x[False]`.
             // In Python, `True` and `False` are equivalent to `1` and `0` for indexing.
-            ast::Expr::BooleanLiteral(ast::ExprBooleanLiteral { value, .. }) => Some((
+            ast::ExprKind::BooleanLiteral(boolean) => Some((
                 SegmentKind::IntSubscript,
-                MemberPathPart::Borrowed(if *value { "1" } else { "0" }),
+                MemberPathPart::Borrowed(if boolean.value() { "1" } else { "0" }),
             )),
-            ast::Expr::StringLiteral(string) => Some((
+            ast::ExprKind::StringLiteral(string) => Some((
                 SegmentKind::StringSubscript,
-                MemberPathPart::Borrowed(string.value.to_str()),
+                MemberPathPart::Borrowed(string.value().to_str()),
             )),
             // Handle bytes literal subscripts, like `x[b"key"]`.
-            ast::Expr::BytesLiteral(bytes) => {
+            ast::ExprKind::BytesLiteral(bytes) => {
                 let escaped = bytes
-                    .value
+                    .value()
                     .bytes()
                     .flat_map(std::ascii::escape_default)
                     .map(char::from)
@@ -1149,7 +1124,7 @@ mod tests {
         let expr = parsed.expr();
 
         // Convert to MemberExpr
-        let member_expr = MemberExpr::try_from_expr(ast::ExprRef::from(expr)).unwrap();
+        let member_expr = MemberExpr::try_from_expr(expr.classify()).unwrap();
         let member_ref = member_expr.as_ref();
 
         // Verify the initial state: foo.bar[0]["baz"]
@@ -1196,8 +1171,8 @@ mod tests {
             let receiver = format!("{}é", "a".repeat(n));
             let direct = parse_expression(&format!("{receiver}.π")).unwrap();
             let chained = parse_expression(&format!("{receiver}.π[0]")).unwrap();
-            let direct = MemberExpr::try_from_expr(direct.expr().into()).unwrap();
-            let chained = MemberExpr::try_from_expr(chained.expr().into()).unwrap();
+            let direct = MemberExpr::try_from_expr(direct.expr().classify()).unwrap();
+            let chained = MemberExpr::try_from_expr(chained.expr().classify()).unwrap();
 
             assert_eq!(direct.symbol_name(), receiver);
             assert_eq!(direct.as_ref(), chained.as_ref().parent().unwrap());
@@ -1211,8 +1186,7 @@ mod tests {
         // Test Small allocation: 7 segments (maximum for inline storage)
         // Create expression with exactly 7 segments: x.a.b.c.d.e.f.g
         let small_expr = parse_expression("x.a.b.c.d.e.f.g").unwrap();
-        let small_member =
-            MemberExpr::try_from_expr(ast::ExprRef::from(small_expr.expr())).unwrap();
+        let small_member = MemberExpr::try_from_expr(small_expr.expr().classify()).unwrap();
 
         // Should use Small allocation
         assert_matches!(small_member.segments, Segments::Small(_));
@@ -1221,7 +1195,7 @@ mod tests {
         // Test Heap allocation: 8 segments (exceeds inline capacity)
         // Create expression with 8 segments: x.a.b.c.d.e.f.g.h
         let heap_expr = parse_expression("x.a.b.c.d.e.f.g.h").unwrap();
-        let heap_member = MemberExpr::try_from_expr(ast::ExprRef::from(heap_expr.expr())).unwrap();
+        let heap_member = MemberExpr::try_from_expr(heap_expr.expr().classify()).unwrap();
 
         // Should use Heap allocation
         assert_matches!(heap_member.segments, Segments::Heap(_));
@@ -1231,7 +1205,7 @@ mod tests {
         // Create expression where relative offsets are small enough: a.b[0]["c"]
         let small_offset_expr = parse_expression(r#"a.b[0]["c"]"#).unwrap();
         let small_offset_member =
-            MemberExpr::try_from_expr(ast::ExprRef::from(small_offset_expr.expr())).unwrap();
+            MemberExpr::try_from_expr(small_offset_expr.expr().classify()).unwrap();
 
         // Should use Small allocation (3 segments, small offsets)
         assert_matches!(small_offset_member.segments, Segments::Small(_));
@@ -1243,7 +1217,7 @@ mod tests {
         let max_offset_expr_code = format!("x.{segment_63_bytes}.y");
         let max_offset_expr = parse_expression(&max_offset_expr_code).unwrap();
         let max_offset_member =
-            MemberExpr::try_from_expr(ast::ExprRef::from(max_offset_expr.expr())).unwrap();
+            MemberExpr::try_from_expr(max_offset_expr.expr().classify()).unwrap();
         // Should still use Small allocation (exactly at the limit)
         assert_matches!(max_offset_member.segments, Segments::Small(_));
         assert_eq!(max_offset_member.num_segments(), 2);
@@ -1254,7 +1228,7 @@ mod tests {
         let long_name = "a".repeat(64); // 64 bytes (exceeds 63-byte limit)
         let long_expr_code = format!("x.{long_name}.y");
         let long_expr = parse_expression(&long_expr_code).unwrap();
-        let long_member = MemberExpr::try_from_expr(ast::ExprRef::from(long_expr.expr())).unwrap();
+        let long_member = MemberExpr::try_from_expr(long_expr.expr().classify()).unwrap();
         // Should use Heap allocation due to large relative offset
         assert_matches!(long_member.segments, Segments::Heap(_));
         assert_eq!(long_member.num_segments(), 2);
