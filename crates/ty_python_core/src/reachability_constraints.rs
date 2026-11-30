@@ -185,12 +185,22 @@ impl ReachabilityConstraints {
 #[derive(Debug, Default)]
 pub struct ReachabilityConstraintsBuilder {
     interiors: InternedNodes<ScopedReachabilityConstraintId, InteriorNode>,
-    not_cache: FxHashMap<ScopedReachabilityConstraintId, ScopedReachabilityConstraintId>,
-    and_cache: BinaryConstraintCache<ScopedReachabilityConstraintId>,
-    or_cache: BinaryConstraintCache<ScopedReachabilityConstraintId>,
+    /// Scopes with only terminal constraints never need the operation caches.
+    caches: Option<Box<OperationCaches>>,
+}
+
+#[derive(Debug, Default)]
+struct OperationCaches {
+    not: FxHashMap<ScopedReachabilityConstraintId, ScopedReachabilityConstraintId>,
+    and: BinaryConstraintCache<ScopedReachabilityConstraintId>,
+    or: BinaryConstraintCache<ScopedReachabilityConstraintId>,
 }
 
 impl ReachabilityConstraintsBuilder {
+    fn caches(&mut self) -> &mut OperationCaches {
+        self.caches.get_or_insert_default()
+    }
+
     /// Returns whether new constraint combinations may lose precision at the arena limit.
     pub(crate) fn is_saturated(&self) -> bool {
         self.interiors.len() >= MAX_INTERIOR_NODES
@@ -388,7 +398,7 @@ impl ReachabilityConstraintsBuilder {
             return ALWAYS_TRUE;
         }
 
-        if let Some(cached) = self.not_cache.get(&a) {
+        if let Some(cached) = self.caches().not.get(&a) {
             return *cached;
         }
 
@@ -406,7 +416,7 @@ impl ReachabilityConstraintsBuilder {
             if_ambiguous,
             if_false,
         });
-        self.not_cache.insert(a, result);
+        self.caches().not.insert(a, result);
         result
     }
 
@@ -426,7 +436,7 @@ impl ReachabilityConstraintsBuilder {
 
         // OR is commutative, which lets us halve the cache requirements
         let (a, b) = if b.0 < a.0 { (b, a) } else { (a, b) };
-        if let Some(cached) = self.or_cache.get(a, b) {
+        if let Some(cached) = self.caches().or.get(a, b) {
             return cached;
         }
 
@@ -487,7 +497,7 @@ impl ReachabilityConstraintsBuilder {
             if_ambiguous,
             if_false,
         });
-        self.or_cache.insert(a, b, result);
+        self.caches().or.insert(a, b, result);
         result
     }
 
@@ -507,7 +517,7 @@ impl ReachabilityConstraintsBuilder {
 
         // AND is commutative, which lets us halve the cache requirements
         let (a, b) = if b.0 < a.0 { (b, a) } else { (a, b) };
-        if let Some(cached) = self.and_cache.get(a, b) {
+        if let Some(cached) = self.caches().and.get(a, b) {
             return cached;
         }
 
@@ -568,7 +578,7 @@ impl ReachabilityConstraintsBuilder {
             if_ambiguous,
             if_false,
         });
-        self.and_cache.insert(a, b, result);
+        self.caches().and.insert(a, b, result);
         result
     }
 }

@@ -135,11 +135,21 @@ impl NarrowingConstraints {
 #[derive(Debug, Default)]
 pub struct NarrowingConstraintsBuilder {
     interiors: InternedNodes<ScopedNarrowingConstraint, InteriorNode>,
-    and_cache: BinaryConstraintCache<ScopedNarrowingConstraint>,
-    or_cache: BinaryConstraintCache<ScopedNarrowingConstraint>,
+    /// Scopes with only terminal constraints never need the operation caches.
+    caches: Option<Box<OperationCaches>>,
+}
+
+#[derive(Debug, Default)]
+struct OperationCaches {
+    and: BinaryConstraintCache<ScopedNarrowingConstraint>,
+    or: BinaryConstraintCache<ScopedNarrowingConstraint>,
 }
 
 impl NarrowingConstraintsBuilder {
+    fn caches(&mut self) -> &mut OperationCaches {
+        self.caches.get_or_insert_default()
+    }
+
     pub(crate) fn build(self) -> NarrowingConstraints {
         let (used_interiors, used_indices) = self.interiors.into_used_nodes();
         NarrowingConstraints {
@@ -283,7 +293,7 @@ impl NarrowingConstraintsBuilder {
         }
 
         let (a, b) = if b.0 < a.0 { (b, a) } else { (a, b) };
-        if let Some(cached) = self.or_cache.get(a, b) {
+        if let Some(cached) = self.caches().or.get(a, b) {
             return cached;
         }
         self.or_uncached(a, b)
@@ -332,7 +342,7 @@ impl NarrowingConstraintsBuilder {
             }
         };
 
-        self.or_cache.insert(a, b, result);
+        self.caches().or.insert(a, b, result);
         result
     }
 
@@ -350,7 +360,7 @@ impl NarrowingConstraintsBuilder {
         }
 
         let (a, b) = if b.0 < a.0 { (b, a) } else { (a, b) };
-        if let Some(cached) = self.and_cache.get(a, b) {
+        if let Some(cached) = self.caches().and.get(a, b) {
             return cached;
         }
         self.and_uncached(a, b)
@@ -417,7 +427,7 @@ impl NarrowingConstraintsBuilder {
             }
         };
 
-        self.and_cache.insert(a, b, result);
+        self.caches().and.insert(a, b, result);
         result
     }
 }
