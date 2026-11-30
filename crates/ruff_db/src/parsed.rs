@@ -2,7 +2,7 @@ use std::fmt::Formatter;
 use std::sync::Arc;
 
 use arc_swap::ArcSwapOption;
-use get_size2::GetSize;
+use get_size2::{GetSize, GetSizeTracker};
 use ruff_python_ast::{
     AnyRootNodeRef, HasNodeIndex, ModExpression, ModModule, NodeIndex, NodeIndexError,
     PythonVersion, StringLiteral,
@@ -114,11 +114,10 @@ pub fn parsed_string_annotation(
 ///
 /// This type manages instances of the module AST. A particular instance of the AST
 /// is represented with the [`ParsedModuleRef`] type.
-#[derive(Clone, get_size2::GetSize)]
+#[derive(Clone)]
 pub struct ParsedModule {
     file: File,
     python_version: PythonVersion,
-    #[get_size(size_fn = arc_swap_size)]
     inner: Arc<ArcSwapOption<indexed::IndexedModule>>,
 }
 
@@ -209,6 +208,19 @@ impl PartialEq for ParsedModule {
 
 impl Eq for ParsedModule {}
 
+impl GetSize for ParsedModule {
+    fn get_heap_size_with_tracker<T: GetSizeTracker>(&self, mut tracker: T) -> (usize, T) {
+        if !tracker.track(Arc::as_ptr(&self.inner)) {
+            return (0, tracker);
+        }
+
+        // The cache slot stays allocated even after the AST is cleared.
+        let slot_size = size_of_val(&*self.inner);
+        let (ast_size, tracker) = self.inner.load().get_heap_size_with_tracker(tracker);
+        (slot_size + ast_size, tracker)
+    }
+}
+
 /// Cheap cloneable wrapper around an instance of a module AST.
 #[derive(Clone)]
 pub struct ParsedModuleRef {
@@ -260,18 +272,6 @@ impl Drop for ParsedModuleGuard {
         if self.clear_on_drop {
             self.module.module().clear();
         }
-    }
-}
-
-/// Returns the heap-size of the currently stored `T` in the `ArcSwap`.
-fn arc_swap_size<T>(arc_swap: &Arc<ArcSwapOption<T>>) -> usize
-where
-    T: GetSize,
-{
-    if let Some(value) = &*arc_swap.load() {
-        T::get_heap_size(value)
-    } else {
-        0
     }
 }
 
