@@ -11,7 +11,7 @@
 //! arguments must match _at least one_ overload.
 
 use crate::ProgramEnvironment;
-use crate::types::RecursiveTypeNormalizer;
+use crate::types::{DivergentFlags, RecursiveTypeNormalizer};
 use std::cell::LazyCell;
 use std::fmt;
 use std::num::NonZeroU32;
@@ -1248,7 +1248,8 @@ impl<'db> Signature<'db> {
     ) -> Option<Self> {
         let env = normalizer.env;
         let div = normalizer.div;
-        let return_ty = normalizer.normalize_argument(db, self.return_ty, nested)?;
+        let return_ty =
+            normalizer.normalize_component(db, self.return_ty, nested, DivergentFlags::RETURN)?;
         let parameters = {
             let mut parameters = Vec::with_capacity(self.parameters.len());
             for param in &self.parameters {

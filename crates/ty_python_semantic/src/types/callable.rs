@@ -1,5 +1,5 @@
 use crate::ProgramEnvironment;
-use crate::types::RecursiveTypeNormalizer;
+use crate::types::{DivergentFlags, RecursiveTypeNormalizer};
 use rustc_hash::FxHashSet;
 use smallvec::{SmallVec, smallvec_inline};
 
@@ -247,9 +247,12 @@ impl<'db> Type<'db> {
             }
             Type::Callable(callable) => Some(CallableTypes::one(callable)),
 
-            Type::Dynamic(_) | Type::Divergent(_) => Some(CallableTypes::one(
-                CallableType::function_like(db, Signature::dynamic(self.project_divergent())),
-            )),
+            Type::Dynamic(_) | Type::Divergent(_) => {
+                Some(CallableTypes::one(CallableType::function_like(
+                    db,
+                    Signature::dynamic(self.project_divergent(DivergentFlags::RETURN)),
+                )))
+            }
 
             Type::Recursive(recursive) => recursive
                 .unfold(db, env)

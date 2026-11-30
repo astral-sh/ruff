@@ -58,7 +58,8 @@ use crate::types::diagnostic::TypeCheckDiagnostics;
 use crate::types::function::{FunctionDecorators, FunctionType};
 use crate::types::unpacker::{UnpackResult, Unpacker};
 use crate::types::{
-    ClassLiteral, DeclaredType, KnownClass, RecursiveType, StaticClassLiteral, Type, TypeQualifiers,
+    ClassLiteral, DeclaredType, DivergentFlags, KnownClass, RecursiveType, StaticClassLiteral,
+    Type, TypeQualifiers,
 };
 use crate::{Db, FxIndexSet};
 
@@ -745,7 +746,7 @@ fn divergent_collection<'db>(
     marker: Type<'db>,
 ) -> Type<'db> {
     let class = class.apply_specialization(db, |context| {
-        context.repeat_specialization(db, marker.project_divergent())
+        context.repeat_specialization(db, marker.project_divergent(DivergentFlags::ELEMENT))
     });
     Type::instance(db, env, class)
 }

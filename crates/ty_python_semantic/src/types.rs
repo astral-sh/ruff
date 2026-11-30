@@ -2553,8 +2553,18 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
     fn normalize_argument(
         &mut self,
         db: &'db dyn Db,
+        ty: Type<'db>,
+        parent_is_nested: bool,
+    ) -> Option<Type<'db>> {
+        self.normalize_component(db, ty, parent_is_nested, DivergentFlags::ELEMENT)
+    }
+
+    fn normalize_component(
+        &mut self,
+        db: &'db dyn Db,
         mut ty: Type<'db>,
         parent_is_nested: bool,
+        kind: DivergentFlags,
     ) -> Option<Type<'db>> {
         if parent_is_nested {
             return ty.normalize_recursive(db, self, true);
@@ -2563,11 +2573,14 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
         // After `xs = [1]`, appending `xs[0]` constrains the element type to
         // `T = int | T`. Discard the projection only when there is other evidence.
         // Appending `[xs[0]]` adds nesting and still propagates divergence above.
-        let projection = self.div.project_divergent();
+        let projection = self.div.project_divergent(kind);
         debug_assert_ne!(projection, self.div);
         // A pending predicate can hide the identity of the value we projected from.
         // Give its projection this cycle's identity when normalizing the constructor.
-        let projections = [projection, Type::pending_narrowing().project_divergent()];
+        let projections = [
+            projection,
+            Type::pending_narrowing().project_divergent(kind),
+        ];
         if let Type::Union(union) = ty
             && union.elements(db).iter().any(|ty| projections.contains(ty))
         {
@@ -2643,14 +2656,15 @@ impl<'db> Type<'db> {
         matches!(self, Type::Divergent(_))
     }
 
-    /// Mark an unresolved component of a recursive value, such as its element or return type.
-    /// Track at most one projection so that repeating the operation cannot grow the marker.
-    fn project_divergent(mut self) -> Self {
+    /// Remember which part of the recursive value we read first. For example,
+    /// `xs[0].flip()` still depends on the element of `xs`. Treating a call like
+    /// `f()` as an element read could hide nesting in `[f()]`.
+    fn project_divergent(mut self, kind: DivergentFlags) -> Self {
         if let Type::Divergent(marker) = &mut self
             && marker.materialization.is_none()
-            && !marker.flags.contains(DivergentFlags::FROM_TYPE_ALIAS)
+            && marker.flags.is_empty()
         {
-            marker.flags.insert(DivergentFlags::PROJECTED);
+            marker.flags = kind;
         }
         self
     }
@@ -7899,9 +7913,11 @@ impl<'db> Type<'db> {
 
             // Dynamic types are callable, and the return type is the same dynamic type. Similarly,
             // `Never` is always callable and returns `Never`.
-            Type::Dynamic(_) | Type::Divergent(_) | Type::Never => {
-                Binding::single(self, Signature::dynamic(self.project_divergent())).into()
-            }
+            Type::Dynamic(_) | Type::Divergent(_) | Type::Never => Binding::single(
+                self,
+                Signature::dynamic(self.project_divergent(DivergentFlags::RETURN)),
+            )
+            .into(),
 
             Type::Union(union) => {
                 let elements = union.elements(db);
@@ -12276,8 +12292,10 @@ bitflags! {
         /// The cycle comes from type alias inference. Value inference can also diverge,
         /// for example when an assignment feeds into the next iteration of a loop.
         const FROM_TYPE_ALIAS = 1 << 0;
-        /// The marker refers to a component of the query result.
-        const PROJECTED = 1 << 1;
+        /// The marker refers to an element of the query result.
+        const ELEMENT = 1 << 1;
+        /// The marker refers to the return type of the query result.
+        const RETURN = 1 << 2;
     }
 }
 
