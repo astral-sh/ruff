@@ -3210,11 +3210,11 @@ class AnnotatedChild(Annotated):
     class Inner(metaclass=StrSetter): ...  # error: [incompatible-mutable-override]
 ```
 
-## Nested configuration classes in factory_boy
+## Nested configuration classes with a generic factory_boy metaclass
 
-factory_boy's metaclass removes `Meta` and `Params` from the class namespace. Each factory can
-define its own configuration without inheriting from its parent's configuration classes. The
-`types-factory-boy` stubs declare the metaclass as generic.
+The `types-factory-boy` stubs declare `FactoryMetaClass` as generic. As with
+[factory_boy itself](external/factory_boy.md), ty treats nested `Meta` and `Params` classes as
+configuration and checks overrides of other nested classes as usual.
 
 ```toml
 [environment]
@@ -3238,16 +3238,12 @@ class Factory(metaclass=FactoryMetaClass):
 from factory.base import Factory
 
 class Base(Factory):
-    class Meta:  # ok
-        abstract = True
-
+    class Meta: ...  # ok
     class Params: ...
     class Inner: ...
 
 class Child(Base):
-    class Meta:  # ok
-        model = dict
-
+    class Meta: ...  # ok
     class Params: ...  # ok
     class Inner: ...  # error: [incompatible-attribute-override]
 
@@ -3274,36 +3270,6 @@ class Example(Factory):
 
 def f(factory: Example):
     reveal_type(factory.Meta)  # revealed: int
-```
-
-## Subclasses of factory_boy's metaclass
-
-In factory_boy itself, `FactoryMetaClass` is non-generic. Subclasses inherit its `__new__` method.
-
-```toml
-[environment]
-extra-paths = ["/packages"]
-```
-
-`/packages/factory/base.py`:
-
-```py
-class FactoryMetaClass(type): ...
-class Factory(metaclass=FactoryMetaClass): ...
-```
-
-```py
-from factory.base import Factory, FactoryMetaClass
-
-class CustomMeta(FactoryMetaClass): ...
-
-class Base(Factory, metaclass=CustomMeta):
-    class Meta: ...
-
-class Child(Base):
-    class Meta: ...  # ok
-
-Child.Meta  # error: [missing-attribute]
 ```
 
 ## Nested `Meta` overrides with an unrelated metaclass
