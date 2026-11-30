@@ -240,6 +240,25 @@ class P(Protocol):
 P.method()
 ```
 
+## Recursive calls in protocol methods
+
+The only call to each method is inside its own body. The return annotation on `implicit` tells ty
+that the raised exception has type `NotImplementedError`, making the method implicitly abstract.
+
+```py
+from typing import Protocol
+
+class P(Protocol):
+    @staticmethod
+    def unannotated():
+        raise P.unannotated()  # no diagnostic
+
+    @classmethod
+    def implicit(cls) -> NotImplementedError:
+        """Raise an error."""
+        raise P.implicit()  # error: [abstract-method-call]
+```
+
 ## Abstract classmethod defined in stub file
 
 Methods defined in stub files are never considered to have trivial bodies, since stubs use `...` as
