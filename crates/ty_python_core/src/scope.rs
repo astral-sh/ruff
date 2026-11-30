@@ -148,6 +148,15 @@ impl Scope {
         self.node().scope_kind()
     }
 
+    /// Returns whether this is a function body with a return annotation and no nested scopes.
+    pub fn is_annotated_leaf_function(&self, module: &ParsedModuleRef) -> bool {
+        self.descendants.is_empty()
+            && self
+                .node
+                .as_function()
+                .is_some_and(|function| function.node(module).returns.is_some())
+    }
+
     pub fn visibility(&self) -> ScopeVisibility {
         self.kind().visibility()
     }

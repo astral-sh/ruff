@@ -1265,6 +1265,40 @@ fn first_public_binding<'db>(db: &'db TestDb, file: File, name: &str) -> Definit
 }
 
 #[test]
+fn string_annotation_lookup_reuses_function_check() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        def f() -> None:
+            "int"
+            numbers: "list['int']" = []
+        "#,
+    )?;
+    assert_file_diagnostics(&db, "/src/main.py", &[]);
+    db.clear_salsa_events();
+
+    let file = program_file(&db, system_path_to_file(&db, "/src/main.py")?);
+    let model = crate::SemanticModel::new(&db, file);
+    let module = parsed_module(&db, file.python_file(&db)).load(&db);
+    let function = module.syntax().body[0].as_function_def_stmt().unwrap();
+    let docstring = function.body[0].as_expr_stmt().unwrap();
+    let ordinary = docstring.value.as_string_literal_expr().unwrap();
+    assert!(model.enter_string_annotation(ordinary).is_none());
+
+    let assignment = function.body[1].as_ann_assign_stmt().unwrap();
+    let annotation = assignment.annotation.as_string_literal_expr().unwrap();
+    let (parsed, nested) = model.enter_string_annotation(annotation).unwrap();
+    let subscript = parsed.expr().as_subscript_expr().unwrap();
+    let inner = subscript.slice.as_string_literal_expr().unwrap();
+    assert!(nested.enter_string_annotation(inner).is_some());
+
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, "infer_scope_types_impl", None, &events);
+    Ok(())
+}
+
+#[test]
 fn star_import_infers_unused_bindings_on_demand() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_files([
