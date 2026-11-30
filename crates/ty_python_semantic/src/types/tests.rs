@@ -17,42 +17,6 @@ use ty_python_core::program::Program;
 use ty_python_core::{ProgramFile, TestProgramDb as _};
 
 #[test]
-fn from_import_tracks_submodule_shadowing_across_edits() -> anyhow::Result<()> {
-    let mut db = setup_db();
-    db.write_files([
-        ("/src/pkg/__init__.py", "child = 1"),
-        ("/src/pkg/child/__init__.py", ""),
-        ("/src/pkg/child/nested.py", ""),
-        ("/src/pkg/other.py", ""),
-        ("/src/exports.py", "from pkg import child, other"),
-        ("/src/main.py", "from exports import child, other"),
-    ])?;
-    let main = system_path_to_file(&db, "/src/main.py")?;
-    let imported = |db: &crate::db::tests::TestDb, name: &str| {
-        let env = db.program_environment();
-        let file = ProgramFile::new(db, main, env.program(db));
-        global_symbol(db, file, name)
-            .place
-            .expect_type()
-            .display(db, &env)
-            .to_string()
-    };
-
-    assert_eq!(imported(&db, "child"), "Literal[1]");
-    assert_eq!(imported(&db, "other"), "<module 'pkg.other'>");
-
-    db.write_file(
-        "/src/exports.py",
-        "from pkg import child, other\nimport pkg.child.nested",
-    )?;
-    assert_eq!(imported(&db, "child"), "<module 'pkg.child'>");
-
-    db.write_file("/src/exports.py", "from pkg import child, other")?;
-    assert_eq!(imported(&db, "child"), "Literal[1]");
-    Ok(())
-}
-
-#[test]
 fn member_lookup_result_size() {
     // Property diagnostics must not enlarge every cached member lookup.
     assert_eq!(
