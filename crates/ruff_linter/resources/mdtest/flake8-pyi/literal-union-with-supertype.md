@@ -415,6 +415,77 @@ error[PYI051]: `Literal["LongAliasNameForTesting | str | Literal['A']" ""]` is r
 help: Remove redundant literal member
 ```
 
+## Quoted members of an `X | Y` union
+
+At runtime, `|` between a class and a string raises a `TypeError`. A `Literal` is a `typing` object whose `|` accepts a string, so `str | Literal["A"]` evaluates to a union that `| "Foo"` can extend, but `str | "Foo"` cannot be evaluated. Deleting the whole `Literal` can therefore break the annotation wherever it is evaluated, including through `typing.get_type_hints` under `from __future__ import annotations`, so that fix is marked unsafe.
+
+```py
+from typing import Literal
+
+class Foo: ...
+
+x: str | Literal["A"] | "Foo"  # snapshot: literal-union-with-supertype
+```
+
+```snapshot
+error[PYI051]: `Literal["A"]` is redundant in a union with `str`
+ --> src/mdtest_snippet.py:5:18
+  |
+5 | x: str | Literal["A"] | "Foo"  # snapshot: literal-union-with-supertype
+  |                  ^^^
+help: Remove redundant literal member
+  |
+4 |
+  - x: str | Literal["A"] | "Foo"  # snapshot: literal-union-with-supertype
+5 + x: str | "Foo"  # snapshot: literal-union-with-supertype
+6 | y: Literal["A", b"B"] | str | "Foo"  # snapshot: literal-union-with-supertype
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+Deleting a single member leaves a `Literal` in the union, so that fix stays safe.
+
+```py
+y: Literal["A", b"B"] | str | "Foo"  # snapshot: literal-union-with-supertype
+```
+
+```snapshot
+error[PYI051]: `Literal["A"]` is redundant in a union with `str`
+ --> src/mdtest_snippet.py:6:12
+  |
+6 | y: Literal["A", b"B"] | str | "Foo"  # snapshot: literal-union-with-supertype
+  |            ^^^
+help: Remove redundant literal member
+  |
+5 | x: str | Literal["A"] | "Foo"  # snapshot: literal-union-with-supertype
+  - y: Literal["A", b"B"] | str | "Foo"  # snapshot: literal-union-with-supertype
+6 + y: Literal[b"B"] | str | "Foo"  # snapshot: literal-union-with-supertype
+7 | from typing import Union
+  |
+```
+
+`typing.Union[...]` accepts strings without the `Literal`'s help.
+
+```py
+from typing import Union
+
+z: Union[Literal["A"], str, "Foo"]  # snapshot: literal-union-with-supertype
+```
+
+```snapshot
+error[PYI051]: `Literal["A"]` is redundant in a union with `str`
+ --> src/mdtest_snippet.py:9:18
+  |
+9 | z: Union[Literal["A"], str, "Foo"]  # snapshot: literal-union-with-supertype
+  |                  ^^^
+help: Remove redundant literal member
+  |
+8 |
+  - z: Union[Literal["A"], str, "Foo"]  # snapshot: literal-union-with-supertype
+9 + z: Union[str, "Foo"]  # snapshot: literal-union-with-supertype
+  |
+```
+
 ## Stub files
 
 Stub files are checked the same way.
@@ -425,6 +496,28 @@ from typing import Literal, Union
 # error: [literal-union-with-supertype]
 # error: [literal-union-with-supertype]
 def func(x: complex | Literal[1j], y: Union[Literal[3.14], float]) -> None: ...
+```
+
+Stub files are never evaluated, so deleting a whole `Literal` next to a quoted member stays safe.
+
+```pyi
+class Foo: ...
+
+def g(x: str | Literal["A"] | "Foo") -> None: ...  # snapshot: literal-union-with-supertype
+```
+
+```snapshot
+error[PYI051]: `Literal["A"]` is redundant in a union with `str`
+ --> src/mdtest_snippet.pyi:8:24
+  |
+8 | def g(x: str | Literal["A"] | "Foo") -> None: ...  # snapshot: literal-union-with-supertype
+  |                        ^^^
+help: Remove redundant literal member
+  |
+7 |
+  - def g(x: str | Literal["A"] | "Foo") -> None: ...  # snapshot: literal-union-with-supertype
+8 + def g(x: str | "Foo") -> None: ...  # snapshot: literal-union-with-supertype
+  |
 ```
 
 ## Without preview

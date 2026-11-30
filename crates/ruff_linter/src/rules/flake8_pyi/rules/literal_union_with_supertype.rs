@@ -46,6 +46,10 @@ use crate::{Applicability, Edit, Fix, FixAvailability, Violation};
 /// redundant. It is marked unsafe when the deletion reaches a comment, which is then deleted with
 /// it or left describing whatever follows.
 ///
+/// Outside stub files, deleting a whole `Literal` from an `X | Y` union with a quoted member is
+/// also unsafe: `str | Literal["A"] | "Foo"` evaluates at runtime, but `str | "Foo"` raises a
+/// `TypeError`.
+///
 /// The surrounding union is left alone, so `typing.Union[...]` stays `typing.Union[...]` and
 /// `X | Y` stays `X | Y`. Deleting all but one member of a `typing.Union[...]` therefore leaves a
 /// single-element `typing.Union[X]`.
@@ -87,6 +91,7 @@ impl Violation for LiteralUnionWithSupertype {
 pub(crate) fn literal_union_with_supertype<'a>(checker: &Checker, union: &'a Expr) {
     let mut literal_members: Vec<LiteralMember<'a>> = Vec::new();
     let mut builtin_types_in_union = FxHashSet::default();
+    let mut has_quoted_pep604_member = false;
 
     // A builtin counts only as a union member in its own right, never as a `Literal` member: the
     // early return below keeps the contents of a `Literal` out of `builtin_types_in_union`.
@@ -109,6 +114,12 @@ pub(crate) fn literal_union_with_supertype<'a>(checker: &Checker, union: &'a Exp
             return;
         }
 
+        // Ex) `str | "Foo"`
+        if expr.is_string_literal_expr() && parent.is_bin_op_expr() {
+            has_quoted_pep604_member = true;
+            return;
+        }
+
         let Some(builtin_type) = match_builtin_type(expr, checker.semantic()) else {
             return;
         };
@@ -121,6 +132,11 @@ pub(crate) fn literal_union_with_supertype<'a>(checker: &Checker, union: &'a Exp
     // buffer whose offsets do not map back to the source, so its ranges cannot become edits.
     let fix_enabled = is_literal_union_with_supertype_fix_enabled(checker.settings())
         && !checker.semantic().in_complex_string_type_definition();
+
+    // Only a `Literal` (or another `typing` object) lets `|` accept a string operand at runtime:
+    // `str | Literal["A"] | "Foo"` evaluates, but `str | "Foo"` raises a `TypeError`. Stub files
+    // are never evaluated.
+    let literal_enables_quoted_member = has_quoted_pep604_member && !checker.source_type.is_stub();
 
     for member in &literal_members {
         let redundant: Vec<(usize, ExprType, &Expr)> = member
@@ -145,7 +161,7 @@ pub(crate) fn literal_union_with_supertype<'a>(checker: &Checker, union: &'a Exp
         // entirely. That is one deletion, shared by every diagnostic raised for this `Literal`.
         let remove_subscript = redundant.len() == member.elements.len();
         let subscript_fix = if remove_subscript && fix_enabled {
-            remove_literal_subscript(checker, member)
+            remove_literal_subscript(checker, member, literal_enables_quoted_member)
         } else {
             None
         };
@@ -174,7 +190,7 @@ pub(crate) fn literal_union_with_supertype<'a>(checker: &Checker, union: &'a Exp
                 checker.locator().contents(),
                 checker.tokens(),
             ) {
-                diagnostic.set_fix(deletion_fix(checker, edit));
+                diagnostic.set_fix(deletion_fix(checker, edit, false));
             }
         }
     }
@@ -197,9 +213,19 @@ struct LiteralMember<'a> {
 ///
 /// Returns `None` when no range deletion can express it: when it would leave an empty `Union[]`,
 /// or when the union is not a shape `traverse_union` reports.
-fn remove_literal_subscript(checker: &Checker, member: &LiteralMember) -> Option<Fix> {
+///
+/// `literal_enables_quoted_member` marks the fix unsafe when deleting the `Literal` from an
+/// `X | Y` union can break the runtime evaluation of a quoted member of that union.
+fn remove_literal_subscript(
+    checker: &Checker,
+    member: &LiteralMember,
+    literal_enables_quoted_member: bool,
+) -> Option<Fix> {
     let source = checker.locator().contents();
     let tokens = checker.tokens();
+
+    // Only an `X | Y` union depends on the `Literal` to accept a quoted member.
+    let changes_runtime_behavior = literal_enables_quoted_member && member.parent.is_bin_op_expr();
 
     let edit = match member.parent {
         // Ex) `str | Literal["A"]`. Delete the `Literal` and the `|` joining it to the other
@@ -239,19 +265,21 @@ fn remove_literal_subscript(checker: &Checker, member: &LiteralMember) -> Option
         _ => return None,
     };
 
-    Some(deletion_fix(checker, edit))
+    Some(deletion_fix(checker, edit, changes_runtime_behavior))
 }
 
-/// Wrap a deletion in a [`Fix`], marking it unsafe if the deletion reaches a comment.
+/// Wrap a deletion in a [`Fix`], marking it unsafe if the deletion reaches a comment or
+/// `changes_runtime_behavior` is set.
 ///
 /// A comment inside the range goes with it; one that merely abuts the range survives but is left
 /// describing whatever now follows it.
-fn deletion_fix(checker: &Checker, edit: Edit) -> Fix {
-    let applicability = if checker.comment_ranges().intersects(edit.range()) {
-        Applicability::Unsafe
-    } else {
-        Applicability::Safe
-    };
+fn deletion_fix(checker: &Checker, edit: Edit, changes_runtime_behavior: bool) -> Fix {
+    let applicability =
+        if changes_runtime_behavior || checker.comment_ranges().intersects(edit.range()) {
+            Applicability::Unsafe
+        } else {
+            Applicability::Safe
+        };
     Fix::applicable_edit(edit, applicability)
 }
 
