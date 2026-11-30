@@ -15,11 +15,13 @@ use files::{Index, Indexed, IndexedFiles};
 use metadata::settings::Settings;
 pub use metadata::{ProjectMetadata, ProjectMetadataError};
 use rayon::prelude::*;
+use ruff_db::Db as _;
 use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, Severity, Span, SubDiagnostic, SubDiagnosticSeverity,
 };
 use ruff_db::files::{File, system_path_to_directory, system_path_to_file};
 use ruff_db::parsed::parsed_module;
+use ruff_db::source::source_text;
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
 use rustc_hash::FxHashSet;
 use salsa::{Database, Durability, Setter};
@@ -34,6 +36,7 @@ use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, Python
 pub use ty_python_semantic::Db as SemanticDb;
 use ty_python_semantic::dependency::{DependencyMetadata, DependencyProjectKind};
 use ty_python_semantic::lint::RuleSelection;
+use ty_python_semantic::types::StandaloneScope;
 use uv::DependencyMetadataError;
 pub use uv::{
     ScriptEnvironmentAvailability, UseUv, UvEnvironments, UvSyncChanges, UvWorkspace,
@@ -556,6 +559,13 @@ impl Project {
                 let _entered = check_file_span.entered();
                 let program_file = db.program_file(file);
 
+                if db.files().is_frozen() && rayon::current_num_threads() > 1 {
+                    // Speculation must not choose which panic is reported. The tracked
+                    // check owns error handling and AST cleanup even if prefetch failed.
+                    // `catch` propagates revision and local cancellation.
+                    let _ = prefetch_scopes(db, program_file);
+                }
+
                 match check_file_impl(db, program_file) {
                     Ok(diagnostics) => {
                         reporter.report_checked_file(db, file, diagnostics);
@@ -892,6 +902,62 @@ impl ScriptFiles<'_> {
             }),
         )
     }
+}
+
+/// Let idle file workers steal part of a large module. Only fork at the top level
+/// because a worker waiting for Rayon must own no active Salsa query another worker could
+/// wait on. The normal tracked check still reads every result in source order,
+/// recording dependencies and performing alias deduplication and suppression once.
+fn prefetch_scopes(db: &ProjectDatabase, program: ProgramFile<'_>) -> Result<(), Diagnostic> {
+    const MIN_BYTES: usize = 8192;
+    const MIN_SCOPES: usize = 16;
+    let file = program.file(db);
+    catch(
+        db,
+        file,
+        AssertUnwindSafe(|| {
+            if Script::for_file(db, file).is_some_and(|script| !script.has_valid_settings(db)) {
+                return Ok(());
+            }
+            let source = source_text(db, file);
+            if source.read_error().is_some() || source.as_str().len() < MIN_BYTES {
+                return Ok(());
+            }
+
+            let index = ty_python_core::semantic_index(db, program);
+            let scopes = index.scope_ids();
+            if scopes.size_hint().0 <= MIN_SCOPES {
+                return Ok(());
+            }
+            let mut scopes = scopes.filter_map(|scope| StandaloneScope::new(db, scope));
+            let Some(module) = scopes.next() else {
+                return Ok(());
+            };
+            let scopes: Vec<_> = scopes.collect();
+            if scopes.len() < MIN_SCOPES {
+                return Ok(());
+            }
+            // Many bodies depend on the module bindings. Seed this common dependency
+            // before splitting the remaining independent entry points among workers.
+            module.prefetch(db);
+            let chunk_size = parallel::minimum_parallel_job_len(scopes.len(), 8);
+            scopes
+                .par_chunks(chunk_size)
+                .map_with_db(db, |db, chunk| {
+                    catch(
+                        db,
+                        file,
+                        AssertUnwindSafe(|| {
+                            db.unwind_if_revision_cancelled();
+                            for &scope in chunk {
+                                scope.prefetch(db);
+                            }
+                        }),
+                    )
+                })
+                .try_for_each(std::convert::identity)
+        }),
+    )?
 }
 
 fn check_file(db: &dyn Db, file: File) -> Vec<Diagnostic> {

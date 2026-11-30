@@ -969,6 +969,7 @@ mod tests {
     use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
     use ruff_python_trivia::textwrap::dedent;
+    use salsa::Database as _;
     use salsa::plumbing::current_revision;
     use ty_module_resolver::list_modules;
     use ty_python_semantic::Db as _;
@@ -1110,6 +1111,75 @@ mod tests {
 
         assert_eq!(db.check().len(), 1);
 
+        Ok(())
+    }
+
+    fn large_module_db() -> anyhow::Result<ProjectDatabase> {
+        let system = TestSystem::default();
+        let root = SystemPathBuf::from("/project");
+        let mut code = String::from(
+            "from typing import Callable, TypeAlias, Union\nTree: TypeAlias = list['Tree'] | int\nBad = Union[int, 'Bad']\n",
+        );
+        for i in 0..64 {
+            code.push_str(&format!(
+                "def body_{i}(values: list[int], tree: Tree, bad: Bad) -> str:\n    twice: Callable[[int], int] = lambda x: x * 2\n    items: list[int] = [twice(x) for x in values]\n    ignored: str = 1  # ty: ignore[invalid-assignment]\n    return items[0]\n"
+            ));
+        }
+        system
+            .memory_file_system()
+            .write_file_all(root.join("main.py"), &code)?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        db.freeze();
+        Ok(db)
+    }
+
+    #[test]
+    fn parallel_scopes_preserve_context_and_order() -> anyhow::Result<()> {
+        let check = |threads| -> anyhow::Result<_> {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .stack_size(ruff_db::STACK_SIZE)
+                .build()?;
+            let db = large_module_db()?;
+            Ok(pool.install(move || {
+                db.check()
+                    .into_iter()
+                    .map(|d| {
+                        (
+                            d.id().as_str().to_owned(),
+                            d.primary_span().unwrap().range(),
+                            d.headline_message().to_string(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }))
+        };
+        let serial = check(1)?;
+        assert_eq!(serial.len(), 65);
+        assert_eq!(
+            serial
+                .iter()
+                .filter(|(id, _, _)| id == "cyclic-type-alias-definition")
+                .count(),
+            1
+        );
+        assert_eq!(serial, check(4)?);
+        Ok(())
+    }
+
+    #[test]
+    fn prefetch_propagates_cancellation() -> anyhow::Result<()> {
+        let db = large_module_db()?;
+        let file = system_path_to_file(&db, SystemPathBuf::from("/project/main.py"))?;
+        let program = db.program_file(file);
+        db.cancellation_token().cancel();
+        assert!(
+            salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| crate::prefetch_scopes(
+                &db, program
+            )))
+            .is_err()
+        );
         Ok(())
     }
 

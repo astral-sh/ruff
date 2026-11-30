@@ -199,6 +199,22 @@ pub(crate) mod definition_resolution;
 mod property_tests;
 mod subscript;
 
+/// A scope that can be inferred without its parent's type context.
+#[derive(Clone, Copy)]
+pub struct StandaloneScope<'db>(ScopeId<'db>);
+
+impl<'db> StandaloneScope<'db> {
+    /// Lambdas and comprehensions are inferred with their outer scope.
+    pub fn new(db: &dyn Db, scope: ScopeId<'db>) -> Option<Self> {
+        (!scope.accepts_type_context(db)).then_some(Self(scope))
+    }
+
+    /// Computes the query that `check_types` will read, without collecting diagnostics.
+    pub fn prefetch(self, db: &dyn Db) {
+        infer_scope_types(db, self.0, TypeContext::default());
+    }
+}
+
 pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     let source_file = file.file(db);
     let _span = tracing::trace_span!("check_types", ?source_file).entered();
@@ -211,13 +227,10 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     let mut legacy_aliases = Vec::new();
 
     for scope_id in index.scope_ids() {
-        // Scopes that may require type context are inferred during the inference of
-        // their outer scope.
-        if scope_id.accepts_type_context(db) {
+        let Some(scope) = StandaloneScope::new(db, scope_id) else {
             continue;
-        }
-
-        let result = infer_scope_types(db, scope_id, TypeContext::default());
+        };
+        let result = infer_scope_types(db, scope.0, TypeContext::default());
 
         if let Some(scope_diagnostics) = result.diagnostics() {
             diagnostics.extend(scope_diagnostics);
