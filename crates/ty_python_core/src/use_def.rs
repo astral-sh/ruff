@@ -1053,13 +1053,79 @@ impl StubParameterLayout {
     }
 }
 
+/// Keep builders on a stack so sibling scopes can reuse their storage. Keep scopes
+/// with enclosing snapshots or outward bindings available after leaving the scope.
+#[derive(Default)]
+pub(super) struct UseDefMaps<'db> {
+    scopes: IndexVec<FileScopeId, ScopeMap<'db>>,
+    active: Vec<UseDefMapBuilder<'db>>,
+    interner: UseDefMapInterner,
+}
+
+enum ScopeMap<'db> {
+    Active(usize),
+    Deferred(Box<UseDefMapBuilder<'db>>),
+    Finished(Arc<UseDefMap<'db>>),
+}
+
+impl<'db> UseDefMaps<'db> {
+    pub(super) fn push(&mut self, kind: ScopeKind) {
+        self.scopes.push(ScopeMap::Active(self.active.len()));
+        self.active.push(UseDefMapBuilder::new(kind));
+    }
+
+    pub(super) fn pop(&mut self, scope: FileScopeId, has_outward_bindings: bool) {
+        let builder = self.active.pop().expect("expected an active scope");
+        debug_assert!(matches!(self.scopes[scope], ScopeMap::Active(i) if i == self.active.len()));
+        // A later assignment in an ancestor can still update a lazy snapshot.
+        self.scopes[scope] = if !has_outward_bindings && builder.enclosing_snapshots.is_empty() {
+            ScopeMap::Finished(self.interner.finish(builder))
+        } else {
+            ScopeMap::Deferred(Box::new(builder))
+        };
+    }
+
+    pub(super) fn finish(mut self) -> FrozenIndexVec<FileScopeId, Arc<UseDefMap<'db>>> {
+        self.scopes
+            .into_iter()
+            .map(|scope| match scope {
+                ScopeMap::Active(_) => unreachable!("all scopes have been popped"),
+                ScopeMap::Deferred(builder) => self.interner.finish(*builder),
+                ScopeMap::Finished(map) => map,
+            })
+            .collect()
+    }
+}
+
+impl<'db> std::ops::Index<FileScopeId> for UseDefMaps<'db> {
+    type Output = UseDefMapBuilder<'db>;
+
+    fn index(&self, scope: FileScopeId) -> &Self::Output {
+        match &self.scopes[scope] {
+            ScopeMap::Active(i) => &self.active[*i],
+            ScopeMap::Deferred(builder) => builder,
+            ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
+        }
+    }
+}
+
+impl std::ops::IndexMut<FileScopeId> for UseDefMaps<'_> {
+    fn index_mut(&mut self, scope: FileScopeId) -> &mut Self::Output {
+        match &mut self.scopes[scope] {
+            ScopeMap::Active(i) => &mut self.active[*i],
+            ScopeMap::Deferred(builder) => builder,
+            ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
+        }
+    }
+}
+
 impl UseDefMapInterner {
     /// Reuses the layout of an earlier stub in this file when the same parameter positions
     /// have annotations. The first occurrence and signatures with duplicate names build
     /// their binding and declaration tables from the individual parameters.
     pub(super) fn finish<'db>(
         &mut self,
-        mut builder: Box<UseDefMapBuilder<'db>>,
+        mut builder: UseDefMapBuilder<'db>,
     ) -> Arc<UseDefMap<'db>> {
         let Some(parameters) = builder.stub_parameters.take() else {
             return Arc::new(builder.finish(self));
@@ -3747,7 +3813,7 @@ impl<'db> UseDefMapBuilder<'db> {
         }
     }
 
-    pub(super) fn finish(mut self: Box<Self>, interner: &mut UseDefMapInterner) -> UseDefMap<'db> {
+    pub(super) fn finish(mut self, interner: &mut UseDefMapInterner) -> UseDefMap<'db> {
         let reachability = ScopeReachability::new(self.range_reachability, self.reachability);
         let pending = self.pending_reachability.current;
         for state in self
