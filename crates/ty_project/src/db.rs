@@ -1115,15 +1115,18 @@ mod tests {
     }
 
     fn large_module_db() -> anyhow::Result<ProjectDatabase> {
+        use std::fmt::Write as _;
+
         let system = TestSystem::default();
         let root = SystemPathBuf::from("/project");
         let mut code = String::from(
             "from typing import Callable, TypeAlias, Union\nTree: TypeAlias = list['Tree'] | int\nBad = Union[int, 'Bad']\n",
         );
         for i in 0..64 {
-            code.push_str(&format!(
-                "def body_{i}(values: list[int], tree: Tree, bad: Bad) -> str:\n    twice: Callable[[int], int] = lambda x: x * 2\n    items: list[int] = [twice(x) for x in values]\n    ignored: str = 1  # ty: ignore[invalid-assignment]\n    return items[0]\n"
-            ));
+            writeln!(
+                code,
+                "def body_{i}(values: list[int], tree: Tree, bad: Bad) -> str:\n    twice: Callable[[int], int] = lambda x: x * 2\n    items: list[int] = [twice(x) for x in values]\n    ignored: str = 1  # ty: ignore[invalid-assignment]\n    return items[0]"
+            )?;
         }
         system
             .memory_file_system()
