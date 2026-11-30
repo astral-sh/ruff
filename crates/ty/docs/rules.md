@@ -1892,11 +1892,14 @@ class C:
 class D(A, B, C): ...
 ```
 
-You can also use the `@disjoint_base` decorator to tell ty to treat a class as a disjoint base, even
-if it has no `__slots__`. If you combine two such classes using multiple inheritance, ty reports an
-instance layout conflict unless one is a subclass of the other. This can be especially useful when
-writing stubs for C extensions that have conflicting instance layouts in the same way as CPython's
-builtin classes:
+Classes that define non-empty `__slots__` are examples of *disjoint bases*. If two disjoint bases
+appear in a class's MRO, ty reports an instance layout conflict unless one is a subclass of the
+other.
+
+You can use `@disjoint_base` to tell ty that the same restriction applies to a class even if it has
+no `__slots__`. This can be especially useful when writing stubs for C extensions whose layout
+restrictions aren't otherwise apparent from the stub. For example, the stubs for `int` and `float`
+both use the decorator, which is how ty detects the conflict in `class A(int, float)` above.
 
 ```python
 from typing_extensions import disjoint_base
@@ -2202,7 +2205,8 @@ is also invalid:
 - `Enum` classes with `@dataclass` are [explicitly not supported] at runtime.
 - `Protocol` classes define interfaces and cannot be instantiated.
 - `TypedDict` classes always create instances of `dict` at runtime when they are instantiated, so
-    applying the `@dataclass` decorator to these classes is meaningless and has no effect.
+    applying the `@dataclass` decorator to these classes serves no useful purpose and is likely a
+    mistake.
 
 **Examples**
 
@@ -2252,8 +2256,9 @@ positional-or-keyword fields with default values.
 
 
 In dataclasses, all positional-or-keyword fields that are "required" (do not have default values)
-must be defined before any positional-or-keyword fields with default values. This is a Python
-requirement that will raise a `TypeError` at runtime if violated.
+must be defined before any positional-or-keyword fields with default values. `@dataclass` raises
+`TypeError` at runtime if the generated `__init__` would place a required positional-or-keyword
+parameter after one with a default.
 
 **Example**
 

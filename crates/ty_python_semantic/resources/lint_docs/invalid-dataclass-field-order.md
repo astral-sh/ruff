@@ -6,8 +6,9 @@ positional-or-keyword fields with default values.
 ## Why is this bad?
 
 In dataclasses, all positional-or-keyword fields that are "required" (do not have default values)
-must be defined before any positional-or-keyword fields with default values. This is a Python
-requirement that will raise a `TypeError` at runtime if violated.
+must be defined before any positional-or-keyword fields with default values. `@dataclass` raises
+`TypeError` at runtime if the generated `__init__` would place a required positional-or-keyword
+parameter after one with a default.
 
 ## Example
 

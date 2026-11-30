@@ -59,11 +59,14 @@ class C:
 class D(A, B, C): ...
 ```
 
-You can also use the `@disjoint_base` decorator to tell ty to treat a class as a disjoint base, even
-if it has no `__slots__`. If you combine two such classes using multiple inheritance, ty reports an
-instance layout conflict unless one is a subclass of the other. This can be especially useful when
-writing stubs for C extensions that have conflicting instance layouts in the same way as CPython's
-builtin classes:
+Classes that define non-empty `__slots__` are examples of *disjoint bases*. If two disjoint bases
+appear in a class's MRO, ty reports an instance layout conflict unless one is a subclass of the
+other.
+
+You can use `@disjoint_base` to tell ty that the same restriction applies to a class even if it has
+no `__slots__`. This can be especially useful when writing stubs for C extensions whose layout
+restrictions aren't otherwise apparent from the stub. For example, the stubs for `int` and `float`
+both use the decorator, which is how ty detects the conflict in `class A(int, float)` above.
 
 ```python
 from typing_extensions import disjoint_base

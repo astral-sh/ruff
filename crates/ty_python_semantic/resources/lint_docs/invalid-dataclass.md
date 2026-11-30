@@ -17,7 +17,8 @@ is also invalid:
 - `Enum` classes with `@dataclass` are [explicitly not supported] at runtime.
 - `Protocol` classes define interfaces and cannot be instantiated.
 - `TypedDict` classes always create instances of `dict` at runtime when they are instantiated, so
-    applying the `@dataclass` decorator to these classes is meaningless and has no effect.
+    applying the `@dataclass` decorator to these classes serves no useful purpose and is likely a
+    mistake.
 
 ## Examples
 
