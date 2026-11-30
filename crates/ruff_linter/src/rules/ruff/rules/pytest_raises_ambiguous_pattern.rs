@@ -55,10 +55,9 @@ use crate::rules::flake8_pytest_style::rules::is_pytest_raises;
 ///
 /// ```python
 /// import pytest
-/// import re
 ///
 ///
-/// with pytest.raises(Exception, "A full sentence\\."):
+/// with pytest.raises(Exception, match="A full sentence\\."):
 ///     do_thing_that_raises()
 /// ```
 ///
