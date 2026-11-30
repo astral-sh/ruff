@@ -497,12 +497,12 @@ enum UnionElement<'db> {
     //
     // Note that an unpromotable literal takes higher precedence than the identical literal
     // in its promotable form.
-    IntLiterals(FxOrderMap<i64, bool>),
-    StringLiterals(FxOrderMap<StringLiteralType<'db>, bool>),
-    BytesLiterals(FxOrderMap<BytesLiteralType<'db>, bool>),
+    IntLiterals(Box<FxOrderMap<i64, bool>>),
+    StringLiterals(Box<FxOrderMap<StringLiteralType<'db>, bool>>),
+    BytesLiterals(Box<FxOrderMap<BytesLiteralType<'db>, bool>>),
     EnumLiterals {
         enum_class: ClassLiteral<'db>,
-        literals: FxOrderMap<EnumLiteralType<'db>, bool>,
+        literals: Box<FxOrderMap<EnumLiteralType<'db>, bool>>,
     },
 }
 
@@ -721,7 +721,9 @@ struct LiteralChecks<'db> {
 
 #[derive(Clone)]
 pub(crate) struct UnionBuilder<'db> {
-    elements: Vec<UnionElement<'db>>,
+    // Keep small unions inline. Literal maps are boxed so that ordinary types
+    // don't pay for the full size of a map in each element.
+    elements: SmallVec<[UnionElement<'db>; 2]>,
     literal_checks: Option<Box<LiteralChecks<'db>>>,
     db: &'db dyn Db,
     env: ProgramEnvironment<'db>,
@@ -800,7 +802,7 @@ impl<'db> UnionBuilder<'db> {
         Self {
             db,
             env: env.clone(),
-            elements: vec![],
+            elements: SmallVec::new(),
             literal_checks: None,
             unpack_aliases: true,
             cycle_recovery: false,
@@ -1022,15 +1024,15 @@ impl<'db> UnionBuilder<'db> {
             *entry &= promotable;
         } else {
             self.elements.push(match literal.kind() {
-                LiteralValueTypeKind::String(value) => {
-                    UnionElement::StringLiterals(FxOrderMap::from_iter([(value, promotable)]))
-                }
-                LiteralValueTypeKind::Bytes(value) => {
-                    UnionElement::BytesLiterals(FxOrderMap::from_iter([(value, promotable)]))
-                }
-                LiteralValueTypeKind::Int(value) => {
-                    UnionElement::IntLiterals(FxOrderMap::from_iter([(value.as_i64(), promotable)]))
-                }
+                LiteralValueTypeKind::String(value) => UnionElement::StringLiterals(Box::new(
+                    FxOrderMap::from_iter([(value, promotable)]),
+                )),
+                LiteralValueTypeKind::Bytes(value) => UnionElement::BytesLiterals(Box::new(
+                    FxOrderMap::from_iter([(value, promotable)]),
+                )),
+                LiteralValueTypeKind::Int(value) => UnionElement::IntLiterals(Box::new(
+                    FxOrderMap::from_iter([(value.as_i64(), promotable)]),
+                )),
                 _ => unreachable!("only built-in literal groups are handled here"),
             });
         }
@@ -1181,10 +1183,10 @@ impl<'db> UnionBuilder<'db> {
                         } else {
                             self.elements.push(UnionElement::EnumLiterals {
                                 enum_class,
-                                literals: FxOrderMap::from_iter([(
+                                literals: Box::new(FxOrderMap::from_iter([(
                                     enum_member_to_add,
                                     literal.is_promotable(),
-                                )]),
+                                )])),
                             });
                         }
                         if let Some(index) = to_remove {
