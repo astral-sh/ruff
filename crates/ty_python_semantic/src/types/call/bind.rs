@@ -315,13 +315,8 @@ fn typevar_identity_for_inference<'db>(
     let Type::TypeVar(variable) = ty else {
         return None;
     };
-    let identity = variable.identity(db);
     // Signatures expose `P.args` and `P.kwargs`, which contribute to the same binding as `P`.
-    Some(if identity.is_paramspec(db) {
-        identity.without_paramspec_attr(db)
-    } else {
-        identity
-    })
+    Some(variable.identity(db).binder())
 }
 
 /// A single callable item within the union/intersection structure.
