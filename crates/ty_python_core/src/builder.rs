@@ -26,7 +26,6 @@ use ty_module_resolver::{
     ImportingFile, ModuleName, ResolverEnvironment, resolve_module_for_import_from,
 };
 
-use crate::ProgramFile;
 use crate::ast_ids::node_key::ExpressionNodeKey;
 use crate::ast_ids::{AstIdsBuilder, ScopedUseId};
 use crate::ast_node_ref::AstNodeRef;
@@ -76,6 +75,7 @@ use crate::{
     PossiblyNarrowedPlaces, SemanticIndex,
 };
 use crate::{Db, Statement, StatementNodeKey};
+use crate::{FunctionBodyOutlining, ProgramFile};
 
 use super::place::PlaceExprRef;
 
@@ -327,8 +327,6 @@ fn outlined_receiver_reads<'ast>(
     (!visitor.needs_index).then_some(visitor.receiver_reads)
 }
 
-// File settings, conditional blocks, and exception handling are independent.
-#[expect(clippy::struct_excessive_bools)]
 pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     // Builder state
     db: &'db dyn Db,
@@ -365,7 +363,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     python_version: PythonVersion,
     source_text: OnceCell<SourceText>,
     /// Only one-shot checks can leave dependency bodies out of the semantic index.
-    outline_dependency_functions: bool,
+    function_body_outlining: FunctionBodyOutlining,
     /// Present when the file is checked for diagnostics.
     semantic_checker: Option<SemanticSyntaxChecker>,
     /// Whether the current statement is inside a `try` statement, including its `except`, `else`,
@@ -467,10 +465,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             resolver_environment: file.resolver_environment(db),
             python_version: file.python_version(db),
             source_text: OnceCell::new(),
-            outline_dependency_functions: !checked
+            function_body_outlining: if !checked
                 && source_type == PySourceType::Python
                 && module_ref.has_valid_syntax()
-                && db.can_outline_dependency_functions(),
+            {
+                db.function_body_outlining(source_file)
+            } else {
+                FunctionBodyOutlining::Disabled
+            },
             semantic_checker: checked.then(SemanticSyntaxChecker::default),
             in_try_statement: false,
             semantic_syntax_errors: RefCell::default(),
@@ -4011,14 +4013,18 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             builder.visit_annotation(returns);
                         }
 
+                        let can_outline = match builder.function_body_outlining {
+                            FunctionBodyOutlining::Disabled => false,
+                            FunctionBodyOutlining::AnnotatedOnly => returns.is_some(),
+                            FunctionBodyOutlining::IncludeUnannotated => true,
+                        };
                         let parent = &builder.scopes[builder.current_scope()];
-                        let ordinary_method = builder.outline_dependency_functions
+                        let ordinary_method = can_outline
                             && parent.kind().is_class()
                             && parent.parent().is_some_and(FileScopeId::is_global)
                             && !ast::helpers::is_dunder(name.id.as_str());
-                        let ordinary_function = builder.outline_dependency_functions
+                        let ordinary_function = can_outline
                             && (builder.current_scope().is_global() || ordinary_method)
-                            && returns.is_some()
                             && decorator_list.is_empty()
                             && !function_def.is_async;
                         builder.push_scope(NodeWithScopeRef::Function(function_def));
@@ -4034,9 +4040,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             .map(|first_param| first_param.parameter.name.id().as_str());
 
                         // Defaults and annotations have already been indexed in the enclosing
-                        // scope. A declared return type prevents return type inference from
-                        // requesting the body. Protocol checks can still query the expression
-                        // in a lone raise to see whether it raises NotImplementedError.
+                        // scope. Protocol checks can still query the expression in a lone
+                        // raise to see whether it raises NotImplementedError.
                         if ordinary_function
                             && !parameter_only
                             && !matches!(rest, [ast::Stmt::Raise(_)])

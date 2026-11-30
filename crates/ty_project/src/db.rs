@@ -17,13 +17,15 @@ use ruff_db::system::{DbWithWritableSystem, System, SystemPath, WritableSystem};
 use ruff_db::vendored::VendoredFileSystem;
 use salsa::{Database, Event, Setter};
 use ty_module_resolver::system_module_search_paths;
-use ty_python_core::ProgramFile;
 use ty_python_core::program::{
     FallibleStrategy, MisconfigurationStrategy, Program, UseDefaultStrategy,
 };
+use ty_python_core::{FunctionBodyOutlining, ProgramFile};
 use ty_python_semantic::dependency::DependencyMetadata;
 use ty_python_semantic::lint::{LintRegistry, RuleSelection};
-use ty_python_semantic::{AnalysisSettings, Db as SemanticDb, PythonVersionWithSource};
+use ty_python_semantic::{
+    AnalysisSettings, Db as SemanticDb, PythonVersionWithSource, ReturnTypeInference,
+};
 
 mod changes;
 
@@ -669,9 +671,20 @@ impl SemanticDb for ProjectDatabase {
 
 #[salsa::db]
 impl ty_python_core::Db for ProjectDatabase {
-    fn can_outline_dependency_functions(&self) -> bool {
-        self.project
+    fn function_body_outlining(&self, file: File) -> FunctionBodyOutlining {
+        if !self
+            .project
             .is_some_and(|project| project.outline_dependency_functions(self))
+        {
+            return FunctionBodyOutlining::Disabled;
+        }
+
+        // A caller can request the full body to infer an unannotated return type,
+        // even when the dependency itself isn't checked.
+        match self.analysis_settings(file).return_type_inference {
+            ReturnTypeInference::Always => FunctionBodyOutlining::AnnotatedOnly,
+            ReturnTypeInference::Never => FunctionBodyOutlining::IncludeUnannotated,
+        }
     }
 
     fn should_check_file(&self, file: File) -> bool {
@@ -1272,6 +1285,68 @@ mod tests {
                 .iter()
                 .any(|name| name.as_str() == "collections.abc")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn frozen_check_outlines_using_dependency_return_inference_settings() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let root = SystemPathBuf::from("/project");
+        let client = root.join("client.py");
+        let dependency = "def f():\n    answer = 42\n    return answer\n";
+        system.memory_file_system().write_files_all([
+            (
+                root.join("ty.toml"),
+                dedent(
+                    r"
+                    [[overrides]]
+                    include = ['inferred.py']
+                    [overrides.analysis]
+                    return-type-inference = 'always'
+                    ",
+                )
+                .as_ref(),
+            ),
+            (root.join("ordinary.py"), dependency),
+            (root.join("inferred.py"), dependency),
+            (
+                client.clone(),
+                dedent(
+                    r"
+                    from typing import Literal, assert_type
+                    from ty_extensions._internal import Unknown
+                    import inferred
+                    import ordinary
+
+                    assert_type(ordinary.f(), Unknown)
+                    assert_type(inferred.f(), Literal[42])
+                    ",
+                )
+                .as_ref(),
+            ),
+        ])?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        db.project().set_included_paths(&mut db, vec![client]);
+        db.freeze();
+        let diagnostics = db.check();
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+
+        for (name, expect_local) in [("ordinary.py", false), ("inferred.py", true)] {
+            let file = db.program_file(system_path_to_file(&db, root.join(name))?);
+            let index = semantic_index(&db, file);
+            let module = parsed_module(&db, file.python_file(&db)).load(&db);
+            let scope = index
+                .scope_ids()
+                .find(|s| s.name(&db, &module) == "f")
+                .expect("function in the dependency");
+            let table = index.place_table(scope.file_scope_id(&db));
+            assert_eq!(
+                table.symbol_by_name("answer").is_some(),
+                expect_local,
+                "{name}"
+            );
+        }
         Ok(())
     }
 

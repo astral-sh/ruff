@@ -64,9 +64,9 @@ pub mod static_dunder_all;
 pub mod symbol;
 pub mod unpack;
 mod use_def;
-pub use db::Db;
 #[cfg(any(test, feature = "testing"))]
 pub use db::TestProgramDb;
+pub use db::{Db, FunctionBodyOutlining};
 pub mod program;
 pub mod program_file;
 pub use program::Program;
