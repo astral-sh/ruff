@@ -24,6 +24,11 @@ it. For changes to existing diagnostics, snapshot tests are only usually necessa
 annotations or subdiagnostics. If you want to add a snapshot, inline `# snapshot` comments are preferred over the legacy
 `<!-- snapshot-annotations -->` directive.
 
+Each removed rule should generally have at least one snapshot showing the warning and its subdiagnostics,
+including the reason for removal. Prefer an inline snapshot in an mdtest that names the removed rule in
+a `ty: ignore` comment, as in the
+[suppression tests for removed rules](../../../crates/ty_python_semantic/resources/mdtest/suppressions/ty_ignore.md#removed-rules).
+
 Rule renames usually need no new tests. Update existing test expectations to use the new name.
 Skip tests that only demonstrate that the old name still works in configuration or ignore comments.
 The [rule-selection tests](../../../crates/ty/tests/cli/rule_selection.rs) and
