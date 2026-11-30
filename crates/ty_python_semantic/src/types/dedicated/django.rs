@@ -43,10 +43,10 @@ fn field_constructor<'db, 'ast>(
 
 /// The type of a Django model field, and metadata extracted from the field construction.
 ///
-/// For example, `isbn` is a `CharField` with `metadata.primary_key` set to `true`.
+/// For example, `isbn` is a `CharField` with `metadata.null` set to `true`.
 /// ```py
 /// class Book(models.Model):
-///     isbn = CharField(max_length=13, primary_key=True)
+///     isbn = CharField(max_length=13, null=True)
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 struct Field<'db> {
@@ -59,17 +59,17 @@ impl<'db> Field<'db> {
     /// Create a field by extracting the metadata from its definition.
     fn from_definition(
         db: &'db dyn Db,
-        name: Name,
+        name: &Name,
         ty: Type<'db>,
         definition: Definition<'db>,
+        call: Option<&ExprCall>,
     ) -> Self {
         let mut field = Field {
-            name,
+            name: name.clone(),
             ty,
             metadata: FieldMetadata::default(),
         };
-        let module = parsed_module(db, definition.python_file(db)).load(db);
-        let Some(call) = field_constructor(db, definition, &module) else {
+        let Some(call) = call else {
             return field;
         };
 
@@ -81,13 +81,6 @@ impl<'db> Field<'db> {
             field.name = Name::new(name.value(db));
         }
 
-        field.metadata.primary_key =
-            call.arguments
-                .find_keyword("primary_key")
-                .is_some_and(|primary_key| {
-                    definition_expression_type(db, definition, &primary_key.value)
-                        == Type::bool_literal(true)
-                });
         field.metadata.has_choices =
             call.arguments
                 .find_keyword("choices")
@@ -112,20 +105,20 @@ impl<'db> Field<'db> {
 /// Metadata extracted from a Django field's construction.
 #[derive(Debug, Clone, Default, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 struct FieldMetadata {
-    primary_key: bool,
     has_choices: bool,
     null: bool,
     to_field: Option<Name>,
 }
 
-/// All fields defined on this Django model (not including base class fields).
-#[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
-fn own_model_fields<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> Box<[Field<'db>]> {
-    let env = ProgramEnvironment::from_scope(class.body_scope(db));
+/// The bindings visible at the end of this class body, in symbol order.
+fn own_bindings<'db>(
+    db: &'db dyn Db,
+    class: StaticClassLiteral<'db>,
+) -> impl Iterator<Item = (&'db Name, Definition<'db>)> {
     let table = place_table(db, class.body_scope(db));
     use_def_map(db, class.body_scope(db))
         .all_end_of_scope_symbol_bindings()
-        .flat_map(|(symbol_id, bindings)| {
+        .flat_map(move |(symbol_id, bindings)| {
             let name = table.symbol(symbol_id).name();
             bindings.filter_map(move |binding| {
                 binding
@@ -134,23 +127,33 @@ fn own_model_fields<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> Box
                     .map(|definition| (name, definition))
             })
         })
+}
+
+/// Return the binding's type if it is an instance of a Django field.
+fn model_field_type<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    definition: Definition<'db>,
+) -> Option<Type<'db>> {
+    let ty = binding_type(db, definition);
+    ty.nominal_class(db, env)?
+        .iter_mro(db)
+        .filter_map(ClassBase::into_class)
+        .any(|base| base.is_known(db, KnownClass::DjangoField))
+        .then_some(ty)
+}
+
+/// All fields defined on this Django model (not including base class fields).
+#[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
+fn own_model_fields<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> Box<[Field<'db>]> {
+    let scope = class.body_scope(db);
+    let env = ProgramEnvironment::from_scope(scope);
+    let module = parsed_module(db, scope.python_file(db)).load(db);
+    own_bindings(db, class)
         .filter_map(|(name, definition)| {
-            let field_ty = binding_type(db, definition);
-            let is_field = field_ty.nominal_class(db, &env).is_some_and(|class| {
-                class
-                    .iter_mro(db)
-                    .filter_map(ClassBase::into_class)
-                    .any(|base| base.is_known(db, KnownClass::DjangoField))
-            });
-            if !is_field {
-                return None;
-            }
-            Some(Field::from_definition(
-                db,
-                name.clone(),
-                field_ty,
-                definition,
-            ))
+            let ty = model_field_type(db, &env, definition)?;
+            let call = field_constructor(db, definition, &module);
+            Some(Field::from_definition(db, name, ty, definition, call))
         })
         .collect()
 }
@@ -311,34 +314,26 @@ fn primary_key_member<'db>(
         .to_instance_approximation(db, env)
 }
 
-/// Only explicit `primary_key` keywords can set the primary key in `Field::from_definition`.
-/// Check the same live bindings and call syntax before inferring all the model's fields.
-/// In particular, the value can be an expression whose literal type is only known after inference.
-#[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-fn has_primary_key_keyword<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> bool {
+/// Find the first field constructed with `primary_key=True` in this class body.
+///
+/// Check for the keyword before inferring the binding so that looking up `.pk` or `.id`
+/// doesn't require inferring unrelated fields.
+#[salsa::tracked(returns(as_ref), heap_size=ruff_memory_usage::heap_size)]
+fn own_primary_key<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> Option<Field<'db>> {
     let scope = class.body_scope(db);
+    let env = ProgramEnvironment::from_scope(scope);
     let module = parsed_module(db, scope.python_file(db)).load(db);
-    use_def_map(db, scope)
-        .all_end_of_scope_symbol_bindings()
-        .flat_map(|(_, bindings)| bindings)
-        .filter_map(|binding| binding.binding.definition())
-        .any(|definition| {
-            field_constructor(db, definition, &module)
-                .is_some_and(|call| call.arguments.find_keyword("primary_key").is_some())
-        })
-}
-
-/// Find a field constructed with `primary_key=True` in this class body.
-fn own_primary_key<'db>(
-    db: &'db dyn Db,
-    class: StaticClassLiteral<'db>,
-) -> Option<&'db Field<'db>> {
-    if !has_primary_key_keyword(db, class) {
-        return None;
-    }
-    own_model_fields(db, class)
-        .iter()
-        .find(|field| field.metadata.primary_key)
+    own_bindings(db, class).find_map(|(name, definition)| {
+        let call = field_constructor(db, definition, &module)?;
+        let primary_key = call.arguments.find_keyword("primary_key")?;
+        let ty = model_field_type(db, &env, definition)?;
+        if definition_expression_type(db, definition, &primary_key.value)
+            != Type::bool_literal(true)
+        {
+            return None;
+        }
+        Some(Field::from_definition(db, name, ty, definition, Some(call)))
+    })
 }
 
 /// Synthesize `<field>_id` attributes for foreign keys using the referenced field's type.

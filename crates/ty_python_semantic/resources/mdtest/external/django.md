@@ -195,8 +195,8 @@ def _(ebook: Ebook):
 
 ### Primary key expressions
 
-A field on an annotated assignment can use a constant to mark the primary key. We still check that
-the call constructs a field and that the keyword evaluates to `True`.
+A `primary_key` keyword only marks a primary key if the call returns a field and the argument
+evaluates to `True`. Here, only `isbn` meets both conditions.
 
 ```py
 from typing import Final
@@ -204,11 +204,8 @@ from django.db import models
 
 IS_KEY: Final = True
 
-def marker(*, primary_key: bool) -> str:
-    return ""
-
 class Book(models.Model):
-    label = marker(primary_key=True)
+    options = dict(primary_key=True)
     pages = models.IntegerField(primary_key=False)
     isbn: models.CharField[str] = models.CharField(primary_key=IS_KEY)
 
@@ -217,10 +214,14 @@ def _(book: Book):
     book.id  # error: [missing-attribute]
 ```
 
+### Reassigned primary key
+
 A later assignment can replace a field that was declared as the primary key. The replacement leaves
 the model with its automatic key.
 
 ```py
+from django.db import models
+
 class Edition(models.Model):
     code = models.CharField(primary_key=True)
     code = models.CharField()
