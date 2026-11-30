@@ -13007,10 +13007,38 @@ impl<'db> ModuleLiteralType<'db> {
             .filter_map(|relative_submodule| relative_submodule.components().next().map(Name::from))
     }
 
+    fn static_member(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        name: &str,
+    ) -> MemberLookupResult<'db> {
+        self.member_lookup(db).static_member(db, env, name)
+    }
+
+    fn member_lookup(self, db: &'db dyn Db) -> ModuleMemberLookup<'db> {
+        ModuleMemberLookup {
+            module: self.module(db),
+            importing_file: self.importing_file(db),
+        }
+    }
+}
+
+/// The context for looking up a member without interning a module literal.
+///
+/// `importing_file` is only needed when an explicit submodule import can
+/// shadow a package attribute.
+#[derive(Clone, Copy)]
+struct ModuleMemberLookup<'db> {
+    module: Module<'db>,
+    importing_file: Option<ProgramFile<'db>>,
+}
+
+impl<'db> ModuleMemberLookup<'db> {
     fn resolve_submodule(self, db: &'db dyn Db, name: &str) -> Option<Type<'db>> {
-        let importing_file = self.importing_file(db)?;
+        let importing_file = self.importing_file?;
         let relative_submodule_name = ModuleName::from_components([name])?;
-        let absolute_submodule_name = self.module(db).name(db).join(&relative_submodule_name);
+        let absolute_submodule_name = self.module.name(db).join(&relative_submodule_name);
         if !semantic_index(db, importing_file)
             .imported_modules()
             .contains(&absolute_submodule_name)
@@ -13048,7 +13076,7 @@ impl<'db> ModuleLiteralType<'db> {
         name: &str,
     ) -> MemberLookupResult<'db> {
         if let Some(file) = self
-            .module(db)
+            .module
             .file(db)
             .map(|file| ProgramFile::new(db, file, env.program(db)))
             && let Place::Defined(place) =
@@ -13098,7 +13126,7 @@ impl<'db> ModuleLiteralType<'db> {
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> MemberLookupResult<'db> {
-        let module = self.module(db);
+        let module = self.module;
         // `__dict__` is a very special member that is never overridden by module globals;
         // we should always look it up directly as an attribute on `types.ModuleType`,
         // never in the global scope of the module.
@@ -13138,7 +13166,7 @@ impl<'db> ModuleLiteralType<'db> {
         // import-path identity here while it's still observable.
         if let Place::Defined(defined) = place_and_qualifiers.place
             && let Type::SpecialForm(special) = defined.ty
-            && let Some(import_module) = self.module(db).known(db)
+            && let Some(import_module) = module.known(db)
         {
             let rewrapped = special.rewrap_for_import_module(name, import_module);
             if rewrapped != special {

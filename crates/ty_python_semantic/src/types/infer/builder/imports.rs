@@ -14,7 +14,7 @@ use crate::{
     },
     reachability::evaluate_reachability_with_cache,
     types::{
-        DeclaredType, ModuleLiteralType, Type,
+        DeclaredType, ModuleLiteralType, ModuleMemberLookup, Type,
         diagnostic::{
             IMPORT_NOT_FOUND, MISSING_DIRECT_DEPENDENCY, MISSING_MODULE_MEMBER,
             POSSIBLY_MISSING_IMPORT, hint_if_stdlib_attribute_exists_on_other_versions,
@@ -525,12 +525,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         };
 
-        let module_literal = ModuleLiteralType::new(
-            db,
-            module,
-            module.kind(db).is_package().then_some(self.program_file()),
-        );
-        let module_ty = Type::ModuleLiteral(module_literal);
+        let importing_file = module.kind(db).is_package().then_some(self.program_file());
+        let module_literal = || ModuleLiteralType::new(db, module, importing_file);
 
         let name = if let Some(star_import) = definition.kind(db).as_star_import() {
             self.index
@@ -547,9 +543,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         //
         // In nested scopes (e.g. function bodies), the module's global-scope definitions
         // are resolved independently, so there is no cycle risk and the lookup is safe.
-        let skip_self_referential_member_lookup = Some(self.file())
-            == module_literal.module(db).file(db)
-            && self.scope().file_scope_id(db).is_global();
+        let skip_self_referential_member_lookup =
+            Some(self.file()) == module.file(db) && self.scope().file_scope_id(db).is_global();
 
         // Although it isn't the runtime semantics, we go to some trouble to prioritize a submodule
         // over module `__getattr__`, because that's what other type checkers do.
@@ -557,7 +552,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // First try loading the requested attribute from the module.
         if !skip_self_referential_member_lookup {
-            let result = module_literal.static_member(db, self.program_environment(), name);
+            // The index records every ancestor of an explicit import. If the package is
+            // absent, no explicitly imported child can shadow one of its attributes.
+            // A missing attribute still falls back to submodule resolution below.
+            let lookup = ModuleMemberLookup {
+                module,
+                importing_file: importing_file
+                    .filter(|_| self.index.imported_modules().contains(&module_name)),
+            };
+            let result = lookup.static_member(db, self.program_environment(), name);
             let error = result.err();
             if let PlaceAndQualifiers {
                 place:
@@ -632,7 +635,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             if let Some(error) = error {
                 error.report_module_getattr_import_diagnostic(
                     &self.context,
-                    module_literal,
+                    module_literal(),
                     alias,
                     name,
                 );
@@ -686,7 +689,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 db,
                 self.program_file(),
                 diagnostic,
-                module_ty,
+                Type::ModuleLiteral(module_literal()),
                 name,
                 "resolving imports",
             );
