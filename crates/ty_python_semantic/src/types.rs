@@ -554,6 +554,13 @@ struct SpecializedSelf<'db> {
     result: BoundTypeVarInstance<'db>,
 }
 
+/// An ordinary substitution that can be reused across shared union members.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Substitution<'db> {
+    Single(BoundTypeVarInstance<'db>, Type<'db>),
+    Specialization(Specialization<'db>),
+}
+
 /// A [`TypeTransformer`] that is used in `apply_type_mapping` methods.
 ///
 /// Some recursive transformations visit the same type under more than one mapping mode within a
@@ -565,6 +572,9 @@ pub(crate) struct ApplyTypeMappingVisitor<'env, 'db> {
     /// Whether materialization also transforms type-variable bounds and defaults.
     materialize_typevar_bounds_and_defaults: bool,
     default: OnceCell<Box<TypeTransformer<'db, ApplyTypeMappingTag>>>,
+    specializing_union: Cell<bool>,
+    /// Nested unions left unchanged by an ordinary substitution.
+    unchanged_unions: RefCell<FxHashSet<(UnionType<'db>, Substitution<'db>)>>,
     /// A method's context, receiver, and return type often repeat the same `Self`.
     specialized_self: Cell<Option<SpecializedSelf<'db>>>,
     /// Transforms argument hints in contravariant positions, such as callback inputs.
@@ -592,6 +602,8 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
             materialize_typevar_bounds_and_defaults: true,
             default: OnceCell::default(),
             specialized_self: Cell::default(),
+            specializing_union: Cell::default(),
+            unchanged_unions: RefCell::default(),
             flipped_argument_transformer: OnceCell::default(),
             top_materialization: OnceCell::default(),
             bottom_materialization: OnceCell::default(),
@@ -10400,6 +10412,40 @@ impl<'db> Type<'db> {
         }
 
         let map = || self.map_type(db, type_mapping, tcx, visitor);
+        // Nested containers can share entire unions across alternatives. Visiting
+        // the same union for every path through the type can take exponential work.
+        // Reuse an unchanged union only outside recursion and without a contextual type.
+        if let Type::Union(union) = self
+            && let TypeMapping::ApplySpecialization(substitution) = type_mapping
+            && tcx == TypeContext::default()
+            && visitor.default.get().is_none()
+        {
+            let substitution = match *substitution {
+                ApplySpecialization::Single(
+                    typevar,
+                    replacement,
+                    generics::AliasPolicy::Preserve,
+                ) => Substitution::Single(typevar, replacement),
+                ApplySpecialization::Specialization {
+                    specialization,
+                    specialize_self_domain: false,
+                } => Substitution::Specialization(specialization),
+                _ => return map(),
+            };
+            let key = (union, substitution);
+            if visitor.unchanged_unions.borrow().contains(&key) {
+                return self;
+            }
+            // A single, flat union needs no cache allocation.
+            let nested = visitor.specializing_union.replace(true);
+            let mapped = map();
+            visitor.specializing_union.set(nested);
+            if nested && mapped == self && visitor.default.get().is_none() {
+                visitor.unchanged_unions.borrow_mut().insert(key);
+            }
+            return mapped;
+        }
+
         // Inferred types can share entire unions across multiple alternatives.
         // Materialize each shared union once per direction.
         if matches!(self, Type::Callable(_) | Type::FunctionLiteral(_))
