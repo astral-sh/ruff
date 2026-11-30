@@ -2094,6 +2094,12 @@ impl<'db> Signature<'db> {
         ));
         let visitor = ApplyTypeMappingVisitor::new(env);
         if self.return_ty == Type::TypeVar(self_typevar) {
+            // In a final class the solver can also specialize the caller's Self during a
+            // recursive call, including occurrences inside invariant argument types.
+            if matches!(bound, Type::NominalInstance(instance) if instance.class(db, env).is_final(db))
+            {
+                return None;
+            }
             // Keep the declared Self for constructor return normalization, which can use a
             // narrower instance. Mapping all parameters here would expand starred tuples
             // before argument matching and misplace required arguments after a variadic.

@@ -282,6 +282,11 @@ impl<'db> ConstructorBinding<'db> {
         // the constructed class, we need to check downstream constructors.
         callable.matching_overloads().any(|(_, overload)| {
             overload.return_ty == constructed_instance_type
+                // In a recursive call the solver can specialize the same Self that denotes
+                // the constructed instance. The declared return still guarantees an instance.
+                || (constructor_kind == ConstructorCallableKind::New
+                    && overload.signature.return_ty == constructed_instance_type
+                    && matches!(constructed_instance_type, Type::TypeVar(var) if var.typevar(db).is_self(db)))
                 || constructor_class_literal.is_some_and(|class_literal| {
                     constructor_returns_instance(db, env, class_literal, overload.return_ty)
                 })

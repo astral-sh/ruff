@@ -8,6 +8,7 @@ use std::convert::Infallible;
 use crate::place::{
     DefinedPlace, Definedness, Place, PlaceAndQualifiers, Provenance, PublicTypePolicy, TypeOrigin,
 };
+use crate::types::call::Bindings;
 use crate::types::class::KnownClass;
 use crate::types::enums::EnumComplement;
 use crate::types::{
@@ -1137,8 +1138,13 @@ impl<'db> IntersectionType<'db> {
         Self::new_internal(db, positive, negative, None)
     }
 
-    /// Preserve the exact class in `type[T] & <class 'C'>` when projecting to `T & C`.
-    pub(super) fn constructed_instance(self, db: &'db dyn Db, instance: Type<'db>) -> Type<'db> {
+    /// Preserve the exact receiver of a recursive constructor whose `Self` was bound eagerly.
+    pub(super) fn constructed_instance(
+        self,
+        db: &'db dyn Db,
+        instance: Type<'db>,
+        bindings: &Bindings<'db>,
+    ) -> Type<'db> {
         let Type::Intersection(projected) = instance else {
             return instance;
         };
@@ -1151,7 +1157,21 @@ impl<'db> IntersectionType<'db> {
         else {
             return instance;
         };
-        if cls.into_type_var().is_none() || class.generic_context(db).is_some() {
+        let Some(receiver) = cls.into_type_var() else {
+            return instance;
+        };
+        if !receiver.typevar(db).is_self(db)
+            || !bindings
+                .iter_flat()
+                .flat_map(|binding| binding.overloads())
+                .any(|overload| {
+                    let signature = &overload.signature;
+                    signature.return_ty == Type::TypeVar(receiver)
+                        && signature
+                            .generic_context
+                            .is_none_or(|context| !context.contains(db, receiver.identity(db)))
+                })
+        {
             return instance;
         }
         Type::Intersection(Self::new_internal(
@@ -1412,7 +1432,7 @@ impl<'db> IntersectionType<'db> {
         {
             return Type::instance(db, visitor.env, class.default_specialization(db));
         }
-        if type_mapping.is_structural() {
+        let mapped = if type_mapping.is_structural() {
             let positive = self
                 .positive(db)
                 .iter()
@@ -1455,7 +1475,20 @@ impl<'db> IntersectionType<'db> {
                 }
             }
             builder.build()
+        };
+        self.preserve_exact_constructor(db, mapped)
+    }
+
+    /// An identity mapping preserves the evidence from the class identity check.
+    fn preserve_exact_constructor(self, db: &'db dyn Db, mapped: Type<'db>) -> Type<'db> {
+        if let Type::Intersection(other) = mapped
+            && self.exact_constructor(db).is_some()
+            && self.positive(db) == other.positive(db)
+            && self.negative(db) == other.negative(db)
+        {
+            return Type::Intersection(self);
         }
+        mapped
     }
 
     /// Map a type transformation over all positive elements of the intersection. Leave the
@@ -1473,7 +1506,7 @@ impl<'db> IntersectionType<'db> {
         for ty in self.negative(db) {
             builder.add_negative_in_place(*ty);
         }
-        builder.build()
+        self.preserve_exact_constructor(db, builder.build())
     }
 
     /// Filter-map the positive members and intersect the results. Return `None` if no members

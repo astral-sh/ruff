@@ -2086,6 +2086,9 @@ class Base:
             accept(items)
             item = cls()
             reveal_type([item])  # revealed: list[Child]
+            assert item is not None
+            reveal_type([item])  # revealed: list[Child]
+            reveal_type([identity(item)])  # revealed: list[Child]
             typed: list[Self] = [cls()]
             return cls()
         if recurse and issubclass(cls, Child):
@@ -2096,6 +2099,50 @@ class Base:
 class Child(Base): ...
 
 def accept(items: list[Child]) -> None: ...
+def identity[T](item: T) -> T:
+    return item
+```
+
+### Class identity checks in a generic factory
+
+The list element retains the factory's type variable after a class identity check.
+
+```py
+class Base: ...
+class Child(Base): ...
+
+def make[T: Base](cls: type[T]) -> T:
+    if cls is Child:
+        items = [cls()]
+        reveal_type(items)  # revealed: list[T@make & Child]
+        return items[0]
+    return cls()
+```
+
+### Recursive constructors in final classes
+
+In a final class, a list of `Self` is valid where the constructor expects a list of instances of the
+declaring class. Recursive calls also check the initializer.
+
+```py
+from typing import Self, final
+
+@final
+class C:
+    def __new__(cls, children: list["C"] | None = None) -> Self:
+        if children is None:
+            items: list[Self] = []
+            return cls(items)
+        return object.__new__(cls)
+
+@final
+class D:
+    def __new__(cls, value: str | int) -> Self:
+        if isinstance(value, str):
+            return cls(0)  # error: [invalid-argument-type] "Argument to `D.__init__` is incorrect"
+        return object.__new__(cls)
+
+    def __init__(self, value: str) -> None: ...
 ```
 
 ### Non-instance `__new__` returns

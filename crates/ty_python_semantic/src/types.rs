@@ -7900,11 +7900,9 @@ impl<'db> Type<'db> {
                         bindings.has_only_constructor_items().then_some(bindings)
                     } =>
             {
+                let instance_type = intersection.constructed_instance(db, instance_type, &bindings);
                 bindings
-                    .with_constructed_instance_type(
-                        db,
-                        intersection.constructed_instance(db, instance_type),
-                    )
+                    .with_constructed_instance_type(db, instance_type)
                     .with_callable_type(self)
             }
 

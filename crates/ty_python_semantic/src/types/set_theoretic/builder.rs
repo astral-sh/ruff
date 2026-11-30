@@ -1885,6 +1885,11 @@ impl<'db> IntersectionBuilder<'db> {
             }
             // `(A & B & ~C) & (D & E & ~F)` -> `A & B & D & E & ~C & ~F`
             Type::Intersection(other) => {
+                if other.exact_constructor(db).is_some() {
+                    for inner in &mut self.intersections {
+                        inner.constructed_instance = Some(other);
+                    }
+                }
                 for pos in other.positive(db) {
                     self.add_positive_impl::<L>(*pos, seen_aliases)?;
                 }
@@ -2199,6 +2204,7 @@ fn simplify_intersection_pair_impl<'db>(
 struct InnerIntersectionBuilder<'db> {
     positive: FxOrderSet<Type<'db>>,
     negative: NegativeIntersectionElements<'db>,
+    constructed_instance: Option<IntersectionType<'db>>,
 }
 
 impl<'db> InnerIntersectionBuilder<'db> {
@@ -2909,6 +2915,12 @@ impl<'db> InnerIntersectionBuilder<'db> {
             (0, 0) => Type::object(),
             (1, 0) => self.positive[0],
             _ => {
+                if let Some(original) = self.constructed_instance
+                    && original.positive(db) == &self.positive
+                    && original.negative(db) == &self.negative
+                {
+                    return Type::Intersection(original);
+                }
                 self.positive.shrink_to_fit();
                 self.negative.shrink_to_fit();
                 Type::Intersection(IntersectionType::new(db, self.positive, self.negative))
