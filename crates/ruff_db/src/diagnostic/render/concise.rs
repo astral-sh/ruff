@@ -1,5 +1,9 @@
+use std::borrow::Cow;
+
+use ruff_notebook::NotebookIndex;
+
 use crate::diagnostic::{
-    Diagnostic, DisplayDiagnosticConfig, Severity,
+    Diagnostic, DiagnosticSource, DisplayDiagnosticConfig, Severity, UnifiedFile,
     stylesheet::{DiagnosticStylesheet, fmt_styled, fmt_with_hyperlink},
 };
 
@@ -8,6 +12,18 @@ use super::{FileResolver, Renderer};
 pub struct ConciseRenderer<'a> {
     resolver: &'a dyn FileResolver,
     config: &'a DisplayDiagnosticConfig,
+}
+
+/// Rendering data cached for the most recent file in a batch of concise diagnostics.
+///
+/// Diagnostics usually arrive in file order, so a single entry covers the common case.
+/// The renderer compares [`UnifiedFile`] values because two snapshots with the same
+/// path can map the same byte offset to different lines.
+struct CurrentFile<'a> {
+    file: &'a UnifiedFile,
+    path: Cow<'a, str>,
+    /// Loaded on the first span with a range. Whole-file spans need only the path.
+    source: Option<(DiagnosticSource, Option<NotebookIndex>)>,
 }
 
 impl<'a> ConciseRenderer<'a> {
@@ -25,27 +41,36 @@ impl Renderer for ConciseRenderer<'_> {
         };
 
         let sep = fmt_styled(":", stylesheet.separator);
+        let mut current: Option<CurrentFile<'_>> = None;
         for diag in diagnostics {
             if self.config.is_canceled() {
                 return Ok(());
             }
 
-            if let Some(span) = diag.primary_span() {
-                write!(
-                    f,
-                    "{path}",
-                    path = fmt_styled(
-                        span.file().relative_path(self.resolver).to_string_lossy(),
-                        stylesheet.emphasis
-                    )
-                )?;
+            if let Some(span) = diag.primary_span_ref() {
+                let file = span.file();
+                let current = match &mut current {
+                    Some(current) if current.file == file => current,
+                    _ => current.insert(CurrentFile {
+                        file,
+                        path: file.relative_path(self.resolver).to_string_lossy(),
+                        source: None,
+                    }),
+                };
+                write!(f, "{}", fmt_styled(&current.path, stylesheet.emphasis))?;
                 if let Some(range) = span.range() {
-                    let diagnostic_source = span.file().diagnostic_source(self.resolver);
+                    let (diagnostic_source, notebook_index) =
+                        current.source.get_or_insert_with(|| {
+                            (
+                                file.diagnostic_source(self.resolver),
+                                self.resolver.notebook_index(file),
+                            )
+                        });
                     let start = diagnostic_source
                         .as_source_code()
                         .line_column(range.start());
 
-                    if let Some(notebook_index) = self.resolver.notebook_index(span.file()) {
+                    if let Some(notebook_index) = notebook_index {
                         write!(
                             f,
                             "{sep}cell {cell}{sep}{line}{sep}{col}",
