@@ -77,6 +77,11 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// and initializes it in the function body, which may not be what the user intended,
 /// as described above.
 ///
+/// Additionally, when a function has multiple mutable parameter defaults, the
+/// `if <param> is None:` blocks are inserted in reverse parameter order. This can
+/// change evaluation order if defaults have side effects or depend on earlier
+/// parameters.
+///
 /// ## References
 /// - [Python documentation: Default Argument Values](https://docs.python.org/3/tutorial/controlflow.html#default-argument-values)
 #[derive(ViolationMetadata)]
