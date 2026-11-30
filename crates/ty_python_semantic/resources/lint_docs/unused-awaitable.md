@@ -1,7 +1,6 @@
 ## What it does
 
-Checks for awaitable objects (such as coroutines) used as expression statements without being
-awaited.
+Checks for coroutines that are used as expression statements without being awaited.
 
 ## Why is this bad?
 
