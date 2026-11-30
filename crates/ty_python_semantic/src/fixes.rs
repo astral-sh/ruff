@@ -76,6 +76,12 @@ const MAX_ITERATIONS: usize = 10;
 
 /// Applies all fixes for the given fix mode.
 ///
+/// A fix in one file can depend on uncommitted edits to another. For example,
+/// an edit to `a.py` can make an ignore in `b.py` redundant, so a later iteration
+/// removes it. If the fixes in `a.py` fail to converge or the write to `a.py`
+/// fails, only the edits to `a.py` are reverted. The next project check reports
+/// the error in `b.py` but does not restore the ignore.
+///
 /// `check_file` is a separate parameter so that tests can easily mock out a file's diagnostics.
 fn fix_all<F>(
     db: &mut dyn Db,
@@ -209,7 +215,7 @@ where
             }
 
             match result {
-                CheckResult::Checked { mut file, fixes } => {
+                CheckResult::Checked { file, fixes } => {
                     source_texts.stage(file.file);
 
                     if fixes.is_empty() {
@@ -223,8 +229,10 @@ where
                             fix_mode,
                             file.diagnostics(),
                         );
-                        file.push_diagnostic(diagnostic);
-                        completed.push(file.into_fixed());
+
+                        // Writing these edits in watch mode could trigger the same fixes indefinitely.
+                        source_texts.revert(db, file.file);
+                        diagnostics.push(diagnostic);
                         continue;
                     }
 
@@ -669,15 +677,14 @@ impl SourceTexts {
         }
     }
 
-    /// Revert `file` back to its original source text.
-    ///
-    /// ## Panics
-    /// If `file` has no override.
+    /// Discard all edits to `file` and restore its original source text.
     fn revert(&mut self, db: &mut dyn Db, file: File) {
         let Some(original) = self.originals.remove(&file) else {
             return;
         };
 
+        self.staged_changes.remove(&file);
+        self.unstaged_changes.remove(&file);
         file.set_source_text_override(db).to(Some(original));
     }
 
@@ -821,6 +828,7 @@ where
 #[cfg(test)]
 mod tests {
     use insta::assert_snapshot;
+    use ruff_db::Db as _;
     use ruff_db::cancellation::CancellationTokenSource;
     use ruff_db::diagnostic::render::{FullRenderer, Renderer};
     use ruff_db::diagnostic::{
@@ -1688,40 +1696,34 @@ class B(A):
         );
     }
 
-    /// Tests that the `fix_all` doesn't end up in an infinite loop
-    /// if the fixes never converge and that it emits a diagnostic in that case.
+    /// Only discard edits to files whose fixes fail to converge.
     #[test]
     fn fix_non_convergence() {
         const LINT_ID: DiagnosticId = DiagnosticId::lint("unsatisfiable-lint");
 
         let mut db = TestDbBuilder::new()
-            .with_file("test.py", "a = 10")
+            .with_file("fixed.py", "c = 10")
+            .with_file("cycling.py", "c = 10")
             .build()
             .unwrap();
 
-        let file = system_path_to_file(&db, "test.py").unwrap();
+        let fixed = system_path_to_file(&db, "fixed.py").unwrap();
+        let cycling = system_path_to_file(&db, "cycling.py").unwrap();
 
-        // For this test, we intentionally keep renaming a variable form `a` -> `b` and
-        // from `b` -> `a`. This ensures that the fix never converges.
+        // Both files rename `c` to `a`. Only cycling.py keeps alternating between
+        // `a` and `b`, so no iteration can restore its original contents.
         let check_file = |db: &dyn Db, file: File| {
             let text = source_text(db, file);
+            if file == fixed && text.starts_with('a') {
+                return Vec::new();
+            }
 
-            let message = if text.contains('a') {
-                "Variable `a` should be named `b`."
-            } else {
-                "Variable `b` should be named `a`."
-            };
-
-            let mut diag = Diagnostic::new(LINT_ID, Severity::Warning, message);
-
+            let new_name = if text.starts_with('a') { "b" } else { "a" };
             let variable_range = TextRange::new(TextSize::new(0), TextSize::new(1));
-
+            let mut diag = Diagnostic::new(LINT_ID, Severity::Warning, "Rename the variable");
             diag.annotate(Annotation::primary(
                 Span::from(file).with_range(variable_range),
             ));
-
-            let new_name = if text.contains('a') { "b" } else { "a" };
-
             diag.set_fix(Fix::safe_edit(Edit::range_replacement(
                 new_name.to_string(),
                 variable_range,
@@ -1730,7 +1732,8 @@ class B(A):
             vec![diag]
         };
 
-        let initial_diagnostics = check_file(&db, file);
+        let mut initial_diagnostics = check_file(&db, fixed);
+        initial_diagnostics.extend(check_file(&db, cycling));
 
         let cancellation_token_source = CancellationTokenSource::new();
         let fixes = fix_all(
@@ -1742,26 +1745,26 @@ class B(A):
         )
         .expect("operation never gets cancelled");
 
-        // Returns two diagnostic: One is the not fixed diagnostic, the other a fatal diagnostic
-        // making the user aware of the non convergence.
-        let [convergence_diagnostic, diagnostic] = &*fixes.diagnostics else {
-            panic!(
-                "Expected `fix_all` to return two diagnostics but it returned  {}",
-                fixes.diagnostics.len()
-            );
+        assert_eq!(fixes.count, 1);
+        let [convergence_diagnostic, original] = fixes.diagnostics.as_slice() else {
+            panic!("Expected the convergence error and the original diagnostic");
         };
-
-        assert_eq!(diagnostic.id(), LINT_ID);
-        assert_eq!(
-            diagnostic.headline_message(),
-            "Variable `a` should be named `b`."
-        );
-
+        assert_eq!(original.id(), LINT_ID);
         assert_eq!(convergence_diagnostic.id(), DiagnosticId::InternalError);
         assert_snapshot!(convergence_diagnostic.headline_message(), @"Fixes failed to converge after 10 iterations.");
 
-        // It should keep the source text from the last allowed fix iteration.
-        assert_eq!(&*source_text(&db, file), "a = 10");
+        assert_eq!(&*source_text(&db, cycling), "c = 10");
+        let metadata = db
+            .system()
+            .path_metadata(SystemPath::new("cycling.py"))
+            .unwrap();
+        assert_eq!(metadata.revision(), cycling.revision(&db));
+
+        let written = db
+            .system()
+            .read_to_string(SystemPath::new("fixed.py"))
+            .unwrap();
+        assert_eq!(written, "a = 10");
     }
 
     /// Tests that `fix_all` reverts fixes that introduce a syntax error.
