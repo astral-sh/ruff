@@ -24,7 +24,7 @@ enum BinaryExpressionOperandTypes<'db> {
     TypedDictResult(Type<'db>),
 }
 
-pub(super) type BinaryExpressionVisitor<'db> =
+type BinaryExpressionVisitor<'db> =
     CycleDetector<'db, ast::Operator, (Type<'db>, ast::Operator, Type<'db>), Option<Type<'db>>, 1>;
 
 fn is_union_type_operand(ty: Type<'_>) -> bool {
