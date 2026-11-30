@@ -8957,9 +8957,10 @@ Removed in [0.0.100](https://github.com/astral-sh/ty/releases/tag/0.0.100).
 
 **Why was this rule removed?**
 
-Use [`single-overload`](#single-overload), [`inconsistent-overload-decorator`](#inconsistent-overload-decorator), [`misplaced-overload-decorator`](#misplaced-overload-decorator), [`missing-overload-implementation`](#missing-overload-implementation), or [`inconsistent-overload-implementation`](#inconsistent-overload-implementation).
+This rule has been split into multiple focussed rules with different severities.
 
-Overload declarations and their implementations now have separate rules.
+Use [`single-overload`](#single-overload), [`inconsistent-overload-decorator`](#inconsistent-overload-decorator), [`misplaced-overload-decorator`](#misplaced-overload-decorator),
+[`missing-overload-implementation`](#missing-overload-implementation), and/or [`inconsistent-overload-implementation`](#inconsistent-overload-implementation) instead.
 
 ### `invalid-type-guard-call`
 
@@ -8969,19 +8970,10 @@ Removed in [0.0.60](https://github.com/astral-sh/ty/releases/tag/0.0.60).
 
 Type guard calls without a narrowing target are valid and have no narrowing effect.
 
-**What it does**
+**What it did**
 
 
-Checks for type guard function calls without a valid target.
-
-**Why is this bad?**
-
-
-The first non-keyword non-variadic argument to a type guard function
-is its target and must map to a symbol.
-
-Starred (`is_str(*a)`), literal (`is_str(42)`) and other non-symbol-like
-expressions are invalid as narrowing targets.
+Checked for type guard function calls without a valid target.
 
 **Examples**
 
@@ -9012,7 +9004,9 @@ Removed in [0.0.108](https://github.com/astral-sh/ty/releases/tag/0.0.108).
 
 **Why was this rule removed?**
 
-Use [`mismatched-enum-name`](#mismatched-enum-name), [`mismatched-namedtuple-name`](#mismatched-namedtuple-name), [`mismatched-newtype-name`](#mismatched-newtype-name), [`mismatched-paramspec-name`](#mismatched-paramspec-name), [`mismatched-type-alias-name`](#mismatched-type-alias-name), [`mismatched-typeddict-name`](#mismatched-typeddict-name), [`mismatched-typevar-name`](#mismatched-typevar-name), and/or [`mismatched-typevartuple-name`](#mismatched-typevartuple-name).
+This rule has been split into a separate rule for each kind of type.
 
-Name mismatches now have a separate rule for each kind of type.
+Use [`mismatched-enum-name`](#mismatched-enum-name), [`mismatched-namedtuple-name`](#mismatched-namedtuple-name), [`mismatched-newtype-name`](#mismatched-newtype-name),
+[`mismatched-paramspec-name`](#mismatched-paramspec-name), [`mismatched-type-alias-name`](#mismatched-type-alias-name), [`mismatched-typeddict-name`](#mismatched-typeddict-name),
+[`mismatched-typevar-name`](#mismatched-typevar-name), and/or [`mismatched-typevartuple-name`](#mismatched-typevartuple-name) instead.
 

@@ -753,14 +753,14 @@ declare_lint! {
 }
 
 declare_lint! {
-    /// Name mismatches now have a separate rule for each kind of type.
+    /// Use `mismatched-enum-name`, `mismatched-namedtuple-name`, `mismatched-newtype-name`,
+    /// `mismatched-paramspec-name`, `mismatched-type-alias-name`, `mismatched-typeddict-name`,
+    /// `mismatched-typevar-name`, and/or `mismatched-typevartuple-name` instead.
     static MISMATCHED_TYPE_NAME = {
         summary: "detects functional typing definitions whose declared name does not match the assigned variable",
         status: LintStatus::removed(
             "0.0.108",
-            "Use `mismatched-enum-name`, `mismatched-namedtuple-name`, `mismatched-newtype-name`, \
-             `mismatched-paramspec-name`, `mismatched-type-alias-name`, `mismatched-typeddict-name`, \
-             `mismatched-typevar-name`, and/or `mismatched-typevartuple-name`.",
+            "This rule has been split into a separate rule for each kind of type.",
         ),
         default_level: Level::Warn,
     }
@@ -1742,13 +1742,13 @@ declare_lint! {
 }
 
 declare_lint! {
-    /// Overload declarations and their implementations now have separate rules.
+    /// Use `single-overload`, `inconsistent-overload-decorator`, `misplaced-overload-decorator`,
+    /// `missing-overload-implementation`, and/or `inconsistent-overload-implementation` instead.
     static INVALID_OVERLOAD = {
         summary: "detects invalid `@overload` usages",
         status: LintStatus::removed(
             "0.0.100",
-            "Use `single-overload`, `inconsistent-overload-decorator`, `misplaced-overload-decorator`, \
-             `missing-overload-implementation`, or `inconsistent-overload-implementation`.",
+            "This rule has been split into multiple focussed rules with different severities.",
         ),
         default_level: Level::Error,
     }
