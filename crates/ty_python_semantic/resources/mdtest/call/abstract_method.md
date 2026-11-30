@@ -122,6 +122,23 @@ class Foo(ABC):
 Foo.method()
 ```
 
+## Recursive call in a raised exception
+
+Checking the module-level call requires classifying the method's body. The recursive call has type
+`NotImplementedError`, so ty treats the body as trivial and reports both calls.
+
+```py
+from abc import ABC, abstractmethod
+
+class Foo(ABC):
+    @staticmethod
+    @abstractmethod
+    def method() -> NotImplementedError:
+        raise Foo.method()  # error: [abstract-method-call]
+
+Foo.method()  # error: [abstract-method-call]
+```
+
 ## Concrete subclass calling inherited abstract classmethod
 
 ```py
@@ -221,6 +238,25 @@ class P(Protocol):
 
 # error: [abstract-method-call] "Cannot call `method` on class object"
 P.method()
+```
+
+## Recursive calls in protocol methods
+
+The only call to each method is inside its own body. The return annotation on `implicit` tells ty
+that the raised exception has type `NotImplementedError`, making the method implicitly abstract.
+
+```py
+from typing import Protocol
+
+class P(Protocol):
+    @staticmethod
+    def unannotated():
+        raise P.unannotated()  # no diagnostic
+
+    @classmethod
+    def implicit(cls) -> NotImplementedError:
+        """Raise an error."""
+        raise P.implicit()  # error: [abstract-method-call]
 ```
 
 ## Abstract classmethod defined in stub file

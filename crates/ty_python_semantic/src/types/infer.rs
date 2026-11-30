@@ -552,23 +552,30 @@ pub(crate) fn infer_scope_types_impl<'db>(
         tracing::trace_span!("infer_scope_types", scope=?scope.as_id(), ?python_file).entered();
 
     let module = parsed_module(db, python_file).load(db);
-
-    // Using the index here is fine because the code below depends on the AST anyway.
-    // The isolation of the query is by the return inferred types.
-    let index = semantic_index(db, program_file);
-
     let env = ProgramEnvironment::from_file(program_file);
+    TypeInferenceBuilder::for_scope(db, &env, scope, tcx, &module).finish_scope()
+}
 
-    TypeInferenceBuilder::new(
-        db,
-        &env,
-        InferenceRegion::Scope(scope, tcx),
-        python_file.file(db),
-        program_file,
-        index,
-        &module,
-    )
-    .finish_scope()
+/// The results of checking a function body that are needed for file diagnostics.
+#[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+pub(super) struct FunctionBodyCheck<'db> {
+    pub(super) diagnostics: TypeCheckDiagnostics,
+    pub(super) legacy_aliases: Box<[Definition<'db>]>,
+}
+
+/// Check a function with a return annotation and no nested scopes. Tracking the check
+/// per function lets Salsa reuse it when a dependency of a different body changes.
+/// Expression lookups can still request [`infer_complete_scope_types`] on demand.
+#[salsa::tracked(returns(as_deref), heap_size=ruff_memory_usage::heap_size)]
+pub(super) fn check_function_body<'db>(
+    db: &'db dyn Db,
+    scope: ScopeId<'db>,
+) -> Option<Box<FunctionBodyCheck<'db>>> {
+    let file = scope.program_file(db);
+    let module = parsed_module(db, file.python_file(db)).load(db);
+    let env = ProgramEnvironment::from_file(file);
+    TypeInferenceBuilder::for_scope(db, &env, scope, TypeContext::default(), &module)
+        .finish_function_check()
 }
 
 /// Infer all types for an [`Expression`] (including sub-expressions).
