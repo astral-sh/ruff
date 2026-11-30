@@ -355,7 +355,15 @@ pub struct GenericContext<'db> {
     pub(crate) program: Program<'db>,
 
     #[returns(ref)]
-    variables_inner: FxOrderMap<BoundTypeVarIdentity<'db>, BoundTypeVarInstance<'db>>,
+    variables_inner: FxOrderMap<BoundTypeVarIdentity<'db>, GenericParameter<'db>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+pub struct GenericParameter<'db> {
+    variable: BoundTypeVarInstance<'db>,
+    /// Record only the immutable declaration. Inferring variance while constructing a
+    /// generic context could resolve recursive annotations in a different order.
+    explicit_variance: Option<TypeVarVariance>,
 }
 
 pub(super) fn walk_generic_context<'db, V: TypeVisitor<'db> + ?Sized>(
@@ -479,7 +487,13 @@ impl<'db> GenericContext<'db> {
     ) -> Self {
         let mut variables = type_params
             .into_iter()
-            .map(|variable| (variable.identity(db), variable))
+            .map(|variable| {
+                let parameter = GenericParameter {
+                    variable,
+                    explicit_variance: variable.typevar(db).explicit_variance(db),
+                };
+                (variable.identity(db), parameter)
+            })
             .collect::<FxOrderMap<_, _>>();
         assert!(!variables.is_empty(), "a generic context must be nonempty");
         variables.shrink_to_fit();
@@ -494,10 +508,7 @@ impl<'db> GenericContext<'db> {
         Self::from_typevar_instances_in_program(
             db,
             program,
-            self.variables_inner(db)
-                .values()
-                .chain(other.variables_inner(db).values())
-                .copied(),
+            self.variables(db).chain(other.variables(db)),
         )
     }
 
@@ -551,7 +562,9 @@ impl<'db> GenericContext<'db> {
         self,
         db: &'db dyn Db,
     ) -> impl ExactSizeIterator<Item = BoundTypeVarInstance<'db>> + Clone {
-        self.variables_inner(db).values().copied()
+        self.variables_inner(db)
+            .values()
+            .map(|parameter| parameter.variable)
     }
 
     pub(super) fn variable_index(
@@ -1273,18 +1286,19 @@ impl<'db> Specialization<'db> {
     fn map_types(
         self,
         db: &'db dyn Db,
-        mut map: impl FnMut(usize, BoundTypeVarInstance<'db>, Type<'db>) -> Type<'db>,
+        mut map: impl FnMut(usize, GenericParameter<'db>, Type<'db>) -> Type<'db>,
     ) -> Cow<'db, [Type<'db>]> {
         let types = self.types(db);
         let mut mapped_types: Option<Vec<Type<'db>>> = None;
 
-        for (index, (typevar, ty)) in self
+        for (index, (parameter, ty)) in self
             .generic_context(db)
-            .variables(db)
+            .variables_inner(db)
+            .values()
             .zip(types.iter().copied())
             .enumerate()
         {
-            let mapped_ty = map(index, typevar, ty);
+            let mapped_ty = map(index, *parameter, ty);
             if let Some(mapped_types) = &mut mapped_types {
                 mapped_types.push(mapped_ty);
             } else if mapped_ty != ty {
@@ -1305,11 +1319,11 @@ impl<'db> Specialization<'db> {
     /// materialize the member in either direction without losing that bound.
     pub(super) fn with_typevar_bounds(self, db: &'db dyn Db) -> Self {
         let env = ProgramEnvironment::from_program(self.generic_context(db).program(db));
-        let types = self.map_types(db, |_, typevar, ty| {
+        let types = self.map_types(db, |_, parameter, ty| {
             if !any_over_type_expanding_aliases(db, &env, ty, |ty| ty.is_dynamic()) {
                 return ty;
             }
-            let Some(upper_bound) = typevar.top_materialized_upper_bound(db) else {
+            let Some(upper_bound) = parameter.variable.top_materialized_upper_bound(db) else {
                 return ty;
             };
             IntersectionType::from_two_elements(db, &env, ty, upper_bound)
@@ -1468,12 +1482,15 @@ impl<'db> Specialization<'db> {
         }
 
         let mut new_materialization_kind = self.materialization_kind(db);
-        let types = self.map_types(db, |i, typevar, ty| {
+        let types = self.map_types(db, |i, parameter, ty| {
             let tcx = TypeContext::preference(tcx.get(i).copied());
             if type_mapping.is_structural() {
                 return ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor);
             }
-            match (typevar.variance(db), type_mapping) {
+            let variance = parameter
+                .explicit_variance
+                .unwrap_or_else(|| parameter.variable.variance(db));
+            match (variance, type_mapping) {
                 (
                     TypeVarVariance::Invariant,
                     TypeMapping::ApplySpecializationWithMaterialization {
@@ -1601,7 +1618,8 @@ impl<'db> Specialization<'db> {
             return self;
         }
         let mut has_unsimplified_dynamic_typevar = false;
-        let types = self.map_types(db, |_, bound_typevar, vartype| {
+        let types = self.map_types(db, |_, parameter, vartype| {
+            let bound_typevar = parameter.variable;
             let variance = specialization_variance(db, bound_typevar);
             // Recomputing the top materialization doubles the work at each covariant layer.
             let top_materialization =
@@ -3040,12 +3058,12 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
             .generic_context
             .variables_inner(db)
             .iter()
-            .map(|(identity, variable)| {
+            .map(|(identity, parameter)| {
                 inference
                     .merged_types
                     .get(identity)
                     .copied()
-                    .or_else(|| choose(*variable, None))
+                    .or_else(|| choose(parameter.variable, None))
             });
         self.generic_context.specialize_recursive(db, types)
     }
@@ -3337,9 +3355,10 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         // TODO: This is a solution-level projection. A more principled version would live in the
         // constraint-set solution extraction layer, taking an explicit domain of typevars to solve
         // for and existentially quantifying away the other typevars in that domain.
-        for (identity, variable) in generic_context.variables_inner(db) {
+        for (identity, parameter) in generic_context.variables_inner(db) {
             if let Some(ty) = inference.merged_types.get_mut(identity) {
-                *ty = self.remove_inferable_typevar_artifacts_from_solution(*variable, *ty);
+                *ty =
+                    self.remove_inferable_typevar_artifacts_from_solution(parameter.variable, *ty);
             }
         }
 
@@ -3564,7 +3583,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         generic_context
             .variables_inner(db)
             .iter()
-            .filter_map(|(identity, variable)| {
+            .filter_map(|(identity, GenericParameter { variable, .. })| {
                 let mapped_ty = types
                     .get_mut(identity)
                     .map(|accumulator| accumulator.get_or_build(db, self.env));
@@ -3602,7 +3621,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         let db = self.db;
         // Check every binding against the original map so recovery is independent of iteration order.
         let mut replacements = Vec::new();
-        for (&identity, variable) in self.generic_context.variables_inner(db) {
+        for (&identity, parameter) in self.generic_context.variables_inner(db) {
             let Some(&ty) = types.get(&identity) else {
                 continue;
             };
@@ -3616,7 +3635,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
             {
                 retained
             } else {
-                variable.unknown_value(db, self.env)
+                parameter.variable.unknown_value(db, self.env)
             };
             replacements.push((identity, replacement));
         }
@@ -3631,7 +3650,9 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         generic_context
             .variables_inner(db)
             .iter()
-            .map(|(&identity, variable)| (identity, variable.unknown_value(db, self.env)))
+            .map(|(&identity, parameter)| {
+                (identity, parameter.variable.unknown_value(db, self.env))
+            })
             .collect()
     }
 
