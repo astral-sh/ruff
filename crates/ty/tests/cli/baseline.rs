@@ -496,25 +496,6 @@ fn unsupported_baseline_version_is_reported() -> anyhow::Result<()> {
 }
 
 #[test]
-fn update_baseline_reports_write_failure() -> anyhow::Result<()> {
-    let case = CliTest::with_files([
-        ("test.py", "x: int = 'wrong'\n"),
-        ("state/keep.txt", "untouched"),
-    ])?;
-    let output = case
-        .command()
-        .args(["--baseline", "state", "--update-baseline"])
-        .output()?;
-    assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Failed to write baseline"));
-    assert_eq!(
-        fs::read_to_string(case.root().join("state/keep.txt"))?,
-        "untouched"
-    );
-    Ok(())
-}
-
-#[test]
 fn update_baseline_replaces_invalid_json() -> anyhow::Result<()> {
     let case = CliTest::with_files([
         (

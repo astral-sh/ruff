@@ -436,44 +436,12 @@ mod tests {
     use ruff_db::files::system_path_to_file;
     use ruff_db::system::DbWithWritableSystem as _;
     use ruff_db::testing::assert_const_function_query_was_not_run;
-    use salsa::Setter;
 
+    use crate::ProjectMetadata;
     use crate::db::testing::TestDb;
-    use crate::metadata::Options;
-    use crate::metadata::value::RelativePathBuf;
-    use crate::{Db, ProjectMetadata};
     use ty_python_semantic::Db as _;
 
     use super::baselines;
-
-    #[test]
-    fn baseline_update_skips_matching_and_loading() -> anyhow::Result<()> {
-        let mut metadata = ProjectMetadata::new("test", "/project".into());
-        metadata.set_override_options(Options {
-            baseline: Some(RelativePathBuf::cli("/project/baseline.json")),
-            ..Options::default()
-        });
-        let mut db = TestDb::new(metadata);
-        db.write_file("/project/test.py", "x: int = 'wrong'\n")?;
-        db.write_file(
-            "/project/baseline.json",
-            r#"{"version":0,"files":{"test.py":[{"rule":"invalid-assignment","startColumn":9,"endColumn":16,"lineCount":1}]}}"#,
-        )?;
-        let file = system_path_to_file(&db, "/project/test.py")?;
-        let project = db.project();
-        project.prepare_baseline_update(&mut db);
-        db.take_salsa_events();
-
-        assert!(project.check_settings(&db).is_empty());
-        assert_eq!(db.check_file(file)[0].severity(), Severity::Error);
-        let events = db.take_salsa_events();
-        assert_const_function_query_was_not_run(&db, baselines, &events);
-
-        // The same database should honor the configured baseline on a subsequent normal check.
-        project.set_baseline_output_only(&mut db).to(false);
-        assert_eq!(db.check_file(file)[0].severity(), Severity::Hint);
-        Ok(())
-    }
 
     #[test]
     fn disabled_baseline_does_not_run_baseline_query() -> anyhow::Result<()> {

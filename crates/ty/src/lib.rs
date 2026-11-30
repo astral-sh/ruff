@@ -227,7 +227,11 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
     // never feed it back to the database. Watch mode updates inputs incrementally, fix modes apply
     // source-text overrides, and memory reports measure the database without this optimization, so
     // they must keep the inputs mutable.
-    if !watch && !matches!(mode, MainLoopMode::Fix(_)) && memory_report.is_none() {
+    let freeze_inputs = match mode {
+        MainLoopMode::Check | MainLoopMode::UpdateBaseline => !watch && memory_report.is_none(),
+        MainLoopMode::Fix(_) => false,
+    };
+    if freeze_inputs {
         db.freeze();
     }
 
