@@ -17,6 +17,7 @@ use smallvec::SmallVec;
 
 use crate::ast_ids::ScopedUseId;
 use crate::definition::{Definition, DefinitionCategory};
+use crate::member::ScopedMemberId;
 use crate::place::{PlaceExprRef, ScopedPlaceId};
 use crate::predicate::{Predicate, PredicateOrLiteral, ScopedPredicateId};
 use crate::reachability_constraints::ScopedReachabilityConstraintId;
@@ -99,12 +100,62 @@ enum Op {
     LoopBack(LoopHeaderId, ScopedDefinitionId, u32),
 }
 
+/// Most operations address a single scope-local slot. Store these in two
+/// bytes. A wide marker consumes the next full operation, so large IDs and
+/// uncommon operations need no special handling in the evaluator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize)]
+enum Step {
+    Symbol(u8),
+    Member(u8),
+    ReadSymbol(u8),
+    ReadMember(u8),
+    Capture(u8),
+    UseCapture(u8),
+    Save,
+    Restore(u8),
+    Merge(u8),
+    Wide,
+}
+
+impl Step {
+    fn compact(op: Op) -> Option<Self> {
+        Some(match op {
+            Op::Place(ScopedPlaceId::Symbol(id)) => Self::Symbol(id.as_u32().try_into().ok()?),
+            Op::Place(ScopedPlaceId::Member(id)) => Self::Member(id.as_u32().try_into().ok()?),
+            Op::Use(ScopedPlaceId::Symbol(id)) => Self::ReadSymbol(id.as_u32().try_into().ok()?),
+            Op::Use(ScopedPlaceId::Member(id)) => Self::ReadMember(id.as_u32().try_into().ok()?),
+            Op::Capture(id) => Self::Capture(id.as_u32().try_into().ok()?),
+            Op::UseCapture(id) => Self::UseCapture(id.as_u32().try_into().ok()?),
+            Op::Branch(BranchOp::Save) => Self::Save,
+            Op::Branch(BranchOp::Restore(id)) => Self::Restore(id.try_into().ok()?),
+            Op::Branch(BranchOp::Merge(id)) => Self::Merge(id.try_into().ok()?),
+            _ => return None,
+        })
+    }
+
+    fn expand(self, wide: &mut std::slice::Iter<'_, Op>) -> Op {
+        match self {
+            Self::Symbol(id) => Op::Place(ScopedSymbolId::from_u32(id.into()).into()),
+            Self::Member(id) => Op::Place(ScopedMemberId::from_u32(id.into()).into()),
+            Self::ReadSymbol(id) => Op::Use(ScopedSymbolId::from_u32(id.into()).into()),
+            Self::ReadMember(id) => Op::Use(ScopedMemberId::from_u32(id.into()).into()),
+            Self::Capture(id) => Op::Capture(ScopedSymbolId::from_u32(id.into())),
+            Self::UseCapture(id) => Op::UseCapture(CaptureId::from_u32(id.into())),
+            Self::Save => Op::Branch(BranchOp::Save),
+            Self::Restore(id) => Op::Branch(BranchOp::Restore(id.into())),
+            Self::Merge(id) => Op::Branch(BranchOp::Merge(id.into())),
+            Self::Wide => *wide.next().expect("wide operation"),
+        }
+    }
+}
+
 /// Keep variable-length operands and tracked handles out of the common
 /// instruction. Definitions and place lists are consumed in source-walk order.
 #[derive(Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct Graph<'db> {
     kind: ScopeKind,
-    ops: Vec<Op>,
+    steps: Vec<Step>,
+    wide: Vec<Op>,
     definitions: Vec<Definition<'db>>,
     predicates: Vec<Predicate<'db>>,
     places: Vec<ScopedPlaceId>,
@@ -112,6 +163,14 @@ pub(crate) struct Graph<'db> {
 }
 
 impl<'db> Graph<'db> {
+    fn push(&mut self, op: Op) {
+        let step = Step::compact(op).unwrap_or_else(|| {
+            self.wide.push(op);
+            Step::Wide
+        });
+        self.steps.push(step);
+    }
+
     /// Apply the operations in lexical visitation order. Predicates have
     /// scope-local IDs and can be installed before any of their atoms are used.
     fn evaluate(&self, branches: &mut BranchReplay) -> Evaluation<'db> {
@@ -127,7 +186,9 @@ impl<'db> Graph<'db> {
         }
         let mut definitions = self.definitions.iter().copied();
         let mut places = self.places.as_slice();
-        for &op in &self.ops {
+        let mut wide = self.wide.iter();
+        for step in &self.steps {
+            let op = step.expand(&mut wide);
             if let Op::Branch(branch) = op {
                 branches.apply(branch, &mut state.map);
                 continue;
@@ -146,7 +207,7 @@ impl<'db> Graph<'db> {
             };
             state.apply(op, definition, operands);
         }
-        debug_assert!(definitions.len() == 0 && places.is_empty());
+        debug_assert!(definitions.len() == 0 && places.is_empty() && wide.len() == 0);
         state
     }
 }
@@ -270,7 +331,8 @@ impl<'db> FlowBuilder<'db> {
             stub_parameters: None,
             graph: Graph {
                 kind,
-                ops: Vec::new(),
+                steps: Vec::new(),
+                wide: Vec::new(),
                 definitions: Vec::new(),
                 places: Vec::new(),
                 predicates: Vec::new(),
@@ -307,16 +369,11 @@ impl<'db> FlowBuilder<'db> {
     }
 
     /// Publish the scope inputs or the map already needed by the lexical pass.
-    pub(crate) fn finish(mut self: Box<Self>, interner: &mut UseDefMapInterner) -> ScopeFlow<'db> {
+    pub(crate) fn finish(mut self, interner: &mut UseDefMapInterner) -> ScopeFlow<'db> {
         if let Some(parameters) = self.stub_parameters.take() {
             // Unguarded stub bodies contain only ranges with default reachability.
             // Preserve other ranges (e.g. inside TYPE_CHECKING) using the usual builder.
-            if self
-                .graph
-                .ops
-                .iter()
-                .any(|op| !matches!(op, Op::Range(_, false)))
-            {
+            if !self.graph.steps.is_empty() {
                 self.materialize();
             }
             return interner.finish_stub(parameters, self.live.into_inner().map(|s| s.map));
@@ -325,7 +382,8 @@ impl<'db> FlowBuilder<'db> {
             return ScopeFlow::Ready(Arc::new(state.map.finish(interner)));
         }
         self.graph.branch_uses = self.branches.finish();
-        self.graph.ops.shrink_to_fit();
+        self.graph.steps.shrink_to_fit();
+        self.graph.wide.shrink_to_fit();
         self.graph.definitions.shrink_to_fit();
         self.graph.places.shrink_to_fit();
         self.graph.predicates.shrink_to_fit();
@@ -336,7 +394,7 @@ impl<'db> FlowBuilder<'db> {
         if let Some(live) = self.live.get_mut() {
             live.apply(op, None, &[]);
         } else {
-            self.graph.ops.push(op);
+            self.graph.push(op);
         }
     }
 
@@ -346,7 +404,7 @@ impl<'db> FlowBuilder<'db> {
             live.apply(op, Some(definition), &[]);
         } else {
             self.graph.definitions.push(definition);
-            self.graph.ops.push(op);
+            self.graph.push(op);
         }
     }
 
@@ -363,7 +421,7 @@ impl<'db> FlowBuilder<'db> {
             live.apply(op, None, places);
             self.graph.places.truncate(start);
         } else {
-            self.graph.ops.push(op);
+            self.graph.push(op);
         }
     }
 
@@ -572,7 +630,7 @@ impl<'db> FlowBuilder<'db> {
             return live.map.snapshot().into();
         }
         let (op, branch) = self.branches.snapshot();
-        self.graph.ops.push(Op::Branch(op));
+        self.graph.push(Op::Branch(op));
         branch
     }
 
@@ -581,7 +639,7 @@ impl<'db> FlowBuilder<'db> {
             return live.map.restore(branch.into_snapshot()).into();
         }
         let (op, previous) = self.branches.restore(branch);
-        self.graph.ops.push(Op::Branch(op));
+        self.graph.push(Op::Branch(op));
         previous
     }
 
@@ -589,7 +647,7 @@ impl<'db> FlowBuilder<'db> {
         if let Some(live) = self.live.get_mut() {
             live.map.merge(branch.into_snapshot());
         } else {
-            self.graph.ops.push(Op::Branch(self.branches.merge(branch)));
+            self.graph.push(Op::Branch(self.branches.merge(branch)));
         }
     }
 
@@ -599,7 +657,6 @@ impl<'db> FlowBuilder<'db> {
                 .set_if_chain_start(branch.map(Branch::into_snapshot));
         } else {
             self.graph
-                .ops
                 .push(Op::Branch(self.branches.set_if_chain_start(branch)));
         }
     }

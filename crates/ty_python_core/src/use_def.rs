@@ -1964,12 +1964,6 @@ pub(super) struct FlowSnapshot {
     pending_reachability: PendingReachabilityId,
 }
 
-impl FlowSnapshot {
-    pub(super) fn is_always_unreachable(&self) -> bool {
-        self.reachability == ScopedReachabilityConstraintId::ALWAYS_FALSE
-    }
-}
-
 /// Identifies a node in the tree of pending reachability constraints.
 #[newtype_index]
 struct PendingReachabilityId;

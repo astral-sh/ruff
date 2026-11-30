@@ -35,18 +35,6 @@ impl From<FlowSnapshot> for Branch {
 }
 
 impl Branch {
-    /// Reads reachability after the visitor has requested live flow for this scope.
-    pub(crate) fn is_always_unreachable(&self) -> bool {
-        match &self.0 {
-            BranchState::Live(snapshot) => snapshot.is_always_unreachable(),
-            BranchState::Recorded(point) => point
-                .snapshot
-                .get()
-                .expect("live branch")
-                .is_always_unreachable(),
-        }
-    }
-
     /// Moves out the live state when this is the last reference to a promoted branch.
     pub(super) fn into_snapshot(self) -> FlowSnapshot {
         match self.0 {

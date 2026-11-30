@@ -4696,11 +4696,13 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         .into_iter();
 
                     if let Some(exceptional_entry) = exceptional_entries.next() {
-                        let normal_exit = self.flow_snapshot();
-                        if normal_exit.is_always_unreachable() {
+                        if self.current_flow().materialize().reachability
+                            == ScopedReachabilityConstraintId::ALWAYS_FALSE
+                        {
                             self.exception_context_stack_manager
                                 .record_deferred_terminal_context_manager_exit();
                         }
+                        let normal_exit = self.flow_snapshot();
                         let context_expr = &item.context_expr;
                         let expression = self
                             .expressions_by_node
