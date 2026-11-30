@@ -2013,9 +2013,23 @@ struct PendingReachability {
 
 impl Default for PendingReachability {
     fn default() -> Self {
-        let mut constraints = IndexVec::new();
-        let root = constraints.next_index();
-        constraints.push(PendingReachabilityConstraint {
+        Self {
+            constraints: IndexVec::new(),
+            join_cache: FxHashMap::default(),
+            current: PendingReachabilityId::from_u32(0),
+        }
+    }
+}
+
+impl PendingReachability {
+    /// Straight-line scopes stay at the root. Allocate the tree only when the
+    /// path forks or we append a constraint.
+    fn ensure_root(&mut self) {
+        if !self.constraints.is_empty() {
+            return;
+        }
+        let root = self.current;
+        self.constraints.push(PendingReachabilityConstraint {
             parent: root,
             kind: PendingNodeKind::Linear,
             narrowing_prefix: None,
@@ -2024,16 +2038,10 @@ impl Default for PendingReachability {
             scope_reachability: ScopedReachabilityConstraintId::ALWAYS_TRUE,
             last_join: root,
         });
-        Self {
-            constraints,
-            join_cache: FxHashMap::default(),
-            current: root,
-        }
     }
-}
 
-impl PendingReachability {
     fn restore(&mut self, cursor: PendingReachabilityId) {
+        self.ensure_root();
         self.current = cursor;
         self.constraints[cursor].kind = PendingNodeKind::Fork;
     }
@@ -2044,6 +2052,7 @@ impl PendingReachability {
         narrowing_constraint: ScopedNarrowingConstraint,
         scope_reachability: ScopedReachabilityConstraintId,
     ) {
+        self.ensure_root();
         let parent = &self.constraints[self.current];
         self.current = self.constraints.push(PendingReachabilityConstraint {
             parent: self.current,
@@ -2187,6 +2196,9 @@ impl PendingReachability {
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
     ) -> &'a PlaceState {
         self.materialize_reachability(pending, target, reachability_constraints);
+        if pending.narrowing == target {
+            return &pending.state;
+        }
         let joined = self.constraints[target].last_join;
         if pending.narrowing.index() < joined.index() {
             self.materialize_narrowing(pending, joined, narrowing_constraints);
@@ -3457,6 +3469,11 @@ impl<'db> UseDefMapBuilder<'db> {
             reachability: self.reachability,
             in_type_checking_block: is_type_checking_block,
         };
+
+        // Default ranges only need to separate non-default ranges.
+        if self.range_reachability.is_empty() && this_range_info == RangeInfo::default() {
+            return;
+        }
 
         // If the last entry has the same reachability constraint and the same
         // "in-TYPE_CHECKING" status, extend it to cover this range too, collapsing
