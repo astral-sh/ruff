@@ -318,8 +318,8 @@ Note that in these last two cases, the behavior of Ruff may differ depending on 
 ## Inline script metadata
 
 Python scripts can declare their Python version requirements and dependencies using
-[inline script metadata (PEP 723)](https://peps.python.org/pep-0723/). Ruff reads the
-script's Python version requirements and inline `[tool.ruff]` settings.
+[inline script metadata](https://packaging.python.org/en/latest/specifications/inline-script-metadata/)
+(PEP 723). Ruff reads the script's Python version requirements and inline `[tool.ruff]` settings.
 
 !!! note "Preview"
 
