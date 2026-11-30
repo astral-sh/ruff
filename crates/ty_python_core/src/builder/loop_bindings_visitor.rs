@@ -161,9 +161,16 @@ impl<'ast> Visitor<'ast> for LoopBindingsVisitor {
     }
 
     fn visit_expr(&mut self, expr: &'ast ast::Expr) {
-        // the walrus operator
-        if let ast::Expr::Named(node) = expr {
-            self.add_place_from_target(&node.target);
+        match expr {
+            ast::Expr::Named(node) => self.add_place_from_target(&node.target),
+            ast::Expr::Lambda(node) => {
+                // Only parameter defaults are evaluated in the enclosing loop's scope.
+                if let Some(parameters) = &node.parameters {
+                    self.visit_parameters(parameters);
+                }
+                return;
+            }
+            _ => {}
         }
         walk_expr(self, expr);
     }
@@ -365,6 +372,7 @@ mod tests {
                 def func_def(): ...
                 class ClassDef: ...
                 (walrus_var := 42)
+                lambda arg=(walrus_in_default := 1): (lambda_local := arg)
                 assign_with_walrus = (walrus_in_assign := 1)
                 aug_assign_walrus += (walrus_in_aug_assign := 1)
                 ann_assign_walrus: int = (walrus_in_ann_assign := 1)
@@ -428,6 +436,7 @@ mod tests {
                 "func_def",
                 "ClassDef",
                 "walrus_var",
+                "walrus_in_default",
                 "assign_with_walrus",
                 "walrus_in_assign",
                 "aug_assign_walrus",
