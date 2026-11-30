@@ -653,3 +653,5 @@ changes to the notebook multiple times, which can lead to unexpected behavior
 ([astral-sh/ruff-vscode#680](https://github.com/astral-sh/ruff-vscode/issues/680),
 [astral-sh/ruff-vscode#640](https://github.com/astral-sh/ruff-vscode/issues/640),
 [astral-sh/ruff-vscode#391](https://github.com/astral-sh/ruff-vscode/issues/391)).
+
+<!-- Temporary ruff-dev promotion smoke test. Do not merge. -->
