@@ -853,6 +853,10 @@ impl PlaceState {
             constraints.reachability;
     }
 
+    pub(super) fn retain_bindings(&mut self, keep: impl Fn(ScopedDefinitionId) -> bool) {
+        self.bindings.live_bindings.retain(|b| keep(b.binding()));
+    }
+
     pub(super) fn bindings(&self) -> &Bindings {
         &self.bindings
     }

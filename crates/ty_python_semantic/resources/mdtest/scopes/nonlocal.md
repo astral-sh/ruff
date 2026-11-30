@@ -726,6 +726,30 @@ def f():
     reveal_type(x)  # revealed: Literal[2, 3]
 ```
 
+## Nonlocal writes in methods do not shadow inherited attributes
+
+The write contributes to the enclosing function's variable. Looking up the same name on the
+subclass still finds the inherited attribute.
+
+```py
+def outer():
+    reset = 0
+
+    class Base:
+        reset = "initial"
+
+    class Queue(Base):
+        def enqueue(self):
+            nonlocal reset
+            reset = 1
+
+        reveal_type(reset)  # revealed: Literal[1, 0]
+
+    reveal_type(reset)  # revealed: Literal[0, 1]
+    reveal_type(Queue.reset)  # revealed: str
+    reveal_type(Queue().reset)  # revealed: str
+```
+
 ## Large reachability constraint graphs fall back to `Unknown`
 
 We have an "excessive complexity" cutoff beyond which we stop considering nested bindings

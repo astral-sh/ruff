@@ -939,7 +939,16 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         //    `nonlocal` declarations (legally or illegally) from further nested scopes.
         // 2. See whether it contributes any nested `global` or `nonlocal` declarations to the
         //    enclosing scope.
-        for symbol in self.place_tables[popped_scope_id].symbols() {
+        for (index, symbol) in self.place_tables[popped_scope_id].symbols().enumerate() {
+            // Nested writes can affect reads in the class body, but they target an outer
+            // scope and must be excluded from the completed class namespace.
+            if popped_scope_kind.is_class()
+                && nested_global_or_nonlocal_declarations.contains_key(symbol.name())
+            {
+                self.use_def_maps[popped_scope_id]
+                    .remove_nested_class_bindings(ScopedSymbolId::from_usize(index));
+            }
+
             // Filter out any nested `nonlocal` declaration that resolve in the popped scope.
             // Typically these resolve to a defined (bound or declared) symbol, but they can also
             // resolve (illegally) to an unbound `global` declaration. Remove any resolved

@@ -1160,3 +1160,24 @@ class TypeCheckingOnly:
     if TYPE_CHECKING:
         value: ClassVar[int] = 1
 ```
+
+## A global write in a method does not hide a slot
+
+A slot remains accessible on the class and its instances when a method writes to a global of the
+same name.
+
+```py
+reset = False
+
+class Queue:
+    __slots__ = ("reset",)
+
+    def push(self):
+        global reset
+        reset = True
+
+reveal_type(Queue.reset)  # revealed: MemberDescriptorType
+queue = Queue()
+queue.reset = False
+reveal_type(queue.reset)  # revealed: Literal[False]
+```

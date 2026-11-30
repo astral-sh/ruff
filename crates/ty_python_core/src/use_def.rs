@@ -821,6 +821,13 @@ enum DefinitionEntry<'db> {
 }
 
 impl<'db> DefinitionEntry<'db> {
+    fn binding_kind(self) -> BindingKind {
+        match self {
+            Self::Unused(_, kind) | Self::Used(_, kind) => kind,
+            _ => BindingKind::Default,
+        }
+    }
+
     fn state(self) -> DefinitionState<'db> {
         match self {
             Self::DeclarationPart(definition)
@@ -1742,10 +1749,7 @@ impl<'map, 'db> Iterator for BindingWithConstraintsIterator<'map, 'db> {
             let entry = self.all_definitions.get(live_binding.binding());
             BindingWithConstraints {
                 binding: entry.state(),
-                kind: match entry {
-                    DefinitionEntry::Unused(_, kind) | DefinitionEntry::Used(_, kind) => kind,
-                    _ => BindingKind::Default,
-                },
+                kind: entry.binding_kind(),
                 binding_order: live_binding.binding(),
                 narrowing_constraint: NarrowingEvaluator {
                     constraint: live_binding.narrowing_constraint(),
@@ -2723,6 +2727,14 @@ impl<'db> UseDefMapBuilder<'db> {
 
     pub(super) fn definition(&self, def_id: ScopedDefinitionId) -> DefinitionState<'db> {
         self.all_definitions[def_id].state()
+    }
+
+    /// Remove nested writes from the final class namespace while preserving snapshots of reads.
+    pub(super) fn remove_nested_class_bindings(&mut self, symbol: ScopedSymbolId) {
+        debug_assert!(self.is_class_scope);
+        Rc::make_mut(&mut self.symbol_states[symbol].state).retain_bindings(|id| {
+            self.all_definitions[id].binding_kind() != BindingKind::NestedBindings
+        });
     }
 
     pub(super) fn mark_unreachable(&mut self) {
