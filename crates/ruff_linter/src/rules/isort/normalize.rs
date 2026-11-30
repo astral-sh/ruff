@@ -155,8 +155,10 @@ pub(crate) fn normalize_imports<'a>(
 
                 let propagate_trailing_comma =
                     !isolate_aliases && matches!(trailing_comma, TrailingComma::Present);
-                // When splitting off aliased members, keep the trailing comma only if
-                // multiple distinct plain names remain together after deduplication.
+                // Whether the statement is split into one statement per aliased member, as in
+                // `from a import (b, c as d,)`. The trailing comma belongs to the original
+                // statement, so it shouldn't force split-out single statements onto multiple
+                // lines, while two or more distinct non-aliased members keep it.
                 let split_with_trailing_comma = propagate_trailing_comma
                     && !settings.combine_as_imports
                     && names.len() > 1
