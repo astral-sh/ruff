@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::helpers::resolve_imported_module_path;
-use ruff_python_ast::{Alias, Stmt};
+use ruff_python_ast::{Alias, StmtImportFrom};
 use ruff_text_size::Ranged;
 
 use crate::codes::Category;
@@ -53,21 +53,15 @@ pub(crate) fn import_self(checker: &Checker, alias: &Alias, module_path: Option<
 }
 
 /// PLW0406
-pub(crate) fn import_from_self(
-    checker: &Checker,
-    stmt: &Stmt,
-    level: u32,
-    module: Option<&str>,
-    names: &[Alias],
-    module_path: Option<&[String]>,
-) {
-    let Some(module_path) = module_path else {
+pub(crate) fn import_from_self(checker: &Checker, stmt: &StmtImportFrom) {
+    let Some(module_path) = checker.module.qualified_name() else {
         return;
     };
     let Some((module_name, parent_path)) = module_path.split_last() else {
         return;
     };
-    let Some(imported_module_path) = resolve_imported_module_path(level, module, Some(module_path))
+    let Some(imported_module_path) =
+        resolve_imported_module_path(stmt.level, stmt.module.as_deref(), Some(module_path))
     else {
         return;
     };
@@ -80,7 +74,7 @@ pub(crate) fn import_from_self(
             stmt.range(),
         );
     } else if imported_module_path.split('.').eq(parent_path) {
-        for alias in names {
+        for alias in &stmt.names {
             if alias.name == *module_name {
                 checker.report_diagnostic(
                     ImportSelf {
