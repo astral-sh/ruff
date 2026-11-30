@@ -400,7 +400,7 @@ mod tests {
     use crate::server::MAX_QUEUED_REQUESTS;
     use crate::server::schedule::{BackgroundSchedule, Scheduler, Task};
     use crate::session::client::Client;
-    use crate::session::{ClientName, InitializationOptions, Session};
+    use crate::session::{ClientName, ClientOptions, InitializationOptions, Session};
 
     struct QueueTest {
         session: Session,
@@ -438,7 +438,7 @@ mod tests {
                 ClientName::Other,
                 true,
             )?;
-            session.initialize_workspace_folders(&client, vec![(root, Default::default())]);
+            session.initialize_workspace_folders(&client, vec![(root, ClientOptions::default())]);
             let mut scheduler = Scheduler::new(NonZeroUsize::MIN);
             // Hold the completion event. The single worker has dropped all handles,
             // but the scheduler cannot promote another request until we deliver it.
