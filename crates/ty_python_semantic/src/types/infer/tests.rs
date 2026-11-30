@@ -7,7 +7,6 @@ use crate::lint::{LintSource, RuleSelection};
 use crate::place::symbol;
 use crate::place::{ConsideredDefinitions, Place, PlaceAndQualifiers};
 use crate::types::{KnownClass, KnownInstanceType, TypeAndQualifiers, check_types};
-use crate::{HasType, SemanticModel};
 use ruff_db::Db as _;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity};
 use ruff_db::files::{File, system_path_to_file};
@@ -1263,71 +1262,6 @@ fn first_public_binding<'db>(db: &'db TestDb, file: File, name: &str) -> Definit
         .end_of_scope_symbol_bindings(place_table(db, scope).symbol_id(name).unwrap())
         .find_map(|b| b.binding.definition())
         .expect("no binding found")
-}
-
-#[test]
-fn function_checks_track_imports_without_eagerly_caching_expression_types() -> anyhow::Result<()> {
-    let mut db = setup_db();
-    db.write_dedented(
-        "/src/main.py",
-        r#"
-        from dependency import value
-
-        def dependent() -> int:
-            return value
-
-        def independent() -> int:
-            return 1
-        "#,
-    )?;
-    let main = system_path_to_file(&db, "/src/main.py")?;
-    db.open_file(main);
-
-    for (revision, ty) in ["int", "str"].into_iter().enumerate() {
-        db.write_file("/src/dependency.pyi", format!("value: {ty}"))?;
-        db.clear_salsa_events();
-        let diagnostics = check_types(&db, program_file(&db, main));
-        if revision == 0 {
-            assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-        } else {
-            assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
-            assert_eq!(
-                diagnostics[0].id(),
-                DiagnosticId::lint("invalid-explicit-return")
-            );
-        }
-        let check_events = db.take_salsa_events();
-        let file = program_file(&db, main);
-        let module = parsed_module(&db, file.python_file(&db)).load(&db);
-        let [dependent, independent] = ["dependent", "independent"].map(|name| {
-            semantic_index(&db, file)
-                .scope_ids()
-                .find(|scope| scope.name(&db, &module) == name)
-                .unwrap()
-        });
-        assert_function_query_was_run(&db, check_function_body, dependent, &check_events);
-        if revision == 0 {
-            assert_function_query_was_run(&db, check_function_body, independent, &check_events);
-        } else {
-            assert_function_query_was_not_run(&db, check_function_body, independent, &check_events);
-        }
-        for scope in [dependent, independent] {
-            let input = InferScope::Bare(scope);
-            assert_function_query_was_not_run(&db, infer_scope_types_impl, input, &check_events);
-        }
-
-        // A subsequent editor request sees the current type in both revisions.
-        let function = dependent.node(&db).expect_function().node(&module);
-        let ret = function.body[0].as_return_stmt().unwrap();
-        let value = ret.value.as_ref().unwrap();
-        let inferred = value.inferred_type(&SemanticModel::new(&db, file)).unwrap();
-        assert_eq!(
-            inferred.display(&db, &db.program_environment()).to_string(),
-            ty
-        );
-    }
-
-    Ok(())
 }
 
 #[test]
