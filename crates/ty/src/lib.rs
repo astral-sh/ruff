@@ -34,8 +34,8 @@ use ty_project::metadata::options::ProjectManager;
 use ty_project::metadata::settings::TerminalSettings;
 use ty_project::watch::ProjectWatcher;
 use ty_project::{
-    ChangeResult, CollectReporter, Db, Project, ScriptEnvironmentAvailability, UseUv,
-    UvSyncProgress, UvWorkspace, watch,
+    ChangeResult, CollectReporter, Db, ProgressReporter, Project, ScriptEnvironmentAvailability,
+    UseUv, UvSyncProgress, UvWorkspace, watch,
 };
 use ty_project::{ProjectDatabase, ProjectMetadata, ProjectReloadResult};
 use ty_python_semantic::{fix_all_diagnostics, suppress_all_diagnostics};
@@ -416,30 +416,27 @@ impl MainLoop {
                         tracing::debug!("Deferring check until uv synchronization completes");
                         continue;
                     }
+
                     self.sync_progress = None;
                     let db = db.clone();
                     let sender = self.sender.clone();
-                    let progress = self.progress.clone();
+                    let progress = CheckProgress::new(self.progress.clone());
 
                     // Spawn a new task that checks the project. This needs to be done in a separate thread
                     // to prevent blocking the main loop here.
                     rayon::spawn(move || {
-                        match salsa::Cancelled::catch(|| {
-                            let mut reporter = IndicatifReporter::new(progress);
-                            db.check_with_reporter(&mut reporter);
-                            reporter.into_sorted_diagnostics(&db)
-                        }) {
+                        match check_project(db, progress) {
                             Ok(result) => {
                                 // Send the result back to the main loop for printing.
-                                sender
-                                    .send(MainLoopMessage::CheckCompleted { result, revision })
-                                    .unwrap();
+                                let _ = sender
+                                    .send(MainLoopMessage::CheckCompleted { result, revision });
                             }
                             Err(cancelled) => {
                                 tracing::debug!("Check has been cancelled: {cancelled:?}");
                             }
                         }
                     });
+
                     tracing::debug!("Waiting for next main loop message.");
                     continue;
                 }
@@ -602,16 +599,19 @@ impl MainLoop {
         let sender = self.sender.clone();
         let progress = self.progress.clone();
         rayon::spawn(move || {
-            let reporter = IndicatifReporter::new(progress);
-            reporter.start_indexing();
-            let indexed = salsa::Cancelled::catch(|| db.project().files(&db));
-            // Indicatif skips terminal cleanup while unwinding.
-            drop(reporter);
+            let indexed = {
+                // Indicatif skips terminal cleanup while unwinding.
+                let progress = CheckProgress::new(progress);
+                progress.start_indexing();
+                salsa::Cancelled::catch(|| db.project().files(&db))
+            };
+
             if indexed.is_err() {
                 // On Ctrl-C, the main loop is already handling `Exit` and waiting
                 // for this worker to release its database handle.
                 return;
             }
+
             let _ = sender.send(MainLoopMessage::ProjectIndexed);
         });
     }
@@ -739,6 +739,28 @@ impl MainLoop {
     }
 }
 
+/// Take ownership of `db` and `progress` so both are dropped before the worker
+/// sends `CheckCompleted`. Otherwise, the worker could block on a full channel
+/// while the main loop waits for the worker to drop `db` before applying file changes.
+#[expect(clippy::needless_pass_by_value)]
+fn check_project(
+    db: ProjectDatabase,
+    progress: CheckProgress,
+) -> Result<Vec<Diagnostic>, salsa::Cancelled> {
+    // Clear the progress bar after unwinding, even if the check was cancelled.
+    let bar = &progress.bar;
+    salsa::Cancelled::catch(|| {
+        let mut reporter = CheckReporter {
+            bar,
+            collector: CollectReporter::default(),
+        };
+
+        db.check_with_reporter(&mut reporter);
+
+        reporter.collector.into_sorted(&db)
+    })
+}
+
 #[derive(Copy, Clone, Debug)]
 enum MainLoopMode {
     Check,
@@ -792,21 +814,17 @@ fn exit_status_from_diagnostics(
     }
 }
 
-/// A progress reporter for `ty check`.
-struct IndicatifReporter {
-    collector: CollectReporter,
-
+struct CheckProgress {
     /// Show a spinner during indexing and a file count once the number of files to check is known.
     bar: indicatif::ProgressBar,
     multi_progress: indicatif::MultiProgress,
 }
 
-impl IndicatifReporter {
+impl CheckProgress {
     fn new(multi_progress: indicatif::MultiProgress) -> Self {
         Self {
             bar: multi_progress.add(indicatif::ProgressBar::hidden()),
             multi_progress,
-            collector: CollectReporter::default(),
         }
     }
 
@@ -820,13 +838,22 @@ impl IndicatifReporter {
         self.bar.set_message("Indexing files");
         self.bar.enable_steady_tick(Duration::from_millis(100));
     }
+}
 
-    fn into_sorted_diagnostics(mut self, db: &dyn Db) -> Vec<Diagnostic> {
-        std::mem::take(&mut self.collector).into_sorted(db)
+impl Drop for CheckProgress {
+    fn drop(&mut self) {
+        self.bar.finish_and_clear();
+        self.multi_progress.remove(&self.bar);
     }
 }
 
-impl ty_project::ProgressReporter for IndicatifReporter {
+/// A progress reporter for `ty check`.
+struct CheckReporter<'a> {
+    bar: &'a indicatif::ProgressBar,
+    collector: CollectReporter,
+}
+
+impl ProgressReporter for CheckReporter<'_> {
     fn set_files(&mut self, files: usize) {
         self.collector.set_files(files);
 
@@ -849,13 +876,6 @@ impl ty_project::ProgressReporter for IndicatifReporter {
 
     fn report_diagnostics(&mut self, db: &ProjectDatabase, diagnostics: Vec<Diagnostic>) {
         self.collector.report_diagnostics(db, diagnostics);
-    }
-}
-
-impl Drop for IndicatifReporter {
-    fn drop(&mut self) {
-        self.bar.finish_and_clear();
-        self.multi_progress.remove(&self.bar);
     }
 }
 
