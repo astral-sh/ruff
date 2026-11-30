@@ -1,0 +1,91 @@
+---
+source: crates/ruff_linter/src/rules/ruff/mod.rs
+---
+I001 [*] Import block is un-sorted or un-formatted
+ --> cell_delimiter_isort.py:1:1
+  |
+1 | import os
+  | ^^^^^^^^^
+help: Organize imports
+  |
+1 | import os
+  -
+  -
+2 | # %% After imports
+  |
+
+incorrect-blank-lines-before-cell-delimiter: [*] Expected 0 blank lines before cell delimiter, found 2
+ --> cell_delimiter_isort.py:4:1
+  |
+4 | # %% After imports
+  | ^^^^^^^^^^^^^^^^^^
+5 | x = os.sep
+  |
+help: Remove extraneous blank line(s)
+  |
+1 | import os
+  -
+  -
+2 | # %% After imports
+  |
+
+I001 [*] Import block is un-sorted or un-formatted
+  --> cell_delimiter_isort.py:8:1
+   |
+ 8 | import sys
+   | ^^^^^^^^^^
+ 9 |
+10 | # %% After imports, before a definition
+   |
+help: Organize imports
+  |
+8 | import sys
+  -
+9 | # %% After imports, before a definition
+  |
+
+incorrect-blank-lines-before-cell-delimiter: [*] Expected 0 blank lines before cell delimiter, found 1
+  --> cell_delimiter_isort.py:10:1
+   |
+ 8 | import sys
+ 9 |
+10 | # %% After imports, before a definition
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+11 | def f():
+12 |     return sys
+   |
+help: Remove extraneous blank line(s)
+  |
+8 | import sys
+  -
+9 | # %% After imports, before a definition
+  |
+
+I001 [*] Import block is un-sorted or un-formatted
+  --> cell_delimiter_isort.py:15:1
+   |
+15 | / import json
+16 | | # %% Within an import block
+17 | | import re
+   | |_________^
+help: Organize imports
+   |
+15 | import json
+16 +
+17 | # %% Within an import block
+   |
+
+incorrect-blank-lines-before-cell-delimiter: [*] Expected 1 blank line before cell delimiter, found 0
+  --> cell_delimiter_isort.py:16:1
+   |
+15 | import json
+16 | # %% Within an import block
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+17 | import re
+   |
+help: Add missing blank line(s)
+   |
+15 | import json
+16 +
+17 | # %% Within an import block
+   |

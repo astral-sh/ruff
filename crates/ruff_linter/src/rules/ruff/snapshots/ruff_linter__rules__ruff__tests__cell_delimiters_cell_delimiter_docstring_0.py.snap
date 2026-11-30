@@ -1,0 +1,16 @@
+---
+source: crates/ruff_linter/src/rules/ruff/mod.rs
+---
+incorrect-blank-lines-before-cell-delimiter: [*] Expected 1 blank line before cell delimiter, found 2
+ --> cell_delimiter_docstring_0.py:4:1
+  |
+4 | # %% One blank line is expected after the module docstring
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+5 | import os
+  |
+help: Remove extraneous blank line(s)
+  |
+2 |
+  -
+3 | # %% One blank line is expected after the module docstring
+  |

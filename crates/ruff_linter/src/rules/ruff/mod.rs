@@ -16,6 +16,7 @@ mod tests {
     use test_case::test_case;
 
     use crate::registry::Rule;
+    use crate::rules::isort;
     use crate::rules::pydocstyle::settings::Settings as PydocstyleSettings;
     use crate::settings::LinterSettings;
     use crate::settings::types::{CompiledPerFileIgnoreList, PerFileIgnore, PreviewMode};
@@ -873,6 +874,53 @@ mod tests {
             &settings::LinterSettings {
                 dummy_variable_rgx: regex,
                 ..settings::LinterSettings::for_rule(rule_code)
+            },
+        )?;
+        assert_diagnostics!(snapshot, diagnostics);
+        Ok(())
+    }
+
+    const CELL_DELIMITER_RULES: [Rule; 3] = [
+        Rule::IncorrectBlankLinesBeforeCellDelimiter,
+        Rule::MisformattedCellDelimiter,
+        Rule::RedundantCellDelimiter,
+    ];
+
+    #[test_case(Path::new("cell_delimiter.py"))]
+    #[test_case(Path::new("cell_delimiter_bom.py"))]
+    #[test_case(Path::new("cell_delimiter_docstring_0.py"))]
+    #[test_case(Path::new("cell_delimiter_docstring_1.py"))]
+    #[test_case(Path::new("cell_delimiter_header.py"))]
+    fn cell_delimiters(path: &Path) -> Result<()> {
+        let snapshot = format!("cell_delimiters_{}", path.to_string_lossy());
+        let diagnostics = test_path(
+            Path::new("ruff").join(path).as_path(),
+            &LinterSettings::for_rules(CELL_DELIMITER_RULES).with_preview_mode(),
+        )?;
+        assert_diagnostics!(snapshot, diagnostics);
+        Ok(())
+    }
+
+    /// The blank lines before a cell delimiter after imports agree with isort.
+    #[test_case(-1)]
+    #[test_case(0)]
+    #[test_case(2)]
+    fn cell_delimiters_isort_compatibility(lines_after_imports: isize) -> Result<()> {
+        let snapshot =
+            format!("cell_delimiters_isort_compatibility-lines-after({lines_after_imports})");
+        let diagnostics = test_path(
+            Path::new("ruff/cell_delimiter_isort.py"),
+            &LinterSettings {
+                isort: isort::settings::Settings {
+                    lines_after_imports,
+                    ..isort::settings::Settings::default()
+                },
+                ..LinterSettings::for_rules(
+                    CELL_DELIMITER_RULES
+                        .into_iter()
+                        .chain([Rule::UnsortedImports]),
+                )
+                .with_preview_mode()
             },
         )?;
         assert_diagnostics!(snapshot, diagnostics);

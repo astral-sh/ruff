@@ -1,0 +1,151 @@
+---
+source: crates/ruff_linter/src/rules/ruff/mod.rs
+---
+incorrect-blank-lines-before-cell-delimiter: [*] Expected 2 blank lines before cell delimiter, found 0
+ --> cell_delimiter.py:2:1
+  |
+1 | x = 0
+2 | # %% No blank lines
+  | ^^^^^^^^^^^^^^^^^^^
+3 | x = 1
+  |
+help: Add missing blank line(s)
+  |
+1 | x = 0
+2 +
+3 +
+4 | # %% No blank lines
+  |
+
+incorrect-blank-lines-before-cell-delimiter: [*] Expected 2 blank lines before cell delimiter, found 1
+ --> cell_delimiter.py:5:1
+  |
+3 | x = 1
+4 |
+5 | # %% One blank line
+  | ^^^^^^^^^^^^^^^^^^^
+6 | y = x
+  |
+help: Add missing blank line(s)
+  |
+4 |
+5 +
+6 | # %% One blank line
+  |
+
+incorrect-blank-lines-before-cell-delimiter: [*] Expected 2 blank lines before cell delimiter, found 3
+  --> cell_delimiter.py:10:1
+   |
+10 | # %% Three blank lines
+   | ^^^^^^^^^^^^^^^^^^^^^^
+11 | z = y
+   |
+help: Remove extraneous blank line(s)
+  |
+8 |
+  -
+9 | # %% Three blank lines
+  |
+
+misformatted-cell-delimiter: [*] Cell delimiter should be written as `# %%`, with a single space before any title
+  --> cell_delimiter.py:14:1
+   |
+14 | #%% No space after the hash
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+15 | w = z
+   |
+help: Format cell delimiter
+   |
+13 |
+   - #%% No space after the hash
+14 + # %% No space after the hash
+15 | w = z
+   |
+
+misformatted-cell-delimiter: [*] Cell delimiter should be written as `# %%`, with a single space before any title
+  --> cell_delimiter.py:18:1
+   |
+18 | #   %%    Extra spaces
+   | ^^^^^^^^^^^^^^^^^^^^^^
+19 | v = w
+   |
+help: Format cell delimiter
+   |
+17 |
+   - #   %%    Extra spaces
+18 + # %% Extra spaces
+19 | v = w
+   |
+
+misformatted-cell-delimiter: [*] Cell delimiter should be written as `# %%`, with a single space before any title
+  --> cell_delimiter.py:22:1
+   |
+22 | # %%  # TODO: text after the marker is a title, even if it is a comment
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+23 | u = v
+   |
+help: Format cell delimiter
+   |
+21 |
+   - # %%  # TODO: text after the marker is a title, even if it is a comment
+22 + # %% # TODO: text after the marker is a title, even if it is a comment
+23 | u = v
+   |
+
+redundant-cell-delimiter: [*] Redundant cell delimiter
+  --> cell_delimiter.py:26:1
+   |
+26 | # %%
+   | ^^^^
+help: Remove cell delimiter
+   |
+25 |
+   - # %%
+   -
+   -
+26 | # %% Empty cells with a title are kept
+   |
+
+redundant-cell-delimiter: [*] Redundant cell delimiter
+  --> cell_delimiter.py:36:1
+   |
+36 | # %%
+   | ^^^^
+37 | # %%
+38 | # %%
+   |
+help: Remove cell delimiter
+   |
+37 | # %%
+   - # %%
+38 | s = t
+   |
+
+redundant-cell-delimiter: [*] Redundant cell delimiter
+  --> cell_delimiter.py:37:1
+   |
+36 | # %%
+37 | # %%
+   | ^^^^
+38 | # %%
+39 | s = t
+   |
+help: Remove cell delimiter
+   |
+37 | # %%
+   - # %%
+38 | s = t
+   |
+
+redundant-cell-delimiter: [*] Redundant cell delimiter
+  --> cell_delimiter.py:69:1
+   |
+69 | # %%
+   | ^^^^
+help: Remove cell delimiter
+   |
+66 | n = o
+   -
+   -
+   - # %%
+   |

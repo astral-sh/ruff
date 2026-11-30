@@ -1,0 +1,19 @@
+---
+source: crates/ruff_linter/src/rules/ruff/mod.rs
+---
+incorrect-blank-lines-before-cell-delimiter: [*] Expected 2 blank lines before cell delimiter, found 1
+ --> cell_delimiter_docstring_1.py:3:1
+  |
+1 | """Module docstring."""
+2 |
+3 | # %% Two blank lines are expected after the module docstring before a definition
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+4 | def f():
+5 |     return 1
+  |
+help: Add missing blank line(s)
+  |
+2 |
+3 +
+4 | # %% Two blank lines are expected after the module docstring before a definition
+  |

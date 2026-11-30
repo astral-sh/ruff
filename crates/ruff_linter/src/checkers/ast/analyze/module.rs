@@ -12,4 +12,11 @@ pub(crate) fn module(suite: &Suite, checker: &Checker) {
     if checker.is_rule_enabled(Rule::InvalidFormatterSuppressionComment) {
         ruff::rules::ignored_formatter_suppression_comment(checker, suite);
     }
+    if checker.any_rule_enabled(&[
+        Rule::IncorrectBlankLinesBeforeCellDelimiter,
+        Rule::MisformattedCellDelimiter,
+        Rule::RedundantCellDelimiter,
+    ]) {
+        ruff::rules::cell_delimiters(checker, suite);
+    }
 }

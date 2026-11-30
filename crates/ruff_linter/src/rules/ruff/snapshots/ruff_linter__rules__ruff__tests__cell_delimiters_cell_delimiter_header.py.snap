@@ -1,0 +1,18 @@
+---
+source: crates/ruff_linter/src/rules/ruff/mod.rs
+---
+incorrect-blank-lines-before-cell-delimiter: [*] Expected 2 blank lines before cell delimiter, found 1
+  --> cell_delimiter_header.py:11:1
+   |
+ 9 | x = 1
+10 |
+11 | # %% Later delimiters are
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+12 | y = x
+   |
+help: Add missing blank line(s)
+   |
+10 |
+11 +
+12 | # %% Later delimiters are
+   |
