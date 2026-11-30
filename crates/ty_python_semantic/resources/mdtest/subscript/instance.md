@@ -62,6 +62,40 @@ def _(
     arbitrary_slices[bound:bound:bound]
 ```
 
+## Tuple keys
+
+Each part of a multi-axis key is inferred in order, including expressions in slice bounds.
+
+```toml
+[environment]
+python-version = "3.11"
+```
+
+```py
+class Grid:
+    def __getitem__(self, key: tuple[int, slice[int, None, None]]) -> str:
+        return ""
+
+def _(grid: Grid):
+    reveal_type(grid[(row := 1), row:])  # revealed: str
+    reveal_type(grid[*(1,), 2:])  # revealed: str
+    grid[1, "x":]  # error: [invalid-argument-type]
+    grid[1, (2,)[1] :]  # error: [index-out-of-bounds]
+```
+
+An annotated tuple can also supply element types for nested collections in a key.
+
+```py
+class Table:
+    def __getitem__(self, key: tuple[int, tuple[list[str], int]]) -> bool:
+        return True
+
+def _(table: Table):
+    key: tuple[int, tuple[list[str], int]] = (0, ([], 1))
+    reveal_type(key[1][0])  # revealed: list[str]
+    reveal_type(table[key])  # revealed: bool
+```
+
 ## `__getitem__` union
 
 ```py

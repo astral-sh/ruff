@@ -51,6 +51,50 @@ fn sparse_and_shadowed_inherited_names_skip_base_pair_queries() -> anyhow::Resul
 }
 
 #[test]
+fn missing_protocol_method_skips_full_member_lookup() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/example.pyi",
+        "
+        from typing import Callable, Protocol
+
+        class Stream:
+            def __getattr__(self, name: str) -> Callable[[], None]: ...
+
+        class Flushable(Protocol):
+            def flush(self) -> None: ...
+
+        stream: Stream
+        flushable: Flushable
+        ",
+    )?;
+
+    let env = db.program_environment();
+    let file = system_path_to_file(&db, "/src/example.pyi")?;
+    let file = ProgramFile::new(&db, file, env.program(&db));
+    let stream = global_symbol(&db, file, "stream").place.expect_type();
+    let flushable = global_symbol(&db, file, "flushable").place.expect_type();
+    assert!(!stream.is_assignable_to(&db, &env, flushable));
+
+    let keys = [
+        MemberLookupPolicy::NO_INSTANCE_FALLBACK,
+        MemberLookupPolicy::default(),
+    ]
+    .map(|policy| MemberLookupKey::new(&db, env.program(&db), stream, "flush", policy).as_id());
+    let events = db.take_salsa_events();
+    for key in keys {
+        assert_function_query_was_not_run_by_name(
+            &db,
+            "member_lookup_with_policy_inner",
+            Some(key),
+            &events,
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
 fn property_deprecations_do_not_infer_accessor_signatures() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_dedented(

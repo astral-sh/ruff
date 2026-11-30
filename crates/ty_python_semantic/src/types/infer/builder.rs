@@ -38,8 +38,8 @@ use crate::diagnostic::format_enumeration;
 use crate::place::{
     DefinedPlace, Definedness, LookupError, Place, PlaceAndQualifiers, TypeOrigin,
     loop_header_reachability, module_type_implicit_global_declaration,
-    module_type_implicit_global_symbol, place_from_bindings_with_reachability_cache,
-    place_from_declarations_with_reachability_cache,
+    module_type_implicit_global_symbol, place_from_binding_declarations,
+    place_from_bindings_with_reachability_cache,
 };
 use crate::place_load::{
     ConstraintKeys, ImplicitPlaceLoad, PlaceLoadMode, PlaceLoadResolver, PlaceLoadSourceKind,
@@ -62,6 +62,7 @@ use crate::types::call::{Binding, Bindings, CallArguments, CallError, CallErrorK
 use crate::types::callable::CallableTypeKind;
 use crate::types::class::{
     ClassLiteral, CodeGeneratorKind, FrozenDataclassDispatch, MethodDecorator,
+    TypedDictGetOverloads,
 };
 use crate::types::constraints::{CandidateSolutions, ConstraintSetBuilder, Solutions};
 use crate::types::context::{InferContext, InferContextResult};
@@ -141,16 +142,17 @@ use crate::types::unpacker::{
 };
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
-    BindingContext, BoundTypeVarInstance, CallDunderError, CallableBinding, CallableType,
-    ClassType, DeclaredType, DynamicType, GeneratorTypeMode, InferenceFlags, InternedConstraintSet,
-    InternedType, IntersectionBuilder, IntersectionType, KnownBoundMethodType, KnownClass,
-    KnownInstanceType, KnownUnion, LiteralValueType, LiteralValueTypeKind, MemberLookupPolicy,
-    ParamSpecAttrKind, Parameter, Parameters, ProgramEnvironment, PropertyDeprecations,
-    SentinelInstance, Signature, SpecialFormType, SubclassOfType, Type, TypeAliasType,
-    TypeAndQualifiers, TypeContext, TypeQualifiers, TypeVarBoundOrConstraints, TypeVarKind,
-    TypeVarVariance, TypingModule, UnionAccumulator, UnionBuilder, UnionType, any_over_type,
-    binding_type, extract_fixed_length_iterable_element_types, infer_complete_scope_types,
-    infer_scope_types, is_discarded_dict_key_assignment, todo_type,
+    BindingContext, BoundMethodType, BoundTypeVarInstance, CallDunderError, CallableBinding,
+    CallableType, ClassType, DeclaredType, DynamicType, GeneratorTypeMode, InferenceFlags,
+    InternedConstraintSet, InternedType, IntersectionBuilder, IntersectionType,
+    KnownBoundMethodType, KnownClass, KnownInstanceType, KnownUnion, LiteralValueType,
+    LiteralValueTypeKind, MemberLookupPolicy, ParamSpecAttrKind, Parameter, Parameters,
+    ProgramEnvironment, PropertyDeprecations, SentinelInstance, Signature, SpecialFormType,
+    SubclassOfType, Type, TypeAliasType, TypeAndQualifiers, TypeContext, TypeQualifiers,
+    TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, TypingModule, UnionAccumulator,
+    UnionBuilder, UnionType, any_over_type, binding_type,
+    extract_fixed_length_iterable_element_types, infer_complete_scope_types, infer_scope_types,
+    is_discarded_dict_key_assignment, todo_type,
 };
 use crate::{AnalysisSettings, Db, DisplaySettings, FxIndexSet, FxOrderSet, SemanticModel};
 use ty_python_core::ast_ids::PlaceUse;
@@ -587,6 +589,62 @@ fn transparent_callable_decorator_result<'db>(
         Type::Callable(_) => Some(decorated_ty),
         _ => None,
     }
+}
+
+/// Method calls whose syntax can rule out overloads before argument inference.
+pub(in crate::types) enum MethodCall<'a> {
+    Get {
+        key: &'a ast::ExprStringLiteral,
+        file: File,
+    },
+    GetWithDefault,
+}
+
+impl<'a> MethodCall<'a> {
+    fn from_expr(call: &'a ast::ExprCall, file: File) -> Option<Self> {
+        if call.func.as_attribute_expr()?.attr.id != "get" || !call.arguments.keywords.is_empty() {
+            return None;
+        }
+
+        match call.arguments.args.as_ref() {
+            [ast::Expr::StringLiteral(key)] => Some(Self::Get { key, file }),
+            [ast::Expr::StringLiteral(_), default] if !default.is_starred_expr() => {
+                Some(Self::GetWithDefault)
+            }
+            _ => None,
+        }
+    }
+
+    /// Decide independently for each bound method in a union. Unrelated methods
+    /// keep all their overloads and don't depend on the file's open state.
+    pub(in crate::types) fn overloads<'db>(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        method: BoundMethodType<'db>,
+    ) -> Option<TypedDictGetOverloads<'db>> {
+        if !TypedDictGetOverloads::applies_to(db, env, method) {
+            return None;
+        }
+
+        Some(match self {
+            Self::Get { key, file } => {
+                // Keep all keys for completions or when inference widens the literal.
+                let key = if collects_expected_types(db, *file) {
+                    None
+                } else {
+                    TypeInferenceBuilder::string_literal_type(db, key).as_string_literal()
+                };
+                TypedDictGetOverloads::Key(key)
+            }
+            Self::GetWithDefault => TypedDictGetOverloads::WithDefault,
+        })
+    }
+}
+
+/// Expected types for string completions are only read for files open in the editor.
+fn collects_expected_types(db: &dyn Db, file: File) -> bool {
+    db.is_open_file(file)
 }
 
 impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
@@ -1027,10 +1085,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 
     /// Attaches the call site's scope so generic argument matching can detect recursive calls.
-    fn bindings_for_call(&self, callable_type: Type<'db>) -> Bindings<'db> {
-        let db = self.db();
+    fn bindings_for_call(
+        &self,
+        callable_type: Type<'db>,
+        call: Option<&ast::ExprCall>,
+    ) -> Bindings<'db> {
+        let method_call = call.and_then(|expr| MethodCall::from_expr(expr, self.file()));
         callable_type
-            .bindings(db, self.program_environment())
+            .bindings_for_method_call(self.db(), self.program_environment(), method_call.as_ref())
             .with_call_site_scope(self.scope())
     }
 
@@ -1331,11 +1393,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             "Inferring deferred types should not add more deferred definitions"
         );
 
-        if self.db().should_check_file(self.file()) {
+        if self.context.should_check_file() {
             let mut seen_overloaded_places = FxHashSet::default();
             let mut seen_public_functions = FxHashSet::default();
 
+            let mut has_final_declaration = false;
             for (&definition, ty_and_quals) in &self.declarations {
+                // A bare `Final` declaration has a qualifier but no inner type.
+                has_final_declaration |= ty_and_quals.qualifiers().contains(TypeQualifiers::FINAL);
                 let Some(ty) = ty_and_quals.inner_type() else {
                     continue;
                 };
@@ -1417,7 +1482,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 );
             }
 
-            post_inference::final_variable::check_final_without_value(&self.context, self.index);
+            if has_final_declaration {
+                post_inference::final_variable::check_final_without_value(
+                    &self.context,
+                    self.index,
+                );
+            }
         }
     }
 
@@ -1649,10 +1719,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    /// Add a binding for the given definition.
-    ///
-    /// Returns the result of the `infer_value_ty` closure, which is called with the declared type
-    /// as type context.
+    /// Resolve the declarations that guide inference of the value. Once inferred, pass its
+    /// type to [`AddBinding::insert`] to check the assignment and record the binding.
     fn add_binding<'a>(
         &mut self,
         node: AnyNodeRef<'a>,
@@ -1666,77 +1734,39 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 .is_binding()
         );
 
-        let db = self.db();
         let file_scope_id = binding.file_scope(db);
         let place_table = self.index.place_table(file_scope_id);
         let use_def = self.index.use_def_map(file_scope_id);
-
-        let place_id = binding.place(self.db());
+        let place_id = binding.place(db);
         let place = place_table.place(place_id);
-
-        let (declarations, imported_final_candidates, is_local) = if let Some(symbol) =
-            place_id.as_symbol()
-            && let Some((owner_scope, owner_symbol)) =
-                self.forwarded_assignment_owner(file_scope_id, symbol)
-        {
-            let owner_use_def = self.index.use_def_map(owner_scope);
-            (
-                owner_use_def.end_of_scope_symbol_declarations(owner_symbol),
-                owner_use_def.end_of_scope_imported_final_candidates(owner_symbol.into()),
-                false,
-            )
+        let env = self.program_environment();
+        let owner = place_id
+            .as_symbol()
+            .and_then(|symbol| self.forwarded_assignment_owner(file_scope_id, symbol));
+        let is_local = owner.is_none();
+        let is_import = binding.kind(db).is_import();
+        let resolve = |sources| {
+            place_from_binding_declarations(db, env, sources, is_import, self.reachability_cache())
+        };
+        let declared = if let Some((scope, symbol)) = owner {
+            let mut declared = resolve(
+                self.index
+                    .use_def_map(scope)
+                    .end_of_scope_declaration_sources(symbol.into()),
+            );
+            if !is_import && let Some(local) = use_def.declaration_sources_at_binding(binding) {
+                declared = declared.with_forwarding_scope(&resolve(local));
+            }
+            declared
         } else {
-            (
-                use_def.declarations_at_binding(binding),
-                use_def.imported_final_candidates_at_binding(binding),
-                true,
-            )
+            use_def
+                .declaration_sources_at_binding(binding)
+                .map_or_default(resolve)
         };
 
-        let env = self.program_environment();
-        let is_import = binding.kind(db).is_import();
-        let mut declared = place_from_declarations_with_reachability_cache(
-            db,
-            env,
-            declarations,
-            self.reachability_cache(),
-        );
-        let mut has_final_declaration = declared.qualifiers().contains(TypeQualifiers::FINAL);
-        if !is_import {
-            declared = declared.with_imported_final_for_assignment(
-                db,
-                env,
-                imported_final_candidates,
-                self.reachability_cache(),
-            );
-        }
-        let mut qualifier_only = declared.is_qualifier_only();
+        let has_final_declaration = declared.has_final_declaration();
+        let qualifier_only = declared.is_qualifier_only();
         let (mut place_and_quals, conflicting) = declared.into_place_and_conflicting_declarations();
-
-        // Imports into `global` and `nonlocal` names retain their qualifiers in the forwarding
-        // scope, while the owner's declarations continue to supply the declared type.
-        if !is_local && !is_import {
-            let local_declared = place_from_declarations_with_reachability_cache(
-                db,
-                env,
-                use_def.declarations_at_binding(binding),
-                self.reachability_cache(),
-            );
-            has_final_declaration |= local_declared.qualifiers().contains(TypeQualifiers::FINAL);
-            let local_declared = local_declared.with_imported_final_for_assignment(
-                db,
-                env,
-                use_def.imported_final_candidates_at_binding(binding),
-                self.reachability_cache(),
-            );
-            let local_place = local_declared.ignore_conflicting_declarations();
-
-            place_and_quals.qualifiers |= local_place.qualifiers;
-            if place_and_quals.place.is_undefined() {
-                place_and_quals.place = local_place.place;
-                qualifier_only = local_declared.is_qualifier_only();
-            }
-        }
 
         if let Some(conflicting) = conflicting {
             // TODO point out the conflicting declarations in the diagnostic?
@@ -5190,30 +5220,23 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     && !matches!(name_expr.id.as_str(), "_ignore_" | "_value_" | "_name_")
                     // Bare Final is allowed on enum members.
                     && !declared.is_bare_final()
-                    && (
-                        // Value type would be an enum member at runtime (exclude callables,
-                        // which are never members)
-                        !inferred_ty.is_subtype_of(db, env, Type::Callable(CallableType::top(db)))
-                    )
+                    && self.index.scope(self.scope().file_scope_id(db)).kind() == ScopeKind::Class
+                    && let Some(class) = nearest_enclosing_class(db, self.index, self.scope())
+                    && is_enum_class_by_inheritance(db, env, class)
+                    && !enum_ignored_names(db, self.scope()).contains(&name_expr.id)
+                    // Only check for callable values once we know this could be an enum member.
+                    && !inferred_ty.is_subtype_of(db, env, Type::Callable(CallableType::top(db)))
+                    && let Some(builder) = self
+                        .context
+                        .report_lint(&INVALID_ENUM_MEMBER_ANNOTATION, annotation)
                 {
-                    let current_scope_id = self.scope().file_scope_id(self.db());
-                    let current_scope = self.index.scope(current_scope_id);
-                    if current_scope.kind() == ScopeKind::Class
-                        && let Some(class) = nearest_enclosing_class(db, self.index, self.scope())
-                        && is_enum_class_by_inheritance(db, env, class)
-                        && !enum_ignored_names(self.db(), self.scope()).contains(&name_expr.id)
-                        && let Some(builder) = self
-                            .context
-                            .report_lint(&INVALID_ENUM_MEMBER_ANNOTATION, annotation)
-                    {
-                        let mut diag = builder.into_diagnostic(format_args!(
-                            "Type annotation on enum member `{}` is not allowed",
-                            name_expr.id
-                        ));
-                        diag.info(
-                            "See: https://typing.python.org/en/latest/spec/enums.html#enum-members",
-                        );
-                    }
+                    let mut diag = builder.into_diagnostic(format_args!(
+                        "Type annotation on enum member `{}` is not allowed",
+                        name_expr.id
+                    ));
+                    diag.info(
+                        "See: https://typing.python.org/en/latest/spec/enums.html#enum-members",
+                    );
                 }
 
                 self.add_declaration_with_binding(
@@ -6080,11 +6103,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 provenance,
                 ..
             }) => {
-                let bindings = self.bindings_for_call(dunder_callable).match_parameters(
-                    db,
-                    env,
-                    argument_types,
-                );
+                let bindings = self
+                    .bindings_for_call(dunder_callable, None)
+                    .match_parameters(db, env, argument_types);
 
                 let bindings = self
                     .infer_and_check_argument_types(
@@ -6871,12 +6892,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         candidates: Option<&'bindings OverloadSet>,
         constraints: &ConstraintSetBuilder<'db>,
         call_expression_tcx: TypeContext<'db>,
-    ) -> Vec<Option<MatchingArgumentTypeContext<'db>>> {
+    ) -> SmallVec<[Option<MatchingArgumentTypeContext<'db>>; 2]> {
         let db = self.db();
         let env = self.program_environment();
 
         // Collect the set of candidate overloads and bindings.
-        let mut overloads_with_binding = Vec::new();
+        let mut overloads_with_binding = SmallVec::<[_; 1]>::new();
         let mut add_overload = |overload, binding| {
             overloads_with_binding.push((overload, binding, ArgumentContextCache::default()));
         };
@@ -7271,7 +7292,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let tcx = if let ast::Expr::StringLiteral(literal) = expression
             && let Some(expected) = tcx.expected_type().and_then(Type::as_string_literal)
             && literal.value.to_str() != expected.value(self.db())
-            && !self.collects_expected_types()
+            && !collects_expected_types(self.db(), self.file())
         {
             TypeContext::default()
         } else {
@@ -7648,12 +7669,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         assert_eq!(previous, None);
     }
 
-    /// Whether this region's inference should record expected types for string-literal
-    /// completions. They're only ever read for files open in the editor.
-    fn collects_expected_types(&self) -> bool {
-        self.db().is_open_file(self.file())
-    }
-
     fn store_maybe_expected_type(
         &mut self,
         expression: impl Into<ExpressionNodeKey>,
@@ -7668,7 +7683,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 
     fn store_expected_type(&mut self, expression: impl Into<ExpressionNodeKey>, ty: Type<'db>) {
-        if !self.collects_expected_types() {
+        if !collects_expected_types(self.db(), self.file()) {
             return;
         }
 
@@ -7768,8 +7783,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 aliased_type,
             )));
         }
+        Self::string_literal_type(self.db(), literal)
+    }
+
+    fn string_literal_type(db: &'db dyn Db, literal: &ast::ExprStringLiteral) -> Type<'db> {
         if literal.value.len() <= Self::MAX_STRING_LITERAL_SIZE {
-            Type::string_literal(self.db(), literal.value.to_str())
+            Type::string_literal(db, literal.value.to_str())
         } else {
             Type::literal_string()
         }
@@ -8052,21 +8071,34 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 spec.resize(db, env, TupleLength::Fixed(elts.len())).ok()
             });
 
+        let mut annotated_elt_tys = annotated_tuple
+            .as_ref()
+            .into_iter()
+            .flat_map(|tuple| tuple.iter_element_types(db));
+        let has_starred = elts.iter().any(ast::Expr::is_starred_expr);
+        let promote = tuple_literal_needs_promotion(elts);
+
+        // Each expression supplies exactly one element of the final tuple, so use its
+        // type directly instead of looking it up again when constructing the tuple.
+        if !has_starred && !promote {
+            return Type::heterogeneous_tuple(
+                db,
+                env,
+                elts.iter().map(|elt| {
+                    self.infer_expression(elt, tcx.with_expected_type(annotated_elt_tys.next()))
+                }),
+            );
+        }
+
         // TODO: this is a simplification for now.
         //
         // It might be possible to use the type context where the annotation is not a pure-homogeneous
         // tuple and the actual tuple has starred elements in it. It seems complex to reason about,
         // though, and unlikely to come up much.
-        let can_use_type_context =
-            is_homogeneous_tuple_annotation || elts.iter().all(|elt| !elt.is_starred_expr());
-
-        let annotated_elt_tys = annotated_tuple
-            .as_ref()
-            .map_or_default(|tuple| tuple.iter_element_types(self.db()).collect::<Vec<_>>());
-        let mut annotated_elt_tys = annotated_elt_tys.into_iter();
+        let can_use_type_context = is_homogeneous_tuple_annotation || !has_starred;
 
         for elt in elts {
-            let annotated_elt_ty = annotated_elt_tys.by_ref().next();
+            let annotated_elt_ty = annotated_elt_tys.next();
             let element_tcx = if can_use_type_context {
                 let expected = if elt.is_starred_expr() {
                     let expected_element = annotated_elt_ty.unwrap_or_else(Type::object);
@@ -8110,7 +8142,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         };
         let spec = sequence_from_literal_elements(
             elts,
-            tuple_literal_needs_promotion(elts),
+            promote,
             &inferred_type,
             &|expression, promote, known_length| {
                 // Starred-expression inference has already reported iteration errors.
@@ -8272,27 +8304,26 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     return ty;
                 }
             } else if let Type::Union(union) = annotation {
-                let union_elements = union.elements(self.db());
-                let mut typed_dicts = Vec::new();
-                let mut has_dict_compatible_fallback = false;
+                let elements = union
+                    .elements(db)
+                    .iter()
+                    .map(|element| element.resolve_type_alias(db));
+                let typed_dicts = elements
+                    .clone()
+                    .filter_map(Type::as_typed_dict)
+                    .collect_vec();
 
-                for element in union_elements {
-                    let element = element.resolve_type_alias(db);
-
-                    if let Some(typed_dict) = element.as_typed_dict() {
-                        typed_dicts.push(typed_dict);
-                    } else if !has_dict_compatible_fallback {
-                        // Suppress `TypedDict` diagnostics only if this literal is assignable to
-                        // the non-`TypedDict` arm of the union.
-                        let mut speculative_builder = self.speculate();
-                        has_dict_compatible_fallback = speculative_builder
-                            .infer_dict_expression(dict, tcx.with_expected_type(Some(element)))
-                            .is_assignable_to(db, env, element);
-                    }
-                }
-
+                // A compatible fallback only affects diagnostics for a single `TypedDict`.
+                // With zero or multiple candidates, inferring the literal for each fallback
+                // would duplicate work without affecting which branch we take.
                 if let [typed_dict] = typed_dicts.as_slice()
-                    && !has_dict_compatible_fallback
+                    && !elements
+                        .filter(|element| !element.is_typed_dict())
+                        .any(|element| {
+                            self.speculate()
+                                .infer_dict_expression(dict, tcx.with_expected_type(Some(element)))
+                                .is_assignable_to(db, env, element)
+                        })
                 {
                     if let Some(ty) = self.infer_typed_dict_expression(
                         dict,
@@ -8797,10 +8828,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // Consecutive elements often contribute the same lower bound after literal promotion.
         // Track keys and values separately for dictionaries.
         let mut previous_evidence = [None; N];
+        let mut previous_literal = [None; N];
         for (elts_index, elts) in elts.iter().enumerate() {
             // An unpacking expression for a dictionary.
             if let &[None, Some(value_expr)] = elts.as_slice() {
                 previous_evidence = [None; N];
+                previous_literal = [None; N];
                 let unpack_ty = infer_elt_expression(self, (1, value_expr, tcx));
 
                 let Some((unpacked_key_ty, unpacked_value_ty)) =
@@ -8880,6 +8913,23 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     .unwrap_or_else(|| {
                         infer_elt_expression(self, (i, elt, tcx.with_expected_type(elt_tcx)))
                     });
+
+                // Without an element context, consecutive promotable literals of the same
+                // builtin class contribute the same bound and tuple-size promotion constraint.
+                let literal_class = match inferred_elt_ty {
+                    Type::LiteralValue(literal)
+                        if elt_tcx.is_none()
+                            && literal.is_promotable()
+                            && !elt.is_starred_expr() =>
+                    {
+                        literal.kind().known_class()
+                    }
+                    _ => None,
+                };
+                if literal_class.is_some() && previous_literal[i] == literal_class {
+                    continue;
+                }
+                previous_literal[i] = literal_class;
 
                 // Simplify the inference based on a non-covariant declared type.
                 let covered_by_context = elt_tcx.is_some_and(|elt_tcx| {
@@ -9460,7 +9510,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
             // Two things are different if it's the first comprehension:
             // (1) We must lookup the `ScopedExpressionId` of the iterable expression in the outer scope,
-            //     because that's the scope we visit it in in the semantic index builder
+            //     because that's the scope we visit it in the semantic index builder
             // (2) We must *not* call `self.extend()` on the result of the type inference,
             //     because `ScopedExpressionId`s are only meaningful within their own scope, so
             //     we'd add types for random wrong expressions in the current scope
@@ -10079,6 +10129,45 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }))
     }
 
+    /// For `Any` and `Unknown`, `Signature::dynamic` accepts every argument, gives it
+    /// no expected type, and returns the callee's type. We can skip binding unless
+    /// the call needs additional checks or contributes to collection inference.
+    fn can_skip_dynamic_call_binding(
+        &self,
+        call: &ast::ExprCall,
+        callable_type: Type<'db>,
+    ) -> bool {
+        if !matches!(
+            callable_type,
+            Type::Dynamic(DynamicType::Any | DynamicType::Unknown)
+        ) {
+            return false;
+        }
+
+        // Check for unpacking before inferring any arguments. Even a trailing
+        // `*args` or `**kwargs` sends the entire call through `prepare_call_arguments`.
+        if call
+            .arguments
+            .iter_source_order()
+            .any(ArgOrKeyword::is_variadic)
+        {
+            return false;
+        }
+
+        let Some(attribute) = call.func.as_attribute_expr() else {
+            return true;
+        };
+
+        // The full call path validates TypedDict keys and records constraints
+        // on the element types of unannotated collections.
+        let receiver = &attribute.value;
+        !matches!(self.expression_type(receiver), Type::TypedDict(_))
+            && self
+                .index
+                .unannotated_collection_initializer(receiver)
+                .is_none()
+    }
+
     fn infer_call_expression_impl(
         &mut self,
         call_expression: &ast::ExprCall,
@@ -10139,6 +10228,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 .place
                 .ignore_possibly_undefined()
                 .unwrap_or(callable_type);
+        }
+
+        if self.can_skip_dynamic_call_binding(call_expression, callable_type) {
+            for argument in arguments.iter_source_order() {
+                self.infer_expression(argument.value(), TypeContext::default());
+            }
+            return callable_type;
         }
 
         // Semantic indexing recognizes only bare empty constructor calls. Confirm that the name
@@ -10563,9 +10659,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 _ => {}
             }
         }
-        let bindings =
-            self.bindings_for_call(callable_type)
-                .match_parameters(db, env, &call_arguments);
+        let bindings = self
+            .bindings_for_call(callable_type, Some(call_expression))
+            .match_parameters(db, env, &call_arguments);
 
         report_missing_implicit_constructor_call(
             &self.context,
@@ -11481,6 +11577,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.db(),
             self.program_environment(),
             self.index,
+            self.program_file(),
             self.scope(),
             source_place.place(),
             mode,
@@ -14049,19 +14146,14 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
         inferred_ty: Type<'db>,
     ) -> Type<'db> {
         let env = builder.program_environment();
-        let declared_ty = self
-            .type_context
-            .expected_type()
-            .unwrap_or_else(Type::unknown);
-
+        let declared_ty = self.type_context.expected_type();
         let db = builder.db();
-        let file_scope_id = self.binding.file_scope(db);
-        let use_def = builder.index.use_def_map(file_scope_id);
-        let place_table = builder.index.place_table(file_scope_id);
 
         let mut bound_ty = inferred_ty;
 
         if self.qualifiers.contains(TypeQualifiers::FINAL) {
+            let file_scope_id = self.binding.file_scope(db);
+            let use_def = builder.index.use_def_map(file_scope_id);
             let mut previous_bindings = use_def.bindings_at_definition(self.binding);
 
             // An assignment to a local `Final`-qualified symbol is only an error if there are prior bindings
@@ -14069,7 +14161,10 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
             let previous_definition = previous_bindings.find_map(|r| r.binding.definition());
 
             if !self.is_local || previous_definition.is_some() {
-                let place = place_table.place(self.binding.place(db));
+                let place = builder
+                    .index
+                    .place_table(file_scope_id)
+                    .place(self.binding.place(db));
                 if let Some(diag_builder) = builder.context.report_lint(
                     &INVALID_ASSIGNMENT,
                     self.binding.full_range(builder.db(), builder.module()),
@@ -14105,13 +14200,15 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
             }
         }
 
-        if !builder.validate_assignment_type(
-            self.node,
-            self.binding,
-            AssignmentDeclaration::Ordinary(self.declaration),
-            declared_ty,
-            bound_ty,
-        ) {
+        if let Some(declared_ty) = declared_ty
+            && !builder.validate_assignment_type(
+                self.node,
+                self.binding,
+                AssignmentDeclaration::Ordinary(self.declaration),
+                declared_ty,
+                bound_ty,
+            )
+        {
             builder.discard_dict_key_assignments_for(self.binding);
 
             // Allow declarations to override inference in case of invalid assignment.
@@ -14167,7 +14264,7 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
                     })
             {
                 builder.discard_dict_key_assignments_for(self.binding);
-                bound_ty = declared_ty;
+                bound_ty = declared_ty.unwrap_or_else(Type::unknown);
             }
         } else if let AnyNodeRef::ExprSubscript(ast::ExprSubscript { value, .. }) = self.node {
             let value_ty = builder
@@ -14176,7 +14273,7 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
 
             if !value_ty.is_typed_dict() && !Self::is_safe_mutable_class(db, env, value_ty) {
                 builder.discard_dict_key_assignments_for(self.binding);
-                bound_ty = declared_ty;
+                bound_ty = declared_ty.unwrap_or_else(Type::unknown);
             }
         }
 

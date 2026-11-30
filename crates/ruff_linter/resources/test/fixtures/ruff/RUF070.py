@@ -56,16 +56,15 @@ def foo():
     x = yield 1
     yield x  # RUF070 (yield as assigned value, fix adds parentheses)
 
-# Assignment inside `with`, yield outside
-def foo():
-    with open("foo.txt") as f:
-        x = f.read()
-    yield x  # RUF070
-
-
 ###
 # Non-errors
 ###
+
+# Close the file before suspending the generator.
+def foo():
+    with open("foo.txt") as f:
+        x = f.read()
+    yield x
 
 # Variable used after yield
 def foo():

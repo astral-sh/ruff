@@ -146,6 +146,7 @@ pub(crate) fn all_reachable_members<'db>(
 // `__init__`, `__repr__`, `__eq__`, `__ne__` and `__hash__` are always included via `object`,
 // so we don't need to list them here.
 const SYNTHETIC_DATACLASS_ATTRIBUTES: &[&str] = &[
+    "__attrs_attrs__",
     "__attrs_init__",
     "__lt__",
     "__le__",
@@ -467,7 +468,9 @@ impl<'db> AllMembers<'db> {
                 self.members
                     .extend(literal.available_submodule_attributes(db).filter_map(
                         |submodule_name| {
-                            let ty = literal.resolve_submodule(db, &submodule_name)?;
+                            let ty = literal
+                                .member_lookup(db)
+                                .resolve_submodule(db, &submodule_name)?;
                             let name = submodule_name.clone();
                             Some(Member {
                                 name,

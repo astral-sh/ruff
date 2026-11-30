@@ -170,8 +170,8 @@ pub(crate) fn check_static_class_definitions<'db>(
 
     check_class_slots(context, class, index);
 
-    // Check that the class is not an enum and generic
-    if is_enum_class_by_inheritance(db, env, class) && class.generic_context(db).is_some() {
+    // Only generic classes need the enum inheritance check here.
+    if class.generic_context(db).is_some() && is_enum_class_by_inheritance(db, env, class) {
         if let Some(builder) = context.report_lint(&INVALID_GENERIC_ENUM, class_node) {
             builder.into_diagnostic(format_args!(
                 "Enum class `{}` cannot be generic",

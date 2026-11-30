@@ -20,6 +20,7 @@ use super::{
     bool::BoolError,
     cyclic::ActiveRecursionDetector,
     enums::{enum_member_literals, enum_metadata},
+    infer::RichCompareOperator,
     literal::{LiteralComparisonKind, WideLiteralComparison},
 };
 
@@ -336,13 +337,11 @@ impl<'db> ContainerElementEqualityEvaluator<'db> {
             return Ok(truthiness);
         }
 
-        let Some(result) = Type::try_call_rich_comparison_dunder(
+        let Some(result) = RichCompareOperator::Eq.try_call(
             db,
             &self.evaluator.env,
             left,
             right,
-            "__eq__",
-            "__eq__",
             MemberLookupPolicy::default(),
         ) else {
             return Ok(Truthiness::Ambiguous);

@@ -682,7 +682,7 @@ pub(crate) struct Bindings<'db> {
 
     /// The elements of this binding. For a union, each element is a union variant.
     /// Each element may contain multiple `CallableBinding`s if it came from an intersection.
-    elements: SmallVec<[BindingsElement<'db>; 1]>,
+    elements: Vec<BindingsElement<'db>>,
 
     /// The lexical scope used to detect recursive generic calls.
     call_site_scope: Option<ScopeId<'db>>,
@@ -880,7 +880,7 @@ impl<'db> Bindings<'db> {
             }
         }
         assert!(!inner_items_acc.is_empty());
-        let elements = smallvec![BindingsElement {
+        let elements = vec![BindingsElement {
             callable_type,
             items: inner_items_acc,
         }];
@@ -3463,7 +3463,7 @@ impl<'db> From<CallableBinding<'db>> for Bindings<'db> {
     fn from(from: CallableBinding<'db>) -> Bindings<'db> {
         Bindings {
             callable_type: from.callable_type,
-            elements: smallvec_inline![BindingsElement {
+            elements: vec![BindingsElement {
                 callable_type: from.callable_type,
                 items: smallvec_inline![CallableItem::Regular(from)],
             }],
@@ -3607,9 +3607,10 @@ impl<'db> OverloadFilterCandidate<'db> {
             return false;
         };
         let excludes_object = |ty| match ty {
+            Type::LiteralValue(_) => true,
             Type::NominalInstance(instance) => !instance.is_object(),
             Type::ProtocolInstance(protocol) => {
-                !has_all_protocol_members_defined(db, env, Type::object(), protocol)
+                !has_all_protocol_members_defined(db, env, Type::object(), Type::object(), protocol)
             }
             _ => false,
         };
@@ -3771,46 +3772,29 @@ impl<'db> CallableBinding<'db> {
         signature_type: Type<'db>,
         overloads: impl IntoIterator<Item = Signature<'db>>,
     ) -> Self {
-        Self::from_indexed_overloads(
-            signature_type,
-            overloads.into_iter().enumerate().map(|(index, signature)| {
-                (
-                    signature.source_overload_index().unwrap_or(index),
-                    signature,
-                )
-            }),
-        )
+        let overloads = overloads.into_iter();
+        let mut binding = Self::with_capacity(signature_type, overloads.size_hint().0);
+        for signature in overloads {
+            binding.push_overload(signature);
+        }
+        binding
     }
 
-    /// Constructs a callable binding from overloads while preserving each overload's position in
-    /// the defining function's overload list.
-    ///
-    /// The preserved indexes are used for diagnostics so filtered or reordered bindings can still
-    /// point back to the correct overload declaration.
-    fn from_indexed_overloads(
-        signature_type: Type<'db>,
-        overloads: impl IntoIterator<Item = (usize, Signature<'db>)>,
-    ) -> Self {
-        let overloads = overloads
-            .into_iter()
-            .map(|(source_overload_index, signature)| {
-                Binding::single(signature_type, signature)
-                    .with_source_overload_index(source_overload_index)
-            })
-            .collect();
-        Self {
-            callable_type: signature_type,
-            signature_type,
-            is_implicitly_invoked: false,
-            dunder_call_is_possibly_unbound: false,
-            bound_type: None,
-            overload_call_result: None,
-            matching_overload_before_type_checking: None,
-            overloads,
-        }
+    /// Preserve the original declaration index when signatures were filtered or reordered.
+    pub(crate) fn push_overload(&mut self, signature: Signature<'db>) {
+        let index = signature
+            .source_overload_index()
+            .unwrap_or(self.overloads.len());
+        self.overloads.push(
+            Binding::single(self.signature_type, signature).with_source_overload_index(index),
+        );
     }
 
     pub(crate) fn not_callable(signature_type: Type<'db>) -> Self {
+        Self::with_capacity(signature_type, 0)
+    }
+
+    pub(crate) fn with_capacity(signature_type: Type<'db>, capacity: usize) -> Self {
         Self {
             callable_type: signature_type,
             signature_type,
@@ -3819,7 +3803,7 @@ impl<'db> CallableBinding<'db> {
             bound_type: None,
             overload_call_result: None,
             matching_overload_before_type_checking: None,
-            overloads: smallvec![],
+            overloads: SmallVec::with_capacity(capacity),
         }
     }
 
@@ -4099,12 +4083,23 @@ impl<'db> CallableBinding<'db> {
         env: &ProgramEnvironment<'db>,
         arguments: &CallArguments<'_, 'db>,
     ) {
-        // If this callable is a bound method, prepend the self instance onto the arguments list
-        // before checking.
-        let bound_arguments = arguments.with_self(self.bound_type);
-
+        // Positional matches only need the receiver's position. Avoid cloning the arguments
+        // to prepend it until an overload needs the full argument matcher.
+        let positional = arguments.iter().all(|argument| {
+            matches!(
+                argument,
+                CallArgument::Positional(_) | CallArgument::Synthetic(_)
+            )
+        });
+        let count = arguments.len() + usize::from(self.bound_type.is_some());
+        let mut bound_arguments = None;
         for overload in &mut self.overloads {
-            overload.match_parameters(db, env, bound_arguments.as_ref());
+            if positional && overload.try_match_positional_prefix(count) {
+                continue;
+            }
+            let arguments =
+                bound_arguments.get_or_insert_with(|| arguments.with_self(self.bound_type));
+            overload.match_parameters(db, env, arguments.as_ref());
         }
     }
 
@@ -5262,10 +5257,15 @@ pub(crate) enum MatchingOverloadIndex {
     Multiple(Vec<usize>),
 }
 
-#[derive(Default, Clone, Copy)]
-struct ParameterInfo {
-    matched: bool,
-    suppress_missing_error: bool,
+bitflags::bitflags! {
+    #[derive(Clone, Copy)]
+    struct ParameterInfo: u8 {
+        const MATCHED = 1 << 0;
+        /// A keyword targeting this positional-only parameter already produced a diagnostic.
+        const SUPPRESS_MISSING_ERROR = 1 << 1;
+        /// Reserved for a named argument or a required key in a known keyword unpack.
+        const EXPLICIT_KEYWORD = 1 << 2;
+    }
 }
 
 struct ArgumentMatcher<'a, 'db> {
@@ -5275,19 +5275,15 @@ struct ArgumentMatcher<'a, 'db> {
     is_partial_application: bool,
 
     argument_matches: Vec<MatchedArgument<'db>>,
-    parameter_info: Vec<ParameterInfo>,
+    // On 64-bit targets, 16 one-byte entries fit inline in the space of a Vec.
+    parameter_info: SmallVec<[ParameterInfo; 16]>,
     next_positional: usize,
     first_excess_positional: Option<usize>,
     num_synthetic_args: usize,
     /// Forwarded argument indices and the lengths of their fixed tuple prefixes and suffixes.
     variable_length_positional_arguments: SmallVec<[(usize, usize, usize); 1]>,
     variadic_argument_matched_to_variadic_parameter: bool,
-
-    /// Parameter indices that have explicit keyword arguments (e.g., `foo=value`).
-    ///
-    /// This is used to prevent variadic arguments from greedily matching parameters that will be
-    /// explicitly provided via keyword arguments.
-    explicit_keyword_parameters: FxHashSet<usize>,
+    explicit_keywords_marked: bool,
 }
 
 impl<'a, 'db> ArgumentMatcher<'a, 'db> {
@@ -5297,41 +5293,44 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         errors: &'a mut Vec<BindingError<'db>>,
         is_partial_application: bool,
     ) -> Self {
-        let mut explicit_keyword_parameters: FxHashSet<usize> = arguments
-            .iter()
-            .filter_map(|argument| {
-                let argument = argument.kind();
-                if let Argument::Keyword(name) = argument {
-                    parameters.keyword_by_name(name).map(|(idx, _)| idx)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        for argument in arguments.iter() {
-            if let CallArgument::Keywords(keywords) = argument {
-                explicit_keyword_parameters.extend(
-                    keywords.explicit_keyword_names().filter_map(|name| {
-                        parameters.keyword_by_name(name).map(|(index, _)| index)
-                    }),
-                );
-            }
-        }
-
         Self {
             arguments,
             parameters,
             errors,
             is_partial_application,
             argument_matches: vec![MatchedArgument::default(); arguments.len()],
-            parameter_info: vec![ParameterInfo::default(); parameters.len()],
+            parameter_info: smallvec![ParameterInfo::empty(); parameters.len()],
             next_positional: 0,
             first_excess_positional: None,
             num_synthetic_args: 0,
             variable_length_positional_arguments: SmallVec::new(),
             variadic_argument_matched_to_variadic_parameter: false,
-            explicit_keyword_parameters,
+            explicit_keywords_marked: false,
         }
+    }
+
+    /// Mark parameters that a variable-length positional unpack must leave for keywords.
+    /// For example, in `f(*items, limit=10)`, the variable part of `items` stops at `limit`.
+    fn mark_explicit_keywords(&mut self) {
+        let mut mark = |name: &str| {
+            if let Some((index, _)) = self.parameters.keyword_by_name(name) {
+                self.parameter_info[index].insert(ParameterInfo::EXPLICIT_KEYWORD);
+            }
+        };
+        for argument in self.arguments.iter() {
+            match argument {
+                CallArgument::Keyword { name, .. } => mark(name),
+                CallArgument::Keywords(keywords) => {
+                    for name in keywords.explicit_keyword_names() {
+                        mark(name);
+                    }
+                }
+                CallArgument::Synthetic(_)
+                | CallArgument::Positional(_)
+                | CallArgument::Variadic(_) => {}
+            }
+        }
+        self.explicit_keywords_marked = true;
     }
 
     fn has_later_positional_input(&self, argument_index: usize) -> bool {
@@ -5378,7 +5377,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         (self.next_positional..self.parameters.len())
             .take_while(|index| {
                 self.parameters.get_positional(*index).is_some()
-                    && !self.explicit_keyword_parameters.contains(index)
+                    && !self.parameter_info[*index].contains(ParameterInfo::EXPLICIT_KEYWORD)
             })
             .count()
     }
@@ -5407,7 +5406,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         positional: bool,
         variable_argument_length: bool,
     ) {
-        if self.parameter_info[parameter_index].matched
+        if self.parameter_info[parameter_index].contains(ParameterInfo::MATCHED)
             && !parameter.is_variadic()
             && !parameter.is_keyword_variadic()
             // Repeated explicit keywords are already reported as syntax errors.
@@ -5442,7 +5441,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
             provenance,
         });
         matched_argument.matched = true;
-        self.parameter_info[parameter_index].matched = true;
+        self.parameter_info[parameter_index].insert(ParameterInfo::MATCHED);
     }
 
     fn match_positional(
@@ -5500,7 +5499,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
                         argument_index: self.get_argument_index(argument_index),
                         parameter: ParameterContext::new(parameter, parameter_index, true),
                     });
-                self.parameter_info[parameter_index].suppress_missing_error = true;
+                self.parameter_info[parameter_index].insert(ParameterInfo::SUPPRESS_MISSING_ERROR);
             } else {
                 self.errors.push(BindingError::UnknownArgument {
                     argument_name: ast::name::Name::new(name),
@@ -5546,6 +5545,9 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
             env,
             !has_variadic_parameter && !self.has_later_positional_input(argument_index),
         );
+        if unpacked.length.is_variable() && !self.explicit_keywords_marked {
+            self.mark_explicit_keywords();
+        }
         // Choose an unpacked length that leaves room for later positional values. Resizing
         // preserves both fixed ends: truncating the element iterator could discard a required
         // suffix, or treat the variable element as a required value when that segment is empty.
@@ -5609,9 +5611,8 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         // positional parameter, because the shorter members would still be missing that argument.
         if has_fixed_union_tail {
             while let Some(parameter) = self.parameters.get_positional(self.next_positional) {
-                if self
-                    .explicit_keyword_parameters
-                    .contains(&self.next_positional)
+                if self.parameter_info[self.next_positional]
+                    .contains(ParameterInfo::EXPLICIT_KEYWORD)
                 {
                     break;
                 }
@@ -5711,7 +5712,8 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
             self.match_typed_dict_openness(argument_index, openness);
         } else {
             for (parameter_index, parameter) in self.parameters.iter().enumerate() {
-                if self.parameter_info[parameter_index].matched && !parameter.is_keyword_variadic()
+                if self.parameter_info[parameter_index].contains(ParameterInfo::MATCHED)
+                    && !parameter.is_keyword_variadic()
                 {
                     continue;
                 }
@@ -5761,7 +5763,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
 
         if has_explicit_extra_items {
             for (parameter_index, parameter) in self.parameters.iter().enumerate() {
-                if self.parameter_info[parameter_index].matched
+                if self.parameter_info[parameter_index].contains(ParameterInfo::MATCHED)
                     || parameter.keyword_name().is_none()
                 {
                     continue;
@@ -5930,28 +5932,19 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         let paramspec = self.parameters.as_paramspec();
 
         let mut missing = vec![];
-        for (
-            index,
-            ParameterInfo {
-                matched,
-                suppress_missing_error,
-            },
-        ) in self.parameter_info.iter().copied().enumerate()
-        {
-            if !matched {
-                if suppress_missing_error {
-                    continue;
-                }
-                let param = &self.parameters[index];
-                if paramspec.is_none() && (param.is_variadic() || param.is_keyword_variadic())
-                    || param.has_default()
-                {
-                    // variadic/keywords and defaulted arguments are not required
-                    // (unless the parameters represent a ParamSpec)
-                    continue;
-                }
-                missing.push(ParameterContext::new(param, index, false));
+        for (index, info) in self.parameter_info.iter().enumerate() {
+            if info.intersects(ParameterInfo::MATCHED | ParameterInfo::SUPPRESS_MISSING_ERROR) {
+                continue;
             }
+            let param = &self.parameters[index];
+            if paramspec.is_none() && (param.is_variadic() || param.is_keyword_variadic())
+                || param.has_default()
+            {
+                // variadic/keywords and defaulted arguments are not required
+                // (unless the parameters represent a ParamSpec)
+                continue;
+            }
+            missing.push(ParameterContext::new(param, index, false));
         }
         self.match_unpacked_variadic(db, env, &mut missing);
         // Callers supply the remaining arguments when they invoke the partial. Defer this
@@ -10092,6 +10085,33 @@ impl<'db> Binding<'db> {
             .cloned()
             .unwrap_or_else(|| self.signature.freshen_bound_typevars(db, env, delta));
         self.return_ty = self.initial_return_type(db);
+    }
+
+    /// A positional prefix followed only by defaulted parameters maps directly by index.
+    /// Variadic parameters have no defaults and always go through the full matcher.
+    fn try_match_positional_prefix(&mut self, count: usize) -> bool {
+        let parameters = self.signature.parameters();
+        if count > parameters.len()
+            || !parameters.iter().take(count).all(Parameter::is_positional)
+            || !parameters.iter().skip(count).all(Parameter::has_default)
+        {
+            return false;
+        }
+
+        self.argument_matches = (0..count)
+            .map(|index| MatchedArgument {
+                parameters: smallvec![MatchedParameter {
+                    index,
+                    argument_type: None,
+                    expected_type: None,
+                    provenance: InvalidArgumentTypeProvenance::Argument,
+                }],
+                matched: true,
+            })
+            .collect();
+        self.parameter_tys = vec![None; parameters.len()].into_boxed_slice();
+        self.variadic_argument_matched_to_variadic_parameter = false;
+        true
     }
 
     fn match_parameters(

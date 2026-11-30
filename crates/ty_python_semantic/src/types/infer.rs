@@ -62,8 +62,9 @@ use crate::types::{
 };
 use crate::{Db, FxIndexSet};
 
+pub(super) use builder::MethodCall;
 use builder::TypeInferenceBuilder;
-pub(super) use comparisons::UnsupportedComparisonError;
+pub(super) use comparisons::{RichCompareOperator, UnsupportedComparisonError};
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::expression::{Expression, ExpressionKind};
 use ty_python_core::scope::ScopeId;
@@ -73,7 +74,6 @@ use ty_python_core::{ExpressionNodeKey, SemanticIndex, Statement, Truthiness, se
 
 mod builder;
 mod legacy_type_alias;
-use legacy_type_alias::legacy_type_alias_definition;
 pub(super) use legacy_type_alias::legacy_type_alias_parameters;
 mod comparisons;
 mod expression_truthiness;

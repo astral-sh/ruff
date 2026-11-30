@@ -210,10 +210,10 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
         project.set_included_paths(&mut db, check_paths);
     }
 
-    // Disabling LRU only assumes that the database is short-lived; unlike freezing below, it does
-    // not require immutable inputs.
+    // Eviction can be disabled for a short-lived database even if its inputs
+    // can still change.
     if !watch {
-        ruff_db::disable_lru(&mut db);
+        ruff_db::disable_eviction(&mut db);
     }
 
     // The CLI never opens files, so this is safe even where the freeze below isn't
@@ -239,24 +239,10 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
         }
     })?;
 
-    let exit_status = main_loop.run(&mut db, watch)?;
-    tracing::debug!("Exiting main loop");
-
-    let mut stdout = printer.stream_for_requested_summary().lock();
-    match memory_report.as_deref() {
-        Some("short") => write!(stdout, "{}", db.salsa_memory_dump().display_short())?,
-        Some("full") => write!(stdout, "{}", db.salsa_memory_dump().display_full())?,
-        Some("json") => writeln!(stdout, "{}", db.salsa_memory_dump().to_json())?,
-        Some(other) => {
-            tracing::warn!(
-                "Unknown value for `TY_MEMORY_REPORT`: `{other}`. \
-                Valid values are `short`, `full`, and `json`."
-            );
-        }
-        None => {}
-    }
-
+    let result = main_loop.run_and_report(&mut db, watch, memory_report.as_deref());
+    // Skip dropping cached queries even if the reader closed stdout early.
     db.forget_storage_on_exit();
+    let exit_status = result?;
 
     if matches!(exit_status, ExitStatus::Interrupted) {
         return Ok(ExitStatus::Interrupted);
@@ -360,11 +346,41 @@ impl MainLoop {
         tracing::debug!("Starting watch mode");
         let sender = self.sender.clone();
         let watcher = watch::directory_watcher(move |event| {
-            sender.send(MainLoopMessage::ApplyChanges(event)).unwrap();
+            // A final batch of file changes can arrive after Ctrl+C has closed the receiver.
+            if sender.send(MainLoopMessage::ApplyChanges(event)).is_err() {
+                tracing::debug!("Ignoring file changes after the main loop exited");
+            }
         })?;
 
         self.watcher = Some(ProjectWatcher::new(watcher, db));
         Ok(())
+    }
+
+    fn run_and_report(
+        self,
+        db: &mut ProjectDatabase,
+        watch: bool,
+        memory_report: Option<&str>,
+    ) -> Result<ExitStatus> {
+        let printer = self.printer;
+        let exit_status = self.run(db, watch)?;
+        tracing::debug!("Exiting main loop");
+
+        let mut stdout = printer.stream_for_requested_summary().lock();
+        match memory_report {
+            Some("short") => write!(stdout, "{}", db.salsa_memory_dump().display_short())?,
+            Some("full") => write!(stdout, "{}", db.salsa_memory_dump().display_full())?,
+            Some("json") => writeln!(stdout, "{}", db.salsa_memory_dump().to_json())?,
+            Some(other) => {
+                tracing::warn!(
+                    "Unknown value for `TY_MEMORY_REPORT`: `{other}`. \
+                    Valid values are `short`, `full`, and `json`."
+                );
+            }
+            None => {}
+        }
+
+        Ok(exit_status)
     }
 
     fn run(mut self, db: &mut ProjectDatabase, watch: bool) -> Result<ExitStatus> {

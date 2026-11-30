@@ -185,13 +185,8 @@ pub struct CollectReporter(std::sync::Mutex<Vec<Diagnostic>>);
 
 impl CollectReporter {
     pub fn into_sorted(self, db: &dyn Db) -> Vec<Diagnostic> {
-        let mut diagnostics = self.0.into_inner().unwrap();
         let resolver: &dyn ruff_db::Db = db;
-        diagnostics.sort_by(|left, right| {
-            left.rendering_sort_key(&resolver)
-                .cmp(&right.rendering_sort_key(&resolver))
-        });
-        diagnostics
+        ruff_db::diagnostic::sort_project_diagnostics(self.0.into_inner().unwrap(), &resolver)
     }
 }
 
@@ -542,10 +537,8 @@ impl Project {
         let open_files = self.open_files(db);
         let check_start = ruff_db::Instant::now();
 
-        let files: Vec<_> = (&files).into_iter().collect();
-
         files
-            .into_par_iter()
+            .parallel_checks(db)
             .for_each_with_project_db(db, |db, file| {
                 db.unwind_if_revision_cancelled();
 
@@ -1078,6 +1071,44 @@ impl<'a> ProjectFiles<'a> {
         }
     }
 
+    /// Only parallel, one-shot project checks can benefit from a size-ordered queue
+    /// without reading sources for open files or incremental checks.
+    fn use_size_ordered_queue(&self, db: &dyn Db) -> bool {
+        matches!(self, Self::Indexed(_))
+            && db.files().is_frozen()
+            && rayon::current_num_threads() > 1
+    }
+
+    /// Schedule one check per file, starting larger files first in parallel one-shot checks.
+    fn parallel_checks(&self, db: &dyn Db) -> impl ParallelIterator<Item = File> + use<> {
+        let mut files: Vec<_> = self.into_iter().collect();
+        if !self.use_size_ordered_queue(db) {
+            return rayon::iter::Either::Left(files.into_par_iter());
+        }
+
+        // A large file started late can leave most workers idle. Discovery has already
+        // read ordinary sources to scan for script tags. Don't load notebooks just to sort.
+        files.sort_by_cached_key(|&file| {
+            db.unwind_if_revision_cancelled();
+            let bytes = if ruff_db::source::is_notebook(db, file) {
+                0
+            } else {
+                ruff_db::source::source_text(db, file).as_str().len()
+            };
+            std::cmp::Reverse(bytes)
+        });
+
+        // Rayon splits the work into contiguous ranges. Keep its job granularity
+        // but give each worker the next file when it's ready. The counter only
+        // assigns unique indices into an immutable list.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        rayon::iter::Either::Right(
+            (0..files.len())
+                .into_par_iter()
+                .map(move |_| files[next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)]),
+        )
+    }
+
     fn diagnostics(&self) -> &[Diagnostic] {
         match self {
             ProjectFiles::OpenFiles(_) => &[],
@@ -1201,9 +1232,11 @@ mod tests {
     use crate::db::testing::TestDb;
     use crate::{IncludeResult, ProjectMetadata};
     use ruff_db::files::system_path_to_file;
+    use ruff_db::parsed::parsed_module;
     use ruff_db::source::source_text;
     use ruff_db::system::{DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf};
     use ruff_db::testing::assert_function_query_was_not_run;
+    use ty_python_core::semantic_index;
     use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
 
@@ -1266,6 +1299,36 @@ mod tests {
         project.set_force_exclude(&mut db, true);
         project.reload_files(&mut db);
         assert!(!project.files(&db).contains(file));
+        Ok(())
+    }
+
+    #[test]
+    fn opening_a_dependency_enables_diagnostic_indexing() -> anyhow::Result<()> {
+        let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/project"));
+        let mut db = TestDb::new(metadata);
+        let path = "/deps/library.py";
+        db.write_file(path, "if (value := 1):\n    return\n")?;
+        let file = system_path_to_file(&db, path)?;
+        let module = parsed_module(&db, db.program_file(file).python_file(&db)).load(&db);
+        let condition = &module.syntax().body[0].as_if_stmt().unwrap().test;
+
+        let check_index = |db: &TestDb, checked: bool| {
+            let index = semantic_index(db, db.program_file(file));
+            assert!(
+                index
+                    .try_definition(condition.as_named_expr().unwrap())
+                    .is_some()
+            );
+            assert_eq!(index.is_boolean_test_root(condition), checked);
+            assert_eq!(index.semantic_syntax_errors().len(), usize::from(checked));
+        };
+
+        let project = db.project();
+        check_index(&db, false);
+        project.open_file(&mut db, file);
+        check_index(&db, true);
+        project.close_file(&mut db, file);
+        check_index(&db, false);
         Ok(())
     }
 

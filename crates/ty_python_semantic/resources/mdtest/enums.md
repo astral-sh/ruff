@@ -268,6 +268,21 @@ reveal_type(Pet6.species)  # revealed: str
 reveal_type(Pet6.CAT.species)  # revealed: str
 ```
 
+An annotation in an enum method declares a local variable. A nested enum still has its own members.
+
+```py
+class Direction(Enum):
+    UP = 1
+
+    def label(self) -> str:
+        text: str = "up"  # ok
+
+        class Style(Enum):
+            SHORT: int = 1  # error: [invalid-enum-member-annotation]
+
+        return text
+```
+
 ### Pure declarations in stubs
 
 In stubs, these should still be treated as non-member attributes rather than enum members:
@@ -621,6 +636,27 @@ class Child(Parent):
     B = "not an int"  # error: [invalid-assignment]
 
 reveal_type(Child.A.value)  # revealed: int
+```
+
+### Inherited `_value_` annotation referring to a subclass member
+
+Regression test for a `too many cycle iterations` panic. ty used to include the inherited `_value_`
+type in the identity of every `Node` member. Looking up `Node.ROOT` therefore required identifying
+`Node.LEAF`, whose identity in turn depended on that same type.
+
+```py
+from enum import Enum
+from typing import Literal
+
+class Base(Enum):
+    _value_: "list[Literal[Node.LEAF]] | None"
+
+class Node(Base):
+    LEAF = None
+    ROOT = []
+
+reveal_type(Node.ROOT)  # revealed: Literal[Node.ROOT]
+reveal_type(Node.ROOT.value)  # revealed: list[Literal[Node.LEAF]] | None
 ```
 
 ### Inherited `__init__`

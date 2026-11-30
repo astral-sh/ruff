@@ -12,14 +12,18 @@ logger = logging.getLogger(__name__)
 UV_CONFIG = """\
 # Keep mypy and its runtime dependencies compatible when projects pin older versions.
 override-dependencies = [
-    "mypy==2.4.0",
-    "ast-serialize>=0.11.2,<1.0.0",
+    "mypy==2.4.1",
+    "ast-serialize>=0.12.1,<1.0.0",
     "librt>=0.16.0",
 ]
 
 [extra-build-dependencies]
 # The pandas docs theme omits this build dependency.
 pydata-sphinx-theme = ["typing-extensions"]
+
+[exclude-newer-package]
+# mypy 2.4.1 was released after the project dependency cutoff.
+mypy = "2026-10-29T00:00:00Z"
 """
 
 
