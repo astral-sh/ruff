@@ -6758,6 +6758,26 @@ def leaf[V](entry: tuple[V, V]) -> V:
     return subtree(entry)
 ```
 
+## Recursive alias in a generic return union
+
+Checking `g(x)` against the caller's return annotation used to
+[overflow the stack](https://github.com/astral-sh/ty/issues/5114). Passing a string to `g` is valid,
+but its result need not match the caller's `T | Tree[T]`.
+
+```py
+type Tree[T] = list[list[list[T]] | Tree[T]]
+
+def g[T](x: T) -> T | Tree[T]:
+    return x
+
+def good[T](x: T) -> T | Tree[T]:
+    return g(x)  # ok
+
+def bad[T](x: T) -> T | Tree[T]:
+    # error: [invalid-explicit-return]
+    return g("s")
+```
+
 ## Recursive protocol bound with a generic method
 
 `Node.label` accepts a `str` and returns another `Node` with its label. Matching `Tree.label`
