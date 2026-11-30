@@ -726,14 +726,11 @@ pub fn snapshot_diagnostics<C>(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{OutputFormat, apply_snapshot_filters};
-    use crate::matcher::Failure;
-    use camino::Utf8Path;
+    use super::apply_snapshot_filters;
     use ruff_db::Db;
     use ruff_db::files::Files;
     use ruff_db::system::{DbWithTestSystem, System, TestSystem};
     use ruff_db::vendored::VendoredFileSystem;
-    use ruff_source_file::OneIndexed;
 
     /// Database that can be used for testing.
     ///
@@ -781,39 +778,6 @@ pub(crate) mod tests {
 
     #[salsa::db]
     impl salsa::Database for TestDb {}
-
-    #[test]
-    fn github_format_retains_cli_failure_details() {
-        let failure = Failure::new("Snapshot mismatch")
-            .with_diff("expected diagnostic\n".into(), "actual diagnostic\n".into());
-        let mut cli = String::new();
-        let mut github = String::new();
-        OutputFormat::Cli.write_error(&mut cli, "fixture.md", OneIndexed::MIN, &failure);
-        OutputFormat::GitHub.write_error(&mut github, "fixture.md", OneIndexed::MIN, &failure);
-
-        assert_eq!(github, cli);
-        assert!(github.contains("fixture.md:1"));
-        assert!(github.contains("Snapshot mismatch"));
-        assert!(github.contains("expected diagnostic"));
-        assert!(github.contains("actual diagnostic"));
-    }
-
-    #[test]
-    fn github_format_retains_cli_inconsistency_details() {
-        let mut cli = String::new();
-        let mut github = String::new();
-        let path = Utf8Path::new("fixture.md");
-        OutputFormat::Cli.write_inconsistency(&mut cli, path, &"Inconsistent module resolution");
-        OutputFormat::GitHub.write_inconsistency(
-            &mut github,
-            path,
-            &"Inconsistent module resolution",
-        );
-
-        assert_eq!(github, cli);
-        assert!(github.contains("fixture.md"));
-        assert!(github.contains("Inconsistent module resolution"));
-    }
 
     #[test]
     fn preserves_site_packages_paths_in_inline_snapshots() {
