@@ -7901,7 +7901,10 @@ impl<'db> Type<'db> {
                     } =>
             {
                 bindings
-                    .with_constructed_instance_type(db, instance_type)
+                    .with_constructed_instance_type(
+                        db,
+                        intersection.constructed_instance(db, instance_type),
+                    )
                     .with_callable_type(self)
             }
 

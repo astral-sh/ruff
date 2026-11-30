@@ -879,7 +879,7 @@ impl KnownUnion {
     }
 }
 
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(debug, constructor = new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct IntersectionType<'db> {
     /// The intersection type includes only values in all of these types.
     #[returns(ref)]
@@ -892,6 +892,10 @@ pub struct IntersectionType<'db> {
     /// directly in intersections rather than as a separate type.
     #[returns(ref)]
     pub(crate) negative: NegativeIntersectionElements<'db>,
+
+    /// The exact class used to construct this instance through a narrowed `type[T]`.
+    #[returns(copy)]
+    exact_constructor: Option<crate::types::ClassLiteral<'db>>,
 }
 
 /// To avoid unnecessary allocations for the common case of 1 negative elements,
@@ -1125,6 +1129,39 @@ pub(crate) fn walk_intersection_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 
 #[salsa::tracked]
 impl<'db> IntersectionType<'db> {
+    pub(crate) fn new(
+        db: &'db dyn Db,
+        positive: FxOrderSet<Type<'db>>,
+        negative: NegativeIntersectionElements<'db>,
+    ) -> Self {
+        Self::new_internal(db, positive, negative, None)
+    }
+
+    /// Preserve the exact class in `type[T] & <class 'C'>` when projecting to `T & C`.
+    pub(super) fn constructed_instance(self, db: &'db dyn Db, instance: Type<'db>) -> Type<'db> {
+        let Type::Intersection(projected) = instance else {
+            return instance;
+        };
+        let positive = self.positive(db);
+        if !self.negative(db).is_empty() || positive.len() != 2 {
+            return instance;
+        }
+        let ((Type::ClassLiteral(class), Type::SubclassOf(cls))
+        | (Type::SubclassOf(cls), Type::ClassLiteral(class))) = (positive[0], positive[1])
+        else {
+            return instance;
+        };
+        if cls.into_type_var().is_none() || class.generic_context(db).is_some() {
+            return instance;
+        }
+        Type::Intersection(Self::new_internal(
+            db,
+            projected.positive(db).clone(),
+            projected.negative(db).clone(),
+            Some(class),
+        ))
+    }
+
     /// Returns whether a direct positive or negative element is a type alias.
     pub(crate) fn has_aliases(self, db: &'db dyn Db) -> bool {
         self.positive(db)
@@ -1368,6 +1405,13 @@ impl<'db> IntersectionType<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
+        if matches!(
+            type_mapping,
+            TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular)
+        ) && let Some(class) = self.exact_constructor(db)
+        {
+            return Type::instance(db, visitor.env, class.default_specialization(db));
+        }
         if type_mapping.is_structural() {
             let positive = self
                 .positive(db)

@@ -2069,6 +2069,35 @@ def construct[T: Base](cls: type[T]) -> None:
         cls("wrong")
 ```
 
+### Exact class checks inside a recursive constructor
+
+After a class identity check, the constructor still returns `Self`, but a fresh list of the
+constructed instances can use the known class as its element type. A subclass check allows a more
+specific class.
+
+```py
+from typing import Self
+
+class Base:
+    def __new__(cls, recurse: bool = False) -> Self:
+        if recurse and cls is Child:
+            items = [cls()]
+            reveal_type(items)  # revealed: list[Child]
+            accept(items)
+            item = cls()
+            reveal_type([item])  # revealed: list[Child]
+            typed: list[Self] = [cls()]
+            return cls()
+        if recurse and issubclass(cls, Child):
+            reveal_type([cls()])  # revealed: list[Self@__new__ & Child]
+            return cls()
+        return object.__new__(cls)
+
+class Child(Base): ...
+
+def accept(items: list[Child]) -> None: ...
+```
+
 ### Non-instance `__new__` returns
 
 A constructor explicitly returning a non-instance type must retain that return type instead of
