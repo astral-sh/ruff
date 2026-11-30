@@ -15,7 +15,9 @@ use crate::Violation;
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::docstrings::Docstring;
-use crate::docstrings::sections::{SectionContext, SectionContexts, SectionKind};
+use crate::docstrings::sections::{
+    SectionContext, SectionContexts, SectionKind, is_section_underline,
+};
 use crate::docstrings::styles::SectionStyle;
 use crate::registry::Rule;
 use crate::rules::pydocstyle::settings::Convention;
@@ -555,11 +557,7 @@ impl<'a> ParametersSection<'a> {
     /// an "Args" or "Parameters" section.
     fn from_section(section: &SectionContext<'a>, style: Option<SectionStyle>) -> Self {
         Self {
-            parameters: parse_parameters(
-                section.following_lines_str(),
-                section.following_range().start(),
-                style,
-            ),
+            parameters: parse_parameters(section, style),
             range: section.section_name_range(),
         }
     }
@@ -600,16 +598,25 @@ impl<'a> DocstringSections<'a> {
 
 /// Parse the entries in a "Parameters" section of a docstring.
 ///
-/// Attempts to parse using the specified [`SectionStyle`], falling back to the other style if no
-/// entries are found.
-fn parse_parameters(
-    content: &str,
-    content_start: TextSize,
+/// If no style is specified, use NumPy for an underlined `Parameters` heading. Otherwise try
+/// Google first, falling back to NumPy if there are no Google-style entries.
+fn parse_parameters<'a>(
+    section: &SectionContext<'a>,
     style: Option<SectionStyle>,
-) -> Vec<ParameterEntry<'_>> {
+) -> Vec<ParameterEntry<'a>> {
+    let content = section.following_lines_str();
+    let content_start = section.following_range().start();
     match style {
         Some(SectionStyle::Google) => parse_parameters_google(content, content_start),
         Some(SectionStyle::Numpy) => parse_parameters_numpy(content, content_start),
+        None if section.kind() == SectionKind::Parameters
+            && content
+                .lines()
+                .next()
+                .is_some_and(|line| is_section_underline(line.trim())) =>
+        {
+            parse_parameters_numpy(content, content_start)
+        }
         None => {
             let entries = parse_parameters_google(content, content_start);
             if entries.is_empty() {
@@ -704,10 +711,7 @@ fn parse_parameters_numpy(content: &str, content_start: TextSize) -> Vec<Paramet
                 if lines
                     .peek()
                     .and_then(|line| line.strip_prefix(indentation))
-                    .map(str::trim_end)
-                    .is_some_and(|line| {
-                        !line.is_empty() && line.chars().all(|char| matches!(char, '-' | '='))
-                    })
+                    .is_some_and(|line| is_section_underline(line.trim_end()))
                 {
                     break;
                 }
