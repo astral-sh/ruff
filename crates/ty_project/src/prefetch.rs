@@ -4,9 +4,10 @@ use std::panic::AssertUnwindSafe;
 use rayon::iter::ParallelIterator;
 use ruff_db::diagnostic::Diagnostic;
 use ruff_db::files::File;
+use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_db::source::source_text;
 use ty_python_core::{FileScopeId, ProgramFile, SemanticIndex, semantic_index};
-use ty_python_semantic::types::infer_complete_scope_types;
+use ty_python_semantic::types::check_independent_scope;
 
 use crate::parallel::{self, ParallelIteratorExt};
 use crate::{Db, catch, should_check_semantics};
@@ -34,7 +35,8 @@ pub(super) fn prefetch_scopes(db: &dyn Db, file: ProgramFile<'_>) -> Result<(), 
 
         // Only perform prefetching if we have a sufficient number of scopes within the module.
         if index.independent_scopes().nth(MIN_INNER_SCOPES).is_some() {
-            prefetch_root(db, source, index, FileScopeId::global())?;
+            let module = parsed_module(db, index.python_file).load(db);
+            prefetch_root(db, source, index, &module, FileScopeId::global())?;
         }
 
         index.set_prefetching_completed();
@@ -48,10 +50,11 @@ fn prefetch_root(
     db: &dyn Db,
     file: File,
     index: &SemanticIndex<'_>,
+    module: &ParsedModuleRef,
     mut root: FileScopeId,
 ) -> Result<(), Diagnostic> {
     let mut children = loop {
-        infer_complete_scope_types(db, index.scope_id(root));
+        check_independent_scope(db, index, root, module);
 
         let children: Vec<_> = index
             .independent_child_scopes(root)
@@ -83,7 +86,7 @@ fn prefetch_root(
     // though sacrificing performance by doing so.
     parallel::schedule_in_order(children)
         .map_with_db(db, |db, (_, child)| {
-            let prefetch = || prefetch_root(db, file, index, child);
+            let prefetch = || prefetch_root(db, file, index, module, child);
             catch(db, file, AssertUnwindSafe(prefetch))?
         })
         .collect()

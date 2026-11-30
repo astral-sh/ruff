@@ -14,7 +14,7 @@ use call::{CallDunderError, CallError, CallErrorKind, OperatorResult};
 use context::InferContext;
 pub use context::ProgramEnvironment;
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span, UnifiedFile};
-use ruff_db::parsed::parsed_module;
+use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::str::TripleQuotes;
@@ -43,7 +43,7 @@ pub(crate) use self::infer::{
     InferredDeclaration, TypeContext, infer_deferred_types, infer_definition_types,
     infer_expression_type, infer_expression_types, infer_predicate_truthiness,
     infer_same_file_expression_type, infer_scope_types, is_discarded_dict_key_assignment,
-    original_class_type,
+    is_string_annotation, original_class_type,
 };
 pub use self::infer::{ScopeInference, infer_complete_scope_types};
 use self::infer::{
@@ -132,7 +132,9 @@ pub use special_form::SpecialFormType;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::place::ScopedPlaceId;
 use ty_python_core::scope::ScopeId;
-use ty_python_core::{ProgramFile, Truthiness, place_table, semantic_index, use_def_map};
+use ty_python_core::{
+    FileScopeId, ProgramFile, SemanticIndex, Truthiness, place_table, semantic_index, use_def_map,
+};
 
 mod abstract_methods;
 mod annotation_target;
@@ -201,6 +203,40 @@ pub(crate) mod definition_resolution;
 mod property_tests;
 mod subscript;
 
+/// The parts of a scope's inference result needed for file diagnostics.
+#[derive(Default)]
+pub struct ScopeCheck<'db> {
+    diagnostics: Option<&'db TypeCheckDiagnostics>,
+    legacy_aliases: &'db [Definition<'db>],
+}
+
+/// Check an independent scope using the same query during prefetching and file diagnostics.
+pub fn check_independent_scope<'db>(
+    db: &'db dyn Db,
+    index: &SemanticIndex<'db>,
+    id: FileScopeId,
+    module: &ParsedModuleRef,
+) -> ScopeCheck<'db> {
+    let scope_id = index.scope_id(id);
+    // An inferred return type or a nested scope can depend on the body's expression
+    // types. Keep those bodies in the full scope query for cycle recovery.
+    if index.scope(id).is_annotated_leaf_function(module) {
+        let Some(check) = infer::check_function_body(db, scope_id) else {
+            return ScopeCheck::default();
+        };
+        return ScopeCheck {
+            diagnostics: Some(&check.diagnostics),
+            legacy_aliases: &check.legacy_aliases,
+        };
+    }
+
+    let result = infer_scope_types(db, scope_id, TypeContext::default());
+    ScopeCheck {
+        diagnostics: result.diagnostics(),
+        legacy_aliases: result.legacy_aliases(),
+    }
+}
+
 pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     let source_file = file.file(db);
     let _span = tracing::trace_span!("check_types", ?source_file).entered();
@@ -213,29 +249,12 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
 
     // Note that scopes that may require type context are inferred during the inference of
     // their outer scope.
-    for scope_id in index.independent_scopes() {
-        let id = scope_id.file_scope_id(db);
-        let scope = index.scope(id);
-
-        // An inferred return type or a nested scope can depend on the body's expression
-        // types. Keep those bodies in the full scope query for cycle recovery.
-        if let Some(function) = scope.node().as_function()
-            && index.child_scopes(id).next().is_none()
-            && function.node(&module).returns.is_some()
-        {
-            if let Some(check) = infer::check_function_body(db, scope_id) {
-                diagnostics.extend(&check.diagnostics);
-                legacy_aliases.extend_from_slice(&check.legacy_aliases);
-            }
-            continue;
-        }
-
-        let result = infer_scope_types(db, scope_id, TypeContext::default());
-
-        if let Some(scope_diagnostics) = result.diagnostics() {
+    for id in index.independent_scopes() {
+        let check = check_independent_scope(db, index, id, &module);
+        if let Some(scope_diagnostics) = check.diagnostics {
             diagnostics.extend(scope_diagnostics);
         }
-        legacy_aliases.extend_from_slice(result.legacy_aliases());
+        legacy_aliases.extend_from_slice(check.legacy_aliases);
     }
 
     // Aliases can be referenced repeatedly, across scopes, or through mutually recursive

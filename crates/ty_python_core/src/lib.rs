@@ -519,11 +519,11 @@ impl<'db> SemanticIndex<'db> {
     ///
     /// Note that scopes such as lambda or comprehension expressions require type context
     /// from their enclosing scope.
-    pub fn independent_scopes(&self) -> impl Iterator<Item = ScopeId<'db>> + '_ {
+    pub fn independent_scopes(&self) -> impl Iterator<Item = FileScopeId> + '_ {
         self.scopes
             .iter_enumerated()
             .filter(|(_, scope)| !scope.accepts_type_context())
-            .map(|(id, _)| self.scope_id(id))
+            .map(|(id, _)| id)
     }
 
     /// Returns the direct children of `scope` that can be inferred without type context.
