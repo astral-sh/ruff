@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::fmt::Display;
 use std::hash::BuildHasherDefault;
+use std::rc::Rc;
 
 use itertools::{Either, Itertools};
 use ruff_python_ast as ast;
@@ -504,7 +505,9 @@ enum ContextualTypes<'db> {
     #[default]
     Empty,
     One(Type<'db>, Type<'db>),
-    Many(FxHashMap<Type<'db>, Type<'db>>),
+    // Prepending a bound receiver clones the arguments for each candidate callable.
+    // Share their inferred types until a subsequent inference pass updates them.
+    Many(Rc<FxHashMap<Type<'db>, Type<'db>>>),
 }
 
 impl<'db> CallArgumentTypes<'db> {
@@ -562,11 +565,12 @@ impl<'db> CallArgumentTypes<'db> {
                 ContextualTypes::Empty => self.types = ContextualTypes::One(tcx, ty),
                 ContextualTypes::One(key, value) if *key == tcx => *value = ty,
                 ContextualTypes::One(key, value) => {
-                    self.types =
-                        ContextualTypes::Many([(*key, *value), (tcx, ty)].into_iter().collect());
+                    self.types = ContextualTypes::Many(Rc::new(
+                        [(*key, *value), (tcx, ty)].into_iter().collect(),
+                    ));
                 }
                 ContextualTypes::Many(types) => {
-                    types.insert(tcx, ty);
+                    Rc::make_mut(types).insert(tcx, ty);
                 }
             },
         }
