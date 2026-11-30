@@ -156,8 +156,11 @@ impl ParsedModule {
         };
 
         ParsedModuleRef {
-            module: self.clone(),
             indexed: parsed,
+            #[cfg(debug_assertions)]
+            file: self.file,
+            #[cfg(debug_assertions)]
+            python_version: self.python_version,
         }
     }
 
@@ -174,23 +177,13 @@ impl ParsedModule {
     pub fn load_then_clear_on_drop(&self, db: &dyn Db) -> ParsedModuleGuard {
         ParsedModuleGuard {
             module: self.load(db),
-            clear_on_drop: !db.system().is_file_open(self.file.path(db)),
+            clear_on_drop: (!db.system().is_file_open(self.file.path(db))).then(|| self.clone()),
         }
     }
 
     /// Clear the parsed module, dropping the AST once all references to it are dropped.
     pub fn clear(&self) {
         self.inner.store(None);
-    }
-
-    /// Returns the file to which this module belongs.
-    pub fn file(&self) -> File {
-        self.file
-    }
-
-    /// Returns the Python version used to parse this module.
-    pub fn python_version(&self) -> PythonVersion {
-        self.python_version
     }
 }
 
@@ -224,14 +217,24 @@ impl GetSize for ParsedModule {
 /// Cheap cloneable wrapper around an instance of a module AST.
 #[derive(Clone)]
 pub struct ParsedModuleRef {
-    module: ParsedModule,
     indexed: Arc<indexed::IndexedModule>,
+    #[cfg(debug_assertions)]
+    file: File,
+    #[cfg(debug_assertions)]
+    python_version: PythonVersion,
 }
 
 impl ParsedModuleRef {
-    /// Returns a reference to the [`ParsedModule`] that this instance was loaded from.
-    pub fn module(&self) -> &ParsedModule {
-        &self.module
+    /// Returns the file associated with this AST.
+    #[cfg(debug_assertions)]
+    pub fn file(&self) -> File {
+        self.file
+    }
+
+    /// Returns the Python version used to parse this AST.
+    #[cfg(debug_assertions)]
+    pub fn python_version(&self) -> PythonVersion {
+        self.python_version
     }
 
     /// Number of indexed nodes in the root AST.
@@ -256,7 +259,7 @@ impl std::ops::Deref for ParsedModuleRef {
 /// A parsed module reference that clears the cached AST on drop if the file was closed when loaded.
 pub struct ParsedModuleGuard {
     module: ParsedModuleRef,
-    clear_on_drop: bool,
+    clear_on_drop: Option<ParsedModule>,
 }
 
 impl std::ops::Deref for ParsedModuleGuard {
@@ -269,8 +272,8 @@ impl std::ops::Deref for ParsedModuleGuard {
 
 impl Drop for ParsedModuleGuard {
     fn drop(&mut self) {
-        if self.clear_on_drop {
-            self.module.module().clear();
+        if let Some(module) = &self.clear_on_drop {
+            module.clear();
         }
     }
 }
