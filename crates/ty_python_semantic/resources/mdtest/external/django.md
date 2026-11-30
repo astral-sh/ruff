@@ -395,6 +395,36 @@ def _(review: Review):
     reveal_type(review.book_id)  # revealed: str
 ```
 
+### Renamed foreign key
+
+The ID attribute uses the field's `name`, even when that name comes from a constant. Its type still
+reflects `to_field` and `null`.
+
+```py
+from typing import Final
+from django.db import models
+
+FIELD_NAME: Final = "writer"
+
+class Author(models.Model):
+    slug = models.CharField(unique=True)
+
+class Book(models.Model):
+    # A non-field with the same name does not hide the foreign key.
+    options = dict(name=FIELD_NAME)
+    author = models.ForeignKey(
+        Author,
+        name=FIELD_NAME,
+        to_field="slug",
+        null=True,
+        on_delete=models.SET_NULL,
+    )
+
+def _(book: Book):
+    reveal_type(book.writer_id)  # revealed: str | None
+    book.author_id  # error: [missing-attribute]
+```
+
 ## Choices
 
 The `choices` parameter can be used to map the actual stored values for a field to human-readable
@@ -479,6 +509,25 @@ def _(article: NewsArticle):
     reveal_type(article.get_previous_by_published())  # revealed: NewsArticle
     reveal_type(Article.get_next_by_published(article))  # revealed: NewsArticle
     reveal_type(Article.get_previous_by_published(article))  # revealed: NewsArticle
+```
+
+## Date navigation with implicit field names
+
+The navigation methods use the assignment name when a field was constructed elsewhere without a name
+or when its `name` is empty.
+
+```py
+from django.db import models
+
+publication_date = models.DateField()
+
+class Article(models.Model):
+    published = publication_date
+    updated = models.DateField(name="")
+
+def _(article: Article):
+    reveal_type(article.get_next_by_published())  # revealed: Article
+    reveal_type(article.get_next_by_updated())  # revealed: Article
 ```
 
 ## Abstract models

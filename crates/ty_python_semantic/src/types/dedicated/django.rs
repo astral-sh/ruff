@@ -1,6 +1,7 @@
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
-use ruff_python_ast::ExprCall;
 use ruff_python_ast::name::Name;
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 use ty_module_resolver::KnownModule;
 use ty_python_core::{
     definition::{Definition, DefinitionKind},
@@ -26,88 +27,55 @@ pub(in crate::types) fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral
         .any(|base| base.is_known(db, KnownClass::DjangoModel))
 }
 
-/// The call from which we read field metadata. Other bindings (including aliases to
-/// previously constructed fields) have default metadata.
-fn field_constructor<'db, 'ast>(
+/// Infer a constructor keyword only when it is present. Bindings such as aliases
+/// to previously constructed fields have no constructor keywords of their own.
+fn constructor_keyword_type<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
-    module: &'ast ParsedModuleRef,
-) -> Option<&'ast ExprCall> {
+    module: &ParsedModuleRef,
+    name: &str,
+) -> Option<Type<'db>> {
     let value = match definition.kind(db) {
         DefinitionKind::Assignment(assignment) => assignment.value(module),
         DefinitionKind::AnnotatedAssignment(assignment) => assignment.value(module)?,
         _ => return None,
     };
-    value.as_call_expr()
+    let keyword = value.as_call_expr()?.arguments.find_keyword(name)?;
+    Some(definition_expression_type(db, definition, &keyword.value))
 }
 
-/// The type of a Django model field, and metadata extracted from the field construction.
-///
-/// For example, `isbn` is a `CharField` with `metadata.null` set to `true`.
-/// ```py
-/// class Book(models.Model):
-///     isbn = CharField(max_length=13, null=True)
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+/// A Django model field. Each synthesized member reads only the constructor
+/// keywords it needs from the field's definition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 struct Field<'db> {
-    name: Name,
+    definition: Definition<'db>,
     ty: Type<'db>,
-    metadata: FieldMetadata,
 }
 
+#[salsa::tracked]
 impl<'db> Field<'db> {
-    /// Create a field by extracting the metadata from its definition.
     fn from_definition(
         db: &'db dyn Db,
-        name: &Name,
-        ty: Type<'db>,
+        env: &ProgramEnvironment<'db>,
         definition: Definition<'db>,
-        call: Option<&ExprCall>,
-    ) -> Self {
-        let mut field = Field {
-            name: name.clone(),
-            ty,
-            metadata: FieldMetadata::default(),
-        };
-        let Some(call) = call else {
-            return field;
-        };
-
-        if let Some(name) = call.arguments.find_keyword("name")
-            && let Some(name) =
-                definition_expression_type(db, definition, &name.value).as_string_literal()
-            && !name.value(db).is_empty()
-        {
-            field.name = Name::new(name.value(db));
-        }
-
-        field.metadata.has_choices =
-            call.arguments
-                .find_keyword("choices")
-                .is_some_and(|choices| {
-                    !definition_expression_type(db, definition, &choices.value).is_none(db)
-                });
-        field.metadata.null = call.arguments.find_keyword("null").is_some_and(|null| {
-            definition_expression_type(db, definition, &null.value) == Type::bool_literal(true)
-        });
-        field.metadata.to_field = call
-            .arguments
-            .find_keyword("to_field")
-            .and_then(|to_field| {
-                definition_expression_type(db, definition, &to_field.value)
-                    .as_string_literal()
-                    .map(|name| Name::new(name.value(db)))
-            });
-        field
+    ) -> Option<Self> {
+        let ty = binding_type(db, definition);
+        ty.nominal_class(db, env)?
+            .iter_mro(db)
+            .filter_map(ClassBase::into_class)
+            .any(|base| base.is_known(db, KnownClass::DjangoField))
+            .then_some(Self { definition, ty })
     }
-}
 
-/// Metadata extracted from a Django field's construction.
-#[derive(Debug, Clone, Default, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
-struct FieldMetadata {
-    has_choices: bool,
-    null: bool,
-    to_field: Option<Name>,
+    #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
+    fn keyword_type(self, db: &'db dyn Db, name: &'static str) -> Option<Type<'db>> {
+        let module = parsed_module(db, self.definition.python_file(db)).load(db);
+        constructor_keyword_type(db, self.definition, &module, name)
+    }
+
+    fn is_nullable(self, db: &'db dyn Db) -> bool {
+        self.keyword_type(db, "null") == Some(Type::bool_literal(true))
+    }
 }
 
 /// The bindings visible at the end of this class body, in symbol order.
@@ -129,33 +97,41 @@ fn own_bindings<'db>(
         })
 }
 
-/// Return the binding's type if it is an instance of a Django field.
-fn model_field_type<'db>(
+/// Index live bindings by their effective Django name without inferring every field.
+/// Only an explicit `name=` can change the assignment name. Keep candidates in
+/// binding order so that lookup finds the first one that is a Django field.
+#[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
+fn own_field_definitions<'db>(
     db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    definition: Definition<'db>,
-) -> Option<Type<'db>> {
-    let ty = binding_type(db, definition);
-    ty.nominal_class(db, env)?
-        .iter_mro(db)
-        .filter_map(ClassBase::into_class)
-        .any(|base| base.is_known(db, KnownClass::DjangoField))
-        .then_some(ty)
+    class: StaticClassLiteral<'db>,
+) -> FxHashMap<Name, SmallVec<[Definition<'db>; 1]>> {
+    let module = parsed_module(db, class.body_scope(db).python_file(db)).load(db);
+    let mut by_name = FxHashMap::default();
+    for (name, definition) in own_bindings(db, class) {
+        let name = constructor_keyword_type(db, definition, &module, "name")
+            .and_then(Type::as_string_literal)
+            .map(|name| name.value(db))
+            .filter(|name| !name.is_empty())
+            .unwrap_or(name);
+        by_name
+            .entry(Name::new(name))
+            .or_insert_with(SmallVec::new)
+            .push(definition);
+    }
+    by_name
 }
 
-/// All fields defined on this Django model (not including base class fields).
-#[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
-fn own_model_fields<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> Box<[Field<'db>]> {
-    let scope = class.body_scope(db);
-    let env = ProgramEnvironment::from_scope(scope);
-    let module = parsed_module(db, scope.python_file(db)).load(db);
-    own_bindings(db, class)
-        .filter_map(|(name, definition)| {
-            let ty = model_field_type(db, &env, definition)?;
-            let call = field_constructor(db, definition, &module);
-            Some(Field::from_definition(db, name, ty, definition, call))
-        })
-        .collect()
+/// Find a field by its effective name in this class body.
+fn own_field<'db>(
+    db: &'db dyn Db,
+    class: StaticClassLiteral<'db>,
+    name: &str,
+) -> Option<Field<'db>> {
+    let env = ProgramEnvironment::from_scope(class.body_scope(db));
+    own_field_definitions(db, class)
+        .get(name)?
+        .iter()
+        .find_map(|&definition| Field::from_definition(db, &env, definition))
 }
 
 /// Metadata extracted from a Django model's `Meta` configuration.
@@ -318,21 +294,18 @@ fn primary_key_member<'db>(
 ///
 /// Check for the keyword before inferring the binding so that looking up `.pk` or `.id`
 /// doesn't require inferring unrelated fields.
-#[salsa::tracked(returns(as_ref), heap_size=ruff_memory_usage::heap_size)]
+#[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn own_primary_key<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> Option<Field<'db>> {
     let scope = class.body_scope(db);
     let env = ProgramEnvironment::from_scope(scope);
     let module = parsed_module(db, scope.python_file(db)).load(db);
-    own_bindings(db, class).find_map(|(name, definition)| {
-        let call = field_constructor(db, definition, &module)?;
-        let primary_key = call.arguments.find_keyword("primary_key")?;
-        let ty = model_field_type(db, &env, definition)?;
-        if definition_expression_type(db, definition, &primary_key.value)
+    own_bindings(db, class).find_map(|(_, definition)| {
+        if constructor_keyword_type(db, definition, &module, "primary_key")?
             != Type::bool_literal(true)
         {
             return None;
         }
-        Some(Field::from_definition(db, name, ty, definition, Some(call)))
+        Field::from_definition(db, &env, definition)
     })
 }
 
@@ -354,9 +327,7 @@ fn foreign_key_id_member<'db>(
     name: &str,
 ) -> Option<Type<'db>> {
     let field_name = name.strip_suffix("_id")?;
-    let field = own_model_fields(db, class)
-        .iter()
-        .find(|field| field.name == field_name)?;
+    let field = own_field(db, class, field_name)?;
     foreign_key_id_type(db, env, field, specialization)
 }
 
@@ -364,7 +335,7 @@ fn foreign_key_id_member<'db>(
 fn foreign_key_id_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    field: &Field<'db>,
+    field: Field<'db>,
     specialization: Option<Specialization<'db>>,
 ) -> Option<Type<'db>> {
     let field_ty = field.ty.apply_optional_specialization(db, specialization);
@@ -387,12 +358,15 @@ fn foreign_key_id_type<'db>(
         .ignore_possibly_undefined()?
         .to_instance_approximation(db, env)?
         .filter_union(db, env, |ty| !ty.is_none(db));
-    let target_name = field.metadata.to_field.as_deref().unwrap_or("pk");
+    let target_name = field
+        .keyword_type(db, "to_field")
+        .and_then(Type::as_string_literal)
+        .map_or("pk", |name| name.value(db));
     let id_ty = related_model
         .member(db, env, target_name)
         .place
         .ignore_possibly_undefined()?;
-    Some(if field.metadata.null {
+    Some(if field.is_nullable(db) {
         UnionType::from_elements(db, env, [id_ty, Type::none(db, env)])
     } else {
         id_ty
@@ -408,10 +382,8 @@ fn display_method<'db>(
     name: &str,
 ) -> Option<Type<'db>> {
     let field_name = name.strip_circumfix("get_", "_display")?;
-    let field = own_model_fields(db, class)
-        .iter()
-        .find(|field| field.name == field_name)?;
-    if !field.metadata.has_choices {
+    let field = own_field(db, class, field_name)?;
+    if field.keyword_type(db, "choices")?.is_none(db) {
         return None;
     }
 
@@ -441,16 +413,11 @@ fn date_navigation_method<'db>(
     let field_name = name
         .strip_prefix("get_next_by_")
         .or_else(|| name.strip_prefix("get_previous_by_"))?;
-    let field = own_model_fields(db, class)
-        .iter()
-        .find(|field| field.name == field_name)?;
-    if field.metadata.null {
-        return None;
-    }
+    let field = own_field(db, class, field_name)?;
     // We add these methods for all field types that inherit from `DateField`, like `DateTimeField`.
     let date_field = KnownClass::DjangoDateField.try_to_class_literal(db, env)?;
     let field_class = field.ty.nominal_class(db, env)?;
-    if !field_class.is_subtype_of_class_literal(db, date_field.into()) {
+    if !field_class.is_subtype_of_class_literal(db, date_field.into()) || field.is_nullable(db) {
         return None;
     }
 
