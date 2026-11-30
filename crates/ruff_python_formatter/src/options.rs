@@ -403,9 +403,8 @@ impl fmt::Display for NestedStringQuoteStyle {
 #[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub enum DocstringCode {
-    #[default]
     Disabled,
-
+    #[default]
     Enabled,
 }
 

@@ -4235,7 +4235,7 @@ pub struct FormatOptions {
     /// and reformatted. As with any other format, if the contents aren't valid
     /// Python, then the block is left untouched automatically.
     #[option(
-        default = "false",
+        default = "true",
         value_type = "bool",
         example = r#"
             # Enable reformatting of code snippets in docstrings.

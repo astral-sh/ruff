@@ -78,10 +78,8 @@ If left unspecified, Ruff's default configuration is equivalent to:
 
     # Enable auto-formatting of code examples in docstrings. Markdown,
     # reStructuredText code/literal blocks and doctests are all supported.
-    #
-    # This is currently disabled by default, but it is planned for this
-    # to be opt-out in the future.
-    docstring-code-format = false
+
+    docstring-code-format = true
 
     # Set the line length limit used when formatting code snippets in
     # docstrings.
