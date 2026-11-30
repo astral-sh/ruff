@@ -1,0 +1,83 @@
+name: Promote pull request
+
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Source pull request number
+        required: true
+        type: string
+      head_sha:
+        description: Commit approved for promotion
+        required: true
+        type: string
+      trigger:
+        description: Pull request action that approved promotion
+        required: true
+        type: string
+      promoter:
+        description: GitHub login of the person who approved promotion
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: promote-pull-request-${{ inputs.pull_request }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    # Only the dispatcher can attest which person approved which revision.
+    if: >-
+      github.repository == 'astral-sh/ruff-dev' &&
+      github.repository_id == '1478517682' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '305554984'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: automations
+      deployment: false
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    steps:
+      # Run only the trusted script from the dispatch revision on main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            /pyproject.toml
+            /scripts/promote_pull_request.py
+            /scripts/promote_pull_request.py.lock
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: $/.github/actions/setup-ruff-workspace
+        with:
+          python-version: "3.13"
+      - name: Get an upstream token
+        id: token
+        uses: astral-sh/github-actions/simple-token-service@67dc9ee1ddc113eccd8116e7b949fb6cdcd89889 # 2026.11.16.0
+        with:
+          exchange-url: ${{ secrets.STS_API_URL }}/exchange
+          audience: ${{ secrets.STS_API_URL }}
+          repository: astral-sh/ruff
+          # Creating a branch whose commits edit workflows requires workflows: write.
+          permissions: |
+            contents: write
+            pull_requests: write
+            workflows: write
+      - name: Promote the approved revision and close the source PR
+        env:
+          SOURCE_TOKEN: ${{ github.token }}
+          UPSTREAM_TOKEN: ${{ steps.token.outputs.token }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          TRIGGER: ${{ inputs.trigger }}
+          PROMOTER: ${{ inputs.promoter }}
+        run: >-
+          uv run --locked --script scripts/promote_pull_request.py
+          --pull-request "$PULL_REQUEST" --head-sha "$HEAD_SHA"
+          --trigger "$TRIGGER" --promoter "$PROMOTER"

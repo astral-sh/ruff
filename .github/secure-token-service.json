@@ -6,6 +6,12 @@
       "id": 523043277,
       "oidc_subject": "legacy"
     },
+    "ruff-dev": {
+      "name": "astral-sh/ruff-dev",
+      "id": 1478517682,
+      "oidc_subject": "immutable",
+      "owner_id": 115962839
+    },
     "ruff-security": {
       "name": "astral-sh/ruff-security",
       "id": 1373465128,
@@ -78,6 +84,28 @@
       "reusable_workflow": "astral-sh/ruff/.github/workflows/publish-pull-request-report.yml@refs/heads/main",
       "on": ["pull_request"],
       "permissions": { "actions": "read", "pull_requests": "write" },
+      "target": "ruff"
+    },
+    {
+      "caller": "ruff",
+      "environment": "automations",
+      "caller_ref": "refs/heads/main",
+      "caller_workflow": "sync-ruff-dev.yml",
+      "on": ["push", "workflow_dispatch"],
+      "permissions": { "contents": "write", "workflows": "write" },
+      "target": "ruff-dev"
+    },
+    {
+      "caller": "ruff-dev",
+      "environment": "automations",
+      "caller_ref": "refs/heads/main",
+      "caller_workflow": "promote-pull-request.yml",
+      "on": ["workflow_dispatch"],
+      "permissions": {
+        "contents": "write",
+        "pull_requests": "write",
+        "workflows": "write"
+      },
       "target": "ruff"
     },
     {

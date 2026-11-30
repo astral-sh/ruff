@@ -741,6 +741,7 @@ jobs:
       - run: python crates/ruff_python_ast/generate.py
       - run: python crates/ruff_python_formatter/generate.py
       - run: test -z "$(git status --porcelain)"
+      - run: python -m unittest discover -s scripts/tests
       # Verify that adding a plugin or rule produces clean code.
       - run: ./scripts/add_rule.py --name DoTheThing --prefix F --code 999 --linter pyflakes --category correctness
       - run: cargo check

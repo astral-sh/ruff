@@ -4,9 +4,45 @@
     "ruff": {
       "name": "astral-sh/ruff",
       "id": 523043277
+    },
+    "ruff-dev": {
+      "name": "astral-sh/ruff-dev",
+      "id": 1478517682
     }
   },
   "rules": [
+    {
+      "repository": "ruff-dev",
+      "on": {
+        "pull_request": ["ready_for_review"]
+      },
+      "conditions": {
+        "/pull_request/base/ref": "main",
+        "/sender/type": "User"
+      },
+      "workflow": "promote-pull-request.yml",
+      "inputs": {
+        "trigger": "/action",
+        "promoter": "/sender/login"
+      }
+    },
+    {
+      "repository": "ruff-dev",
+      "on": {
+        "pull_request": ["labeled"]
+      },
+      "conditions": {
+        "/pull_request/base/ref": "main",
+        "/label/name": "bot:promote",
+        "/sender/type": "User"
+      },
+      "allow_draft": true,
+      "workflow": "promote-pull-request.yml",
+      "inputs": {
+        "trigger": "/action",
+        "promoter": "/sender/login"
+      }
+    },
     {
       "repository": "ruff",
       "on": {
