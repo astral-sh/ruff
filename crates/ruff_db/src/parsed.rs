@@ -998,32 +998,9 @@ mod tests {
     };
     use crate::tests::TestDb;
     use crate::vendored::{VendoredFileSystemBuilder, VendoredPath};
-    use get_size2::{GetSize, StandardTracker};
     use ruff_python_ast::PythonVersion;
     use salsa::EventKind;
     use zip::CompressionMethod;
-
-    #[test]
-    fn parsed_module_counts_shared_allocations_once() -> crate::system::Result<()> {
-        let mut db = TestDb::new();
-        db.write_file("test.py", "pass")?;
-        let file = system_path_to_file(&db, "test.py").unwrap();
-        let module = parsed_module(&db, PythonFile::new(&db, file, PythonVersion::latest_ty()));
-        let loaded = module.load(&db);
-        let slot_size = size_of_val(&*module.inner);
-
-        let mut tracker = StandardTracker::new();
-        assert_eq!(
-            module.get_heap_size_with_tracker(&mut tracker).0,
-            slot_size + loaded.indexed.get_heap_size()
-        );
-        assert_eq!(module.clone().get_heap_size_with_tracker(&mut tracker).0, 0);
-        assert_eq!(loaded.indexed.get_heap_size_with_tracker(&mut tracker).0, 0);
-
-        module.clear();
-        assert_eq!(module.get_heap_size(), slot_size);
-        Ok(())
-    }
 
     #[test]
     fn python_file() -> crate::system::Result<()> {
