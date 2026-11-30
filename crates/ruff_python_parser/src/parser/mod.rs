@@ -129,6 +129,13 @@ impl<'src> Parser<'src> {
     ) -> Self {
         let tokens = TokenSource::from_source(source, options.mode, start_offset);
 
+        // Standalone expressions (such as quoted annotations) never contain statements
+        // and often don't need scratch storage for expression lists either.
+        let (expr_capacity, stmt_capacity) = match options.mode {
+            Mode::Module | Mode::Ipython => (16, 32),
+            Mode::Expression | Mode::ParenthesizedExpression => (0, 0),
+        };
+
         Parser {
             options,
             source,
@@ -143,10 +150,10 @@ impl<'src> Parser<'src> {
             #[cfg(feature = "stacker")]
             recursion_depth: 0,
             current_token_id: TokenId::default(),
-            expr_scratch: ScratchBuffer::with_capacity(16),
+            expr_scratch: ScratchBuffer::with_capacity(expr_capacity),
             keyword_scratch: ScratchBuffer::new(),
             parameter_scratch: ScratchBuffer::new(),
-            stmt_scratch: ScratchBuffer::with_capacity(32),
+            stmt_scratch: ScratchBuffer::with_capacity(stmt_capacity),
             alias_scratch: ScratchBuffer::new(),
             elif_else_scratch: ScratchBuffer::new(),
         }
