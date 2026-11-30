@@ -1281,7 +1281,7 @@
         },
         "invalid-typed-dict-statement": {
           "title": "detects invalid statements in `TypedDict` class bodies",
-          "description": "## What it does\n\nDetects statements other than annotated declarations in `TypedDict` class bodies.\n\n## Why is this bad?\n\n`TypedDict` class bodies aren't allowed to contain any other types of statements. For example,\nmethod definitions and field values aren't allowed. None of these will be available on \"instances of\nthe `TypedDict`\" at runtime (as `dict` is the runtime class of all \"`TypedDict` instances\").\n\n## Example\n\n```python\nfrom typing import TypedDict\n\n\nclass Foo(TypedDict):\n    def bar(self):  # error: [invalid-typed-dict-statement]\n        pass\n```",
+          "description": "## What it does\n\nDetects unsupported statements in `TypedDict` class bodies.\n\nSupported statements must be one of the following:\n\n- An annotated declaration (`x: int`, etc.)\n- A `pass` statement\n- A `...` expression\n- A class or field docstring\n- Or an `if` statement in which every statement in every branch is a supported `TypedDict` statement\n\n## Why is this bad?\n\nA `TypedDict` class declaration exists primarily for type-checking purposes. At runtime,\n\"instantiating\" a `TypedDict` simply creates an instance of `dict`. Any methods defined on the\nclass, or any values assigned to fields in the class body, will not be available on \"instances\" of\nthe `TypedDict`, and therefore likely indicate a mistake on the part of the author of the code.\n\n## Example\n\n```python\nfrom typing import TypedDict\n\n\nclass Foo(TypedDict):\n    def bar(self):  # error: [invalid-typed-dict-statement]\n        pass\n```",
           "default": "error",
           "oneOf": [
             {
@@ -1500,8 +1500,8 @@
           ]
         },
         "missing-type-argument": {
-          "title": "detects generic types used without explicit type parameters in type expressions",
-          "description": "## What it does\n\nChecks for generic types used without type parameters in type expressions.\n\n## Why is this bad?\n\nUsing a generic type without specifying its type parameters results in the type parameters being\nimplicitly filled with `Unknown`, reducing the precision of type checking. Explicit type parameters\nmake the intended types clear and enable the type checker to catch more errors.\n\n## Examples\n\n```python\nimport re\n\n\ndef handle(m: re.Match) -> str:  # error: [missing-type-argument]\n    return m.string\n\n\n# Use explicit type parameters instead:\ndef handle(m: re.Match[str]) -> str:\n    return m.string\n```",
+          "title": "detects cases where omitting a type argument causes ty to implicitly specialize a generic type with `Unknown`",
+          "description": "## What it does\n\nChecks for cases where failing to provide a type argument for a generic type leads to the type being\nimplicitly specialized with `Unknown` by ty.\n\n## Why is this bad?\n\n`Unknown` is assignable to any type, so an omitted type argument can hide type errors elsewhere in\nyour code. For example, if a function is annotated as returning `list`, ty treats its return type as\n`list[Unknown]`. ty therefore accepts the result as an argument to `str.join`, which expects an\niterable of strings, even if the function returns a list of integers at runtime:\n\n```python\ndef user_ids() -> list:  # error: [missing-type-argument]\n    return [1, 2, 3]\n\n\n\", \".join(user_ids())  # TypeError at runtime; not detected by ty\n```\n\nSpecifying the element type lets ty catch the error at the call to `join`.\n\n```python\ndef user_ids() -> list[int]:\n    return [1, 2, 3]\n\n\n\", \".join(user_ids())  # error: [no-matching-overload]\n```\n\nType arguments can be omitted for types that provide defaults for their type parameters:\n\n```toml\n[environment]\npython-version = \"3.13\"\n```\n\n```python\nfrom typing import reveal_type\n\n\nclass Box[T = int]:\n    value: T\n\n\n# no error: the default specialization of `Box` is `Box[int]`, not `Box[Unknown]`\ndef unbox(box: Box) -> int:\n    reveal_type(box)  # revealed: Box[int]\n    return box.value\n```",
           "default": "ignore",
           "oneOf": [
             {
@@ -1510,8 +1510,8 @@
           ]
         },
         "missing-typed-dict-key": {
-          "title": "detects missing required keys in `TypedDict` constructors",
-          "description": "## What it does\n\nDetects missing required keys in `TypedDict` constructor calls.\n\n## Why is this bad?\n\n`TypedDict` requires all non-optional keys to be provided during construction. Missing items can\nlead to a `KeyError` at runtime.\n\n## Example\n\n```python\nfrom typing import TypedDict\n\n\nclass Person(TypedDict):\n    name: str\n    age: int\n\n\n# missing required key 'age'\nalice: Person = {\"name\": \"Alice\"}  # error\n\nalice[\"age\"]  # KeyError\n```",
+          "title": "detects missing required keys when constructing `TypedDict` instances",
+          "description": "## What it does\n\nDetects missing required keys when constructing `TypedDict` instances.\n\n## Why is this bad?\n\n`TypedDict` requires all non-optional keys to be provided during construction. Missing items can\nlead to a `KeyError` at runtime.\n\n## Example\n\n```python\nfrom typing import TypedDict\n\n\nclass Person(TypedDict):\n    name: str\n    age: int\n\n\n# missing required key 'age'\nalice: Person = {\"name\": \"Alice\"}  # error\n\n# missing required key 'name'\ngraham = Person(age=42)  # error\n\nalice[\"age\"]  # KeyError\n```",
           "default": "error",
           "oneOf": [
             {
