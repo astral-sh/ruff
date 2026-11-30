@@ -1,7 +1,8 @@
 use std::debug_assert_matches;
 
+use crate::flow::{Branch, FlowBuilder};
 use crate::reachability_constraints::ScopedReachabilityConstraintId;
-use crate::use_def::{ExceptionCheckpointKey, FlowSnapshot, UseDefMapBuilder};
+use crate::use_def::ExceptionCheckpointKey;
 
 use super::SemanticIndexBuilder;
 
@@ -12,9 +13,9 @@ pub(super) enum ExceptionHandlers {
     #[default]
     None,
     /// Handlers may catch the exception, but it can also propagate to an enclosing handler.
-    Propagating(Vec<FlowSnapshot>),
+    Propagating(Vec<Branch>),
     /// A bare handler catches every exception and stops outward propagation.
-    CatchAll(Vec<FlowSnapshot>),
+    CatchAll(Vec<Branch>),
 }
 
 impl ExceptionHandlers {
@@ -88,7 +89,7 @@ impl ExceptionContextStackManager {
     ///
     /// Removing the context before its exit method runs prevents it from suppressing exceptions
     /// raised by its own exit method.
-    pub(super) fn finish_context_manager_context(&mut self) -> Vec<FlowSnapshot> {
+    pub(super) fn finish_context_manager_context(&mut self) -> Vec<Branch> {
         let snapshots = self.take_exception_snapshots();
         let context = self.current_exception_context_stack().pop_context();
         debug_assert_matches!(context.kind, ExceptionContextKind::With);
@@ -107,7 +108,7 @@ impl ExceptionContextStackManager {
     /// snapshots recorded while visiting the `try` suite.
     ///
     /// Taking the snapshots deactivates the suite's handlers before their bodies are visited.
-    pub(super) fn end_try_suite(&mut self) -> Vec<FlowSnapshot> {
+    pub(super) fn end_try_suite(&mut self) -> Vec<Branch> {
         self.take_exception_snapshots()
     }
 
@@ -122,16 +123,16 @@ impl ExceptionContextStackManager {
         for (scope_stack_index, exception_context_stack) in self.stacks.iter_mut().enumerate().rev()
         {
             let scope_id = builder.scope_stack[scope_stack_index].file_scope_id;
-            let use_def_map = &builder.use_def_maps[scope_id];
+            let flow = &mut builder.flows[scope_id];
 
             // Each scope has an independent flow state, so an enclosing scope can still be
             // reachable while we analyze an unreachable nested scope.
-            if use_def_map.reachability == ScopedReachabilityConstraintId::ALWAYS_FALSE {
+            if flow.materialize().reachability == ScopedReachabilityConstraintId::ALWAYS_FALSE {
                 break;
             }
 
             if !exception_context_stack
-                .record_exception_checkpoint(use_def_map, &mut has_intervening_finally)
+                .record_exception_checkpoint(flow, &mut has_intervening_finally)
             {
                 break;
             }
@@ -188,7 +189,7 @@ impl ExceptionContextStackManager {
     /// Forwards a deferred terminal state to the nearest enclosing `try`.
     pub(super) fn propagate_deferred_terminal_context_manager_exit(
         &mut self,
-        terminal_snapshot: FlowSnapshot,
+        terminal_snapshot: Branch,
     ) {
         if let Some(context) = self.current_exception_context_stack().innermost_try() {
             context.has_deferred_terminal_context_manager_exit = true;
@@ -199,13 +200,13 @@ impl ExceptionContextStackManager {
     }
 
     /// Records a terminal entry for the nearest enclosing `try`, skipping `with` contexts.
-    pub(super) fn record_terminal_finally_entry(&mut self, builder: &SemanticIndexBuilder) {
+    pub(super) fn record_terminal_finally_entry(&mut self, builder: &mut SemanticIndexBuilder) {
         self.current_exception_context_stack()
             .record_terminal_finally_entry(builder);
     }
 
     /// Takes the current context's snapshots and updates the number of active handlers.
-    fn take_exception_snapshots(&mut self) -> Vec<FlowSnapshot> {
+    fn take_exception_snapshots(&mut self) -> Vec<Branch> {
         if let Some(snapshots) = self
             .current_exception_context_stack()
             .take_exception_snapshots()
@@ -261,7 +262,7 @@ impl ExceptionContextStack {
     }
 
     /// Takes the innermost context's snapshots if it has active handlers, deactivating them.
-    fn take_exception_snapshots(&mut self) -> Option<Vec<FlowSnapshot>> {
+    fn take_exception_snapshots(&mut self) -> Option<Vec<Branch>> {
         let context = self
             .0
             .last_mut()
@@ -283,10 +284,10 @@ impl ExceptionContextStack {
     /// constructed only if a handler has not already observed the current flow state.
     fn record_exception_checkpoint(
         &mut self,
-        use_def_map: &UseDefMapBuilder<'_>,
+        flow: &mut FlowBuilder<'_>,
         has_intervening_finally: &mut bool,
     ) -> bool {
-        let checkpoint_key = use_def_map.exception_checkpoint_key();
+        let checkpoint_key = flow.materialize().exception_checkpoint_key();
 
         for context in self.0.iter_mut().rev() {
             if *has_intervening_finally && matches!(context.kind, ExceptionContextKind::With) {
@@ -298,7 +299,7 @@ impl ExceptionContextStack {
                 ExceptionHandlers::Propagating(snapshots)
                 | ExceptionHandlers::CatchAll(snapshots) => {
                     if context.last_checkpoint_key != Some(checkpoint_key) {
-                        snapshots.push(use_def_map.snapshot());
+                        snapshots.push(flow.snapshot());
                         context.last_checkpoint_key = Some(checkpoint_key);
                     }
                     if context.exception_handlers.is_catch_all() {
@@ -318,7 +319,7 @@ impl ExceptionContextStack {
     }
 
     /// Records a terminal entry for the nearest `try` context, skipping intervening `with` contexts.
-    fn record_terminal_finally_entry(&mut self, builder: &SemanticIndexBuilder) {
+    fn record_terminal_finally_entry(&mut self, builder: &mut SemanticIndexBuilder) {
         if let Some(context) = self.innermost_try() {
             context
                 .terminal_finally_entry_snapshots
@@ -357,7 +358,7 @@ pub(super) struct ExceptionContext {
     /// manager suppresses exceptions. This flag belongs to the enclosing `try` context because it
     /// affects control flow into its `finally` suite.
     has_deferred_terminal_context_manager_exit: bool,
-    terminal_finally_entry_snapshots: Vec<FlowSnapshot>,
+    terminal_finally_entry_snapshots: Vec<Branch>,
 }
 
 impl ExceptionContext {
@@ -372,7 +373,7 @@ impl ExceptionContext {
         }
     }
 
-    pub(super) fn into_finally_entry_state(self) -> (Vec<FlowSnapshot>, bool, bool) {
+    pub(super) fn into_finally_entry_state(self) -> (Vec<Branch>, bool, bool) {
         (
             self.terminal_finally_entry_snapshots,
             self.has_escaping_exception,

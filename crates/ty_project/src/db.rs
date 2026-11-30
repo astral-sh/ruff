@@ -967,10 +967,14 @@ mod tests {
     use ruff_db::Db as _;
     use ruff_db::files::{FileRootKind, system_path_to_file};
     use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
-    use ruff_db::testing::assert_function_query_was_not_run_by_name;
+    use ruff_db::testing::{
+        assert_function_query_was_not_run, assert_function_query_was_not_run_by_name,
+        assert_function_query_was_run,
+    };
     use ruff_python_trivia::textwrap::dedent;
     use salsa::plumbing::current_revision;
     use ty_module_resolver::list_modules;
+    use ty_python_core::{semantic_index, use_def_map};
     use ty_python_semantic::Db as _;
 
     use crate::db::testing::TestDb;
@@ -1093,6 +1097,61 @@ mod tests {
             assert_function_query_was_not_run_by_name(&db, query, None, &events);
         }
 
+        Ok(())
+    }
+
+    #[test]
+    fn editing_a_function_reuses_unchanged_sibling_flow() -> anyhow::Result<()> {
+        let root = SystemPathBuf::from("/project");
+        let mut db = TestDb::new(ProjectMetadata::new("app", root.clone()));
+        let path = root.join("main.py");
+        let source = "def first(a):\n    return a\n\ndef second(b):\n    return b\n";
+        db.write_file(&path, source)?;
+        let file = system_path_to_file(&db, &path)?;
+        let index = semantic_index(&db, db.program_file(file));
+        let (first, second) = {
+            let mut bodies = index
+                .scope_ids()
+                .skip(1)
+                .map(|scope| scope.file_scope_id(&db));
+            (bodies.next().unwrap(), bodies.next().unwrap())
+        };
+        index.use_def_map(&db, first);
+        let previous = index
+            .use_def_map(&db, second)
+            .definitions_with_usage()
+            .count();
+        db.take_salsa_events();
+
+        let edited = source.replace("return b", "local = b\n    return local");
+        db.write_file(&path, edited.as_str())?;
+        let index = semantic_index(&db, db.program_file(file));
+        index.use_def_map(&db, first);
+        assert_eq!(
+            index
+                .use_def_map(&db, second)
+                .definitions_with_usage()
+                .count(),
+            previous + 1
+        );
+        let events = db.take_salsa_events();
+        let index = semantic_index(&db, db.program_file(file));
+        assert_function_query_was_not_run(&db, use_def_map, index.scope_id(first), &events);
+        assert_function_query_was_run(&db, use_def_map, index.scope_id(second), &events);
+
+        // Moving the second function changes its source offsets but has no
+        // effect on its straight-line flow.
+        db.write_file(
+            &path,
+            edited.replace("return a", "other = a\n    return other"),
+        )?;
+        let index = semantic_index(&db, db.program_file(file));
+        index.use_def_map(&db, first);
+        index.use_def_map(&db, second);
+        let events = db.take_salsa_events();
+        let index = semantic_index(&db, db.program_file(file));
+        assert_function_query_was_run(&db, use_def_map, index.scope_id(first), &events);
+        assert_function_query_was_not_run(&db, use_def_map, index.scope_id(second), &events);
         Ok(())
     }
 

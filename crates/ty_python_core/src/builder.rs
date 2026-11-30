@@ -41,6 +41,7 @@ use crate::definition::{
     StarImportDefinitionNodeRef, WithItemDefinitionNodeRef,
 };
 use crate::expression::{Expression, ExpressionContext, ExpressionKind};
+use crate::flow::{Branch, CaptureId, FlowBuilder, TestId};
 use crate::frozen::{FrozenMap, FrozenSet};
 use crate::member::MemberExprBuilder;
 use crate::place::{
@@ -56,9 +57,7 @@ use crate::predicate::{
     SubjectElementPatternPredicate,
 };
 use crate::re_exports::exported_names;
-use crate::reachability_constraints::{
-    ReachabilityConstraintsBuilder, ScopedReachabilityConstraintId,
-};
+use crate::reachability_constraints::ScopedReachabilityConstraintId;
 use crate::scope::{
     FileScopeId, NodeWithScopeKey, NodeWithScopeKind, NodeWithScopeRef, Scope, ScopeId, ScopeKind,
     ScopeLaziness,
@@ -67,13 +66,13 @@ use crate::statement::StatementInner;
 use crate::symbol::{ScopedSymbolId, Symbol};
 use crate::unpack::{Unpack, UnpackKind, UnpackPosition, UnpackValue};
 use crate::use_def::{
-    BindingKind, EnclosingSnapshotKey, FlowSnapshot, FutureDefinitions, ImportedQualifierAction,
-    LiveBinding, LiveBindingStatus, PreviousDefinitions, ScopedDefinitionId,
-    ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMapInterner,
+    BindingKind, EnclosingSnapshotKey, FutureDefinitions, ImportedQualifierAction, LiveBinding,
+    LiveBindingStatus, PreviousDefinitions, ScopedDefinitionId, ScopedEnclosingSnapshotId,
+    StubParameter, UseDefMapInterner,
 };
 use crate::{
-    AncestorsIter, EvaluationMode, LoopHeader, LoopHeaderId, NarrowingAliasPredicate,
-    PossiblyNarrowedPlaces, SemanticIndex,
+    AncestorsIter, EvaluationMode, LoopHeaderId, NarrowingAliasPredicate, PossiblyNarrowedPlaces,
+    SemanticIndex,
 };
 use crate::{Db, Statement, StatementNodeKey};
 
@@ -85,9 +84,9 @@ mod loop_bindings_visitor;
 #[derive(Clone, Debug, Default)]
 struct Loop {
     /// Flow states at each `break` in the current loop.
-    break_states: Vec<FlowSnapshot>,
+    break_states: Vec<Branch>,
     /// Flow states at each `continue` in the current loop.
-    continue_states: Vec<FlowSnapshot>,
+    continue_states: Vec<Branch>,
 }
 
 /// A narrowing alias: a variable whose RHS is a narrowing expression
@@ -143,6 +142,8 @@ struct ScopeInfo<'ast> {
     this_scope_global_or_nonlocal_declarations: FxHashMap<Name, TextRange>,
     /// Free symbol uses from nested scopes that may resolve to this scope.
     pending_captures: PendingCaptures,
+    /// Places assigned an unannotated collection initializer on any path seen so far.
+    collection_places: FxHashSet<ScopedPlaceId>,
 }
 
 type NestedGlobalOrNonlocalDeclarations = FxHashMap<Name, SmallVec<[NestedDeclaration; 1]>>;
@@ -167,6 +168,7 @@ type PendingCaptures = FxHashMap<Name, SmallVec<[PendingCapture; 1]>>;
 struct PendingCapture {
     nested_scope: FileScopeId,
     laziness: ScopeLaziness,
+    initial: Option<CaptureId>,
     binding_definition_ids: SmallVec<[ScopedDefinitionId; 2]>,
 }
 
@@ -209,12 +211,12 @@ pub enum GlobalOrNonlocal {
 }
 
 struct ConditionFlowSnapshots {
-    truthy: FlowSnapshot,
-    falsy: FlowSnapshot,
+    truthy: Branch,
+    falsy: Branch,
 }
 
 impl ConditionFlowSnapshots {
-    fn into_short_circuit_and_continuation(self, op: ast::BoolOp) -> (FlowSnapshot, FlowSnapshot) {
+    fn into_short_circuit_and_continuation(self, op: ast::BoolOp) -> (Branch, Branch) {
         match op {
             ast::BoolOp::And => (self.falsy, self.truthy),
             ast::BoolOp::Or => (self.truthy, self.falsy),
@@ -228,7 +230,7 @@ enum ConditionFlowSnapshot {
 }
 
 impl ConditionFlowSnapshot {
-    fn into_truthy(self) -> Option<FlowSnapshot> {
+    fn into_truthy(self) -> Option<Branch> {
         match self {
             Self::Fallback => None,
             Self::Branches(snapshots) => Some(snapshots.truthy),
@@ -290,7 +292,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     place_tables: IndexVec<FileScopeId, PlaceTableBuilder>,
     ast_ids: AstIdsBuilder<'db>,
     // Box to avoid copying large builders when this index grows.
-    use_def_maps: IndexVec<FileScopeId, Box<UseDefMapBuilder<'db>>>,
+    flows: IndexVec<FileScopeId, Box<FlowBuilder<'db>>>,
     scopes_by_node: FxHashMap<NodeWithScopeKey, FileScopeId>,
     expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
     unpacks_by_target: FxHashMap<ExpressionNodeKey, Unpack<'db>>,
@@ -354,7 +356,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             place_tables: IndexVec::new(),
             ast_ids: AstIdsBuilder::with_node_count(module_ref.node_count()),
             scope_ids_by_scope: IndexVec::new(),
-            use_def_maps: IndexVec::new(),
+            flows: IndexVec::new(),
 
             scopes_by_node: FxHashMap::default(),
             expressions_by_node: FxHashMap::default(),
@@ -527,8 +529,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
         let file_scope_id = self.scopes.push(scope);
         self.place_tables.push(PlaceTableBuilder::default());
-        self.use_def_maps
-            .push(Box::new(UseDefMapBuilder::new(scope_kind)));
+        self.flows.push(Box::new(FlowBuilder::new(scope_kind)));
 
         let scope_id = ScopeId::new(self.db, self.file, file_scope_id);
 
@@ -546,6 +547,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             nested_global_or_nonlocal_declarations: FxHashMap::default(),
             this_scope_global_or_nonlocal_declarations: FxHashMap::default(),
             pending_captures: FxHashMap::default(),
+            collection_places: FxHashSet::default(),
         });
     }
 
@@ -588,7 +590,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     nested_scope: popped_scope_id,
                     nested_laziness: ScopeLaziness::Eager,
                 };
-                let eager_snapshot = self.use_def_maps[ancestor.id].snapshot_enclosing_state(
+                let eager_snapshot = self.flows[ancestor.id].snapshot_enclosing_state(
                     enclosing_place_id,
                     enclosing_place,
                     ancestor.is_lexically_visible,
@@ -619,13 +621,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
     fn register_pending_capture(&mut self, capture: UnresolvedCapture) {
         let current_scope = self.current_scope();
-        let binding_definition_ids = self.place_tables[current_scope]
+        let initial = self.place_tables[current_scope]
             .symbol_id(&capture.name)
-            .into_iter()
-            .flat_map(|symbol| {
-                self.use_def_maps[current_scope].symbol_binding_definition_ids(symbol)
-            })
-            .collect();
+            .map(|symbol| self.flows[current_scope].capture_symbol(symbol));
 
         // A scope contributes each free name once from its symbol table. Each enclosing
         // scope forwards that capture at most once when it pops.
@@ -636,7 +634,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .push(PendingCapture {
                 nested_scope: capture.nested_scope,
                 laziness: capture.laziness,
-                binding_definition_ids,
+                initial,
+                binding_definition_ids: SmallVec::new(),
             });
     }
 
@@ -683,8 +682,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 if self.resolve_nested_reference_scope(capture.nested_scope, &name)
                     == Some(popped_scope_id)
                 {
-                    self.use_def_maps[popped_scope_id]
-                        .mark_binding_definitions_used(capture.binding_definition_ids);
+                    let flow = &mut self.flows[popped_scope_id];
+                    if let Some(initial) = capture.initial {
+                        flow.mark_capture_used(initial);
+                    }
+                    flow.mark_binding_definitions_used(capture.binding_definition_ids);
                 } else {
                     unresolved.push(
                         UnresolvedCapture {
@@ -757,7 +759,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     nested_scope: popped_scope_id,
                     nested_laziness: ScopeLaziness::Lazy,
                 };
-                let lazy_snapshot = self.use_def_maps[enclosing_scope_id].snapshot_enclosing_state(
+                let lazy_snapshot = self.flows[enclosing_scope_id].snapshot_enclosing_state(
                     enclosed_symbol_id.into(),
                     enclosing_place.into(),
                     !enclosing_scope_kind.is_class(),
@@ -820,7 +822,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                                 .is_some_and(|id| table.symbol(id).is_bound())
                     });
             if first_binding.is_some_and(|(ancestor, _)| ancestor == current_scope) {
-                self.use_def_maps[key.enclosing_scope]
+                self.flows[key.enclosing_scope]
                     .update_enclosing_snapshot(snapshot_id, key.enclosing_place.expect_symbol());
             }
         }
@@ -1067,19 +1069,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         &mut self.place_tables[scope_id]
     }
 
-    fn current_use_def_map_mut(&mut self) -> &mut UseDefMapBuilder<'db> {
+    fn current_flow_mut(&mut self) -> &mut FlowBuilder<'db> {
         let scope_id = self.current_scope();
-        &mut self.use_def_maps[scope_id]
+        &mut self.flows[scope_id]
     }
 
-    fn current_use_def_map(&self) -> &UseDefMapBuilder<'db> {
+    fn current_flow(&self) -> &FlowBuilder<'db> {
         let scope_id = self.current_scope();
-        &self.use_def_maps[scope_id]
-    }
-
-    fn current_reachability_constraints_mut(&mut self) -> &mut ReachabilityConstraintsBuilder {
-        let scope_id = self.current_scope();
-        &mut self.use_def_maps[scope_id].reachability_constraints
+        &self.flows[scope_id]
     }
 
     /// If the given expression is a use of an unannotated collection initializer, returns
@@ -1087,8 +1084,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     fn unannotated_collection_initializer_binding(
         &self,
         use_id: ScopedUseId,
+        place: ScopedPlaceId,
     ) -> Option<Definition<'db>> {
-        let use_def = self.current_use_def_map();
+        // Only an earlier assignment to this place can contribute a collection initializer.
+        // Avoid materializing flow for unrelated uses.
+        if !self.current_scope_info().collection_places.contains(&place) {
+            return None;
+        }
+        let use_def = self.current_flow().materialize();
 
         use_def
             .bindings_at_use(use_id)
@@ -1111,10 +1114,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         &self,
         collection_use: &ast::Expr,
     ) -> Option<Definition<'db>> {
-        let use_id = self
+        let usage = self
             .ast_ids
-            .try_scoped_use(self.current_scope(), collection_use)?;
-        let definition = self.unannotated_collection_initializer_binding(use_id)?;
+            .place_use(self.current_scope(), collection_use)?;
+        let definition =
+            self.unannotated_collection_initializer_binding(usage.use_id, usage.place)?;
         definition
             .kind(self.db)
             .as_unannotated_assignment()
@@ -1158,7 +1162,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     expression: value,
                     expression_scope: self.current_scope(),
                     narrowed_places,
-                    first_definition_after_alias: self.current_use_def_map().next_definition_id(),
+                    first_definition_after_alias: self.current_flow().next_definition_id(),
                 },
             );
         }
@@ -1273,7 +1277,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
             // A loop entered after the alias was evaluated can carry a new value to this test.
             // Record the headers here and check their backedges once reachability is available.
-            let use_def = self.current_use_def_map();
+            let use_def = self.current_flow().materialize();
             let mut loop_headers: SmallVec<[_; 2]> = alias
                 .narrowed_places
                 .iter()
@@ -1323,8 +1327,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         });
     }
 
-    fn flow_snapshot(&self) -> FlowSnapshot {
-        self.current_use_def_map().snapshot()
+    fn flow_snapshot(&mut self) -> Branch {
+        self.current_flow_mut().snapshot()
     }
 
     /// Takes specialized truthy/falsy flow states for condition expressions whose evaluation can
@@ -1359,12 +1363,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     /// Resumes another path and returns the state of the path we're leaving.
-    fn flow_restore(&mut self, state: FlowSnapshot) -> FlowSnapshot {
-        self.current_use_def_map_mut().restore(state)
+    fn flow_restore(&mut self, state: Branch) -> Branch {
+        self.current_flow_mut().restore(state)
     }
 
-    fn flow_merge(&mut self, state: FlowSnapshot) {
-        self.current_use_def_map_mut().merge(state);
+    fn flow_merge(&mut self, state: Branch) {
+        self.current_flow_mut().merge(state);
     }
 
     /// Add a symbol to the place table and the use-def map.
@@ -1372,7 +1376,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     fn add_symbol(&mut self, name: Name) -> ScopedSymbolId {
         let (symbol_id, added) = self.current_place_table_mut().add_symbol(Symbol::new(name));
         if added {
-            self.current_use_def_map_mut().add_place(symbol_id.into());
+            self.current_flow_mut().add_place(symbol_id.into());
         }
         symbol_id
     }
@@ -1382,7 +1386,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     fn add_place(&mut self, place_expr: PlaceExpr) -> ScopedPlaceId {
         let (place_id, added) = self.current_place_table_mut().add_place(place_expr);
         if added {
-            self.current_use_def_map_mut().add_place(place_id);
+            self.current_flow_mut().add_place(place_id);
         }
         place_id
     }
@@ -1407,7 +1411,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             self.mark_symbol_used(symbol_id);
         }
         let scope = self.current_scope();
-        let use_id = self.use_def_maps[scope].record_use(place_id);
+        let use_id = self.flows[scope].record_use(place_id);
         self.ast_ids.record_place_use(expr, scope, use_id, place_id);
         use_id
     }
@@ -1419,6 +1423,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 unpack,
                 owner,
             }) => {
+                if is_collection_initializer(&node.value) {
+                    self.current_scope_info_mut()
+                        .collection_places
+                        .insert(place_id);
+                }
                 let assignment = self.add_definition(
                     place_id,
                     AssignmentDefinitionNodeRef {
@@ -1564,12 +1573,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .iter()
             .copied()
         {
-            self.use_def_maps[scope].delete_binding(associated_place.into());
+            self.flows[scope].delete_binding(associated_place.into());
         }
     }
 
     fn delete_binding(&mut self, place: ScopedPlaceId) {
-        self.current_use_def_map_mut().delete_binding(place);
+        self.current_flow_mut().delete_binding(place);
     }
 
     /// Records an already-created definition in the current scope.
@@ -1589,7 +1598,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         match category {
             DefinitionCategory::Declaration => {
                 self.mark_place_declared(place);
-                self.current_use_def_map_mut()
+                self.current_flow_mut()
                     .record_declaration(place, definition);
             }
             DefinitionCategory::DeclarationAndBinding => {
@@ -1648,7 +1657,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let definition =
             self.create_definition(place, AnnotatedAssignmentDefinitionNodeRef { node });
         self.mark_place_declared(place);
-        self.current_use_def_map_mut().record_combined_definition(
+        self.current_flow_mut().record_combined_definition(
             place,
             definition,
             DefinitionCategory::Declaration,
@@ -1674,7 +1683,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     fn record_binding_with(
         &mut self,
         definition: Definition<'db>,
-        record: impl FnOnce(&mut UseDefMapBuilder<'db>, ScopedPlaceId),
+        record: impl FnOnce(&mut FlowBuilder<'db>, ScopedPlaceId),
     ) {
         let place = definition.place(self.db);
         let is_loop_header = definition.kind(self.db).is_loop_header();
@@ -1692,8 +1701,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             self.invalidate_narrowing_aliases_for(place);
         }
 
-        let definition_id = self.current_use_def_map().next_definition_id();
-        record(self.current_use_def_map_mut(), place);
+        let definition_id = self.current_flow().next_definition_id();
+        record(self.current_flow_mut(), place);
 
         if !is_loop_header {
             self.delete_associated_bindings(place);
@@ -1819,7 +1828,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         loop_stmt: LoopStmtRef<'ast>,
         bound_places: Vec<PlaceExpr>,
     ) -> (LoopHeaderId, FxHashSet<ScopedPlaceId>, ScopedDefinitionId) {
-        let loop_header_id = self.current_use_def_map_mut().reserve_loop_header();
+        let loop_header_id = self.current_flow_mut().reserve_loop_header();
         let bound_places: Vec<_> = bound_places
             .into_iter()
             .map(|place| self.add_place(place))
@@ -1846,7 +1855,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 self.add_definition(place_id, loop_header_ref);
             }
         }
-        let loop_min_definition_id = self.current_use_def_map_mut().next_definition_id();
+        let loop_min_definition_id = self.current_flow_mut().next_definition_id();
         (loop_header_id, bound_place_ids, loop_min_definition_id)
     }
 
@@ -1860,38 +1869,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         loop_header_id: LoopHeaderId,
         loop_min_definition_id: ScopedDefinitionId,
     ) {
-        let mut loop_header = LoopHeader::new();
-        let use_def = self.current_use_def_map_mut();
-        // Collect all the bindings within the loop that reached a loop back edge. Use the minimum
-        // definition ID to filter out all the pre-loop bindings. The loop header doesn't shadow
-        // them, so there's no need to duplicate them.
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "bindings for distinct places are collected independently"
-        )]
-        for place_id in loop_header_places {
-            for live_binding in use_def.current_bindings(*place_id) {
-                if live_binding.binding() >= loop_min_definition_id {
-                    loop_header.add_binding(*place_id, live_binding);
-                }
-            }
-        }
-        // Mark the reachability and narrowing constraints as used.
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "marking reachability constraints as used is idempotent"
-        )]
-        for place_id in loop_header_places {
-            for live_binding in loop_header.bindings_for_place(*place_id) {
-                use_def
-                    .reachability_constraints
-                    .mark_used(live_binding.reachability_constraint());
-                use_def
-                    .narrowing_constraints
-                    .mark_used(live_binding.narrowing_constraint());
-            }
-        }
-        use_def.set_loop_header(loop_header_id, loop_header);
+        self.current_flow_mut().populate_loop_header(
+            loop_header_places,
+            loop_header_id,
+            loop_min_definition_id,
+        );
     }
 
     fn synthesize_nested_binding_definitions(
@@ -1947,7 +1929,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             // TODO: We could be more precise here by delaying invalidation until inference time.
             self.invalidate_narrowing_aliases_for(place);
 
-            self.current_use_def_map_mut().record_binding(
+            self.current_flow_mut().record_binding(
                 place,
                 definition,
                 // Nested bindings definitions are like loop headers in that they don't shadow
@@ -2043,7 +2025,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             let Some(symbol) = self.place_tables[scope_id].symbol_id(name) else {
                 continue;
             };
-            match self.use_def_maps[scope_id].symbol_live_binding_status(symbol) {
+            match self.flows[scope_id]
+                .materialize_mut()
+                .symbol_live_binding_status(symbol)
+            {
                 LiveBindingStatus::Bound => return LiveBindingStatus::Bound,
                 LiveBindingStatus::PossiblyBound => status = LiveBindingStatus::PossiblyBound,
                 LiveBindingStatus::Unbound => {}
@@ -2148,7 +2133,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             let (containing_symbol, added) =
                 self.place_tables[containing_scope_id].add_symbol(Symbol::new(name.clone()));
             if added {
-                self.use_def_maps[containing_scope_id].add_place(containing_symbol.into());
+                self.flows[containing_scope_id].add_place(containing_symbol.into());
             }
 
             let containing_symbol =
@@ -2261,7 +2246,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     /// another outer boolean test. The [`super::UseDefMap`] answers these queries by storing
     /// [`NodeIndex`]es for each outermost boolean test in any given scope.
     ///
-    /// [`Self::visit_boolean_test`] is responsible for instructing the [`UseDefMapBuilder`]
+    /// [`Self::visit_boolean_test`] is responsible for instructing the [`FlowBuilder`]
     /// to record a new outermost boolean test. The method is called whenever we visit a boolean
     /// test such as an `if` condition, `while` condition, `assert` condition or `not` operand,
     /// and it consults the [`Self::active_boolean_test_scope`] field to inform its decision:
@@ -2309,7 +2294,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let scope = self.current_scope();
         let previous = self.active_boolean_test_scope.replace(scope);
         if previous != Some(scope) {
-            self.current_use_def_map_mut()
+            self.current_flow_mut()
                 .record_boolean_test_root(test.node_index().load());
         }
         self.visit_expr_with_context(test, context);
@@ -2320,13 +2305,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     /// predicate ID for later recording using
     /// [`SemanticIndexBuilder::record_narrowing_constraint_id_for_places`].
     fn add_predicate(&mut self, predicate: PredicateOrLiteral<'db>) -> ScopedPredicateId {
-        self.current_use_def_map_mut().add_predicate(predicate)
+        self.current_flow_mut().add_predicate(predicate)
     }
 
     /// Negates a predicate and adds it to the list of all predicates, does not record it.
     fn add_negated_predicate(&mut self, predicate: PredicateOrLiteral<'db>) -> ScopedPredicateId {
-        self.current_use_def_map_mut()
-            .add_predicate(predicate.negated())
+        self.current_flow_mut().add_predicate(predicate.negated())
     }
 
     /// Records a previously added narrowing constraint by adding it to the live bindings
@@ -2336,7 +2320,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         predicate: ScopedPredicateId,
         places: &PossiblyNarrowedPlaces,
     ) {
-        self.current_use_def_map_mut()
+        self.current_flow_mut()
             .record_narrowing_constraint_for_places(predicate, places);
     }
 
@@ -2349,7 +2333,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         predicate: PredicateOrLiteral<'db>,
     ) -> ScopedPredicateId {
         let possibly_narrowed = self.compute_possibly_narrowed_places(&predicate);
-        let use_def = self.current_use_def_map_mut();
+        let use_def = self.current_flow_mut();
         let predicate_id = use_def.add_predicate(predicate);
         use_def.record_narrowing_constraint_for_places(predicate_id, &possibly_narrowed);
         predicate_id
@@ -2408,13 +2392,13 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         predicate_id: ScopedPredicateId,
     ) {
         let possibly_narrowed = self.compute_possibly_narrowed_places(&predicate);
-        self.current_use_def_map_mut()
+        self.current_flow_mut()
             .record_negated_narrowing_constraint_for_places(predicate_id, &possibly_narrowed);
     }
 
     /// Records that all remaining statements in the current block are unreachable.
     fn mark_unreachable(&mut self) {
-        self.current_use_def_map_mut().mark_unreachable();
+        self.current_flow_mut().mark_unreachable();
     }
 
     /// Records that the current state can enter any active `finally` suites before the current
@@ -2494,7 +2478,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 .current_place_table()
                 .symbol_id(name.id.as_str())
                 .is_none_or(|symbol| {
-                    self.current_use_def_map_mut()
+                    self.current_flow_mut()
+                        .materialize_mut()
                         .symbol_live_binding_status(symbol)
                         != LiveBindingStatus::Bound
                 })
@@ -2580,7 +2565,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
     /// Records a reachability constraint that always evaluates to "ambiguous".
     fn record_ambiguous_reachability(&mut self) {
-        self.current_use_def_map_mut()
+        self.current_flow_mut()
             .record_reachability_constraint(ScopedReachabilityConstraintId::AMBIGUOUS);
     }
 
@@ -2588,38 +2573,22 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     /// index analysis. For example, if we encounter a `if test:` branch, we immediately record
     /// a `test` constraint, because if `test` later (during type checking) evaluates to `False`,
     /// we know that all statements that follow in this path of control flow will be unreachable.
-    fn record_reachability_constraint(
-        &mut self,
-        predicate: PredicateOrLiteral<'db>,
-    ) -> ScopedReachabilityConstraintId {
+    fn record_reachability_constraint(&mut self, predicate: PredicateOrLiteral<'db>) -> TestId {
         let predicate_id = self.add_predicate(predicate);
         self.record_reachability_constraint_id(predicate_id)
     }
 
     /// Similar to [`Self::record_reachability_constraint`], but takes a [`ScopedPredicateId`].
-    fn record_reachability_constraint_id(
-        &mut self,
-        predicate_id: ScopedPredicateId,
-    ) -> ScopedReachabilityConstraintId {
-        let reachability_constraint = self
-            .current_reachability_constraints_mut()
-            .add_atom(predicate_id);
-
-        self.current_use_def_map_mut()
-            .record_reachability_constraint(reachability_constraint);
-        reachability_constraint
+    fn record_reachability_constraint_id(&mut self, predicate_id: ScopedPredicateId) -> TestId {
+        let flow = self.current_flow_mut();
+        let test = flow.add_test(predicate_id);
+        flow.record_test(test, true);
+        test
     }
 
     /// Record the negation of a given reachability constraint.
-    fn record_negated_reachability_constraint(
-        &mut self,
-        reachability_constraint: ScopedReachabilityConstraintId,
-    ) {
-        let negated_constraint = self
-            .current_reachability_constraints_mut()
-            .add_not_constraint(reachability_constraint);
-        self.current_use_def_map_mut()
-            .record_reachability_constraint(negated_constraint);
+    fn record_negated_reachability_constraint(&mut self, test: TestId) {
+        self.current_flow_mut().record_test(test, false);
     }
 
     fn push_assignment(&mut self, assignment: CurrentAssignment<'ast, 'db>) {
@@ -2836,7 +2805,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         } else {
             let predicate_id = self.add_predicate(predicate);
             for (place, bindings) in subject_targets {
-                self.current_use_def_map_mut()
+                self.current_flow_mut()
+                    .materialize_mut()
                     .record_narrowing_constraint_for_bindings(predicate_id, *place, bindings);
             }
             for &(place, use_id, target) in sequence_subject_targets {
@@ -2850,7 +2820,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         ),
                         is_positive: true,
                     }));
-                self.current_use_def_map_mut()
+                self.current_flow_mut()
+                    .materialize_mut()
                     .record_narrowing_constraint_for_bindings_at_use(
                         subject_element_id,
                         place,
@@ -2875,7 +2846,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 if let Some(name) = &pattern.name
                     && let Some(definition) = self.ast_ids.definition(name.into())
                 {
-                    let use_def = self.current_use_def_map();
+                    let use_def = self.current_flow().materialize();
                     bindings.extend(use_def.symbol_binding_definition_ids(symbol).filter(
                         |binding| use_def.definition(*binding).definition() == Some(*definition),
                     ));
@@ -3166,7 +3137,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     /// [item for item in items if (last := item)]
     /// print(last)
     /// ```
-    fn visit_comprehension_filter(&mut self, if_expr: &'ast ast::Expr) -> FlowSnapshot {
+    fn visit_comprehension_filter(&mut self, if_expr: &'ast ast::Expr) -> Branch {
         self.visit_condition(if_expr);
         let condition_flow_snapshot = self.flow_snapshot_for_condition(if_expr);
         let filtered_out = if let Some(snapshots) = condition_flow_snapshot.into_branches() {
@@ -3204,7 +3175,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             let parameters = nodes
                 .map(|node| self.declare_stub_parameter(node))
                 .collect();
-            self.current_use_def_map_mut().stub_parameters = Some(parameters);
+            self.current_flow_mut().stub_parameters = Some(parameters);
         } else {
             for node in nodes {
                 let symbol = self.add_symbol(node.parameter().name.id().clone());
@@ -3422,10 +3393,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             scope_ids_by_scope: self.scope_ids_by_scope.into(),
             ast_ids,
             scopes_by_node: self.scopes_by_node,
-            use_def_maps: self
-                .use_def_maps
+            flow_graphs: self
+                .flows
                 .into_iter()
-                .map(|builder| use_def_map_interner.finish(builder))
+                .map(|builder| builder.finish(&mut use_def_map_interner))
                 .collect(),
             enclosing_lambda_statements: FrozenMap::from(self.enclosing_lambda_statements),
             collections_by_use: FrozenMap::from(self.collections_by_use),
@@ -3493,7 +3464,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     let (symbol, added) = self.current_place_table_mut().add_name(&name.id);
                     let place_id = ScopedPlaceId::from(symbol);
                     if added {
-                        self.current_use_def_map_mut().add_place(place_id);
+                        self.current_flow_mut().add_place(place_id);
                     }
                     place_id
                 } else {
@@ -3547,7 +3518,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         .last()
                         .is_some_and(|statement| statement.constrains_collection(expr))
                         && let Some(collection_def) =
-                            self.unannotated_collection_initializer_binding(use_id)
+                            self.unannotated_collection_initializer_binding(use_id, place_id)
                         && let Some(current_statement) = self.current_statements.last_mut()
                     {
                         current_statement
@@ -3739,7 +3710,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let (predicate, predicate_id) = self.record_expression_narrowing_constraint(test);
         let reachability_constraint = self.record_reachability_constraint_id(predicate_id);
         let in_type_checking_block = self.in_type_checking_block;
-        self.current_use_def_map_mut()
+        self.current_flow_mut()
             .record_range_reachability(body.range(), in_type_checking_block);
         self.visit_expr_with_context(body, context);
         let post_body = self.flow_restore(falsy);
@@ -3747,7 +3718,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.record_negated_narrowing_constraint(predicate, predicate_id);
         self.record_negated_reachability_constraint(reachability_constraint);
         let in_type_checking_block = self.in_type_checking_block;
-        self.current_use_def_map_mut()
+        self.current_flow_mut()
             .record_range_reachability(orelse.range(), in_type_checking_block);
         self.visit_expr_with_context(orelse, context);
         self.flow_merge(post_body);
@@ -3768,17 +3739,16 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 .exception_context_stack_manager
                 .has_active_exception_handler(self))
         .then(|| self.flow_snapshot());
-        let mut reachability_constraints = SmallVec::<[ScopedReachabilityConstraintId; 1]>::new();
+        let mut reachability_constraints = SmallVec::<[TestId; 1]>::new();
         let mut last_condition_flow_snapshots = None;
 
         for (index, value) in values.iter().enumerate() {
             for id in &reachability_constraints {
-                self.current_use_def_map_mut()
-                    .record_reachability_constraint(*id); // TODO: nicer API
+                self.current_flow_mut().record_test(*id, true);
             }
 
             let in_type_checking_block = self.in_type_checking_block;
-            self.current_use_def_map_mut()
+            self.current_flow_mut()
                 .record_range_reachability(value.range(), in_type_checking_block);
             self.visit_expr_with_context(value, context);
 
@@ -3795,9 +3765,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     ast::BoolOp::And => self.add_predicate(predicate),
                     ast::BoolOp::Or => self.add_negated_predicate(predicate),
                 };
-                let reachability_constraint = self
-                    .current_reachability_constraints_mut()
-                    .add_atom(predicate_id);
+                let reachability_constraint = self.current_flow_mut().add_test(predicate_id);
 
                 if entry.is_none() {
                     let continuation =
@@ -3873,7 +3841,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.with_semantic_checker(|semantic, context| semantic.visit_stmt(stmt, context));
 
         let in_type_checking_block = self.in_type_checking_block;
-        self.current_use_def_map_mut()
+        self.current_flow_mut()
             .record_range_reachability(stmt.range(), in_type_checking_block);
 
         match stmt {
@@ -3994,7 +3962,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 // used to collect all the overloaded definitions of a function. This needs to be
                 // done on the `Identifier` node as opposed to `ExprName` because that's what the
                 // AST uses.
-                let use_id = self.current_use_def_map_mut().record_use(symbol.into());
+                let use_id = self.current_flow_mut().record_use(symbol.into());
                 self.ast_ids.record_other_use(name, use_id);
 
                 self.add_definition(symbol.into(), function_def);
@@ -4222,37 +4190,30 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             let scope = self.current_scope();
                             let associated_member_ids = self.place_tables[scope]
                                 .associated_place_ids(ScopedPlaceId::Symbol(symbol_id));
-                            let pre_definition = self.use_def_maps[scope]
-                                .single_symbol_snapshot(symbol_id, associated_member_ids);
+                            let live = self.flows[scope].materialize_mut();
+                            let pre_definition =
+                                live.single_symbol_snapshot(symbol_id, associated_member_ids);
+                            let pre_definition_reachability = live.reachability;
 
-                            let pre_definition_reachability =
-                                self.current_use_def_map().reachability;
-
-                            // Temporarily modify the reachability to include the star import predicate,
-                            // in order for the new definition to pick it up.
-                            let reachability_constraints =
-                                &mut self.current_use_def_map_mut().reachability_constraints;
-                            let star_import_reachability =
-                                reachability_constraints.add_atom(star_import_predicate);
-                            let definition_reachability = reachability_constraints
-                                .add_and_constraint(
-                                    pre_definition_reachability,
-                                    star_import_reachability,
-                                );
-                            self.current_use_def_map_mut().reachability = definition_reachability;
+                            // Temporarily include the star import predicate in the reachability
+                            // of the imported definition.
+                            let star_import_reachability = live
+                                .reachability_constraints
+                                .add_atom(star_import_predicate);
+                            live.reachability = live.reachability_constraints.add_and_constraint(
+                                pre_definition_reachability,
+                                star_import_reachability,
+                            );
 
                             self.add_definition(symbol_id.into(), node_ref);
 
-                            self.current_use_def_map_mut()
-                                .record_and_negate_star_import_reachability_constraint(
-                                    star_import_reachability,
-                                    symbol_id,
-                                    pre_definition,
-                                );
-
-                            // Restore the reachability to its pre-definition state
-                            self.current_use_def_map_mut().reachability =
-                                pre_definition_reachability;
+                            let live = self.current_flow_mut().materialize_mut();
+                            live.record_and_negate_star_import_reachability_constraint(
+                                star_import_reachability,
+                                symbol_id,
+                                pre_definition,
+                            );
+                            live.reachability = pre_definition_reachability;
                         }
 
                         continue;
@@ -4519,7 +4480,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                 self.visit_body(&node.body);
 
-                let mut post_clauses: Vec<FlowSnapshot> = vec![];
+                let mut post_clauses: Vec<Branch> = vec![];
                 let elif_else_clauses = node
                     .elif_else_clauses
                     .iter()
@@ -4546,11 +4507,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                     let next_falsy = if let Some(elif_test) = clause_test {
                         if final_elif_test.is_some_and(|test| test.range() == elif_test.range()) {
-                            self.current_use_def_map_mut()
+                            self.current_flow_mut()
                                 .set_if_chain_start(chain_start.take());
                         }
                         self.visit_condition(elif_test);
-                        self.current_use_def_map_mut().set_if_chain_start(None);
+                        self.current_flow_mut().set_if_chain_start(None);
                         // A test expression is evaluated whether the branch is taken or not
                         let condition_flow_snapshot = self.flow_snapshot_for_condition(elif_test);
                         let next_falsy =
@@ -4679,10 +4640,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 // model this correctly, we need a second copy of the while condition constraint,
                 // since the first and later evaluations might produce different results. We would
                 // otherwise simplify `predicate AND ~predicate` to `False`.
-                let later_predicate_id = self.current_use_def_map_mut().add_predicate(predicate);
-                let later_reachability_constraint = self
-                    .current_reachability_constraints_mut()
-                    .add_atom(later_predicate_id);
+                let later_predicate_id = self.current_flow_mut().add_predicate(predicate);
+                let later_reachability_constraint =
+                    self.current_flow_mut().add_test(later_predicate_id);
                 self.record_negated_reachability_constraint(later_reachability_constraint);
 
                 self.record_negated_narrowing_constraint(predicate, predicate_id);
@@ -4762,18 +4722,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         }
 
                         self.record_ambiguous_reachability();
-                        let reachability_constraint = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
-                        let narrowing_constraint = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
-                        self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                reachability_constraint,
-                                narrowing_constraint,
-                            );
+                        let live = self.current_flow_mut().materialize_mut();
+                        let reachability_constraint =
+                            live.reachability_constraints.add_atom(predicate_id);
+                        let narrowing_constraint =
+                            live.narrowing_constraints.add_atom(predicate_id);
+                        live.record_non_terminal_call_constraints(
+                            reachability_constraint,
+                            narrowing_constraint,
+                        );
 
                         self.flow_merge(normal_exit);
                     }
@@ -4927,14 +4884,16 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     SmallVec::<[(ScopedPlaceId, SmallVec<[ScopedDefinitionId; 2]>); 2]>::new();
                 for &(place, use_id) in &subject_places {
                     let bindings = if let Some(use_id) = use_id {
-                        self.current_use_def_map()
+                        self.current_flow()
+                            .materialize()
                             .bindings_at_use(use_id)
                             .map(LiveBinding::binding)
                             .collect()
                     } else {
                         // A named-expression subject creates its target binding instead of reading
                         // one, so snapshot the binding that was just created.
-                        self.current_use_def_map_mut()
+                        self.current_flow_mut()
+                            .materialize_mut()
                             .current_bindings(place)
                             .map(|binding| LiveBinding::binding(&binding))
                             .collect()
@@ -5128,7 +5087,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         }
                         normal_exit
                     } else {
-                        let normal_exit = self.flow_restore(self.flow_snapshot());
+                        let snapshot = self.flow_snapshot();
+                        let normal_exit = self.flow_restore(snapshot);
                         self.mark_unreachable();
                         normal_exit
                     };
@@ -5210,7 +5170,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 // For more details, see:
                 // - https://astral-sh.notion.site/Exception-handler-control-flow-11348797e1ca80bb8ce1e9aedbbe439d
                 // - https://github.com/astral-sh/ruff/pull/13633#discussion_r1788626702
-                if self.current_use_def_map().reachability
+                if self.current_flow().materialize().reachability
                     == ScopedReachabilityConstraintId::ALWAYS_FALSE
                     && !terminal_finally_entry_snapshots.is_empty()
                 {
@@ -5221,7 +5181,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         self.flow_merge(snapshot);
                     }
                     self.visit_body(finalbody);
-                    if self.current_use_def_map().reachability
+                    if self.current_flow().materialize().reachability
                         != ScopedReachabilityConstraintId::ALWAYS_FALSE
                     {
                         if !finalbody.is_empty() && has_escaping_exception {
@@ -5236,9 +5196,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     if has_deferred_terminal_context_manager_exit
                         && let Some(snapshot) = terminal_snapshots.next()
                     {
-                        let continuation = self.current_use_def_map().reachability;
-                        self.current_reachability_constraints_mut()
-                            .mark_used(continuation);
+                        let live = self.current_flow_mut().materialize_mut();
+                        let continuation = live.reachability;
+                        live.reachability_constraints.mark_used(continuation);
                         let predicate_id =
                             self.add_predicate(PredicateOrLiteral::Predicate(Predicate {
                                 node: PredicateNode::FinallyNormalPathImpossible {
@@ -5253,18 +5213,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             self.flow_merge(snapshot);
                         }
 
-                        let reachability_constraint = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
-                        let narrowing_constraint = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
-                        self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                reachability_constraint,
-                                narrowing_constraint,
-                            );
+                        let live = self.current_flow_mut().materialize_mut();
+                        let reachability_constraint =
+                            live.reachability_constraints.add_atom(predicate_id);
+                        let narrowing_constraint =
+                            live.narrowing_constraints.add_atom(predicate_id);
+                        live.record_non_terminal_call_constraints(
+                            reachability_constraint,
+                            narrowing_constraint,
+                        );
 
                         if finalbody.is_empty() {
                             let terminal_snapshot = self.flow_restore(normal_pre_finally_state);
@@ -5282,45 +5239,39 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     self.visit_body(finalbody);
                     if !finalbody.is_empty()
                         && has_escaping_exception
-                        && self.current_use_def_map().reachability
+                        && self.current_flow().materialize().reachability
                             != ScopedReachabilityConstraintId::ALWAYS_FALSE
                     {
                         self.record_exception_checkpoint();
                     }
 
                     if let Some(predicate_id) = post_finally_terminal_predicate
-                        && self.current_use_def_map().reachability
+                        && self.current_flow().materialize().reachability
                             != ScopedReachabilityConstraintId::ALWAYS_FALSE
                     {
                         let post_finally_state = self.flow_snapshot();
-                        let terminal_reachability = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
-                        let terminal_narrowing = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
-                        self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                terminal_reachability,
-                                terminal_narrowing,
-                            );
+                        let live = self.current_flow_mut().materialize_mut();
+                        let terminal_reachability =
+                            live.reachability_constraints.add_atom(predicate_id);
+                        let terminal_narrowing = live.narrowing_constraints.add_atom(predicate_id);
+                        live.record_non_terminal_call_constraints(
+                            terminal_reachability,
+                            terminal_narrowing,
+                        );
                         let terminal_snapshot = self.flow_restore(post_finally_state);
                         self.exception_context_stack_manager
                             .propagate_deferred_terminal_context_manager_exit(terminal_snapshot);
 
-                        let normal_reachability = self
-                            .current_reachability_constraints_mut()
+                        let live = self.current_flow_mut().materialize_mut();
+                        let normal_reachability = live
+                            .reachability_constraints
                             .add_not_constraint(terminal_reachability);
-                        let normal_narrowing = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_negated_atom(predicate_id);
-                        self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                normal_reachability,
-                                normal_narrowing,
-                            );
+                        let normal_narrowing =
+                            live.narrowing_constraints.add_negated_atom(predicate_id);
+                        live.record_non_terminal_call_constraints(
+                            normal_reachability,
+                            normal_narrowing,
+                        );
                     }
                 }
                 self.in_try_statement = was_in_try_statement;
@@ -5559,19 +5510,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                         let predicate_id =
                             self.add_predicate(PredicateOrLiteral::Predicate(predicate));
-                        let narrowing_constraint = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
-
-                        let reachability_constraint = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
-                        self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                reachability_constraint,
-                                narrowing_constraint,
-                            );
+                        self.current_flow_mut().record_call(predicate_id);
                     }
                 }
             }
@@ -5671,7 +5610,7 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
             });
 
         let use_id =
-            self.use_def_maps[current_scope].record_multi_use(member_places.into_iter().flatten());
+            self.flows[current_scope].record_multi_use(member_places.into_iter().flatten());
         self.ast_ids.record_other_use(keyword, use_id);
     }
 

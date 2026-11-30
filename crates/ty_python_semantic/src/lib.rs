@@ -187,7 +187,7 @@ pub(crate) fn attribute_assignments<'db, 's>(
     let index = semantic_index(db, class_body_scope.program_file(db));
 
     receiver_attribute_places(db, class_body_scope, name).map(move |(function_scope_id, member)| {
-        let use_def = index.use_def_map(function_scope_id);
+        let use_def = index.use_def_map(db, function_scope_id);
         let assignments = use_def
             .reachable_member_bindings(member)
             .filter(move |binding| {
@@ -212,7 +212,7 @@ pub(crate) fn attribute_declarations<'db, 's>(
     let index = semantic_index(db, class_body_scope.program_file(db));
 
     receiver_attribute_places(db, class_body_scope, name).map(|(function_scope_id, member)| {
-        let use_def = index.use_def_map(function_scope_id);
+        let use_def = index.use_def_map(db, function_scope_id);
         (
             use_def.reachable_member_declarations(member),
             function_scope_id,

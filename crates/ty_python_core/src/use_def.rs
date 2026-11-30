@@ -261,6 +261,7 @@ use thin_vec::ThinVec;
 
 use crate::ast_ids::ScopedUseId;
 use crate::definition::{Definition, DefinitionCategory, DefinitionState};
+use crate::flow::ScopeFlow;
 use crate::frozen::{FrozenMap, PackedIds};
 use crate::member::ScopedMemberId;
 use crate::narrowing_constraints::{
@@ -277,9 +278,7 @@ use crate::use_def::place_state::{
     Bindings, Declarations, EnclosingSnapshot, LiveBindingsIterator, LiveDeclaration,
     LiveDeclarationsIterator, PlaceState,
 };
-use crate::{
-    BoundnessAnalysis, EnclosingSnapshotResult, LoopHeader, PossiblyNarrowedPlaces, SemanticIndex,
-};
+use crate::{BoundnessAnalysis, Db, EnclosingSnapshotResult, LoopHeader, SemanticIndex};
 
 mod exception_checkpoint;
 mod place_state;
@@ -302,7 +301,7 @@ pub(super) enum LiveBindingStatus {
 }
 
 /// Describes how a binding changes the imported qualifiers for a place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, get_size2::GetSize)]
 pub(super) enum ImportedQualifierAction {
     /// An ordinary binding leaves previous imported qualifiers in place.
     Preserve,
@@ -931,7 +930,7 @@ enum RangeSearch {
 }
 
 /// Reachability within a scope and at its end.
-#[derive(Debug, PartialEq, Eq, get_size2::GetSize)]
+#[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize)]
 struct ScopeReachability {
     /// Ranges of statements and certain sub-expressions, such as ternary branches
     /// and boolean operands, in evaluation order.
@@ -989,7 +988,7 @@ impl ScopeReachability {
 pub(super) struct UseDefMapInterner {
     bindings: hashbrown::HashTable<(u64, Arc<RetainedBindings>)>,
     declarations: hashbrown::HashTable<(u64, Arc<RetainedDeclarations>)>,
-    stub_layouts: FxHashMap<SmallVec<[bool; 8]>, StubParameterLayout>,
+    stub_layouts: FxHashMap<SmallVec<[bool; 8]>, Arc<StubParameterLayout>>,
 }
 
 /// Binding and declaration tables for a function whose body contains only an optional
@@ -1001,6 +1000,7 @@ pub(super) struct UseDefMapInterner {
 /// def first(x: int, y): ...
 /// def second(a: str, b): pass
 /// ```
+#[derive(Debug, PartialEq, Eq, get_size2::GetSize)]
 struct StubParameterLayout {
     bindings: Arc<RetainedBindings>,
     declarations: Arc<RetainedDeclarations>,
@@ -1027,28 +1027,34 @@ impl StubParameterLayout {
         }
         Some(key)
     }
+}
 
+/// A stub retains only its own definitions and ranges alongside a shared layout.
+#[derive(Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+pub(crate) struct DeferredParameters<'db> {
+    layout: Arc<StubParameterLayout>,
+    definitions: Box<[Definition<'db>]>,
+    reachability: ScopeReachability,
+}
+
+impl<'db> DeferredParameters<'db> {
     /// Pairs the shared tables with the definitions their indices refer to in this function.
-    /// The function also keeps its own reachability information for source ranges.
-    fn instantiate<'db>(
-        &self,
-        parameters: Vec<StubParameter<'db>>,
-        reachability: ScopeReachability,
-    ) -> UseDefMap<'db> {
+    pub(super) fn materialize(&self) -> UseDefMap<'db> {
         UseDefMap {
             all_definitions: RetainedDefinitions {
-                states: parameters
-                    .into_iter()
-                    .map(|p| DefinitionEntry::Unused(p.definition, BindingKind::Default))
+                states: self
+                    .definitions
+                    .iter()
+                    .map(|&definition| DefinitionEntry::Unused(definition, BindingKind::Default))
                     .collect(),
             },
             constraint_tables: None,
-            interned_bindings: Arc::clone(&self.bindings),
-            interned_declarations: Arc::clone(&self.declarations),
+            interned_bindings: Arc::clone(&self.layout.bindings),
+            interned_declarations: Arc::clone(&self.layout.declarations),
             definitions_by_definition: FrozenMap::default(),
-            symbol_states: self.symbols.clone(),
+            symbol_states: self.layout.symbols.clone(),
             extra: None,
-            reachability,
+            reachability: self.reachability.clone(),
         }
     }
 }
@@ -1057,36 +1063,43 @@ impl UseDefMapInterner {
     /// Reuses the layout of an earlier stub in this file when the same parameter positions
     /// have annotations. The first occurrence and signatures with duplicate names build
     /// their binding and declaration tables from the individual parameters.
-    pub(super) fn finish<'db>(
+    pub(super) fn finish_stub<'db>(
         &mut self,
-        mut builder: Box<UseDefMapBuilder<'db>>,
-    ) -> Arc<UseDefMap<'db>> {
-        let Some(parameters) = builder.stub_parameters.take() else {
-            return Arc::new(builder.finish(self));
-        };
+        parameters: Vec<StubParameter<'db>>,
+        builder: Option<Box<UseDefMapBuilder<'db>>>,
+    ) -> ScopeFlow<'db> {
         let shape = StubParameterLayout::key(&parameters);
         if let Some(layout) = shape
             .as_ref()
             .and_then(|shape| self.stub_layouts.get(shape))
         {
-            let reachability =
-                ScopeReachability::new(builder.range_reachability, builder.reachability);
-            return Arc::new(layout.instantiate(parameters, reachability));
+            let reachability = if let Some(builder) = builder {
+                ScopeReachability::new(builder.range_reachability, builder.reachability)
+            } else {
+                ScopeReachability::new(Vec::new(), ScopedReachabilityConstraintId::ALWAYS_TRUE)
+            };
+            return ScopeFlow::Parameters(Arc::new(DeferredParameters {
+                layout: Arc::clone(layout),
+                definitions: parameters.into_iter().map(|p| p.definition).collect(),
+                reachability,
+            }));
         }
 
+        let mut builder =
+            builder.unwrap_or_else(|| Box::new(UseDefMapBuilder::new(ScopeKind::Function)));
         builder.record_stub_parameters(parameters);
         let map = Arc::new(builder.finish(self));
         if let Some(shape) = shape {
             self.stub_layouts.insert(
                 shape,
-                StubParameterLayout {
+                Arc::new(StubParameterLayout {
                     bindings: Arc::clone(&map.interned_bindings),
                     declarations: Arc::clone(&map.interned_declarations),
                     symbols: map.symbol_states.clone(),
-                },
+                }),
             );
         }
-        map
+        ScopeFlow::Ready(map)
     }
 
     /// Freeze the table only when it cannot share storage with an earlier scope.
@@ -1287,6 +1300,7 @@ impl<'db> UseDefMap<'db> {
 
     pub fn applicable_constraints(
         &self,
+        db: &'db dyn Db,
         constraint_key: ConstraintKey,
         enclosing_scope: FileScopeId,
         expr: PlaceExprRef,
@@ -1301,7 +1315,7 @@ impl<'db> UseDefMap<'db> {
             }
             ConstraintKey::NestedScope(nested_scope) => {
                 let EnclosingSnapshotResult::FoundBindings(bindings) =
-                    index.enclosing_snapshot(enclosing_scope, expr, nested_scope)
+                    index.enclosing_snapshot(db, enclosing_scope, expr, nested_scope)
                 else {
                     unreachable!(
                         "The result of `SemanticIndex::eager_snapshot` must be `FoundBindings`"
@@ -2589,7 +2603,6 @@ pub(super) struct SingleSymbolSnapshot {
 
 #[derive(Debug)]
 pub(super) struct UseDefMapBuilder<'db> {
-    pub(super) stub_parameters: Option<Vec<StubParameter<'db>>>,
     /// Append-only history of declarations and bindings, including their usage state.
     all_definitions: IndexVec<ScopedDefinitionId, DefinitionEntry<'db>>,
 
@@ -2676,7 +2689,6 @@ pub(super) struct UseDefMapBuilder<'db> {
 impl<'db> UseDefMapBuilder<'db> {
     pub(super) fn new(scope_kind: ScopeKind) -> Self {
         Self {
-            stub_parameters: None,
             all_definitions: IndexVec::from_iter([DefinitionEntry::Undefined]),
             predicates: PredicatesBuilder::default(),
             predicate_narrowing_targets: Vec::new(),
@@ -2723,10 +2735,6 @@ impl<'db> UseDefMapBuilder<'db> {
 
     pub(super) fn definition(&self, def_id: ScopedDefinitionId) -> DefinitionState<'db> {
         self.all_definitions[def_id].state()
-    }
-
-    pub(super) fn mark_unreachable(&mut self) {
-        self.record_reachability_constraint(ScopedReachabilityConstraintId::ALWAYS_FALSE);
     }
 
     pub(super) fn add_place(&mut self, place: ScopedPlaceId) {
@@ -2867,7 +2875,7 @@ impl<'db> UseDefMapBuilder<'db> {
     pub(super) fn record_narrowing_constraint_for_places(
         &mut self,
         predicate: ScopedPredicateId,
-        places: &PossiblyNarrowedPlaces,
+        places: &[ScopedPlaceId],
     ) {
         if predicate == ScopedPredicateId::ALWAYS_TRUE
             || predicate == ScopedPredicateId::ALWAYS_FALSE
@@ -2957,7 +2965,7 @@ impl<'db> UseDefMapBuilder<'db> {
     pub(super) fn record_negated_narrowing_constraint_for_places(
         &mut self,
         predicate: ScopedPredicateId,
-        places: &PossiblyNarrowedPlaces,
+        places: &[ScopedPlaceId],
     ) {
         if predicate == ScopedPredicateId::ALWAYS_TRUE
             || predicate == ScopedPredicateId::ALWAYS_FALSE
@@ -2973,13 +2981,9 @@ impl<'db> UseDefMapBuilder<'db> {
     fn record_narrowing_constraint_node_for_places(
         &mut self,
         constraint: ScopedNarrowingConstraint,
-        places: &PossiblyNarrowedPlaces,
+        places: &[ScopedPlaceId],
     ) {
         let pending = self.pending_reachability.current;
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "the same constraint is recorded independently for each place"
-        )]
         for place in places {
             match place {
                 ScopedPlaceId::Symbol(symbol_id) => {
@@ -3481,7 +3485,8 @@ impl<'db> UseDefMapBuilder<'db> {
     pub(super) fn snapshot_enclosing_state(
         &mut self,
         enclosing_place: ScopedPlaceId,
-        enclosing_place_expr: PlaceExprRef,
+        is_bound: bool,
+        is_forwarding_symbol: bool,
         snapshot_symbol_bindings: bool,
     ) -> ScopedEnclosingSnapshotId {
         let pending = self.pending_reachability.current;
@@ -3500,10 +3505,7 @@ impl<'db> UseDefMapBuilder<'db> {
             )
             .bindings();
 
-        let is_forwarding_symbol = enclosing_place_expr
-            .as_symbol()
-            .is_some_and(|symbol| symbol.is_global() || symbol.is_nonlocal());
-        let stores_visible_bindings = enclosing_place_expr.is_bound()
+        let stores_visible_bindings = is_bound
             && bindings
                 .iter()
                 .any(|binding| !binding.binding().is_unbound());
@@ -3514,7 +3516,7 @@ impl<'db> UseDefMapBuilder<'db> {
         // scope. However, if the enclosing scope actually rebound the forwarded name, that visible
         // state needs to be snapshotted so nested scopes can see the rebound type.
         if (enclosing_place.is_symbol() && !snapshot_symbol_bindings)
-            || !enclosing_place_expr.is_bound()
+            || !is_bound
             || (is_forwarding_symbol && !stores_visible_bindings)
         {
             self.enclosing_snapshots.push(EnclosingSnapshot::Constraint(

@@ -1319,7 +1319,7 @@ mod tests {
                     .try_definition(condition.as_named_expr().unwrap())
                     .is_some()
             );
-            assert_eq!(index.is_boolean_test_root(condition), checked);
+            assert_eq!(index.is_boolean_test_root(db, condition), checked);
             assert_eq!(index.semantic_syntax_errors().len(), usize::from(checked));
         };
 

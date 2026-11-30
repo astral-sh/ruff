@@ -48,6 +48,18 @@ pub struct PlaceUse {
     pub place: ScopedPlaceId,
 }
 
+/// The expression kind selects the table for a recorded place ordinal.
+fn decode_place(expr: ast::ExprRef<'_>, ordinal: u32) -> Option<ScopedPlaceId> {
+    let place = match expr {
+        ast::ExprRef::Name(_) => ScopedPlaceId::Symbol(ScopedSymbolId::from_u32(ordinal)),
+        ast::ExprRef::Attribute(_) | ast::ExprRef::Subscript(_) => {
+            ScopedPlaceId::Member(ScopedMemberId::from_u32(ordinal))
+        }
+        _ => return None,
+    };
+    Some(place)
+}
+
 /// Indexed by root AST node while the flow builder visits expressions in evaluation order.
 /// Inference parses quoted annotations separately and resolves their names from syntax.
 #[derive(Debug)]
@@ -142,6 +154,18 @@ impl<'db> AstIdsBuilder<'db> {
         row.scope = Some(scope);
         row.use_id = Some(use_id);
         row.place_plus_one = ordinal + 1;
+    }
+
+    /// Read a place already visited in this scope without resolving the expression again.
+    pub(super) fn place_use(&self, scope: FileScopeId, expr: &ast::Expr) -> Option<PlaceUse> {
+        let row = &self.root[root_index(ExpressionNodeKey::from(expr).index())];
+        let use_id = row.use_id.filter(|_| row.scope == Some(scope))?;
+        let place = decode_place(expr.into(), row.place_plus_one.checked_sub(1)?)?;
+        Some(PlaceUse {
+            scope,
+            use_id,
+            place,
+        })
     }
 
     pub(super) fn try_scoped_use(
@@ -329,13 +353,7 @@ impl<'db> AstIds<'db> {
         let node = ExpressionNodeKey::from(expr).index();
         let index = self.use_index(node)?;
         let ordinal = self.places_plus_one.get(index).checked_sub(1)?;
-        let place = match expr {
-            ast::ExprRef::Name(_) => ScopedPlaceId::Symbol(ScopedSymbolId::from_u32(ordinal)),
-            ast::ExprRef::Attribute(_) | ast::ExprRef::Subscript(_) => {
-                ScopedPlaceId::Member(ScopedMemberId::from_u32(ordinal))
-            }
-            _ => return None,
-        };
+        let place = decode_place(expr, ordinal)?;
         Some(PlaceUse {
             scope: self.scope_at(node)?,
             use_id: self.use_ids.get(index),
