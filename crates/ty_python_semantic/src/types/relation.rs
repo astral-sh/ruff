@@ -1471,7 +1471,7 @@ type TypePairVisitor<'db, 'c> = CycleDetector<
         TypeVarSet<'db>,
     ),
     ConstraintSet<'db, 'c>,
-    1,
+    2,
 >;
 
 type TypedDictUnionCache<'db, 'c> = FxHashMap<

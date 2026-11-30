@@ -831,7 +831,7 @@ impl<'db> HasIdentity<'db> for Type<'db> {
     }
 }
 
-pub(crate) type PairVisitor<'db, Tag, C> = CycleDetector<'db, Tag, (Type<'db>, Type<'db>), C, 1>;
+pub(crate) type PairVisitor<'db, Tag, C> = CycleDetector<'db, Tag, (Type<'db>, Type<'db>), C, 2>;
 
 impl<'db> HasIdentity<'db> for (Type<'db>, Type<'db>) {
     type Id = (TypeIdentity<'db>, TypeIdentity<'db>);
@@ -986,11 +986,14 @@ where
             // cheap candidate match shows that another active item could form a cycle.
             let identity = item.to_identity(db);
             if candidates.any(|active| {
-                active.identity.get_or_init(|| active.item.to_identity(db)) == &identity
+                **active
+                    .identity
+                    .get_or_init(|| Box::new(active.item.to_identity(db)))
+                    == identity
             }) {
                 return CycleDetectorVisit::Cycle(item);
             }
-            OnceCell::from(identity)
+            OnceCell::from(Box::new(identity))
         };
         drop(seen);
 
@@ -1018,7 +1021,9 @@ where
 
 struct ActiveCycleDetectorVisit<'db, T: HasIdentity<'db>> {
     item: T,
-    identity: OnceCell<T::Id>,
+    // Most visits never need the abstract identity. Store it out of line so the
+    // active stack stays compact even for identities containing multiple types.
+    identity: OnceCell<Box<T::Id>>,
 }
 
 impl<'db, T: fmt::Debug + HasIdentity<'db>> fmt::Debug for ActiveCycleDetectorVisit<'db, T> {
