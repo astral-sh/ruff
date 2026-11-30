@@ -1123,10 +1123,7 @@ impl UseDefMapInterner {
     /// Reuses the layout of an earlier stub in this file when the same parameter positions
     /// have annotations. The first occurrence and signatures with duplicate names build
     /// their binding and declaration tables from the individual parameters.
-    pub(super) fn finish<'db>(
-        &mut self,
-        mut builder: UseDefMapBuilder<'db>,
-    ) -> Arc<UseDefMap<'db>> {
+    fn finish<'db>(&mut self, mut builder: UseDefMapBuilder<'db>) -> Arc<UseDefMap<'db>> {
         let Some(parameters) = builder.stub_parameters.take() else {
             return Arc::new(builder.finish(self));
         };
