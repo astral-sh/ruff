@@ -3198,6 +3198,20 @@ A = Union["B", int]
 B = tuple["A"]
 ```
 
+### Direct and indirect recursion through the same union
+
+`A` refers to itself both directly and through `B`. Both paths pass through a list.
+
+```py
+from typing import Union
+
+A = Union["B", list["A"]]
+B = Union[list["A"], int]
+
+valid: A = [[1]]
+invalid: A = [["leaf"]]  # error: [invalid-assignment]
+```
+
 ### Displaying mutually recursive containers
 
 Two mutually recursive containers preserve the name of the outer alias when displaying its type.
