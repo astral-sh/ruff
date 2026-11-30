@@ -917,13 +917,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             }
         }
 
-        // Comprehension walruses can propagate through multiple enclosing scopes.
-        // Keep the builder available until their live binding status has been read.
-        self.use_def_maps.pop(
-            popped_scope_id,
-            !this_scope_global_or_nonlocal_declarations.is_empty()
-                || !nested_global_or_nonlocal_declarations.is_empty(),
-        );
+        // A comprehension that forwards a walrus records its own declaration.
+        // Its parent reads the live binding status after this scope is popped.
+        let has_walrus = popped_scope_kind == ScopeKind::Comprehension
+            && !this_scope_global_or_nonlocal_declarations.is_empty();
+        self.use_def_maps.pop(popped_scope_id, has_walrus);
 
         // If we've popped the module scope, there is no enclosing scope that needs our nested
         // bindings. Short-circuit here and return an empty map.

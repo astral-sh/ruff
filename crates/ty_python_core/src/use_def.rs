@@ -1053,35 +1053,51 @@ impl StubParameterLayout {
     }
 }
 
-/// Keep builders on a stack so sibling scopes can reuse their storage. Keep scopes
-/// with enclosing snapshots or outward bindings available after leaving the scope.
+/// Sibling leaf scopes share one inline builder slot. A scope moves to the heap
+/// when we enter its first child or need its builder after leaving the scope.
 #[derive(Default)]
 pub(super) struct UseDefMaps<'db> {
     scopes: IndexVec<FileScopeId, ScopeMap<'db>>,
-    active: Vec<UseDefMapBuilder<'db>>,
+    leaf: Option<UseDefMapBuilder<'db>>,
     interner: UseDefMapInterner,
 }
 
 enum ScopeMap<'db> {
-    Active(usize),
-    Deferred(Box<UseDefMapBuilder<'db>>),
+    Leaf,
+    Building(Box<UseDefMapBuilder<'db>>),
     Finished(Arc<UseDefMap<'db>>),
 }
 
 impl<'db> UseDefMaps<'db> {
     pub(super) fn push(&mut self, kind: ScopeKind) {
-        self.scopes.push(ScopeMap::Active(self.active.len()));
-        self.active.push(UseDefMapBuilder::new(kind));
+        if let Some(parent) = self.leaf.take() {
+            let scope = self.scopes.last_mut().expect("expected a parent scope");
+            debug_assert!(matches!(scope, ScopeMap::Leaf));
+            *scope = ScopeMap::Building(Box::new(parent));
+        }
+        self.scopes.push(ScopeMap::Leaf);
+        self.leaf = Some(UseDefMapBuilder::new(kind));
     }
 
-    pub(super) fn pop(&mut self, scope: FileScopeId, has_outward_bindings: bool) {
-        let builder = self.active.pop().expect("expected an active scope");
-        debug_assert!(matches!(self.scopes[scope], ScopeMap::Active(i) if i == self.active.len()));
-        // A later assignment in an ancestor can still update a lazy snapshot.
-        self.scopes[scope] = if !has_outward_bindings && builder.enclosing_snapshots.is_empty() {
-            ScopeMap::Finished(self.interner.finish(builder))
-        } else {
-            ScopeMap::Deferred(Box::new(builder))
+    pub(super) fn pop(&mut self, scope: FileScopeId, has_walrus: bool) {
+        let slot = &mut self.scopes[scope];
+        *slot = match std::mem::replace(slot, ScopeMap::Leaf) {
+            ScopeMap::Leaf => {
+                let builder = self.leaf.take().expect("expected a leaf scope");
+                if has_walrus {
+                    ScopeMap::Building(Box::new(builder))
+                } else {
+                    ScopeMap::Finished(self.interner.finish(builder))
+                }
+            }
+            // Only parents own snapshots. A later assignment in an ancestor can update them.
+            ScopeMap::Building(builder)
+                if has_walrus || !builder.enclosing_snapshots.is_empty() =>
+            {
+                ScopeMap::Building(builder)
+            }
+            ScopeMap::Building(builder) => ScopeMap::Finished(self.interner.finish(*builder)),
+            ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
         };
     }
 
@@ -1089,8 +1105,8 @@ impl<'db> UseDefMaps<'db> {
         self.scopes
             .into_iter()
             .map(|scope| match scope {
-                ScopeMap::Active(_) => unreachable!("all scopes have been popped"),
-                ScopeMap::Deferred(builder) => self.interner.finish(*builder),
+                ScopeMap::Leaf => unreachable!("all scopes have been popped"),
+                ScopeMap::Building(builder) => self.interner.finish(*builder),
                 ScopeMap::Finished(map) => map,
             })
             .collect()
@@ -1102,8 +1118,8 @@ impl<'db> std::ops::Index<FileScopeId> for UseDefMaps<'db> {
 
     fn index(&self, scope: FileScopeId) -> &Self::Output {
         match &self.scopes[scope] {
-            ScopeMap::Active(i) => &self.active[*i],
-            ScopeMap::Deferred(builder) => builder,
+            ScopeMap::Leaf => self.leaf.as_ref().expect("expected a leaf scope"),
+            ScopeMap::Building(builder) => builder,
             ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
         }
     }
@@ -1112,8 +1128,8 @@ impl<'db> std::ops::Index<FileScopeId> for UseDefMaps<'db> {
 impl std::ops::IndexMut<FileScopeId> for UseDefMaps<'_> {
     fn index_mut(&mut self, scope: FileScopeId) -> &mut Self::Output {
         match &mut self.scopes[scope] {
-            ScopeMap::Active(i) => &mut self.active[*i],
-            ScopeMap::Deferred(builder) => builder,
+            ScopeMap::Leaf => self.leaf.as_mut().expect("expected a leaf scope"),
+            ScopeMap::Building(builder) => builder,
             ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
         }
     }
