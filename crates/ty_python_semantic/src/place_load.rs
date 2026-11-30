@@ -199,8 +199,8 @@ impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
                         Place::Undefined.into()
                     }
                 }
-                ImplicitPlaceLoad::ExplicitGlobalSymbol { file, name } => {
-                    explicit_global_symbol(db, *file, name)
+                ImplicitPlaceLoad::ExplicitGlobalSymbol { name, .. } => {
+                    explicit_global_symbol(db, self.procedure.context.index, name)
                 }
                 ImplicitPlaceLoad::ModuleImplicitGlobal { file, name } => {
                     module_type_implicit_global_symbol(db, *file, name)
