@@ -1846,6 +1846,39 @@ class Base[T]:
 }
 
 #[test]
+fn redundancy_is_directional_after_base_edits() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/main.py",
+        "
+        from base import A, Parent
+
+        class B(Parent): ...
+
+        a = A()
+        b = B()
+        ",
+    )?;
+
+    for (parent, inherited) in [("A", true), ("object", false), ("A", true)] {
+        db.write_file(
+            "/src/base.pyi",
+            format!("class A: ...\nParent = {parent}\n"),
+        )?;
+
+        let env = db.program_environment();
+        let a = get_symbol(&db, "/src/main.py", &[], "a").expect_type();
+        let b = get_symbol(&db, "/src/main.py", &[], "b").expect_type();
+
+        // The two directions share a key. Only B can be redundant with A.
+        assert!(!a.is_redundant_with(&db, &env, b));
+        assert_eq!(b.is_redundant_with(&db, &env, a), inherited);
+        assert!(!a.is_redundant_with(&db, &env, b));
+    }
+    Ok(())
+}
+
+#[test]
 fn dynamic_class_metaclass_updates_after_base_change() -> anyhow::Result<()> {
     let mut db = setup_db();
     let base = "\
