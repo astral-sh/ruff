@@ -1678,7 +1678,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
                 use_def,
                 &reference.finish(&mut crate::use_def::UseDefMapInterner::default())
             );
-            for parameter in &function.parameters {
+            for parameter in function.parameters.iter() {
                 let definition = index.expect_single_definition(parameter);
                 let symbol = table.symbol_id(parameter.name()).unwrap();
                 assert_eq!(use_def.first_public_binding(symbol), Some(definition));

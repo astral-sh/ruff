@@ -125,7 +125,7 @@ pub(crate) fn boolean_annotated_positional_parameter(
         return;
     }
 
-    for parameter in parameters.posonlyargs.iter().chain(&parameters.args) {
+    for parameter in parameters.iter_positional_params() {
         let Some(annotation) = parameter.annotation() else {
             continue;
         };
