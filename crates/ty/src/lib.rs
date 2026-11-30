@@ -220,10 +220,15 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
     db.freeze_open_files();
 
     // A one-shot check never mutates these heavily read inputs, so freezing them avoids recording
-    // unnecessary Salsa dependencies. Watch mode updates inputs incrementally, fix modes apply
+    // unnecessary Salsa dependencies. Baseline updates write the output only after checking and
+    // never feed it back to the database. Watch mode updates inputs incrementally, fix modes apply
     // source-text overrides, and memory reports measure the database without this optimization, so
     // they must keep the inputs mutable.
-    if !watch && matches!(mode, MainLoopMode::Check) && memory_report.is_none() {
+    let freeze_inputs = match mode {
+        MainLoopMode::Check | MainLoopMode::UpdateBaseline => !watch && memory_report.is_none(),
+        MainLoopMode::Fix(_) => false,
+    };
+    if freeze_inputs {
         db.freeze();
     }
 
