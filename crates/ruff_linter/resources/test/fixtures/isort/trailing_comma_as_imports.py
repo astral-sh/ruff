@@ -22,3 +22,6 @@ from aws_cdk import (
 
 # Multiple non-aliased members keep the trailing comma when split from aliases.
 from m import (a, b, c as d,)
+
+# Only one plain name remains after deduplication.
+from n import (a, a, c as d,)
