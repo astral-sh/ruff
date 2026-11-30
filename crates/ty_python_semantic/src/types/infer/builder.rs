@@ -922,7 +922,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn extend_expressions(&mut self, expressions: &FrozenExpressions<'db>) {
         if !self.comparison_truthiness.is_empty() {
             self.comparison_truthiness
-                .retain(|key, _| expressions.get(key).is_none());
+                .retain(|key, _| expressions.get(*key).is_none());
         }
         self.expressions.extend_region(expressions);
     }
@@ -13517,7 +13517,7 @@ struct FullExpressionCacheEntry<'db> {
 impl<'db> FullExpressionCacheEntry<'db> {
     fn expression_type(&self, expression: ExpressionNodeKey) -> Type<'db> {
         self.expressions
-            .get(&expression)
+            .get(expression)
             .copied()
             .or(self.cycle_recovery)
             .unwrap_or_else(Type::unknown)
@@ -13525,7 +13525,7 @@ impl<'db> FullExpressionCacheEntry<'db> {
 
     fn is_single_expression(&self, expression: ExpressionNodeKey, ty: Type<'db>) -> bool {
         self.expressions.len() == 1
-            && self.expressions.get(&expression) == Some(&ty)
+            && self.expressions.get(expression) == Some(&ty)
             && !self.has_extra()
     }
 

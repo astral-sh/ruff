@@ -372,7 +372,7 @@ impl<'db> FunctionDecoratorInference<'db> {
         &self,
         expression: impl Into<ExpressionNodeKey>,
     ) -> Option<Type<'db>> {
-        self.expression_types.get(&expression.into()).copied()
+        self.expression_types.get(expression.into()).copied()
     }
 
     fn bindings(&self) -> impl ExactSizeIterator<Item = (Definition<'db>, Type<'db>)> + '_ {
@@ -1143,7 +1143,7 @@ impl<'db> ScopeInference<'db> {
         expression: impl Into<ExpressionNodeKey>,
     ) -> Option<Type<'db>> {
         self.expressions
-            .get(&expression.into())
+            .get(expression.into())
             .copied()
             .or_else(|| self.fallback_type())
     }
@@ -1780,7 +1780,7 @@ impl<'db> DefinitionInference<'db> {
         expression: impl Into<ExpressionNodeKey>,
     ) -> Option<Type<'db>> {
         self.expressions
-            .get(&expression.into())
+            .get(expression.into())
             .copied()
             .or_else(|| self.fallback_type())
     }
@@ -2135,7 +2135,7 @@ impl<'db> ExpressionInference<'db> {
 
     fn try_expression_type(&self, expression: impl Into<ExpressionNodeKey>) -> Option<Type<'db>> {
         self.expressions
-            .get(&expression.into())
+            .get(expression.into())
             .copied()
             .or_else(|| self.fallback_type())
     }
@@ -2388,7 +2388,7 @@ impl<'db> StatementInferenceInner<'db> {
 
     fn try_expression_type(&self, expression: impl Into<ExpressionNodeKey>) -> Option<Type<'db>> {
         self.expressions
-            .get(&expression.into())
+            .get(expression.into())
             .copied()
             .or_else(|| self.fallback_type())
     }

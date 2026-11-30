@@ -236,7 +236,8 @@ impl<K, V> FrozenValueMap<K, V> {
             .map(|(key, index)| (*key, self.values[*index]))
     }
 
-    pub fn map_values<F>(&mut self, mut map: F)
+    #[cfg(test)]
+    fn map_values<F>(&mut self, mut map: F)
     where
         K: Copy + Ord,
         V: Copy + Eq + Hash,
