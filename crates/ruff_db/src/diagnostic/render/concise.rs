@@ -14,11 +14,15 @@ pub struct ConciseRenderer<'a> {
     config: &'a DisplayDiagnosticConfig,
 }
 
-/// Diagnostics usually arrive in file order. Keep only the current file's rendering data,
-/// loading the source and notebook index lazily because whole-file spans only need a path.
+/// Rendering data cached for the most recent file in a batch of concise diagnostics.
+///
+/// Diagnostics usually arrive in file order, so a single entry covers the common case.
+/// The renderer compares [`UnifiedFile`] values because two snapshots with the same
+/// path can map the same byte offset to different lines.
 struct CurrentFile<'a> {
     file: &'a UnifiedFile,
     path: Cow<'a, str>,
+    /// Loaded on the first span with a range. Whole-file spans need only the path.
     source: Option<(DiagnosticSource, Option<NotebookIndex>)>,
 }
 
