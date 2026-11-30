@@ -44,7 +44,7 @@ pub(crate) use self::infer::{
     InferredDeclaration, TypeContext, infer_complete_scope_types, infer_deferred_types,
     infer_definition_types, infer_expression_type, infer_expression_types,
     infer_predicate_truthiness, infer_same_file_expression_type, infer_scope_types,
-    is_discarded_dict_key_assignment, original_class_type,
+    is_discarded_dict_key_assignment, is_string_annotation, original_class_type,
 };
 use self::infer::{
     infer_function_default_types, infer_legacy_type_alias, legacy_type_alias_parameters,
@@ -212,8 +212,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     let mut legacy_aliases = Vec::new();
 
     for scope_id in index.scope_ids() {
-        let id = scope_id.file_scope_id(db);
-        let scope = index.scope(id);
+        let scope = index.scope(scope_id.file_scope_id(db));
         // Scopes that may require type context are inferred during the inference of
         // their outer scope.
         if scope.kind().accepts_type_context() {
@@ -222,10 +221,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
 
         // An inferred return type or a nested scope can depend on the body's expression
         // types. Keep those bodies in the full scope query for cycle recovery.
-        if let Some(function) = scope.node().as_function()
-            && index.child_scopes(id).next().is_none()
-            && function.node(&module).returns.is_some()
-        {
+        if scope.is_annotated_leaf_function(&module) {
             if let Some(check) = infer::check_function_body(db, scope_id) {
                 diagnostics.extend(&check.diagnostics);
                 legacy_aliases.extend_from_slice(&check.legacy_aliases);

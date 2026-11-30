@@ -67,7 +67,7 @@ use builder::TypeInferenceBuilder;
 pub(super) use comparisons::{RichCompareOperator, UnsupportedComparisonError};
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::expression::{Expression, ExpressionKind};
-use ty_python_core::scope::ScopeId;
+use ty_python_core::scope::{FileScopeId, ScopeId};
 use ty_python_core::statement::StatementInner;
 use ty_python_core::unpack::Unpack;
 use ty_python_core::{ExpressionNodeKey, SemanticIndex, Statement, Truthiness, semantic_index};
@@ -556,11 +556,32 @@ pub(crate) fn infer_scope_types_impl<'db>(
     TypeInferenceBuilder::for_scope(db, &env, scope, tcx, &module).finish_scope()
 }
 
-/// The results of checking a function body that are needed for file diagnostics.
+/// Function body results used by file diagnostics and quoted-annotation lookups.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct FunctionBodyCheck<'db> {
     pub(super) diagnostics: TypeCheckDiagnostics,
     pub(super) legacy_aliases: Box<[Definition<'db>]>,
+    string_annotations: FrozenSet<ExpressionNodeKey>,
+}
+
+/// Reuse the body check when walking string literals in a checked file. Reference
+/// searches visit ordinary strings too, often in functions unrelated to the target.
+pub(crate) fn is_string_annotation<'db>(
+    db: &'db dyn Db,
+    index: &SemanticIndex<'db>,
+    id: FileScopeId,
+    expression: ast::ExprRef<'_>,
+) -> bool {
+    let scope = index.scope_id(id);
+    if db.should_check_file(scope.file(db))
+        && index
+            .scope(id)
+            .is_annotated_leaf_function(&parsed_module(db, scope.python_file(db)).load(db))
+    {
+        return check_function_body(db, scope)
+            .is_some_and(|check| check.string_annotations.contains(&expression.into()));
+    }
+    infer_complete_scope_types(db, scope).is_string_annotation(expression)
 }
 
 /// Check a function with a return annotation and no nested scopes. Tracking the check

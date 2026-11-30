@@ -13211,12 +13211,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     pub(super) fn finish_function_check(mut self) -> Option<Box<FunctionBodyCheck<'db>>> {
         self.infer_region();
         let diagnostics = self.context.finish().diagnostics;
-        if diagnostics.is_empty() && self.legacy_aliases.is_empty() {
+        if diagnostics.is_empty()
+            && self.legacy_aliases.is_empty()
+            && self.string_annotations.is_empty()
+        {
             return None;
         }
         Some(Box::new(FunctionBodyCheck {
             diagnostics,
             legacy_aliases: self.legacy_aliases.into_iter().collect(),
+            string_annotations: FrozenSet::from(self.string_annotations),
         }))
     }
 
