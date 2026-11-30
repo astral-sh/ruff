@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
+use ruff_python_ast::Suite;
 use ruff_python_ast::helpers::is_docstring_stmt;
-use ruff_python_ast::{Stmt, Suite};
 use ruff_python_trivia::{is_python_whitespace, lines_before};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
@@ -134,9 +134,6 @@ impl AlwaysFixableViolation for IncorrectBlankLinesBeforeCellDelimiter {
 ///
 /// ## Example
 /// ```python
-/// data = load()
-///
-///
 /// # %%
 ///
 ///
@@ -146,9 +143,6 @@ impl AlwaysFixableViolation for IncorrectBlankLinesBeforeCellDelimiter {
 ///
 /// Use instead:
 /// ```python
-/// data = load()
-///
-///
 /// # %% Plot
 /// plot(data)
 /// ```
@@ -196,7 +190,10 @@ pub(crate) fn cell_delimiters(checker: &Checker, suite: &Suite) {
             continue;
         }
 
-        let formatted = delimiter.formatted();
+        let formatted = match delimiter.title {
+            "" => "# %%".to_string(),
+            title => format!("# %% {title}"),
+        };
         if delimiter.text != formatted
             && let Some(mut diagnostic) =
                 checker.report_diagnostic_if_enabled(MisformattedCellDelimiter, delimiter.range)
@@ -286,14 +283,6 @@ impl<'a> CellDelimiter<'a> {
             next_statement,
         })
     }
-
-    fn formatted(&self) -> String {
-        if self.title.is_empty() {
-            "# %%".to_string()
-        } else {
-            format!("# %% {}", self.title)
-        }
-    }
 }
 
 /// The number of blank lines the formatter and isort expect before a cell delimiter that follows
@@ -307,30 +296,28 @@ fn expected_blank_lines(
     let (Some(previous), Some(next)) = (
         next_statement
             .checked_sub(1)
-            .map(|previous| &suite[previous]),
+            .and_then(|index| suite.get(index)),
         suite.get(next_statement),
     ) else {
         return 2;
     };
-    let is_import = |stmt: &Stmt| matches!(stmt, Stmt::Import(_) | Stmt::ImportFrom(_));
-    let default = if matches!(next, Stmt::FunctionDef(_) | Stmt::ClassDef(_)) {
+    let source = checker.source();
+    let default = if next.is_function_def_stmt() || next.is_class_def_stmt() {
         2
     } else {
         1
     };
-    let source = checker.source();
     if next_statement == 1 && is_docstring_stmt(previous) {
         default
-    } else if is_import(previous) && source.line_end(previous.end()) == source.line_end(content_end)
+    } else if !(previous.is_import_stmt() || previous.is_import_from_stmt())
+        || source.line_end(previous.end()) != source.line_end(content_end)
     {
-        if is_import(next) {
-            1
-        } else {
-            // A negative `lines-after-imports` means that isort determines the blank lines.
-            u32::try_from(checker.settings().isort.lines_after_imports).unwrap_or(default)
-        }
-    } else {
         2
+    } else if next.is_import_stmt() || next.is_import_from_stmt() {
+        1
+    } else {
+        // A negative `lines-after-imports` means that isort determines the blank lines.
+        u32::try_from(checker.settings().isort.lines_after_imports).unwrap_or(default)
     }
 }
 

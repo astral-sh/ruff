@@ -1,7 +1,9 @@
 import os
 
+# %% Directly after imports
 
-# %% After imports
+
+# %% Not directly after imports
 x = os.sep
 
 

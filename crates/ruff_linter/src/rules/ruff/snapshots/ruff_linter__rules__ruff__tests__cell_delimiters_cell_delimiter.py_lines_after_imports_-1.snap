@@ -65,86 +65,39 @@ help: Format cell delimiter
 misformatted-cell-delimiter: [*] Cell delimiter should be written as `# %%`, with a single space before any title
   --> cell_delimiter.py:18:1
    |
-18 | #   %%    Extra spaces
-   | ^^^^^^^^^^^^^^^^^^^^^^
-19 | v = w
-   |
+18 | #   %%    # TODO: Titles may look like comments, and empty cells with a title are kept
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Format cell delimiter
    |
 17 |
-   - #   %%    Extra spaces
-18 + # %% Extra spaces
-19 | v = w
-   |
-
-misformatted-cell-delimiter: [*] Cell delimiter should be written as `# %%`, with a single space before any title
-  --> cell_delimiter.py:22:1
-   |
-22 | # %%  # TODO: text after the marker is a title, even if it is a comment
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-23 | u = v
-   |
-help: Format cell delimiter
-   |
-21 |
-   - # %%  # TODO: text after the marker is a title, even if it is a comment
-22 + # %% # TODO: text after the marker is a title, even if it is a comment
-23 | u = v
+   - #   %%    # TODO: Titles may look like comments, and empty cells with a title are kept
+18 + # %% # TODO: Titles may look like comments, and empty cells with a title are kept
+19 |
    |
 
 redundant-cell-delimiter: [*] Redundant cell delimiter
-  --> cell_delimiter.py:26:1
+  --> cell_delimiter.py:25:1
    |
+25 | # %%
+   | ^^^^
 26 | # %%
-   | ^^^^
+27 | u = v
+   |
 help: Remove cell delimiter
    |
-25 |
+25 | # %%
    - # %%
-   -
-   -
-26 | # %% Empty cells with a title are kept
+26 | u = v
    |
 
 redundant-cell-delimiter: [*] Redundant cell delimiter
-  --> cell_delimiter.py:36:1
+  --> cell_delimiter.py:46:1
    |
-36 | # %%
-   | ^^^^
-37 | # %%
-38 | # %%
-   |
-help: Remove cell delimiter
-   |
-37 | # %%
-   - # %%
-38 | s = t
-   |
-
-redundant-cell-delimiter: [*] Redundant cell delimiter
-  --> cell_delimiter.py:37:1
-   |
-36 | # %%
-37 | # %%
-   | ^^^^
-38 | # %%
-39 | s = t
-   |
-help: Remove cell delimiter
-   |
-37 | # %%
-   - # %%
-38 | s = t
-   |
-
-redundant-cell-delimiter: [*] Redundant cell delimiter
-  --> cell_delimiter.py:69:1
-   |
-69 | # %%
+46 | # %%
    | ^^^^
 help: Remove cell delimiter
    |
-66 | n = o
+43 | n = o
    -
    -
    - # %%
