@@ -16,7 +16,7 @@ use std::sync::{Arc, LazyLock};
 use tempfile::TempDir;
 use ty_module_resolver::ModuleGlobSetBuilder;
 use ty_python_core::program::ProgramSettings;
-use ty_python_core::{Db as _, ProgramFile, TestProgramDb};
+use ty_python_core::{Db as _, FunctionBodyOutlining, ProgramFile, TestProgramDb};
 use ty_python_semantic::dependency::DependencyMetadata;
 use ty_python_semantic::lint::{LintRegistry, LintRegistryBuilder, LintStatus, RuleSelection};
 use ty_python_semantic::{
@@ -137,7 +137,15 @@ impl ty_module_resolver::Db for Db {}
 #[salsa::db]
 impl ty_python_core::Db for Db {
     fn should_check_file(&self, file: File) -> bool {
-        !file.path(self).is_vendored_path()
+        file.path(self)
+            .as_system_path()
+            .is_some_and(|path| path.starts_with(crate::PROJECT_ROOT))
+    }
+
+    fn function_body_outlining(&self, file: File) -> FunctionBodyOutlining {
+        // Mdtests only pull types in the project. Treat external files as dependencies
+        // of a one-shot check.
+        self.analysis_settings(file).function_body_outlining()
     }
 }
 
