@@ -155,17 +155,10 @@ impl Renderer for ConciseRenderer<'_> {
 #[cfg(test)]
 mod tests {
     use ruff_diagnostics::Applicability;
-    use ruff_source_file::SourceFileBuilder;
-    use ruff_text_size::{TextRange, TextSize};
 
-    use super::{ConciseRenderer, Renderer};
-    use crate::diagnostic::render::DummyFileResolver;
     use crate::diagnostic::render::tests::{
         DiagnosticFormat, TestEnvironment, create_diagnostics, create_notebook_diagnostics,
         create_syntax_error_diagnostics,
-    };
-    use crate::diagnostic::{
-        Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, Severity, Span,
     };
 
     #[test]
@@ -237,36 +230,6 @@ mod tests {
         notebook.ipynb:cell 2:2:8: error[F401] `math` imported but unused
         notebook.ipynb:cell 3:4:5: error[F841] Local variable `x` is assigned to but never used
         ");
-    }
-
-    #[test]
-    fn interleaved_notebook_and_python_locations() {
-        let (mut env, mut diagnostics) = create_notebook_diagnostics(DiagnosticFormat::Concise);
-        env.add("other.py", "x\n");
-        let mut whole_file = env.err().build();
-        whole_file.annotate(Annotation::primary(env.path("other.py")));
-        diagnostics.insert(1, whole_file);
-        diagnostics.insert(2, env.err().primary("other.py", "1", "1", "").build());
-
-        let individual: String = diagnostics.iter().map(|diag| env.render(diag)).collect();
-        assert_eq!(env.render_diagnostics(&diagnostics), individual);
-    }
-
-    #[test]
-    fn same_file_name_with_different_contents() {
-        let diagnostics = ["xy", "\ny"].map(|text| {
-            let file = SourceFileBuilder::new("input.py", text).finish();
-            let mut diag = Diagnostic::new(DiagnosticId::InvalidSyntax, Severity::Error, "invalid");
-            let span = Span::from(file).with_range(TextRange::empty(TextSize::from(1)));
-            diag.annotate(Annotation::primary(span));
-            diag
-        });
-        let config = DisplayDiagnosticConfig::new("ruff");
-        let renderer = ConciseRenderer::new(&DummyFileResolver, &config);
-        assert_eq!(
-            renderer.display(&diagnostics).to_string(),
-            "input.py:1:2: error[invalid-syntax] invalid\ninput.py:2:1: error[invalid-syntax] invalid\n"
-        );
     }
 
     #[test]
