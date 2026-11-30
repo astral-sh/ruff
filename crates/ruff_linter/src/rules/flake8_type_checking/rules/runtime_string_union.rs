@@ -2,6 +2,7 @@ use ruff_diagnostics::Applicability;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast as ast;
 use ruff_python_ast::{Expr, Operator};
+use ruff_python_parser::typing::ParsedAnnotation;
 use ruff_text_size::Ranged;
 
 use crate::checkers::ast::Checker;
@@ -90,7 +91,7 @@ impl Violation for RuntimeStringUnion {
 /// TC010
 pub(crate) fn runtime_string_union(
     checker: &Checker,
-    expr: &Expr,
+    parsed_annotation: &ParsedAnnotation,
     annotation_expr: &ast::ExprStringLiteral,
 ) {
     // The union is only problematic at runtime. Even though stub files are never
@@ -108,7 +109,11 @@ pub(crate) fn runtime_string_union(
         return;
     };
 
-    let strategy = if quotes_are_unremovable(checker.semantic(), expr, checker.target_version()) {
+    let strategy = if quotes_are_unremovable(
+        checker.semantic(),
+        parsed_annotation.expression(),
+        checker.target_version(),
+    ) {
         Strategy::ExtendQuotes
     } else {
         Strategy::RemoveQuotes
@@ -132,7 +137,9 @@ pub(crate) fn runtime_string_union(
             checker.locator(),
             checker.default_string_flags(),
         ),
-        Strategy::RemoveQuotes => unquote_annotation_string(expr, annotation_expr, checker),
+        Strategy::RemoveQuotes => {
+            unquote_annotation_string(parsed_annotation, annotation_expr, checker)
+        }
     };
 
     let applicability = if checker.comment_ranges().intersects(edit.range()) {

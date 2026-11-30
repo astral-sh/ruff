@@ -9,7 +9,7 @@ use ruff_python_ast::{
     self as ast, Decorator, Expr, ExprContext, Operator, PythonVersion, StringLiteralFlags,
 };
 use ruff_python_codegen::{Generator, Stylist};
-use ruff_python_parser::typing::{AnnotationKind, parse_type_annotation};
+use ruff_python_parser::typing::{AnnotationKind, ParsedAnnotation, parse_type_annotation};
 use ruff_python_semantic::{
     Binding, BindingKind, Modules, NodeId, ScopeKind, SemanticModel, analyze,
 };
@@ -419,16 +419,16 @@ pub(crate) fn quote_type_expression(
 /// This function handles edge cases like multiline strings correctly
 /// by checking for and potentially adding missing parentheses.
 pub(crate) fn unquote_annotation_string(
-    expr: &Expr,
+    parsed_annotation: &ParsedAnnotation,
     annotation_expr: &ast::ExprStringLiteral,
     checker: &Checker,
 ) -> Edit {
+    let tokens = parsed_annotation.parsed().tokens();
     let mut fix_string = annotation_expr.value.to_string();
 
     // A trailing comment would swallow the code after the annotation
     // (e.g. `"int # comment" | None`), so end the annotation with a newline.
-    let ends_with_comment = checker
-        .tokens()
+    let ends_with_comment = tokens
         .iter()
         .rev()
         .find(|token| {
@@ -443,10 +443,6 @@ pub(crate) fn unquote_annotation_string(
         fix_string.push_str(checker.stylist().line_ending().as_str());
     }
 
-    let is_complex = checker
-        .parsed_type_annotation()
-        .is_some_and(|parsed| matches!(parsed.kind(), AnnotationKind::Complex));
-
     let fix_string = if (fix_string.contains('\n') || fix_string.contains('\r'))
         && parenthesized_range(
             // Check for parentheses outside the string ("""...""")
@@ -458,12 +454,12 @@ pub(crate) fn unquote_annotation_string(
         // Inner parentheses don't help if a comment follows them. And node ranges in complex
         // annotations (e.g. `"""\nint\n"""`) don't match their tokens. Always add parentheses.
         && (ends_with_comment
-            || is_complex
+            || matches!(parsed_annotation.kind(), AnnotationKind::Complex)
             || parenthesized_range(
                 // Check for parentheses inside the string """(...)"""
-                expr.into(),
+                parsed_annotation.expression().into(),
                 annotation_expr.into(),
-                checker.tokens(),
+                tokens,
             )
             .is_none())
     {

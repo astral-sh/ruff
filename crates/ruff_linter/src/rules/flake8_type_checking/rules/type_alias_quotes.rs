@@ -2,6 +2,7 @@ use ast::{ExprContext, Operator};
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast as ast;
 use ruff_python_ast::{Expr, Stmt};
+use ruff_python_parser::typing::ParsedAnnotation;
 use ruff_python_semantic::{Binding, TypingOnlyBindingsStatus};
 use ruff_python_stdlib::typing::{is_pep_593_generic_type, is_standard_library_literal};
 use ruff_text_size::Ranged;
@@ -272,7 +273,7 @@ fn collect_typing_references<'a>(
 /// TC008
 pub(crate) fn quoted_type_alias(
     checker: &Checker,
-    expr: &Expr,
+    parsed_annotation: &ParsedAnnotation,
     annotation_expr: &ast::ExprStringLiteral,
 ) {
     if checker.is_rule_enabled(Rule::RuntimeStringUnion) {
@@ -288,12 +289,16 @@ pub(crate) fn quoted_type_alias(
 
     // explicit type aliases require some additional checks to avoid false positives
     if checker.semantic().in_annotated_type_alias_value()
-        && quotes_are_unremovable(checker.semantic(), expr, checker.target_version())
+        && quotes_are_unremovable(
+            checker.semantic(),
+            parsed_annotation.expression(),
+            checker.target_version(),
+        )
     {
         return;
     }
 
-    let edit = unquote_annotation_string(expr, annotation_expr, checker);
+    let edit = unquote_annotation_string(parsed_annotation, annotation_expr, checker);
     let range = edit.range();
     let mut diagnostic = checker.report_diagnostic(QuotedTypeAlias, range);
     if checker.comment_ranges().intersects(range) {

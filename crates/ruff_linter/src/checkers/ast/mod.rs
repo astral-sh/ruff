@@ -509,11 +509,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Returns the parsed type annotation if the checker is in a string type annotation.
-    pub(crate) const fn parsed_type_annotation(&self) -> Option<&'a ParsedAnnotation> {
-        self.parsed_type_annotation
-    }
-
     /// Returns the [`Tokens`] for the parsed source file.
     ///
     ///
@@ -3228,13 +3223,12 @@ impl<'a> Checker<'a> {
                         let flags_snapshot = self.semantic.flags;
                         self.semantic.flags |=
                             SemanticModelFlags::TYPE_DEFINITION | type_definition_flag;
-                        let parsed_expr = parsed_annotation.expression();
-                        self.visit_expr(parsed_expr);
+                        self.visit_expr(parsed_annotation.expression());
                         self.semantic.flags = flags_snapshot;
                         if self.is_rule_enabled(Rule::RuntimeStringUnion) {
                             flake8_type_checking::rules::runtime_string_union(
                                 self,
-                                parsed_expr,
+                                parsed_annotation,
                                 string_expr,
                             );
                         }
@@ -3245,7 +3239,7 @@ impl<'a> Checker<'a> {
                             {
                                 flake8_type_checking::rules::quoted_type_alias(
                                     self,
-                                    parsed_expr,
+                                    parsed_annotation,
                                     string_expr,
                                 );
                             }
