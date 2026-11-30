@@ -5453,6 +5453,7 @@
         "unaliased-collections-abc-set-import",
         "unannotated-args",
         "unannotated-assignment-in-stub",
+        "unannotated-attrs-field",
         "unannotated-kwargs",
         "unannotated-parameter",
         "unannotated-type-alias-in-stub",
