@@ -1,12 +1,13 @@
 ## What it does
 
-Checks for dataclass definitions where required fields are defined after fields with default values.
+Checks for dataclass definitions where required positional-or-keyword fields are defined after
+positional-or-keyword fields with default values.
 
 ## Why is this bad?
 
-In dataclasses, all required fields (fields without default values) must be defined before fields
-with default values. This is a Python requirement that will raise a `TypeError` at runtime if
-violated.
+In dataclasses, all positional-or-keyword fields that are "required" (do not have default values)
+must be defined before any positional-or-keyword fields with default values. This is a Python
+requirement that will raise a `TypeError` at runtime if violated.
 
 ## Example
 
@@ -16,9 +17,48 @@ from dataclasses import dataclass
 
 @dataclass
 class Example:
-    x: int = 1  # Field with default value
-    # Required field after field with default
+    x: int = 1  # Positional-or-keyword field with default value
+    # Required positional-or-keyword field after one with a default
     y: str  # error
+```
+
+## Use instead
+
+To fix this diagnostic, either reorder your dataclass fields:
+
+```py
+from dataclasses import dataclass
+
+
+# Fine
+@dataclass
+class FixedExample:
+    y: str
+    x: int = 1
+```
+
+Or make all fields on your dataclass keyword-only:
+
+```py
+# Also fine
+@dataclass(kw_only=True)
+class FixedExample2:
+    x: int = 1
+    y: str
+```
+
+Or make only some fields on your dataclass keyword-only:
+
+```py
+from dataclasses import KW_ONLY
+
+
+# Also fine
+@dataclass
+class FixedExample2:
+    x: int = 1
+    _: KW_ONLY
+    y: str
 ```
 
 ## Rule history

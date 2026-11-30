@@ -12,7 +12,7 @@ An abstract method with a trivial body has no concrete implementation to execute
 method directly on the class will probably not have the desired effect.
 
 It is also unsound to call these methods directly on the class. Unlike other methods, ty permits
-abstract methods with trivial bodies to have non-`None` return types even though they always return
+abstract methods with trivial bodies to have non-`None` return types even though they can return
 `None` at runtime. This is because it is expected that these methods will always be overridden
 rather than being called directly. As a result of this exception to the normal rule, ty may infer an
 incorrect type if one of these methods is called directly, which may then mean that type errors

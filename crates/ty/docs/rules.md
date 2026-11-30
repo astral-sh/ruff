@@ -123,7 +123,7 @@ An abstract method with a trivial body has no concrete implementation to execute
 method directly on the class will probably not have the desired effect.
 
 It is also unsound to call these methods directly on the class. Unlike other methods, ty permits
-abstract methods with trivial bodies to have non-`None` return types even though they always return
+abstract methods with trivial bodies to have non-`None` return types even though they can return
 `None` at runtime. This is because it is expected that these methods will always be overridden
 rather than being called directly. As a result of this exception to the normal rule, ty may infer an
 incorrect type if one of these methods is called directly, which may then mean that type errors
@@ -1892,6 +1892,27 @@ class C:
 class D(A, B, C): ...
 ```
 
+You can also use the `@disjoint_base` decorator to tell ty to treat a class as a disjoint base, even
+if it has no `__slots__`. If you combine two such classes using multiple inheritance, ty reports an
+instance layout conflict unless one is a subclass of the other. This can be especially useful when
+writing stubs for C extensions that have conflicting instance layouts in the same way as CPython's
+builtin classes:
+
+```python
+from typing_extensions import disjoint_base
+
+
+@disjoint_base
+class Base1: ...
+
+
+@disjoint_base
+class Base2: ...
+
+
+class Combined(Base1, Base2): ...  # error
+```
+
 **Known problems**
 
 
@@ -1899,18 +1920,13 @@ Classes whose `__slots__` values cannot be determined statically are not always 
 bases by ty. Static definitions can include string literals, fixed-length tuples, and literal lists,
 sets, or dictionaries of string literals.
 
-Additionally, this check is not exhaustive: many C extensions (including several in the standard
-library) define classes that use extended memory layouts and thus cannot coexist in a single MRO.
-Since it is currently not possible to represent this fact in stub files, having a full knowledge of
-these classes is also impossible. When it comes to classes that do not define `__slots__` at the
-Python level, therefore, ty, currently only hard-codes a number of cases where it knows that a class
-will produce instances with an atypical memory layout.
-
 **Further reading**
 
 
 - [CPython documentation: `__slots__`](https://docs.python.org/3/reference/datamodel.html#slots)
 - [CPython documentation: Method Resolution Order](https://docs.python.org/3/glossary.html#term-method-resolution-order)
+- [CPython documentation: `@typing.disjoint_base`](https://docs.python.org/3/library/typing.html#typing.disjoint_base)
+- [Typing specification: `@typing.disjoint_base`](https://typing.python.org/en/latest/spec/directives.html#disjoint-base)
 
 [method-resolution-order]: https://docs.python.org/3/glossary.html#term-method-resolution-order
 
@@ -1933,7 +1949,7 @@ Detects call arguments whose type is not assignable to the corresponding typed p
 
 
 Passing an argument of a type the function (or callable object) does not accept violates the
-expectations of the function author and may cause unexpected runtime errors within the body of the
+expectations of the function author. It may cause unexpected runtime errors within the body of the
 function.
 
 **Examples**
@@ -2182,10 +2198,11 @@ Applying `@dataclass` with incompatible arguments raises an exception while crea
 Applying `@dataclass` to a class that inherits from `NamedTuple`, `TypedDict`, `Enum`, or `Protocol`
 is also invalid:
 
-- `NamedTuple` and `TypedDict` classes will raise an exception at runtime when instantiating the
-    class.
-- `Enum` classes with `@dataclass` are [explicitly not supported].
+- `NamedTuple` classes will raise an exception at runtime when instantiating the class.
+- `Enum` classes with `@dataclass` are [explicitly not supported] at runtime.
 - `Protocol` classes define interfaces and cannot be instantiated.
+- `TypedDict` classes always create instances of `dict` at runtime when they are instantiated, so
+    applying the `@dataclass` decorator to these classes is meaningless and has no effect.
 
 **Examples**
 
@@ -2228,14 +2245,15 @@ Added in <a href="https://github.com/astral-sh/ty/releases/tag/0.0.15">0.0.15</a
 **What it does**
 
 
-Checks for dataclass definitions where required fields are defined after fields with default values.
+Checks for dataclass definitions where required positional-or-keyword fields are defined after
+positional-or-keyword fields with default values.
 
 **Why is this bad?**
 
 
-In dataclasses, all required fields (fields without default values) must be defined before fields
-with default values. This is a Python requirement that will raise a `TypeError` at runtime if
-violated.
+In dataclasses, all positional-or-keyword fields that are "required" (do not have default values)
+must be defined before any positional-or-keyword fields with default values. This is a Python
+requirement that will raise a `TypeError` at runtime if violated.
 
 **Example**
 
@@ -2246,9 +2264,49 @@ from dataclasses import dataclass
 
 @dataclass
 class Example:
-    x: int = 1  # Field with default value
-    # Required field after field with default
+    x: int = 1  # Positional-or-keyword field with default value
+    # Required positional-or-keyword field after one with a default
     y: str  # error
+```
+
+**Use instead**
+
+
+To fix this diagnostic, either reorder your dataclass fields:
+
+```py
+from dataclasses import dataclass
+
+
+# Fine
+@dataclass
+class FixedExample:
+    y: str
+    x: int = 1
+```
+
+Or make all fields on your dataclass keyword-only:
+
+```py
+# Also fine
+@dataclass(kw_only=True)
+class FixedExample2:
+    x: int = 1
+    y: str
+```
+
+Or make only some fields on your dataclass keyword-only:
+
+```py
+from dataclasses import KW_ONLY
+
+
+# Also fine
+@dataclass
+class FixedExample2:
+    x: int = 1
+    _: KW_ONLY
+    y: str
 ```
 
 **Rule history**
@@ -3679,8 +3737,8 @@ TypeError: Protocols can only inherit from other protocols, got <class 'int'>
 ```
 
 A generic protocol's declared type-variable variance must match how that variable is used by its
-protocol members. For example, a type variable that appears only in a method's return type must be
-covariant:
+protocol members. For example, the following protocol uses `T` only as the return type of `read`, so
+it must be covariant:
 
 ```py
 from typing import Protocol, TypeVar
@@ -5674,8 +5732,9 @@ Checks for calls to an overloaded function that do not match any of the overload
 **Why is this bad?**
 
 
-Failing to provide the correct arguments to one of the overloads will raise a `TypeError` at
-runtime.
+Passing arguments that do not match any overloads of a function (or callable object) violates the
+expectations of the function author. It may cause unexpected runtime errors within the body of the
+function.
 
 **Examples**
 

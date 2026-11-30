@@ -59,22 +59,38 @@ class C:
 class D(A, B, C): ...
 ```
 
+You can also use the `@disjoint_base` decorator to tell ty to treat a class as a disjoint base, even
+if it has no `__slots__`. If you combine two such classes using multiple inheritance, ty reports an
+instance layout conflict unless one is a subclass of the other. This can be especially useful when
+writing stubs for C extensions that have conflicting instance layouts in the same way as CPython's
+builtin classes:
+
+```python
+from typing_extensions import disjoint_base
+
+
+@disjoint_base
+class Base1: ...
+
+
+@disjoint_base
+class Base2: ...
+
+
+class Combined(Base1, Base2): ...  # error
+```
+
 ## Known problems
 
 Classes whose `__slots__` values cannot be determined statically are not always considered disjoint
 bases by ty. Static definitions can include string literals, fixed-length tuples, and literal lists,
 sets, or dictionaries of string literals.
 
-Additionally, this check is not exhaustive: many C extensions (including several in the standard
-library) define classes that use extended memory layouts and thus cannot coexist in a single MRO.
-Since it is currently not possible to represent this fact in stub files, having a full knowledge of
-these classes is also impossible. When it comes to classes that do not define `__slots__` at the
-Python level, therefore, ty, currently only hard-codes a number of cases where it knows that a class
-will produce instances with an atypical memory layout.
-
 ## Further reading
 
 - [CPython documentation: `__slots__`](https://docs.python.org/3/reference/datamodel.html#slots)
 - [CPython documentation: Method Resolution Order](https://docs.python.org/3/glossary.html#term-method-resolution-order)
+- [CPython documentation: `@typing.disjoint_base`](https://docs.python.org/3/library/typing.html#typing.disjoint_base)
+- [Typing specification: `@typing.disjoint_base`](https://typing.python.org/en/latest/spec/directives.html#disjoint-base)
 
 [method-resolution-order]: https://docs.python.org/3/glossary.html#term-method-resolution-order

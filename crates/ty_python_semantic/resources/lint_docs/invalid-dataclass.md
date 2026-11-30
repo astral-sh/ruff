@@ -13,10 +13,11 @@ Applying `@dataclass` with incompatible arguments raises an exception while crea
 Applying `@dataclass` to a class that inherits from `NamedTuple`, `TypedDict`, `Enum`, or `Protocol`
 is also invalid:
 
-- `NamedTuple` and `TypedDict` classes will raise an exception at runtime when instantiating the
-    class.
-- `Enum` classes with `@dataclass` are [explicitly not supported].
+- `NamedTuple` classes will raise an exception at runtime when instantiating the class.
+- `Enum` classes with `@dataclass` are [explicitly not supported] at runtime.
 - `Protocol` classes define interfaces and cannot be instantiated.
+- `TypedDict` classes always create instances of `dict` at runtime when they are instantiated, so
+    applying the `@dataclass` decorator to these classes is meaningless and has no effect.
 
 ## Examples
 
