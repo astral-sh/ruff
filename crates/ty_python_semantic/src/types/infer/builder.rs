@@ -6898,6 +6898,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // Collect the set of candidate overloads and bindings.
         let mut overloads_with_binding = SmallVec::<[_; 1]>::new();
+        if let Some(candidates) = candidates {
+            let count = candidates.iter().map(|overloads| overloads.len()).sum();
+            overloads_with_binding.reserve_exact(count);
+        }
         let mut add_overload = |overload, binding| {
             overloads_with_binding.push((overload, binding, ArgumentContextCache::default()));
         };
