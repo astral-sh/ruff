@@ -481,22 +481,43 @@ Added in <a href="https://github.com/astral-sh/ty/releases/tag/0.0.1-alpha.1">0.
 **What it does**
 
 
-Checks for class definitions in stub files that inherit (directly or indirectly) from themselves.
+Checks for class definitions that inherit (directly or indirectly) from themselves.
 
 **Why is it bad?**
 
 
-Although forward references are natively supported in stub files, inheritance cycles are still
-disallowed, as it is impossible to resolve a consistent [method resolution order] for a class that
-inherits from itself.
+It is impossible to resolve a consistent [method resolution order] for a class that inherits from
+itself.
 
 **Examples**
 
+
+In a stub file, this diagnostic can be triggered simply using forward references:
 
 `foo.pyi`:
 
 ```pyi
 class A(B): ...  # error
+class B(A): ...  # error
+```
+
+In `.py` files, the diagnostic can only occur if your code uses cyclic imports:
+
+`a.py`:
+
+```py
+from b import B
+
+
+class A(B): ...  # error
+```
+
+`b.py`:
+
+```py
+from a import A
+
+
 class B(A): ...  # error
 ```
 
@@ -2131,12 +2152,13 @@ Added in <a href="https://github.com/astral-sh/ty/releases/tag/0.0.1-alpha.1">0.
 **What it does**
 
 
-Checks for class definitions that have bases which are not instances of `type`.
+Checks for class definitions that have bases which will lead to exceptions at runtime.
 
 **Why is this bad?**
 
 
-Class definitions with bases like this will lead to `TypeError` being raised at runtime.
+At runtime, a class base must either be an instance of `type` or have a valid `__mro_entries__`
+method. A class base that fails both criteria will lead to `TypeError` being raised at runtime.
 
 **Examples**
 
@@ -2144,6 +2166,12 @@ Class definitions with bases like this will lead to `TypeError` being raised at 
 ```python
 class A(42): ...  # error: [invalid-base]
 ```
+
+**See also**
+
+
+- [`unsupported-base`](#unsupported-base) detects class bases that may succeed at runtime, but which ty cannot
+    understand.
 
 ## `invalid-context-manager`
 
@@ -3373,8 +3401,6 @@ Invalid match patterns can cause a `TypeError` at runtime. This includes:
 - Using a non-type object in a class pattern.
 - Providing positional subpatterns when `__match_args__` is missing or has an invalid static type.
 - Matching against `collections.abc.Callable` with positional subpatterns.
-- Matching against a non-runtime-checkable protocol.
-- Matching against a `TypedDict`.
 
 **Examples**
 
@@ -5817,6 +5843,8 @@ A `TypedDict` declares a mapping type where a known set of keys may exist and ea
 distinct value type. Given an arbitrary `str`, ty cannot check for possible `KeyError`s, and cannot
 infer a precise type for the subscript expression.
 
+`TypedDict`s that explicitly set the `extra_items` keyword are excluded from this check.
+
 **Example**
 
 
@@ -5836,11 +5864,32 @@ def get_field(movie: Movie, key: str) -> str | int:
 Use instead:
 
 ```py
-from typing import Literal
+from typing import Literal, TypedDict
+
+
+class Movie(TypedDict):
+    title: str
+    year: int
 
 
 def get_known_field(movie: Movie, key: Literal["title", "year"]) -> str | int:
-    return movie[key]
+    return movie[key]  # OK
+```
+
+Or alternatively, declare that unknown keys should be accepted by explicitly setting the
+`extra_items` keyword at the definition of the `TypedDict`:
+
+```py
+from typing_extensions import TypedDict
+
+
+class Movie(TypedDict, extra_items=int):
+    title: str
+    year: int
+
+
+def get_field(movie: Movie, key: str) -> str | int:
+    return movie[key]  # OK
 ```
 
 **See also**
@@ -5848,6 +5897,12 @@ def get_known_field(movie: Movie, key: Literal["title", "year"]) -> str | int:
 
 - [`invalid-typed-dict-key`](#invalid-typed-dict-key) reports other invalid subscripts, such as a misspelled field name or an
     integer key.
+
+**References**
+
+
+- [Python documentation: `TypedDict`](https://docs.python.org/3/library/typing.html#typing.TypedDict)
+- [Typing specification: `TypedDict`](https://typing.python.org/en/latest/spec/typeddict.html)
 
 <a id="call-non-callable"></a>
 
@@ -6201,8 +6256,9 @@ Checks for implicit calls to possibly missing methods.
 **Why is this bad?**
 
 
-Expressions such as `x[y]` and `x * y` call methods under the hood (`__getitem__` and `__mul__`
-respectively). Calling a missing method will raise an `AttributeError` at runtime.
+Expressions such as `x[y]` and `Foo()` call methods under the hood (`__getitem__` and
+`__new__`/`__init__` respectively). Calling a missing method can lead to an exception such as
+`TypeError` being raised at runtime.
 
 **Examples**
 
@@ -6212,6 +6268,7 @@ import datetime
 
 
 class A:
+    # subscripts are only allowed on Saturdays.
     if datetime.date.today().weekday() != 6:
 
         def __getitem__(self, v): ...
@@ -8793,8 +8850,7 @@ Added in <a href="https://github.com/astral-sh/ty/releases/tag/0.0.21">0.0.21</a
 **What it does**
 
 
-Checks for awaitable objects (such as coroutines) used as expression statements without being
-awaited.
+Checks for coroutines that are used as expression statements without being awaited.
 
 **Why is this bad?**
 
