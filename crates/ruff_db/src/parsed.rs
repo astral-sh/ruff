@@ -242,6 +242,11 @@ impl ParsedModuleRef {
         self.indexed.node_count()
     }
 
+    /// Estimated number of scopes in the root AST, including the module.
+    pub fn scope_count_hint(&self) -> usize {
+        self.indexed.scope_count
+    }
+
     /// Returns a reference to the AST node at the given index.
     pub fn get_by_index<'ast>(&'ast self, index: NodeIndex) -> AnyRootNodeRef<'ast> {
         self.indexed.get_by_index(index)
@@ -289,6 +294,7 @@ mod indexed {
     #[derive(Debug, get_size2::GetSize)]
     pub struct IndexedModule {
         index: IndexedNodes,
+        pub(super) scope_count: usize,
         pub parsed: Parsed<ModModule>,
     }
 
@@ -601,6 +607,7 @@ mod indexed {
         let (index, max_index) = sub_indices(parent_index)?;
         let mut visitor = Visitor {
             overflowed: false,
+            scope_count: 1,
             nodes: None,
             index,
             max_index,
@@ -628,22 +635,26 @@ mod indexed {
                 index: 0,
                 max_index: MAX_REAL_INDEX,
                 overflowed: false,
+                scope_count: 1,
             };
 
             let mut inner = Arc::new(IndexedModule {
                 parsed,
                 index: IndexedNodes::default(),
+                scope_count: 1,
             });
 
             AnyNodeRef::from(inner.parsed.syntax()).visit_source_order(&mut visitor);
 
+            let scope_count = visitor.scope_count;
             let index = visitor
                 .nodes
                 .expect("top-level AST visitor should collect indexed nodes")
                 .finish();
-            Arc::get_mut(&mut inner)
-                .expect("newly created indexed module should have a unique Arc")
-                .index = index;
+            let module = Arc::get_mut(&mut inner)
+                .expect("newly created indexed module should have a unique Arc");
+            module.index = index;
+            module.scope_count = scope_count;
 
             inner
         }
@@ -682,6 +693,7 @@ mod indexed {
         max_index: u32,
         nodes: Option<IndexedNodesBuilder<'ast>>,
         overflowed: bool,
+        scope_count: usize,
     }
 
     impl<'ast> Visitor<'ast> {
@@ -707,6 +719,12 @@ mod indexed {
     impl<'a> SourceOrderVisitor<'a> for Visitor<'a> {
         #[inline]
         fn visit_stmt(&mut self, stmt: &'a Stmt) {
+            if matches!(
+                stmt,
+                Stmt::FunctionDef(_) | Stmt::ClassDef(_) | Stmt::TypeAlias(_)
+            ) {
+                self.scope_count += 1;
+            }
             self.visit_node(stmt);
             walk_stmt(self, stmt);
         }
@@ -719,6 +737,16 @@ mod indexed {
 
         #[inline]
         fn visit_expr(&mut self, expr: &'a Expr) {
+            if matches!(
+                expr,
+                Expr::Lambda(_)
+                    | Expr::ListComp(_)
+                    | Expr::SetComp(_)
+                    | Expr::DictComp(_)
+                    | Expr::Generator(_)
+            ) {
+                self.scope_count += 1;
+            }
             self.visit_node(expr);
             walk_expr(self, expr);
         }
@@ -787,6 +815,7 @@ mod indexed {
 
         #[inline]
         fn visit_type_params(&mut self, type_params: &'a TypeParams) {
+            self.scope_count += 1;
             self.visit_node(type_params);
             walk_type_params(self, type_params);
         }
@@ -953,6 +982,7 @@ class C[T](Base, metaclass=Meta):
                 index: 0,
                 max_index: MAX_REAL_INDEX,
                 overflowed: false,
+                scope_count: 1,
             };
             AnyNodeRef::from(indexed.parsed.syntax()).visit_source_order(&mut visitor);
             let nodes = visitor
@@ -961,6 +991,8 @@ class C[T](Base, metaclass=Meta):
                 .all_nodes;
 
             assert_eq!(indexed.index.len(), nodes.len());
+            // Module, class, type parameters, method, and list comprehension.
+            assert_eq!(indexed.scope_count, 5);
             let mut seen_kinds = [false; 1 << IndexedNodes::KIND_BITS];
 
             for (raw_index, expected_node) in nodes.into_iter().enumerate() {

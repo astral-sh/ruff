@@ -334,6 +334,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         module_ref: &'ast ParsedModuleRef,
     ) -> Self {
         let source_file = file.file(db);
+        let scope_count = module_ref.scope_count_hint();
         let mut builder = Self {
             db,
             file,
@@ -350,13 +351,13 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             has_future_annotations: false,
             in_type_checking_block: false,
 
-            scopes: IndexVec::new(),
-            place_tables: IndexVec::new(),
+            scopes: IndexVec::with_capacity(scope_count),
+            place_tables: IndexVec::with_capacity(scope_count),
             ast_ids: AstIdsBuilder::with_node_count(module_ref.node_count()),
-            scope_ids_by_scope: IndexVec::new(),
-            use_def_maps: IndexVec::new(),
+            scope_ids_by_scope: IndexVec::with_capacity(scope_count),
+            use_def_maps: IndexVec::with_capacity(scope_count),
 
-            scopes_by_node: FxHashMap::default(),
+            scopes_by_node: FxHashMap::with_capacity_and_hasher(scope_count, FxBuildHasher),
             expressions_by_node: FxHashMap::default(),
             unpacks_by_target: FxHashMap::default(),
             condition_flow_snapshots_by_node: FxHashMap::default(),
