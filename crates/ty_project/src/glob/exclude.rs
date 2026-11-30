@@ -15,6 +15,7 @@ use ruff_db::system::SystemPath;
 
 use crate::GlobFilterCheckMode;
 use crate::glob::portable::AbsolutePortableGlobPattern;
+use crate::metadata::options::DEFAULT_SRC_EXCLUDES;
 
 /// A filter for gitignore-like globs that excludes files and directories.
 ///
@@ -119,6 +120,7 @@ impl ExcludeFilterBuilder {
 struct Gitignore {
     #[get_size(ignore)]
     set: GlobSet,
+    prefix: Option<Box<str>>,
     globs: Vec<IgnoreGlob>,
     scope: MatchScope,
     #[get_size(ignore)]
@@ -146,6 +148,17 @@ impl Gitignore {
         let mut matches = self.matches.get();
         let candidate = Candidate::new(path);
         self.set.matches_candidate_into(&candidate, &mut matches);
+        if !matches.is_empty()
+            && let Some(prefix) = &self.prefix
+        {
+            let path = path.as_str();
+            // Globset normalizes path separators but otherwise matches the raw path.
+            #[cfg(windows)]
+            let path = path.replace('\\', "/");
+            if !path.starts_with(prefix.as_ref()) {
+                return Match::None;
+            }
+        }
         for &i in matches.iter().rev() {
             let glob = &self.globs[i];
             if !glob.is_only_dir || is_dir {
@@ -244,7 +257,11 @@ impl GitignoreBuilder {
     ///
     /// Once a matcher is built, no new globs can be added to it.
     fn build(&self) -> Result<Gitignore, globset::Error> {
-        let set = self.builder.build()?;
+        let (prefix, set) = if let Some((prefix, names)) = self.default_excludes() {
+            (Some(prefix.into()), names.build()?)
+        } else {
+            (None, self.builder.build()?)
+        };
         let scope = if self.globs.is_empty() {
             MatchScope::Empty
         } else if self.globs.iter().all(|glob| glob.is_only_dir) {
@@ -255,10 +272,45 @@ impl GitignoreBuilder {
 
         Ok(Gitignore {
             set,
+            prefix,
             globs: self.globs.clone(),
             scope,
             matches: Arc::new(Pool::new(Vec::new)),
         })
+    }
+
+    /// Globset matches `**/name` by basename without compiling a regular expression.
+    /// When only the default excludes are used, check their common literal root separately.
+    fn default_excludes(&self) -> Option<(&str, GlobSetBuilder)> {
+        if self.globs.len() != DEFAULT_SRC_EXCLUDES.len() {
+            return None;
+        }
+        let prefix = self
+            .globs
+            .first()?
+            .original
+            .strip_suffix(DEFAULT_SRC_EXCLUDES[0])?;
+        if !prefix.ends_with('/') || prefix.contains('\\') || globset::escape(prefix) != prefix {
+            return None;
+        }
+
+        let mut names = GlobSetBuilder::new();
+        for (glob, &default) in self.globs.iter().zip(DEFAULT_SRC_EXCLUDES) {
+            if glob.is_allow || glob.original.strip_prefix(prefix)? != default {
+                return None;
+            }
+            let pattern = default.strip_suffix('/')?;
+            let name = pattern.strip_prefix("**/")?;
+            if name.is_empty()
+                || name == ".."
+                || name.contains(['/', '\\'])
+                || globset::escape(name) != name
+            {
+                return None;
+            }
+            names.add(globset::Glob::new(pattern).ok()?);
+        }
+        Some((prefix, names))
     }
 
     /// Adds a gitignore like glob pattern to this builder.
@@ -339,6 +391,31 @@ mod tests {
         assert!(workspace.match_directory(environment, GlobFilterCheckMode::Adhoc));
         assert_ne!(member, workspace);
         assert_eq!(workspace, build("/workspace")?);
+        Ok(())
+    }
+
+    #[test]
+    fn directory_names_match_only_below_the_literal_root() -> anyhow::Result<()> {
+        let mut builder = ExcludeFilterBuilder::new();
+        for pattern in crate::metadata::options::DEFAULT_SRC_EXCLUDES {
+            builder.add(
+                &PortableGlobPattern::parse(pattern, PortableGlobKind::Exclude)?
+                    .into_absolute("/workspace/dist"),
+            )?;
+        }
+        let filter = builder.build()?;
+        let mode = GlobFilterCheckMode::TopDown;
+        for path in ["/workspace/dist/.venv", "/workspace/dist/nested/dist"] {
+            assert!(filter.match_directory(SystemPath::new(path), mode));
+            assert!(!filter.match_file(SystemPath::new(path), mode));
+        }
+        for path in [
+            "/workspace/dist",
+            "/workspace/dist-other/.venv",
+            "/workspace/dist/dist2",
+        ] {
+            assert!(!filter.match_directory(SystemPath::new(path), mode));
+        }
         Ok(())
     }
 }
