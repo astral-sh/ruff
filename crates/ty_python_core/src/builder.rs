@@ -357,22 +357,18 @@ fn outline_body<'ast>(
     (!visitor.needs_index).then_some(visitor.outline)
 }
 
-/// A file builds its scope tables in order. Rebuilding one deferred body instead
-/// borrows the file's immutable scope metadata and owns only that body's mutable
-/// tables. In both cases all indexes, including those written into Salsa ingredients,
-/// are the original file-local scope IDs.
+/// A deferred body borrows the scope graph and tracked IDs built by the file.
 enum ScopeStorage<'a, T> {
     File(IndexVec<FileScopeId, T>),
     Borrowed(&'a IndexSlice<FileScopeId, T>),
-    Body(FileScopeId, T),
 }
 
 impl<T> ScopeStorage<'_, T> {
+    #[inline]
     fn as_slice(&self) -> &IndexSlice<FileScopeId, T> {
         match self {
             Self::File(values) => values,
             Self::Borrowed(values) => values,
-            Self::Body(..) => unreachable!("a body does not own a full scope table"),
         }
     }
 
@@ -389,46 +385,70 @@ impl<T> ScopeStorage<'_, T> {
         };
         values
     }
-
-    fn into_body(self) -> T {
-        let Self::Body(_, value) = self else {
-            unreachable!("expected a single body");
-        };
-        value
-    }
 }
 
 impl<T> std::ops::Index<FileScopeId> for ScopeStorage<'_, T> {
     type Output = T;
 
+    #[inline]
     fn index(&self, scope: FileScopeId) -> &Self::Output {
-        match self {
-            Self::File(values) => &values[scope],
-            Self::Borrowed(values) => &values[scope],
-            Self::Body(id, value) => {
-                assert_eq!(
-                    *id, scope,
-                    "deferred body accessed an enclosing scope's local state"
-                );
-                value
-            }
-        }
+        &self.as_slice()[scope]
     }
 }
 
 impl<T> std::ops::IndexMut<FileScopeId> for ScopeStorage<'_, T> {
     fn index_mut(&mut self, scope: FileScopeId) -> &mut Self::Output {
-        match self {
-            Self::File(values) => &mut values[scope],
-            Self::Borrowed(_) => unreachable!("a deferred body cannot mutate the file's scopes"),
-            Self::Body(id, value) => {
-                assert_eq!(
-                    *id, scope,
-                    "deferred body mutated an enclosing scope's local state"
-                );
-                value
-            }
+        &mut self.file_mut()[scope]
+    }
+}
+
+/// Mutable tables for a contiguous range of the file's scopes. The file starts
+/// at scope zero, while a deferred body owns just its original file-local scope.
+struct ScopeTables<T> {
+    first: usize,
+    values: Vec<T>,
+}
+
+impl<T> ScopeTables<T> {
+    fn file() -> Self {
+        Self {
+            first: 0,
+            values: Vec::new(),
         }
+    }
+
+    fn body(scope: FileScopeId, value: T) -> Self {
+        Self {
+            first: scope.index(),
+            values: vec![value],
+        }
+    }
+
+    fn file_slice(&self) -> &IndexSlice<FileScopeId, T> {
+        debug_assert_eq!(self.first, 0);
+        IndexSlice::from_raw(&self.values)
+    }
+
+    fn into_body(mut self) -> T {
+        debug_assert_eq!(self.values.len(), 1);
+        self.values.pop().expect("expected a single body")
+    }
+}
+
+impl<T> std::ops::Index<FileScopeId> for ScopeTables<T> {
+    type Output = T;
+
+    #[inline]
+    fn index(&self, scope: FileScopeId) -> &Self::Output {
+        // An earlier scope wraps out of bounds and fails the usual slice check.
+        &self.values[scope.index().wrapping_sub(self.first)]
+    }
+}
+
+impl<T> std::ops::IndexMut<FileScopeId> for ScopeTables<T> {
+    #[inline]
+    fn index_mut(&mut self, scope: FileScopeId) -> &mut Self::Output {
+        &mut self.values[scope.index().wrapping_sub(self.first)]
     }
 }
 
@@ -490,6 +510,9 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     source_type: PySourceType,
     module: &'ast ParsedModuleRef,
     scope_stack: Vec<ScopeInfo<'ast>>,
+    /// Cache the top scope's ID so each local table access doesn't have to index
+    /// the stack. Only entering and leaving a scope changes it.
+    current_scope: FileScopeId,
     /// The assignments we're currently visiting, with
     /// the most recent visit at the end of the Vec.
     current_assignments: Vec<CurrentAssignment<'ast, 'db>>,
@@ -530,9 +553,9 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     deferred_bodies: Option<Vec<DeferredBody>>,
     scopes: ScopeStorage<'ast, Scope>,
     scope_ids_by_scope: ScopeStorage<'ast, ScopeId<'db>>,
-    place_tables: ScopeStorage<'ast, PlaceTableBuilder>,
+    place_tables: ScopeTables<PlaceTableBuilder>,
     // Box to avoid copying large builders when this index grows.
-    use_def_maps: ScopeStorage<'ast, Box<UseDefMapBuilder<'db>>>,
+    use_def_maps: ScopeTables<Box<UseDefMapBuilder<'db>>>,
     scopes_by_node: FxHashMap<NodeWithScopeKey, FileScopeId>,
     condition_flow_snapshots_by_node: FxHashMap<ExpressionNodeKey, ConditionFlowSnapshots>,
     imported_modules: FxHashSet<ModuleName>,
@@ -589,6 +612,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             source_type,
             module: module_ref,
             scope_stack: Vec::new(),
+            current_scope: FileScopeId::global(),
             current_assignments: Vec::new(),
             current_statements: Vec::new(),
             current_match_case: None,
@@ -600,9 +624,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             in_type_checking_block: false,
 
             scopes: ScopeStorage::File(IndexVec::new()),
-            place_tables: ScopeStorage::File(IndexVec::new()),
+            place_tables: ScopeTables::file(),
             scope_ids_by_scope: ScopeStorage::File(IndexVec::new()),
-            use_def_maps: ScopeStorage::File(IndexVec::new()),
+            use_def_maps: ScopeTables::file(),
 
             scopes_by_node: FxHashMap::default(),
             condition_flow_snapshots_by_node: FxHashMap::default(),
@@ -644,7 +668,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn current_scope(&self) -> FileScopeId {
-        self.current_scope_info().file_scope_id
+        self.current_scope
     }
 
     fn current_scope_id(&self) -> ScopeId<'db> {
@@ -766,11 +790,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let scope = Scope::new(parent, node_with_kind, children_start..children_start);
         let scope_kind = scope.kind();
         let file_scope_id = self.scopes.file_mut().push(scope);
-        self.place_tables
-            .file_mut()
-            .push(PlaceTableBuilder::default());
+        self.place_tables.values.push(PlaceTableBuilder::default());
         self.use_def_maps
-            .file_mut()
+            .values
             .push(Box::new(UseDefMapBuilder::new(scope_kind)));
 
         let scope_id = ScopeId::new(self.db, self.file, file_scope_id);
@@ -783,6 +805,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn enter_scope(&mut self, file_scope_id: FileScopeId) {
+        self.current_scope = file_scope_id;
         self.exception_context_stack_manager.enter_nested_scope();
         // Save narrowing aliases. They will be restored with `pop_scope` after returning from inspecting the inner scope.
         // TODO: Cross-scope alias narrowing is not supported yet.
@@ -1086,7 +1109,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         // discarded if such a scope occurs at or after its enclosing scope. Build this index once
         // instead of searching all later scopes separately for every snapshot.
         let mut last_nonlocal_binding = FxHashMap::default();
-        for (scope_id, place_table) in self.place_tables.as_slice().iter_enumerated() {
+        for (scope_id, place_table) in self.place_tables.file_slice().iter_enumerated() {
             for symbol in place_table.symbols() {
                 if symbol.is_nonlocal() && symbol.is_bound() {
                     last_nonlocal_binding.insert(symbol.name(), scope_id);
@@ -1143,6 +1166,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .scope_stack
             .pop()
             .expect("Root scope should be present");
+        self.current_scope = self
+            .scope_stack
+            .last()
+            .map_or(FileScopeId::global(), |scope| scope.file_scope_id);
         self.narrowing_aliases = narrowing_aliases;
 
         let children_end = self.scopes.file_mut().next_index();
@@ -3652,9 +3679,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         );
         builder.scopes = ScopeStorage::Borrowed(&base.scopes);
         builder.scope_ids_by_scope = ScopeStorage::Borrowed(&base.scope_ids_by_scope);
-        builder.place_tables = ScopeStorage::Body(scope, PlaceTableBuilder::default());
+        builder.place_tables = ScopeTables::body(scope, PlaceTableBuilder::default());
         builder.use_def_maps =
-            ScopeStorage::Body(scope, Box::new(UseDefMapBuilder::new(ScopeKind::Function)));
+            ScopeTables::body(scope, Box::new(UseDefMapBuilder::new(ScopeKind::Function)));
         builder.has_future_annotations = base.has_future_annotations;
         let parent = base.scopes[scope]
             .parent()
@@ -3709,7 +3736,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             FxHashMap::default();
         let place_tables = self
             .place_tables
-            .into_file()
+            .values
             .into_iter()
             .map(|builder| {
                 let table = builder.finish();
@@ -3747,7 +3774,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             scopes_by_node: self.scopes_by_node,
             use_def_maps: self
                 .use_def_maps
-                .into_file()
+                .values
                 .into_iter()
                 .map(|builder| use_def_map_interner.finish(builder))
                 .collect(),

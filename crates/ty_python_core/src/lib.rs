@@ -73,6 +73,7 @@ pub use program::Program;
 pub use program_file::ProgramFile;
 
 /// Returns a view of the file index that resolves deferred function bodies on demand.
+#[inline]
 pub fn semantic_index<'db>(db: &'db dyn Db, file: ProgramFile<'db>) -> SemanticIndex<'db> {
     #[salsa::tracked(returns(ref), no_eq, heap_size=ruff_memory_usage::heap_size)]
     fn semantic_index<'db>(db: &'db dyn Db, file: ProgramFile<'db>) -> SemanticIndexData<'db> {
@@ -397,9 +398,6 @@ impl SemanticIndexData<'_> {
     /// Find the first body after this function's header. Deferred bodies never nest,
     /// so a deferred function's own body must be the first such entry.
     fn deferred_body(&self, scope: FileScopeId) -> Option<&DeferredBody> {
-        if self.deferred_bodies.is_empty() {
-            return None;
-        }
         let header = self.scopes[scope].node().as_function()?.index();
         let i = self
             .deferred_bodies
@@ -420,12 +418,30 @@ pub struct NarrowingAliasPredicate<'db> {
 }
 
 impl<'db> SemanticIndex<'db> {
+    // Most lookups are in files with a complete index. Keep that path independent
+    // of the range search and the Salsa query for a deferred body.
+    #[inline]
     fn body(self, scope: FileScopeId) -> Option<&'db FunctionBodyIndex<'db>> {
+        if self.data.deferred_bodies.is_empty() {
+            return None;
+        }
+        self.body_for_scope(scope)
+    }
+
+    fn body_for_scope(self, scope: FileScopeId) -> Option<&'db FunctionBodyIndex<'db>> {
         self.data.deferred_body(scope)?;
         Some(deferred_function_body(self.db, self.scope_id(scope)))
     }
 
+    #[inline]
     fn nodes_for(self, node: NodeIndex) -> &'db NodeData<'db> {
+        if self.data.deferred_bodies.is_empty() {
+            return &self.data.nodes;
+        }
+        self.nodes_for_partial_index(node)
+    }
+
+    fn nodes_for_partial_index(self, node: NodeIndex) -> &'db NodeData<'db> {
         let bodies = &self.data.deferred_bodies;
         let i = bodies.partition_point(|body| body.last < node);
         if let Some(body) = bodies.get(i).filter(|body| body.first <= node) {
@@ -434,6 +450,7 @@ impl<'db> SemanticIndex<'db> {
         &self.data.nodes
     }
 
+    #[inline]
     fn ast_ids_for_node(self, node: NodeIndex) -> &'db AstIds<'db> {
         &self.nodes_for(node).ast_ids
     }
@@ -450,6 +467,7 @@ impl<'db> SemanticIndex<'db> {
         &self.data.use_def_maps[scope]
     }
 
+    #[inline]
     fn shared_use_def_map(self, scope: FileScopeId) -> &'db Arc<UseDefMap<'db>> {
         self.body(scope)
             .map_or_else(|| &self.data.use_def_maps[scope], |body| &body.use_def_map)
@@ -460,20 +478,21 @@ impl<'db> SemanticIndex<'db> {
         self,
         expression: ast::ExprRef<'_>,
     ) -> Option<ast_ids::ScopedUseId> {
-        self.ast_ids_for_node(ExpressionNodeKey::from(expression).index())
-            .try_use_id(expression)
+        let node = ExpressionNodeKey::from(expression).index();
+        self.ast_ids_for_node(node).try_use_id(node)
     }
 
     /// Returns the [`PlaceUse`](ast_ids::PlaceUse) for an expression that reads an indexed place.
     pub fn expression_place_use(self, expr: ast::ExprRef<'_>) -> Option<ast_ids::PlaceUse> {
-        self.ast_ids_for_node(ExpressionNodeKey::from(expr).index())
-            .place_use(expr)
+        let node = ExpressionNodeKey::from(expr).index();
+        self.ast_ids_for_node(node).place_use(node, expr)
     }
 
     /// Returns the place table for a specific scope.
     ///
     /// Use the Salsa cached [`place_table()`] query if you only need the
     /// place table for a single scope.
+    #[inline]
     #[track_caller]
     pub fn place_table(self, scope_id: FileScopeId) -> &'db PlaceTable {
         self.body(scope_id).map_or_else(
@@ -505,6 +524,7 @@ impl<'db> SemanticIndex<'db> {
     ///
     /// Use the Salsa cached [`use_def_map()`] query if you only need the
     /// use-def map for a single scope.
+    #[inline]
     #[track_caller]
     pub fn use_def_map(self, scope_id: FileScopeId) -> &'db UseDefMap<'db> {
         self.shared_use_def_map(scope_id)
@@ -534,8 +554,8 @@ impl<'db> SemanticIndex<'db> {
     where
         E: HasTrackedScope,
     {
-        self.ast_ids_for_node(expression.node_index().load())
-            .expression_scope(expression)
+        let node = expression.node_index().load();
+        self.ast_ids_for_node(node).scope_at(node)
     }
 
     /// Returns the scope enclosing the syntactic annotation containing `expression`, if any.
@@ -721,8 +741,13 @@ impl<'db> SemanticIndex<'db> {
         self,
         collection_def: Definition<'db>,
     ) -> impl Iterator<Item = (Statement<'db>, ExpressionNodeKey)> {
-        self.body(collection_def.scope(self.db).file_scope_id(self.db))
-            .map_or(&self.data.nodes, |body| &body.nodes)
+        let nodes = if self.data.deferred_bodies.is_empty() {
+            &self.data.nodes
+        } else {
+            self.body_for_scope(collection_def.scope(self.db).file_scope_id(self.db))
+                .map_or(&self.data.nodes, |body| &body.nodes)
+        };
+        nodes
             .uses_by_collection
             .get(&collection_def)
             .into_iter()
