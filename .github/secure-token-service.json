@@ -19,6 +19,9 @@
       "owner_id": 115962839
     }
   },
+  "installations": {
+    "automations": 146796415
+  },
   "rules": [
     {
       "caller": "ruff",
@@ -89,7 +92,6 @@
     {
       "caller": "ruff",
       "environment": "automations",
-      "caller_ref": "refs/heads/main",
       "caller_workflow": "sync-ruff-dev.yml",
       "on": ["push", "workflow_dispatch"],
       "permissions": { "contents": "write", "workflows": "write" },
@@ -98,7 +100,6 @@
     {
       "caller": "ruff-dev",
       "environment": "automations",
-      "caller_ref": "refs/heads/main",
       "caller_workflow": "promote-pull-request.yml",
       "on": ["workflow_dispatch"],
       "permissions": {
@@ -106,7 +107,8 @@
         "pull_requests": "write",
         "workflows": "write"
       },
-      "target": "ruff"
+      "targets": ["ruff", "ruff-dev"],
+      "installation": "automations"
     },
     {
       "caller": "ruff",

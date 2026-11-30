@@ -16,15 +16,7 @@
       "on": {
         "pull_request": ["ready_for_review"]
       },
-      "conditions": {
-        "/pull_request/base/ref": "main",
-        "/sender/type": "User"
-      },
-      "workflow": "promote-pull-request.yml",
-      "inputs": {
-        "trigger": "/action",
-        "promoter": "/sender/login"
-      }
+      "workflow": "promote-pull-request.yml"
     },
     {
       "repository": "ruff-dev",
@@ -32,15 +24,13 @@
         "pull_request": ["labeled"]
       },
       "conditions": {
-        "/pull_request/base/ref": "main",
-        "/label/name": "bot:promote",
+        "/label/name": { "one_of": ["bot:promote", "bot:automerge"] },
         "/sender/type": "User"
       },
       "allow_draft": true,
       "workflow": "promote-pull-request.yml",
       "inputs": {
-        "trigger": "/action",
-        "promoter": "/sender/login"
+        "promotion_label": "/label/name"
       }
     },
     {

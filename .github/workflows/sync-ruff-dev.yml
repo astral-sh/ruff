@@ -11,12 +11,14 @@ concurrency:
   group: sync-ruff-dev-main
   cancel-in-progress: false
 
+env:
+  UV_LOCKED: 1
+
 jobs:
   sync:
     name: Sync ruff-dev
-    if: github.repository == 'astral-sh/ruff' && github.ref == 'refs/heads/main'
-    runs-on: github-ubuntu-24.04-x86_64-2
-    timeout-minutes: 5
+    if: github.repository == 'astral-sh/ruff'
+    runs-on: ${{ github.repository_owner == 'astral-sh' && 'github-ubuntu-24.04-x86_64-2' || 'ubuntu-slim' }}
     environment:
       name: automations
       deployment: false
