@@ -207,12 +207,29 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     tracing::debug!("Checking file '{path}'", path = source_file.path(db));
 
     let index = semantic_index(db, file);
+    let module = parsed_module(db, file.python_file(db)).load(db);
     let mut diagnostics = TypeCheckDiagnostics::default();
     let mut legacy_aliases = Vec::new();
 
     // Note that scopes that may require type context are inferred during the inference of
     // their outer scope.
     for scope_id in index.independent_scopes() {
+        let id = scope_id.file_scope_id(db);
+        let scope = index.scope(id);
+
+        // An inferred return type or a nested scope can depend on the body's expression
+        // types. Keep those bodies in the full scope query for cycle recovery.
+        if let Some(function) = scope.node().as_function()
+            && index.child_scopes(id).next().is_none()
+            && function.node(&module).returns.is_some()
+        {
+            if let Some(check) = infer::check_function_body(db, scope_id) {
+                diagnostics.extend(&check.diagnostics);
+                legacy_aliases.extend_from_slice(&check.legacy_aliases);
+            }
+            continue;
+        }
+
         let result = infer_scope_types(db, scope_id, TypeContext::default());
 
         if let Some(scope_diagnostics) = result.diagnostics() {
