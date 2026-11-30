@@ -5271,7 +5271,7 @@ bitflags::bitflags! {
 struct ArgumentMatcher<'a, 'db> {
     arguments: &'a CallArguments<'a, 'db>,
     parameters: &'a Parameters<'db>,
-    errors: &'a mut Vec<BindingError<'db>>,
+    errors: &'a mut BindingErrors<'db>,
     is_partial_application: bool,
 
     argument_matches: Vec<MatchedArgument<'db>>,
@@ -5290,7 +5290,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
     fn new(
         arguments: &'a CallArguments<'a, 'db>,
         parameters: &'a Parameters<'db>,
-        errors: &'a mut Vec<BindingError<'db>>,
+        errors: &'a mut BindingErrors<'db>,
         is_partial_application: bool,
     ) -> Self {
         Self {
@@ -5973,7 +5973,7 @@ struct ArgumentTypeChecker<'a, 'db> {
     call_expression_tcx: TypeContext<'db>,
     /// Final return type after applying this call's inferred type arguments.
     return_ty: Type<'db>,
-    errors: &'a mut Vec<BindingError<'db>>,
+    errors: &'a mut BindingErrors<'db>,
 
     inferable_typevars: TypeVarSet<'db>,
 
@@ -6098,7 +6098,7 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
         argument_matches: &'a [MatchedArgument<'db>],
         parameter_tys: &'a mut [Option<Type<'db>>],
         call_expression_tcx: TypeContext<'db>,
-        errors: &'a mut Vec<BindingError<'db>>,
+        errors: &'a mut BindingErrors<'db>,
         inferred: InferredCall<'db>,
     ) -> Self {
         let InferredCall {
@@ -6571,7 +6571,7 @@ struct InferredCall<'db> {
     /// Whether the solver retried without the declared type.
     ignored_declared_constraints: bool,
     /// Inference errors retained after any retry without the expected return type.
-    errors: Vec<BindingError<'db>>,
+    errors: BindingErrors<'db>,
     /// Flags indexed by call argument, including synthetic receivers, to suppress duplicate errors.
     constraint_set_errors: Vec<bool>,
 }
@@ -7351,7 +7351,7 @@ impl<'db> CallInference<'_, 'db> {
                 return_ty: self.return_ty,
                 arguments_validated: false,
                 ignored_declared_constraints: false,
-                errors: Vec::new(),
+                errors: BindingErrors::new(),
                 constraint_set_errors,
             };
         };
@@ -7429,13 +7429,13 @@ impl<'db> CallInference<'_, 'db> {
                     return_ty,
                     arguments_validated,
                     ignored_declared_constraints: attempt > 0,
-                    errors: Vec::new(),
+                    errors: BindingErrors::new(),
                     constraint_set_errors,
                 };
             }
         }
 
-        let mut specialization_errors = Vec::new();
+        let mut specialization_errors = BindingErrors::new();
         let mut builder = SpecializationBuilder::new(db, self.env, constraints, generic_context);
 
         self.infer_argument_constraints(
@@ -7676,7 +7676,7 @@ impl<'db> CallInference<'_, 'db> {
             })
             .unwrap_or_default();
 
-        let mut specialization_errors = Vec::new();
+        let mut specialization_errors = BindingErrors::new();
         let assignable_to_declared_type = self.infer_argument_constraints(
             &mut builder,
             &preferred_type_mappings,
@@ -7854,7 +7854,7 @@ impl<'db> CallInference<'_, 'db> {
         mut builder: SpecializationBuilder<'db, '_>,
         preferred_type_mappings: &FxHashMap<BoundTypeVarIdentity<'db>, Type<'db>>,
         preferred_solutions_incomplete: bool,
-        specialization_errors: &mut Vec<BindingError<'db>>,
+        specialization_errors: &mut BindingErrors<'db>,
     ) -> TypeVarInference<'db> {
         let db = self.db;
 
@@ -7921,7 +7921,7 @@ impl<'db> CallInference<'_, 'db> {
         &self,
         builder: &mut SpecializationBuilder<'db, '_>,
         errors: Vec<SpecializationError<'db>>,
-        specialization_errors: &mut Vec<BindingError<'db>>,
+        specialization_errors: &mut BindingErrors<'db>,
         choose: impl FnMut(
             BoundTypeVarInstance<'db>,
             Option<&CandidateTypeVarSolution<'db>>,
@@ -7971,7 +7971,7 @@ impl<'db> CallInference<'_, 'db> {
         &self,
         builder: &mut SpecializationBuilder<'db, 'c>,
         check_type_context: bool,
-        specialization_errors: &mut Vec<BindingError<'db>>,
+        specialization_errors: &mut BindingErrors<'db>,
     ) -> bool {
         let db = self.db;
         let Some((parameter_index, parameter)) = self.signature.parameters().variadic() else {
@@ -8233,7 +8233,7 @@ impl<'db> CallInference<'_, 'db> {
         builder: &mut SpecializationBuilder<'db, 'c>,
         preferred_type_mappings: &FxHashMap<BoundTypeVarIdentity<'db>, Type<'db>>,
         partially_specialized_declared_type: &FxHashSet<BoundTypeVarIdentity<'_>>,
-        specialization_errors: &mut Vec<BindingError<'db>>,
+        specialization_errors: &mut BindingErrors<'db>,
         constraint_set_errors: &mut [bool],
     ) -> bool {
         let db = self.db;
@@ -9309,7 +9309,7 @@ pub(crate) struct Binding<'db> {
     parameter_tys: Box<[Option<Type<'db>>]>,
 
     /// Call binding errors, if any.
-    errors: Vec<BindingError<'db>>,
+    errors: BindingErrors<'db>,
 }
 
 impl<'db> Binding<'db> {
@@ -9411,7 +9411,7 @@ impl<'db> Binding<'db> {
             argument_matches: Box::from([]),
             variadic_argument_matched_to_variadic_parameter: false,
             parameter_tys: Box::from([]),
-            errors: vec![],
+            errors: BindingErrors::new(),
         }
     }
 
@@ -10642,7 +10642,7 @@ struct BindingSnapshot<'db> {
     ignored_declared_constraints: bool,
     argument_matches: Box<[MatchedArgument<'db>]>,
     parameter_tys: Box<[Option<Type<'db>>]>,
-    errors: Vec<BindingError<'db>>,
+    errors: BindingErrors<'db>,
 }
 
 #[derive(Clone, Debug, get_size2::GetSize, salsa::SalsaValue)]
@@ -11068,6 +11068,10 @@ pub(crate) struct SpecializationErrorContext<'db> {
     /// Absent when inference combines multiple arguments into a variadic tuple.
     provided_ty: Option<Type<'db>>,
 }
+
+/// Many rejected overloads have just one error. With zero inline slots, `SmallVec`
+/// allocates space for a single error on the first push without enlarging `Binding`.
+type BindingErrors<'db> = SmallVec<[BindingError<'db>; 0]>;
 
 #[derive(Clone, Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) enum BindingError<'db> {
