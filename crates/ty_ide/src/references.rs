@@ -30,7 +30,7 @@ use ty_python_core::ProgramFile;
 use ty_python_core::definition::{Definition, DefinitionKind, DefinitionState};
 use ty_python_core::scope::{FileScopeId, NodeWithScopeKind, ScopeKind};
 use ty_python_semantic::{
-    Db as SemanticDb, FixtureExposure, FixtureNameSource, ImportAliasResolution,
+    Db as SemanticDb, FixtureExposure, FixtureNameSource, ImportAliasResolution, MemberHierarchy,
     ResolvedDefinition, SemanticModel, fixture_bindings_for_parameter,
     fixture_exposures_for_definition, pytest_global_plugin_files, pytest_registered_plugin_files,
 };
@@ -103,6 +103,14 @@ pub(crate) fn references(
     let target_definitions = goto_target
         .definitions(&model, mode.to_import_alias_resolution())?
         .goto_declaration(&model, goto_target)?;
+    let target_definitions = match mode {
+        ReferencesMode::Rename | ReferencesMode::RenameMultiFile => {
+            with_member_hierarchy(db, file, target_definitions, &target_text, mode)
+        }
+        ReferencesMode::References
+        | ReferencesMode::ReferencesSkipDeclaration
+        | ReferencesMode::DocumentHighlights => target_definitions,
+    };
     let import_alias_resolution = mode.to_import_alias_resolution();
     // An identifier can have both ordinary Python references and pytest fixture references.
     // Keep its Python definitions alongside any fixture roots used for the same search.
@@ -137,6 +145,92 @@ pub(crate) fn references(
         is_externally_visible_symbol,
         is_parameter,
     )
+}
+
+/// Adds the definitions of the same member in overridden and overriding classes to
+/// `definitions`, so that a rename keeps the class hierarchy consistent:
+///
+/// ```py
+/// class Base:
+///     def method(self) -> None: ...
+///
+/// class Child(Base):
+///     def method(self) -> None: ...
+///
+/// def f(base: Base, child: Child) -> None:
+///     base.method()
+///     child.method()
+/// ```
+///
+/// Renaming `method` on either class renames both definitions and both calls. Renaming only one
+/// of them would silently stop `Child.method` from overriding `Base.method`.
+///
+/// Only classes in files that the rename can edit are part of the hierarchy: the project's files
+/// for a multi-file rename, or only the current file otherwise. This also keeps a member of a
+/// class outside the project, such as `object.__str__`, from linking unrelated classes that
+/// override it.
+fn with_member_hierarchy<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+    definitions: Definitions<'db>,
+    member_name: &str,
+    mode: ReferencesMode,
+) -> Definitions<'db> {
+    let Some(mut hierarchy) =
+        MemberHierarchy::for_definitions(db, definitions.iter(), Name::new(member_name))
+    else {
+        return definitions;
+    };
+
+    let source_file = file.file(db);
+    let program = file.program(db);
+    let multi_file = mode == ReferencesMode::RenameMultiFile;
+    let files: Vec<File> = if multi_file {
+        db.project().files(db).iter().collect()
+    } else {
+        vec![source_file]
+    };
+    let is_editable = |candidate: File| {
+        candidate == source_file || (multi_file && db.project().files(db).contains(candidate))
+    };
+    let minimum_job_len = minimum_parallel_job_len(files.len(), MAX_MIN_FILES_PER_PARALLEL_JOB);
+
+    hierarchy.add_ancestors(db, is_editable);
+    loop {
+        // Find the files with new subclasses in parallel, then add those subclasses one file at a
+        // time. The second pass reuses the cached results of the first.
+        let files_with_subclasses: Vec<File> = files
+            .par_iter()
+            .with_min_len(minimum_job_len)
+            .map_with_db(db, |db, &candidate| {
+                hierarchy
+                    .has_subclasses_in_file(db, ProgramFile::new(db, candidate, program))
+                    .then_some(candidate)
+            })
+            .flatten()
+            .collect();
+
+        let mut added_subclasses = false;
+        for candidate in files_with_subclasses {
+            added_subclasses |=
+                hierarchy.add_subclasses_in_file(db, ProgramFile::new(db, candidate, program));
+        }
+        if !added_subclasses {
+            break;
+        }
+
+        // Checking each class's full MRO means the scan above already found all subclasses of the
+        // classes in the hierarchy. With multiple inheritance, a new subclass can also override
+        // the member from another base, as in `class Both(Left, Right)`. That base can have its
+        // own subclasses, so scan again whenever the hierarchy gained an ancestor.
+        if !hierarchy.add_ancestors(db, is_editable) {
+            break;
+        }
+    }
+
+    let mut resolved: Vec<_> = definitions.iter().cloned().collect();
+    resolved.extend(hierarchy.member_definitions(db));
+    Definitions::new(resolved)
 }
 
 fn references_for_search(

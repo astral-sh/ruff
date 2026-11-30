@@ -15,7 +15,7 @@ use crate::types::{
     PropertyAccessorRole, Type, TypeContext, TypeVarBoundOrConstraints, binding_type,
 };
 use crate::{Db, HasDefinition, HasType, ProgramEnvironment, SemanticModel};
-use ruff_db::files::FileRange;
+use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
 use ruff_python_ast::{self as ast, AnyNodeRef, name::Name};
@@ -24,6 +24,7 @@ use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{ImportingFile, Module, ResolverFile};
 use ty_python_core::definition::{Definition, DefinitionKind};
+use ty_python_core::place::ScopedPlaceId;
 use ty_python_core::{ProgramFile, attribute_scopes, semantic_index, use_def_map};
 
 mod unreachable_code;
@@ -463,6 +464,213 @@ impl<'a> ImplementationsFinder<'a> {
     }
 }
 
+/// The classes in a hierarchy that define a member with the same name.
+///
+/// When a subclass overrides a method or an attribute, the base class member and the override are
+/// meant to stay in sync: renaming only one of them breaks the override.
+///
+/// ```py
+/// class Base:
+///     def method(self) -> None: ...
+///
+/// class Child(Base):
+///     def method(self) -> None: ...  # overrides `Base.method`
+///
+/// class Unrelated:
+///     def method(self) -> None: ...  # not part of the hierarchy
+/// ```
+///
+/// The hierarchy starts with the classes that own the given member definitions. Callers grow it in
+/// both directions until it stops changing:
+/// - up, to ancestors that also define the member ([`Self::add_ancestors`]), and
+/// - down, to subclasses that define their own version of the member
+///   ([`Self::add_subclasses_in_file`]).
+///
+/// Growing in both directions matters with multiple inheritance: in `class Both(Left, Right)`,
+/// `Both.method` overrides both `Left.method` and `Right.method`, so all three belong together.
+pub struct MemberHierarchy<'a> {
+    member_name: Name,
+    classes: FxIndexSet<ClassLiteral<'a>>,
+}
+
+impl<'a> MemberHierarchy<'a> {
+    /// Creates a hierarchy from the classes that own `definitions`, which are definitions of the
+    /// member `member_name`.
+    ///
+    /// Class-body definitions (`def member`, `member = ...`) and instance attributes assigned
+    /// through `self` in a method (`self.member = ...`) are owned by their class. Returns `None`
+    /// if none of the definitions is owned by a class, for example for a module-level function.
+    pub fn for_definitions<'d>(
+        db: &'a dyn Db,
+        definitions: impl IntoIterator<Item = &'d ResolvedDefinition<'a>>,
+        member_name: Name,
+    ) -> Option<Self>
+    where
+        'a: 'd,
+    {
+        let classes: FxIndexSet<_> = definitions
+            .into_iter()
+            .filter_map(ResolvedDefinition::definition)
+            .filter_map(|definition| member_owner_class(db, definition))
+            .collect();
+
+        if classes.is_empty() {
+            return None;
+        }
+
+        Some(Self {
+            member_name,
+            classes,
+        })
+    }
+
+    /// Adds the ancestors of the hierarchy's classes that define the member themselves.
+    ///
+    /// Only ancestors defined in files accepted by `include_file` are added. Callers use this to
+    /// leave out classes outside the project: two unrelated classes that both override
+    /// `object.__str__` should not be treated as one hierarchy.
+    ///
+    /// Returns `true` if any class was added.
+    pub fn add_ancestors(&mut self, db: &'a dyn Db, include_file: impl Fn(File) -> bool) -> bool {
+        let mut ancestors = Vec::new();
+        for class in &self.classes {
+            // The MRO is transitive, so walking it once per class finds every ancestor.
+            for ancestor in class
+                .iter_mro(db)
+                .filter_map(ClassBase::into_class)
+                .map(|ancestor| ancestor.class_literal(db))
+            {
+                if !self.classes.contains(&ancestor)
+                    && ancestor
+                        .definition(db)
+                        .is_some_and(|definition| include_file(definition.file(db)))
+                    && defines_member(db, ancestor, &self.member_name)
+                {
+                    ancestors.push(ancestor);
+                }
+            }
+        }
+
+        let len_before = self.classes.len();
+        self.classes.extend(ancestors);
+        self.classes.len() > len_before
+    }
+
+    /// Returns whether `file` defines a class that [`Self::add_subclasses_in_file`] would add.
+    ///
+    /// Unlike [`Self::add_subclasses_in_file`], this doesn't modify the hierarchy, so callers can
+    /// check many files in parallel.
+    pub fn has_subclasses_in_file(&self, db: &dyn Db, file: ProgramFile<'_>) -> bool {
+        !hierarchy_subclasses_in_file(db, file, &self.classes, &self.member_name).is_empty()
+    }
+
+    /// Adds the classes defined in `file` that inherit from a class in the hierarchy and define
+    /// their own version of the member.
+    ///
+    /// Because the check uses each candidate's full MRO, this also finds indirect subclasses.
+    ///
+    /// Returns `true` if any class was added.
+    pub fn add_subclasses_in_file(&mut self, db: &'a dyn Db, file: ProgramFile<'a>) -> bool {
+        let subclasses = hierarchy_subclasses_in_file(db, file, &self.classes, &self.member_name);
+        let len_before = self.classes.len();
+        self.classes.extend(subclasses);
+        self.classes.len() > len_before
+    }
+
+    /// Returns all definitions of the member in the hierarchy's classes, including both
+    /// class-body definitions and instance attributes assigned through `self`.
+    pub fn member_definitions(&self, db: &'a dyn Db) -> Vec<ResolvedDefinition<'a>> {
+        let mut definitions = FxIndexSet::default();
+        for class in &self.classes {
+            definitions.extend(
+                class_body_member_definitions(db, *class, &self.member_name).unwrap_or_default(),
+            );
+            definitions.extend(
+                instance_attribute_definitions(db, *class, &self.member_name).unwrap_or_default(),
+            );
+        }
+        definitions
+            .into_iter()
+            .map(ResolvedDefinition::Definition)
+            .collect()
+    }
+}
+
+/// Returns the classes in `file` that aren't in `classes`, but inherit from one of them and define
+/// `member_name` themselves.
+fn hierarchy_subclasses_in_file<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+    classes: &FxIndexSet<ClassLiteral<'db>>,
+    member_name: &str,
+) -> Vec<ClassLiteral<'db>> {
+    let source = source_text(db, file.file(db));
+    if !NameMatcher::new(member_name).may_match(&source) || !CLASS_MATCHER.may_match(&source) {
+        return Vec::new();
+    }
+
+    reachable_class_literals_in_file(db, file)
+        .into_iter()
+        .filter(|candidate| {
+            !classes.contains(candidate)
+                && candidate
+                    .iter_mro(db)
+                    .filter_map(ClassBase::into_class)
+                    .any(|ancestor| classes.contains(&ancestor.class_literal(db)))
+                && defines_member(db, *candidate, member_name)
+        })
+        .collect()
+}
+
+/// Returns whether `class` itself defines `member_name`, either in its body or as an instance
+/// attribute assigned through `self` in one of its methods.
+fn defines_member<'db>(db: &'db dyn Db, class: ClassLiteral<'db>, member_name: &str) -> bool {
+    class_body_member_definitions(db, class, member_name).is_some()
+        || instance_attribute_definitions(db, class, member_name).is_some()
+}
+
+/// Returns the class that owns the member defined by `definition`.
+///
+/// ```py
+/// class Owner:
+///     attribute = 1             # owned by `Owner`
+///
+///     def method(self):         # owned by `Owner`
+///         self.instance = 1     # owned by `Owner`
+///         local = 1             # not a member
+/// ```
+fn member_owner_class<'db>(
+    db: &'db dyn Db,
+    definition: Definition<'db>,
+) -> Option<ClassLiteral<'db>> {
+    let file = definition.program_file(db);
+    let index = semantic_index(db, file);
+    let file_scope = definition.file_scope(db);
+
+    let class_node = match definition.place(db) {
+        ScopedPlaceId::Symbol(_) => index.scope(file_scope).node().as_class()?,
+        ScopedPlaceId::Member(member_id) => {
+            if !index
+                .place_table(file_scope)
+                .member(member_id)
+                .is_instance_attribute()
+            {
+                return None;
+            }
+            index
+                .ancestor_scopes(file_scope)
+                .find_map(|(_, scope)| scope.node().as_class())?
+        }
+    };
+
+    let class_definition = index.expect_single_definition(class_node);
+    extract_class_literal(
+        db,
+        &ProgramEnvironment::from_file(file),
+        binding_type(db, class_definition),
+    )
+}
+
 /// Finds subclasses of `roots` defined in `file`.
 fn class_implementations_for_file<'db>(
     db: &'db dyn Db,
@@ -597,36 +805,54 @@ fn own_member_definitions<'db>(
     member_name: &str,
     accessor_role: Option<PropertyAccessorRole>,
 ) -> Option<Vec<ResolvedDefinition<'db>>> {
-    let class = class.as_static()?;
-    let class_scope = class.body_scope(db);
+    let definitions = class_body_member_definitions(db, class, member_name)
+        .or_else(|| instance_attribute_definitions(db, class, member_name))?;
 
-    let class_place_table = ty_python_core::place_table(db, class_scope);
-    if let Some(place_id) = class_place_table.symbol_id(member_name) {
-        let use_def = use_def_map(db, class_scope);
-        let definitions = reachable_implementation_definitions(
-            db,
-            use_def
-                .reachable_symbol_declarations(place_id)
-                .filter_map(|declaration| declaration.declaration.definition())
-                .chain(
-                    use_def
-                        .reachable_symbol_bindings(place_id)
-                        .filter_map(|binding| binding.binding.definition()),
-                ),
-        );
-        if !definitions.is_empty() {
-            return Some(
-                definitions
-                    .into_iter()
-                    .filter(|definition| {
-                        property_accessor_role_matches(db, *definition, accessor_role)
-                    })
-                    .filter_map(|definition| member_implementation_definition(db, definition))
-                    .collect(),
-            );
-        }
-    }
+    Some(
+        definitions
+            .into_iter()
+            .filter(|definition| property_accessor_role_matches(db, *definition, accessor_role))
+            .filter_map(|definition| member_implementation_definition(db, definition))
+            .collect(),
+    )
+}
 
+/// Returns the reachable, user-visible definitions of `member_name` in `class`'s body, such as
+/// `def member(self): ...`, `member = ...`, or a bare `member: int` declaration.
+///
+/// Returns `None` if there are none.
+fn class_body_member_definitions<'db>(
+    db: &'db dyn Db,
+    class: ClassLiteral<'db>,
+    member_name: &str,
+) -> Option<FxIndexSet<Definition<'db>>> {
+    let class_scope = class.as_static()?.body_scope(db);
+    let place_id = ty_python_core::place_table(db, class_scope).symbol_id(member_name)?;
+    let use_def = use_def_map(db, class_scope);
+    let definitions = reachable_implementation_definitions(
+        db,
+        use_def
+            .reachable_symbol_declarations(place_id)
+            .filter_map(|declaration| declaration.declaration.definition())
+            .chain(
+                use_def
+                    .reachable_symbol_bindings(place_id)
+                    .filter_map(|binding| binding.binding.definition()),
+            ),
+    );
+    (!definitions.is_empty()).then_some(definitions)
+}
+
+/// Returns the reachable, user-visible definitions of the instance attribute `member_name`
+/// assigned in `class`'s own methods, such as `self.member = ...`.
+///
+/// Returns `None` if there are none.
+fn instance_attribute_definitions<'db>(
+    db: &'db dyn Db,
+    class: ClassLiteral<'db>,
+    member_name: &str,
+) -> Option<FxIndexSet<Definition<'db>>> {
+    let class_scope = class.as_static()?.body_scope(db);
     let file = class_scope.program_file(db);
     let index = semantic_index(db, file);
     let mut instance_definitions = Vec::new();
@@ -650,16 +876,8 @@ fn own_member_definitions<'db>(
         );
     }
 
-    let instance_definitions = reachable_implementation_definitions(db, instance_definitions);
-    if instance_definitions.is_empty() {
-        return None;
-    }
-    Some(
-        instance_definitions
-            .into_iter()
-            .filter_map(|definition| member_implementation_definition(db, definition))
-            .collect(),
-    )
+    let definitions = reachable_implementation_definitions(db, instance_definitions);
+    (!definitions.is_empty()).then_some(definitions)
 }
 
 /// Returns whether `definition` is either not a property accessor or has the requested role.

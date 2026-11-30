@@ -385,8 +385,16 @@ pub(crate) fn definitions_for_attribute<'db>(
             continue;
         }
 
-        // Prevent lookup on BoundSuper proxy object
-        if matches!(ty, Type::BoundSuper(_)) {
+        // A `super()` object is a proxy: looking up `super().method` must not search the
+        // `super` class itself, but the owner's MRO after the pivot class. For example,
+        // `super().method()` inside `class Child(Base)` resolves to `Base.method`.
+        if let Type::BoundSuper(bound_super) = ty {
+            resolved.extend(definitions_for_attribute_in_mro(
+                db,
+                env,
+                bound_super.mro_after_pivot(db, env),
+                name_str,
+            ));
             continue;
         }
 
@@ -451,9 +459,20 @@ fn definitions_for_attribute_in_class_hierarchy<'db>(
     class_literal: &ClassLiteral<'db>,
     attribute_name: &str,
 ) -> Vec<ResolvedDefinition<'db>> {
+    definitions_for_attribute_in_mro(db, env, class_literal.iter_mro(db), attribute_name)
+}
+
+/// Returns the definitions of `attribute_name` in the first class of `mro` that defines it,
+/// either in its class body or as an instance attribute assigned in one of its methods.
+fn definitions_for_attribute_in_mro<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    mro: impl IntoIterator<Item = ClassBase<'db>>,
+    attribute_name: &str,
+) -> Vec<ResolvedDefinition<'db>> {
     let mut resolved = Vec::new();
-    'scopes: for ancestor in class_literal
-        .iter_mro(db)
+    'scopes: for ancestor in mro
+        .into_iter()
         .filter_map(ClassBase::into_class)
         .filter_map(|cls: ClassType<'db>| cls.static_class_literal(db).map(|(lit, _)| lit))
     {

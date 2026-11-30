@@ -3509,4 +3509,32 @@ class C:
             );
         builder
     }
+
+    #[test]
+    fn references_include_super_method_calls() {
+        let test = cursor_test(
+            r#"
+class Base:
+    def <CURSOR>method(self) -> None:
+        pass
+
+class Child(Base):
+    def method(self) -> None:
+        super().method()
+"#,
+        );
+
+        assert_snapshot!(test.references(), @"
+        info[references]: Found 2 references
+         --> main.py:3:9
+          |
+        3 |     def method(self) -> None:
+          |         ------
+          |
+         ::: main.py:8:17
+          |
+        8 |         super().method()
+          |                 ------
+        ");
+    }
 }

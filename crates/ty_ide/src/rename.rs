@@ -2691,8 +2691,6 @@ DC(f=1)
         ");
     }
 
-    // TODO: This should rename all attribute usages
-    // Note: Pylance only renames the assignment in `__init__`.
     #[test]
     fn rename_implicit_attribute() {
         let test = CursorTest::builder()
@@ -2720,13 +2718,30 @@ DC(f=1)
             )
             .build();
 
-        assert_snapshot!(test.rename("better_name"), @"
-        info[rename]: Rename symbol (found 1 locations)
-         --> main.py:4:14
-          |
-        4 |         self.attribute = value
-          |              ^^^^^^^^^
-        ");
+        assert_snapshot!(test.rename("better_name"), @r#"
+        info[rename]: Rename symbol (found 5 locations)
+          --> main.py:4:14
+           |
+         4 |         self.attribute = value
+           |              ^^^^^^^^^
+         5 |
+         6 | class Child(Test):
+         7 |     def __init__(self, value: str):
+         8 |         super().__init__(value)
+         9 |         self.attribute = value + "child"
+           |              ---------
+        10 |
+        11 |     def test(self):
+        12 |         return self.attribute
+           |                     ---------
+           |
+          ::: main.py:17:9
+           |
+        17 | print(c.attribute)
+           |         ---------
+        18 | c.attribute = "new_value"
+           |   ---------
+        "#);
     }
 
     // TODO: Should not rename the first declaration
@@ -3084,5 +3099,411 @@ class Outer:
         7 |             self.value = 1
           |                  ^^^^^
         "#);
+    }
+
+    #[test]
+    fn rename_overridden_method_from_base() {
+        let test = cursor_test(
+            r#"
+class Base:
+    def <CURSOR>method(self) -> None:
+        pass
+
+class Child(Base):
+    def method(self) -> None:
+        pass
+
+Base().method()
+Child().method()
+"#,
+        );
+
+        assert_snapshot!(test.rename("renamed"), @"
+        info[rename]: Rename symbol (found 4 locations)
+          --> main.py:3:9
+           |
+         3 |     def method(self) -> None:
+           |         ^^^^^^
+           |
+          ::: main.py:7:9
+           |
+         7 |     def method(self) -> None:
+           |         ------
+         8 |         pass
+         9 |
+        10 | Base().method()
+           |        ------
+        11 | Child().method()
+           |         ------
+        ");
+    }
+
+    #[test]
+    fn rename_overridden_method_from_subclass() {
+        let test = cursor_test(
+            r#"
+class Base:
+    def method(self) -> None:
+        pass
+
+class Child(Base):
+    def <CURSOR>method(self) -> None:
+        pass
+
+Base().method()
+Child().method()
+"#,
+        );
+
+        assert_snapshot!(test.rename("renamed"), @"
+        info[rename]: Rename symbol (found 4 locations)
+          --> main.py:3:9
+           |
+         3 |     def method(self) -> None:
+           |         ^^^^^^
+           |
+          ::: main.py:7:9
+           |
+         7 |     def method(self) -> None:
+           |         ------
+         8 |         pass
+         9 |
+        10 | Base().method()
+           |        ------
+        11 | Child().method()
+           |         ------
+        ");
+    }
+
+    #[test]
+    fn rename_overridden_method_from_subclass_usage() {
+        let test = cursor_test(
+            r#"
+class Base:
+    def method(self) -> None:
+        pass
+
+class Child(Base):
+    def method(self) -> None:
+        pass
+
+Base().method()
+Child().<CURSOR>method()
+"#,
+        );
+
+        assert_snapshot!(test.rename("renamed"), @"
+        info[rename]: Rename symbol (found 4 locations)
+          --> main.py:3:9
+           |
+         3 |     def method(self) -> None:
+           |         ^^^^^^
+           |
+          ::: main.py:7:9
+           |
+         7 |     def method(self) -> None:
+           |         ------
+         8 |         pass
+         9 |
+        10 | Base().method()
+           |        ------
+        11 | Child().method()
+           |         ------
+        ");
+    }
+
+    #[test]
+    fn rename_overridden_class_attribute() {
+        let test = cursor_test(
+            r#"
+class Base:
+    <CURSOR>value: int = 1
+
+class Child(Base):
+    value: int = 2
+
+print(Base.value, Child.value)
+"#,
+        );
+
+        assert_snapshot!(test.rename("renamed"), @"
+        info[rename]: Rename symbol (found 4 locations)
+         --> main.py:3:5
+          |
+        3 |     value: int = 1
+          |     ^^^^^
+        4 |
+        5 | class Child(Base):
+        6 |     value: int = 2
+          |     -----
+        7 |
+        8 | print(Base.value, Child.value)
+          |            -----        -----
+        ");
+    }
+
+    #[test]
+    fn rename_overridden_method_across_files() {
+        let test = CursorTest::builder()
+            .source(
+                "base.py",
+                r#"
+class Base:
+    def method(self) -> None:
+        pass
+"#,
+            )
+            .source(
+                "child.py",
+                r#"
+from base import Base
+
+class Child(Base):
+    def met<CURSOR>hod(self) -> None:
+        pass
+"#,
+            )
+            .source(
+                "main.py",
+                r#"
+from base import Base
+from child import Child
+
+def f(base: Base, child: Child) -> None:
+    base.method()
+    child.method()
+"#,
+            )
+            .build();
+
+        assert_snapshot!(test.rename("renamed"), @"
+        info[rename]: Rename symbol (found 4 locations)
+         --> child.py:5:9
+          |
+        5 |     def method(self) -> None:
+          |         ^^^^^^
+          |
+         ::: base.py:3:9
+          |
+        3 |     def method(self) -> None:
+          |         ------
+          |
+         ::: main.py:6:10
+          |
+        6 |     base.method()
+          |          ------
+        7 |     child.method()
+          |           ------
+        ");
+    }
+
+    #[test]
+    fn rename_overridden_method_includes_other_bases() {
+        // `Both.method` overrides `Left.method` and `Right.method`, so all three are renamed
+        // together, even though `Left` and `Right` are otherwise unrelated.
+        let test = cursor_test(
+            r#"
+class Left:
+    def <CURSOR>method(self) -> None:
+        pass
+
+class Right:
+    def method(self) -> None:
+        pass
+
+class Both(Left, Right):
+    def method(self) -> None:
+        pass
+"#,
+        );
+
+        assert_snapshot!(test.rename("renamed"), @"
+        info[rename]: Rename symbol (found 3 locations)
+          --> main.py:3:9
+           |
+         3 |     def method(self) -> None:
+           |         ^^^^^^
+           |
+          ::: main.py:7:9
+           |
+         7 |     def method(self) -> None:
+           |         ------
+           |
+          ::: main.py:11:9
+           |
+        11 |     def method(self) -> None:
+           |         ------
+        ");
+    }
+
+    #[test]
+    fn rename_method_does_not_touch_unrelated_classes() {
+        let test = cursor_test(
+            r#"
+class Base:
+    def <CURSOR>method(self) -> None:
+        pass
+
+class Child(Base):
+    def method(self) -> None:
+        pass
+
+class Unrelated:
+    def method(self) -> None:
+        pass
+
+Unrelated().method()
+"#,
+        );
+
+        assert_snapshot!(test.rename("renamed"), @"
+        info[rename]: Rename symbol (found 2 locations)
+         --> main.py:3:9
+          |
+        3 |     def method(self) -> None:
+          |         ^^^^^^
+          |
+         ::: main.py:7:9
+          |
+        7 |     def method(self) -> None:
+          |         ------
+        ");
+    }
+
+    #[test]
+    fn rename_override_of_builtin_method_does_not_touch_unrelated_classes() {
+        // Both classes override `object.__str__`, which isn't editable, so they aren't linked.
+        let test = cursor_test(
+            r#"
+class A:
+    def <CURSOR>__str__(self) -> str:
+        return "A"
+
+class B:
+    def __str__(self) -> str:
+        return "B"
+"#,
+        );
+
+        assert_snapshot!(test.rename("__repr__"), @"
+        info[rename]: Rename symbol (found 1 locations)
+         --> main.py:3:9
+          |
+        3 |     def __str__(self) -> str:
+          |         ^^^^^^^
+        ");
+    }
+
+    #[test]
+    fn rename_explicit_protocol_member_implementation() {
+        let test = cursor_test(
+            r#"
+from typing import Protocol
+
+class SupportsClose(Protocol):
+    def <CURSOR>close(self) -> None: ...
+
+class File(SupportsClose):
+    def close(self) -> None:
+        pass
+
+def f(x: SupportsClose, y: File) -> None:
+    x.close()
+    y.close()
+"#,
+        );
+
+        assert_snapshot!(test.rename("shutdown"), @"
+        info[rename]: Rename symbol (found 4 locations)
+          --> main.py:5:9
+           |
+         5 |     def close(self) -> None: ...
+           |         ^^^^^
+         6 |
+         7 | class File(SupportsClose):
+         8 |     def close(self) -> None:
+           |         -----
+           |
+          ::: main.py:12:7
+           |
+        12 |     x.close()
+           |       -----
+        13 |     y.close()
+           |       -----
+        ");
+    }
+
+    #[test]
+    fn rename_overridden_method_includes_super_calls() {
+        // Renaming the overrides without the `super()` calls between them would leave
+        // `super().method()` pointing at a method that no longer exists.
+        let test = cursor_test(
+            r#"
+class Base:
+    def <CURSOR>method(self) -> None:
+        pass
+
+class Child(Base):
+    def method(self) -> None:
+        super().method()
+
+class GrandChild(Child):
+    def method(self) -> None:
+        super(GrandChild, self).method()
+"#,
+        );
+
+        assert_snapshot!(test.rename("renamed"), @"
+        info[rename]: Rename symbol (found 5 locations)
+          --> main.py:3:9
+           |
+         3 |     def method(self) -> None:
+           |         ^^^^^^
+           |
+          ::: main.py:7:9
+           |
+         7 |     def method(self) -> None:
+           |         ------
+         8 |         super().method()
+           |                 ------
+         9 |
+        10 | class GrandChild(Child):
+        11 |     def method(self) -> None:
+           |         ------
+        12 |         super(GrandChild, self).method()
+           |                                 ------
+        ");
+    }
+
+    #[test]
+    fn rename_super_attribute_access_from_subclass() {
+        let test = cursor_test(
+            r#"
+class Base:
+    @property
+    def size(self) -> int:
+        return 1
+
+class Child(Base):
+    @property
+    def size(self) -> int:
+        return super().<CURSOR>size + 1
+"#,
+        );
+
+        assert_snapshot!(test.rename("length"), @"
+        info[rename]: Rename symbol (found 3 locations)
+          --> main.py:4:9
+           |
+         4 |     def size(self) -> int:
+           |         ^^^^
+           |
+          ::: main.py:9:9
+           |
+         9 |     def size(self) -> int:
+           |         ----
+        10 |         return super().size + 1
+           |                        ----
+        ");
     }
 }

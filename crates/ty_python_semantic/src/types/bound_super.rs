@@ -930,6 +930,21 @@ impl<'db> BoundSuperType<'db> {
         }))
     }
 
+    /// Returns the part of the owner's MRO that an attribute lookup on this `super` object
+    /// searches: every class after the pivot class, in lookup order.
+    ///
+    /// For example, in `class C(B): ...` with `B(A)`, `super().method` inside `C` searches `B`,
+    /// `A`, and `object`.
+    pub(super) fn mro_after_pivot(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Vec<ClassBase<'db>> {
+        let owner = self.owner(db);
+        self.skip_until_after_pivot(db, env, owner.iter_mro(db, env))
+            .collect()
+    }
+
     /// Tries to call `__get__` on the attribute.
     /// The arguments passed to `__get__` depend on whether the owner is an instance or a class.
     /// See the `CPython` implementation for reference:
