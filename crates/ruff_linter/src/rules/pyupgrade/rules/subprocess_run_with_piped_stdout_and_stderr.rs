@@ -71,10 +71,10 @@ pub(crate) fn subprocess_run_with_piped_stdout_and_stderr(checker: &Checker, cal
         .matches_qualified_name(&call.func, &["subprocess", "run"])
     {
         // Find `stdout` and `stderr` kwargs.
-        let Some(stdout) = call.arguments.find_keyword("stdout") else {
-            return;
-        };
-        let Some(stderr) = call.arguments.find_keyword("stderr") else {
+        let [Some(stdout), Some(stderr), capture_output] =
+            call.arguments
+                .find_keywords(["stdout", "stderr", "capture_output"])
+        else {
             return;
         };
 
@@ -91,7 +91,7 @@ pub(crate) fn subprocess_run_with_piped_stdout_and_stderr(checker: &Checker, cal
 
         let mut diagnostic =
             checker.report_diagnostic(SubprocessRunWithPipedStdoutAndStderr, call.range());
-        if call.arguments.find_keyword("capture_output").is_none() {
+        if capture_output.is_none() {
             diagnostic.try_set_fix(|| {
                 generate_fix(
                     stdout,

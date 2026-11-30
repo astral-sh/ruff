@@ -75,7 +75,7 @@ pub(crate) fn re_sub_positional_arguments(
         _ => return,
     };
 
-    if call.arguments.args.len() > method.num_args() {
+    if call.arguments.args().nth(method.num_args()).is_some() {
         checker.report_diagnostic(ReSubPositionalArguments { method }, call.range());
     }
 }
