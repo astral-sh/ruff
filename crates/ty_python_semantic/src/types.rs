@@ -1846,6 +1846,37 @@ impl<'db> PropertyInstanceType<'db> {
         self.instance_class(db).to_instance(db, env)
     }
 
+    /// Resolves a built-in property read without binding the synthesized `property.__get__`
+    /// overloads. Returns `None` when we need the full descriptor call to resolve the
+    /// return type or report an error.
+    fn try_builtin_get(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        instance: Type<'db>,
+        owner: Type<'db>,
+    ) -> Option<Type<'db>> {
+        // Some non-nominal receivers, such as type variable objects, have their own
+        // return types in `property.__get__`.
+        if self.instance_class(db) != PropertyInstanceClass::Builtin
+            || !matches!(instance, Type::NominalInstance(_))
+            || !owner.is_assignable_to(db, env, KnownClass::Type.to_instance(db, env))
+        {
+            return None;
+        }
+
+        // Class access returns the property itself, even if it has no getter.
+        if instance.is_none(db) {
+            return Some(Type::PropertyInstance(self));
+        }
+
+        let getter = self.getter(db)?;
+        let bindings = getter
+            .try_call(db, env, &CallArguments::positional([instance]))
+            .ok()?;
+        Some(bindings.return_type(db, env))
+    }
+
     /// Returns the [`PropertyAccessorRole`] that `def` plays in this property, or `None` when
     /// `def` is not one of this property's accessors.
     ///
@@ -5488,6 +5519,13 @@ impl<'db> Type<'db> {
             };
 
             let instance_ty = instance.unwrap_or_else(|| Type::none(db, env));
+
+            if let Type::PropertyInstance(property) = ty
+                && let Some(return_type) = property.try_builtin_get(db, env, instance_ty, owner)
+            {
+                return descriptor_get_result(return_type, AttributeKind::DataDescriptor, None);
+            }
+
             let kind = if ty.is_data_descriptor(db, env) {
                 AttributeKind::DataDescriptor
             } else {
