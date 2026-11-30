@@ -111,13 +111,13 @@ impl EqHash {
                 ClassMemberKind::Assign(assign) => {
                     for target in assign.targets() {
                         if let Some(name) = target.as_name_expr() {
-                            record_member(name.id().as_str());
+                            record_member(name.id());
                         }
                     }
                 }
                 ClassMemberKind::AnnAssign(assign) => {
                     if let Some(name) = assign.target().as_name_expr() {
-                        record_member(name.id().as_str());
+                        record_member(name.id());
                     }
                 }
                 ClassMemberKind::FunctionDef(function) => record_member(function.name().as_str()),
