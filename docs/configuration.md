@@ -329,7 +329,8 @@ Python scripts can declare their Python version requirements and dependencies us
     `format.preview` settings alone do not enable script support.
 
 Suppose your project targets Python 3.11, but one of your scripts uses the `type` statement
-introduced in Python 3.12.
+introduced in Python 3.12. Set `requires-python` in the script's inline metadata to declare
+its minimum Python version.
 
 ```python title="scripts/example.py"
 # /// script
