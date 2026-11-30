@@ -5,7 +5,7 @@
 //! whenever the script itself changes, or whenever any files
 //! in `crates/ty_vendored/vendor/typeshed` change.
 
-#[path = "build_interface.rs"]
+#[path = "src/build_interface.rs"]
 mod interface;
 
 use std::fs::File;

@@ -41,7 +41,8 @@ tracing = { workspace = true }
 [dev-dependencies]
 ruff_db = { workspace = true, features = ["testing", "os"] }
 ruff_python_trivia = { workspace = true }
-ty_vendored = { workspace = true }
+# Keep this test fixture dependency out of the published crate dependency graph.
+ty_vendored = { path = "../ty_vendored" }
 
 anyhow = { workspace = true }
 test-case = { workspace = true }
