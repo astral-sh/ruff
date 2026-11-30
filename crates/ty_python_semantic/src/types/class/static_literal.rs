@@ -2117,8 +2117,8 @@ impl<'db> StaticClassLiteral<'db> {
                     // possible attributes, they also have a (callable) `__set__` method. The
                     // problem is that we can't determine the type of the value parameter this way.
                     // Instead, we want to use the dynamic type itself in this case, so we skip the
-                    // special descriptor handling.
-                    if !dunder_set.is_dynamic() {
+                    // special descriptor handling. The same reasoning applies to `Never` as well.
+                    if !dunder_set.is_dynamic() && !dunder_set.is_never() {
                         // This type of this attribute is a data descriptor. Instead of overwriting the
                         // descriptor attribute, data-classes will (implicitly) call the `__set__` method
                         // of the descriptor. This means that the synthesized `__init__` parameter for

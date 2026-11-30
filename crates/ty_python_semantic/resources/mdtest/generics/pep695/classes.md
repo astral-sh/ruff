@@ -1512,6 +1512,7 @@ reveal_type(D(1, "string"))  # revealed: D[Literal[1], Literal["string"]]
 
 ```py
 from dataclasses import dataclass
+from typing import Never
 from ty_extensions._internal import generic_context, into_regular_callable
 
 @dataclass
@@ -1528,6 +1529,7 @@ reveal_type(generic_context(A))
 reveal_type(generic_context(into_regular_callable(A)))
 
 reveal_type(A(x=1))  # revealed: A[int]
+A[Never](x=1)  # error: [invalid-argument-type]
 ```
 
 ### Self fields in generic dataclasses
