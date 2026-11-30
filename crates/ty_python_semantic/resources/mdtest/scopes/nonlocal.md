@@ -728,8 +728,8 @@ def f():
 
 ## Nonlocal writes in methods do not shadow inherited attributes
 
-The write contributes to the enclosing function's variable. Looking up the same name on the
-subclass still finds the inherited attribute.
+The write contributes to the enclosing function's variable. Looking up the same name on the subclass
+still finds the inherited attribute.
 
 ```py
 def outer():
