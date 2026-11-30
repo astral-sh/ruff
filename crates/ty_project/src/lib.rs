@@ -139,11 +139,6 @@ pub struct Project {
     #[default]
     #[returns(copy)]
     force_exclude_flag: bool,
-
-    /// When regenerating a baseline, the configured path is only a write destination.
-    #[default]
-    #[returns(copy)]
-    baseline_output_only: bool,
 }
 
 /// A progress reporter.
@@ -249,7 +244,6 @@ impl Project {
         let check_mode = self.check_mode(db);
         let verbose = self.verbose_flag(db);
         let force_exclude = self.force_exclude_flag(db);
-        let baseline_output_only = self.baseline_output_only(db);
 
         self.set_metadata(db)
             .with_durability(durability)
@@ -272,9 +266,6 @@ impl Project {
         self.set_force_exclude_flag(db)
             .with_durability(durability)
             .to(force_exclude);
-        self.set_baseline_output_only(db)
-            .with_durability(durability)
-            .to(baseline_output_only);
 
         IndexedFiles::freeze(db, self);
     }
@@ -647,11 +638,6 @@ impl Project {
 
     fn force_exclude(self, db: &dyn Db) -> bool {
         self.force_exclude_flag(db)
-    }
-
-    /// Check without applying the old baseline. Its path remains available to the writer.
-    pub fn prepare_baseline_update(self, db: &mut dyn Db) {
-        self.set_baseline_output_only(db).to(true);
     }
 
     /// Returns the paths that should be checked.

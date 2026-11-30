@@ -197,13 +197,10 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
     let mut db = ProjectDatabase::fallible(project_metadata, system)?;
     let project = db.project();
 
-    if matches!(mode, MainLoopMode::UpdateBaseline) {
-        if project.settings(&db).baseline().is_none() {
-            return Err(anyhow!(
-                "`--update-baseline` requires a baseline path from `--baseline` or configuration"
-            ));
-        }
-        project.prepare_baseline_update(&mut db);
+    if matches!(mode, MainLoopMode::UpdateBaseline) && project.settings(&db).baseline().is_none() {
+        return Err(anyhow!(
+            "`--update-baseline` requires a baseline path from `--baseline` or configuration"
+        ));
     }
 
     project.set_verbose(&mut db, verbosity >= VerbosityLevel::Verbose);

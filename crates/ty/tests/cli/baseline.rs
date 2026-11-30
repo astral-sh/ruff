@@ -481,17 +481,6 @@ fn unsupported_baseline_version_is_reported() -> anyhow::Result<()> {
 
     ----- stderr -----
     "#);
-
-    // Replacing the baseline doesn't require interpreting its previous version.
-    let output = case
-        .command()
-        .args(["--baseline", "baseline.json", "--update-baseline"])
-        .output()?;
-    assert!(output.status.success());
-    assert!(output.stderr.is_empty());
-    let written: serde_json::Value =
-        serde_json::from_slice(&fs::read(case.root().join("baseline.json"))?)?;
-    assert_eq!(written, serde_json::json!({"version": 0, "files": {}}));
     Ok(())
 }
 
