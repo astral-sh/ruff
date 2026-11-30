@@ -32,45 +32,45 @@ PLW0406 Module `import_self.module` imports itself
   |
 
 PLW0406 Module `import_self.module` imports itself
- --> module.py:4:1
+ --> module.py:4:6
   |
 2 | from import_self import module
 3 | from . import module
 4 | from import_self.module import foo
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |      ^^^^^^^^^^^^^^^^^^
 5 | from .module import foo as f2
 6 | from import_self.module import bar, baz
   |
 
 PLW0406 Module `import_self.module` imports itself
- --> module.py:5:1
+ --> module.py:5:7
   |
 3 | from . import module
 4 | from import_self.module import foo
 5 | from .module import foo as f2
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |       ^^^^^^
 6 | from import_self.module import bar, baz
 7 | from import_self.module import *
   |
 
 PLW0406 Module `import_self.module` imports itself
- --> module.py:6:1
+ --> module.py:6:6
   |
 4 | from import_self.module import foo
 5 | from .module import foo as f2
 6 | from import_self.module import bar, baz
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |      ^^^^^^^^^^^^^^^^^^
 7 | from import_self.module import *
 8 | from import_self import other, module as m
   |
 
 PLW0406 Module `import_self.module` imports itself
- --> module.py:7:1
+ --> module.py:7:6
   |
 5 | from .module import foo as f2
 6 | from import_self.module import bar, baz
 7 | from import_self.module import *
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |      ^^^^^^^^^^^^^^^^^^
 8 | from import_self import other, module as m
 9 | from . import other
   |

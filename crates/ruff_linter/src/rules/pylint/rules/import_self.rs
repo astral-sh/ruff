@@ -66,12 +66,14 @@ pub(crate) fn import_from_self(checker: &Checker, stmt: &StmtImportFrom) {
         return;
     };
 
-    if imported_module_path.split('.').eq(module_path) {
+    if let Some(module) = &stmt.module
+        && imported_module_path.split('.').eq(module_path)
+    {
         checker.report_diagnostic(
             ImportSelf {
                 name: imported_module_path.into_owned(),
             },
-            stmt.range(),
+            module.range(),
         );
     } else if imported_module_path.split('.').eq(parent_path) {
         for alias in &stmt.names {
