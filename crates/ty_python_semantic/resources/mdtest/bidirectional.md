@@ -498,7 +498,7 @@ reveal_type(x3)  # revealed: dict[str, int]
 
 def dynamic_mapping() -> Any: ...
 
-x4: dict[str, int] = reveal_type({**dynamic_mapping()})  # revealed: dict[str | Any, int | Any]
+x4: dict[str, int] = reveal_type({**dynamic_mapping()})  # revealed: dict[str, int]
 
 # error: [invalid-argument-type] "Argument expression after ** must be a mapping type"
 x5: dict[str, int] = {**42}
@@ -1761,19 +1761,16 @@ from collections import defaultdict
 from collections.abc import Mapping
 from typing import Any, Callable, Iterable, Literal, MutableSequence, overload, Protocol, Sequence
 
-# TODO: This should be `list[Any]`.
-# revealed: list[int]
+# revealed: list[Any]
 x1: Sequence[Any] = reveal_type([1, 2, 3])
 
 # revealed: list[Any]
 x2: MutableSequence[Any] = reveal_type([1, 2, 3])
 
-# TODO: This should be `list[Any]`.
-# revealed: list[int]
+# revealed: list[Any]
 x3: Iterable[Any] = reveal_type([1, 2, 3])
 
-# TODO: This should be `list[list[Any]]`.
-# revealed: list[list[int]]
+# revealed: list[list[Any]]
 x4: Iterable[Iterable[Any]] = reveal_type([[1, 2, 3]])
 
 # revealed: list[Iterable[Any]]
@@ -1782,19 +1779,16 @@ x5: list[Iterable[Any]] = reveal_type([[1, 2, 3]])
 # revealed: list[list[Any]]
 x6: Iterable[list[Any]] = reveal_type([[1, 2, 3]])
 
-# TODO: This should be `list[Any]`.
-# revealed: list[int]
+# revealed: list[Any]
 x7: Sequence[Any] = reveal_type([i for i in [1, 2, 3]])
 
 # revealed: list[Any]
 x8: MutableSequence[Any] = reveal_type([i for i in [1, 2, 3]])
 
-# TODO: This should be `list[Any]`.
-# revealed: list[int]
+# revealed: list[Any]
 x9: Iterable[Any] = reveal_type([i for i in [1, 2, 3]])
 
-# TODO: This should be `list[list[Any]]`.
-# revealed: list[list[int]]
+# revealed: list[list[Any]]
 x10: Iterable[Iterable[Any]] = reveal_type([[i] for i in [1, 2, 3]])
 
 # revealed: list[Iterable[Any]]
@@ -1810,19 +1804,16 @@ class Sink[T](Protocol):
 x13: Sink[int] = reveal_type(["x"])
 
 def _(dynamic: Any):
-    # TODO: This should be `list[int]`.
-    # revealed: list[Any]
+    # revealed: list[int]
     x1: Sequence[int] = reveal_type([dynamic])
 
     # revealed: list[int]
     x2: MutableSequence[int] = reveal_type([dynamic])
 
-    # TODO: This should be `list[int]`.
-    # revealed: list[Any]
+    # revealed: list[int]
     x3: Iterable[int] = reveal_type([dynamic])
 
-    # TODO: This should be `list[list[int]]`.
-    # revealed: list[list[Any]]
+    # revealed: list[list[int]]
     x4: Iterable[Iterable[int]] = reveal_type([[dynamic]])
 
     # revealed: list[Iterable[int]]
@@ -3030,10 +3021,10 @@ def collection_literal_first(values: list[str], flag: bool) -> None:
     reveal_type([] if flag else values)  # revealed: list[str]
 
 def non_empty_dict_fallback(values: dict[Key, int] | None) -> None:
-    reveal_type(values or {"foo": 0})  # revealed: dict[Literal["foo", "bar"], int]
+    reveal_type(values or {"foo": 0})  # revealed: dict[Key, int]
 
 def non_empty_set_fallback(values: set[Key] | None) -> None:
-    reveal_type(values or {"foo"})  # revealed: set[Literal["foo", "bar"]]
+    reveal_type(values or {"foo"})  # revealed: set[Key]
 
 class TextContent: ...
 class TagContent: ...
@@ -3362,6 +3353,8 @@ def list_pair[T](x: list[T], y: list[T]) -> T:
 
 def pair[T](x: T, y: T) -> T:
     return x
+
+pair_with_list("x", reveal_type([1]))  # revealed: list[str | int]
 
 def _(a: A, b: list[A]):
     x1: A = pair_with_list(a, [{"a": 1, "b": 2}])

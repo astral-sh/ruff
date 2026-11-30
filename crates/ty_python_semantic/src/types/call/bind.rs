@@ -6328,26 +6328,10 @@ fn parameter_context_specialization<'db>(
     constraints: &ConstraintSetBuilder<'db>,
     return_context: Option<ReturnTypeContext<'db>>,
 ) -> ArgumentContextSpecialization<'db> {
-    let mut return_type_solutions: FxHashMap<BoundTypeVarIdentity<'db>, Type<'db>> =
-        FxHashMap::default();
     let return_bounds = return_context.map(|context| context.bounds(db, env, generic_context));
-    if let Some(bounds) = return_bounds
-        && let Solutions::Constrained(solutions) =
-            bounds.solve_for_argument_context(db, env, constraints)
-    {
-        for solution in solutions.into_vec() {
-            for binding in solution.solved_typevars {
-                let identity = binding.bound_typevar.identity(db);
-                return_type_solutions
-                    .entry(identity)
-                    .and_modify(|existing| {
-                        *existing =
-                            UnionType::from_two_elements(db, env, *existing, binding.solution);
-                    })
-                    .or_insert(binding.solution);
-            }
-        }
-    }
+    let return_type_solutions = return_bounds
+        .map(|bounds| bounds.solve_for_argument_context(db, env, constraints))
+        .unwrap_or_default();
 
     let specialization = if let Some(inference) = inference {
         inferred_parameter_specialization(
@@ -6549,12 +6533,7 @@ fn infer_return_constraints<'db>(
     let tcx = tcx
         .discard_disjoint_union_elements(db, env, return_ty, inferable)
         .or_never();
-    let provenance = if context.kind() == TypeContextKind::Validity {
-        ConstraintProvenance::VALIDITY
-    } else {
-        ConstraintProvenance::DECLARED
-    };
-    builder.record_return_context(return_ty, tcx, provenance);
+    builder.record_return_context(return_ty, tcx, context.kind());
     Some((return_ty, tcx))
 }
 

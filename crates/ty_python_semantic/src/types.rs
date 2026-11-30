@@ -80,7 +80,7 @@ use crate::types::call::bind::ConstructorCallableKind;
 use crate::types::call::{Binding, Bindings, CallArguments, CallableBinding};
 pub(crate) use crate::types::callable::{CallableType, CallableTypes};
 pub(crate) use crate::types::class_base::ClassBase;
-use crate::types::constraints::ConstraintSetBuilder;
+use crate::types::constraints::{CandidateTypeVarSolution, ConstraintSetBuilder};
 use crate::types::context::{LintDiagnosticGuard, LintDiagnosticGuardBuilder};
 use crate::types::diagnostic::{
     AttributeAccessMethod, INVALID_AWAIT, report_bad_attribute_access_call,
@@ -3876,23 +3876,44 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         allow_tuple_size_promotion: bool,
-        unconstrained: bool,
+        allow_singleton_promotion: bool,
+        bounds: Option<(&CandidateTypeVarSolution<'db>, &ConstraintSetBuilder<'db>)>,
     ) -> Type<'db> {
-        let ty = if unconstrained {
-            self.promote(db, env)
-        } else {
-            self
-        };
-        let ty = if allow_tuple_size_promotion {
-            ty.promote_tuple_size_in_union(db, env)
-        } else {
-            ty
-        };
-        if unconstrained {
-            ty.promote_singletons_recursively(db, env)
-        } else {
-            ty
+        let mut promoted = self.promote(db, env);
+        if allow_tuple_size_promotion {
+            promoted = promoted.promote_tuple_size_in_union(db, env);
         }
+        if allow_singleton_promotion {
+            promoted = promoted.promote_singletons_recursively(db, env);
+        }
+
+        let Some((bounds, builder)) = bounds else {
+            return promoted;
+        };
+        let accepts = |ty| ty == self || bounds.accepts_candidate(db, env, builder, ty);
+        if accepts(promoted) {
+            return promoted;
+        }
+
+        // An upper bound can require one member to stay literal while admitting
+        // promotion of another, e.g. `Literal["yes"] | int`.
+        let Type::Union(union) = self else {
+            return self;
+        };
+        let partial = union.map_leave_aliases(db, env, |&member| {
+            let promoted = member.promote(db, env);
+            if promoted != member
+                && member.is_assignable_to(db, env, promoted)
+                && bounds
+                    .upper_bounds()
+                    .all(|upper| promoted.is_assignable_to(db, env, upper))
+            {
+                promoted
+            } else {
+                member
+            }
+        });
+        if accepts(partial) { partial } else { self }
     }
 
     /// Promote a top-level singleton type (like `None`, `EllipsisType`) to `T | Unknown`.
