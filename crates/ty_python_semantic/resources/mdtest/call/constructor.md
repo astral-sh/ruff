@@ -1829,6 +1829,37 @@ Plain()  # ok
 Plain(1, "a")  # ok
 ```
 
+## Required trailing arguments in constructors returning `Self`
+
+The last argument must be a string regardless of how many arguments precede it.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Self
+
+class C:
+    def __new__(cls, *args: *tuple[*tuple[int, ...], str]) -> Self:
+        return super().__new__(cls)
+
+reveal_type(C("end"))  # revealed: C
+reveal_type(C(1, 2, "end"))  # revealed: C
+# error: [invalid-argument-type] "Expected `int`"
+# error: [invalid-argument-type] "Expected `str`"
+C(1, "middle", 2)
+
+class D:
+    def __new__[*Ts](cls, *args: *tuple[*Ts, str]) -> Self:
+        return super().__new__(cls)
+
+reveal_type(D("end"))  # revealed: D
+reveal_type(D(1, 2, "end"))  # revealed: D
+D(1, "middle", 2)  # error: [invalid-argument-type] "Expected `str`"
+```
+
 ## Union `self` annotations with variadic constructor parameters
 
 The `object` argument selects the `Any` constraint, even when the constructor also infers a

@@ -2024,8 +2024,7 @@ impl<'db> Signature<'db> {
 
     /// Binds the receiver of a constructor when no other parameter supplies evidence for `Self`.
     ///
-    /// This is purely a performance optimization. Eagerly binding the type of `Self` prevents
-    /// unnecessary work from being performed by the constraint solver.
+    /// Eager binding lets the constraint solver skip inference for the receiver.
     pub(super) fn bind_unused_self(
         &self,
         db: &'db dyn Db,
@@ -2039,6 +2038,7 @@ impl<'db> Signature<'db> {
             && output.typevar(db).is_self(db)
             && matches!(self_type, Type::NominalInstance(instance) if !instance.class(db, env).is_generic())
             && self.has_implicit_positional_receiver_annotation()
+            && self.receiver_constraints().is_none()
             && let Some((first, rest)) = self.parameters.as_slice().split_first()
             && matches!(first.annotated_type(), Type::SubclassOf(cls) if cls.into_type_var() == Some(output))
             && !rest
@@ -2092,18 +2092,19 @@ impl<'db> Signature<'db> {
             self_type,
             AliasPolicy::Expand,
         ));
-        let mut specialized = self.apply_type_mapping_impl(
-            db,
-            &mapping,
-            TypeContext::default(),
-            &ApplyTypeMappingVisitor::new(env),
-        );
-        // Constructor binding interprets a declared Self as the instance being constructed.
-        // Its final receiver can be narrower than the class used to prepare this signature.
+        let visitor = ApplyTypeMappingVisitor::new(env);
         if self.return_ty == Type::TypeVar(self_typevar) {
-            specialized.return_ty = self.return_ty;
+            // Keep the declared Self for constructor return normalization, which can use a
+            // narrower instance. Mapping all parameters here would expand starred tuples
+            // before argument matching and misplace required arguments after a variadic.
+            let mut signature = self.clone();
+            let receiver = &mut Arc::make_mut(&mut signature.parameters.data).value[0];
+            receiver.annotated_type = self_type.to_meta_type(db, env);
+            signature.generic_context =
+                mapping.update_signature_generic_context(db, context, &visitor);
+            return Some(signature);
         }
-        Some(specialized)
+        Some(self.apply_type_mapping_impl(db, &mapping, TypeContext::default(), &visitor))
     }
 
     fn apply_self_with_receiver(
