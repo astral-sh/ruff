@@ -241,7 +241,7 @@ impl Session {
         self.resume_suspended_workspace_diagnostic_request(client);
     }
 
-    pub(crate) fn discard_cancelled_workspace_diagnostics(&mut self, id: &lsp_server::RequestId) {
+    fn discard_cancelled_workspace_diagnostics(&mut self, id: &lsp_server::RequestId) {
         if self
             .suspended_workspace_diagnostics_request
             .as_ref()

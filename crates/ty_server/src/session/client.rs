@@ -15,15 +15,18 @@ pub(crate) struct Client {
     ///
     /// This is generally preferred because it reduces pressure on the main loop but it may not always be
     /// possible if access to data on [`Session`] is required, which background tasks don't have.
-    client_sender: ConnectionSender,
+    connection_sender: ConnectionSender,
 }
 
 impl Client {
-    pub(crate) fn new(main_loop_sender: MainLoopSender, client_sender: ConnectionSender) -> Self {
+    pub(crate) fn new(
+        main_loop_sender: MainLoopSender,
+        connection_sender: ConnectionSender,
+    ) -> Self {
         Self {
             main_loop_sender,
             request_token: None,
-            client_sender,
+            connection_sender,
         }
     }
 
@@ -100,7 +103,7 @@ impl Client {
             .register(request.response_handler);
 
         if let Err(err) = self
-            .client_sender
+            .connection_sender
             .send(Message::Request(lsp_server::Request {
                 id,
                 method: request.method.clone(),
@@ -119,12 +122,12 @@ impl Client {
     where
         N: lsp_types::Notification,
     {
-        if let Err(err) =
-            self.client_sender
-                .send(lsp_server::Message::Notification(Notification::new(
-                    N::METHOD.to_string(),
-                    params,
-                )))
+        if let Err(err) = self
+            .connection_sender
+            .send(lsp_server::Message::Notification(Notification::new(
+                N::METHOD.to_string(),
+                params,
+            )))
         {
             tracing::error!(
                 "Failed to send notification `{method}` because the client sender is closed: {err}",
@@ -143,7 +146,7 @@ impl Client {
         N: lsp_types::Notification,
     {
         let _ = self
-            .client_sender
+            .connection_sender
             .try_send(lsp_server::Message::Notification(Notification::new(
                 N::METHOD.to_string(),
                 params,
@@ -155,12 +158,12 @@ impl Client {
     /// This is useful for notifications that don't require any data.
     #[expect(dead_code)]
     fn send_notification_no_params(&self, method: &str) {
-        if let Err(err) =
-            self.client_sender
-                .send(lsp_server::Message::Notification(Notification::new(
-                    method.to_string(),
-                    Value::Null,
-                )))
+        if let Err(err) = self
+            .connection_sender
+            .send(lsp_server::Message::Notification(Notification::new(
+                method.to_string(),
+                Value::Null,
+            )))
         {
             tracing::error!(
                 "Failed to send notification `{method}` because the client sender is closed: {err}",
@@ -274,10 +277,10 @@ impl Client {
                 data: None,
             };
 
-            // Use `client_sender` here instead of `respond_err` because
+            // Use `connection_sender` here instead of `respond_err` because
             // `respond_err` filters out responses for canceled requests (which we just did!).
             if let Err(err) = self
-                .client_sender
+                .connection_sender
                 .send(Message::Response(lsp_server::Response {
                     id,
                     response_result: Err(error),

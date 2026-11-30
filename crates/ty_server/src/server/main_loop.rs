@@ -386,10 +386,11 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use anyhow::Context;
     use crossbeam::channel::unbounded;
     use lsp_server::{ErrorCode, Request};
-    use lsp_types::{CompletionRequest, Request as _};
-    use ruff_db::system::TestSystem;
+    use lsp_types::{CompletionRequest, Request as _, Uri};
+    use ruff_db::system::{OsSystem, SystemPath, TestSystem};
     use serde_json::json;
 
     use super::{Action, Event, RequestAttempt, dispatch_request};
@@ -407,15 +408,24 @@ mod tests {
         client: Client,
         actions: crossbeam::channel::Receiver<Event>,
         messages: crossbeam::channel::Receiver<lsp_server::Message>,
+        document: Uri,
+        _directory: tempfile::TempDir,
     }
 
     impl QueueTest {
         fn new() -> anyhow::Result<Self> {
-            let system = TestSystem::default();
-            system
-                .memory_file_system()
-                .write_file_all("/project/example.py", "x = 1")?;
-            let root: lsp_types::Uri = serde_json::from_value(json!("file:///project"))?;
+            let directory = tempfile::tempdir()?;
+            let root_path =
+                SystemPath::from_std_path(directory.path()).context("UTF-8 project path")?;
+            let system = OsSystem::new(root_path);
+            let document_path = directory.path().join("example.py");
+            std::fs::write(&document_path, "x = 1")?;
+            let root = Uri::from_file_path(directory.path())
+                .ok()
+                .context("workspace URI")?;
+            let document = Uri::from_file_path(&document_path)
+                .ok()
+                .context("document URI")?;
             let (sender, actions) = unbounded();
             let (writer, messages) = unbounded();
             let client = Client::new(sender, writer);
@@ -453,6 +463,8 @@ mod tests {
                 client,
                 actions,
                 messages,
+                document,
+                _directory: directory,
             })
         }
 
@@ -461,7 +473,7 @@ mod tests {
                 id.into(),
                 method.to_owned(),
                 json!({
-                    "textDocument": {"uri": "file:///project/example.py"},
+                    "textDocument": {"uri": self.document},
                     "position": {"line": 0, "character": 0},
                     "previousResultIds": [],
                 }),
@@ -479,18 +491,17 @@ mod tests {
             )
         }
 
-        fn edit(&mut self) -> anyhow::Result<()> {
+        fn edit(&mut self) {
             // Requires exclusive access to the session index and the project database.
             self.session.open_text_document(
                 &self.client,
                 TextDocument::new(
-                    serde_json::from_value(json!("file:///project/example.py"))?,
+                    self.document.clone(),
                     "different = 'text'".to_owned(),
                     2,
                     lsp_types::LanguageKind::Python,
                 ),
             );
-            Ok(())
         }
 
         fn resume(&mut self) -> anyhow::Result<()> {
@@ -526,7 +537,7 @@ mod tests {
         q.request(2, "textDocument/diagnostic")?;
         q.request(3, "workspace/diagnostic")?;
         q.request(4, "textDocument/completion")?;
-        q.edit()?;
+        q.edit();
         q.resume()?;
         q.response_error(1, ErrorCode::ContentModified)?;
         for id in [2, 3] {
@@ -557,7 +568,7 @@ mod tests {
             ErrorCode::RequestCanceled as i32
         );
         q.request(1, "textDocument/diagnostic")?;
-        q.edit()?;
+        q.edit();
         q.resume()?;
         q.response_error(1, ErrorCode::ServerCancelled)?;
         assert!(q.actions.is_empty());
@@ -569,7 +580,7 @@ mod tests {
         let mut q = QueueTest::new()?;
         q.request(1, "textDocument/completion")?;
         q.request(2, "textDocument/hover")?;
-        q.edit()?;
+        q.edit();
         q.resume()?;
         // Both a retry and an error have reached the main-loop channel. Leave
         // them there until the editor has received cancellation and reused the IDs.
