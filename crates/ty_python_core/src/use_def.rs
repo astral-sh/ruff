@@ -1925,6 +1925,12 @@ struct ReachableDefinitions {
     /// initial unbound/undeclared state. End-of-scope histories can discard it when a later
     /// definition shadows it. Keeping it separate lets the remaining definitions share storage.
     initial_reachability: ScopedReachabilityConstraintId,
+    /// Read-only places never accumulate any definitions beyond the initial state.
+    history: Option<Box<DefinitionHistory>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, get_size2::GetSize)]
+struct DefinitionHistory {
     bindings: Bindings,
     declarations: Declarations,
 }
@@ -1933,9 +1939,12 @@ impl ReachableDefinitions {
     fn new(initial_reachability: ScopedReachabilityConstraintId) -> Self {
         Self {
             initial_reachability,
-            bindings: Bindings::default(),
-            declarations: Declarations::default(),
+            history: None,
         }
+    }
+
+    fn history_mut(&mut self) -> &mut DefinitionHistory {
+        self.history.get_or_insert_default()
     }
 }
 
@@ -2825,7 +2834,8 @@ impl<'db> UseDefMapBuilder<'db> {
         let definitions = match place {
             ScopedPlaceId::Symbol(symbol) => &mut self.reachable_symbol_definitions[symbol],
             ScopedPlaceId::Member(member) => &mut self.reachable_member_definitions[member],
-        };
+        }
+        .history_mut();
 
         definitions.bindings.record_binding(
             def_id,
@@ -3226,7 +3236,8 @@ impl<'db> UseDefMapBuilder<'db> {
         let definitions = match place {
             ScopedPlaceId::Symbol(symbol) => &mut self.reachable_symbol_definitions[symbol],
             ScopedPlaceId::Member(member) => &mut self.reachable_member_definitions[member],
-        };
+        }
+        .history_mut();
 
         definitions.declarations.record_declaration(
             def_id,
@@ -3265,7 +3276,8 @@ impl<'db> UseDefMapBuilder<'db> {
         let reachable_definitions = match place {
             ScopedPlaceId::Symbol(symbol) => &mut self.reachable_symbol_definitions[symbol],
             ScopedPlaceId::Member(member) => &mut self.reachable_member_definitions[member],
-        };
+        }
+        .history_mut();
 
         if part.is_declaration() {
             place_state.record_declaration(def_id, self.reachability);
@@ -3927,18 +3939,23 @@ impl<'db> UseDefMapBuilder<'db> {
     ) -> FrozenIndexVec<I, RetainedPlaceStates> {
         assert_eq!(end_of_scope.len(), reachable.len());
 
+        let empty = DefinitionHistory::default();
         end_of_scope
             .into_iter()
             .zip(reachable)
             .map(|(end_of_scope, definitions)| {
                 let ReachableDefinitions {
                     initial_reachability,
-                    bindings,
-                    declarations,
+                    history,
                 } = definitions;
                 // The implicit entries are reconstructed by iterators, so their constraint does
                 // not appear in the binding/declaration tables visited during compaction.
                 reachability_constraints.mark_used(initial_reachability);
+
+                let DefinitionHistory {
+                    bindings,
+                    declarations,
+                } = history.as_deref().unwrap_or(&empty);
 
                 // A place with one declaration commonly has identical end-of-scope and reachable
                 // declarations after removing the initial undeclared entry. Compare this pair
@@ -3950,12 +3967,12 @@ impl<'db> UseDefMapBuilder<'db> {
                 {
                     end_of_scope.declarations_id()
                 } else {
-                    place_state_interner.intern_declarations(&declarations)
+                    place_state_interner.intern_declarations(declarations)
                 };
                 RetainedPlaceStates {
                     end_of_scope,
                     reachable: InternedPlaceStateId(
-                        place_state_interner.intern_bindings(&bindings),
+                        place_state_interner.intern_bindings(bindings),
                         declarations_id,
                     ),
                     initial_reachability,
