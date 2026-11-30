@@ -262,10 +262,10 @@ pub(crate) fn is_implicit_classmethod(function_name: &str) -> bool {
 }
 
 /// Look up the function that owns this body scope without querying the semantic index again.
-fn function_node_ref<'db>(
-    index: &'db SemanticIndex<'db>,
+fn function_node_ref(
+    index: SemanticIndex<'_>,
     body: FileScopeId,
-) -> &'db AstNodeRef<ast::StmtFunctionDef> {
+) -> &AstNodeRef<ast::StmtFunctionDef> {
     index.scope(body).node().expect_function()
 }
 
@@ -496,7 +496,7 @@ impl<'db> OverloadLiteral<'db> {
     fn previous_overload(
         self,
         db: &'db dyn Db,
-        index: &SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         node: &ast::StmtFunctionDef,
         definition: Definition<'db>,
     ) -> Option<OverloadLiteral<'db>> {
@@ -647,7 +647,7 @@ impl<'db> OverloadLiteral<'db> {
             literal: OverloadLiteral<'db>,
             node: &ast::StmtFunctionDef,
             scope: FileScopeId,
-            index: &SemanticIndex,
+            index: SemanticIndex,
         ) -> bool {
             let parameters = &node.parameters;
 
@@ -875,7 +875,7 @@ impl<'db> FunctionLiteral<'db> {
     pub(super) fn new(
         db: &'db dyn Db,
         last_definition: OverloadLiteral<'db>,
-        index: &SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         node: &ast::StmtFunctionDef,
         definition: Definition<'db>,
     ) -> Self {
@@ -1897,8 +1897,12 @@ impl<'db> FunctionType<'db> {
         let function = scope.node(db).expect_function();
 
         // Do not perform return type inference for functions in `if TYPE_CHECKING` blocks.
-        if index.is_in_type_checking_block(scope.file_scope_id(db), function.node(&module).range())
-        {
+        // The declaration is recorded in its enclosing scope. Looking it up there
+        // keeps this check from materializing the body before we know we need it.
+        let enclosing = index
+            .parent_scope_id(scope.file_scope_id(db))
+            .expect("function has an enclosing scope");
+        if index.is_in_type_checking_block(enclosing, function.node(&module).range()) {
             return Type::unknown();
         }
 

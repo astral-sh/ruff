@@ -47,7 +47,7 @@ impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
     pub(crate) fn new(
         db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
-        index: &'db SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         scope: ScopeId<'db>,
         place_expr: &'a PlaceExpr,
         mode: PlaceLoadMode<'a>,
@@ -65,7 +65,7 @@ impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
     pub(crate) fn from_source(
         db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
-        index: &'db SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         file: ProgramFile<'db>,
         scope: ScopeId<'db>,
         place_expr: PlaceExprRef<'a>,
@@ -559,7 +559,7 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
     /// Creates the procedure that selects sources for a place load.
     pub(crate) fn new(
         db: &'db dyn Db,
-        index: &'db SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         scope: ScopeId<'db>,
         place_expr: &'ast PlaceExpr,
         mode: PlaceLoadMode<'ast>,
@@ -579,7 +579,7 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
     /// A load resolved from syntax uses `fallback_scope`.
     fn from_source(
         db: &'db dyn Db,
-        index: &'db SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         file: ProgramFile<'db>,
         fallback_scope: ScopeId<'db>,
         place_expr: PlaceExprRef<'ast>,
@@ -1163,7 +1163,7 @@ enum PlaceExprPrefixLoad {
 #[derive(Clone, Copy)]
 struct PlaceLoadResolutionContext<'db, 'ast> {
     db: &'db dyn Db,
-    index: &'db SemanticIndex<'db>,
+    index: SemanticIndex<'db>,
     scope: FileScopeId,
     file: ProgramFile<'db>,
     mode: PlaceLoadMode<'ast>,

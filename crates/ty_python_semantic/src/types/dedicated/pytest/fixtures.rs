@@ -680,7 +680,7 @@ struct FixtureRequestContext<'db, 'ast> {
     function_type: FunctionType<'db>,
     function: &'ast ast::StmtFunctionDef,
     module: &'ast ParsedModuleRef,
-    index: &'db ty_python_core::SemanticIndex<'db>,
+    index: ty_python_core::SemanticIndex<'db>,
     class_scope: Option<FileScopeId>,
     is_fixture_dependency: bool,
     mock_patch_count: usize,
@@ -694,7 +694,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
         function_ref: &'db AstNodeRef<ast::StmtFunctionDef>,
         class_scope: Option<FileScopeId>,
         module: &'ast ParsedModuleRef,
-        index: &'db ty_python_core::SemanticIndex<'db>,
+        index: ty_python_core::SemanticIndex<'db>,
     ) -> Option<Self> {
         let function_definition = index.expect_single_definition(function_ref);
         let function = function_ref.node(module);
@@ -737,7 +737,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
 
     /// Classifies the nearest non-type-parameter parent of a fixture-request function.
     fn parent_scope(
-        index: &ty_python_core::SemanticIndex<'db>,
+        index: ty_python_core::SemanticIndex<'db>,
         function_scope: FileScopeId,
     ) -> Option<FixtureRequestParentScope> {
         let parent_scope = non_type_parameter_parent(index, function_scope)?;
@@ -1100,7 +1100,7 @@ enum FixtureName {
 /// Returns whether `scope` and each enclosing class remain available from their parent scopes.
 fn is_available_fixture_search_scope<'db>(
     db: &'db dyn Db,
-    index: &ty_python_core::SemanticIndex<'db>,
+    index: ty_python_core::SemanticIndex<'db>,
     scope: FileScopeId,
 ) -> bool {
     match index.scope(scope).kind() {
@@ -1627,7 +1627,7 @@ fn fixture_name_literal_range(expression: &ast::Expr, name: &str) -> Option<Text
 
 /// Returns a scope's lexical parent, skipping an intervening type-parameter scope.
 fn non_type_parameter_parent(
-    index: &ty_python_core::SemanticIndex<'_>,
+    index: ty_python_core::SemanticIndex<'_>,
     scope: FileScopeId,
 ) -> Option<FileScopeId> {
     let parent = index.parent_scope_id(scope)?;

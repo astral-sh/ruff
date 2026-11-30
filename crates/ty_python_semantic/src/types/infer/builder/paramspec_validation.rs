@@ -21,7 +21,7 @@ use ty_python_core::SemanticIndex;
 /// - No keyword-only parameters are allowed between `*args: P.args` and `**kwargs: P.kwargs`
 pub(super) fn validate_paramspec_components<'db>(
     context: &'db InferContext<'db, '_>,
-    index: &SemanticIndex<'db>,
+    index: SemanticIndex<'db>,
     parameters: &ast::Parameters,
     infer_type: impl Fn(&ast::Expr) -> Type<'db>,
 ) {

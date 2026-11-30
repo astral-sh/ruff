@@ -632,12 +632,12 @@ fn own_member_definitions<'db>(
     let mut instance_definitions = Vec::new();
     for function_scope_id in attribute_scopes(db, class_scope) {
         let Some(place_id) = index
-            .place_table(function_scope_id)
+            .outline_place_table(function_scope_id)
             .member_id_by_instance_attribute_name(member_name)
         else {
             continue;
         };
-        let use_def = index.use_def_map(function_scope_id);
+        let use_def = index.outline_use_def_map(function_scope_id);
         instance_definitions.extend(
             use_def
                 .reachable_member_declarations(place_id)

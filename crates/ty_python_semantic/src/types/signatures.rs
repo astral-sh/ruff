@@ -5569,7 +5569,7 @@ impl<'db> Parameters<'db> {
 
     fn from_parameters(
         db: &'db dyn Db,
-        index: &SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         parameters: &ast::Parameters,
         has_implicitly_positional_first_parameter: bool,
         annotation: &impl Fn(&ast::Expr) -> (Type<'db>, TypeExpressionFlags),
@@ -6337,7 +6337,7 @@ impl<'db> Parameter<'db> {
 
     fn from_node_and_kind(
         db: &'db dyn Db,
-        index: &SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         infer_annotation: &impl Fn(&ast::Expr) -> (Type<'db>, TypeExpressionFlags),
         parameter: &ast::Parameter,
         kind: ParameterKind<'db>,

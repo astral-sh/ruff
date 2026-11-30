@@ -55,22 +55,24 @@ use ty_python_core::{SemanticIndex, semantic_index};
 /// scope.
 pub(crate) fn enclosing_generic_contexts<'db>(
     db: &'db dyn Db,
-    index: &SemanticIndex<'db>,
+    index: SemanticIndex<'db>,
     scope: FileScopeId,
 ) -> impl Iterator<Item = GenericContext<'db>> {
     index
         .ancestor_scopes(scope)
-        .filter_map(|(_, ancestor_scope)| GenericContext::of_node(db, ancestor_scope.node(), index))
+        .filter_map(move |(_, ancestor_scope)| {
+            GenericContext::of_node(db, ancestor_scope.node(), index)
+        })
 }
 
 /// Returns the binding contexts introduced by the given scope or any enclosing scope.
-pub(crate) fn enclosing_binding_contexts<'a, 'db>(
-    index: &'a SemanticIndex<'db>,
+pub(crate) fn enclosing_binding_contexts(
+    index: SemanticIndex<'_>,
     scope: FileScopeId,
-) -> impl Iterator<Item = BindingContext<'db>> + 'a {
+) -> impl Iterator<Item = BindingContext<'_>> {
     index
         .ancestor_scopes(scope)
-        .filter_map(|(_, ancestor_scope)| match ancestor_scope.node() {
+        .filter_map(move |(_, ancestor_scope)| match ancestor_scope.node() {
             NodeWithScopeKind::Class(node) => Some(index.expect_single_definition(node).into()),
             NodeWithScopeKind::Function(node) => Some(index.expect_single_definition(node).into()),
             NodeWithScopeKind::TypeAlias(node) => Some(index.expect_single_definition(node).into()),
@@ -94,7 +96,7 @@ pub(crate) fn enclosing_binding_contexts<'a, 'db>(
 /// bind the typevar with that new binding context.
 pub(crate) fn bind_typevar<'db>(
     db: &'db dyn Db,
-    index: &SemanticIndex<'db>,
+    index: SemanticIndex<'db>,
     containing_scope: FileScopeId,
     typevar_binding_context: Option<Definition<'db>>,
     typevar: TypeVarInstance<'db>,
@@ -122,7 +124,7 @@ pub(crate) fn bind_typevar<'db>(
 /// without changing the binding selected for the current function's signature.
 pub(crate) fn resolve_typevar_reference<'db>(
     db: &'db dyn Db,
-    index: &SemanticIndex<'db>,
+    index: SemanticIndex<'db>,
     containing_scope: FileScopeId,
     typevar: TypeVarInstance<'db>,
 ) -> Option<BoundTypeVarInstance<'db>> {
@@ -144,7 +146,7 @@ pub(crate) fn resolve_typevar_reference<'db>(
 /// remain visible in inner scopes.
 fn find_typevar_binding<'db>(
     db: &'db dyn Db,
-    index: &SemanticIndex<'db>,
+    index: SemanticIndex<'db>,
     containing_scope: FileScopeId,
     typevar: TypeVarInstance<'db>,
     return_callable_typevar_scope: ReturnCallableTypeVarScope,
@@ -376,7 +378,7 @@ impl<'db> GenericContext<'db> {
     /// Creates a generic context from a list of PEP-695 type parameters.
     pub(crate) fn from_type_params(
         db: &'db dyn Db,
-        index: &SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         binding_context: Definition<'db>,
         type_params_node: &ast::TypeParams,
     ) -> Option<Self> {
@@ -390,7 +392,7 @@ impl<'db> GenericContext<'db> {
     pub(crate) fn of_node(
         db: &'db dyn Db,
         node: &NodeWithScopeKind,
-        index: &SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
     ) -> Option<Self> {
         match node {
             NodeWithScopeKind::Class(class) => {
@@ -422,7 +424,7 @@ impl<'db> GenericContext<'db> {
     fn lexical_of_node(
         db: &'db dyn Db,
         node: &NodeWithScopeKind,
-        index: &SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
     ) -> Option<Self> {
         if let NodeWithScopeKind::Function(function) = node {
             let definition = index.expect_single_definition(function);
@@ -587,7 +589,7 @@ impl<'db> GenericContext<'db> {
 
     fn variable_from_type_param(
         db: &'db dyn Db,
-        index: &SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         binding_context: Definition<'db>,
         type_param_node: &ast::TypeParam,
     ) -> Option<BoundTypeVarInstance<'db>> {

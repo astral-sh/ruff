@@ -17,15 +17,13 @@ use ruff_db::system::{DbWithWritableSystem, System, SystemPath, WritableSystem};
 use ruff_db::vendored::VendoredFileSystem;
 use salsa::{Database, Event, Setter};
 use ty_module_resolver::system_module_search_paths;
+use ty_python_core::ProgramFile;
 use ty_python_core::program::{
     FallibleStrategy, MisconfigurationStrategy, Program, UseDefaultStrategy,
 };
-use ty_python_core::{FunctionBodyOutlining, ProgramFile};
 use ty_python_semantic::dependency::DependencyMetadata;
 use ty_python_semantic::lint::{LintRegistry, RuleSelection};
-use ty_python_semantic::{
-    AnalysisSettings, Db as SemanticDb, PythonVersionWithSource, ReturnTypeInference,
-};
+use ty_python_semantic::{AnalysisSettings, Db as SemanticDb, PythonVersionWithSource};
 
 mod changes;
 
@@ -671,20 +669,9 @@ impl SemanticDb for ProjectDatabase {
 
 #[salsa::db]
 impl ty_python_core::Db for ProjectDatabase {
-    fn function_body_outlining(&self, file: File) -> FunctionBodyOutlining {
-        if !self
-            .project
+    fn function_body_outlining(&self) -> bool {
+        self.project
             .is_some_and(|project| project.outline_dependency_functions(self))
-        {
-            return FunctionBodyOutlining::Disabled;
-        }
-
-        // A caller can request the full body to infer an unannotated return type,
-        // even when the dependency itself isn't checked.
-        match self.analysis_settings(file).return_type_inference {
-            ReturnTypeInference::Always => FunctionBodyOutlining::AnnotatedOnly,
-            ReturnTypeInference::Never => FunctionBodyOutlining::IncludeUnannotated,
-        }
     }
 
     fn should_check_file(&self, file: File) -> bool {
@@ -1150,13 +1137,25 @@ mod tests {
                 client.clone(),
                 dedent(
                     r#"
-                    from typing import assert_type, Literal
+                    from typing import assert_type, AsyncIterator, Literal
+                    from ty_extensions._internal import Unknown
                     from dependency import annotated, inferred, outer, gen, state, User
+                    from dependency import annotated_async, unannotated_async, type_only
+                    from dependency import plain_gen, async_gen, nested_gen
 
                     assert_type(annotated(), str)
                     assert_type(inferred(), Literal[42])
+                    assert_type(type_only(), Unknown)
+
+                    async def check_async() -> None:
+                        assert_type(await annotated_async(), int)
+                        assert_type(await unannotated_async(), Unknown)
+
                     assert_type(outer(), int)
                     assert_type(next(gen()), int)
+                    assert_type(plain_gen(), Unknown)
+                    assert_type(async_gen(), AsyncIterator[int])
+                    assert_type(next(nested_gen()), list[int])
                     assert_type(state, Literal[0, "written"])
                     assert_type(User().name, str)
                     assert_type(User().display(), str)
@@ -1170,7 +1169,7 @@ mod tests {
                 dependency.clone(),
                 dedent(
                     r#"
-                    from typing import Iterator
+                    from typing import AsyncIterator, Iterator, TYPE_CHECKING
                     from other import back
 
                     state = 0
@@ -1179,8 +1178,22 @@ mod tests {
                         return result
 
                     def inferred():
+                        """Mentioning yield in a docstring doesn't make this a generator."""
                         answer = 42
                         return answer
+
+                    async def annotated_async() -> int:
+                        answer = 42
+                        return answer
+
+                    async def unannotated_async():
+                        answer = await annotated_async()
+                        return answer
+
+                    if TYPE_CHECKING:
+                        def type_only():
+                            answer = 42
+                            return answer
 
                     def change() -> None:
                         global state
@@ -1195,7 +1208,20 @@ mod tests {
                         return val
 
                     def gen() -> Iterator[int]:
-                        yield from [1]
+                        items = [1]
+                        yield from items
+
+                    def plain_gen():
+                        item = 1
+                        yield item
+
+                    async def async_gen() -> AsyncIterator[int]:
+                        item = 1
+                        yield item
+
+                    def nested_gen() -> Iterator[list[int]]:
+                        items = [1]
+                        yield [item for item in items]
 
                     def importer() -> None:
                         if state:
@@ -1245,32 +1271,65 @@ mod tests {
                 .expect("function in the dependency")
                 .file_scope_id(&db)
         };
-        let outlined = index.place_table(scope("annotated"));
+        let outlined = index.outline_place_table(scope("annotated"));
         assert!(outlined.symbol_by_name("arg").is_some());
         assert!(outlined.symbol_by_name("result").is_none());
+        for name in [
+            "annotated_async",
+            "unannotated_async",
+            "type_only",
+            "inferred",
+        ] {
+            assert!(
+                index
+                    .outline_place_table(scope(name))
+                    .symbol_by_name("answer")
+                    .is_none(),
+                "{name}"
+            );
+        }
         assert!(
             index
-                .place_table(scope("inferred"))
-                .symbol_by_name("answer")
-                .is_some()
-        );
-        assert!(
-            index
-                .place_table(scope("outer"))
+                .outline_place_table(scope("outer"))
                 .symbol_by_name("inner")
                 .is_some()
         );
-        assert!(scope("gen").is_generator_function(index));
+        for (name, local) in [
+            ("gen", "items"),
+            ("plain_gen", "item"),
+            ("async_gen", "item"),
+        ] {
+            let id = scope(name);
+            assert!(id.is_generator_function(index), "{name}");
+            assert!(
+                index
+                    .outline_place_table(id)
+                    .symbol_by_name(local)
+                    .is_none(),
+                "{name}"
+            );
+        }
+        let nested_gen = scope("nested_gen");
+        assert!(nested_gen.is_generator_function(index));
         assert!(
             index
-                .place_table(scope("unimplemented"))
+                .outline_place_table(nested_gen)
+                .symbol_by_name("items")
+                .is_some()
+        );
+        assert!(
+            index
+                .outline_place_table(scope("unimplemented"))
                 .symbol_by_name("NotImplementedError")
                 .is_some()
         );
         // The two methods have the same parameter layout, but only display reads a
         // receiver attribute. Keep that member once and omit the method's local places.
-        assert_eq!(index.place_table(scope("label")).members().count(), 0);
-        let display = index.place_table(scope("display"));
+        assert_eq!(
+            index.outline_place_table(scope("label")).members().count(),
+            0
+        );
+        let display = index.outline_place_table(scope("display"));
         assert!(display.symbol_by_name("text").is_none());
         assert_eq!(
             display
@@ -1288,8 +1347,263 @@ mod tests {
         Ok(())
     }
 
+    fn deferred_body_count(db: &mut ProjectDatabase) -> usize {
+        db.salsa_memory_dump()
+            .memos
+            .into_iter()
+            .find(|(name, _)| *name == "deferred_function_body")
+            .map_or(0, |(_, memo)| memo.count())
+    }
+
+    fn check_frozen_dependency(dependency: &str, client: &str) -> anyhow::Result<ProjectDatabase> {
+        let system = TestSystem::default();
+        let root = SystemPathBuf::from("/project");
+        let client_path = root.join("client.py");
+        system.memory_file_system().write_files_all([
+            (
+                root.join("ty.toml"),
+                "[analysis]\nreturn-type-inference = 'always'\n",
+            ),
+            (root.join("dependency.py"), dedent(dependency).as_ref()),
+            (client_path.clone(), dedent(client).as_ref()),
+        ])?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        db.project().set_included_paths(&mut db, vec![client_path]);
+        db.freeze();
+        let diagnostics = db.check();
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        Ok(db)
+    }
+
     #[test]
-    fn frozen_check_outlines_using_dependency_return_inference_settings() -> anyhow::Result<()> {
+    fn frozen_check_outlines_constructor_methods_but_infers_free_functions() -> anyhow::Result<()> {
+        let db = check_frozen_dependency(
+            r"
+            class Widget:
+                def __new__(cls, value: int):
+                    instance = super().__new__(cls)
+                    return instance
+
+                def __init__(self, value: int):
+                    normalized = abs(value)
+                    print(normalized)
+
+            def __init__():
+                answer = 42
+                return answer
+            ",
+            r"
+            from typing import Literal, assert_type
+            from dependency import Widget, __init__
+
+            assert_type(Widget(1), Widget)
+            assert_type(__init__(), Literal[42])
+            ",
+        )?;
+        let file = db.program_file(system_path_to_file(&db, "/project/dependency.py")?);
+        let index = semantic_index(&db, file);
+        let module = parsed_module(&db, file.python_file(&db)).load(&db);
+        let places = |name: &str, method: bool| {
+            let scope = index
+                .scope_ids()
+                .find(|s| s.name(&db, &module) == name && s.is_method_scope(&db) == method)
+                .expect("function in the dependency");
+            index.outline_place_table(scope.file_scope_id(&db))
+        };
+        assert!(places("__new__", true).symbol_by_name("instance").is_none());
+        assert!(
+            places("__init__", true)
+                .symbol_by_name("normalized")
+                .is_none()
+        );
+        assert!(places("__init__", false).symbol_by_name("answer").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn frozen_check_infers_outlined_functions_on_demand() -> anyhow::Result<()> {
+        let mut db = check_frozen_dependency(
+            r#"
+            from typing import Never, TypeVar, final
+
+            T = TypeVar("T")
+
+            def identity(value: T):
+                local = value
+                return local
+
+            def require(value: int | None):
+                if value is None:
+                    abort()
+                local = value
+                return local
+
+            def relay(value: str):
+                local = identity(value)
+                return local
+
+            def loop(flag: bool):
+                current = DEFAULT
+                while True:
+                    if flag:
+                        return current
+                    current = "later"
+
+            @final
+            class Box:
+                value: int | None
+
+                def read(self, *, fallback: str):
+                    # The full index sees fallback.strip before the outline's first receiver read.
+                    fallback = fallback.strip()
+                    local = self.value
+                    if local is None:
+                        return fallback
+                    return require(local)
+
+            def unused():
+                untouched = 0
+                return untouched
+
+            DEFAULT = 42
+
+            def abort() -> Never:
+                raise RuntimeError
+            "#,
+            r#"
+            from typing import Literal, assert_type
+            from dependency import Box, identity, require, relay, loop
+
+            assert_type(identity(1), Literal[1])
+            assert_type(require(1), int)
+            assert_type(relay("value"), str)
+            assert_type(loop(True), Literal[42, "later"])
+            assert_type(Box().read(fallback="missing"), int | str)
+            assert_type(Box().value, int | None)
+            "#,
+        )?;
+        let dependency = system_path_to_file(&db, "/project/dependency.py")?;
+        let unused = {
+            let file = db.program_file(dependency);
+            let index = semantic_index(&db, file);
+            let module = parsed_module(&db, file.python_file(&db)).load(&db);
+            let scope = |name: &str| {
+                index
+                    .scope_ids()
+                    .find(|s| s.name(&db, &module) == name)
+                    .expect("function in the dependency")
+                    .file_scope_id(&db)
+            };
+            for (name, local) in [
+                ("identity", "local"),
+                ("require", "local"),
+                ("relay", "local"),
+                ("loop", "current"),
+                ("read", "local"),
+                ("unused", "untouched"),
+            ] {
+                let table = index.outline_place_table(scope(name));
+                assert!(table.symbol_by_name(local).is_none(), "{name}");
+            }
+            // The body must refer to the same parameter definition as the signature.
+            let identity = scope("identity");
+            let function = index.scope(identity).node().expect_function().node(&module);
+            let parameter = index.expect_single_definition(&function.parameters.args[0]);
+            assert!(
+                index
+                    .use_def_map(identity)
+                    .definitions_with_usage()
+                    .any(|(_, definition, _)| definition == parameter)
+            );
+            scope("unused")
+        };
+        let after_check = deferred_body_count(&mut db);
+        assert!(after_check > 0);
+        // Only this explicit lookup should force the otherwise unused function's body.
+        let index = semantic_index(&db, db.program_file(dependency));
+        let table = index.place_table(unused);
+        assert!(table.symbol_by_name("untouched").unwrap().is_bound());
+        assert_eq!(deferred_body_count(&mut db), after_check + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn frozen_check_preserves_enclosing_class_narrowing() -> anyhow::Result<()> {
+        check_frozen_dependency(
+            r"
+            from typing import final
+
+            def get() -> int | None:
+                return None
+
+            x = get()
+
+            @final
+            class C:
+                if x is None:
+                    x = 1
+                else:
+                    def method(self):
+                        return x
+            ",
+            r"
+            from typing import assert_type
+            from dependency import C
+
+            assert_type(C().method(), int)
+            ",
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn frozen_check_routes_body_nodes_across_index_pages() -> anyhow::Result<()> {
+        // Put at least one full 64-node AST page between the narrowing alias and its use.
+        let dependency = r#"
+            from typing import TypeVar
+
+            T = TypeVar("T")
+
+            def take(*, value: T, label: str) -> T:
+                return value
+
+            def build(value: int | None, pair: tuple[str, bytes]):
+                present = value is not None
+                label, data = pair
+                words = []
+                words.append(label)
+                kwargs = {"value": data, "label": label}
+                copied = take(**kwargs)
+                hints: "dict[str, int]" = {}
+                (PADDING)
+                if present:
+                    narrowed = value
+                else:
+                    narrowed = 0
+                return words, copied, hints, narrowed
+
+            def unused():
+                return "unused"
+
+            END = "end"
+        "#
+        .replace("PADDING", &"0,".repeat(64));
+        check_frozen_dependency(
+            &dependency,
+            r#"
+            from typing import Literal, assert_type
+            from dependency import build, END
+
+            assert_type(build(1, ("x", b"y")), tuple[list[str], bytes, dict[str, int], int])
+            assert_type(END, Literal["end"])
+            "#,
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn frozen_check_defers_bodies_under_both_return_inference_settings() -> anyhow::Result<()> {
         let system = TestSystem::default();
         let root = SystemPathBuf::from("/project");
         let client = root.join("client.py");
@@ -1332,7 +1646,9 @@ mod tests {
         let diagnostics = db.check();
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
 
-        for (name, expect_local) in [("ordinary.py", false), ("inferred.py", true)] {
+        // Only the call whose return type is inferred needs its body.
+        assert_eq!(deferred_body_count(&mut db), 1);
+        for name in ["ordinary.py", "inferred.py"] {
             let file = db.program_file(system_path_to_file(&db, root.join(name))?);
             let index = semantic_index(&db, file);
             let module = parsed_module(&db, file.python_file(&db)).load(&db);
@@ -1340,12 +1656,8 @@ mod tests {
                 .scope_ids()
                 .find(|s| s.name(&db, &module) == "f")
                 .expect("function in the dependency");
-            let table = index.place_table(scope.file_scope_id(&db));
-            assert_eq!(
-                table.symbol_by_name("answer").is_some(),
-                expect_local,
-                "{name}"
-            );
+            let table = index.outline_place_table(scope.file_scope_id(&db));
+            assert!(table.symbol_by_name("answer").is_none(), "{name}");
         }
         Ok(())
     }

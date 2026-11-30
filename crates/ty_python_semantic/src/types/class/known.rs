@@ -2075,7 +2075,7 @@ impl KnownClass {
     pub(crate) fn check_call<'db>(
         self,
         context: &InferContext<'db, '_>,
-        index: &SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         overload: &mut Binding<'db>,
         call_expression: &ast::ExprCall,
     ) {

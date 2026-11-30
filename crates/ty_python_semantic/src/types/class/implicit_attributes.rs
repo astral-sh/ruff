@@ -537,7 +537,7 @@ fn collect_implicit_attribute_names<'db>(
     let mut names = Vec::new();
 
     for function_scope_id in attribute_scopes(db, class_body_scope) {
-        let table = index.place_table(function_scope_id);
+        let table = index.outline_place_table(function_scope_id);
         if defined_only {
             names.extend(table.defined_instance_attribute_names().map(Name::new));
         } else {

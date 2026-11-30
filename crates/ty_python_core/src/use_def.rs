@@ -1290,7 +1290,7 @@ impl<'db> UseDefMap<'db> {
         constraint_key: ConstraintKey,
         enclosing_scope: FileScopeId,
         expr: PlaceExprRef,
-        index: &'db SemanticIndex,
+        index: SemanticIndex<'db>,
     ) -> ApplicableConstraints<'_, 'db> {
         match constraint_key {
             ConstraintKey::NarrowingConstraint(constraint) => {

@@ -10,7 +10,7 @@ use ty_python_core::SemanticIndex;
 /// `check_class_final_without_value`.
 pub(crate) fn check_final_without_value<'db>(
     context: &InferContext<'db, '_>,
-    index: &SemanticIndex<'db>,
+    index: SemanticIndex<'db>,
 ) {
     // In stub files, bare declarations without values are normal.
     if context.in_stub() {

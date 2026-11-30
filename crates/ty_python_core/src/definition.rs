@@ -1674,22 +1674,24 @@ impl NestedBindingsDefinitionKind {
     /// Returns every nested binding source and whether it was declared `global`.
     ///
     /// Use [`Self::visible_binding_sources`] when resolving the binding in a particular scope.
-    fn binding_sources<'index, 'db>(
+    fn binding_sources<'index, 'db: 'index>(
         &'index self,
-        index: &'index SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
     ) -> impl Iterator<Item = (bool, BindingWithConstraintsIterator<'index, 'db>)> + 'index {
-        self.nested_declarations.iter().filter_map(|declaration| {
-            debug_assert!(declaration.is_bound);
-            let symbol = index
-                .place_table(declaration.file_scope_id)
-                .symbol_id(&self.name)?;
-            let use_def = index.use_def_map(declaration.file_scope_id);
-            let bindings = match self.execution {
-                NestedBindingExecution::Lazy => use_def.reachable_bindings(symbol.into()),
-                NestedBindingExecution::Eager => use_def.end_of_scope_bindings(symbol.into()),
-            };
-            Some((declaration.is_global(), bindings))
-        })
+        self.nested_declarations
+            .iter()
+            .filter_map(move |declaration| {
+                debug_assert!(declaration.is_bound);
+                let symbol = index
+                    .place_table(declaration.file_scope_id)
+                    .symbol_id(&self.name)?;
+                let use_def = index.use_def_map(declaration.file_scope_id);
+                let bindings = match self.execution {
+                    NestedBindingExecution::Lazy => use_def.reachable_bindings(symbol.into()),
+                    NestedBindingExecution::Eager => use_def.end_of_scope_bindings(symbol.into()),
+                };
+                Some((declaration.is_global(), bindings))
+            })
     }
 
     /// Returns nested binding sources that can update the same variable as `scope`.
@@ -1714,9 +1716,9 @@ impl NestedBindingsDefinitionKind {
     /// Only `change_nonlocal` can update `outer`'s local `x`. Nested functions also cannot
     /// capture a class-local variable, so class scopes do not see nonlocal writes to their
     /// own bindings.
-    pub fn visible_binding_sources<'index, 'db>(
+    pub fn visible_binding_sources<'index, 'db: 'index>(
         &'index self,
-        index: &'index SemanticIndex<'db>,
+        index: SemanticIndex<'db>,
         scope: FileScopeId,
     ) -> impl Iterator<Item = BindingWithConstraintsIterator<'index, 'db>> + 'index {
         let symbol_id = index.place_table(scope).symbol_id(&self.name);

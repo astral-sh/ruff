@@ -2131,7 +2131,7 @@ fn analyze_single(db: &dyn Db, env: &ProgramEnvironment<'_>, predicate: &Predica
 /// scope reachability and statement-level reachability within the scope.
 pub(crate) fn is_range_reachable<'db>(
     db: &'db dyn Db,
-    index: &SemanticIndex<'db>,
+    index: SemanticIndex<'db>,
     scope_id: FileScopeId,
     range: TextRange,
 ) -> bool {

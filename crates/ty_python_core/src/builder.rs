@@ -10,7 +10,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ruff_db::parsed::ParsedModuleRef;
 
 use ruff_db::source::{SourceText, source_text};
-use ruff_index::IndexVec;
+use ruff_index::{IndexSlice, IndexVec};
 use ruff_python_ast::name::Name;
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_keyword, walk_pattern, walk_stmt};
 use ruff_python_ast::{
@@ -26,6 +26,7 @@ use ty_module_resolver::{
     ImportingFile, ModuleName, ResolverEnvironment, resolve_module_for_import_from,
 };
 
+use crate::ProgramFile;
 use crate::ast_ids::node_key::ExpressionNodeKey;
 use crate::ast_ids::{AstIdsBuilder, ScopedUseId};
 use crate::ast_node_ref::AstNodeRef;
@@ -71,11 +72,10 @@ use crate::use_def::{
     ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMapInterner,
 };
 use crate::{
-    AncestorsIter, EvaluationMode, LoopHeader, LoopHeaderId, NarrowingAliasPredicate,
-    PossiblyNarrowedPlaces, SemanticIndex,
+    AncestorsIter, DeferredBody, EvaluationMode, FunctionBodyIndex, LoopHeader, LoopHeaderId,
+    NarrowingAliasPredicate, NodeData, PossiblyNarrowedPlaces, SemanticIndexData,
 };
 use crate::{Db, Statement, StatementNodeKey};
-use crate::{FunctionBodyOutlining, ProgramFile};
 
 use super::place::PlaceExprRef;
 
@@ -243,23 +243,37 @@ impl ConditionFlowSnapshot {
     }
 }
 
-/// Collect the receiver reads needed to outline a dependency function, or return
-/// `None` if the body needs a full index.
+/// Facts visible outside a function even when nobody queries its local bindings.
+#[derive(Default)]
+struct FunctionOutline {
+    receiver_reads: SmallVec<[Member; 1]>,
+    is_generator: bool,
+}
+
+#[derive(Clone, Copy)]
+enum ParameterMode<'a, 'db> {
+    Full,
+    Stub,
+    Deferred(&'a crate::ast_ids::AstIds<'db>),
+}
+
+/// Collect the facts needed to outline a dependency function, or return `None` if
+/// the body needs a full index.
 ///
 /// Imports contribute to the file-wide module set, and global and nonlocal writes
-/// introduce bindings in enclosing scopes. Keep the ordinary path for generators
-/// and nested scopes, whose presence is also recorded in the index.
-fn outlined_receiver_reads<'ast>(
+/// introduce bindings in enclosing scopes. Keep the ordinary path for nested
+/// scopes, whose presence is also recorded in the index.
+fn outline_body<'ast>(
     body: &'ast [ast::Stmt],
-    method: bool,
+    class_places: Option<&'ast PlaceTableBuilder>,
     first_parameter_name: Option<&'ast str>,
-) -> Option<SmallVec<[Member; 1]>> {
+) -> Option<FunctionOutline> {
     #[derive(Default)]
     struct BodyVisitor<'ast> {
         needs_index: bool,
-        method: bool,
+        class_places: Option<&'ast PlaceTableBuilder>,
         first_parameter_name: Option<&'ast str>,
-        receiver_reads: SmallVec<[Member; 1]>,
+        outline: FunctionOutline,
     }
 
     impl<'a> Visitor<'a> for BodyVisitor<'a> {
@@ -286,29 +300,45 @@ fn outlined_receiver_reads<'ast>(
             }
 
             match expr {
+                // Even a lexically hidden class namespace can narrow a global name on
+                // the path that defines a method. Such snapshots belong to the class's
+                // live flow state and cannot be reconstructed when the body is queried.
+                ast::Expr::Name(name)
+                    if self.class_places.is_some_and(|places| {
+                        places
+                            .symbol_id(&name.id)
+                            .is_some_and(|id| places.symbol(id).is_bound())
+                    }) =>
+                {
+                    self.needs_index = true;
+                }
                 // Attribute writes in a method can define an instance or class member.
-                ast::Expr::Attribute(attr) if self.method && attr.ctx != ast::ExprContext::Load => {
+                ast::Expr::Attribute(attr)
+                    if self.class_places.is_some() && attr.ctx != ast::ExprContext::Load =>
+                {
                     self.needs_index = true;
                 }
                 // Class member enumeration observes direct receiver reads, even when the
                 // method never assigns the attribute. Nested scopes always get a full index,
                 // so there is no intermediate scope that could shadow the first parameter.
                 ast::Expr::Attribute(attr)
-                    if self.method
+                    if self.class_places.is_some()
                         && attr.value.as_name_expr().is_some_and(|name| {
                             Some(name.id.as_str()) == self.first_parameter_name
                         }) =>
                 {
                     if let Some(PlaceExpr::Member(mut member)) = PlaceExpr::try_from_expr(expr) {
                         member.mark_instance_attribute();
-                        self.receiver_reads.push(member);
+                        self.outline.receiver_reads.push(member);
                     } else {
                         self.needs_index = true;
                     }
                 }
-                ast::Expr::Yield(_)
-                | ast::Expr::YieldFrom(_)
-                | ast::Expr::Lambda(_)
+                ast::Expr::Yield(_) | ast::Expr::YieldFrom(_) => {
+                    self.outline.is_generator = true;
+                    walk_expr(self, expr);
+                }
+                ast::Expr::Lambda(_)
                 | ast::Expr::ListComp(_)
                 | ast::Expr::SetComp(_)
                 | ast::Expr::DictComp(_)
@@ -319,12 +349,138 @@ fn outlined_receiver_reads<'ast>(
     }
 
     let mut visitor = BodyVisitor {
-        method,
+        class_places,
         first_parameter_name,
         ..BodyVisitor::default()
     };
     visitor.visit_body(body);
-    (!visitor.needs_index).then_some(visitor.receiver_reads)
+    (!visitor.needs_index).then_some(visitor.outline)
+}
+
+/// A file builds its scope tables in order. Rebuilding one deferred body instead
+/// borrows the file's immutable scope metadata and owns only that body's mutable
+/// tables. In both cases all indexes, including those written into Salsa ingredients,
+/// are the original file-local scope IDs.
+enum ScopeStorage<'a, T> {
+    File(IndexVec<FileScopeId, T>),
+    Borrowed(&'a IndexSlice<FileScopeId, T>),
+    Body(FileScopeId, T),
+}
+
+impl<T> ScopeStorage<'_, T> {
+    fn as_slice(&self) -> &IndexSlice<FileScopeId, T> {
+        match self {
+            Self::File(values) => values,
+            Self::Borrowed(values) => values,
+            Self::Body(..) => unreachable!("a body does not own a full scope table"),
+        }
+    }
+
+    fn file_mut(&mut self) -> &mut IndexVec<FileScopeId, T> {
+        let Self::File(values) = self else {
+            unreachable!("only the file builder can add scopes");
+        };
+        values
+    }
+
+    fn into_file(self) -> IndexVec<FileScopeId, T> {
+        let Self::File(values) = self else {
+            unreachable!("expected a file scope table");
+        };
+        values
+    }
+
+    fn into_body(self) -> T {
+        let Self::Body(_, value) = self else {
+            unreachable!("expected a single body");
+        };
+        value
+    }
+}
+
+impl<T> std::ops::Index<FileScopeId> for ScopeStorage<'_, T> {
+    type Output = T;
+
+    fn index(&self, scope: FileScopeId) -> &Self::Output {
+        match self {
+            Self::File(values) => &values[scope],
+            Self::Borrowed(values) => &values[scope],
+            Self::Body(id, value) => {
+                assert_eq!(
+                    *id, scope,
+                    "deferred body accessed an enclosing scope's local state"
+                );
+                value
+            }
+        }
+    }
+}
+
+impl<T> std::ops::IndexMut<FileScopeId> for ScopeStorage<'_, T> {
+    fn index_mut(&mut self, scope: FileScopeId) -> &mut Self::Output {
+        match self {
+            Self::File(values) => &mut values[scope],
+            Self::Borrowed(_) => unreachable!("a deferred body cannot mutate the file's scopes"),
+            Self::Body(id, value) => {
+                assert_eq!(
+                    *id, scope,
+                    "deferred body mutated an enclosing scope's local state"
+                );
+                value
+            }
+        }
+    }
+}
+
+struct NodeDataBuilder<'db> {
+    ast_ids: AstIdsBuilder<'db>,
+    expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
+    unpacks_by_target: FxHashMap<ExpressionNodeKey, Unpack<'db>>,
+    statements_by_node: FxHashMap<StatementNodeKey, Statement<'db>>,
+    // A map from a constraining use of a collection initializer to its definition.
+    collections_by_use: FxHashMap<ExpressionNodeKey, Definition<'db>>,
+    // A map from a collection initializer definition to statements containing a constraining use.
+    uses_by_collection: FxHashMap<Definition<'db>, Vec<(Statement<'db>, ExpressionNodeKey)>>,
+    /// Node indices of syntactic annotation roots.
+    annotations: Vec<NodeIndex>,
+    /// Alias metadata for predicate leaf names in the current file.
+    alias_predicates: FxHashMap<ExpressionNodeKey, NarrowingAliasPredicate<'db>>,
+}
+
+impl<'db> NodeDataBuilder<'db> {
+    fn new(ast_ids: AstIdsBuilder<'db>) -> Self {
+        Self {
+            ast_ids,
+            expressions_by_node: FxHashMap::default(),
+            unpacks_by_target: FxHashMap::default(),
+            statements_by_node: FxHashMap::default(),
+            collections_by_use: FxHashMap::default(),
+            uses_by_collection: FxHashMap::default(),
+            annotations: Vec::new(),
+            alias_predicates: FxHashMap::default(),
+        }
+    }
+
+    fn finish(mut self) -> NodeData<'db> {
+        // Node indices follow source order, while semantic visitation may not.
+        self.annotations.sort_unstable();
+        let uses_by_collection = FrozenMap::from_entries(
+            self.uses_by_collection
+                .into_iter()
+                .map(|(definition, uses)| (definition, uses.into_boxed_slice()))
+                .collect(),
+        );
+        NodeData {
+            ast_ids: self.ast_ids.finish(),
+            expressions_by_node: self.expressions_by_node,
+            unpacks_by_target: FrozenMap::from(self.unpacks_by_target),
+            statements_by_node: self.statements_by_node,
+            collections_by_use: FrozenMap::from(self.collections_by_use),
+            uses_by_collection,
+            annotations: self.annotations.into_boxed_slice(),
+            narrowing_alias_predicates: FrozenMap::from(self.alias_predicates),
+        }
+    }
 }
 
 pub(super) struct SemanticIndexBuilder<'db, 'ast> {
@@ -362,8 +518,6 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     resolver_environment: ResolverEnvironment<'db>,
     python_version: PythonVersion,
     source_text: OnceCell<SourceText>,
-    /// Only one-shot checks can leave dependency bodies out of the semantic index.
-    function_body_outlining: FunctionBodyOutlining,
     /// Present when the file is checked for diagnostics.
     semantic_checker: Option<SemanticSyntaxChecker>,
     /// Whether the current statement is inside a `try` statement, including its `except`, `else`,
@@ -371,33 +525,26 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     in_try_statement: bool,
 
     // Semantic Index fields
-    scopes: IndexVec<FileScopeId, Scope>,
-    scope_ids_by_scope: IndexVec<FileScopeId, ScopeId<'db>>,
-    place_tables: IndexVec<FileScopeId, PlaceTableBuilder>,
-    ast_ids: AstIdsBuilder<'db>,
+    nodes: NodeDataBuilder<'db>,
+    /// Present only when a frozen check can defer bodies in this dependency.
+    deferred_bodies: Option<Vec<DeferredBody>>,
+    scopes: ScopeStorage<'ast, Scope>,
+    scope_ids_by_scope: ScopeStorage<'ast, ScopeId<'db>>,
+    place_tables: ScopeStorage<'ast, PlaceTableBuilder>,
     // Box to avoid copying large builders when this index grows.
-    use_def_maps: IndexVec<FileScopeId, Box<UseDefMapBuilder<'db>>>,
+    use_def_maps: ScopeStorage<'ast, Box<UseDefMapBuilder<'db>>>,
     scopes_by_node: FxHashMap<NodeWithScopeKey, FileScopeId>,
-    expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
-    unpacks_by_target: FxHashMap<ExpressionNodeKey, Unpack<'db>>,
     condition_flow_snapshots_by_node: FxHashMap<ExpressionNodeKey, ConditionFlowSnapshots>,
-    statements_by_node: FxHashMap<StatementNodeKey, Statement<'db>>,
     imported_modules: FxHashSet<ModuleName>,
     seen_submodule_imports: FxHashSet<String>,
     // A map from a lambda expression to its enclosing statement.
     enclosing_lambda_statements: FxHashMap<ExpressionNodeKey, Statement<'db>>,
-    // A map from a constraining use of a collection initializer to its definition.
-    collections_by_use: FxHashMap<ExpressionNodeKey, Definition<'db>>,
-    // A map from a collection initializer definition to statements containing a constraining use.
-    uses_by_collection: FxHashMap<Definition<'db>, Vec<(Statement<'db>, ExpressionNodeKey)>>,
     /// Hashset of all [`FileScopeId`]s that correspond to [generator functions].
     ///
     /// [generator functions]: https://docs.python.org/3/glossary.html#term-generator
     generator_functions: FxHashSet<FileScopeId>,
     /// Hashset of all [`FileScopeId`]s that correspond to asynchronous comprehensions.
     async_comprehensions: FxHashSet<FileScopeId>,
-    /// Node indices of syntactic annotation roots.
-    annotations: Vec<NodeIndex>,
     /// Snapshots taken when an eager scope finishes. These never need to be updated.
     eager_snapshots: Vec<(EnclosingSnapshotKey, ScopedEnclosingSnapshotId)>,
     /// A reassignment can update lazy snapshots of the same name in several nested scopes.
@@ -408,9 +555,6 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     /// Maps alias variable names to their narrowing expressions (same-scope only).
     /// TODO: cross-scope alias narrowing support
     narrowing_aliases: NarrowingAliases<'ast>,
-
-    /// Alias metadata for predicate leaf names in the current file.
-    alias_predicates: FxHashMap<ExpressionNodeKey, NarrowingAliasPredicate<'db>>,
 }
 
 impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
@@ -419,10 +563,27 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         file: ProgramFile<'db>,
         module_ref: &'ast ParsedModuleRef,
     ) -> Self {
+        let mut builder = Self::empty(
+            db,
+            file,
+            module_ref,
+            AstIdsBuilder::with_node_count(module_ref.node_count()),
+        );
+        builder.push_scope_with_parent(NodeWithScopeRef::Module, None);
+        builder
+    }
+
+    fn empty(
+        db: &'db dyn Db,
+        file: ProgramFile<'db>,
+        module_ref: &'ast ParsedModuleRef,
+        ast_ids: AstIdsBuilder<'db>,
+    ) -> Self {
         let source_file = file.file(db);
         let source_type = source_file.source_type(db);
         let checked = db.should_check_file(source_file);
-        let mut builder = Self {
+        Self {
+            nodes: NodeDataBuilder::new(ast_ids),
             db,
             file,
             source_type,
@@ -438,26 +599,19 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             has_future_annotations: false,
             in_type_checking_block: false,
 
-            scopes: IndexVec::new(),
-            place_tables: IndexVec::new(),
-            ast_ids: AstIdsBuilder::with_node_count(module_ref.node_count()),
-            scope_ids_by_scope: IndexVec::new(),
-            use_def_maps: IndexVec::new(),
+            scopes: ScopeStorage::File(IndexVec::new()),
+            place_tables: ScopeStorage::File(IndexVec::new()),
+            scope_ids_by_scope: ScopeStorage::File(IndexVec::new()),
+            use_def_maps: ScopeStorage::File(IndexVec::new()),
 
             scopes_by_node: FxHashMap::default(),
-            expressions_by_node: FxHashMap::default(),
-            unpacks_by_target: FxHashMap::default(),
             condition_flow_snapshots_by_node: FxHashMap::default(),
-            statements_by_node: FxHashMap::default(),
             enclosing_lambda_statements: FxHashMap::default(),
-            collections_by_use: FxHashMap::default(),
-            uses_by_collection: FxHashMap::default(),
 
             seen_submodule_imports: FxHashSet::default(),
             imported_modules: FxHashSet::default(),
             generator_functions: FxHashSet::default(),
             async_comprehensions: FxHashSet::default(),
-            annotations: Vec::new(),
 
             eager_snapshots: Vec::new(),
             lazy_snapshots: FxHashMap::default(),
@@ -465,23 +619,16 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             resolver_environment: file.resolver_environment(db),
             python_version: file.python_version(db),
             source_text: OnceCell::new(),
-            function_body_outlining: if !checked
+            deferred_bodies: (!checked
                 && source_type == PySourceType::Python
                 && module_ref.has_valid_syntax()
-            {
-                db.function_body_outlining(source_file)
-            } else {
-                FunctionBodyOutlining::Disabled
-            },
+                && db.function_body_outlining())
+            .then(Vec::new),
             semantic_checker: checked.then(SemanticSyntaxChecker::default),
             in_try_statement: false,
             semantic_syntax_errors: RefCell::default(),
             narrowing_aliases: NarrowingAliases::default(),
-            alias_predicates: FxHashMap::default(),
-        };
-
-        builder.push_scope_with_parent(NodeWithScopeRef::Module, None);
-        builder
+        }
     }
 
     fn current_scope_info(&self) -> &ScopeInfo<'ast> {
@@ -513,17 +660,18 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
     fn expect_single_definition(&self, key: impl Into<DefinitionNodeKey>) -> Definition<'db> {
         *self
+            .nodes
             .ast_ids
             .definition(key.into())
             .expect("missing definition")
     }
 
-    /// See [`SemanticIndex::visible_ancestor_scopes`].
+    /// See [`crate::SemanticIndex::visible_ancestor_scopes`].
     fn visible_ancestor_scopes(
         &self,
         scope: FileScopeId,
     ) -> impl Iterator<Item = (FileScopeId, &Scope)> {
-        AncestorsIter::new(&self.scopes, scope).visible()
+        AncestorsIter::new(self.scopes.as_slice(), scope).visible()
     }
 
     /// Returns the scope ID of the current scope if the current scope
@@ -610,26 +758,32 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn push_scope_with_parent(&mut self, node: NodeWithScopeRef, parent: Option<FileScopeId>) {
-        let children_start = self.scopes.next_index() + 1;
+        let children_start = self.scopes.file_mut().next_index() + 1;
 
         // Note `node` is guaranteed to be a child of `self.module`
         let node_with_kind = node.to_kind(self.module);
 
         let scope = Scope::new(parent, node_with_kind, children_start..children_start);
         let scope_kind = scope.kind();
-        self.exception_context_stack_manager.enter_nested_scope();
-
-        let file_scope_id = self.scopes.push(scope);
-        self.place_tables.push(PlaceTableBuilder::default());
+        let file_scope_id = self.scopes.file_mut().push(scope);
+        self.place_tables
+            .file_mut()
+            .push(PlaceTableBuilder::default());
         self.use_def_maps
+            .file_mut()
             .push(Box::new(UseDefMapBuilder::new(scope_kind)));
 
         let scope_id = ScopeId::new(self.db, self.file, file_scope_id);
 
-        self.scope_ids_by_scope.push(scope_id);
+        self.scope_ids_by_scope.file_mut().push(scope_id);
         let previous = self.scopes_by_node.insert(node.node_key(), file_scope_id);
         debug_assert_eq!(previous, None);
 
+        self.enter_scope(file_scope_id);
+    }
+
+    fn enter_scope(&mut self, file_scope_id: FileScopeId) {
+        self.exception_context_stack_manager.enter_nested_scope();
         // Save narrowing aliases. They will be restored with `pop_scope` after returning from inspecting the inner scope.
         // TODO: Cross-scope alias narrowing is not supported yet.
         let saved_aliases = std::mem::take(&mut self.narrowing_aliases);
@@ -657,7 +811,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         //     c.x = 1
         // reveal_type(c.x)  # revealed: Literal[1]
         // ```
-        for ancestor in AncestorsIter::new(&self.scopes, popped_scope_id)
+        for ancestor in AncestorsIter::new(self.scopes.as_slice(), popped_scope_id)
             .with_lexical_visibility()
             .skip(1)
         {
@@ -932,7 +1086,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         // discarded if such a scope occurs at or after its enclosing scope. Build this index once
         // instead of searching all later scopes separately for every snapshot.
         let mut last_nonlocal_binding = FxHashMap::default();
-        for (scope_id, place_table) in self.place_tables.iter_enumerated() {
+        for (scope_id, place_table) in self.place_tables.as_slice().iter_enumerated() {
             for symbol in place_table.symbols() {
                 if symbol.is_nonlocal() && symbol.is_bound() {
                     last_nonlocal_binding.insert(symbol.name(), scope_id);
@@ -991,7 +1145,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .expect("Root scope should be present");
         self.narrowing_aliases = narrowing_aliases;
 
-        let children_end = self.scopes.next_index();
+        let children_end = self.scopes.file_mut().next_index();
 
         let popped_scope = &mut self.scopes[popped_scope_id];
         popped_scope.extend_descendants(children_end);
@@ -1206,6 +1360,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         collection_use: &ast::Expr,
     ) -> Option<Definition<'db>> {
         let use_id = self
+            .nodes
             .ast_ids
             .try_scoped_use(self.current_scope(), collection_use)?;
         let definition = self.unannotated_collection_initializer_binding(use_id)?;
@@ -1358,6 +1513,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 return;
             };
             if self
+                .nodes
                 .ast_ids
                 .try_scoped_use(self.current_scope(), leaf)
                 .is_none()
@@ -1390,7 +1546,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 None,
                 ExpressionKind::Normal,
             );
-            self.alias_predicates.insert(
+            self.nodes.alias_predicates.insert(
                 ExpressionNodeKey::from(leaf),
                 NarrowingAliasPredicate {
                     expression: aliased_expression,
@@ -1404,7 +1560,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     fn add_alias_narrowed_places(&self, expr: &ast::Expr, places: &mut PossiblyNarrowedPlaces) {
         Self::walk_narrowing_alias_predicate(expr, &mut |leaf| {
             let key = ExpressionNodeKey::from(leaf);
-            if let Some(alias_predicate) = self.alias_predicates.get(&key) {
+            if let Some(alias_predicate) = self.nodes.alias_predicates.get(&key) {
                 let aliased_node = alias_predicate
                     .expression
                     .node_ref(self.db)
@@ -1502,7 +1658,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         }
         let scope = self.current_scope();
         let use_id = self.use_def_maps[scope].record_use(place_id);
-        self.ast_ids.record_place_use(expr, scope, use_id, place_id);
+        self.nodes
+            .ast_ids
+            .record_place_use(expr, scope, use_id, place_id);
         use_id
     }
 
@@ -1631,11 +1789,13 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             // Loop headers are retrieved through the loop token.
             DefinitionNodeRef::LoopHeader(_) => {}
             DefinitionNodeRef::ImportStar(_) => {
-                self.ast_ids
+                self.nodes
+                    .ast_ids
                     .record_star_import_definition(node.key(), definition);
             }
             _ => {
                 let previous = self
+                    .nodes
                     .ast_ids
                     .record_single_definition(node.key(), definition);
                 debug_assert!(
@@ -2967,7 +3127,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         match pattern {
             ast::Pattern::MatchAs(pattern) => {
                 if let Some(name) = &pattern.name
-                    && let Some(definition) = self.ast_ids.definition(name.into())
+                    && let Some(definition) = self.nodes.ast_ids.definition(name.into())
                 {
                     let use_def = self.current_use_def_map();
                     bindings.extend(use_def.symbol_binding_definition_ids(symbol).filter(
@@ -3045,7 +3205,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             assigned_to.map(|assigned_to| AstNodeRef::new(self.module, assigned_to)),
             expression_kind,
         );
-        self.expressions_by_node
+        self.nodes
+            .expressions_by_node
             .insert(expression_node.into(), expression);
         expression
     }
@@ -3093,7 +3254,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             ))
         };
 
-        self.statements_by_node
+        self.nodes
+            .statements_by_node
             .insert(statement_node.into(), statement);
 
         statement
@@ -3126,7 +3288,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         ..
                     }) => (name, &None, default),
                 };
-                self.ast_ids.record_expression(name, self.current_scope());
+                self.nodes
+                    .ast_ids
+                    .record_expression(name, self.current_scope());
                 let symbol = self.add_symbol(name.id.clone());
                 // TODO create Definition for PEP 695 typevars
                 // note that the "bound" on the typevar is a totally different thing than whether
@@ -3278,7 +3442,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.flow_restore(included_path)
     }
 
-    fn declare_parameters(&mut self, parameters: &'ast ast::Parameters, parameter_only: bool) {
+    fn declare_parameters(
+        &mut self,
+        parameters: &'ast ast::Parameters,
+        mode: ParameterMode<'_, 'db>,
+    ) {
         let nodes = parameters
             .iter_non_variadic_params()
             .map(ParameterDefinitionNodeRef::Parameter)
@@ -3294,7 +3462,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     .as_deref()
                     .map(ParameterDefinitionNodeRef::VariadicKeywordParameter),
             );
-        if parameter_only {
+        if matches!(mode, ParameterMode::Stub) {
             let parameters = nodes
                 .map(|node| self.declare_stub_parameter(node))
                 .collect();
@@ -3302,7 +3470,18 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         } else {
             for node in nodes {
                 let symbol = self.add_symbol(node.parameter().name.id().clone());
-                self.add_definition(symbol.into(), node);
+                if let ParameterMode::Deferred(ast_ids) = mode {
+                    // The parameter belongs to the file index, outside the body's node range.
+                    // Reuse its tracked identity when installing its local binding/declaration.
+                    let key = DefinitionNodeRef::from(node).key();
+                    let definition = *ast_ids
+                        .definition(key)
+                        .expect("outlined parameter definition");
+                    debug_assert_eq!(definition.place(self.db), symbol.into());
+                    self.record_definition(symbol.into(), definition, None);
+                } else {
+                    self.add_definition(symbol.into(), node);
+                }
                 self.current_place_table_mut()
                     .symbol_mut(symbol)
                     .mark_parameter();
@@ -3431,7 +3610,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     AstNodeRef::new(self.module, target),
                     UnpackValue::new(unpackable.kind(), value),
                 );
-                self.unpacks_by_target.insert(target.into(), unpack);
+                self.nodes.unpacks_by_target.insert(target.into(), unpack);
                 Some(unpackable.as_current_assignment(Some(unpack)))
             }
             ast::Expr::Name(_)
@@ -3453,7 +3632,67 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         }
     }
 
-    pub(super) fn build(mut self) -> SemanticIndex<'db> {
+    /// Build only the requested function body. Its signature and enclosing scopes have
+    /// already been indexed, and the outline rules rule out nested scopes and writes to
+    /// enclosing scopes. In particular, this does not revisit neighbouring statements.
+    pub(super) fn build_deferred_body(
+        db: &'db dyn Db,
+        file: ProgramFile<'db>,
+        module: &'ast ParsedModuleRef,
+        base: &'ast SemanticIndexData<'db>,
+        scope: FileScopeId,
+    ) -> FunctionBodyIndex<'db> {
+        let body = base.deferred_body(scope).expect("deferred function scope");
+        let function = base.scopes[scope].node().expect_function().node(module);
+        let mut builder = Self::empty(
+            db,
+            file,
+            module,
+            AstIdsBuilder::for_nodes(body.first, body.last),
+        );
+        builder.scopes = ScopeStorage::Borrowed(&base.scopes);
+        builder.scope_ids_by_scope = ScopeStorage::Borrowed(&base.scope_ids_by_scope);
+        builder.place_tables = ScopeStorage::Body(scope, PlaceTableBuilder::default());
+        builder.use_def_maps =
+            ScopeStorage::Body(scope, Box::new(UseDefMapBuilder::new(ScopeKind::Function)));
+        builder.has_future_annotations = base.has_future_annotations;
+        let parent = base.scopes[scope]
+            .parent()
+            .expect("function has a parent scope");
+        builder.in_type_checking_block =
+            base.use_def_maps[parent].is_range_in_type_checking_block(function.range());
+        // Preserve the parent chain for method/receiver detection without allocating
+        // mutable place or flow tables for the module or class.
+        let ancestors: SmallVec<[FileScopeId; 3]> = AncestorsIter::new(&base.scopes, scope)
+            .map(|(id, _)| id)
+            .collect();
+        for id in ancestors.into_iter().rev() {
+            builder.enter_scope(id);
+        }
+        builder.declare_parameters(
+            &function.parameters,
+            ParameterMode::Deferred(&base.nodes.ast_ids),
+        );
+        // Discover members in normal evaluation order. Pre-registering the outline's
+        // receiver reads here would invalidate them on earlier assignments to the
+        // receiver, introducing bindings that a full visit would never create.
+        builder.current_first_parameter_name = function
+            .parameters
+            .iter_non_variadic_params()
+            .next()
+            .map(|first| first.parameter.name.id().as_str());
+        builder.visit_body(&function.body);
+        // Popping a normal file scope propagates captures and snapshots into its
+        // parents. This isolated body has no mutable parent and no nested scopes.
+        debug_assert_eq!(builder.current_scope(), scope);
+        FunctionBodyIndex {
+            place_table: Arc::new(builder.place_tables.into_body().finish()),
+            use_def_map: UseDefMapInterner::default().finish(builder.use_def_maps.into_body()),
+            nodes: builder.nodes.finish(),
+        }
+    }
+
+    pub(super) fn build(mut self) -> SemanticIndexData<'db> {
         self.visit_body(self.module.suite());
 
         // Pop the root scope
@@ -3463,24 +3702,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
         assert_eq!(&self.current_assignments, &[]);
 
-        let ast_ids = self.ast_ids.finish();
-
         let mut semantic_syntax_errors = self.semantic_syntax_errors.into_inner();
         semantic_syntax_errors.shrink_to_fit();
-        // Node indices follow source order, while semantic visitation may not.
-        self.annotations.sort_unstable();
-        let uses_by_collection = FrozenMap::from_entries(
-            self.uses_by_collection
-                .into_iter()
-                .map(|(definition, uses)| (definition, uses.into_boxed_slice()))
-                .collect(),
-        );
-
         let mut use_def_map_interner = UseDefMapInterner::default();
         let mut interned_place_tables: FxHashMap<u64, SmallVec<[Arc<PlaceTable>; 1]>> =
             FxHashMap::default();
         let place_tables = self
             .place_tables
+            .into_file()
             .into_iter()
             .map(|builder| {
                 let table = builder.finish();
@@ -3507,31 +3736,28 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             })
             .collect();
 
-        SemanticIndex {
+        let mut deferred_bodies = self.deferred_bodies.unwrap_or_default();
+        deferred_bodies.sort_unstable_by_key(|body| body.first);
+        SemanticIndexData {
+            nodes: self.nodes.finish(),
+            deferred_bodies: deferred_bodies.into_boxed_slice(),
             place_tables,
-            scopes: self.scopes.into(),
-            expressions_by_node: self.expressions_by_node,
-            unpacks_by_target: FrozenMap::from(self.unpacks_by_target),
-            statements_by_node: self.statements_by_node,
-            scope_ids_by_scope: self.scope_ids_by_scope.into(),
-            ast_ids,
+            scopes: self.scopes.into_file().into(),
+            scope_ids_by_scope: self.scope_ids_by_scope.into_file().into(),
             scopes_by_node: self.scopes_by_node,
             use_def_maps: self
                 .use_def_maps
+                .into_file()
                 .into_iter()
                 .map(|builder| use_def_map_interner.finish(builder))
                 .collect(),
             enclosing_lambda_statements: FrozenMap::from(self.enclosing_lambda_statements),
-            collections_by_use: FrozenMap::from(self.collections_by_use),
-            uses_by_collection,
             imported_modules: FrozenSet::from(self.imported_modules),
             has_future_annotations: self.has_future_annotations,
             enclosing_snapshots,
             semantic_syntax_errors,
             generator_functions: FrozenSet::from(self.generator_functions),
             async_comprehensions: FrozenSet::from(self.async_comprehensions),
-            annotations: self.annotations.into_boxed_slice(),
-            narrowing_alias_predicates: FrozenMap::from(self.alias_predicates),
         }
     }
 
@@ -3557,7 +3783,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             expr,
             ast::Expr::Name(_) | ast::Expr::Attribute(_) | ast::Expr::Subscript(_)
         ) {
-            self.ast_ids.record_expression(expr, self.current_scope());
+            self.nodes
+                .ast_ids
+                .record_expression(expr, self.current_scope());
         }
 
         match expr {
@@ -3580,7 +3808,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     // Names have no children. Borrow the AST name and clone it only when it
                     // becomes a new symbol in this scope.
                     if !access.is_use() {
-                        self.ast_ids.record_expression(expr, self.current_scope());
+                        self.nodes
+                            .ast_ids
+                            .record_expression(expr, self.current_scope());
                     }
                     let can_raise = self.name_access_can_raise(name, access);
                     self.record_exception_checkpoint_if(can_raise);
@@ -3625,7 +3855,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     // must exist before we register the parent/member associations.
                     walk_expr(self, expr);
                     if place.is_none() || !access.is_use() {
-                        self.ast_ids.record_expression(expr, self.current_scope());
+                        self.nodes
+                            .ast_ids
+                            .record_expression(expr, self.current_scope());
                     }
                     self.record_exception_checkpoint();
                     let Some(place) = place else { return };
@@ -3963,6 +4195,69 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         }
     }
 
+    /// Defaults and annotations have already been indexed in the enclosing scope.
+    /// Outline isolated bodies so their local state can be built on demand.
+    fn function_outline(
+        &self,
+        function: &'ast ast::StmtFunctionDef,
+        body: &'ast [ast::Stmt],
+        first_parameter_name: Option<&'ast str>,
+    ) -> Option<FunctionOutline> {
+        self.deferred_bodies.as_ref()?;
+        // Protocol checks can query the expression in a lone raise to see whether
+        // it raises NotImplementedError.
+        if !function.decorator_list.is_empty() || matches!(body, [ast::Stmt::Raise(_)]) {
+            return None;
+        }
+        let parent = &self.scopes[self.current_scope()];
+        let method =
+            parent.kind().is_class() && parent.parent().is_some_and(FileScopeId::is_global);
+        if !self.current_scope().is_global() && !method {
+            return None;
+        }
+        let constructor = matches!(function.name.as_str(), "__init__" | "__new__");
+        if method && ast::helpers::is_dunder(function.name.as_str()) && !constructor {
+            return None;
+        }
+
+        let class_places = method.then(|| self.current_place_table());
+        outline_body(body, class_places, first_parameter_name)
+    }
+
+    fn record_deferred_body(&mut self, function: &ast::StmtFunctionDef) {
+        // The parsed module indexes nodes in source-order preorder, with a function's
+        // body last. Starting at the last statement, all remaining descendants start
+        // before the end of the function and all subsequent nodes start at or after it.
+        // Find that boundary without walking the body a second time.
+        let first = function.body.first().unwrap().node_index().load();
+        let mut last = function
+            .body
+            .last()
+            .unwrap()
+            .node_index()
+            .load()
+            .as_u32()
+            .unwrap();
+        let mut end = u32::try_from(self.module.node_count()).unwrap();
+        while last + 1 < end {
+            let mid = last + (end - last) / 2;
+            if self.module.get_by_index(NodeIndex::from(mid)).start() < function.end() {
+                last = mid;
+            } else {
+                end = mid;
+            }
+        }
+        let scope = self.current_scope();
+        self.deferred_bodies
+            .as_mut()
+            .expect("outlining enabled")
+            .push(DeferredBody {
+                scope,
+                first,
+                last: NodeIndex::from(last),
+            });
+    }
+
     fn visit_stmt_impl(&mut self, stmt: &'ast ast::Stmt) {
         self.with_semantic_checker(|semantic, context| semantic.visit_stmt(stmt, context));
 
@@ -4013,22 +4308,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             builder.visit_annotation(returns);
                         }
 
-                        let can_outline = match builder.function_body_outlining {
-                            FunctionBodyOutlining::Disabled => false,
-                            FunctionBodyOutlining::AnnotatedOnly => returns.is_some(),
-                            FunctionBodyOutlining::IncludeUnannotated => true,
-                        };
-                        let parent = &builder.scopes[builder.current_scope()];
-                        let ordinary_method = can_outline
-                            && parent.kind().is_class()
-                            && parent.parent().is_some_and(FileScopeId::is_global)
-                            && !ast::helpers::is_dunder(name.id.as_str());
-                        let ordinary_function = can_outline
-                            && (builder.current_scope().is_global() || ordinary_method)
-                            && decorator_list.is_empty()
-                            && !function_def.is_async;
-                        builder.push_scope(NodeWithScopeRef::Function(function_def));
-
                         // A leading docstring does not change any bindings. In the full
                         // index, still record its scope and statement range.
                         let rest = ast::helpers::body_without_leading_docstring(body);
@@ -4039,25 +4318,39 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             .next()
                             .map(|first_param| first_param.parameter.name.id().as_str());
 
-                        // Defaults and annotations have already been indexed in the enclosing
-                        // scope. Protocol checks can still query the expression in a lone
-                        // raise to see whether it raises NotImplementedError.
-                        if ordinary_function
-                            && !parameter_only
-                            && !matches!(rest, [ast::Stmt::Raise(_)])
-                            && let Some(reads) =
-                                outlined_receiver_reads(rest, ordinary_method, first_parameter_name)
-                        {
+                        let outline = if parameter_only {
+                            None
+                        } else {
+                            builder.function_outline(function_def, rest, first_parameter_name)
+                        };
+                        builder.push_scope(NodeWithScopeRef::Function(function_def));
+                        if let Some(outline) = outline {
+                            if outline.is_generator {
+                                builder.generator_functions.insert(builder.current_scope());
+                            }
                             // The shared parameter-only layout has no use-def entries for
                             // members. Give each read an unbound, undeclared place so class
                             // queries can look up its definitions alongside other methods.
-                            builder.declare_parameters(parameters, reads.is_empty());
-                            for member in reads {
+                            builder.record_deferred_body(function_def);
+                            let mode = if outline.receiver_reads.is_empty() {
+                                ParameterMode::Stub
+                            } else {
+                                ParameterMode::Full
+                            };
+                            builder.declare_parameters(parameters, mode);
+                            for member in outline.receiver_reads {
                                 builder.add_place(PlaceExpr::Member(member));
                             }
                             return builder.pop_scope();
                         }
-                        builder.declare_parameters(parameters, parameter_only);
+                        builder.declare_parameters(
+                            parameters,
+                            if parameter_only {
+                                ParameterMode::Stub
+                            } else {
+                                ParameterMode::Full
+                            },
+                        );
 
                         std::mem::swap(
                             &mut builder.current_first_parameter_name,
@@ -4122,7 +4415,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 // done on the `Identifier` node as opposed to `ExprName` because that's what the
                 // AST uses.
                 let use_id = self.current_use_def_map_mut().record_use(symbol.into());
-                self.ast_ids.record_other_use(name, use_id);
+                self.nodes.ast_ids.record_other_use(name, use_id);
 
                 self.add_definition(symbol.into(), function_def);
                 self.mark_symbol_used(symbol);
@@ -4193,7 +4486,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     }
 
                     let (symbol_name, is_reexported) = if let Some(asname) = &alias.asname {
-                        self.ast_ids.record_expression(asname, self.current_scope());
+                        self.nodes
+                            .ast_ids
+                            .record_expression(asname, self.current_scope());
                         (asname.id.clone(), asname.id == alias.name.id)
                     } else {
                         (Name::new(alias.name.id.split('.').next().unwrap()), false)
@@ -4293,7 +4588,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     self.record_exception_checkpoint();
 
                     if &alias.name == "*" {
-                        self.ast_ids.register_star_import(alias.into());
+                        self.nodes.ast_ids.register_star_import(alias.into());
 
                         if found_star {
                             continue;
@@ -4386,7 +4681,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     }
 
                     let (symbol_name, is_reexported) = if let Some(asname) = &alias.asname {
-                        self.ast_ids.record_expression(asname, self.current_scope());
+                        self.nodes
+                            .ast_ids
+                            .record_expression(asname, self.current_scope());
                         // It's re-exported if it's `from ... import x as x`
                         (&asname.id, asname.id == alias.name.id)
                     } else {
@@ -4870,6 +5167,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         }
                         let context_expr = &item.context_expr;
                         let expression = self
+                            .nodes
                             .expressions_by_node
                             .get(&ExpressionNodeKey::from(context_expr))
                             .copied()
@@ -5045,7 +5343,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         })?;
                         Some((
                             place,
-                            self.ast_ids
+                            self.nodes
+                                .ast_ids
                                 .try_scoped_use(self.current_scope(), expression),
                         ))
                     })
@@ -5072,7 +5371,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     .and_then(|place| self.current_place_table().place_id((&place).into()));
                 let places = self.current_place_table();
                 let scope = self.current_scope();
-                let ast_ids = &self.ast_ids;
+                let ast_ids = &self.nodes.ast_ids;
                 let mut sequence_subject_targets =
                     SmallVec::<[(ScopedPlaceId, ScopedUseId, ExpressionNodeKey); 2]>::new();
                 let mut subject_elements: Vec<&ast::Expr> = match subject.as_ref() {
@@ -5493,7 +5792,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 names,
             }) => {
                 for name in names {
-                    self.ast_ids.record_expression(name, self.current_scope());
+                    self.nodes
+                        .ast_ids
+                        .record_expression(name, self.current_scope());
                     let symbol_id = self.add_symbol(name.id.clone());
                     let symbol = self.current_place_table().symbol(symbol_id);
                     // Check whether the variable has already been accessed in this scope.
@@ -5547,7 +5848,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 names,
             }) => {
                 for name in names {
-                    self.ast_ids.record_expression(name, self.current_scope());
+                    self.nodes
+                        .ast_ids
+                        .record_expression(name, self.current_scope());
                     let symbol_id = self.add_symbol(name.id.clone());
                     let symbol = self.current_place_table().symbol(symbol_id);
                     // Check whether the variable has already been accessed in this scope.
@@ -5711,7 +6014,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
 impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
     fn visit_annotation(&mut self, expression: &'ast ast::Expr) {
-        self.annotations.push(expression.node_index().load());
+        self.nodes.annotations.push(expression.node_index().load());
         self.visit_expr(expression);
     }
 
@@ -5751,12 +6054,14 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
                 continue;
             }
 
-            self.uses_by_collection
+            self.nodes
+                .uses_by_collection
                 .entry(collection_def)
                 .or_default()
                 .push((standalone_statement, use_expression));
 
-            self.collections_by_use
+            self.nodes
+                .collections_by_use
                 .insert(use_expression, collection_def);
         }
     }
@@ -5799,7 +6104,7 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
 
         let use_id =
             self.use_def_maps[current_scope].record_multi_use(member_places.into_iter().flatten());
-        self.ast_ids.record_other_use(keyword, use_id);
+        self.nodes.ast_ids.record_other_use(keyword, use_id);
     }
 
     fn visit_expr(&mut self, expr: &'ast ast::Expr) {

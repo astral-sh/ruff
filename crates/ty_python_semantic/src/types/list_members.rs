@@ -599,7 +599,7 @@ impl<'db> AllMembers<'db> {
         self.extend_with_slot_members(db, env, ty, class_literal);
 
         for function_scope_id in attribute_scopes(db, class_body_scope) {
-            for place_expr in index.place_table(function_scope_id).members() {
+            for place_expr in index.outline_place_table(function_scope_id).members() {
                 let Some(name) = place_expr.as_instance_attribute() else {
                     continue;
                 };

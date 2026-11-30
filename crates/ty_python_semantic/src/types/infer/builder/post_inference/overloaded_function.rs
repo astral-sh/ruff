@@ -37,7 +37,7 @@ pub(crate) fn check_overloaded_function<'db>(
     ty: Type<'db>,
     definition: Definition<'db>,
     scope: &NodeWithScopeKind,
-    index: &SemanticIndex<'db>,
+    index: SemanticIndex<'db>,
     seen_overloaded_places: &mut FxHashSet<ScopedPlaceId>,
     seen_public_functions: &mut FxHashSet<FunctionType<'db>>,
 ) {

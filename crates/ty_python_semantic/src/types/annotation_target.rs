@@ -34,7 +34,7 @@ pub fn is_valid_annotation_target(db: &dyn Db, file: ProgramFile, target: &ast::
 /// Whether this method can initialize a `Final` instance attribute of its defining class.
 pub(super) fn is_final_attribute_initializer(
     db: &dyn Db,
-    index: &SemanticIndex,
+    index: SemanticIndex,
     method: &ast::StmtFunctionDef,
 ) -> bool {
     match method.name.as_str() {
@@ -56,7 +56,7 @@ pub(super) fn is_final_attribute_initializer(
 /// parameter, so check whether the enclosing function has an implicit receiver.
 pub(super) fn is_instance_attribute_assignment(
     db: &dyn Db,
-    index: &SemanticIndex,
+    index: SemanticIndex,
     scope: ScopeId,
     target: &ast::ExprAttribute,
 ) -> bool {
@@ -85,7 +85,7 @@ pub(super) fn is_instance_attribute_assignment(
 /// ```
 pub(super) fn receiver_method_scope(
     db: &dyn Db,
-    index: &SemanticIndex,
+    index: SemanticIndex,
     scope: ScopeId,
     receiver: &ast::ExprName,
 ) -> Option<FileScopeId> {

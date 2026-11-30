@@ -55,7 +55,7 @@ fn should_consider_definition(kind: &DefinitionKind<'_>) -> bool {
 /// A module-level walrus, or one declared `global` or `nonlocal` in its containing
 /// function, is not a local binding and must not receive an unused-binding diagnostic.
 fn comprehension_named_expression_is_local(
-    index: &SemanticIndex<'_>,
+    index: SemanticIndex<'_>,
     comprehension_scope: FileScopeId,
     name: &str,
 ) -> bool {
@@ -76,7 +76,7 @@ fn comprehension_named_expression_is_local(
 
 fn function_scope_is_overload_declaration(
     db: &dyn Db,
-    index: &SemanticIndex<'_>,
+    index: SemanticIndex<'_>,
     file_scope_id: FileScopeId,
 ) -> bool {
     let scope = index.scope(file_scope_id);

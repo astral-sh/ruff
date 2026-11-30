@@ -54,12 +54,13 @@ pub struct PlaceUse {
 pub(super) struct AstIdsBuilder<'db> {
     definitions: IndexVec<NodeDefinitionId, Definition<'db>>,
     star_import_definitions: FxHashMap<DefinitionNodeKey, Vec<Definition<'db>>>,
+    /// Root AST node index corresponding to the first row.
+    first_node: u32,
     root: Box<[NodeIds]>,
 }
 
-fn root_index(node: ast::NodeIndex) -> usize {
-    node.as_u32()
-        .expect("expected an indexed node from the root AST") as usize
+fn relative_index(node: ast::NodeIndex, first_node: u32) -> Option<usize> {
+    Some(node.as_u32()?.checked_sub(first_node)? as usize)
 }
 
 impl<'db> AstIdsBuilder<'db> {
@@ -69,7 +70,9 @@ impl<'db> AstIdsBuilder<'db> {
         key: DefinitionNodeKey,
         definition: Definition<'db>,
     ) -> Option<Definition<'db>> {
-        let row = &mut self.root[root_index(key.index())];
+        let index = relative_index(key.index(), self.first_node)
+            .expect("expected a node in the indexed range");
+        let row = &mut self.root[index];
         if let Some(id) = row.definition {
             return Some(std::mem::replace(&mut self.definitions[id], definition));
         }
@@ -97,20 +100,37 @@ impl<'db> AstIdsBuilder<'db> {
     }
 
     pub(super) fn definition(&self, key: DefinitionNodeKey) -> Option<&Definition<'db>> {
-        let row = &self.root[root_index(key.index())];
+        let row = self
+            .root
+            .get(relative_index(key.index(), self.first_node)?)?;
         Some(&self.definitions[row.definition?])
     }
 
     pub(super) fn with_node_count(node_count: usize) -> Self {
+        Self::with_offset(0, node_count)
+    }
+
+    /// Index only the inclusive range of root AST nodes belonging to a deferred body.
+    pub(super) fn for_nodes(first: ast::NodeIndex, last: ast::NodeIndex) -> Self {
+        let first = first.as_u32().expect("expected an indexed first node");
+        let last = last.as_u32().expect("expected an indexed last node");
+        assert!(first <= last, "expected a non-empty node range");
+        Self::with_offset(first, (last - first + 1) as usize)
+    }
+
+    fn with_offset(first_node: u32, node_count: usize) -> Self {
         Self {
             definitions: IndexVec::new(),
             star_import_definitions: FxHashMap::default(),
+            first_node,
             root: vec![NodeIds::default(); node_count].into_boxed_slice(),
         }
     }
 
     fn entry(&mut self, node: ast::NodeIndex) -> &mut NodeIds {
-        &mut self.root[root_index(node)]
+        let index =
+            relative_index(node, self.first_node).expect("expected a node in the indexed range");
+        &mut self.root[index]
     }
 
     pub(super) fn record_expression(&mut self, expr: &impl HasTrackedScope, scope: FileScopeId) {
@@ -150,7 +170,7 @@ impl<'db> AstIdsBuilder<'db> {
         key: impl Into<ExpressionNodeKey>,
     ) -> Option<ScopedUseId> {
         let node = key.into().index();
-        let row = &self.root[root_index(node)];
+        let row = self.root.get(relative_index(node, self.first_node)?)?;
         row.use_id.filter(|_| row.scope == Some(scope))
     }
 
@@ -176,7 +196,7 @@ impl<'db> AstIdsBuilder<'db> {
         let mut use_ids = Vec::new();
         let mut places_plus_one = Vec::new();
         let mut scopes = Vec::new();
-        for (first_node, rows) in (0_u32..)
+        for (first_node, rows) in (self.first_node..)
             .step_by(NODES_PER_PAGE)
             .zip(self.root.chunks(NODES_PER_PAGE))
         {
@@ -210,6 +230,7 @@ impl<'db> AstIdsBuilder<'db> {
             });
         }
         AstIds {
+            first_node: self.first_node,
             pages: pages.into_boxed_slice(),
             definitions: definitions.into_boxed_slice(),
             non_single_star_imports: FrozenMap::from_entries(non_single_star_imports),
@@ -266,6 +287,8 @@ impl ScopeRange {
 
 #[derive(Debug, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct AstIds<'db> {
+    /// The first bit of the first page represents this root AST node.
+    first_node: u32,
     pages: Box<[NodePage]>,
     definitions: Box<[Definition<'db>]>,
     /// Wildcard imports that bind zero or multiple names.
@@ -290,7 +313,7 @@ fn packed_index(node: usize, mask: u64, first: u32) -> Option<usize> {
 
 impl<'db> AstIds<'db> {
     pub(super) fn definition(&self, key: DefinitionNodeKey) -> Option<&Definition<'db>> {
-        let node = key.index().as_u32()? as usize;
+        let node = relative_index(key.index(), self.first_node)?;
         let page = self.pages.get(node / NODES_PER_PAGE)?;
         let index = packed_index(node, page.definition_mask, page.first_definition)?;
         Some(&self.definitions[index])
@@ -303,13 +326,13 @@ impl<'db> AstIds<'db> {
     }
 
     fn use_index(&self, node: ast::NodeIndex) -> Option<usize> {
-        let node = node.as_u32()? as usize;
+        let node = relative_index(node, self.first_node)?;
         let page = self.pages.get(node / NODES_PER_PAGE)?;
         packed_index(node, page.use_mask, page.first_use)
     }
 
     fn scope_at(&self, node: ast::NodeIndex) -> Option<FileScopeId> {
-        let page_index = node.as_u32()? as usize / NODES_PER_PAGE;
+        let page_index = relative_index(node, self.first_node)? / NODES_PER_PAGE;
         let end = self.pages.get(page_index)?.scope_count as usize;
         // A range started on an earlier page may extend across the boundary.
         let start = page_index.checked_sub(1).map_or(0, |previous| {
@@ -354,8 +377,15 @@ impl<'db> AstIds<'db> {
     }
 }
 
-fn ast_ids<'db>(db: &'db dyn Db, file: ProgramFile<'db>) -> &'db AstIds<'db> {
-    semantic_index(db, file).ast_ids()
+fn scoped_use_id<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+    key: impl Into<ExpressionNodeKey>,
+) -> ScopedUseId {
+    let key = key.into();
+    semantic_index(db, file)
+        .ast_ids_for_node(key.index())
+        .use_id(key)
 }
 
 /// Uniquely identifies a use of a name in a [`crate::FileScopeId`].
@@ -370,8 +400,7 @@ pub trait HasScopedUseId {
 
 impl HasScopedUseId for ast::Identifier {
     fn scoped_use_id(&self, db: &dyn Db, file: ProgramFile<'_>) -> ScopedUseId {
-        let ast_ids = ast_ids(db, file);
-        ast_ids.use_id(self)
+        scoped_use_id(db, file, self)
     }
 }
 
@@ -398,15 +427,13 @@ impl HasScopedUseId for ast::ExprSubscript {
 
 impl HasScopedUseId for ast::Keyword {
     fn scoped_use_id(&self, db: &dyn Db, file: ProgramFile<'_>) -> ScopedUseId {
-        let ast_ids = ast_ids(db, file);
-        ast_ids.use_id(self)
+        scoped_use_id(db, file, self)
     }
 }
 
 impl HasScopedUseId for ast::ExprRef<'_> {
     fn scoped_use_id(&self, db: &dyn Db, file: ProgramFile<'_>) -> ScopedUseId {
-        let ast_ids = ast_ids(db, file);
-        ast_ids.use_id(*self)
+        scoped_use_id(db, file, *self)
     }
 }
 
@@ -431,7 +458,7 @@ pub(crate) mod node_key {
     pub struct ExpressionNodeKey(NodeKey);
 
     impl ExpressionNodeKey {
-        pub(super) fn index(self) -> ast::NodeIndex {
+        pub(crate) fn index(self) -> ast::NodeIndex {
             self.0.index()
         }
     }
@@ -529,5 +556,37 @@ mod tests {
         assert_eq!(lookup(192), Some(3));
         assert_eq!(lookup(193), None);
         assert_eq!(lookup(256), None);
+    }
+
+    #[test]
+    fn body_ids_across_unaligned_pages() {
+        let mut builder = AstIdsBuilder::for_nodes(1003u32.into(), 1132u32.into());
+        let first = FileScopeId::from_usize(1);
+        let second = FileScopeId::from_usize(2);
+        for (use_id, node) in [1067u32, 1003, 1066, 1132].into_iter().enumerate() {
+            let row = builder.entry(node.into());
+            row.scope = Some(if node == 1132 { second } else { first });
+            row.use_id = Some(ScopedUseId::from_usize(use_id));
+        }
+        let ids = builder.finish();
+        assert_eq!(ids.pages.len(), 3);
+        let lookup = |node: u32| {
+            ids.use_index(node.into())
+                .map(|index| ids.use_ids.get(index).as_u32())
+        };
+        assert_eq!(lookup(1002), None);
+        assert_eq!(lookup(1003), Some(1));
+        assert_eq!(lookup(1065), None);
+        assert_eq!(lookup(1066), Some(2));
+        assert_eq!(lookup(1067), Some(0));
+        assert_eq!(lookup(1132), Some(3));
+        assert_eq!(lookup(1133), None);
+
+        assert_eq!(ids.scope_at(1002u32.into()), None);
+        assert_eq!(ids.scope_at(1003u32.into()), Some(first));
+        assert_eq!(ids.scope_at(1067u32.into()), Some(first));
+        assert_eq!(ids.scope_at(1068u32.into()), None);
+        assert_eq!(ids.scope_at(1132u32.into()), Some(second));
+        assert_eq!(ids.scope_at(1133u32.into()), None);
     }
 }

@@ -487,10 +487,10 @@ fn definitions_for_attribute_in_class_hierarchy<'db>(
 
         for function_scope_id in attribute_scopes(db, class_scope) {
             if let Some(place_id) = index
-                .place_table(function_scope_id)
+                .outline_place_table(function_scope_id)
                 .member_id_by_instance_attribute_name(attribute_name)
             {
-                let use_def = index.use_def_map(function_scope_id);
+                let use_def = index.outline_use_def_map(function_scope_id);
                 let resolved_in_scope = resolve_reachable_definitions(
                     db,
                     env,

@@ -109,12 +109,12 @@ impl FileScopeId {
         semantic_index(db, file).scope_id(self)
     }
 
-    pub fn is_generator_function(self, index: &SemanticIndex) -> bool {
-        index.generator_functions.contains(&self)
+    pub fn is_generator_function(self, index: SemanticIndex) -> bool {
+        index.data.generator_functions.contains(&self)
     }
 
-    pub fn is_async_comprehension(self, index: &SemanticIndex) -> bool {
-        index.async_comprehensions.contains(&self)
+    pub fn is_async_comprehension(self, index: SemanticIndex) -> bool {
+        index.data.async_comprehensions.contains(&self)
     }
 }
 
