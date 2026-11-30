@@ -34,8 +34,8 @@ use ty_python_core::definition::docstring_from_body;
 use ty_python_core::platform::PythonPlatform;
 use ty_python_core::scope::ScopeId;
 use ty_python_core::{
-    BindingWithConstraints, DeclarationsIterator, FileScopeId, receiver_attribute_places,
-    semantic_index,
+    BindingWithConstraints, DeclarationsIterator, FileScopeId, FunctionBodyOutlining,
+    receiver_attribute_places, semantic_index,
 };
 pub use ty_site_packages::{
     PythonEnvironment, PythonVersionFileSource, PythonVersionSource, PythonVersionWithSource,
@@ -127,6 +127,17 @@ pub struct AnalysisSettings {
     pub allowed_unresolved_imports: ModuleGlobSet,
 
     pub replace_imports_with_any: ModuleGlobSet,
+}
+
+impl AnalysisSettings {
+    /// Which function bodies a one-shot check can omit from an unchecked file's index.
+    /// Inferring an unannotated return type requires the body even if only the caller is checked.
+    pub fn function_body_outlining(&self) -> FunctionBodyOutlining {
+        match self.return_type_inference {
+            ReturnTypeInference::Always => FunctionBodyOutlining::AnnotatedOnly,
+            ReturnTypeInference::Never => FunctionBodyOutlining::IncludeUnannotated,
+        }
+    }
 }
 
 impl Default for AnalysisSettings {

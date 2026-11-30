@@ -35,6 +35,8 @@ mod config;
 mod db;
 mod external_dependencies;
 
+const PROJECT_ROOT: &str = "/src";
+
 /// If set to a value other than "0", runs tests that include external dependencies.
 const MDTEST_EXTERNAL: &str = "MDTEST_EXTERNAL";
 
@@ -126,7 +128,7 @@ fn run_test(
         }
     }
 
-    let project_root = SystemPathBuf::from("/src");
+    let project_root = SystemPathBuf::from(PROJECT_ROOT);
     db.create_directory_all(&project_root)
         .expect("Creating the project root to succeed");
     db.files()
