@@ -1528,6 +1528,26 @@ def _(value: Any):
     reveal_type(Person.__init__)  # revealed: (self: Person, /, id: int, name: str) -> None
 ```
 
+In the following example, both overloads match because the default has type `Any`. They return
+different types, but `kw_only=True` still makes `id` a keyword-only parameter.
+
+```py
+@overload
+def field_with_default(*, default: int, kw_only: bool) -> int: ...
+@overload
+def field_with_default(*, default: str, kw_only: bool) -> str: ...
+def field_with_default(*, default: Any, kw_only: bool) -> Any: ...
+
+@dataclass_transform(field_specifiers=(field_with_default,))
+class ModelWithDefault: ...
+
+def _(value: Any):
+    class Person(ModelWithDefault):
+        id: int | str = field_with_default(default=value, kw_only=True)
+
+    reveal_type(Person.__init__)  # revealed: (self: Person, /, *, id: int | str = ...) -> None
+```
+
 When matching overloads disagree about field options, we treat the field-specifier as providing a
 default value:
 
