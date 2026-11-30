@@ -52,6 +52,10 @@ pub(crate) fn check_tokens(
         pylint::rules::empty_comments(context, comment_ranges, locator, indexer);
     }
 
+    if context.is_rule_enabled(Rule::RedundantCellDelimiter) && source_type.is_py_file() {
+        ruff::rules::redundant_cell_delimiter(context, locator.contents(), indexer);
+    }
+
     if context.is_rule_enabled(Rule::AmbiguousUnicodeCharacterComment) {
         for range in comment_ranges {
             ruff::rules::ambiguous_unicode_character_comment(context, locator, range);
