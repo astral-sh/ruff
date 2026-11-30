@@ -7,7 +7,7 @@ ty defines and respects the following environment variables:
 Path to a `ty.toml` configuration file to use.
 
 When set, ty will use this file for configuration instead of
-discovering configuration files automatically.
+discovering project configuration files automatically.
 
 Equivalent to the `--config-file` command-line argument.
 

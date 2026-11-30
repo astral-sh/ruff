@@ -88,8 +88,9 @@ pub(crate) struct CheckCommand {
 
     /// Run the command within the given project directory.
     ///
-    /// All `pyproject.toml` files will be discovered by walking up the directory tree from the given project directory,
-    /// as will the project's virtual environment (`.venv`) unless the `venv-path` option is set.
+    /// `pyproject.toml` and `ty.toml` files will be discovered by walking up the directory tree from the given project
+    /// directory; once one is found, it is assumed to be the project root. If a project root is discovered and a virtual
+    /// environment exists at `<project_root>/.venv`, it may be selected as the Python environment for the project.
     ///
     /// Other command-line arguments (such as relative paths) will be resolved relative to the current working directory.
     #[arg(long, value_name = "PROJECT")]
@@ -133,8 +134,8 @@ pub(crate) struct CheckCommand {
     /// ty will try the following techniques in order of preference to determine a value:
     /// 1. Check for the `project.requires-python` setting in a `pyproject.toml` file
     ///    and use the minimum version from the specified range
-    /// 2. Check for an activated or configured Python environment
-    ///    and attempt to infer the Python version of that environment
+    /// 2. Try to infer the version from the configured or automatically discovered Python environment.
+    ///    This will often be either a project-local `.venv` or a system interpreter on `PATH`.
     /// 3. Fall back to the latest stable Python version supported by ty (see `ty check --help` output)
     #[arg(long, value_name = "VERSION", alias = "target-version", value_enum)]
     python_version: Option<PythonVersion>,
