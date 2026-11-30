@@ -243,7 +243,10 @@ impl<'src> TokenSource<'src> {
             assert_eq!(last.kind(), TokenKind::EndOfFile);
         }
 
-        self.tokens.shrink_to_fit();
+        // Avoid a reallocation when the buffer is already close to its final size.
+        if self.tokens.capacity() - self.tokens.len() > self.tokens.len() / 8 {
+            self.tokens.shrink_to_fit();
+        }
 
         (self.tokens, self.lexer.finish())
     }
@@ -256,18 +259,16 @@ pub(crate) struct TokenSourceCheckpoint {
 
 /// Allocates a token buffer with a capacity intended to skip early grows.
 fn allocate_tokens_vec(contents: &str) -> Vec<Token> {
-    // In sampled ruff-ecosystem projects, about three quarters of Python files contain at least
-    // one token per eight source bytes. Intentionally underestimate the final token count to avoid
-    // over-reserving for token-sparse files.
-    const BYTES_PER_PREALLOCATED_TOKEN: usize = 8;
+    // Many Python files have around five or six source bytes per token. Reserve
+    // close to the expected final length so those files need no geometric growth.
+    const BYTES_PER_TOKEN: usize = 5;
     const MIN_INITIAL_CAPACITY: usize = 128;
 
-    let capacity_hint = contents.len() / BYTES_PER_PREALLOCATED_TOKEN;
+    let capacity_hint = contents.len() / BYTES_PER_TOKEN;
     if capacity_hint < MIN_INITIAL_CAPACITY {
         return Vec::new();
     }
 
-    // Stay on a power-of-two bucket so that later geometric growth does not preserve an
-    // arbitrary capacity offset.
-    Vec::with_capacity(capacity_hint.isolate_highest_one())
+    // Bound speculative allocation for huge files dominated by strings or comments.
+    Vec::with_capacity(capacity_hint.min(64 * 1024))
 }
