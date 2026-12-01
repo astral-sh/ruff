@@ -142,3 +142,30 @@ def extra_after_indented_heading(value):
     """
     return value
 ```
+
+## Google-style section headings
+
+A heading inside a parameter description keeps the list open. A heading aligned with `Args:` ends it.
+
+```toml
+lint.preview = true
+lint.select = ["DOC102"]
+lint.pydocstyle.convention = "google"
+```
+
+```py
+def f(value):
+    # error: [extraneous-docstring-parameter] "parameter `extra`"
+    """Process a value.
+
+    Args:
+        value: The input value.
+            Provenance:
+                A row from a CSV file.
+        extra: An extra parameter.
+
+    Provenance:
+        source: A CSV file.
+    """
+    return value
+```

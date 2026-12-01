@@ -1,5 +1,6 @@
 use itertools::Itertools;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
+use ruff_python_ast::docstrings::leading_space;
 use ruff_python_ast::helpers::{map_callable, map_subscript};
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::visitor::Visitor;
@@ -557,6 +558,7 @@ impl<'a> ParametersSection<'a> {
             parameters: parse_parameters(
                 section.following_lines_str(),
                 section.following_range().start(),
+                leading_space(section.summary_line()).len(),
                 style,
             ),
             range: section.section_name_range(),
@@ -604,13 +606,16 @@ impl<'a> DocstringSections<'a> {
 fn parse_parameters(
     content: &str,
     content_start: TextSize,
+    heading_indent: usize,
     style: Option<SectionStyle>,
 ) -> Vec<ParameterEntry<'_>> {
     match style {
-        Some(SectionStyle::Google) => parse_parameters_google(content, content_start),
+        Some(SectionStyle::Google) => {
+            parse_parameters_google(content, content_start, heading_indent)
+        }
         Some(SectionStyle::Numpy) => parse_parameters_numpy(content, content_start),
         None => {
-            let entries = parse_parameters_google(content, content_start);
+            let entries = parse_parameters_google(content, content_start, heading_indent);
             if entries.is_empty() {
                 parse_parameters_numpy(content, content_start)
             } else {
@@ -627,13 +632,17 @@ fn parse_parameters(
 ///     a (int): The first number to add.
 ///     b (int): The second number to add.
 /// ```
-fn parse_parameters_google(content: &str, content_start: TextSize) -> Vec<ParameterEntry<'_>> {
+fn parse_parameters_google(
+    content: &str,
+    content_start: TextSize,
+    heading_indent: usize,
+) -> Vec<ParameterEntry<'_>> {
     let mut entries: Vec<ParameterEntry> = Vec::new();
     // Find first entry to determine indentation
     let Some(first_arg) = content.lines().next() else {
         return entries;
     };
-    let indentation = &first_arg[..first_arg.len() - first_arg.trim_start().len()];
+    let indentation = leading_space(first_arg);
 
     let mut current_pos = TextSize::ZERO;
     for line in content.lines() {
@@ -665,6 +674,9 @@ fn parse_parameters_google(content: &str, content_start: TextSize) -> Vec<Parame
                     }
                 }
             }
+        } else if line.trim_end().ends_with(':') && leading_space(line).len() == heading_indent {
+            // An unknown heading aligned with `Args:` also ends the parameter list.
+            break;
         }
     }
     entries
