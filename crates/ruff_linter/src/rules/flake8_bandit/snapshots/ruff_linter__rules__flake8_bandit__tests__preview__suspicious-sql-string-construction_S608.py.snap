@@ -1,0 +1,69 @@
+---
+source: crates/ruff_linter/src/rules/flake8_bandit/mod.rs
+---
+--- Linter settings ---
+-linter.preview = disabled
++linter.preview = enabled
+
+--- Summary ---
+Removed: 5
+Added: 0
+
+--- Removed ---
+S608 Possible SQL injection vector through string-based query construction
+   --> S608.py:185:16
+    |
+183 | # https://github.com/astral-sh/ruff/issues/13103
+184 | # Messages that merely contain SQL keywords (only flagged outside preview)
+185 | logger.warning(f"The linked role <{role}> has been delete from the guild {guild}")
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+186 | message = f"Please replace NA values with {foo}."
+187 | raise ValueError(f"Please select a value from the list of possible variants: {variants}.")
+    |
+
+
+S608 Possible SQL injection vector through string-based query construction
+   --> S608.py:186:11
+    |
+184 | # Messages that merely contain SQL keywords (only flagged outside preview)
+185 | logger.warning(f"The linked role <{role}> has been delete from the guild {guild}")
+186 | message = f"Please replace NA values with {foo}."
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+187 | raise ValueError(f"Please select a value from the list of possible variants: {variants}.")
+188 | message = "Please select a value from %s." % options
+    |
+
+
+S608 Possible SQL injection vector through string-based query construction
+   --> S608.py:187:18
+    |
+185 | logger.warning(f"The linked role <{role}> has been delete from the guild {guild}")
+186 | message = f"Please replace NA values with {foo}."
+187 | raise ValueError(f"Please select a value from the list of possible variants: {variants}.")
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+188 | message = "Please select a value from %s." % options
+189 | message = "Could not update the record: set {} first".format(field)
+    |
+
+
+S608 Possible SQL injection vector through string-based query construction
+   --> S608.py:188:11
+    |
+186 | message = f"Please replace NA values with {foo}."
+187 | raise ValueError(f"Please select a value from the list of possible variants: {variants}.")
+188 | message = "Please select a value from %s." % options
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+189 | message = "Could not update the record: set {} first".format(field)
+    |
+
+
+S608 Possible SQL injection vector through string-based query construction
+   --> S608.py:189:11
+    |
+187 | raise ValueError(f"Please select a value from the list of possible variants: {variants}.")
+188 | message = "Please select a value from %s." % options
+189 | message = "Could not update the record: set {} first".format(field)
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+190 |
+191 | # Statements that start after an opening parenthesis or a semicolon (always flagged)
+    |

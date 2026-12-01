@@ -179,3 +179,15 @@ query63 = t"""
 """
 query64 = f"update {t"{table}"} set var = {t"{var}"}"
 query65 = t"update {f"{table}"} set var = {f"{var}"}"
+
+# https://github.com/astral-sh/ruff/issues/13103
+# Messages that merely contain SQL keywords (only flagged outside preview)
+logger.warning(f"The linked role <{role}> has been delete from the guild {guild}")
+message = f"Please replace NA values with {foo}."
+raise ValueError(f"Please select a value from the list of possible variants: {variants}.")
+message = "Please select a value from %s." % options
+message = "Could not update the record: set {} first".format(field)
+
+# Statements that start after an opening parenthesis or a semicolon (always flagged)
+query66 = f"WITH t AS (SELECT * FROM {table}) SELECT * FROM t"
+query67 = f"BEGIN; DELETE FROM {table} WHERE id = {id}"

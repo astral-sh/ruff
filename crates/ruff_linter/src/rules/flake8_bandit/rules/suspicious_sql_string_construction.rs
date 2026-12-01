@@ -11,6 +11,7 @@ use crate::Locator;
 use crate::Violation;
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
+use crate::preview::is_s608_statement_start_enabled;
 
 static SQL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -22,6 +23,30 @@ static SQL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         |update\s+.*\s+set\s
         )
     ",
+    )
+    .unwrap()
+});
+
+/// Like [`SQL_REGEX`], but only matches a statement at the start of the text, or directly after an
+/// opening parenthesis or a semicolon. Prose that merely contains SQL keywords, like
+/// `f"Please select a value from {options}"`, is not a query, while statements such as
+/// `f"SELECT * FROM {table}"`, `f"WITH t AS (SELECT * FROM {table}) SELECT * FROM t"`, and
+/// `f"BEGIN; DELETE FROM {table}"` are.
+///
+/// The matched text is either the contents of a string or the generated source of a concatenation
+/// (like `"SELECT * FROM " + table`), so the statement may be preceded by whitespace, by escaped
+/// whitespace (the `\n` in `"\n    SELECT ..."`), or by an opening quote with an optional prefix.
+static SQL_STATEMENT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?isx)
+        (?:\A|[;(])
+        (?:\s|\\[nrt]|[rRbBuUfF]{0,2}["'])*
+        (select\s+.*\s+from\s
+        |delete\s+from\s
+        |(insert|replace)\s+.*\s+values\s
+        |update\s+.*\s+set\s
+        )
+    "#,
     )
     .unwrap()
 });
@@ -41,6 +66,13 @@ static SQL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 /// ```python
 /// query = "DELETE FROM foo WHERE id = '%s'" % identifier
 /// ```
+///
+/// ## Preview
+/// When [preview] is enabled, the SQL statement must begin the string (ignoring leading
+/// whitespace) or follow an opening parenthesis or a semicolon. This avoids flagging messages
+/// that merely contain SQL keywords, such as `f"Please select a value from {options}"`.
+///
+/// [preview]: https://docs.astral.sh/ruff/preview/
 ///
 /// ## References
 /// - [B608: Test for SQL injection](https://bandit.readthedocs.io/en/latest/plugins/b608_hardcoded_sql_expressions.html)
@@ -115,7 +147,13 @@ pub(crate) fn suspicious_sql_string_construction(checker: &Checker, expr: &Expr)
         _ => return,
     };
 
-    if SQL_REGEX.is_match(&content) {
+    let sql_regex = if is_s608_statement_start_enabled(checker.settings()) {
+        &*SQL_STATEMENT_REGEX
+    } else {
+        &*SQL_REGEX
+    };
+
+    if sql_regex.is_match(&content) {
         checker.report_diagnostic(SuspiciousSqlStringConstruction, expr.range());
     }
 }

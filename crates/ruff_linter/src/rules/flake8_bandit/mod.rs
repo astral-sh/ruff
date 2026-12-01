@@ -105,6 +105,7 @@ mod tests {
     #[test_case(Rule::SuspiciousNonCryptographicRandomUsage, Path::new("S311.py"))]
     #[test_case(Rule::SuspiciousTelnetlibUsage, Path::new("S312.py"))]
     #[test_case(Rule::UnsafeYAMLLoad, Path::new("S506.py"))]
+    #[test_case(Rule::SuspiciousSqlStringConstruction, Path::new("S608.py"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("preview__{}_{}", rule_code.name(), path.to_string_lossy());
 
