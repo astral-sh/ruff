@@ -1121,16 +1121,14 @@ class Child(Base):
 
 ## A lambda in a class-body loop can use a slot name locally
 
-The assignment expression binds `reset` inside the lambda. Neither loop creates a class variable
-that conflicts with the slot.
+The assignment expression binds `reset` inside the lambda, so it doesn't conflict with the slot.
 
 ```py
 class Queue:
     __slots__ = ("reset",)
 
     for _ in (1,):
-        for _ in (1,):
-            push = lambda: (reset := 1)
+        push = lambda: (reset := 1)
 
 reveal_type(Queue.reset)  # revealed: MemberDescriptorType
 Queue().reset = 1

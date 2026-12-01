@@ -164,7 +164,8 @@ impl<'ast> Visitor<'ast> for LoopBindingsVisitor {
         match expr {
             ast::Expr::Named(node) => self.add_place_from_target(&node.target),
             ast::Expr::Lambda(node) => {
-                // Only parameter defaults are evaluated in the enclosing loop's scope.
+                // A walrus in the body binds a name local to the lambda. Only the parameter
+                // defaults are evaluated in the enclosing scope.
                 if let Some(parameters) = &node.parameters {
                     self.visit_parameters(parameters);
                 }
@@ -172,6 +173,10 @@ impl<'ast> Visitor<'ast> for LoopBindingsVisitor {
             }
             _ => {}
         }
+
+        // We can walk comprehensions normally because we only collect walrus targets here.
+        // In `[(last := x) for x in xs]`, `x` stays local to the comprehension and `last` binds
+        // in the enclosing scope. Python rejects this assignment if that scope is a class.
         walk_expr(self, expr);
     }
 
