@@ -169,6 +169,10 @@ impl<'a> SectionContexts<'a> {
         // See: https://github.com/astral-sh/ruff/issues/23562
         let mut directive_indent = None;
 
+        // Track the opening fence of the Markdown code block that contains the current line.
+        // An unterminated code block extends to the end of the docstring.
+        let mut code_fence = None;
+
         while let Some(line) = lines.next() {
             let indent = leading_space(&line);
             let indent_size = indent.text_len();
@@ -184,6 +188,20 @@ impl<'a> SectionContexts<'a> {
 
             if line.trim_start().starts_with(".. ") {
                 directive_indent = Some(indent_size);
+                previous_line = Some(line);
+                continue;
+            }
+
+            if let Some(fence_len) = code_fence {
+                if is_closing_code_fence(&line, fence_len) {
+                    code_fence = None;
+                }
+                previous_line = Some(line);
+                continue;
+            }
+
+            if let Some(fence_len) = opening_code_fence(&line) {
+                code_fence = Some(fence_len);
                 previous_line = Some(line);
                 continue;
             }
@@ -444,6 +462,23 @@ fn suspected_as_section(unindented: &str, style: SectionStyle) -> Option<Section
     let name = title.strip_suffix(':').unwrap_or(title);
     let kind = SectionKind::from_str(name)?;
     style.sections().contains(&kind).then_some(kind)
+}
+
+/// Returns the length of the fence if `line` opens a Markdown fenced code block.
+///
+/// Only backtick fences are recognized, as a line of tildes is also a valid reStructuredText
+/// section underline.
+fn opening_code_fence(line: &str) -> Option<usize> {
+    let line = line.trim_start();
+    let fence_len = line.chars().take_while(|char| *char == '`').count();
+    // The info string of a fence can't contain backticks; otherwise, it's inline code.
+    (fence_len >= 3 && !line[fence_len..].contains('`')).then_some(fence_len)
+}
+
+/// Returns `true` if `line` closes a Markdown fenced code block opened by `fence_len` backticks.
+fn is_closing_code_fence(line: &str, fence_len: usize) -> bool {
+    let line = line.trim();
+    line.len() >= fence_len && line.chars().all(|char| char == '`')
 }
 
 /// Check if the suspected context is really a section header.

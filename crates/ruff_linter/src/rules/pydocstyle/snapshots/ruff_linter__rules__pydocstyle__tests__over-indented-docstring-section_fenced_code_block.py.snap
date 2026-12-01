@@ -1,0 +1,56 @@
+---
+source: crates/ruff_linter/src/rules/pydocstyle/mod.rs
+---
+D214 [*] Section is over-indented ("Returns")
+  --> fenced_code_block.py:57:9
+   |
+55 |     ```
+56 |
+57 |         Returns:
+   |         ^^^^^^^
+58 |             Nothing.
+59 |     """
+   |
+help: Remove over-indentation from "Returns"
+   |
+56 |
+   -         Returns:
+57 +     Returns:
+58 |             Nothing.
+   |
+
+D214 [*] Section is over-indented ("Returns")
+  --> fenced_code_block.py:78:9
+   |
+76 |     ```inline code``` doesn't open a fence.
+77 |
+78 |         Returns:
+   |         ^^^^^^^
+79 |             Nothing.
+80 |     """
+   |
+help: Remove over-indentation from "Returns"
+   |
+77 |
+   -         Returns:
+78 +     Returns:
+79 |             Nothing.
+   |
+
+D214 [*] Section is over-indented ("Returns")
+  --> fenced_code_block.py:91:9
+   |
+89 |     A reStructuredText heading doesn't open a fence.
+90 |
+91 |         Returns:
+   |         ^^^^^^^
+92 |             Nothing.
+93 |     """
+   |
+help: Remove over-indentation from "Returns"
+   |
+90 |
+   -         Returns:
+91 +     Returns:
+92 |             Nothing.
+   |
