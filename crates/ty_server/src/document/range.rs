@@ -1,10 +1,10 @@
-use super::PositionEncoding;
+use super::{NotebookDocument, PositionEncoding};
 use crate::Db;
 use crate::system::file_to_uri;
 
 use lsp_types::Uri;
 use ruff_db::files::{File, FileRange, system_path_to_file, vendored_path_to_file};
-use ruff_db::source::{line_index, source_text};
+use ruff_db::source::{SourceText, line_index, source_text};
 use ruff_db::system::SystemPathBuf;
 use ruff_source_file::LineIndex;
 use ruff_source_file::{OneIndexed, SourceLocation};
@@ -257,18 +257,6 @@ fn text_size_to_lsp_position(
     source_location_to_position(&source_location)
 }
 
-fn text_range_to_lsp_range(
-    range: TextRange,
-    text: &str,
-    index: &LineIndex,
-    encoding: PositionEncoding,
-) -> lsp_types::Range {
-    lsp_types::Range {
-        start: text_size_to_lsp_position(range.start(), text, index, encoding),
-        end: text_size_to_lsp_position(range.end(), text, index, encoding),
-    }
-}
-
 /// Helper function to convert an LSP Position to internal `TextSize`.
 /// This is used internally by the `PositionExt` trait and other helpers.
 fn lsp_position_to_text_size(
@@ -302,6 +290,90 @@ pub(crate) fn lsp_range_to_text_range(
     )
 }
 
+/// Converts byte ranges in one file to LSP line and character ranges, reusing the
+/// file's source text and line index across conversions.
+pub(crate) struct RangeConverter<'db> {
+    db: &'db dyn Db,
+    file: File,
+    encoding: PositionEncoding,
+    source: SourceText,
+    index: LineIndex,
+    notebook_document: Option<&'db NotebookDocument>,
+}
+
+impl<'db> RangeConverter<'db> {
+    pub(crate) fn new(db: &'db dyn Db, file: File, encoding: PositionEncoding) -> Self {
+        let source = source_text(db, file);
+        let notebook_document = source
+            .as_notebook()
+            .and_then(|_| db.notebook_document(file));
+        Self {
+            db,
+            file,
+            encoding,
+            source,
+            index: line_index(db, file),
+            notebook_document,
+        }
+    }
+
+    /// Returns positions relative to the containing document or notebook cell.
+    /// Use [`ToRangeExt::to_lsp_range`] if you also need the document's URI.
+    pub(crate) fn to_local_range(&self, range: TextRange) -> Option<lsp_types::Range> {
+        self.convert(range).map(|(range, _)| range)
+    }
+
+    /// Converts a range and resolves the URI of its document or notebook cell.
+    fn to_lsp_range(&self, range: TextRange) -> Option<LspRange> {
+        let (range, cell) = self.convert(range)?;
+        let uri = if let Some(cell) = cell {
+            Some(self.notebook_document?.cell_uri_by_index(cell)?.clone())
+        } else {
+            file_to_uri(self.db, self.file)
+        };
+        Some(LspRange { range, uri })
+    }
+
+    /// Returns document-relative positions and, for a notebook, the cell containing the start.
+    fn convert(&self, range: TextRange) -> Option<(lsp_types::Range, Option<OneIndexed>)> {
+        // Reusing the source and index skips the Salsa queries that let edits interrupt conversion.
+        self.db.unwind_if_revision_cancelled();
+
+        let start = self
+            .index
+            .source_location(range.start(), &self.source, self.encoding.into());
+        let end = self
+            .index
+            .source_location(range.end(), &self.source, self.encoding.into());
+
+        let (start, end, cell) = if let Some(notebook) = self.source.as_notebook() {
+            // A cell is an LSP document only while its notebook is open.
+            self.notebook_document?;
+            let index = notebook.index();
+            let cell = index.cell(start.line)?;
+            (
+                index.translate_source_location(&start),
+                index.translate_source_location(&end),
+                Some(cell),
+            )
+        } else {
+            (start, end, None)
+        };
+
+        let range = lsp_types::Range::new(
+            source_location_to_position(&start),
+            source_location_to_position(&end),
+        );
+        Some((range, cell))
+    }
+
+    /// Length of a line in the underlying file, in the client's position encoding.
+    pub(crate) fn file_line_len(&self, line: OneIndexed) -> usize {
+        self.index
+            .line_len(line, &self.source, self.encoding.into())
+    }
+}
+
 impl ToRangeExt for TextRange {
     fn to_lsp_range(
         &self,
@@ -309,40 +381,7 @@ impl ToRangeExt for TextRange {
         file: File,
         encoding: PositionEncoding,
     ) -> Option<LspRange> {
-        let source = source_text(db, file);
-        let index = line_index(db, file);
-
-        if let Some(notebook) = source.as_notebook() {
-            let notebook_index = notebook.index();
-            let notebook_document = db.notebook_document(file)?;
-
-            let start_in_concatenated =
-                index.source_location(self.start(), &source, encoding.into());
-            let cell_index = notebook_index.cell(start_in_concatenated.line)?;
-
-            let end_in_concatenated = index.source_location(self.end(), &source, encoding.into());
-
-            let start_in_cell = source_location_to_position(
-                &notebook_index.translate_source_location(&start_in_concatenated),
-            );
-            let end_in_cell = source_location_to_position(
-                &notebook_index.translate_source_location(&end_in_concatenated),
-            );
-
-            let cell_uri = notebook_document
-                .cell_uri_by_index(cell_index)
-                .expect("Index to contain an URI for every cell");
-
-            return Some(LspRange {
-                uri: Some(cell_uri.clone()),
-                range: lsp_types::Range::new(start_in_cell, end_in_cell),
-            });
-        }
-
-        let range = text_range_to_lsp_range(*self, &source, &index, encoding);
-
-        let uri = file_to_uri(db, file);
-        Some(LspRange { range, uri })
+        RangeConverter::new(db, file, encoding).to_lsp_range(*self)
     }
 }
 
