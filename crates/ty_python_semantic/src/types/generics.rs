@@ -361,8 +361,6 @@ pub struct GenericContext<'db> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub struct GenericParameter<'db> {
     variable: BoundTypeVarInstance<'db>,
-    /// Record only the immutable declaration. Inferring variance while constructing a
-    /// generic context could resolve recursive annotations in a different order.
     explicit_variance: Option<TypeVarVariance>,
 }
 
