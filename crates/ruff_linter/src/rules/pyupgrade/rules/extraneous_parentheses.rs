@@ -2,7 +2,7 @@ use std::slice::Iter;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::Locator;
 use crate::checkers::ast::LintContext;
@@ -41,7 +41,11 @@ impl AlwaysFixableViolation for ExtraneousParentheses {
 }
 
 // See: https://github.com/asottile/pyupgrade/blob/97ed6fb3cf2e650d4f762ba231c3f04c41797710/pyupgrade/_main.py#L148
-fn match_extraneous_parentheses(tokens: &mut Iter<'_, Token>) -> Option<(TextRange, TextRange)> {
+fn match_extraneous_parentheses(
+    tokens: &mut Iter<'_, Token>,
+    all_tokens: &Tokens,
+    outer_start: TextSize,
+) -> Option<(TextRange, TextRange)> {
     // Store the location of the extraneous opening parenthesis.
     let start_range = loop {
         let token = tokens.next()?;
@@ -72,6 +76,11 @@ fn match_extraneous_parentheses(tokens: &mut Iter<'_, Token>) -> Option<(TextRan
         match token.kind() {
             // If we find a comma or a yield at depth 1 or 2, it's a tuple or coroutine.
             TokenKind::Comma | TokenKind::Yield if depth == 1 => return None,
+            // A generator expression can only omit its parentheses as the sole argument of a
+            // call, not as the sole base of a class.
+            TokenKind::For if depth == 1 && is_class_arguments(all_tokens, outer_start) => {
+                return None;
+            }
             TokenKind::Lpar | TokenKind::Lbrace | TokenKind::Lsqb => {
                 depth = depth.saturating_add(1);
             }
@@ -116,6 +125,36 @@ fn match_extraneous_parentheses(tokens: &mut Iter<'_, Token>) -> Option<(TextRan
     }
 }
 
+/// Returns `true` if the parenthesis at `offset` opens the arguments of a class definition.
+fn is_class_arguments(tokens: &Tokens, offset: TextSize) -> bool {
+    let mut preceding = tokens
+        .before(offset)
+        .iter()
+        .rev()
+        .filter(|token| !token.kind().is_trivia());
+
+    let mut token = preceding.next();
+
+    // Skip the type parameters, if any.
+    if token.is_some_and(|token| token.kind() == TokenKind::Rsqb) {
+        let mut depth = 1u32;
+        while depth > 0 {
+            match preceding.next().map(Token::kind) {
+                Some(TokenKind::Rsqb) => depth += 1,
+                Some(TokenKind::Lsqb) => depth -= 1,
+                Some(_) => {}
+                None => return false,
+            }
+        }
+        token = preceding.next();
+    }
+
+    token.is_some_and(|token| token.kind() == TokenKind::Identifier)
+        && preceding
+            .next()
+            .is_some_and(|token| token.kind() == TokenKind::Class)
+}
+
 /// UP034
 pub(crate) fn extraneous_parentheses(context: &LintContext, tokens: &Tokens, locator: &Locator) {
     let mut token_iter = tokens.iter();
@@ -124,7 +163,9 @@ pub(crate) fn extraneous_parentheses(context: &LintContext, tokens: &Tokens, loc
             continue;
         }
 
-        let Some((start_range, end_range)) = match_extraneous_parentheses(&mut token_iter) else {
+        let Some((start_range, end_range)) =
+            match_extraneous_parentheses(&mut token_iter, tokens, token.start())
+        else {
             continue;
         };
 

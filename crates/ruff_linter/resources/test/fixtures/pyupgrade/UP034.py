@@ -59,3 +59,29 @@ def f():
 
 # OK
 sum((i for i in range(3)), [])
+
+# OK
+class A((base for base in bases)):
+    pass
+
+# OK
+class A(
+    (base for base in bases)
+):
+    pass
+
+# OK
+class A[T: (int, str)]((base for base in bases)):
+    pass
+
+# UP034
+class A(((base for base in bases))):
+    pass
+
+# UP034
+class A((object)):
+    pass
+
+# UP034
+class A(type((base for base in bases))):
+    pass

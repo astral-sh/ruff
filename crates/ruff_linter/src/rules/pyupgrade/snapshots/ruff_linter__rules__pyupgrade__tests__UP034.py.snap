@@ -176,3 +176,51 @@ help: Remove extraneous parentheses
 39 + print(x for x in range(3))
 40 |
    |
+
+UP034 [*] Avoid extraneous parentheses
+  --> UP034.py:78:9
+   |
+77 | # UP034
+78 | class A(((base for base in bases))):
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+79 |     pass
+   |
+help: Remove extraneous parentheses
+   |
+77 | # UP034
+   - class A(((base for base in bases))):
+78 + class A((base for base in bases)):
+79 |     pass
+   |
+
+UP034 [*] Avoid extraneous parentheses
+  --> UP034.py:82:9
+   |
+81 | # UP034
+82 | class A((object)):
+   |         ^^^^^^^^
+83 |     pass
+   |
+help: Remove extraneous parentheses
+   |
+81 | # UP034
+   - class A((object)):
+82 + class A(object):
+83 |     pass
+   |
+
+UP034 [*] Avoid extraneous parentheses
+  --> UP034.py:86:14
+   |
+85 | # UP034
+86 | class A(type((base for base in bases))):
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^
+87 |     pass
+   |
+help: Remove extraneous parentheses
+   |
+85 | # UP034
+   - class A(type((base for base in bases))):
+86 + class A(type(base for base in bases)):
+87 |     pass
+   |
