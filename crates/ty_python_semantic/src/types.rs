@@ -554,6 +554,8 @@ struct SpecializedSelf<'db> {
     result: BoundTypeVarInstance<'db>,
 }
 
+type ParamSpecChoices<'db> = Vec<Vec<(BoundTypeVarInstance<'db>, Type<'db>)>>;
+
 /// A [`TypeTransformer`] that is used in `apply_type_mapping` methods.
 ///
 /// Some recursive transformations visit the same type under more than one mapping mode within a
@@ -10310,64 +10312,9 @@ impl<'db> Type<'db> {
         | TypeMapping::ApplySpecializationWithMaterialization { specialization, .. } =
             type_mapping
         {
-            const MAX_PARAMSPEC_EXPANSION: usize = 64;
-
-            let function_signatures = |function: FunctionType<'db>| {
-                if specialization.preserves_lazy_signatures() {
-                    function.updated_signature(db)
-                } else {
-                    Some(function.signature(db))
-                }
+            let Some(choices) = self.paramspec_choices(db, visitor.env, specialization) else {
+                return Type::Callable(CallableType::unknown(db));
             };
-
-            let signatures = match self {
-                Type::FunctionLiteral(function) => function_signatures(function),
-                Type::BoundMethod(method)
-                | Type::KnownBoundMethod(KnownBoundMethodType::MethodTypeDunderGet(method)) => {
-                    match method.function(db) {
-                        Some(function) => function_signatures(function),
-                        None => method
-                            .func(db)
-                            .as_callable()
-                            .map(|callable| callable.signatures(db)),
-                    }
-                }
-                Type::Callable(callable) => Some(callable.signatures(db)),
-                _ => None,
-            };
-
-            let mut seen = FxHashSet::default();
-            let intersection_paramspecs = signatures
-                .into_iter()
-                .flat_map(|signatures| signatures.iter())
-                .filter_map(|signature| {
-                    let (_, typevar) = signature.parameters().as_paramspec_with_prefix()?;
-                    let value = specialization.get(db, typevar)?.as_paramspec_value(db)?;
-                    if matches!(value, ParamSpecValue::Intersection(_)) {
-                        Some((typevar, value))
-                    } else {
-                        None
-                    }
-                })
-                .filter(|(typevar, _)| seen.insert(typevar.identity(db)));
-
-            // Independent parameter lists produce a Cartesian product. Bound the number of
-            // combinations before specializing any of the callable's signatures.
-            let mut choices = Vec::new();
-            let mut expansion_size = 1usize;
-            for (paramspec, value) in intersection_paramspecs {
-                let mut members = Vec::new();
-                let collected = value.try_map(db, visitor.env, &mut |member| {
-                    let member = Type::from(member);
-                    members.push((paramspec, member));
-                    (members.len() <= MAX_PARAMSPEC_EXPANSION).then_some(member)
-                });
-                expansion_size = expansion_size.saturating_mul(members.len());
-                if collected.is_none() || expansion_size > MAX_PARAMSPEC_EXPANSION {
-                    return Type::Callable(CallableType::unknown(db));
-                }
-                choices.push(members);
-            }
 
             if !choices.is_empty() {
                 // All branches specialize the same input type, so cache the finished intersection.
@@ -10409,6 +10356,79 @@ impl<'db> Type<'db> {
         } else {
             map()
         }
+    }
+
+    /// Collect one set of alternatives per distinct intersection-valued parameter list.
+    /// An empty collection means ordinary substitution is enough. Return `None` if the
+    /// Cartesian product would exceed the expansion limit.
+    ///
+    /// Finish collecting before descending into nested callables, so that each level
+    /// can release the temporary iterators and set of parameter identities.
+    fn paramspec_choices(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        specialization: &ApplySpecialization<'_, 'db>,
+    ) -> Option<ParamSpecChoices<'db>> {
+        const MAX_PARAMSPEC_EXPANSION: usize = 64;
+
+        let function_signatures = |function: FunctionType<'db>| {
+            if specialization.preserves_lazy_signatures() {
+                function.updated_signature(db)
+            } else {
+                Some(function.signature(db))
+            }
+        };
+
+        let signatures = match self {
+            Type::FunctionLiteral(function) => function_signatures(function),
+            Type::BoundMethod(method)
+            | Type::KnownBoundMethod(KnownBoundMethodType::MethodTypeDunderGet(method)) => {
+                match method.function(db) {
+                    Some(function) => function_signatures(function),
+                    None => method
+                        .func(db)
+                        .as_callable()
+                        .map(|callable| callable.signatures(db)),
+                }
+            }
+            Type::Callable(callable) => Some(callable.signatures(db)),
+            _ => None,
+        };
+
+        let mut seen = FxHashSet::default();
+        let intersection_paramspecs = signatures
+            .into_iter()
+            .flat_map(|signatures| signatures.iter())
+            .filter_map(|signature| {
+                let (_, typevar) = signature.parameters().as_paramspec_with_prefix()?;
+                let value = specialization.get(db, typevar)?.as_paramspec_value(db)?;
+                if matches!(value, ParamSpecValue::Intersection(_)) {
+                    Some((typevar, value))
+                } else {
+                    None
+                }
+            })
+            .filter(|(typevar, _)| seen.insert(typevar.identity(db)));
+
+        // Independent parameter lists produce a Cartesian product. Bound the number of
+        // combinations before specializing any of the callable's signatures.
+        let mut choices = Vec::new();
+        let mut expansion_size = 1usize;
+        for (paramspec, value) in intersection_paramspecs {
+            let mut members = Vec::new();
+            let collected = value.try_map(db, env, &mut |member| {
+                let member = Type::from(member);
+                members.push((paramspec, member));
+                (members.len() <= MAX_PARAMSPEC_EXPANSION).then_some(member)
+            });
+            expansion_size = expansion_size.saturating_mul(members.len());
+            if collected.is_none() || expansion_size > MAX_PARAMSPEC_EXPANSION {
+                return None;
+            }
+            choices.push(members);
+        }
+        Some(choices)
     }
 
     /// Maps the current node. The caller handles expansion and caching, so each branch of an
