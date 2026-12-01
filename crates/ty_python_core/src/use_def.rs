@@ -824,7 +824,7 @@ impl<'db> DefinitionEntry<'db> {
     fn binding_kind(self) -> BindingKind {
         match self {
             Self::Unused(_, kind) | Self::Used(_, kind) => kind,
-            _ => BindingKind::Default,
+            Self::DeclarationPart(_) | Self::Undefined | Self::Deleted => BindingKind::Default,
         }
     }
 
