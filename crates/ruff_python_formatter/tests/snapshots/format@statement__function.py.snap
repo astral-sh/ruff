@@ -746,7 +746,6 @@ def with_leading_comment(): ...
 # looking from the position of the if
 # Regression test for https://github.com/python/cpython/blob/ad56340b665c5d8ac1f318964f71697bba41acb7/Lib/logging/__init__.py#L253-L260
 if True:
-
     def f1():
         pass  # a
 else:
@@ -754,7 +753,6 @@ else:
 
 # Here it's actually a trailing comment
 if True:
-
     def f2():
         pass
         # a
@@ -1117,7 +1115,6 @@ def this_is_unusual(x) -> (please := no): ...
 
 # Regression test for: https://github.com/astral-sh/ruff/issues/7465
 try:
-
     def test():
         pass
 
@@ -1351,15 +1348,15 @@ async def preserve_await_param_annotation(x: (await g())):
 ```diff
 --- Stable
 +++ Preview
-@@ -161,6 +161,7 @@
- 
+@@ -160,6 +160,7 @@
+ if True:
      def f1():
          pass  # a
 +
  else:
      pass
  
-@@ -170,6 +171,7 @@
+@@ -168,6 +169,7 @@
      def f2():
          pass
          # a

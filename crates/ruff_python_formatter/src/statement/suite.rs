@@ -122,21 +122,10 @@ impl FormatRule<Suite, PyFormatContext<'_>> for FormatSuite {
         // Format the first statement in the body, which often has special formatting rules.
         let first = match self.kind {
             SuiteKind::Other { .. } => {
-                if is_class_or_function_definition(first)
-                    && !comments.has_leading(first)
-                    && !source_type.is_stub()
-                {
-                    // Add an empty line for any nested functions or classes defined within
-                    // non-function or class compound statements, e.g., this is stable formatting:
-                    // ```python
-                    // if True:
-                    //
-                    //     def test():
-                    //         ...
-                    // ```
-                    empty_line().fmt(f)?;
-                }
-
+                // Do not add an empty line before the first statement in if/else blocks,
+                // even if it's a function/class definition. This matches Black's behavior
+                // and our documented deviations from Black (blank lines not allowed at
+                // the start of a block).
                 SuiteChildStatement::Other(first)
             }
 

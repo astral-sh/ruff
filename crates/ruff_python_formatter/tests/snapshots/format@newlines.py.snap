@@ -613,40 +613,34 @@ x = 1
 
 def f():
     if True:
-
         def double(s):
             return s + s
 
     print("below function")
     if True:
-
         class A:
             x = 1
 
     print("below class")
     if True:
-
         def double(s):
             return s + s
 
         #
     print("below comment function")
     if True:
-
         class A:
             x = 1
 
         #
     print("below comment class")
     if True:
-
         def double(s):
             return s + s
 
     #
     print("below comment function 2")
     if True:
-
         def double(s):
             return s + s
             #
@@ -659,14 +653,12 @@ def f():
 
 
 if True:
-
     def double(s):
         return s + s
 
 
 print("below function")
 if True:
-
     class A:
         x = 1
 
@@ -684,7 +676,6 @@ print("below nested functions")
 
 class Path:
     if sys.version_info >= (3, 11):
-
         def joinpath(self): ...
 
     # The .open method comes from pathlib.pyi and should be kept in sync.
@@ -696,7 +687,6 @@ def fakehttp():
 
     class FakeHTTPConnection:
         if mock_close:
-
             def close(self):
                 pass
 
@@ -705,7 +695,6 @@ def fakehttp():
 
 if True:
     if False:
-
         def x():
             def y():
                 pass
@@ -715,7 +704,6 @@ if True:
 
 
 if True:
-
     def a():
         return 1
 else:
@@ -731,59 +719,47 @@ else:
 
 match True:
     case 1:
-
         def a():
             return 1
     case 1:
-
         def a():
             return 1
 
 
 try:
-
     def a():
         return 1
 except RuntimeError:
-
     def a():
         return 1
 
 
 try:
-
     def a():
         return 1
 finally:
-
     def a():
         return 1
 
 
 try:
-
     def a():
         return 1
 except RuntimeError:
-
     def a():
         return 1
 except ZeroDivisionError:
-
     def a():
         return 1
 else:
-
     def a():
         return 1
 finally:
-
     def a():
         return 1
 
 
 if raw:
-
     def show_file(lines):
         for line in lines:
             pass
@@ -796,7 +772,6 @@ else:
 # NOTE: Please keep this the last block in this file. This tests that we don't insert
 # empty line(s) at the end of the file due to nested function
 if True:
-
     def nested_trailing_function():
         pass
 
@@ -923,59 +898,56 @@ def untouched3():
 ```diff
 --- Stable
 +++ Preview
-@@ -278,6 +278,7 @@
- 
+@@ -266,6 +266,7 @@
+ if True:
      def a():
          return 1
 +
  else:
      pass
  
-@@ -294,6 +295,7 @@
- 
+@@ -281,6 +282,7 @@
+     case 1:
          def a():
              return 1
 +
      case 1:
- 
          def a():
-@@ -304,6 +306,7 @@
- 
+             return 1
+@@ -289,6 +291,7 @@
+ try:
      def a():
          return 1
 +
  except RuntimeError:
- 
      def a():
-@@ -314,6 +317,7 @@
- 
+         return 1
+@@ -297,6 +300,7 @@
+ try:
      def a():
          return 1
 +
  finally:
- 
      def a():
-@@ -324,18 +328,22 @@
- 
+         return 1
+@@ -305,15 +309,19 @@
+ try:
      def a():
          return 1
 +
  except RuntimeError:
- 
      def a():
          return 1
 +
  except ZeroDivisionError:
- 
      def a():
          return 1
 +
  else:
- 
      def a():
          return 1
 +
  finally:
- 
      def a():
+         return 1
 ```

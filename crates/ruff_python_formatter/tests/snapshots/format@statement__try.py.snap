@@ -357,22 +357,18 @@ except RuntimeError:
     raise
 
 try:
-
     def f():
         pass
         # a
 except:
-
     def f():
         pass
         # b
 else:
-
     def f():
         pass
         # c
 finally:
-
     def f():
         pass
         # d
@@ -489,26 +485,24 @@ except (*exceptions, Exception):
 ```diff
 --- Stable
 +++ Preview
-@@ -117,16 +117,19 @@
+@@ -116,14 +116,17 @@
      def f():
          pass
          # a
 +
  except:
- 
      def f():
          pass
          # b
 +
  else:
- 
      def f():
          pass
          # c
 +
  finally:
- 
      def f():
+         pass
 ```
 
 
@@ -644,22 +638,18 @@ except RuntimeError:
     raise
 
 try:
-
     def f():
         pass
         # a
 except:
-
     def f():
         pass
         # b
 else:
-
     def f():
         pass
         # c
 finally:
-
     def f():
         pass
         # d
@@ -776,24 +766,22 @@ except (*exceptions, Exception):
 ```diff
 --- Stable
 +++ Preview
-@@ -117,16 +117,19 @@
+@@ -116,14 +116,17 @@
      def f():
          pass
          # a
 +
  except:
- 
      def f():
          pass
          # b
 +
  else:
- 
      def f():
          pass
          # c
 +
  finally:
- 
      def f():
+         pass
 ```

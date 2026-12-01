@@ -431,17 +431,14 @@ def f():
 
 
 if True:
-
     def f():
         pass
         # 1
 elif True:
-
     def f():
         pass
         # 2
 else:
-
     def f():
         pass
         # 3
@@ -691,18 +688,17 @@ else:
 ```diff
 --- Stable
 +++ Preview
-@@ -93,11 +93,13 @@
+@@ -92,10 +92,12 @@
      def f():
          pass
          # 1
 +
  elif True:
- 
      def f():
          pass
          # 2
 +
  else:
- 
      def f():
+         pass
 ```

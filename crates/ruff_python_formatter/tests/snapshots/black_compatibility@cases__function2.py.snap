@@ -73,14 +73,25 @@ with hmm_but_this_should_get_two_preceding_newlines():
  elif os.name == "nt":
      try:
          import msvcrt
-@@ -54,7 +53,6 @@
+@@ -45,18 +44,14 @@
+             pass
+ 
+     except ImportError:
+-
+         def i_should_be_followed_by_only_one_newline():
+             pass
+ 
+ elif False:
+-
      class IHopeYouAreHavingALovelyDay:
          def __call__(self):
              print("i_should_be_followed_by_only_one_newline")
 -
  else:
- 
+-
      def foo():
+         pass
+ 
 ```
 
 ## Ruff Output
@@ -132,17 +143,14 @@ elif os.name == "nt":
             pass
 
     except ImportError:
-
         def i_should_be_followed_by_only_one_newline():
             pass
 
 elif False:
-
     class IHopeYouAreHavingALovelyDay:
         def __call__(self):
             print("i_should_be_followed_by_only_one_newline")
 else:
-
     def foo():
         pass
 
