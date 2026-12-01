@@ -809,6 +809,90 @@ x = NT(C())
 reveal_type(x.copy())  # revealed: NT
 ```
 
+## Assignability to protocols
+
+A `NewType` satisfies the protocols that its base type satisfies:
+
+```py
+from typing import NewType, SupportsFloat, SupportsIndex
+
+UserId = NewType("UserId", int)
+
+def _(user_id: UserId):
+    index: SupportsIndex = user_id  # ok
+```
+
+A `NewType` of `float` has the base type `int | float`, so it only satisfies a protocol that both
+`int` and `float` satisfy. `float` has no `__index__` method:
+
+```py
+Ratio = NewType("Ratio", float)
+
+def _(ratio: Ratio):
+    as_float: SupportsFloat = ratio  # ok
+    as_index: SupportsIndex = ratio  # error: [invalid-assignment]
+```
+
+When a method of the base type returns `Self`, the method seen through the protocol returns the
+`NewType`, not the base type:
+
+```py
+from typing import Protocol, TypeVar
+from typing_extensions import Self
+
+T_co = TypeVar("T_co", covariant=True)
+
+class SupportsCopy(Protocol[T_co]):
+    def copy(self) -> T_co: ...
+
+class Document:
+    def copy(self) -> Self:
+        return self
+
+Draft = NewType("Draft", Document)
+
+def copy(value: SupportsCopy[T_co]) -> T_co:
+    return value.copy()
+
+def _(draft: Draft):
+    reveal_type(copy(draft))  # revealed: Draft
+    copyable: SupportsCopy[Draft] = draft  # ok
+```
+
+A method that names the base type in its return annotation still returns the base type:
+
+```py
+class SupportsNeg(Protocol[T_co]):
+    def __neg__(self) -> T_co: ...
+
+def negate(value: SupportsNeg[T_co]) -> T_co:
+    return -value
+
+def _(user_id: UserId):
+    reveal_type(negate(user_id))  # revealed: int
+```
+
+The same applies to context managers from the standard library, whose `__enter__` method usually
+returns `Self`:
+
+```py
+from contextlib import AbstractContextManager, ExitStack
+
+class Connection:
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None: ...
+
+Primary = NewType("Primary", Connection)
+
+def _(primary: Primary):
+    with ExitStack() as stack:
+        reveal_type(stack.enter_context(primary))  # revealed: Primary
+
+    manager: AbstractContextManager[Primary] = primary  # ok
+```
+
 ## TypeVar solving for `NewType`s in combination with generic `Protocol`s
 
 In an early version of <https://github.com/astral-sh/ruff/pull/24109>, we revealed `F[Baz]` on the
