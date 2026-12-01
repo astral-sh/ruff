@@ -16,7 +16,7 @@ use crate::{
         member::class_member,
         signatures::ReturnCallableTypeVarScope,
         typevar::TypeVarInstance,
-        variance::{MemberVariance, VarianceInferable},
+        variance::{MemberVariance, MethodVariance, VarianceInferable},
         visitor::find_over_type,
     },
 };
@@ -111,6 +111,7 @@ pub(super) fn check_class_method_typevar_variance<'db>(
     let env = context.program_environment();
     let instance = class.variance_receiver(db, env);
     let mut reported = FxHashSet::default();
+    let mut variance = MethodVariance::default();
     for member in all_end_of_scope_members(db, class.body_scope(db))
         .unique_by(|member| member.member.name.clone())
     {
@@ -138,6 +139,7 @@ pub(super) fn check_class_method_typevar_variance<'db>(
                         function,
                         MemberVariance::accessor(db, env, accessor, instance),
                         &mut reported,
+                        &mut variance,
                     );
                 }
             }
@@ -153,6 +155,7 @@ pub(super) fn check_class_method_typevar_variance<'db>(
                 function,
                 MemberVariance::of(db, env, ty, instance),
                 &mut reported,
+                &mut variance,
             );
         }
     }
@@ -188,6 +191,7 @@ fn check_method_typevar_variance<'db>(
     function: FunctionType<'db>,
     member: MemberVariance<'db>,
     reported: &mut FxHashSet<(Definition<'db>, BoundTypeVarIdentity<'db>)>,
+    variance: &mut MethodVariance<'db>,
 ) {
     let db = context.db();
     let env = context.program_environment();
@@ -213,11 +217,11 @@ fn check_method_typevar_variance<'db>(
         if declared_variance == TypeVarVariance::Invariant {
             continue;
         }
-        let required_variance = member
-            .variance_of(db, env, typevar.identity(db))
-            .evaluate(db);
+        let identity = typevar.identity(db);
+        let equation = member.variance_of(db, env, identity);
+        let required_variance = variance.evaluate(db, identity, equation);
         if declared_variance.join(required_variance) == declared_variance
-            || !reported.insert((function.definition(db), typevar.identity(db)))
+            || !reported.insert((function.definition(db), identity))
         {
             continue;
         }

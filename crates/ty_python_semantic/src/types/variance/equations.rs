@@ -19,7 +19,7 @@ use crate::types::{
     BoundTypeVarIdentity, ClassType, FunctionType, GenericAlias, RecursiveType, StaticClassLiteral,
     TypeAliasType, TypeVarVariance, TypedDictType,
 };
-use crate::{Db, ProgramEnvironment};
+use crate::{Db, FxIndexMap, ProgramEnvironment};
 
 /// A variance expression whose recursive references name equations rather than expand types.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
@@ -79,7 +79,7 @@ impl<'db> VarianceTerm<'db> {
 
     /// Evaluate an expression using declared variance at protocol-parameter references.
     pub(crate) fn evaluate(self, db: &'db dyn Db) -> TypeVarVariance {
-        self.evaluate_with(db, &|variable| variable.effective_variance(db))
+        self.evaluate_with(db, &mut |variable| variable.effective_variance(db))
     }
 
     /// Substitute the supplied variable values; the component solver supplies its current
@@ -87,7 +87,7 @@ impl<'db> VarianceTerm<'db> {
     fn evaluate_with(
         self,
         db: &'db dyn Db,
-        lookup: &impl Fn(VarianceVariable<'db>) -> TypeVarVariance,
+        lookup: &mut impl FnMut(VarianceVariable<'db>) -> TypeVarVariance,
     ) -> TypeVarVariance {
         match self {
             Self::Constant(variance) => variance,
@@ -120,6 +120,84 @@ impl<'db> VarianceTerm<'db> {
                 Self::Compose(product) => pending.extend([product.left(db), product.right(db)]),
             }
         }
+    }
+}
+
+/// Shared by the methods of one class, which often refer to the same recursive
+/// type. Each entry records whether we could prove bivariance for the variable.
+#[derive(Default)]
+pub(crate) struct MethodVariance<'db> {
+    bivariant: FxIndexMap<VarianceVariable<'db>, bool>,
+}
+
+impl<'db> MethodVariance<'db> {
+    /// Try assigning bivariance to all referenced equations. If every equation
+    /// agrees, this is the least fixed point. A skipped operand of a composition
+    /// stays erased because the left operand keeps its provisional value.
+    pub(crate) fn evaluate(
+        &mut self,
+        db: &'db dyn Db,
+        typevar: BoundTypeVarIdentity<'db>,
+        root: VarianceTerm<'db>,
+    ) -> TypeVarVariance {
+        let start = self.bivariant.len();
+        if let Some(value) = self.try_evaluate(db, typevar, root) {
+            return value;
+        }
+
+        // An inconclusive proof says nothing about the actual variance.
+        // Use ordinary evaluation for this group and any future uses.
+        for (_, entry) in &mut self.bivariant[start..] {
+            *entry = false;
+        }
+        root.evaluate(db)
+    }
+
+    fn try_evaluate(
+        &mut self,
+        db: &'db dyn Db,
+        typevar: BoundTypeVarIdentity<'db>,
+        root: VarianceTerm<'db>,
+    ) -> Option<TypeVarVariance> {
+        let assume_bivariance =
+            |term: VarianceTerm<'db>, pending: &mut Vec<VarianceVariable<'db>>| {
+                let start = pending.len();
+                let value = term.evaluate_with(db, &mut |variable| {
+                    if let VarianceOrigin::ProtocolParameter(_, declared) = variable.origin(db) {
+                        return declared;
+                    }
+                    pending.push(variable);
+                    TypeVarVariance::Bivariant
+                });
+                // Visit references depth-first in evaluation order. A failed proof
+                // may let ordinary evaluation skip all later operands of a join.
+                pending[start..].reverse();
+                value
+            };
+
+        let mut pending = Vec::new();
+        let value = assume_bivariance(root, &mut pending);
+        while let Some(variable) = pending.pop() {
+            // Leave other formal parameters to the ordinary memoized solver.
+            // Many consumers can share the same definition-site equation.
+            if variable.typevar(db) != typevar {
+                return None;
+            }
+            if let Some(&proved) = self.bivariant.get(&variable) {
+                if !proved {
+                    return None;
+                }
+                continue;
+            }
+
+            // Assume the least value on recursive edges until the proof finishes.
+            self.bivariant.insert(variable, true);
+            if assume_bivariance(variable.equation(db), &mut pending) != TypeVarVariance::Bivariant
+            {
+                return None;
+            }
+        }
+        Some(value)
     }
 }
 
@@ -269,7 +347,7 @@ impl<'db> VarianceComponent<'db> {
         // and then to invariance, so even negative cycles need only finitely many updates.
         while let Some(index) = pending.pop_front() {
             queued[index] = false;
-            let variance = equations[index].evaluate_with(db, &|dependency| {
+            let variance = equations[index].evaluate_with(db, &mut |dependency| {
                 indices.get(&dependency).map_or_else(
                     || dependency.effective_variance(db),
                     |&dependency_index| values[dependency_index],

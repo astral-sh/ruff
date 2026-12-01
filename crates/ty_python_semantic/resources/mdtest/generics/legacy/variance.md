@@ -394,6 +394,30 @@ class ClassMethods(Generic[T_co]):
     def static_accepts(value: T_co) -> None: ...
 ```
 
+## Method variance with recursive annotations
+
+`Node` is independent of `T_co`. Accepting it alongside `T_co` still consumes `T_co`. Accepting
+`Marker[T_co]` also consumes `T_co` because callers rely on the protocol's declared covariance.
+
+```py
+from typing import Generic, Protocol, TypedDict, TypeVar
+
+T_co = TypeVar("T_co", covariant=True)
+
+class Node(TypedDict):
+    children: list["Node"]
+
+class Marker(Protocol[T_co]):
+    def ready(self) -> bool: ...
+
+class Producer(Generic[T_co]):
+    # error: [invalid-generic-class]
+    def accept_both(self, node: Node, value: T_co) -> None: ...
+    def accept_node(self, node: Node) -> None: ...
+    # error: [invalid-generic-class]
+    def accept_marker(self, value: Marker[T_co]) -> None: ...
+```
+
 ## Variance in composed return types
 
 A mutable member makes a union or intersection return type invariant. A union of read-only types can
