@@ -815,11 +815,11 @@ impl MainLoop {
 #[expect(clippy::needless_pass_by_value)]
 fn check_project(
     db: ProjectDatabase,
-    progress: ProgressBar,
+    progress: Option<ProgressBar>,
     errors: Vec<Diagnostic>,
 ) -> Result<Vec<Diagnostic>, salsa::Cancelled> {
     // Clear the progress bar after unwinding, even if the check was cancelled.
-    let bar = &progress.bar;
+    let bar = progress.as_ref().map(|progress| &progress.bar);
     salsa::Cancelled::catch(|| {
         let mut reporter = CheckReporter {
             bar,
@@ -898,33 +898,31 @@ struct ProgressBar {
 }
 
 impl ProgressBar {
-    fn new(multi_progress: indicatif::MultiProgress, message: &'static str) -> Self {
-        Self {
-            bar: multi_progress.add(indicatif::ProgressBar::new_spinner().with_message(message)),
-            multi_progress,
-        }
-    }
-
-    fn for_indexing(multi_progress: indicatif::MultiProgress) -> Self {
-        let progress = Self::new(multi_progress, "Indexing files");
-        if !progress.bar.is_hidden() {
-            progress.bar.enable_steady_tick(Duration::from_millis(100));
-        }
-
-        progress
-    }
-
-    fn for_fixes(multi_progress: indicatif::MultiProgress, mode: FixMode) -> Option<Self> {
+    fn new(multi_progress: indicatif::MultiProgress, message: &'static str) -> Option<Self> {
         if multi_progress.is_hidden() {
             return None;
         }
 
+        Some(Self {
+            bar: multi_progress.add(indicatif::ProgressBar::new_spinner().with_message(message)),
+            multi_progress,
+        })
+    }
+
+    fn for_indexing(multi_progress: indicatif::MultiProgress) -> Option<Self> {
+        let progress = Self::new(multi_progress, "Indexing files")?;
+        progress.bar.enable_steady_tick(Duration::from_millis(100));
+
+        Some(progress)
+    }
+
+    fn for_fixes(multi_progress: indicatif::MultiProgress, mode: FixMode) -> Option<Self> {
         let message = match mode {
             FixMode::AddIgnore => "Adding ignores",
             FixMode::ApplyFixes => "Fixing",
         };
 
-        Some(Self::new(multi_progress, message))
+        Self::new(multi_progress, message)
     }
 }
 
@@ -966,19 +964,25 @@ impl Drop for ProgressBar {
 
 /// A progress reporter for `ty check`.
 struct CheckReporter<'a> {
-    bar: &'a indicatif::ProgressBar,
+    bar: Option<&'a indicatif::ProgressBar>,
     collector: CollectReporter,
 }
 
 impl ProgressReporter for CheckReporter<'_> {
     fn set_files(&mut self, files: usize) {
         self.collector.set_files(files);
-        set_file_count(self.bar, files);
+
+        if let Some(bar) = self.bar {
+            set_file_count(bar, files);
+        }
     }
 
     fn report_checked_file(&self, db: &ProjectDatabase, file: File, diagnostics: &[Diagnostic]) {
         self.collector.report_checked_file(db, file, diagnostics);
-        self.bar.inc(1);
+
+        if let Some(bar) = self.bar {
+            bar.inc(1);
+        }
     }
 
     fn report_diagnostics(&mut self, db: &ProjectDatabase, diagnostics: Vec<Diagnostic>) {
