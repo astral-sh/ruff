@@ -554,7 +554,11 @@ impl<'a> ParametersSection<'a> {
     /// an "Args" or "Parameters" section.
     fn from_section(section: &SectionContext<'a>, style: Option<SectionStyle>) -> Self {
         Self {
-            parameters: parse_parameters(section, style),
+            parameters: parse_parameters(
+                section.following_lines_str(),
+                section.following_range().start(),
+                style,
+            ),
             range: section.section_name_range(),
         }
     }
@@ -595,25 +599,16 @@ impl<'a> DocstringSections<'a> {
 
 /// Parse the entries in a "Parameters" section of a docstring.
 ///
-/// If no style is specified, use NumPy for an underlined `Parameters` heading. Otherwise try
-/// Google first, falling back to NumPy if there are no Google-style entries.
-fn parse_parameters<'a>(
-    section: &SectionContext<'a>,
+/// Attempts to parse using the specified [`SectionStyle`], falling back to the other style if no
+/// entries are found.
+fn parse_parameters(
+    content: &str,
+    content_start: TextSize,
     style: Option<SectionStyle>,
-) -> Vec<ParameterEntry<'a>> {
-    let content = section.following_lines_str();
-    let content_start = section.following_range().start();
+) -> Vec<ParameterEntry<'_>> {
     match style {
         Some(SectionStyle::Google) => parse_parameters_google(content, content_start),
         Some(SectionStyle::Numpy) => parse_parameters_numpy(content, content_start),
-        None if section.kind() == SectionKind::Parameters
-            && content
-                .lines()
-                .next()
-                .is_some_and(|line| is_section_underline(line.trim())) =>
-        {
-            parse_parameters_numpy(content, content_start)
-        }
         None => {
             let entries = parse_parameters_google(content, content_start);
             if entries.is_empty() {
