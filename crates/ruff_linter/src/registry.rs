@@ -295,7 +295,7 @@ impl Rule {
             | Rule::MissingBlankLinesBeforeTopLevelDefinition
             | Rule::CommentedOutCode
             | Rule::EmptyComment
-            | Rule::RedundantCellDelimiter
+            | Rule::EmptyPercentFormatCell
             | Rule::ExtraneousParentheses
             | Rule::UnescapedBackspaceCharacter
             | Rule::UnescapedEscapeCharacter
