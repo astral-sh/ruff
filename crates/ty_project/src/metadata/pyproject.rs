@@ -1,5 +1,6 @@
-use crate::metadata::options::Options;
+use crate::metadata::options::{Options, RequiredVersionOnly};
 use crate::metadata::python_version::SupportedPythonVersion;
+use crate::metadata::required_version::{RequiredVersionError, running_version};
 use pep440_rs::{Version, VersionSpecifiers, release_specifiers_to_ranges};
 use ruff_python_ast::PythonVersion;
 use ruff_ranged_value::{RangedValue, ValueSource, ValueSourceGuard};
@@ -30,6 +31,19 @@ impl PyProject {
 pub enum PyProjectError {
     #[error(transparent)]
     TomlSyntax(#[from] toml::de::Error),
+    #[error(transparent)]
+    RequiredVersion(#[from] RequiredVersionError),
+}
+
+/// The subset of a `pyproject.toml` read when the full parse fails. See [`RequiredVersionOnly`].
+#[derive(Deserialize)]
+struct PyProjectRequiredVersionOnly {
+    tool: Option<ToolRequiredVersionOnly>,
+}
+
+#[derive(Deserialize)]
+struct ToolRequiredVersionOnly {
+    ty: Option<RequiredVersionOnly>,
 }
 
 impl PyProject {
@@ -38,11 +52,39 @@ impl PyProject {
         source: ValueSource,
     ) -> Result<Self, PyProjectError> {
         let _guard = ValueSourceGuard::new(source, true);
-        Self::deserialize_toml(content)
+        Self::deserialize_toml(content, running_version().as_ref())
     }
 
-    fn deserialize_toml(content: &str) -> Result<Self, PyProjectError> {
-        let mut pyproject: Self = toml::from_str(content).map_err(PyProjectError::TomlSyntax)?;
+    /// Parses `content`, checking `tool.ty.required-version` against `running_version`.
+    ///
+    /// A `required-version` mismatch takes precedence over a parse error, so that a config
+    /// written for a newer ty reports the version mismatch rather than an unknown option.
+    /// See [`Options::parse_toml`] for why it works this way.
+    fn deserialize_toml(
+        content: &str,
+        running_version: Option<&Version>,
+    ) -> Result<Self, PyProjectError> {
+        let mut pyproject: Self = match toml::from_str(content) {
+            Ok(pyproject) => pyproject,
+            Err(error) => {
+                if let Ok(PyProjectRequiredVersionOnly {
+                    tool:
+                        Some(ToolRequiredVersionOnly {
+                            ty:
+                                Some(RequiredVersionOnly {
+                                    required_version: Some(required_version),
+                                }),
+                        }),
+                }) = toml::from_str(content)
+                {
+                    required_version.check(running_version)?;
+                }
+                return Err(error.into());
+            }
+        };
+        if let Some(required_version) = pyproject.ty().and_then(|ty| ty.required_version.as_ref()) {
+            required_version.check(running_version)?;
+        }
         if let Some(tool) = &mut pyproject.tool
             && let Some(ty) = &mut tool.ty
         {
@@ -305,7 +347,48 @@ pub(crate) enum InvalidPackageNameError {
 
 #[cfg(test)]
 mod tests {
-    use super::PackageName;
+    use std::str::FromStr;
+
+    use pep440_rs::Version;
+
+    use super::{PackageName, PyProject, PyProjectError};
+
+    fn parse(content: &str, running: &str) -> Result<PyProject, PyProjectError> {
+        PyProject::deserialize_toml(content, Some(&Version::from_str(running).unwrap()))
+    }
+
+    #[test]
+    fn required_version_matches() {
+        let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\n";
+        assert!(parse(content, "0.0.5").is_ok());
+    }
+
+    #[test]
+    fn required_version_mismatch() {
+        let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\n";
+        assert!(matches!(
+            parse(content, "0.0.4"),
+            Err(PyProjectError::RequiredVersion(_))
+        ));
+    }
+
+    #[test]
+    fn required_version_mismatch_takes_precedence_over_unknown_option() {
+        let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\nnew-option = true\n";
+        assert!(matches!(
+            parse(content, "0.0.4"),
+            Err(PyProjectError::RequiredVersion(_))
+        ));
+    }
+
+    #[test]
+    fn unknown_option_reported_when_required_version_matches() {
+        let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\nnew-option = true\n";
+        assert!(matches!(
+            parse(content, "0.0.5"),
+            Err(PyProjectError::TomlSyntax(_))
+        ));
+    }
 
     #[test]
     fn normalize() {

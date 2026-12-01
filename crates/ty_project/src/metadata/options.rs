@@ -1,13 +1,14 @@
 use crate::glob::{ExcludeFilter, IncludeExcludeFilter, IncludeFilter, PortableGlobKind};
 use crate::metadata::pyproject::{ResolveRequiresPythonError, resolve_requires_python_lower_bound};
 use crate::metadata::python_version::SupportedPythonVersion;
+use crate::metadata::required_version::{RequiredVersion, RequiredVersionError, running_version};
 use crate::metadata::settings::{OverrideSettings, SrcSettings};
 use crate::{Db, UseUv};
 
 use super::settings::{Override, Settings, TerminalSettings};
 use crate::metadata::value::{RelativeGlobPattern, RelativePathBuf};
 use ordermap::OrderMap;
-use pep440_rs::VersionSpecifiers;
+use pep440_rs::{Version, VersionSpecifiers};
 use ruff_db::RustDoc;
 #[cfg(feature = "junit")]
 use ruff_db::diagnostic::render::JunitRenderer;
@@ -134,6 +135,29 @@ pub struct Options {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[option_group]
     pub overrides: Option<OverridesOptions>,
+
+    /// The versions of ty this project supports. If the running version of ty doesn't match,
+    /// ty exits with an error instead of checking the project.
+    ///
+    /// Use it to keep ty consistent across environments, e.g. local installs, pre-commit and CI.
+    ///
+    /// Accepts a [PEP 440](https://peps.python.org/pep-0440/) specifier, like `==0.0.1` or `>=0.0.1`.
+    /// A bare version such as `0.0.1` is treated as `==0.0.1`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[option(
+        default = r#"null"#,
+        value_type = "str",
+        example = r#"required-version = ">=0.0.1""#
+    )]
+    pub required_version: Option<RequiredVersion>,
+}
+
+/// The subset of a `ty.toml` read when the full parse fails, to report a `required-version`
+/// mismatch instead of an error caused by options this version of ty doesn't know about.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) struct RequiredVersionOnly {
+    pub(crate) required_version: Option<RequiredVersion>,
 }
 
 impl Options {
@@ -174,9 +198,38 @@ impl Options {
 
     pub fn from_toml_str(content: &str, source: ValueSource) -> Result<Self, TyTomlError> {
         let _guard = ValueSourceGuard::new(source, true);
-        let mut options: Self = toml::from_str(content)?;
+        let mut options = Self::parse_toml(content, running_version().as_ref())?;
         options.order_rule_selectors(ty_python_semantic::default_lint_registry());
         Ok(options)
+    }
+
+    /// Parses `content`, checking `required-version` against `running_version`.
+    ///
+    /// A `required-version` mismatch takes precedence over a parse error, so that a config
+    /// written for a newer ty reports the version mismatch rather than an unknown option.
+    // This follows uv (`check_uv_toml_required_version` in `crates/uv-settings/src/lib.rs` of
+    // astral-sh/uv): parse normally, and only read `required-version` on its own if that fails.
+    // Ruff instead checks `required-version` on an untyped table before deserializing, but
+    // deserializing from that table reports unknown fields at line 1, column 1 instead of at
+    // the field.
+    fn parse_toml(content: &str, running_version: Option<&Version>) -> Result<Self, TyTomlError> {
+        match toml::from_str::<Self>(content) {
+            Ok(options) => {
+                if let Some(required_version) = &options.required_version {
+                    required_version.check(running_version)?;
+                }
+                Ok(options)
+            }
+            Err(error) => {
+                if let Ok(RequiredVersionOnly {
+                    required_version: Some(required_version),
+                }) = toml::from_str(content)
+                {
+                    required_version.check(running_version)?;
+                }
+                Err(error.into())
+            }
+        }
     }
 
     /// Infers the Python version from `requires-python` unless it was configured explicitly.
@@ -2639,6 +2692,8 @@ mod schema {
 pub enum TyTomlError {
     #[error(transparent)]
     TomlSyntax(#[from] toml::de::Error),
+    #[error(transparent)]
+    RequiredVersion(#[from] RequiredVersionError),
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, get_size2::GetSize)]
@@ -2799,5 +2854,48 @@ where
             Some(value) => Cow::Borrowed(value),
             None => Cow::Owned(T::default()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use pep440_rs::Version;
+
+    use super::{Options, TyTomlError};
+
+    fn parse(content: &str, running: &str) -> Result<Options, TyTomlError> {
+        Options::parse_toml(content, Some(&Version::from_str(running).unwrap()))
+    }
+
+    #[test]
+    fn required_version_matches() {
+        assert!(parse("required-version = \"0.0.5\"", "0.0.5").is_ok());
+    }
+
+    #[test]
+    fn required_version_mismatch() {
+        assert!(matches!(
+            parse("required-version = \"0.0.5\"", "0.0.4"),
+            Err(TyTomlError::RequiredVersion(_))
+        ));
+    }
+
+    #[test]
+    fn required_version_mismatch_takes_precedence_over_unknown_option() {
+        let content = "required-version = \">=0.0.5\"\n[new-section]\nkey = 1\n";
+        assert!(matches!(
+            parse(content, "0.0.4"),
+            Err(TyTomlError::RequiredVersion(_))
+        ));
+    }
+
+    #[test]
+    fn invalid_required_version() {
+        assert!(matches!(
+            parse("required-version = \"not a version\"", "0.0.5"),
+            Err(TyTomlError::TomlSyntax(_))
+        ));
     }
 }
