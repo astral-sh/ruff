@@ -19,6 +19,7 @@ use crate::{Db, FxOrderSet, Program};
 
 pub(crate) mod builder;
 mod generic_gradual_intersections;
+mod specialization;
 
 pub(crate) use builder::{IntersectionBuilder, UnionBuilder};
 
@@ -456,6 +457,8 @@ impl<'db> UnionType<'db> {
                     .collect::<Box<[_]>>(),
                 self.recursively_defined(db),
             ))
+        } else if specialization::preserves_union(db, visitor.env, self, type_mapping, tcx) {
+            Type::Union(self)
         } else {
             self.map_leave_aliases(db, visitor.env, |element| {
                 element.apply_type_mapping_impl(db, type_mapping, tcx, visitor)

@@ -3329,6 +3329,45 @@ mod tests {
     }
 
     #[test]
+    fn specialize_shared_union_elements_after_edit() -> anyhow::Result<()> {
+        let mut db = setup_db();
+        db.write_dedented(
+            "/src/consumer.py",
+            "
+            from model import Box
+
+            value = Box[bytes]().value
+            ",
+        )?;
+        let file = ruff_db::files::system_path_to_file(&db, "/src/consumer.py")?;
+
+        // Exercise both linear and hash-set membership. Even when the inner list
+        // is also an outer member, it can still contain a type variable.
+        for suffix in ["", " | int | str | bytes | range | bytearray | None"] {
+            let union = |inner: &str, outer: &str| {
+                format!("dict[str, list[{inner}] | None] | list[{outer}]{suffix}")
+            };
+            for (inner, outer, expected) in [
+                ("int", "int", union("int", "int")),
+                ("T", "T", union("bytes", "bytes")),
+                ("T", "int", union("bytes", "int")),
+                ("tuple[T]", "int", union("tuple[bytes]", "int")),
+                ("int", "int", union("int", "int")),
+            ] {
+                db.write_file(
+                    "/src/model.pyi",
+                    format!("class Box[T]:\n    value: {}\n", union(inner, outer)),
+                )?;
+                let env = db.program_environment();
+                let module = ProgramFile::new(&db, file, env.program(&db));
+                let value = global_symbol(&db, module, "value").place.expect_type();
+                assert_eq!(value.display(&db, &env).to_string(), expected);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn map_preserves_alias_unpacking_behavior() {
         let mut db = setup_db();
         db.write_dedented("/src/a.py", "type Alias = int").unwrap();

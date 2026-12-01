@@ -565,6 +565,13 @@ impl<'db> GenericContext<'db> {
             .map(|parameter| parameter.variable)
     }
 
+    /// Whether determining the variance of any parameter can require inference.
+    pub(super) fn has_inferred_variance(self, db: &'db dyn Db) -> bool {
+        self.variables_inner(db)
+            .values()
+            .any(|parameter| parameter.explicit_variance.is_none())
+    }
+
     pub(super) fn variable_index(
         self,
         db: &'db dyn Db,
