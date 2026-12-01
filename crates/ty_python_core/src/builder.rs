@@ -885,7 +885,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let ScopeInfo {
             file_scope_id: popped_scope_id,
             narrowing_aliases,
-            mut nested_global_or_nonlocal_declarations,
+            nested_global_or_nonlocal_declarations,
             this_scope_global_or_nonlocal_declarations,
             pending_captures,
             ..
@@ -917,11 +917,30 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             }
         }
 
+        // Resolving nested declarations can still remove bindings from the class namespace,
+        // so do it before we finish the use-def map.
+        let nested_declarations = self.finish_nested_declarations(
+            popped_scope_id,
+            nested_global_or_nonlocal_declarations,
+            &this_scope_global_or_nonlocal_declarations,
+        );
+
         // A comprehension that forwards a walrus records its own declaration.
         // Its parent reads the live binding status after this scope is popped.
         let has_walrus = popped_scope_kind == ScopeKind::Comprehension
             && !this_scope_global_or_nonlocal_declarations.is_empty();
         self.use_def_maps.pop(popped_scope_id, has_walrus);
+        nested_declarations
+    }
+
+    /// Resolve nested `nonlocal` declarations and pass the remaining declarations to the parent.
+    fn finish_nested_declarations(
+        &mut self,
+        popped_scope_id: FileScopeId,
+        mut nested_global_or_nonlocal_declarations: NestedGlobalOrNonlocalDeclarations,
+        this_scope_global_or_nonlocal_declarations: &FxHashMap<Name, TextRange>,
+    ) -> NestedGlobalOrNonlocalDeclarations {
+        let popped_scope_kind = self.scopes[popped_scope_id].kind();
 
         // If we've popped the module scope, there is no enclosing scope that needs our nested
         // bindings. Short-circuit here and return an empty map.
