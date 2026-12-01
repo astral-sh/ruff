@@ -4136,6 +4136,28 @@ class ReadOnly(Base):
         return 0
 ```
 
+## Property setter writing to a global of the same name
+
+The getter widens the inherited read type to `str | None`. We report the override once, on the
+setter that completes the property ([ty #5024](https://github.com/astral-sh/ty/issues/5024)).
+
+```py
+value: str | None = None
+
+class Base:
+    value: str
+
+class Child(Base):
+    @property
+    def value(self) -> str | None:
+        return value
+
+    @value.setter
+    def value(self, new_value: str | None) -> None:  # error: [incompatible-property-override]
+        global value  # ok
+        value = new_value
+```
+
 ## Removing attribute writes
 
 Replacing a mutable attribute with a read-only property or a final attribute removes an operation
