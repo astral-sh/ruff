@@ -2865,6 +2865,13 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 })
             }
 
+            // Comparing recursive protocols repeatedly compares their methods. Handle
+            // callable pairs here so each level can skip the large dispatch frame below.
+            (Type::Callable(source_callable), Type::Callable(target_callable)) => self
+                .with_recursion_guard(db, source, target, || {
+                    self.check_callable_pair_with_goal(db, source_callable, target_callable, goal)
+                }),
+
             _ => self.check_normalized_type_pair(db, source, target, goal),
         }
     }
@@ -3435,11 +3442,6 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                         function.signature(db),
                         target_callable.signatures(db),
                     )
-                }),
-
-            (Type::Callable(source_callable), Type::Callable(target_callable)) => self
-                .with_recursion_guard(db, source, target, || {
-                    self.check_callable_pair_with_goal(db, source_callable, target_callable, goal)
                 }),
 
             (
