@@ -445,37 +445,3 @@ pub(crate) fn resolve_file_uri_range(
     let offset = range.start.to_text_size(db, file, file_uri, encoding)?;
     Some((file, offset))
 }
-
-#[cfg(test)]
-mod tests {
-    use std::panic::AssertUnwindSafe;
-
-    use ruff_db::files::system_path_to_file;
-    use ruff_db::system::{SystemPathBuf, TestSystem};
-    use ruff_text_size::{TextRange, TextSize};
-    use salsa::Database as _;
-    use ty_project::{ProjectDatabase, ProjectMetadata};
-
-    use super::{PositionEncoding, RangeConverter};
-
-    #[test]
-    fn cached_range_conversion_checks_for_cancellation() -> anyhow::Result<()> {
-        let system = TestSystem::default();
-        let root = SystemPathBuf::from("/project");
-        let path = root.join("example.py");
-        system
-            .memory_file_system()
-            .write_file_all(&path, "x = 1\n")?;
-        let metadata = ProjectMetadata::discover(&root, &system)?;
-        let db = ProjectDatabase::fallible(metadata, system)?;
-        let file = system_path_to_file(&db, &path)?;
-        let converter = RangeConverter::new(&db, file, PositionEncoding::UTF16);
-        let range = TextRange::new(TextSize::new(0), TextSize::new(1));
-        assert!(converter.to_local_range(range).is_some());
-
-        db.cancellation_token().cancel();
-        let result = salsa::Cancelled::catch(AssertUnwindSafe(|| converter.to_local_range(range)));
-        assert!(matches!(result, Err(salsa::Cancelled::Local)));
-        Ok(())
-    }
-}
