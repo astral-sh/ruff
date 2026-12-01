@@ -423,7 +423,7 @@ impl<'src> Parser<'src> {
                     if left_precedence > OperatorPrecedence::None
                         || !context.is_yield_expression_allowed()
                     {
-                        self.add_error(ParseErrorType::InvalidYieldExpressionUsage, &expr);
+                        self.add_error(ParseErrorType::UnparenthesizedYieldExpression, &expr);
                     }
 
                     return expr.into();
