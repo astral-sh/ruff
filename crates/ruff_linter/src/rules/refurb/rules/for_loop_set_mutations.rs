@@ -1,13 +1,15 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
+use ruff_python_ast::helpers::any_over_expr;
 use ruff_python_ast::{Expr, Stmt, StmtFor};
 use ruff_python_semantic::analyze::typing;
 
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
-use crate::rules::refurb::helpers::IterLocation;
+use crate::rules::refurb::helpers::{
+    IterLocation, binding_names, loop_variables_are_used_outside_loop,
+    parenthesize_loop_iter_if_necessary,
+};
 use crate::{AlwaysFixableViolation, Applicability, Edit, Fix};
-
-use crate::rules::refurb::helpers::parenthesize_loop_iter_if_necessary;
 
 /// ## What it does
 /// Checks for code that updates a set with the contents of an iterable by
@@ -64,7 +66,7 @@ impl AlwaysFixableViolation for ForLoopSetMutations {
 
 /// FURB142
 pub(crate) fn for_loop_set_mutations(checker: &Checker, for_stmt: &StmtFor) {
-    if !for_stmt.orelse.is_empty() {
+    if for_stmt.is_async || !for_stmt.orelse.is_empty() {
         return;
     }
     let [Stmt::Expr(stmt_expr)] = for_stmt.body.as_slice() else {
@@ -92,16 +94,50 @@ pub(crate) fn for_loop_set_mutations(checker: &Checker, for_stmt: &StmtFor) {
         return;
     };
 
-    if !checker
-        .semantic()
+    let semantic = checker.semantic();
+    if !semantic
         .resolve_name(set)
-        .is_some_and(|s| typing::is_set(checker.semantic().binding(s), checker.semantic()))
+        .is_some_and(|s| typing::is_set(semantic.binding(s), semantic))
     {
         return;
     }
     let [arg] = expr_call.arguments.args.as_ref() else {
         return;
     };
+    if arg.is_starred_expr() || has_non_name_target(&for_stmt.target) {
+        return;
+    }
+
+    let binding_names = binding_names(&for_stmt.target);
+    if binding_names.iter().any(|name| name.id == set.id) {
+        return;
+    }
+    if any_over_expr(arg, |expr| {
+        matches!(
+            expr,
+            Expr::Named(named)
+                if named
+                    .target
+                    .as_name_expr()
+                    .is_some_and(|target| binding_names.iter().any(|name| name.id == target.id))
+        )
+    }) {
+        return;
+    }
+
+    let is_nested_in_loop = semantic
+        .current_statements()
+        .skip(1)
+        .any(|stmt| matches!(stmt, Stmt::For(_) | Stmt::While(_)));
+    if loop_variables_are_used_outside_loop(
+        &binding_names,
+        for_stmt.range,
+        semantic,
+        semantic.scope_id,
+        is_nested_in_loop,
+    ) {
+        return;
+    }
 
     let locator = checker.locator();
     let content = match (for_stmt.target.as_ref(), arg) {
@@ -149,4 +185,14 @@ pub(crate) fn for_loop_set_mutations(checker: &Checker, for_stmt: &StmtFor) {
             for_stmt.range,
         )
         .set_fix(fix);
+}
+
+fn has_non_name_target(target: &Expr) -> bool {
+    match target {
+        Expr::Name(_) => false,
+        Expr::Starred(starred) => has_non_name_target(&starred.value),
+        Expr::List(list) => list.elts.iter().any(has_non_name_target),
+        Expr::Tuple(tuple) => tuple.elts.iter().any(has_non_name_target),
+        _ => true,
+    }
 }

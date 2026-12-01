@@ -1,10 +1,12 @@
 use std::borrow::Cow;
 
 use ruff_python_ast::PythonVersion;
-use ruff_python_ast::{self as ast, Expr, name::Name, token::parenthesized_range};
+use ruff_python_ast::{
+    self as ast, Expr, ExprList, ExprName, ExprTuple, name::Name, token::parenthesized_range,
+};
 use ruff_python_codegen::Generator;
-use ruff_python_semantic::{ResolvedReference, SemanticModel};
-use ruff_text_size::{Ranged, TextRange};
+use ruff_python_semantic::{ResolvedReference, ScopeId, SemanticModel, TypingOnlyBindingsStatus};
+use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::checkers::ast::Checker;
 use crate::rules::flake8_async::rules::blocking_open_call::is_open_call_from_pathlib;
@@ -465,4 +467,84 @@ pub(crate) fn parenthesize_loop_iter_if_necessary<'a>(
 pub(crate) enum IterLocation {
     Call,
     Comprehension,
+}
+
+/// Find the names in a `for` loop target
+/// that are assigned to during iteration.
+///
+/// ```python
+/// for ((), [(a,), [[b]]], c.d, e[f], *[*g]) in h:
+///     #      ^      ^                   ^
+///     ...
+/// ```
+pub(crate) fn binding_names(for_target: &Expr) -> Vec<&ExprName> {
+    fn collect_names<'a>(expr: &'a Expr, names: &mut Vec<&'a ExprName>) {
+        match expr {
+            Expr::Name(name) => names.push(name),
+
+            Expr::Starred(starred) => collect_names(&starred.value, names),
+
+            Expr::List(ExprList { elts, .. }) | Expr::Tuple(ExprTuple { elts, .. }) => elts
+                .iter()
+                .for_each(|element| collect_names(element, names)),
+
+            _ => {}
+        }
+    }
+
+    let mut names = vec![];
+    collect_names(for_target, &mut names);
+    names
+}
+
+/// Return `true` if any target name in a `for` loop is used outside the loop
+/// (or declared `global`/`nonlocal`, or optionally overwrites an outer binding).
+pub(crate) fn loop_variables_are_used_outside_loop(
+    binding_names: &[&ExprName],
+    loop_range: TextRange,
+    semantic: &SemanticModel,
+    scope_id: ScopeId,
+    check_outer_bindings: bool,
+) -> bool {
+    let find_binding_id = |name: &ExprName, offset: TextSize| {
+        semantic.simulate_runtime_load_at_location_in_scope(
+            name.id.as_str(),
+            TextRange::at(offset, 0.into()),
+            scope_id,
+            TypingOnlyBindingsStatus::Disallowed,
+        )
+    };
+
+    // If the load simulation succeeds at the position right before the loop,
+    // that binding is shadowed.
+    let name_overwrites_outer =
+        |name: &ExprName| find_binding_id(name, loop_range.start()).is_some();
+
+    let name_is_used_later = |name: &ExprName| {
+        let Some(binding_id) = find_binding_id(name, loop_range.end()) else {
+            return false;
+        };
+
+        let binding = semantic.binding(binding_id);
+        if binding.is_global() || binding.is_nonlocal() {
+            return true;
+        }
+
+        for reference_id in binding.references() {
+            let reference = semantic.reference(reference_id);
+
+            if reference.start() > loop_range.end()
+                || (!loop_range.contains_range(reference.range())
+                    && reference.scope_id() != scope_id)
+            {
+                return true;
+            }
+        }
+
+        false
+    };
+
+    binding_names.iter().any(|name| {
+        (check_outer_bindings && name_overwrites_outer(name)) || name_is_used_later(name)
+    })
 }
