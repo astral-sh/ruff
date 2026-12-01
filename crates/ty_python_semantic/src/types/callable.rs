@@ -768,8 +768,13 @@ pub(super) fn walk_callable_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
     ty: CallableType<'db>,
     visitor: &V,
 ) {
-    for signature in &ty.signatures(db).overloads {
-        visitor.visit_signature(db, signature);
+    // Leave the last overload in tail position. In particular, a nested Callable
+    // usually has just one signature, so we need no iterator across its visit.
+    if let Some((last, rest)) = ty.signatures(db).overloads.split_last() {
+        for signature in rest {
+            visitor.visit_signature(db, signature);
+        }
+        visitor.visit_signature(db, last);
     }
 }
 

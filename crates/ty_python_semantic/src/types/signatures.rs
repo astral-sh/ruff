@@ -13,12 +13,13 @@
 use crate::ProgramEnvironment;
 use std::cell::LazyCell;
 use std::fmt;
+use std::hash::BuildHasher;
 use std::num::NonZeroU32;
 use std::slice::Iter;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 use itertools::{Either, EitherOrBoth, Itertools};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use smallvec::{SmallVec, smallvec_inline};
 
 use super::{DynamicType, Type, TypeVarVariance, UnionType, any_over_type, semantic_index};
@@ -48,7 +49,7 @@ use crate::types::{
     SelfTypeVarOrigin, TypeContext, TypeMapping, TypeVarBoundOrConstraints, TypedDictType,
     UnionBuilder, VarianceInferable, VarianceTerm, infer_complete_scope_types, todo_type,
 };
-use crate::{Db, FxOrderSet};
+use crate::{Db, FxOrderSet, Program};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::{self as ast, name::Name};
 use ty_python_core::SemanticIndex;
@@ -133,6 +134,9 @@ fn merge_receiver_constraints<'db>(
     }
 }
 
+/// The alternatives for a single intersection-valued parameter list.
+type ParamSpecChoices<'db> = Vec<(BoundTypeVarInstance<'db>, Type<'db>)>;
+
 impl<'db> CallableSignature<'db> {
     pub(crate) fn single(signature: Signature<'db>) -> Self {
         Self {
@@ -175,6 +179,65 @@ impl<'db> CallableSignature<'db> {
         Self {
             overloads: overloads.into_iter().collect(),
         }
+    }
+
+    /// A specialization can change just a few overloads. Even the changed ones may
+    /// be identical to entries in another specialization of the same callable.
+    fn share_overloads(mut self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+        if self.overloads.len() >= 8 && db.files().is_frozen() {
+            let pool = overload_pool(db, env.program(db));
+            for signature in &mut self.overloads {
+                pool.share(&mut signature.0);
+            }
+        }
+        self
+    }
+
+    /// Collect one set of alternatives per distinct intersection-valued parameter list.
+    /// An empty list needs no expansion. Return `None` if the product would exceed the limit.
+    ///
+    /// Keep the temporary lookup set off the stack across recursive type mappings.
+    #[inline(never)]
+    pub(super) fn intersection_paramspec_choices(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        specialization: &super::generics::ApplySpecialization<'_, 'db>,
+    ) -> Option<Vec<ParamSpecChoices<'db>>> {
+        const MAX_PARAMSPEC_EXPANSION: usize = 64;
+
+        let mut seen = FxHashSet::default();
+        let intersection_paramspecs = self
+            .iter()
+            .filter_map(|signature| {
+                let (_, typevar) = signature.parameters().as_paramspec_with_prefix()?;
+                let value = specialization.get(db, typevar)?.as_paramspec_value(db)?;
+                if matches!(value, ParamSpecValue::Intersection(_)) {
+                    Some((typevar, value))
+                } else {
+                    None
+                }
+            })
+            .filter(|(typevar, _)| seen.insert(typevar.identity(db)));
+
+        // Independent parameter lists produce a Cartesian product. Bound the number of
+        // combinations before specializing any of the callable's signatures.
+        let mut choices = Vec::new();
+        let mut expansion_size = 1usize;
+        for (paramspec, value) in intersection_paramspecs {
+            let mut members = Vec::new();
+            let collected = value.try_map(db, env, &mut |member| {
+                let member = Type::from(member);
+                members.push((paramspec, member));
+                (members.len() <= MAX_PARAMSPEC_EXPANSION).then_some(member)
+            });
+            expansion_size = expansion_size.saturating_mul(members.len());
+            if collected.is_none() || expansion_size > MAX_PARAMSPEC_EXPANSION {
+                return None;
+            }
+            choices.push(members);
+        }
+        Some(choices)
     }
 
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, Signature<'db>> {
@@ -346,64 +409,23 @@ impl<'db> CallableSignature<'db> {
                         parameter.source_parameter_index = source.source_parameter_index;
                     }
 
-                    Some(CallableSignature::single(Signature {
-                        generic_context: self_signature.generic_context.and_then(|context| {
-                            type_mapping.update_signature_generic_context(db, context, visitor)
-                        }),
-                        definition: self_signature.definition,
-                        extras: SignatureExtras::new(
-                            self_signature.source_overload_index_raw(),
-                            self_signature.map_receiver_constraints(db, type_mapping, tcx, visitor),
-                            self_signature.is_paramspec_value(),
-                        ),
-                        parameters,
-                        return_ty: if self_signature.is_paramspec_value() {
-                            self_signature.return_ty
-                        } else {
-                            self_signature.return_ty.apply_type_mapping_impl(
-                                db,
-                                type_mapping,
-                                tcx,
-                                visitor,
-                            )
-                        },
-                    }))
-                }
-                ParamSpecValue::Callable(callable) => {
-                    Some(CallableSignature::from_overloads(
-                        callable.signatures(db).iter().map(|signature| Signature {
-                            generic_context: GenericContext::merge_optional(
-                                db,
-                                signature.generic_context,
-                                self_signature.generic_context.and_then(|context| {
-                                    type_mapping
-                                        .update_signature_generic_context(db, context, visitor)
-                                }),
-                            ),
-                            // Keep the enclosing method's definition for binding `Self` and
-                            // other receiver type variables after specializing its parameters.
+                    Some(CallableSignature::single(
+                        SignatureData {
+                            generic_context: self_signature.generic_context.and_then(|context| {
+                                type_mapping.update_signature_generic_context(db, context, visitor)
+                            }),
                             definition: self_signature.definition,
                             extras: SignatureExtras::new(
-                                signature.source_overload_index_raw(),
-                                {
-                                    let mapped = self_signature.map_receiver_constraints(
-                                        db,
-                                        type_mapping,
-                                        tcx,
-                                        visitor,
-                                    );
-                                    merge_receiver_constraints(
-                                        signature.receiver_constraints(),
-                                        mapped.as_ref(),
-                                    )
-                                },
+                                self_signature.source_overload_index_raw(),
+                                self_signature.map_receiver_constraints(
+                                    db,
+                                    type_mapping,
+                                    tcx,
+                                    visitor,
+                                ),
                                 self_signature.is_paramspec_value(),
                             ),
-                            parameters: signature.parameters().with_prefix(
-                                prefix_parameters.iter().map(|param| {
-                                    param.apply_type_mapping_impl(db, type_mapping, tcx, visitor)
-                                }),
-                            ),
+                            parameters,
                             return_ty: if self_signature.is_paramspec_value() {
                                 self_signature.return_ty
                             } else {
@@ -414,6 +436,63 @@ impl<'db> CallableSignature<'db> {
                                     visitor,
                                 )
                             },
+                        }
+                        .into(),
+                    ))
+                }
+                ParamSpecValue::Callable(callable) => {
+                    Some(CallableSignature::from_overloads(
+                        callable.signatures(db).iter().map(|signature| {
+                            SignatureData {
+                                generic_context: GenericContext::merge_optional(
+                                    db,
+                                    signature.generic_context,
+                                    self_signature.generic_context.and_then(|context| {
+                                        type_mapping
+                                            .update_signature_generic_context(db, context, visitor)
+                                    }),
+                                ),
+                                // Keep the enclosing method's definition for binding `Self` and
+                                // other receiver type variables after specializing its parameters.
+                                definition: self_signature.definition,
+                                extras: SignatureExtras::new(
+                                    signature.source_overload_index_raw(),
+                                    {
+                                        let mapped = self_signature.map_receiver_constraints(
+                                            db,
+                                            type_mapping,
+                                            tcx,
+                                            visitor,
+                                        );
+                                        merge_receiver_constraints(
+                                            signature.receiver_constraints(),
+                                            mapped.as_ref(),
+                                        )
+                                    },
+                                    self_signature.is_paramspec_value(),
+                                ),
+                                parameters: signature.parameters().with_prefix(
+                                    prefix_parameters.iter().map(|param| {
+                                        param.apply_type_mapping_impl(
+                                            db,
+                                            type_mapping,
+                                            tcx,
+                                            visitor,
+                                        )
+                                    }),
+                                ),
+                                return_ty: if self_signature.is_paramspec_value() {
+                                    self_signature.return_ty
+                                } else {
+                                    self_signature.return_ty.apply_type_mapping_impl(
+                                        db,
+                                        type_mapping,
+                                        tcx,
+                                        visitor,
+                                    )
+                                },
+                            }
+                            .into()
                         }),
                     ))
                 }
@@ -458,6 +537,7 @@ impl<'db> CallableSignature<'db> {
                 }),
             )
         }
+        .share_overloads(db, visitor.env)
     }
 
     pub(crate) fn find_legacy_typevars_impl(
@@ -497,6 +577,7 @@ impl<'db> CallableSignature<'db> {
                 })
                 .collect(),
         }
+        .share_overloads(db, env)
     }
 
     /// Binds a method receiver after specializing type variables determined by it and filtering
@@ -574,6 +655,7 @@ impl<'db> CallableSignature<'db> {
                 })
                 .collect(),
         }
+        .share_overloads(db, env)
     }
 
     pub(crate) fn is_single_paramspec(
@@ -670,9 +752,74 @@ impl<'db> VarianceInferable<'db> for &CallableSignature<'db> {
     }
 }
 
-/// The signature of one of the overloads of a callable.
+/// The signature of one of the overloads of a callable. Clones share immutable data
+/// and detach on mutation, so specialization cannot change other callables.
 #[derive(Clone, Debug, get_size2::GetSize, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct Signature<'db> {
+pub struct Signature<'db>(Arc<SignatureData<'db>>);
+
+impl<'db> From<SignatureData<'db>> for Signature<'db> {
+    fn from(data: SignatureData<'db>) -> Self {
+        Self(Arc::new(data))
+    }
+}
+
+impl<'db> std::ops::Deref for Signature<'db> {
+    type Target = SignatureData<'db>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Signature<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+/// A lossy index of live, fully evaluated overloads. The shortened hash bounds the
+/// number of weak references even if many temporary signatures expire. Colliding
+/// entries displace each other, so equality must include all diagnostic metadata.
+#[derive(Debug)]
+struct OverloadPool<T> {
+    slots: Mutex<FxHashMap<u32, Weak<T>>>,
+}
+
+// SAFETY: All pointers refer to owned Salsa values behind standard Arc control
+// blocks. Upgrading a weak pointer either yields such a value or fails.
+#[expect(unsafe_code)]
+unsafe impl<T: salsa::SalsaValue> salsa::SalsaValue for OverloadPool<T> {}
+
+impl<T: Eq + std::hash::Hash> OverloadPool<T> {
+    fn share(&self, value: &mut Arc<T>) {
+        let key = (FxBuildHasher.hash_one(&*value) >> (usize::BITS - 18)) as u32;
+        let mut slots = self
+            .slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let slot = slots.entry(key).or_default();
+        if let Some(previous) = slot.upgrade()
+            && previous == *value
+        {
+            *value = previous;
+        } else {
+            *slot = Arc::downgrade(value);
+        }
+    }
+}
+
+#[salsa::tracked(returns(ref), no_eq)]
+fn overload_pool<'db>(
+    _db: &'db dyn Db,
+    _program: Program<'db>,
+) -> OverloadPool<SignatureData<'db>> {
+    OverloadPool {
+        slots: Mutex::default(),
+    }
+}
+
+#[derive(Clone, Debug, get_size2::GetSize, PartialEq, Eq, Hash, salsa::SalsaValue)]
+pub struct SignatureData<'db> {
     /// The type variables bound by this signature, if it is generic. Variables captured from an
     /// enclosing scope are excluded.
     pub(crate) generic_context: Option<GenericContext<'db>>,
@@ -696,6 +843,20 @@ pub struct Signature<'db> {
 
     /// Return type. If no annotation was provided, this is `Unknown`.
     pub(crate) return_ty: Type<'db>,
+}
+
+impl<'db> SignatureData<'db> {
+    fn is_paramspec_value(&self) -> bool {
+        self.extras
+            .as_ref()
+            .is_some_and(|extras| extras.is_paramspec_value)
+    }
+
+    fn receiver_constraints(&self) -> Option<&ReceiverConstraints<'db>> {
+        self.extras
+            .as_ref()
+            .and_then(|extras| extras.receiver_constraints.as_ref())
+    }
 }
 
 /// Signature data needed only for overload diagnostics, receiver binding, or `ParamSpec` values.
@@ -888,14 +1049,19 @@ pub(crate) type SignatureRelationVisitor<'db> = ActiveRecursionDetector<Signatur
 
 pub(super) fn walk_signature<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
     db: &'db dyn Db,
-    signature: &Signature<'db>,
+    signature: &SignatureData<'db>,
     visitor: &V,
 ) {
     if let Some(generic_context) = &signature.generic_context {
         walk_generic_context(db, *generic_context, visitor);
     }
-    for ty in signature.receiver_constraint_types() {
-        visitor.visit_type(db, ty);
+    // Avoid keeping a flattened iterator over copies of the receiver and annotation
+    // on the stack while recursively walking the signature.
+    if let Some(constraints) = signature.receiver_constraints() {
+        for &(receiver, annotation) in &constraints.relations {
+            visitor.visit_type(db, receiver);
+            visitor.visit_type(db, annotation);
+        }
     }
     // By default we usually don't visit the type of the default value,
     // as it isn't relevant to most things
@@ -962,13 +1128,14 @@ impl<'db> PartialApplication<'db> {
 
 impl<'db> Signature<'db> {
     pub(crate) fn new(parameters: Parameters<'db>, return_ty: Type<'db>) -> Self {
-        Self {
+        SignatureData {
             generic_context: None,
             definition: None,
             extras: None,
             parameters,
             return_ty,
         }
+        .into()
     }
 
     pub(crate) fn new_generic(
@@ -976,13 +1143,14 @@ impl<'db> Signature<'db> {
         parameters: Parameters<'db>,
         return_ty: Type<'db>,
     ) -> Self {
-        Self {
+        SignatureData {
             generic_context,
             definition: None,
             extras: None,
             parameters,
             return_ty,
         }
+        .into()
     }
 
     /// Registers a generated method's `Self` and connects class-scoped field annotations to it.
@@ -1016,12 +1184,6 @@ impl<'db> Signature<'db> {
             self.extras = SignatureExtras::new(None, None, true);
         }
         self
-    }
-
-    fn is_paramspec_value(&self) -> bool {
-        self.extras
-            .as_ref()
-            .is_some_and(|extras| extras.is_paramspec_value)
     }
 
     /// A captured parameter list refers to typevars owned by the surrounding call inference.
@@ -1112,13 +1274,14 @@ impl<'db> Signature<'db> {
             }
         };
 
-        Self {
+        SignatureData {
             generic_context,
             definition: Some(definition),
             extras: None,
             parameters,
             return_ty,
         }
+        .into()
     }
 
     /// Returns the binding referenced by a direct `P.args` or `P.kwargs` variadic parameter.
@@ -1221,13 +1384,14 @@ impl<'db> Signature<'db> {
             self.parameters.clone()
         };
 
-        Self {
+        SignatureData {
             generic_context: self.generic_context,
             definition: self.definition,
             extras: self.extras.clone(),
             parameters,
             return_ty,
         }
+        .into()
     }
 
     fn recursive_type_normalized_impl(
@@ -1252,13 +1416,16 @@ impl<'db> Signature<'db> {
             }
             Parameters::new(parameters, self.parameters.kind())
         };
-        Some(Self {
-            generic_context: self.generic_context,
-            definition: self.definition,
-            extras: self.extras.clone(),
-            parameters,
-            return_ty,
-        })
+        Some(
+            SignatureData {
+                generic_context: self.generic_context,
+                definition: self.definition,
+                extras: self.extras.clone(),
+                parameters,
+                return_ty,
+            }
+            .into(),
+        )
     }
 
     pub(super) fn apply_type_mapping_impl<'a>(
@@ -1268,7 +1435,7 @@ impl<'db> Signature<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Self {
-        Self {
+        SignatureData {
             generic_context: self.generic_context.and_then(|context| {
                 type_mapping.update_signature_generic_context(db, context, visitor)
             }),
@@ -1288,6 +1455,7 @@ impl<'db> Signature<'db> {
                     .apply_type_mapping_impl(db, type_mapping, tcx, visitor)
             },
         }
+        .into()
     }
 
     pub(crate) fn freshen_bound_typevars(
@@ -1686,7 +1854,7 @@ impl<'db> Signature<'db> {
             return_ty =
                 return_ty.apply_type_mapping(db, env, &self_mapping, TypeContext::default());
         }
-        Self {
+        SignatureData {
             generic_context: self
                 .generic_context
                 .and_then(|generic_context| generic_context.remove_self(db, binding_context)),
@@ -1699,6 +1867,7 @@ impl<'db> Signature<'db> {
             parameters,
             return_ty,
         }
+        .into()
     }
 
     /// Returns whether a concrete receiver violates a direct receiver type variable's domain.
@@ -2117,14 +2286,18 @@ impl<'db> Signature<'db> {
                 )
             });
         if !self.needs_self_mapping(db, env, self.parameters.as_slice()) {
-            return Self {
+            return SignatureData {
                 extras: SignatureExtras::new(
                     self.source_overload_index_raw(),
                     receiver_constraints,
                     self.is_paramspec_value(),
                 ),
-                ..self.clone()
-            };
+                generic_context: self.generic_context,
+                definition: self.definition,
+                parameters: self.parameters.clone(),
+                return_ty: self.return_ty,
+            }
+            .into();
         }
 
         let parameters = self.parameters.apply_type_mapping_impl(
@@ -2139,7 +2312,7 @@ impl<'db> Signature<'db> {
             TypeContext::default(),
             &self_visitor,
         );
-        Self {
+        SignatureData {
             generic_context: self.generic_context,
             definition: self.definition,
             extras: SignatureExtras::new(
@@ -2150,6 +2323,7 @@ impl<'db> Signature<'db> {
             parameters,
             return_ty,
         }
+        .into()
     }
 
     fn receiver_constraints_when_satisfied<'c>(
@@ -2503,8 +2677,9 @@ impl<'db> Signature<'db> {
     }
 
     /// Create a new signature with the given definition.
-    pub(crate) fn with_definition(self, definition: Option<Definition<'db>>) -> Self {
-        Self { definition, ..self }
+    pub(crate) fn with_definition(mut self, definition: Option<Definition<'db>>) -> Self {
+        self.definition = definition;
+        self
     }
 
     /// Records this signature's position in its defining function's overload list.
@@ -2537,12 +2712,6 @@ impl<'db> Signature<'db> {
             .and_then(|extras| extras.source_overload_index)
     }
 
-    fn receiver_constraints(&self) -> Option<&ReceiverConstraints<'db>> {
-        self.extras
-            .as_ref()
-            .and_then(|extras| extras.receiver_constraints.as_ref())
-    }
-
     /// Returns this signature's position in its defining function's overload list.
     pub(crate) fn source_overload_index(&self) -> Option<usize> {
         self.source_overload_index_raw()
@@ -2550,13 +2719,15 @@ impl<'db> Signature<'db> {
     }
 
     /// Create a new signature with the given parameters.
-    fn with_parameters(self, parameters: Parameters<'db>) -> Self {
-        Self { parameters, ..self }
+    fn with_parameters(mut self, parameters: Parameters<'db>) -> Self {
+        self.parameters = parameters;
+        self
     }
 
     /// Create a new signature with the given return type.
-    pub(crate) fn with_return_type(self, return_ty: Type<'db>) -> Self {
-        Self { return_ty, ..self }
+    pub(crate) fn with_return_type(mut self, return_ty: Type<'db>) -> Self {
+        self.return_ty = return_ty;
+        self
     }
 }
 
@@ -6805,6 +6976,70 @@ mod tests {
                 "source-backed parameter should have a definition"
             );
         }
+    }
+
+    #[test]
+    fn colliding_overloads_preserve_source_positions() {
+        // Force every lookup into the same slot while keeping signature equality intact.
+        #[derive(PartialEq, Eq)]
+        struct Collision(Signature<'static>);
+
+        impl std::hash::Hash for Collision {
+            fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+                state.write_u8(0);
+            }
+        }
+
+        let pool = OverloadPool {
+            slots: Mutex::default(),
+        };
+        let intern = |index| {
+            let signature = Signature::new(Parameters::empty(), Type::unknown())
+                .with_source_overload_index(Some(index));
+            let mut entry = Arc::new(Collision(signature));
+            pool.share(&mut entry);
+            entry
+        };
+
+        let first = intern(0);
+        let second = intern(1);
+        assert_eq!(first.0.source_overload_index(), Some(0));
+        assert_eq!(second.0.source_overload_index(), Some(1));
+        assert!(Arc::ptr_eq(&second, &intern(1)));
+
+        let expired = Arc::downgrade(&second);
+        drop(second);
+        assert!(expired.upgrade().is_none());
+
+        let replacement = intern(0);
+        assert!(!Arc::ptr_eq(&first, &replacement));
+        assert!(Arc::ptr_eq(&replacement, &intern(0)));
+        assert_eq!(replacement.0.source_overload_index(), Some(0));
+    }
+
+    #[test]
+    fn shared_overloads_detach_on_mutation() {
+        let pool = OverloadPool {
+            slots: Mutex::default(),
+        };
+        let original = || {
+            Signature::new(Parameters::empty(), Type::unknown()).with_source_overload_index(Some(0))
+        };
+        let mut first = original();
+        let mut second = original();
+        pool.share(&mut first.0);
+        pool.share(&mut second.0);
+        assert!(Arc::ptr_eq(&first.0, &second.0));
+
+        let mut changed = second.with_source_overload_index(Some(1));
+        pool.share(&mut changed.0);
+        assert!(!Arc::ptr_eq(&first.0, &changed.0));
+        assert_eq!(first.source_overload_index(), Some(0));
+        assert_eq!(changed.source_overload_index(), Some(1));
+
+        let weak = Arc::downgrade(&first.0);
+        drop(first);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]

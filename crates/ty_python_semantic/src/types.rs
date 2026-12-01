@@ -10310,8 +10310,6 @@ impl<'db> Type<'db> {
         | TypeMapping::ApplySpecializationWithMaterialization { specialization, .. } =
             type_mapping
         {
-            const MAX_PARAMSPEC_EXPANSION: usize = 64;
-
             let function_signatures = |function: FunctionType<'db>| {
                 if specialization.preserves_lazy_signatures() {
                     function.updated_signature(db)
@@ -10336,66 +10334,41 @@ impl<'db> Type<'db> {
                 _ => None,
             };
 
-            let mut seen = FxHashSet::default();
-            let intersection_paramspecs = signatures
-                .into_iter()
-                .flat_map(|signatures| signatures.iter())
-                .filter_map(|signature| {
-                    let (_, typevar) = signature.parameters().as_paramspec_with_prefix()?;
-                    let value = specialization.get(db, typevar)?.as_paramspec_value(db)?;
-                    if matches!(value, ParamSpecValue::Intersection(_)) {
-                        Some((typevar, value))
-                    } else {
-                        None
-                    }
-                })
-                .filter(|(typevar, _)| seen.insert(typevar.identity(db)));
-
-            // Independent parameter lists produce a Cartesian product. Bound the number of
-            // combinations before specializing any of the callable's signatures.
-            let mut choices = Vec::new();
-            let mut expansion_size = 1usize;
-            for (paramspec, value) in intersection_paramspecs {
-                let mut members = Vec::new();
-                let collected = value.try_map(db, visitor.env, &mut |member| {
-                    let member = Type::from(member);
-                    members.push((paramspec, member));
-                    (members.len() <= MAX_PARAMSPEC_EXPANSION).then_some(member)
-                });
-                expansion_size = expansion_size.saturating_mul(members.len());
-                if collected.is_none() || expansion_size > MAX_PARAMSPEC_EXPANSION {
+            if let Some(signatures) = signatures {
+                let Some(choices) =
+                    signatures.intersection_paramspec_choices(db, visitor.env, specialization)
+                else {
                     return Type::Callable(CallableType::unknown(db));
-                }
-                choices.push(members);
-            }
+                };
 
-            if !choices.is_empty() {
-                // All branches specialize the same input type, so cache the finished intersection.
-                return visitor.visit(db, self, type_mapping, || {
-                    let callables = choices
-                        .into_iter()
-                        .multi_cartesian_product()
-                        .map(|bindings| {
-                            let specialization = ApplySpecialization::WithBindings {
-                                specialization,
-                                bindings: &bindings,
-                            };
-                            let mapping = match type_mapping {
-                                TypeMapping::ApplySpecializationWithMaterialization {
-                                    materialization_kind,
-                                    ..
-                                } => TypeMapping::ApplySpecializationWithMaterialization {
+                if !choices.is_empty() {
+                    // All branches specialize the same input type, so cache the finished intersection.
+                    return visitor.visit(db, self, type_mapping, || {
+                        let callables = choices
+                            .into_iter()
+                            .multi_cartesian_product()
+                            .map(|bindings| {
+                                let specialization = ApplySpecialization::WithBindings {
                                     specialization,
-                                    materialization_kind: *materialization_kind,
-                                },
-                                _ => TypeMapping::ApplySpecialization(specialization),
-                            };
-                            self.map_type(db, &mapping, tcx, visitor)
-                        })
-                        .collect::<Vec<_>>();
-                    IntersectionType::bounded_from_elements(db, visitor.env, callables)
-                        .unwrap_or_else(|| Type::Callable(CallableType::unknown(db)))
-                });
+                                    bindings: &bindings,
+                                };
+                                let mapping = match type_mapping {
+                                    TypeMapping::ApplySpecializationWithMaterialization {
+                                        materialization_kind,
+                                        ..
+                                    } => TypeMapping::ApplySpecializationWithMaterialization {
+                                        specialization,
+                                        materialization_kind: *materialization_kind,
+                                    },
+                                    _ => TypeMapping::ApplySpecialization(specialization),
+                                };
+                                self.map_type(db, &mapping, tcx, visitor)
+                            })
+                            .collect::<Vec<_>>();
+                        IntersectionType::bounded_from_elements(db, visitor.env, callables)
+                            .unwrap_or_else(|| Type::Callable(CallableType::unknown(db)))
+                    });
+                }
             }
         }
 

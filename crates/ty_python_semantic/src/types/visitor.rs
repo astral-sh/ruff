@@ -609,6 +609,9 @@ pub(super) fn dynamic_content_impl<'db>(
             }
         }
 
+        // Keep the recursion detector's temporaries off the stack for other
+        // branches of the recursive walk, including long chains of protocols.
+        #[inline(never)]
         fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
             self.active_type_aliases.visit(
                 &alias.definition(db),
@@ -617,6 +620,8 @@ pub(super) fn dynamic_content_impl<'db>(
             );
         }
 
+        // Like type aliases, recursive constructors carry a guard across the visit.
+        #[inline(never)]
         fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
             self.active_recursive_types.visit(
                 &recursive.constructor(db),
@@ -661,6 +666,8 @@ pub(super) fn dynamic_content_impl<'db>(
             );
         }
 
+        // As for type aliases, isolate the recursion detector from other branches.
+        #[inline(never)]
         fn visit_typed_dict_type(&self, db: &'db dyn Db, typed_dict: TypedDictType<'db>) {
             let Some((origin, _)) = typed_dict
                 .defining_class()

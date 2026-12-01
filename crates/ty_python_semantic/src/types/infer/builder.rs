@@ -1393,6 +1393,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             "Inferring deferred types should not add more deferred definitions"
         );
 
+        self.check_scope_definitions(&deferred_definitions);
+    }
+
+    // Keep the scratch space for scope-wide checks, including overload validation,
+    // out of recursive definition and expression inference.
+    #[inline(never)]
+    fn check_scope_definitions(&mut self, deferred_definitions: &[Definition<'db>]) {
         if self.context.should_check_file() {
             let mut seen_overloaded_places = FxHashSet::default();
             let mut seen_public_functions = FxHashSet::default();
@@ -1463,7 +1470,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
             }
 
-            for definition in &deferred_definitions {
+            for definition in deferred_definitions {
                 post_inference::dynamic_class::check_dynamic_class_definition(
                     &self.context,
                     *definition,
