@@ -26,9 +26,6 @@ use crate::rules::pydocstyle::settings::Convention;
 /// Checks for function docstrings that include parameters which are not
 /// in the function signature.
 ///
-/// In NumPy-style docstrings, an underlined section heading ends the parameter
-/// list, even if the heading is not a standard NumPy section name.
-///
 /// ## Why is this bad?
 /// If a docstring documents a parameter which is not in the function signature,
 /// it can be misleading to users and/or a sign of incomplete documentation or
