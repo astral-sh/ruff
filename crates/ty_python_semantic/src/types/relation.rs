@@ -412,26 +412,23 @@ struct RedundancyPair<'db> {
 
 #[salsa::tracked]
 impl<'db> RedundancyPair<'db> {
-    // Comparing inferred signatures can depend on the union being simplified. Preserve
-    // failed redundancy checks during a cycle so changes to that union cannot make the
-    // comparison alternate between true and false. Keeping an extra alternative is safe.
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, _, _, _| true,
-        cycle_fn=|_, _, previous: &bool, current: bool, _| *previous && current,
+        cycle_initial=redundancy_cycle_initial,
+        cycle_fn=redundancy_cycle_recover,
         heap_size=ruff_memory_usage::heap_size,
     )]
-    fn forward(self, db: &'db dyn Db) -> bool {
+    fn first_redundant_with_second(self, db: &'db dyn Db) -> bool {
         self.check(db, self.first(db), self.second(db))
     }
 
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, _, _, _| true,
-        cycle_fn=|_, _, previous: &bool, current: bool, _| *previous && current,
+        cycle_initial=redundancy_cycle_initial,
+        cycle_fn=redundancy_cycle_recover,
         heap_size=ruff_memory_usage::heap_size,
     )]
-    fn reverse(self, db: &'db dyn Db) -> bool {
+    fn second_redundant_with_first(self, db: &'db dyn Db) -> bool {
         self.check(db, self.second(db), self.first(db))
     }
 
@@ -448,6 +445,32 @@ impl<'db> RedundancyPair<'db> {
             )
             .is_always_satisfied(db, &env, TypeVarSet::None)
     }
+}
+
+fn redundancy_cycle_initial(
+    _db: &dyn Db,
+    _id: salsa::Id,
+    _previous: Option<&bool>,
+    _pair: RedundancyPair<'_>,
+) -> bool {
+    true
+}
+
+// Comparing inferred signatures can depend on the union being simplified. Preserve
+// failed redundancy checks during a cycle so changes to that union cannot make the
+// comparison alternate between true and false. Keeping an extra alternative is safe.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "Salsa passes the previous value by reference"
+)]
+fn redundancy_cycle_recover(
+    _db: &dyn Db,
+    _cycle: &salsa::Cycle,
+    previous: &bool,
+    current: bool,
+    _pair: RedundancyPair<'_>,
+) -> bool {
+    *previous && current
 }
 
 #[salsa::tracked]
@@ -1125,9 +1148,9 @@ impl<'db> Type<'db> {
         // Order only the storage key. A hash collision simply means that the two
         // directions get separate keys, since Salsa still compares the full types.
         if FxBuildHasher.hash_one(self) <= FxBuildHasher.hash_one(other) {
-            RedundancyPair::new(db, program, self, other).forward(db)
+            RedundancyPair::new(db, program, self, other).first_redundant_with_second(db)
         } else {
-            RedundancyPair::new(db, program, other, self).reverse(db)
+            RedundancyPair::new(db, program, other, self).second_redundant_with_first(db)
         }
     }
 
