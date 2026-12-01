@@ -449,6 +449,7 @@ impl MainLoop {
                             .progress
                             .take()
                             .unwrap_or_else(|| CheckProgress::new(self.progress.clone()));
+                        progress.bar.disable_steady_tick();
                         progress.bar.set_message("Rechecking");
 
                         // Keep the errors in case a uv wakeup restarts this check without changes.
@@ -854,7 +855,7 @@ enum MainLoopMode {
 struct Recheck {
     errors: Vec<Diagnostic>,
     start: ruff_db::Instant,
-    /// Move the existing progress bar and its delay into the background check.
+    /// Move the existing progress bar into the background check.
     progress: Option<CheckProgress>,
 }
 
@@ -908,7 +909,6 @@ struct CheckProgress {
     /// Show a spinner during indexing and a file count once the number of files to check is known.
     bar: indicatif::ProgressBar,
     multi_progress: indicatif::MultiProgress,
-    delay: Option<(crossbeam_channel::Sender<()>, std::thread::JoinHandle<()>)>,
 }
 
 impl CheckProgress {
@@ -916,7 +916,6 @@ impl CheckProgress {
         Self {
             bar: multi_progress.add(indicatif::ProgressBar::new_spinner().with_message("Checking")),
             multi_progress,
-            delay: None,
         }
     }
 
@@ -925,32 +924,14 @@ impl CheckProgress {
             return None;
         }
 
-        let bar = indicatif::ProgressBar::hidden()
-            .with_style(indicatif::ProgressStyle::default_spinner())
-            .with_message(match mode {
-                FixMode::AddIgnore => "Adding ignores",
-                FixMode::ApplyFixes => "Fixing",
-            });
-
-        // Keep updating the hidden bar so that it shows the current phase and count
-        // if fixing and rechecking together take longer than a second.
-        let (stop, receiver) = crossbeam_channel::bounded(0);
-        let bars = multi_progress.clone();
-        let delayed_bar = bar.clone();
-        let timer = std::thread::spawn(move || {
-            if matches!(
-                receiver.recv_timeout(Duration::from_secs(1)),
-                Err(crossbeam_channel::RecvTimeoutError::Timeout)
-            ) {
-                bars.add(delayed_bar)
-                    .enable_steady_tick(Duration::from_millis(100));
-            }
+        let bar = indicatif::ProgressBar::hidden().with_message(match mode {
+            FixMode::AddIgnore => "Adding ignores",
+            FixMode::ApplyFixes => "Fixing",
         });
 
         Some(Self {
             bar,
             multi_progress,
-            delay: Some((stop, timer)),
         })
     }
 
@@ -964,7 +945,7 @@ impl CheckProgress {
     }
 }
 
-fn show_file_count(bar: &indicatif::ProgressBar, files: usize) {
+fn set_file_count(bar: &indicatif::ProgressBar, files: usize) {
     bar.set_position(0);
     bar.set_length(files as u64);
     bar.set_style(
@@ -974,12 +955,12 @@ fn show_file_count(bar: &indicatif::ProgressBar, files: usize) {
         .unwrap()
         .progress_chars("--"),
     );
-    bar.force_draw();
 }
 
 impl FixProgress for CheckProgress {
     fn start_fixing(&self, files: usize) {
-        show_file_count(&self.bar, files);
+        set_file_count(&self.bar, files);
+        self.multi_progress.add(self.bar.clone()).force_draw();
     }
 
     fn file_finished(&self) {
@@ -990,17 +971,12 @@ impl FixProgress for CheckProgress {
         self.bar
             .set_style(indicatif::ProgressStyle::default_spinner());
         self.bar.set_message("Writing changes");
+        self.bar.enable_steady_tick(Duration::from_millis(100));
     }
 }
 
 impl Drop for CheckProgress {
     fn drop(&mut self) {
-        if let Some((stop, timer)) = self.delay.take() {
-            // Wake the timer and make sure it can't attach the bar after we clear it.
-            drop(stop);
-            let _ = timer.join();
-        }
-
         self.bar.finish_and_clear();
         self.multi_progress.remove(&self.bar);
     }
@@ -1015,7 +991,8 @@ struct CheckReporter<'a> {
 impl ProgressReporter for CheckReporter<'_> {
     fn set_files(&mut self, files: usize) {
         self.collector.set_files(files);
-        show_file_count(self.bar, files);
+        set_file_count(self.bar, files);
+        self.bar.force_draw();
     }
 
     fn report_checked_file(&self, db: &ProjectDatabase, file: File, diagnostics: &[Diagnostic]) {
