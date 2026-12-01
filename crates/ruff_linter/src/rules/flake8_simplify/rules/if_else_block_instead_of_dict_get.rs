@@ -258,6 +258,13 @@ pub(crate) fn if_exp_instead_of_dict_get(
         return;
     };
 
+    if !test_dict
+        .as_name_expr()
+        .is_some_and(|dict_name| is_known_to_be_of_type_dict(checker.semantic(), dict_name))
+    {
+        return;
+    }
+
     let (body, default_value) = match op {
         CmpOp::In => (body, orelse),
         CmpOp::NotIn => (orelse, body),

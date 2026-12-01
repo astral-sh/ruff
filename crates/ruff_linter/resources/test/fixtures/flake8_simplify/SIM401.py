@@ -181,3 +181,16 @@ if key in a_dict:
     var = a_dict[key]
 else:
     var = lambda *, value=(initialize(),): value
+
+###
+# `if` expressions on values that aren't known to be dictionaries
+###
+
+# OK (type `NotADictionary` is not a known dictionary type)
+value = not_dict["key"] if "key" in not_dict else None
+
+
+class Cache(dict):
+    def get(self, key, default=None):
+        # OK (`self.get(key, default)` would call this method again)
+        return self[key] if key in self else default
