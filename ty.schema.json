@@ -57,6 +57,17 @@
         }
       ]
     },
+    "required-version": {
+      "description": "The versions of ty this project supports. If the running version of ty doesn't match,\nty exits with an error instead of checking the project.\n\nUse it to keep ty consistent across environments, e.g. local installs, pre-commit and CI.\n\nAccepts a [PEP 440](https://peps.python.org/pep-0440/) specifier, like `==0.0.1` or `>=0.0.1`.\nA bare version such as `0.0.1` is treated as `==0.0.1`.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/RequiredVersion"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "rules": {
       "description": "Configures the enabled rules and their severity.\n\nThe keys are either rule names or `all` to set a default severity for all rules.\nSee [the rules documentation](https://ty.dev/rules) for a list of all available rules.\n\nValid severities are:\n\n* `ignore`: Disable the rule.\n* `warn`: Enable the rule and create a warning diagnostic.\n* `error`: Enable the rule and create an error diagnostic.\n\nBy default, ty exits with code 1 if it emits any warning or error diagnostics.\nSet `terminal.error-on-warning` to `false` to exit with code 0 if all diagnostics have `warning` severity.\n\nIf the same table specifies both a rule's current name and an alias, the current name takes precedence.",
       "anyOf": [
@@ -411,6 +422,10 @@
           "$ref": "#/definitions/SystemPathBuf"
         }
       ]
+    },
+    "RequiredVersion": {
+      "description": "A PEP 440 version specifier, e.g. `>=0.0.1` or `==0.0.1`.",
+      "type": "string"
     },
     "ReturnTypeInference": {
       "description": "Controls return type inference for functions without explicit return annotations.",
