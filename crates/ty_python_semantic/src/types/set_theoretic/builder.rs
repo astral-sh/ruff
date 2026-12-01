@@ -1400,7 +1400,7 @@ impl<'db> UnionBuilder<'db> {
         let mut ty_negated: Option<Type> = None;
         let mut reductions = UnionReductions::default();
 
-        let start = if self.elements.len() >= 16 && !self.cycle_recovery {
+        let start = if self.elements.len() >= 16 {
             self.first_candidate(ty)
         } else {
             0
