@@ -4,7 +4,7 @@ use ruff_text_size::{Ranged, TextRange};
 use ty_ide::{SemanticTokenModifier, SemanticTokenType, semantic_tokens};
 use ty_project::{ProjectDatabase, SemanticDb as _};
 
-use crate::document::{LocalRangeConverter, PositionEncoding};
+use crate::document::{PositionEncoding, RangeConverter};
 
 /// Common logic for generating semantic tokens, either for full document or a specific range.
 /// If no range is provided, the entire file is processed.
@@ -15,7 +15,7 @@ pub(crate) fn generate_semantic_tokens(
     encoding: PositionEncoding,
     multiline_token_support: bool,
 ) -> Vec<SemanticToken> {
-    let ranges = LocalRangeConverter::new(db, file, encoding);
+    let ranges = RangeConverter::new(db, file, encoding);
     let semantic_token_data = semantic_tokens(db, db.program_file(file), range);
 
     let mut encoder = Encoder {
@@ -25,7 +25,7 @@ pub(crate) fn generate_semantic_tokens(
     };
 
     for token in &*semantic_token_data {
-        let Some(lsp_range) = ranges.convert(token.range()) else {
+        let Some(lsp_range) = ranges.to_local_range(token.range()) else {
             continue;
         };
 
