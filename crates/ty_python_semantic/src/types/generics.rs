@@ -1222,6 +1222,15 @@ pub struct Specialization<'db> {
 // The Salsa heap is tracked separately.
 impl get_size2::GetSize for Specialization<'_> {}
 
+/// A changed unary argument can be passed to the interner as a borrowed slice. Keep
+/// it inline here, so only a cache miss needs a new allocation. This is temporary
+/// storage and does not change the layout of an interned specialization.
+enum MappedArguments<'db> {
+    Unchanged,
+    One(Type<'db>),
+    Many(Vec<Type<'db>>),
+}
+
 /// Visit specialization arguments and the generic declaration.
 pub(super) fn walk_specialization<'db, V: TypeVisitor<'db> + ?Sized>(
     db: &'db dyn Db,
@@ -1288,30 +1297,47 @@ impl<'db> Specialization<'db> {
     fn map_types(
         self,
         db: &'db dyn Db,
-        mut map: impl FnMut(usize, GenericParameter<'db>, Type<'db>) -> Type<'db>,
+        map: impl FnMut(usize, GenericParameter<'db>, Type<'db>) -> Type<'db>,
     ) -> Cow<'db, [Type<'db>]> {
         let types = self.types(db);
-        let mut mapped_types: Option<Vec<Type<'db>>> = None;
+        match Self::map_arguments(db, self.generic_context(db), types, map) {
+            MappedArguments::Unchanged => Cow::Borrowed(types),
+            MappedArguments::One(ty) => Cow::Owned(vec![ty]),
+            MappedArguments::Many(mapped) => Cow::Owned(mapped),
+        }
+    }
 
-        for (index, (parameter, ty)) in self
-            .generic_context(db)
-            .variables_inner(db)
-            .values()
-            .zip(types.iter().copied())
-            .enumerate()
-        {
-            let mapped_ty = map(index, *parameter, ty);
-            if let Some(mapped_types) = &mut mapped_types {
-                mapped_types.push(mapped_ty);
-            } else if mapped_ty != ty {
-                let mut changed_types = Vec::with_capacity(types.len());
-                changed_types.extend_from_slice(&types[..index]);
-                changed_types.push(mapped_ty);
-                mapped_types = Some(changed_types);
+    fn map_arguments(
+        db: &'db dyn Db,
+        context: GenericContext<'db>,
+        types: &[Type<'db>],
+        mut map: impl FnMut(usize, GenericParameter<'db>, Type<'db>) -> Type<'db>,
+    ) -> MappedArguments<'db> {
+        let mut changed = Vec::new();
+        let mut parameters = context.variables_inner(db).values().copied();
+        for (index, &ty) in types.iter().enumerate() {
+            let Some(parameter) = parameters.next() else {
+                break;
+            };
+            let mapped = map(index, parameter, ty);
+            if changed.is_empty() {
+                if mapped == ty {
+                    continue;
+                }
+                if types.len() == 1 {
+                    return MappedArguments::One(mapped);
+                }
+                changed.reserve_exact(types.len());
+                changed.extend_from_slice(&types[..index]);
             }
+            changed.push(mapped);
         }
 
-        mapped_types.map_or(Cow::Borrowed(types), Cow::Owned)
+        if changed.is_empty() {
+            MappedArguments::Unchanged
+        } else {
+            MappedArguments::Many(changed)
+        }
     }
 
     /// Intersects gradual type arguments with their type parameters' upper bounds.
@@ -1483,8 +1509,13 @@ impl<'db> Specialization<'db> {
             return self.materialize_impl(db, *materialization_kind, visitor);
         }
 
-        let mut new_materialization_kind = self.materialization_kind(db);
-        let types = self.map_types(db, |i, parameter, ty| {
+        // Each getter on an interned struct looks up the same record. Read it once
+        // per level, even when mapping nested arguments leaves everything unchanged.
+        let zalsa = db.zalsa();
+        let &(context, ref arguments, original_kind, original_tuple_inner) =
+            Specialization::ingredient(zalsa).fields(zalsa, self);
+        let mut new_materialization_kind = original_kind;
+        let mapped = Self::map_arguments(db, context, arguments, |i, parameter, ty| {
             let tcx = TypeContext::preference(tcx.get(i).copied());
             if type_mapping.is_structural() {
                 return ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor);
@@ -1532,26 +1563,45 @@ impl<'db> Specialization<'db> {
             }
         });
 
-        let original_tuple_inner = self.tuple_inner(db);
         let tuple_inner = original_tuple_inner.map(|tuple| {
             tuple.apply_type_mapping_impl(db, type_mapping, TypeContext::default(), visitor)
         });
 
-        // Keep this check in sync with every field that can be transformed above.
-        let specialization_unchanged = matches!(&types, Cow::Borrowed(_))
+        // Tuple shape and materialization can change independently of the arguments.
+        if matches!(mapped, MappedArguments::Unchanged)
             && tuple_inner == original_tuple_inner
-            && new_materialization_kind == self.materialization_kind(db);
-        if specialization_unchanged {
-            self
-        } else {
-            Specialization::new(
-                db,
-                self.generic_context(db),
-                types,
-                new_materialization_kind,
-                tuple_inner,
-            )
+            && new_materialization_kind == original_kind
+        {
+            return self;
         }
+
+        Self::intern_mapped(
+            db,
+            context,
+            arguments,
+            mapped,
+            new_materialization_kind,
+            tuple_inner,
+        )
+    }
+
+    // Only changed specializations need an interner key. Keep those temporaries off
+    // the stack during recursive mapping of deeply nested type arguments.
+    #[inline(never)]
+    fn intern_mapped(
+        db: &'db dyn Db,
+        context: GenericContext<'db>,
+        original: &[Type<'db>],
+        mapped: MappedArguments<'db>,
+        kind: Option<MaterializationKind>,
+        tuple_inner: Option<TupleType<'db>>,
+    ) -> Self {
+        let types = match mapped {
+            MappedArguments::Unchanged => Cow::Borrowed(original),
+            MappedArguments::One(ref ty) => Cow::Borrowed(std::slice::from_ref(ty)),
+            MappedArguments::Many(types) => Cow::Owned(types),
+        };
+        Self::new(db, context, types, kind, tuple_inner)
     }
 
     /// Applies an optional specialization to this specialization.
