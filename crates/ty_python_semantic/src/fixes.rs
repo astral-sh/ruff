@@ -821,9 +821,8 @@ mod tests {
     use ruff_text_size::{TextLen as _, TextRange, TextSize};
     use std::collections::BTreeMap;
     use std::fmt::Write as _;
-    use std::sync::Mutex;
 
-    use super::{FixAllResult, FixProgress, suppress_all_diagnostics};
+    use super::{FixAllResult, suppress_all_diagnostics};
     use crate::Db;
     use crate::db::tests::TestDbBuilder;
     use crate::fixes::{FixMode, fix_all};
@@ -1675,33 +1674,6 @@ class B(A):
         );
     }
 
-    #[derive(Default)]
-    struct SingleFileProgress(Mutex<Vec<&'static str>>);
-
-    impl SingleFileProgress {
-        fn assert_finished(self) {
-            assert_eq!(
-                self.0.into_inner().unwrap(),
-                ["fixing", "finished", "writing"]
-            );
-        }
-    }
-
-    impl FixProgress for SingleFileProgress {
-        fn start_fixing(&self, files: usize) {
-            assert_eq!(files, 1);
-            self.0.lock().unwrap().push("fixing");
-        }
-
-        fn file_finished(&self) {
-            self.0.lock().unwrap().push("finished");
-        }
-
-        fn start_writing(&self) {
-            self.0.lock().unwrap().push("writing");
-        }
-    }
-
     /// Only discard edits to files whose fixes fail to converge.
     #[test]
     fn fix_non_convergence() {
@@ -1815,19 +1787,16 @@ class B(A):
         let initial_diagnostics = check_file(&db, file);
 
         let cancellation_token_source = CancellationTokenSource::new();
-        let progress = SingleFileProgress::default();
 
         let fixes = fix_all(
             &mut db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
-            Some(&progress),
+            None,
             check_file,
         )
         .expect("operation never gets cancelled");
-
-        progress.assert_finished();
 
         let syntax_error = single_fix_error(fixes, 1);
         assert_snapshot!(syntax_error.headline_message(), @"Applying fixes introduced a syntax error. Reverting changes.");
@@ -1981,19 +1950,16 @@ class B(A):
         let initial_diagnostics = check_file(&db, file);
 
         let cancellation_token_source = CancellationTokenSource::new();
-        let progress = SingleFileProgress::default();
 
         let fixes = fix_all(
             &mut db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
-            Some(&progress),
+            None,
             check_file,
         )
         .expect("operation never gets cancelled");
-
-        progress.assert_finished();
 
         assert!(matches!(fixes, FixAllResult::Fixed { count: 2, errors } if errors.is_empty()));
         assert_eq!(

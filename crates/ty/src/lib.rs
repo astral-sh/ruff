@@ -524,8 +524,7 @@ impl MainLoop {
                             } else {
                                 let progress =
                                     CheckProgress::for_fixes(self.progress.clone(), mode);
-                                let fix_progress = (!self.progress.is_hidden())
-                                    .then_some(&progress as &dyn FixProgress);
+                                let fix_progress = progress.as_ref().map(|p| p as &dyn FixProgress);
 
                                 let start = ruff_db::Instant::now();
                                 let outcome = match mode {
@@ -564,7 +563,7 @@ impl MainLoop {
                                         recheck = Some(Recheck {
                                             errors,
                                             start,
-                                            progress: Some(progress),
+                                            progress,
                                         });
 
                                         revision += 1;
@@ -921,7 +920,11 @@ impl CheckProgress {
         }
     }
 
-    fn for_fixes(multi_progress: indicatif::MultiProgress, mode: FixMode) -> Self {
+    fn for_fixes(multi_progress: indicatif::MultiProgress, mode: FixMode) -> Option<Self> {
+        if multi_progress.is_hidden() {
+            return None;
+        }
+
         let bar = indicatif::ProgressBar::hidden()
             .with_style(indicatif::ProgressStyle::default_spinner())
             .with_message(match mode {
@@ -931,28 +934,24 @@ impl CheckProgress {
 
         // Keep updating the hidden bar so that it shows the current phase and count
         // if fixing and rechecking together take longer than a second.
-        let delay = (!multi_progress.is_hidden()).then(|| {
-            let (stop, receiver) = crossbeam_channel::bounded(0);
-            let bars = multi_progress.clone();
-            let bar = bar.clone();
-
-            let timer = std::thread::spawn(move || {
-                if matches!(
-                    receiver.recv_timeout(Duration::from_secs(1)),
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout)
-                ) {
-                    bars.add(bar).enable_steady_tick(Duration::from_millis(100));
-                }
-            });
-
-            (stop, timer)
+        let (stop, receiver) = crossbeam_channel::bounded(0);
+        let bars = multi_progress.clone();
+        let delayed_bar = bar.clone();
+        let timer = std::thread::spawn(move || {
+            if matches!(
+                receiver.recv_timeout(Duration::from_secs(1)),
+                Err(crossbeam_channel::RecvTimeoutError::Timeout)
+            ) {
+                bars.add(delayed_bar)
+                    .enable_steady_tick(Duration::from_millis(100));
+            }
         });
 
-        Self {
+        Some(Self {
             bar,
             multi_progress,
-            delay,
-        }
+            delay: Some((stop, timer)),
+        })
     }
 
     fn start_indexing(&self) {
