@@ -932,7 +932,7 @@ impl ProgressReporter for CheckReporter<'_> {
         self.bar.set_message("Checking");
         self.bar.set_style(
             indicatif::ProgressStyle::with_template(
-                "{msg:8.dim} {wide_bar:.green/dim} {pos}/{len} files",
+                "{msg:8.dim} {wide_bar:.green/black.dim} {pos}/{len} files",
             )
             .unwrap()
             .progress_chars("--"),
@@ -965,7 +965,7 @@ impl SyncProgress {
         script_bar.set_message("Syncing");
         script_bar.set_style(
             indicatif::ProgressStyle::with_template(
-                "{msg:8.dim} {wide_bar:.green/dim} {pos}/{len} scripts",
+                "{msg:8.dim} {wide_bar:.green/black.dim} {pos}/{len} scripts",
             )
             .unwrap()
             .progress_chars("--"),
