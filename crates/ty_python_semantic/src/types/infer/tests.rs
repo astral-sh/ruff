@@ -2166,6 +2166,74 @@ fn dependency_unrelated_symbol() -> anyhow::Result<()> {
 }
 
 #[test]
+fn union_members_follow_changes_to_a_shared_type() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY312)
+        .build()?;
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        from typing import Callable, Literal, reveal_type
+        from dep import Payload
+
+        type Choices[T, **P] = (
+            list[T] | list[Payload] | tuple[T, Payload] | Literal["empty"] | Callable[P, T]
+        )
+
+        def check(value: Choices[bytes, [str]]) -> None:
+            reveal_type(value)
+        "#,
+    )?;
+
+    // The two list alternatives merge when the imported type matches the argument.
+    let merged = r#"list[bytes] | tuple[bytes, bytes] | Literal["empty"] | ((str, /) -> bytes)"#;
+    let distinct =
+        r#"list[bytes] | list[str] | tuple[bytes, str] | Literal["empty"] | ((str, /) -> bytes)"#;
+    for (payload, expected) in [("str", distinct), ("bytes", merged), ("str", distinct)] {
+        db.write_file("/src/dep.py", format!("Payload = {payload}"))?;
+        assert_revealed_type(&db, "/src/main.py", expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn union_arm_materialization_preserves_other_members() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY312)
+        .build()?;
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        from ty_extensions import Top, Bottom
+        from typing import Any, reveal_type
+        from dep import Box
+
+        def check(x: Top[Box[Any]], y: Bottom[Box[Any]], z: Box[Any]):
+            reveal_type((x.item, y.item, z.item))
+        "#,
+    )?;
+
+    // Materialize the substituted argument but preserve the separate gradual member.
+    for (other, tag) in [("Any", "unset"), ("bytes", "set"), ("Any", "unset")] {
+        db.write_file(
+            "/src/dep.py",
+            format!(
+                "from typing import Any, Literal\nclass Box[T]:\n    item: list[T] | {other} | Literal[\"{tag}\"]\n"
+            ),
+        )?;
+        let tail = format!(r#"{other} | Literal["{tag}"]"#);
+        assert_revealed_type(
+            &db,
+            "/src/main.py",
+            &format!(
+                "tuple[Top[list[Any]] | {tail}, Bottom[list[Any]] | {tail}, list[Any] | {tail}]"
+            ),
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn specialized_alias_values_track_imported_types() -> anyhow::Result<()> {
     let mut db = TestDbBuilder::new()
         .with_python_version(PythonVersion::PY312)
