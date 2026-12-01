@@ -664,15 +664,39 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
     ) -> bool {
+        self.satisfies_relation(db, env, target, TypeRelation::Assignability)
+    }
+
+    /// Check a universal relation in an isolated builder. No caller can reuse partial
+    /// constraints after we find a counterexample.
+    fn satisfies_relation(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        target: Type<'db>,
+        relation: TypeRelation,
+    ) -> bool {
         let constraints = ConstraintSetBuilder::new();
-        self.when_constraint_set_assignable_to(
-            db,
-            env,
-            target,
-            constraints.unlimited(),
-            TypeVarSet::All,
-        )
-        .is_always_satisfied_in_isolation(db, env)
+        let relation_visitor = HasRelationToVisitor::default(&constraints);
+        let disjointness_visitor = IsDisjointVisitor::default(&constraints);
+        let signature_visitor = SignatureRelationVisitor::default();
+        let mapping_visitor = ApplyTypeMappingVisitor::new(env);
+        let checker = TypeRelationChecker {
+            typevar_evaluation: TypeVarEvaluation::Lazy,
+            ..TypeRelationChecker::new(
+                env,
+                relation,
+                constraints.unlimited(),
+                TypeVarSet::All,
+                &relation_visitor,
+                &disjointness_visitor,
+                &signature_visitor,
+                &mapping_visitor,
+            )
+        };
+        checker
+            .check_type_pair_with_goal(db, self, target, RelationGoal::Universal)
+            .is_always_satisfied_in_isolation(db, env)
     }
 
     /// Return true if this type is a subtype of `target` for every specialization of the type
@@ -686,17 +710,9 @@ impl<'db> Type<'db> {
         #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| false, heap_size=ruff_memory_usage::heap_size)]
         fn is_constraint_set_subtype_of_impl<'db>(db: &'db dyn Db, types: TypePair<'db>) -> bool {
             let env = ProgramEnvironment::from_program(types.program(db));
-            let constraints = ConstraintSetBuilder::new();
             types
                 .first(db)
-                .when_constraint_set_subtype_of(
-                    db,
-                    &env,
-                    types.second(db),
-                    constraints.unlimited(),
-                    TypeVarSet::All,
-                )
-                .is_always_satisfied_in_isolation(db, &env)
+                .satisfies_relation(db, &env, types.second(db), TypeRelation::Subtyping)
         }
 
         is_constraint_set_subtype_of_impl(db, TypePair::new(db, env.program(db), self, target))
@@ -1543,6 +1559,35 @@ impl<'db, 'c> IsDisjointVisitor<'db, 'c> {
     }
 }
 
+/// Only the outermost conjunction of an isolated universal check may discard
+/// constraints. A nested comparison might contribute to a disjunction or inference.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RelationGoal {
+    Constraints,
+    Universal,
+}
+
+impl RelationGoal {
+    /// A single counterexample to a required condition disproves the entire conjunction.
+    /// Keep the usual fold order when we need to build the complete constraint set.
+    pub(super) fn when_all<'db, 'c, T>(
+        self,
+        db: &'db dyn Db,
+        build: Construction<'_, 'c, 'db>,
+        items: impl Iterator<Item = T>,
+        mut check: impl FnMut(T) -> ConstraintSet<'db, 'c>,
+    ) -> ConstraintSet<'db, 'c> {
+        items.when_all(db, build, |item| {
+            let when = check(item);
+            if self == Self::Universal && when.has_all_negative_counterexample(db) {
+                ConstraintSet::never(build.builder)
+            } else {
+                when
+            }
+        })
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct TypeRelationChecker<'a, 'c, 'db> {
     pub(super) env: &'a ProgramEnvironment<'db>,
@@ -1852,6 +1897,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         db: &'db dyn Db,
         union: UnionType<'db>,
         target: Type<'db>,
+        goal: RelationGoal,
     ) -> ConstraintSet<'db, 'c> {
         if let Some(supertype) = union.common_literal_supertype(db, self.env) {
             // Use the broader supertype only as a positive proof. If it has the requested
@@ -1864,10 +1910,11 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             }
         }
 
-        union
-            .elements(db)
-            .iter()
-            .when_all(db, self.constraints, |&element| {
+        goal.when_all(
+            db,
+            self.constraints,
+            union.elements(db).iter(),
+            |&element| {
                 let constraint_set = self.check_type_pair(db, element, target);
                 if let Some(context) = self.report_context()
                     && constraint_set.is_never_satisfied(db, self.env, self.inferable)
@@ -1879,7 +1926,8 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                     });
                 }
                 constraint_set
-            })
+            },
+        )
     }
 
     fn check_target_union(
@@ -2637,6 +2685,16 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         source: Type<'db>,
         target: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
+        self.check_type_pair_with_goal(db, source, target, RelationGoal::Constraints)
+    }
+
+    fn check_type_pair_with_goal(
+        &self,
+        db: &'db dyn Db,
+        source: Type<'db>,
+        target: Type<'db>,
+        goal: RelationGoal,
+    ) -> ConstraintSet<'db, 'c> {
         // Reflexivity and lazy constraints can bypass the RecursiveVar match arm below.
         source.assert_not_recursive_var();
         target.assert_not_recursive_var();
@@ -2807,7 +2865,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 })
             }
 
-            _ => self.check_normalized_type_pair(db, source, target),
+            _ => self.check_normalized_type_pair(db, source, target, goal),
         }
     }
 
@@ -2817,6 +2875,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         db: &'db dyn Db,
         source: Type<'db>,
         target: Type<'db>,
+        goal: RelationGoal,
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
         let inferable = self.inferable.explicit_typevars();
@@ -3208,7 +3267,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 self.check_newtype_pair(db, source_newtype, target_newtype)
             }
 
-            (Type::Union(union), _) => self.check_source_union(db, union, target),
+            (Type::Union(union), _) => self.check_source_union(db, union, target, goal),
             (_, Type::Union(union)) => self.check_target_union(db, source, union),
 
             // If both sides are intersections we need to handle the right side first
@@ -3380,7 +3439,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
             (Type::Callable(source_callable), Type::Callable(target_callable)) => self
                 .with_recursion_guard(db, source, target, || {
-                    self.check_callable_pair(db, source_callable, target_callable)
+                    self.check_callable_pair_with_goal(db, source_callable, target_callable, goal)
                 }),
 
             (

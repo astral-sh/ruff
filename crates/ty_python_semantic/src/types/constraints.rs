@@ -781,28 +781,34 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     }
 
     /// Checks a relation collected with all variables inferable in a disposable builder.
-    ///
-    /// On an all-negative path, the only rule that can cause a conflict is a tautology.
-    /// Every other sequent needs a positive premise, and only positive bounds contribute
-    /// to candidate solutions. In a shared builder, discovering those sequents can still
-    /// intern constraints whose order matters to later bounded searches.
     pub(super) fn is_always_satisfied_in_isolation(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
+        !self.has_all_negative_counterexample(db)
+            && self.is_always_satisfied(db, env, TypeVarSet::All)
+    }
+
+    /// Look for a counterexample when all variables are inferable.
+    /// On an all-negative path, the only rule that can cause a conflict is a tautology.
+    /// Every other sequent needs a positive premise, and only positive bounds contribute
+    /// to candidate solutions. In a shared builder, discovering those sequents can still
+    /// intern constraints whose order matters to later bounded searches.
+    pub(super) fn has_all_negative_counterexample(self, db: &'db dyn Db) -> bool {
         let diagram = self.diagram().expect("exact relation");
-        if !diagram.node.is_terminal() {
-            let storage = diagram.builder.storage.borrow();
-            if let Some(atoms) = diagram.node.all_negative_path_to_false(&storage)
-                && atoms
+        if diagram.node.is_terminal() {
+            return false;
+        }
+        let storage = diagram.builder.storage.borrow();
+        diagram
+            .node
+            .all_negative_path_to_false(&storage)
+            .is_some_and(|atoms| {
+                atoms
                     .iter()
                     .all(|&atom| !storage.atomic_constraint_data(atom).is_tautology(db))
-            {
-                return false;
-            }
-        }
-        self.is_always_satisfied(db, env, TypeVarSet::All)
+            })
     }
 
     /// Like [`Self::is_always_satisfied`], but returns `None` if the default solution budget is
@@ -6961,6 +6967,31 @@ class E: ...
 
         assert!(tautology.is_always_satisfied(db, &env, TypeVarSet::All));
         assert!(!tautology.is_trivially_always_satisfied());
+    }
+
+    #[test]
+    fn conditional_union_members_still_constrain_inference() {
+        let db = setup_db();
+        let db = &db;
+        let env = db.program_environment();
+        let t = create_typevar(db, "T");
+        let int = KnownClass::Int.to_instance(db, &env);
+        let source = UnionType::from_two_elements(db, &env, Type::TypeVar(t), int);
+
+        // T | int is a subtype of int for some specializations, including T = int.
+        // An isolated comparison can reject it, but inference still needs that solution.
+        assert!(!source.is_constraint_set_subtype_of(db, &env, int));
+        assert!(!source.is_constraint_set_assignable_to(db, &env, int));
+        let builder = ConstraintSetBuilder::new();
+        let build = builder.unlimited();
+        let when = source.when_constraint_set_subtype_of(db, &env, int, build, TypeVarSet::All);
+        for (bound, possible) in [(KnownClass::Int, true), (KnownClass::Str, false)] {
+            let specialized = when.and(db, build, || create_constraint(db, build, t, bound));
+            assert_eq!(
+                !specialized.is_never_satisfied(db, &env, TypeVarSet::All),
+                possible
+            );
+        }
     }
 
     #[test]
