@@ -10393,7 +10393,7 @@ impl<'db> Type<'db> {
                 }
             }
             Type::Callable(callable) => Some(callable.signatures(db)),
-            _ => None,
+            _ => return Some(Vec::new()),
         };
 
         let mut seen = FxHashSet::default();
