@@ -318,13 +318,13 @@ impl<'db> RangeConverter<'db> {
     }
 
     /// Returns positions relative to the containing document or notebook cell.
-    /// Use [`Self::to_lsp_range`] if you also need the document's URI.
+    /// Use [`ToRangeExt::to_lsp_range`] if you also need the document's URI.
     pub(crate) fn to_local_range(&self, range: TextRange) -> Option<lsp_types::Range> {
         self.convert(range).map(|(range, _)| range)
     }
 
     /// Converts a range and resolves the URI of its document or notebook cell.
-    pub(crate) fn to_lsp_range(&self, range: TextRange) -> Option<LspRange> {
+    fn to_lsp_range(&self, range: TextRange) -> Option<LspRange> {
         let (range, cell) = self.convert(range)?;
         let uri = if let Some(cell) = cell {
             Some(self.notebook_document?.cell_uri_by_index(cell)?.clone())
