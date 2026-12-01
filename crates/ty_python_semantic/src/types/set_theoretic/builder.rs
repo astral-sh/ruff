@@ -46,6 +46,7 @@ use std::ops::ControlFlow;
 use super::RecursivelyDefined;
 use super::generic_gradual_intersections::{GenericIntersection, generic_gradual_intersection};
 use crate::types::enums::EnumComplement;
+use crate::types::function::FunctionLiteral;
 use crate::types::set_theoretic::expand_intersection_typevars_and_newtypes;
 use crate::types::visitor::any_over_type;
 use crate::types::{
@@ -56,7 +57,7 @@ use crate::types::{
 };
 use crate::{Db, FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
 use itertools::Itertools;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 /// The truthiness excluded by a single guard, e.g. `AlwaysFalsy` in `A & ~AlwaysFalsy`.
@@ -675,7 +676,7 @@ impl UnionReductions {
     /// the first vacated slot when no further comparisons are needed.
     fn apply<'db>(self, builder: &mut UnionBuilder<'db>, replacement: Option<Type<'db>>) {
         if !self.to_remove.is_empty() {
-            builder.literal_checks = None;
+            builder.checks = None;
         }
         let elements = &mut builder.elements;
         // Filter groups before any swap can move them. A merge may restore a literal
@@ -720,9 +721,58 @@ struct LiteralChecks<'db> {
 }
 
 #[derive(Clone)]
+enum UnionChecks<'db> {
+    Literals(LiteralChecks<'db>),
+    Members(MemberChecks<'db>),
+}
+
+/// Within each variant, two distinct keys prove that neither member can
+/// simplify the other. Members with the same key still need the usual checks.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum MemberKey<'db> {
+    Class(Type<'db>),
+    Module(Type<'db>),
+    TypedDict(Type<'db>),
+    Method(FunctionLiteral<'db>),
+    TaggedTuple(StringLiteralType<'db>),
+}
+
+impl<'db> MemberKey<'db> {
+    /// Return the identity or literal tag used by the pairwise checks below.
+    fn of(db: &'db dyn Db, ty: Type<'db>) -> Option<Self> {
+        match ty {
+            Type::ClassLiteral(_) => Some(Self::Class(ty)),
+            Type::ModuleLiteral(_) => Some(Self::Module(ty)),
+            Type::TypedDict(_) => Some(Self::TypedDict(ty)),
+            Type::BoundMethod(method) => Some(Self::Method(method.function(db)?.literal(db))),
+            Type::NominalInstance(_) => {
+                let tuple = ty.exact_tuple_instance_spec(db)?;
+                let first = tuple.as_fixed_length()?.elements_slice().first()?;
+                match first.as_literal_value_kind()? {
+                    LiteralValueTypeKind::String(tag) => Some(Self::TaggedTuple(tag)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+/// For a prefix of members that use the same kind of key, remember the first
+/// position of each key. We can skip everything before a matching key. If the
+/// key is absent, we can skip the entire prefix. Appends leave the index valid,
+/// but moving or replacing a member invalidates it.
+#[derive(Clone)]
+struct MemberChecks<'db> {
+    family: std::mem::Discriminant<MemberKey<'db>>,
+    first: FxHashMap<MemberKey<'db>, usize>,
+    checked: usize,
+}
+
+#[derive(Clone)]
 pub(crate) struct UnionBuilder<'db> {
     elements: Vec<UnionElement<'db>>,
-    literal_checks: Option<Box<LiteralChecks<'db>>>,
+    checks: Option<Box<UnionChecks<'db>>>,
     db: &'db dyn Db,
     env: ProgramEnvironment<'db>,
     unpack_aliases: bool,
@@ -801,7 +851,7 @@ impl<'db> UnionBuilder<'db> {
             db,
             env: env.clone(),
             elements: vec![],
-            literal_checks: None,
+            checks: None,
             unpack_aliases: true,
             cycle_recovery: false,
             recursively_defined: RecursivelyDefined::No,
@@ -809,13 +859,13 @@ impl<'db> UnionBuilder<'db> {
     }
 
     pub(crate) fn unpack_aliases(mut self, val: bool) -> Self {
-        self.literal_checks = None;
+        self.checks = None;
         self.unpack_aliases = val;
         self
     }
 
     pub(crate) fn cycle_recovery(mut self, val: bool) -> Self {
-        self.literal_checks = None;
+        self.checks = None;
         self.cycle_recovery = val;
         if self.cycle_recovery {
             self.unpack_aliases = false;
@@ -835,7 +885,7 @@ impl<'db> UnionBuilder<'db> {
 
     /// Collapse the union to a single type: `object`.
     fn collapse_to_object(&mut self) {
-        self.literal_checks = None;
+        self.checks = None;
         self.elements.clear();
         self.elements.push(UnionElement::Type(Type::object()));
     }
@@ -902,10 +952,10 @@ impl<'db> UnionBuilder<'db> {
         let mut to_remove = None;
         let mut negated = None;
 
-        let checks = self
-            .literal_checks
-            .as_deref()
-            .filter(|checks| checks.kind == kind);
+        let checks = self.checks.as_deref().and_then(|checks| match checks {
+            UnionChecks::Literals(checks) if checks.kind == kind => Some(checks),
+            _ => None,
+        });
         let checked = checks.map_or(0, |checks| checks.checked);
         let mut covered = checks.is_some_and(|checks| checks.covered);
         let end = if covered {
@@ -984,21 +1034,19 @@ impl<'db> UnionBuilder<'db> {
         }
 
         if next > checked {
-            if let Some(checks) = self
-                .literal_checks
-                .as_deref_mut()
-                .filter(|checks| checks.kind == kind)
+            if let Some(UnionChecks::Literals(checks)) = self.checks.as_deref_mut()
+                && checks.kind == kind
             {
                 checks.candidates.extend(additional);
                 checks.checked = next;
                 checks.covered = covered;
             } else {
-                self.literal_checks = Some(Box::new(LiteralChecks {
+                self.checks = Some(Box::new(UnionChecks::Literals(LiteralChecks {
                     kind,
                     checked: next,
                     covered,
                     candidates: additional,
-                }));
+                })));
             }
         }
         if covered {
@@ -1035,7 +1083,7 @@ impl<'db> UnionBuilder<'db> {
             });
         }
         if let Some(index) = to_remove {
-            self.literal_checks = None;
+            self.checks = None;
             self.elements.swap_remove(index);
         }
     }
@@ -1188,7 +1236,7 @@ impl<'db> UnionBuilder<'db> {
                             });
                         }
                         if let Some(index) = to_remove {
-                            self.literal_checks = None;
+                            self.checks = None;
                             self.elements.swap_remove(index);
                         }
                     }
@@ -1292,6 +1340,46 @@ impl<'db> UnionBuilder<'db> {
         }
     }
 
+    /// Skip the prefix whose members cannot simplify the incoming type.
+    /// Small unions are cheaper to scan directly.
+    fn first_candidate(&mut self, ty: Type<'db>) -> usize {
+        let Some(key) = MemberKey::of(self.db, ty) else {
+            return 0;
+        };
+        let family = std::mem::discriminant(&key);
+        if self.checks.is_none() {
+            let UnionElement::Type(first) = self.elements[0] else {
+                return 0;
+            };
+            if !MemberKey::of(self.db, first).is_some_and(|k| std::mem::discriminant(&k) == family)
+            {
+                return 0;
+            }
+            self.checks = Some(Box::new(UnionChecks::Members(MemberChecks {
+                family,
+                first: FxHashMap::default(),
+                checked: 0,
+            })));
+        }
+        let Some(UnionChecks::Members(checks)) = self.checks.as_deref_mut() else {
+            return 0;
+        };
+        if checks.family != family {
+            return 0;
+        }
+        while let Some(UnionElement::Type(existing)) = self.elements.get(checks.checked) {
+            let Some(existing) = MemberKey::of(self.db, *existing) else {
+                break;
+            };
+            if std::mem::discriminant(&existing) != family {
+                break;
+            }
+            checks.first.entry(existing).or_insert(checks.checked);
+            checks.checked += 1;
+        }
+        checks.first.get(&key).copied().unwrap_or(checks.checked)
+    }
+
     fn push_type(&mut self, ty: Type<'db>, seen_aliases: &mut Vec<Type<'db>>) {
         let db = self.db;
         let mut ty = ty;
@@ -1312,7 +1400,12 @@ impl<'db> UnionBuilder<'db> {
         let mut ty_negated: Option<Type> = None;
         let mut reductions = UnionReductions::default();
 
-        for (i, element) in self.elements.iter().enumerate() {
+        let start = if self.elements.len() >= 16 && !self.cycle_recovery {
+            self.first_candidate(ty)
+        } else {
+            0
+        };
+        for (i, element) in self.elements.iter().enumerate().skip(start) {
             let UnionElement::Type(element_type) = *element else {
                 match element.reduce_group(
                     db,
@@ -2975,6 +3068,31 @@ mod tests {
         let union = UnionType::from_elements(db, &env, [t0, t1]).expect_union();
 
         assert_eq!(union.elements(db), &[t0, t1]);
+    }
+
+    #[test]
+    fn replacing_a_tagged_tuple_invalidates_the_index() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let int = KnownClass::Int.to_instance(&db, &env);
+        let str_ty = KnownClass::Str.to_instance(&db, &env);
+        let pair = |tag, value| Type::heterogeneous_tuple(&db, &env, [tag, value]);
+
+        let mut union = UnionBuilder::new(&db, &env);
+        union.add_in_place(pair(Type::string_literal(&db, "first"), int));
+        for i in 0..20 {
+            union.add_in_place(pair(
+                Type::string_literal(&db, format!("tag{i}").as_str()),
+                str_ty,
+            ));
+        }
+
+        // This replaces only the first tuple. A new tag must still be checked
+        // against its replacement, which accepts every string.
+        union.add_in_place(pair(str_ty, int));
+        let before = union.clone().build();
+        union.add_in_place(pair(Type::string_literal(&db, "new"), int));
+        assert_eq!(union.build(), before);
     }
 
     #[test]
