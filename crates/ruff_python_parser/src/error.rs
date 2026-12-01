@@ -131,6 +131,8 @@ pub enum ParseErrorType {
     UnparenthesizedGeneratorExpression,
     /// An unparenthesized yield expression was found where it is not allowed.
     UnparenthesizedYieldExpression,
+    /// An unparenthesized yield expression was used as a generator element.
+    YieldAsGeneratorElement,
 
     /// An invalid usage of a lambda expression was found.
     InvalidLambdaExpressionUsage,
@@ -257,6 +259,9 @@ impl std::fmt::Display for ParseErrorType {
             ParseErrorType::UnparenthesizedYieldExpression => {
                 f.write_str("Unparenthesized yield expression cannot be used here")
             }
+            ParseErrorType::YieldAsGeneratorElement => f.write_str(
+                "Unexpected `yield` before the first `for` clause in a generator expression",
+            ),
             ParseErrorType::InvalidLambdaExpressionUsage => {
                 f.write_str("Lambda expression cannot be used here")
             }
