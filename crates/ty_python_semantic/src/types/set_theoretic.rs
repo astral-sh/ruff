@@ -621,6 +621,44 @@ impl<'db> UnionType<'db> {
         }
     }
 
+    /// Filter individual alternatives inside aliases before simplifying the union. For example,
+    /// combining all the literals of an enum first would lose each member's distinct `name`.
+    pub(super) fn filter_expanding_aliases(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        mut keep: impl FnMut(&Type<'db>) -> bool,
+    ) -> Type<'db> {
+        if !self.has_aliases(db) {
+            return self.filter(db, keep);
+        }
+
+        let mut retained = Vec::new();
+        let mut removed = false;
+        self.for_each_expanded_element(db, |element| {
+            if keep(&element) {
+                retained.push(element);
+            } else {
+                removed = true;
+            }
+        });
+
+        // `keep` accepted every alternative, including the direct members that weren't
+        // aliases. Return the original union so callers can tell that nothing narrowed.
+        if !removed {
+            return Type::Union(self);
+        }
+
+        OrderedUnionInput::new(
+            db,
+            env.program(db),
+            retained.into_boxed_slice(),
+            false,
+            self.recursively_defined(db),
+        )
+        .normalize(db)
+    }
+
     pub(crate) fn map_with_boundness(
         self,
         db: &'db dyn Db,
