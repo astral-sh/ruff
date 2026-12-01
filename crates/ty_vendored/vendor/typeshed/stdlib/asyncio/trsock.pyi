@@ -1,6 +1,6 @@
 import socket
 import sys
-from _typeshed import ReadableBuffer
+from _typeshed import FloatInt, ReadableBuffer
 from builtins import type as Type  # alias to avoid name clashes with property named "type"
 from collections.abc import Iterable
 from types import TracebackType
@@ -14,13 +14,6 @@ _WriteBuffer: TypeAlias = bytearray | memoryview
 _CMSG: TypeAlias = tuple[int, int, bytes]
 
 class TransportSocket:
-    """A socket-like wrapper for exposing real transport sockets.
-
-    These objects can be safely returned by APIs like
-    `transport.get_extra_info('socket')`.  All potentially disruptive
-    operations (like "socket.close()") are banned.
-    """
-
     __slots__ = ("_sock",)
     def __init__(self, sock: socket.socket) -> None: ...
     @property
@@ -48,7 +41,7 @@ class TransportSocket:
     def getpeername(self) -> _RetAddress: ...
     def getsockname(self) -> _RetAddress: ...
     def getsockbyname(self) -> Never: ...  # This method doesn't exist on socket, yet is passed through?
-    def settimeout(self, value: float | None) -> None: ...
+    def settimeout(self, value: FloatInt | None) -> None: ...
     def gettimeout(self) -> float | None: ...
     def setblocking(self, flag: bool) -> None: ...
     if sys.version_info < (3, 11):

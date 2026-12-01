@@ -13,7 +13,7 @@ ITER_KEYS: Final[LiteralString]
 if sys.version_info >= (3, 15):
     REORGANIZE: Final[LiteralString]
 
-_SqliteData: TypeAlias = str | ReadableBuffer | int | float
+_SqliteData: TypeAlias = str | ReadableBuffer | float | int
 
 class error(OSError): ...
 
@@ -31,17 +31,4 @@ class _Database(MutableMapping[bytes, bytes]):
     if sys.version_info >= (3, 15):
         def reorganize(self) -> None: ...
 
-def open(filename: StrOrBytesPath, /, flag: Literal["r", "w", "c", "n"] = "r", mode: int = 0o666) -> _Database:
-    """Open a dbm.sqlite3 database and return the dbm object.
-
-    The 'filename' parameter is the name of the database file.
-
-    The optional 'flag' parameter can be one of ...:
-        'r' (default): open an existing database for read only access
-        'w': open an existing database for read/write access
-        'c': create a database if it does not exist; open for read/write access
-        'n': always create a new, empty database; open for read/write access
-
-    The optional 'mode' parameter is the Unix file access mode of the database;
-    only used when creating a new database. Default: 0o666.
-    """
+def open(filename: StrOrBytesPath, /, flag: Literal["r", "w", "c", "n"] = "r", mode: int = 0o666) -> _Database: ...
