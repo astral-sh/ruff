@@ -2654,14 +2654,14 @@ fn union_inference<'db>(
         // Keep alternative matches in one constraint set until all arguments have contributed
         // their evidence. Filtering either union first can discard an obligation or apply a
         // variable's bound to an argument member that matches a different formal member.
-        // Variadic unions retain their existing inference path, as does direct gradual evidence:
+        // TypeVarTuple retains its existing inference path, as does direct gradual evidence:
         // `Any <= T | None` is unconditional and would lose the mapping `T = Any`.
         // Recursive aliases retain their unfolding path, which collects leaf evidence for
         // variables in types such as `Tree[T] = T | tuple[Tree[T]]`.
         if formal.resolve_type_alias(db).is_union()
             && !inferable
                 .iter(db)
-                .any(|typevar| typevar.is_paramspec(db) || typevar.is_typevartuple(db))
+                .any(|typevar| typevar.is_typevartuple(db))
             && !SpecializationBuilder::requires_memberwise_union_inference(db, env, formal, actual)
         {
             return UnionInference::Whole;
@@ -4554,7 +4554,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
                 }
             }
 
-            // Compatibility inference for variadics, recursive aliases, and gradual union evidence.
+            // Compatibility inference for TypeVarTuple, recursive aliases, and gradual union evidence.
             // Other unions use the complete relation above, before either disjointness filter.
             // TODO: Remove these heuristics once the solver handles the remaining inference cases.
             (Type::Union(formal_union), Type::Union(actual_union)) => {

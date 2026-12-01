@@ -1983,6 +1983,52 @@ combine([right, left])  # error: [invalid-argument-type]
 reveal_type(combine([left, left]))  # revealed: (x: int, y: object, /) -> list[int]
 ```
 
+### Inferring a parameter list from one arm of a union
+
+The callable arm determines the parameter list. The `int` arm places no constraints on it.
+
+```py
+from typing import Callable, ParamSpec, TypeVar
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+def require_callback(value: Callable[P, R] | int) -> Callable[P, R]:
+    if isinstance(value, int):
+        raise TypeError
+    return value
+
+def check(concrete: Callable[[str], bool] | int, forwarded: Callable[P, bool] | int):
+    callback = require_callback(concrete)
+    reveal_type(callback)  # revealed: (str, /) -> bool
+    callback(1)  # error: [invalid-argument-type]
+    reveal_type(require_callback(forwarded))  # revealed: (**P@check) -> bool
+```
+
+### Inferring a shared parameter list in a type guard
+
+Both arms of the union share `P`. Preserving it lets `TypeIs` distinguish the callable with the
+extra parameter in both branches.
+
+```py
+from typing import Callable, Concatenate, ParamSpec
+from typing_extensions import TypeIs
+
+P = ParamSpec("P")
+
+def has_int(
+    f: Callable[Concatenate[int, P], bool] | Callable[P, bool],
+) -> TypeIs[Callable[Concatenate[int, P], bool]]:
+    raise NotImplementedError
+
+def check(f: Callable[Concatenate[int, P], bool] | Callable[P, bool]):
+    if has_int(f):
+        reveal_type(f)  # revealed: (int, /, *args: P@check.args, **kwargs: P@check.kwargs) -> bool
+    else:
+        # revealed: ((**P@check) -> bool) & ~((int, /, *args: P@check.args, **kwargs: P@check.kwargs) -> bool)
+        reveal_type(f)
+```
+
 ### Repeated parameter lists retain outer variables
 
 A concrete parameter list cannot satisfy an arbitrary enclosing `ParamSpec`.
