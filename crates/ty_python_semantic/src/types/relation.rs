@@ -3262,6 +3262,14 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 self.never()
             }
 
+            // Check a `NewType` against a protocol using the `NewType` itself as the receiver of its
+            // members, so that a base-type method returning `Self` returns the `NewType` rather
+            // than the concrete base type.
+            (Type::NewTypeInstance(_), Type::ProtocolInstance(target_proto)) => self
+                .with_recursion_guard(db, source, target, || {
+                    self.check_type_satisfies_protocol(db, source, source, target_proto)
+                }),
+
             // All other `NewType` assignments fall back to the concrete base type.
             // This case must come after the TypeVar cases above, so that when checking
             // `NewType <: TypeVar`, we use the TypeVar handling rather than falling back
