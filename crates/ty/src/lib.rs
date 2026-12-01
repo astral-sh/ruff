@@ -444,19 +444,16 @@ impl MainLoop {
                     self.sync_progress = None;
                     let db = db.clone();
                     let sender = self.sender.clone();
-                    let (progress, errors) = if let Some(recheck) = &mut recheck {
-                        let progress = recheck
-                            .progress
-                            .take()
-                            .unwrap_or_else(|| CheckProgress::new(self.progress.clone()));
-                        progress.bar.disable_steady_tick();
+                    let progress = CheckProgress::new(self.progress.clone());
+                    if recheck.is_some() {
                         progress.bar.set_message("Rechecking");
+                    }
 
-                        // Keep the errors in case a uv wakeup restarts this check without changes.
-                        (progress, recheck.errors.clone())
-                    } else {
-                        (CheckProgress::new(self.progress.clone()), Vec::new())
-                    };
+                    // Keep the errors in case a uv wakeup restarts this check without changes.
+                    let errors = recheck
+                        .as_ref()
+                        .map(|recheck| recheck.errors.clone())
+                        .unwrap_or_default();
 
                     // Spawn a new task that checks the project. This needs to be done in a separate thread
                     // to prevent blocking the main loop here.
@@ -561,11 +558,7 @@ impl MainLoop {
                                         );
 
                                         fixed += count;
-                                        recheck = Some(Recheck {
-                                            errors,
-                                            start,
-                                            progress,
-                                        });
+                                        recheck = Some(Recheck { errors, start });
 
                                         revision += 1;
                                         request_check(&check_sender);
@@ -855,8 +848,6 @@ enum MainLoopMode {
 struct Recheck {
     errors: Vec<Diagnostic>,
     start: ruff_db::Instant,
-    /// Move the existing progress bar into the background check.
-    progress: Option<CheckProgress>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -946,7 +937,6 @@ impl CheckProgress {
 }
 
 fn set_file_count(bar: &indicatif::ProgressBar, files: usize) {
-    bar.set_position(0);
     bar.set_length(files as u64);
     bar.set_style(
         indicatif::ProgressStyle::with_template(
