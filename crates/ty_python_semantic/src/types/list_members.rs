@@ -84,11 +84,19 @@ pub(crate) fn all_end_of_scope_members<'db>(
         ))
 }
 
-/// Iterate over reachable declarations and bindings, optionally for just the given names.
+/// Which names to resolve in a scope.
+#[derive(Clone, Copy)]
+pub(crate) enum MemberNames<'a> {
+    All,
+    Only(&'a [&'a str]),
+}
+
+/// Iterate over declarations and bindings for the requested names that are
+/// reachable anywhere in the given scope.
 pub(crate) fn reachable_members<'db>(
     db: &'db dyn Db,
     scope_id: ScopeId<'db>,
-    names: Option<&[&str]>,
+    names: MemberNames<'_>,
 ) -> impl Iterator<Item = MemberWithDefinition<'db>> {
     let env = ProgramEnvironment::from_scope(scope_id);
 
@@ -96,7 +104,7 @@ pub(crate) fn reachable_members<'db>(
     let table = place_table(db, scope_id);
 
     let symbols = match names {
-        Some(names) => Either::Left(names.iter().filter_map(move |name| {
+        MemberNames::Only(names) => Either::Left(names.iter().filter_map(move |name| {
             let id = table.symbol_id(name)?;
             Some((
                 id,
@@ -104,7 +112,7 @@ pub(crate) fn reachable_members<'db>(
                 use_def_map.reachable_symbol_bindings(id),
             ))
         })),
-        None => Either::Right(use_def_map.all_reachable_symbols()),
+        MemberNames::All => Either::Right(use_def_map.all_reachable_symbols()),
     };
 
     symbols

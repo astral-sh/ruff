@@ -16,6 +16,7 @@ use ruff_db::PythonFile;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 
 use crate::types::Type;
+use crate::types::list_members::MemberNames;
 use crate::{Db, SemanticModel, stylist};
 use ruff_db::source::{SourceText, source_text};
 use ruff_diagnostics::Edit;
@@ -97,7 +98,7 @@ impl<'a> Importer<'a> {
         node: ast::AnyNodeRef<'_>,
         at: TextSize,
     ) -> MembersInScope<'a> {
-        MembersInScope::new(self.db, self.file, self.parsed, node, at, None)
+        MembersInScope::new(self.db, self.file, self.parsed, node, at, MemberNames::All)
     }
 
     /// Resolve only the names that can conflict with an import of `member` from `module`.
@@ -114,7 +115,7 @@ impl<'a> Importer<'a> {
             self.parsed,
             node,
             node.start(),
-            Some(&[module, member]),
+            MemberNames::Only(&[module, member]),
         )
     }
 
@@ -561,7 +562,7 @@ impl<'ast> MembersInScope<'ast> {
         parsed: &'ast ParsedModuleRef,
         node: ast::AnyNodeRef<'_>,
         at: TextSize,
-        names: Option<&[&str]>,
+        names: MemberNames<'_>,
     ) -> MembersInScope<'ast> {
         let model = SemanticModel::new(db, file);
         let map = model
