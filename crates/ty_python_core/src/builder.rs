@@ -68,8 +68,8 @@ use crate::symbol::{ScopedSymbolId, Symbol};
 use crate::unpack::{Unpack, UnpackKind, UnpackPosition, UnpackValue};
 use crate::use_def::{
     BindingKind, EnclosingSnapshotKey, FlowSnapshot, FutureDefinitions, ImportedQualifierAction,
-    LiveBinding, LiveBindingStatus, PreviousDefinitions, ScopedDefinitionId,
-    ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMaps,
+    LazySnapshot, LiveBinding, LiveBindingStatus, OpenScope, PreviousDefinitions,
+    ScopedDefinitionId, ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMaps,
 };
 use crate::{
     AncestorsIter, EvaluationMode, LoopHeader, LoopHeaderId, NarrowingAliasPredicate,
@@ -113,7 +113,7 @@ struct NarrowingAliases<'ast> {
 }
 
 struct ScopeInfo<'ast> {
-    file_scope_id: FileScopeId,
+    scope: OpenScope,
     /// Current loop state; None if we are not currently visiting a loop
     current_loop: Option<Loop>,
     /// Saved narrowing aliases from the enclosing scope, restored on `pop_scope`.
@@ -143,6 +143,18 @@ struct ScopeInfo<'ast> {
     this_scope_global_or_nonlocal_declarations: FxHashMap<Name, TextRange>,
     /// Free symbol uses from nested scopes that may resolve to this scope.
     pending_captures: PendingCaptures,
+}
+
+impl ScopeInfo<'_> {
+    fn id(&self) -> FileScopeId {
+        self.scope.id()
+    }
+
+    fn current(stack: &[Self]) -> &Self {
+        stack
+            .last()
+            .expect("SemanticIndexBuilder should have created a root scope")
+    }
 }
 
 type NestedGlobalOrNonlocalDeclarations = FxHashMap<Name, SmallVec<[NestedDeclaration; 1]>>;
@@ -193,13 +205,26 @@ pub struct NestedDeclaration {
     pub kind: GlobalOrNonlocal,
     pub file_scope_id: FileScopeId,
     pub range: TextRange,
-    pub is_bound: bool,
+    binding: NestedBinding,
 }
 
 impl NestedDeclaration {
+    pub(crate) fn is_bound(&self) -> bool {
+        !matches!(self.binding, NestedBinding::DeclarationOnly)
+    }
+
     pub fn is_global(&self) -> bool {
         matches!(self.kind, GlobalOrNonlocal::Global)
     }
+}
+
+#[derive(Copy, Clone, Debug, get_size2::GetSize)]
+enum NestedBinding {
+    DeclarationOnly,
+    Lazy,
+    /// A walrus makes its target local even if no live path reaches the assignment.
+    /// Save its exit status before the comprehension's use-def map is finalized.
+    Comprehension(LiveBindingStatus),
 }
 
 #[derive(Copy, Clone, Debug, get_size2::GetSize)]
@@ -314,7 +339,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     /// Snapshots taken when an eager scope finishes. These never need to be updated.
     eager_snapshots: Vec<(EnclosingSnapshotKey, ScopedEnclosingSnapshotId)>,
     /// A reassignment can update lazy snapshots of the same name in several nested scopes.
-    lazy_snapshots: FxHashMap<Name, Vec<(EnclosingSnapshotKey, ScopedEnclosingSnapshotId)>>,
+    lazy_snapshots: FxHashMap<Name, Vec<LazySnapshot>>,
     /// Errors collected by the `semantic_checker`.
     semantic_syntax_errors: RefCell<Vec<SemanticSyntaxError>>,
 
@@ -389,12 +414,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         builder
     }
 
-    fn current_scope_info(&self) -> &ScopeInfo<'ast> {
-        self.scope_stack
-            .last()
-            .expect("SemanticIndexBuilder should have created a root scope")
-    }
-
     fn current_scope_info_mut(&mut self) -> &mut ScopeInfo<'ast> {
         self.scope_stack
             .last_mut()
@@ -402,7 +421,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn current_scope(&self) -> FileScopeId {
-        self.current_scope_info().file_scope_id
+        ScopeInfo::current(&self.scope_stack).id()
     }
 
     fn current_scope_id(&self) -> ScopeId<'db> {
@@ -440,24 +459,24 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .scope_stack
             .iter()
             .rev()
-            .skip_while(|scope| self.scopes[scope.file_scope_id].is_eager());
+            .skip_while(|scope| self.scopes[scope.id()].is_eager());
         let current = scopes_rev.next()?;
 
-        if self.scopes[current.file_scope_id].kind() != ScopeKind::Function {
+        if self.scopes[current.id()].kind() != ScopeKind::Function {
             return None;
         }
 
-        let maybe_method = current.file_scope_id;
+        let maybe_method = current.id();
         let parent = scopes_rev.next()?;
 
-        match self.scopes[parent.file_scope_id].kind() {
+        match self.scopes[parent.id()].kind() {
             ScopeKind::Class => Some(maybe_method),
             ScopeKind::TypeParams => {
                 // If the function is generic, the parent scope is an annotation scope.
                 // In this case, we need to go up one level higher to find the class scope.
                 let grandparent = scopes_rev.next()?;
 
-                if self.scopes[grandparent.file_scope_id].kind() == ScopeKind::Class {
+                if self.scopes[grandparent.id()].kind() == ScopeKind::Class {
                     Some(maybe_method)
                 } else {
                     None
@@ -476,7 +495,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         method_scope_id: FileScopeId,
     ) -> bool {
         for scope_info in self.scope_stack.iter().rev() {
-            let scope_id = scope_info.file_scope_id;
+            let scope_id = scope_info.id();
 
             if scope_id == method_scope_id {
                 break;
@@ -526,7 +545,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
         let file_scope_id = self.scopes.push(scope);
         self.place_tables.push(PlaceTableBuilder::default());
-        self.use_def_maps.push(scope_kind);
+        let scope = self.use_def_maps.push(scope_kind);
+        debug_assert_eq!(scope.id(), file_scope_id);
 
         let scope_id = ScopeId::new(self.db, self.file, file_scope_id);
 
@@ -538,7 +558,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         // TODO: Cross-scope alias narrowing is not supported yet.
         let saved_aliases = std::mem::take(&mut self.narrowing_aliases);
         self.scope_stack.push(ScopeInfo {
-            file_scope_id,
+            scope,
             current_loop: None,
             narrowing_aliases: saved_aliases,
             nested_global_or_nonlocal_declarations: FxHashMap::default(),
@@ -561,10 +581,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         //     c.x = 1
         // reveal_type(c.x)  # revealed: Literal[1]
         // ```
-        for ancestor in AncestorsIter::new(&self.scopes, popped_scope_id)
+        for (ancestor, enclosing) in AncestorsIter::new(&self.scopes, popped_scope_id)
             .with_lexical_visibility()
             .skip(1)
+            .zip(self.scope_stack.iter().rev())
         {
+            debug_assert_eq!(ancestor.id, enclosing.id());
             let enclosing_place_table = &self.place_tables[ancestor.id];
 
             for nested_place in self.place_tables[popped_scope_id].iter() {
@@ -586,7 +608,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     nested_scope: popped_scope_id,
                     nested_laziness: ScopeLaziness::Eager,
                 };
-                let eager_snapshot = self.use_def_maps[ancestor.id].snapshot_enclosing_state(
+                let eager_snapshot = self.use_def_maps[&enclosing.scope].snapshot_enclosing_state(
                     enclosing_place_id,
                     enclosing_place,
                     ancestor.is_lexically_visible,
@@ -606,9 +628,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.scope_stack
             .iter()
             .rev()
-            .skip_while(|scope| scope.file_scope_id != enclosing_scope)
+            .skip_while(|scope| scope.id() != enclosing_scope)
             .find_map(|scope_info| {
-                let scope_id = scope_info.file_scope_id;
+                let scope_id = scope_info.id();
                 let place_table = &self.place_tables[scope_id];
                 let place_id = place_table.symbol_id(symbol.name())?;
                 place_table.place(place_id).is_bound().then_some(scope_id)
@@ -621,7 +643,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .symbol_id(&capture.name)
             .into_iter()
             .flat_map(|symbol| {
-                self.use_def_maps[current_scope].symbol_binding_definition_ids(symbol)
+                self.current_use_def_map()
+                    .symbol_binding_definition_ids(symbol)
             })
             .collect();
 
@@ -666,10 +689,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
     fn finish_pending_captures(
         &mut self,
-        popped_scope_id: FileScopeId,
+        popped_scope: &OpenScope,
         popped_scope_laziness: ScopeLaziness,
         pending_captures: PendingCaptures,
     ) -> Vec<UnresolvedCapture> {
+        let popped_scope_id = popped_scope.id();
         let mut unresolved = Vec::new();
 
         #[expect(
@@ -681,7 +705,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 if self.resolve_nested_reference_scope(capture.nested_scope, &name)
                     == Some(popped_scope_id)
                 {
-                    self.use_def_maps[popped_scope_id]
+                    self.use_def_maps[popped_scope]
                         .mark_binding_definitions_used(capture.binding_definition_ids);
                 } else {
                     unresolved.push(
@@ -712,8 +736,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     // Records snapshots of the place states visible from the current lazy scope.
     fn record_lazy_snapshots(&mut self, popped_scope_id: FileScopeId) {
         for enclosing_scope_info in self.scope_stack.iter().rev() {
-            let enclosing_scope_id = enclosing_scope_info.file_scope_id;
-            let enclosing_scope_kind = self.scopes[enclosing_scope_id].kind();
+            let enclosing_scope_id = enclosing_scope_info.id();
             let enclosing_place_table = &self.place_tables[enclosing_scope_id];
 
             // We don't record lazy snapshots of attributes or subscripts, because these are difficult to track as they modify.
@@ -747,23 +770,16 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     }
                 }
 
-                // Snapshot the state of this place that are visible at this point in this
-                // enclosing scope (this may later be invalidated and swept away).
-                let key = EnclosingSnapshotKey {
-                    enclosing_scope: enclosing_scope_id,
-                    enclosing_place: enclosed_symbol_id.into(),
-                    nested_scope: popped_scope_id,
-                    nested_laziness: ScopeLaziness::Lazy,
-                };
-                let lazy_snapshot = self.use_def_maps[enclosing_scope_id].snapshot_enclosing_state(
-                    enclosed_symbol_id.into(),
-                    enclosing_place.into(),
-                    !enclosing_scope_kind.is_class(),
+                let snapshot = self.use_def_maps.record_lazy_snapshot(
+                    &enclosing_scope_info.scope,
+                    enclosed_symbol_id,
+                    enclosing_place,
+                    popped_scope_id,
                 );
                 self.lazy_snapshots
                     .entry(nested_symbol.name().clone())
                     .or_default()
-                    .push((key, lazy_snapshot));
+                    .push(snapshot);
             }
         }
     }
@@ -806,20 +822,19 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let Some(snapshots) = self.lazy_snapshots.get(name) else {
             return;
         };
-        for &(key, snapshot_id) in snapshots {
+        for snapshot in snapshots {
             // A binding between the snapshot and this scope shadows the reassignment.
-            let first_binding =
-                self.visible_ancestor_scopes(key.enclosing_scope)
-                    .find(|(ancestor, _)| {
-                        let table = &self.place_tables[*ancestor];
-                        *ancestor == current_scope
-                            || table
-                                .symbol_id(name)
-                                .is_some_and(|id| table.symbol(id).is_bound())
-                    });
+            let first_binding = self
+                .visible_ancestor_scopes(snapshot.enclosing_scope())
+                .find(|(ancestor, _)| {
+                    let table = &self.place_tables[*ancestor];
+                    *ancestor == current_scope
+                        || table
+                            .symbol_id(name)
+                            .is_some_and(|id| table.symbol(id).is_bound())
+                });
             if first_binding.is_some_and(|(ancestor, _)| ancestor == current_scope) {
-                self.use_def_maps[key.enclosing_scope]
-                    .update_enclosing_snapshot(snapshot_id, key.enclosing_place.expect_symbol());
+                self.use_def_maps.update_lazy_snapshot(snapshot);
             }
         }
     }
@@ -850,9 +865,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         )]
         for (name, lazy) in self.lazy_snapshots.drain() {
             let last_nonlocal = last_nonlocal_binding.get(&name);
-            snapshots.extend(lazy.into_iter().filter(|(key, _)| {
-                last_nonlocal.is_none_or(|scope| scope.index() < key.enclosing_scope.index())
-            }));
+            snapshots.extend(
+                lazy.into_iter()
+                    .map(LazySnapshot::into_entry)
+                    .filter(|(key, _)| {
+                        last_nonlocal
+                            .is_none_or(|scope| scope.index() < key.enclosing_scope.index())
+                    }),
+            );
         }
         FrozenMap::from_entries(snapshots)
     }
@@ -883,7 +903,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.exception_context_stack_manager.exit_scope();
 
         let ScopeInfo {
-            file_scope_id: popped_scope_id,
+            scope,
             narrowing_aliases,
             nested_global_or_nonlocal_declarations,
             this_scope_global_or_nonlocal_declarations,
@@ -895,12 +915,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .expect("Root scope should be present");
         self.narrowing_aliases = narrowing_aliases;
 
+        let popped_scope_id = scope.id();
         let children_end = self.scopes.next_index();
 
         let popped_scope = &mut self.scopes[popped_scope_id];
         popped_scope.extend_descendants(children_end);
-        let popped_scope_kind = popped_scope.kind();
-
         let popped_scope_laziness = popped_scope.kind().laziness();
 
         if popped_scope_laziness.is_eager() {
@@ -910,36 +929,31 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         }
 
         let unresolved_captures =
-            self.finish_pending_captures(popped_scope_id, popped_scope_laziness, pending_captures);
+            self.finish_pending_captures(&scope, popped_scope_laziness, pending_captures);
         if !self.scope_stack.is_empty() {
             for capture in unresolved_captures {
                 self.register_pending_capture(capture);
             }
         }
 
-        // Resolving nested declarations can still remove bindings from the class namespace,
-        // so do it before we finish the use-def map.
         let nested_declarations = self.finish_nested_declarations(
-            popped_scope_id,
+            &scope,
             nested_global_or_nonlocal_declarations,
             &this_scope_global_or_nonlocal_declarations,
         );
 
-        // A comprehension that forwards a walrus records its own declaration.
-        // Its parent reads the live binding status after this scope is popped.
-        let has_walrus = popped_scope_kind == ScopeKind::Comprehension
-            && !this_scope_global_or_nonlocal_declarations.is_empty();
-        self.use_def_maps.pop(popped_scope_id, has_walrus);
+        self.use_def_maps.pop(scope);
         nested_declarations
     }
 
     /// Resolve nested `nonlocal` declarations and pass the remaining declarations to the parent.
     fn finish_nested_declarations(
         &mut self,
-        popped_scope_id: FileScopeId,
+        popped_scope: &OpenScope,
         mut nested_global_or_nonlocal_declarations: NestedGlobalOrNonlocalDeclarations,
         this_scope_global_or_nonlocal_declarations: &FxHashMap<Name, TextRange>,
     ) -> NestedGlobalOrNonlocalDeclarations {
+        let popped_scope_id = popped_scope.id();
         let popped_scope_kind = self.scopes[popped_scope_id].kind();
 
         // If we've popped the module scope, there is no enclosing scope that needs our nested
@@ -968,7 +982,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             if popped_scope_kind.is_class()
                 && nested_global_or_nonlocal_declarations.contains_key(symbol.name())
             {
-                self.use_def_maps[popped_scope_id]
+                self.use_def_maps[popped_scope]
                     .remove_nested_class_bindings(ScopedSymbolId::from_usize(index));
             }
 
@@ -1023,6 +1037,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 } else {
                     GlobalOrNonlocal::Nonlocal
                 };
+                let binding = if !symbol.is_bound() {
+                    NestedBinding::DeclarationOnly
+                } else if popped_scope_kind == ScopeKind::Comprehension {
+                    let status = self.use_def_maps[popped_scope]
+                        .symbol_live_binding_status(ScopedSymbolId::from_usize(index));
+                    NestedBinding::Comprehension(status)
+                } else {
+                    NestedBinding::Lazy
+                };
                 nested_global_or_nonlocal_declarations
                     .entry(symbol.name().clone())
                     .or_default()
@@ -1032,9 +1055,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         range: *this_scope_global_or_nonlocal_declarations
                             .get(symbol.name())
                             .expect("should have recorded a TextRange"),
-                        // This `is_bound` flag is why we wait until now to record these,
-                        // rather than doing it when we encounter the keywords.
-                        is_bound: symbol.is_bound(),
+                        binding,
                     });
             }
         }
@@ -1043,9 +1064,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         // any remaining unresolved `nonlocal` declarations.
         if self.scope_stack.len() == 1 {
             debug_assert!(
-                self.scopes[self.scope_stack[0].file_scope_id]
-                    .kind()
-                    .is_module(),
+                self.scopes[self.scope_stack[0].id()].kind().is_module(),
                 "the last remaining scope should be the module scope",
             );
             #[expect(
@@ -1100,18 +1119,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn current_use_def_map_mut(&mut self) -> &mut UseDefMapBuilder<'db> {
-        let scope_id = self.current_scope();
-        &mut self.use_def_maps[scope_id]
+        &mut self.use_def_maps[&ScopeInfo::current(&self.scope_stack).scope]
     }
 
     fn current_use_def_map(&self) -> &UseDefMapBuilder<'db> {
-        let scope_id = self.current_scope();
-        &self.use_def_maps[scope_id]
+        &self.use_def_maps[&ScopeInfo::current(&self.scope_stack).scope]
     }
 
     fn current_reachability_constraints_mut(&mut self) -> &mut ReachabilityConstraintsBuilder {
-        let scope_id = self.current_scope();
-        &mut self.use_def_maps[scope_id].reachability_constraints
+        &mut self.current_use_def_map_mut().reachability_constraints
     }
 
     /// If the given expression is a use of an unannotated collection initializer, returns
@@ -1439,7 +1455,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             self.mark_symbol_used(symbol_id);
         }
         let scope = self.current_scope();
-        let use_id = self.use_def_maps[scope].record_use(place_id);
+        let use_id = self.current_use_def_map_mut().record_use(place_id);
         self.ast_ids.record_place_use(expr, scope, use_id, place_id);
         use_id
     }
@@ -1586,12 +1602,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn delete_associated_bindings(&mut self, place: ScopedPlaceId) {
-        let scope = self.current_scope();
+        let scope = &ScopeInfo::current(&self.scope_stack).scope;
         // Don't delete associated bindings if the scope is a class scope & place is a name (it's never visible to nested scopes)
-        if self.scopes[scope].kind() == ScopeKind::Class && place.is_symbol() {
+        if self.scopes[scope.id()].kind() == ScopeKind::Class && place.is_symbol() {
             return;
         }
-        for associated_place in self.place_tables[scope]
+        for associated_place in self.place_tables[scope.id()]
             .associated_place_ids(place)
             .iter()
             .copied()
@@ -1934,11 +1950,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         nested_bindings.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
 
         for (name, mut declarations) in nested_bindings {
-            // Filter down to only the declarations with `is_bound: true`. If there are none left,
-            // skip synthesizing a definition for this symbol. (The reason we track these at all is
-            // that we reuse some of the same machinery to report semantic syntax errors for
-            // invalid `nonlocal`s, and those don't necessarily need a binding.)
-            declarations.retain(|d| d.is_bound);
+            // Ignore declarations used only to validate `nonlocal` syntax.
+            declarations.retain(|d| d.is_bound());
             declarations.shrink_to_fit();
             if declarations.is_empty() {
                 continue;
@@ -2014,13 +2027,13 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
         for (name, mut declarations) in nested_bindings {
             // Ignore declarations used only to validate `nonlocal` syntax.
-            declarations.retain(|d| d.is_bound);
+            declarations.retain(|d| d.is_bound());
             declarations.shrink_to_fit();
             let Some(first_declaration) = declarations.first().copied() else {
                 continue;
             };
 
-            let binding_status = self.comprehension_binding_status(&name, &declarations);
+            let binding_status = Self::comprehension_binding_status(&declarations);
 
             let symbol = self.add_symbol(name.clone());
             debug_assert!(
@@ -2056,7 +2069,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         }
     }
 
-    /// Summarizes whether the comprehension's live exit paths bind `name`.
+    /// Summarizes whether the comprehension's live exit paths bind a walrus target.
     ///
     /// For example, `value` is only possibly bound after this comprehension because the walrus is
     /// skipped when `flag` is false:
@@ -2064,21 +2077,19 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     /// ```python
     /// [(value := item) if flag else None for item in items]
     /// ```
-    fn comprehension_binding_status(
-        &mut self,
-        name: &str,
-        declarations: &[NestedDeclaration],
-    ) -> LiveBindingStatus {
+    fn comprehension_binding_status(declarations: &[NestedDeclaration]) -> LiveBindingStatus {
         let mut status = LiveBindingStatus::Unbound;
         for declaration in declarations {
-            let scope_id = declaration.file_scope_id;
-            let Some(symbol) = self.place_tables[scope_id].symbol_id(name) else {
-                continue;
-            };
-            match self.use_def_maps[scope_id].symbol_live_binding_status(symbol) {
-                LiveBindingStatus::Bound => return LiveBindingStatus::Bound,
-                LiveBindingStatus::PossiblyBound => status = LiveBindingStatus::PossiblyBound,
-                LiveBindingStatus::Unbound => {}
+            match declaration.binding {
+                NestedBinding::Comprehension(LiveBindingStatus::Bound) => {
+                    return LiveBindingStatus::Bound;
+                }
+                NestedBinding::Comprehension(LiveBindingStatus::PossiblyBound) => {
+                    status = LiveBindingStatus::PossiblyBound;
+                }
+                NestedBinding::Comprehension(LiveBindingStatus::Unbound)
+                | NestedBinding::DeclarationOnly
+                | NestedBinding::Lazy => {}
             }
         }
         status
@@ -2150,13 +2161,16 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             return;
         };
         let name = self.current_place_table().symbol(symbol).name().clone();
-        let Some(containing_scope) = self.scope_stack.iter().rev().find(|scope_info| {
-            self.scopes[scope_info.file_scope_id].kind() != ScopeKind::Comprehension
-        }) else {
+        let Some(containing_scope) = self
+            .scope_stack
+            .iter()
+            .rev()
+            .find(|scope_info| self.scopes[scope_info.id()].kind() != ScopeKind::Comprehension)
+        else {
             return;
         };
 
-        let containing_scope_id = containing_scope.file_scope_id;
+        let containing_scope_id = containing_scope.id();
         let is_global = match self.scopes[containing_scope_id].kind() {
             ScopeKind::Module => true,
             ScopeKind::Function | ScopeKind::Lambda => self.place_tables[containing_scope_id]
@@ -2180,7 +2194,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             let (containing_symbol, added) =
                 self.place_tables[containing_scope_id].add_symbol(Symbol::new(name.clone()));
             if added {
-                self.use_def_maps[containing_scope_id].add_place(containing_symbol.into());
+                self.use_def_maps[&containing_scope.scope].add_place(containing_symbol.into());
             }
 
             let containing_symbol =
@@ -4246,8 +4260,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                                 StarImportPlaceholderPredicate { import, symbol_id }.into(),
                             );
 
-                            let scope = self.current_scope();
-                            let associated_member_ids = self.place_tables[scope]
+                            let scope = &ScopeInfo::current(&self.scope_stack).scope;
+                            let associated_member_ids = self.place_tables[scope.id()]
                                 .associated_place_ids(ScopedPlaceId::Symbol(symbol_id));
                             let pre_definition = self.use_def_maps[scope]
                                 .single_symbol_snapshot(symbol_id, associated_member_ids);
@@ -5669,14 +5683,14 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
         }
 
         // Record a use of all members of `x` for a splatted keyword argument `**x`.
-        let current_scope = self.current_scope();
+        let current_scope = &ScopeInfo::current(&self.scope_stack).scope;
         let member_places = PlaceExpr::try_from_expr(&keyword.value)
             .and_then(|value_place_expr| {
                 self.current_place_table()
                     .place_id((&value_place_expr).into())
             })
             .map(|value_place_id| {
-                let place_table = &self.place_tables[current_scope];
+                let place_table = &self.place_tables[current_scope.id()];
                 place_table
                     .associated_place_ids(value_place_id)
                     .iter()
@@ -5839,7 +5853,7 @@ impl SemanticSyntaxContext for SemanticIndexBuilder<'_, '_> {
 
     fn in_async_context(&self) -> bool {
         for scope_info in self.scope_stack.iter().rev() {
-            let scope = &self.scopes[scope_info.file_scope_id];
+            let scope = &self.scopes[scope_info.id()];
             match scope.kind() {
                 ScopeKind::Class | ScopeKind::Lambda => return false,
                 ScopeKind::Function => {
@@ -5856,7 +5870,7 @@ impl SemanticSyntaxContext for SemanticIndexBuilder<'_, '_> {
 
     fn in_await_allowed_context(&self) -> bool {
         for scope_info in self.scope_stack.iter().rev() {
-            let scope = &self.scopes[scope_info.file_scope_id];
+            let scope = &self.scopes[scope_info.id()];
             match scope.kind() {
                 ScopeKind::Class => return false,
                 ScopeKind::Function | ScopeKind::Lambda => return true,
@@ -5876,7 +5890,7 @@ impl SemanticSyntaxContext for SemanticIndexBuilder<'_, '_> {
 
     fn in_yield_allowed_context(&self) -> bool {
         for scope_info in self.scope_stack.iter().rev() {
-            let scope = &self.scopes[scope_info.file_scope_id];
+            let scope = &self.scopes[scope_info.id()];
             match scope.kind() {
                 ScopeKind::Class | ScopeKind::Comprehension => return false,
                 ScopeKind::Function | ScopeKind::Lambda => return true,
@@ -5888,7 +5902,7 @@ impl SemanticSyntaxContext for SemanticIndexBuilder<'_, '_> {
 
     fn in_sync_comprehension(&self) -> bool {
         for scope_info in self.scope_stack.iter().rev() {
-            let scope = &self.scopes[scope_info.file_scope_id];
+            let scope = &self.scopes[scope_info.id()];
             let generators = match scope.node() {
                 NodeWithScopeKind::ListComprehension(node) => {
                     node.node(self.module).generators.as_ref()
@@ -5913,7 +5927,7 @@ impl SemanticSyntaxContext for SemanticIndexBuilder<'_, '_> {
 
     fn in_class_body_comprehension(&self) -> bool {
         for scope_info in self.scope_stack.iter().rev() {
-            match self.scopes[scope_info.file_scope_id].kind() {
+            match self.scopes[scope_info.id()].kind() {
                 ScopeKind::Comprehension => {}
                 ScopeKind::Class => return true,
                 ScopeKind::Module
@@ -5937,7 +5951,7 @@ impl SemanticSyntaxContext for SemanticIndexBuilder<'_, '_> {
 
     fn in_generator_context(&self) -> bool {
         for scope_info in &self.scope_stack {
-            let scope = &self.scopes[scope_info.file_scope_id];
+            let scope = &self.scopes[scope_info.id()];
             if matches!(scope.node(), NodeWithScopeKind::GeneratorExpression(_)) {
                 return true;
             }
@@ -5967,7 +5981,7 @@ impl SemanticSyntaxContext for SemanticIndexBuilder<'_, '_> {
     }
 
     fn in_loop_context(&self) -> bool {
-        self.current_scope_info().current_loop.is_some()
+        ScopeInfo::current(&self.scope_stack).current_loop.is_some()
     }
 
     fn is_bound_parameter(&self, name: &str) -> bool {

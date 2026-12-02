@@ -272,7 +272,7 @@ use crate::reachability_constraints::{
     ReachabilityConstraints, ReachabilityConstraintsBuilder, ScopedReachabilityConstraintId,
 };
 use crate::scope::{FileScopeId, ScopeKind, ScopeLaziness};
-use crate::symbol::ScopedSymbolId;
+use crate::symbol::{ScopedSymbolId, Symbol};
 use crate::use_def::place_state::{
     Bindings, Declarations, EnclosingSnapshot, LiveBindingsIterator, LiveDeclaration,
     LiveDeclarationsIterator, PlaceState,
@@ -291,7 +291,7 @@ pub use place_state::ScopedDefinitionId;
 pub(super) use place_state::{FutureDefinitions, PreviousDefinitions};
 
 /// Summarizes whether the live control-flow paths leave a symbol bound.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, get_size2::GetSize)]
 pub(super) enum LiveBindingStatus {
     /// No live path contains a binding.
     Unbound,
@@ -1060,6 +1060,41 @@ impl StubParameterLayout {
     }
 }
 
+/// Grants access to a scope's use-def builder until [`UseDefMaps::pop`] consumes it.
+/// Unlike a [`FileScopeId`], this handle cannot be copied or reconstructed by the caller.
+pub(super) struct OpenScope(FileScopeId);
+
+impl OpenScope {
+    pub(super) fn id(&self) -> FileScopeId {
+        self.0
+    }
+}
+
+/// A lazy snapshot can be updated by a later assignment in an ancestor, even after
+/// the enclosing scope has closed. Only recording a snapshot grants this access.
+pub(super) struct LazySnapshot {
+    enclosing_scope: FileScopeId,
+    enclosing_symbol: ScopedSymbolId,
+    nested_scope: FileScopeId,
+    id: ScopedEnclosingSnapshotId,
+}
+
+impl LazySnapshot {
+    pub(super) fn enclosing_scope(&self) -> FileScopeId {
+        self.enclosing_scope
+    }
+
+    pub(super) fn into_entry(self) -> (EnclosingSnapshotKey, ScopedEnclosingSnapshotId) {
+        let key = EnclosingSnapshotKey {
+            enclosing_scope: self.enclosing_scope,
+            enclosing_place: self.enclosing_symbol.into(),
+            nested_scope: self.nested_scope,
+            nested_laziness: ScopeLaziness::Lazy,
+        };
+        (key, self.id)
+    }
+}
+
 /// Sibling leaf scopes share one inline builder slot. A scope moves to the heap
 /// when we enter its first child or need its builder after leaving the scope.
 #[derive(Default)]
@@ -1076,36 +1111,68 @@ enum ScopeMap<'db> {
 }
 
 impl<'db> UseDefMaps<'db> {
-    pub(super) fn push(&mut self, kind: ScopeKind) {
+    pub(super) fn push(&mut self, kind: ScopeKind) -> OpenScope {
         if let Some(parent) = self.leaf.take() {
             let scope = self.scopes.last_mut().expect("expected a parent scope");
             debug_assert!(matches!(scope, ScopeMap::Leaf));
             *scope = ScopeMap::Building(Box::new(parent));
         }
-        self.scopes.push(ScopeMap::Leaf);
         self.leaf = Some(UseDefMapBuilder::new(kind));
+        OpenScope(self.scopes.push(ScopeMap::Leaf))
     }
 
-    pub(super) fn pop(&mut self, scope: FileScopeId, has_walrus: bool) {
+    pub(super) fn pop(&mut self, OpenScope(scope): OpenScope) {
         let slot = &mut self.scopes[scope];
+        // A later assignment in an ancestor can still update a lazy snapshot.
         *slot = match std::mem::replace(slot, ScopeMap::Leaf) {
             ScopeMap::Leaf => {
                 let builder = self.leaf.take().expect("expected a leaf scope");
-                if has_walrus {
-                    ScopeMap::Building(Box::new(builder))
-                } else {
+                if builder.enclosing_snapshots.is_empty() {
                     ScopeMap::Finished(self.interner.finish(builder))
+                } else {
+                    ScopeMap::Building(Box::new(builder))
                 }
             }
-            // Only parents own snapshots. A later assignment in an ancestor can update them.
-            ScopeMap::Building(builder)
-                if has_walrus || !builder.enclosing_snapshots.is_empty() =>
-            {
+            ScopeMap::Building(builder) if !builder.enclosing_snapshots.is_empty() => {
                 ScopeMap::Building(builder)
             }
             ScopeMap::Building(builder) => ScopeMap::Finished(self.interner.finish(*builder)),
             ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
         };
+    }
+
+    pub(super) fn record_lazy_snapshot(
+        &mut self,
+        enclosing_scope: &OpenScope,
+        enclosing_symbol: ScopedSymbolId,
+        symbol: &Symbol,
+        nested_scope: FileScopeId,
+    ) -> LazySnapshot {
+        let builder = &mut self[enclosing_scope];
+        let id = builder.snapshot_enclosing_state(
+            enclosing_symbol.into(),
+            symbol.into(),
+            !builder.is_class_scope,
+        );
+        LazySnapshot {
+            enclosing_scope: enclosing_scope.id(),
+            enclosing_symbol,
+            nested_scope,
+            id,
+        }
+    }
+
+    pub(super) fn update_lazy_snapshot(&mut self, snapshot: &LazySnapshot) {
+        self.builder_mut(snapshot.enclosing_scope)
+            .update_enclosing_snapshot(snapshot.id, snapshot.enclosing_symbol);
+    }
+
+    fn builder_mut(&mut self, scope: FileScopeId) -> &mut UseDefMapBuilder<'db> {
+        match &mut self.scopes[scope] {
+            ScopeMap::Leaf => self.leaf.as_mut().expect("expected a leaf scope"),
+            ScopeMap::Building(builder) => builder,
+            ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
+        }
     }
 
     pub(super) fn finish(mut self) -> FrozenIndexVec<FileScopeId, Arc<UseDefMap<'db>>> {
@@ -1120,11 +1187,11 @@ impl<'db> UseDefMaps<'db> {
     }
 }
 
-impl<'db> std::ops::Index<FileScopeId> for UseDefMaps<'db> {
+impl<'db> Index<&OpenScope> for UseDefMaps<'db> {
     type Output = UseDefMapBuilder<'db>;
 
-    fn index(&self, scope: FileScopeId) -> &Self::Output {
-        match &self.scopes[scope] {
+    fn index(&self, scope: &OpenScope) -> &Self::Output {
+        match &self.scopes[scope.id()] {
             ScopeMap::Leaf => self.leaf.as_ref().expect("expected a leaf scope"),
             ScopeMap::Building(builder) => builder,
             ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
@@ -1132,13 +1199,9 @@ impl<'db> std::ops::Index<FileScopeId> for UseDefMaps<'db> {
     }
 }
 
-impl std::ops::IndexMut<FileScopeId> for UseDefMaps<'_> {
-    fn index_mut(&mut self, scope: FileScopeId) -> &mut Self::Output {
-        match &mut self.scopes[scope] {
-            ScopeMap::Leaf => self.leaf.as_mut().expect("expected a leaf scope"),
-            ScopeMap::Building(builder) => builder,
-            ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
-        }
+impl std::ops::IndexMut<&OpenScope> for UseDefMaps<'_> {
+    fn index_mut(&mut self, scope: &OpenScope) -> &mut Self::Output {
+        self.builder_mut(scope.id())
     }
 }
 
@@ -3617,7 +3680,7 @@ impl<'db> UseDefMapBuilder<'db> {
         }
     }
 
-    pub(super) fn update_enclosing_snapshot(
+    fn update_enclosing_snapshot(
         &mut self,
         snapshot_id: ScopedEnclosingSnapshotId,
         enclosing_symbol: ScopedSymbolId,

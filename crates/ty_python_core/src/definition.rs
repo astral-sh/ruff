@@ -1679,7 +1679,7 @@ impl NestedBindingsDefinitionKind {
         index: &'index SemanticIndex<'db>,
     ) -> impl Iterator<Item = (bool, BindingWithConstraintsIterator<'index, 'db>)> + 'index {
         self.nested_declarations.iter().filter_map(|declaration| {
-            debug_assert!(declaration.is_bound);
+            debug_assert!(declaration.is_bound());
             let symbol = index
                 .place_table(declaration.file_scope_id)
                 .symbol_id(&self.name)?;

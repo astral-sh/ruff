@@ -121,8 +121,8 @@ impl ExceptionContextStackManager {
         let mut has_intervening_finally = false;
         for (scope_stack_index, exception_context_stack) in self.stacks.iter_mut().enumerate().rev()
         {
-            let scope_id = builder.scope_stack[scope_stack_index].file_scope_id;
-            let use_def_map = &builder.use_def_maps[scope_id];
+            let scope = &builder.scope_stack[scope_stack_index].scope;
+            let use_def_map = &builder.use_def_maps[scope];
 
             // Each scope has an independent flow state, so an enclosing scope can still be
             // reachable while we analyze an unreachable nested scope.
@@ -136,7 +136,7 @@ impl ExceptionContextStackManager {
                 break;
             }
 
-            if !builder.exception_checkpoint_crosses_scope_boundary(scope_id) {
+            if !builder.exception_checkpoint_crosses_scope_boundary(scope.id()) {
                 break;
             }
         }
@@ -157,7 +157,7 @@ impl ExceptionContextStackManager {
                 return true;
             }
 
-            let scope_id = builder.scope_stack[scope_stack_index].file_scope_id;
+            let scope_id = builder.scope_stack[scope_stack_index].id();
             if !builder.exception_checkpoint_crosses_scope_boundary(scope_id) {
                 return false;
             }
