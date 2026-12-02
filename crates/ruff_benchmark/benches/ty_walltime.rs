@@ -62,6 +62,12 @@ impl<'a> Benchmark<'a> {
                 .map(|path| SystemPath::absolute(path, &root))
                 .collect(),
         );
+
+        // Freeze the same inputs as a one-shot `ty check` before file discovery. This lets
+        // Salsa skip tracking those inputs and enables largest-first scheduling in parallel checks.
+        db.freeze_open_files();
+        db.freeze();
+
         db
     }
 }
