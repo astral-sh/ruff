@@ -1797,6 +1797,55 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             })
     }
 
+    fn check_target_callable(
+        &self,
+        db: &'db dyn Db,
+        source: Type<'db>,
+        target_callable: CallableType<'db>,
+    ) -> ConstraintSet<'db, 'c> {
+        let env = self.env;
+        self.with_recursion_guard(db, source, Type::Callable(target_callable), || {
+            // Bound methods can be assigned to inferred function-like callback types,
+            // but are not nominal subtypes of functions.
+            let target_callable = if self.relation.is_assignability()
+                && matches!(source, Type::BoundMethod(_))
+                && target_callable.is_function_like(db)
+            {
+                target_callable.into_regular(db)
+            } else {
+                target_callable
+            };
+            let Some(callables) = source.try_upcast_to_callable_with_policy(
+                db,
+                env,
+                UpcastPolicy::from(self.relation),
+            ) else {
+                return self.never();
+            };
+
+            let result = self.check_callables_vs_callable(db, &callables, target_callable);
+
+            if let Some(context) = self.report_context()
+                && self.should_provide_callable_upcast_context(source)
+                && result.is_never_satisfied(db, env, self.inferable)
+            {
+                context.push(ErrorContext::InferredCallableType {
+                    source,
+                    callable: callables.to_type(db, env),
+                });
+            }
+
+            result
+        })
+    }
+
+    // Instances of classes that inherit from an explicit `Any` base retain their nominal
+    // identity and precise members, but have the same assignability as `Any`.
+    fn is_assignable_via_any_base(&self, source: Type<'db>) -> bool {
+        self.relation.is_assignability()
+            && matches!(source, Type::NominalInstance(instance) if instance.inherits_from_explicit_any())
+    }
+
     fn check_source_typevar_bounds(
         &self,
         db: &'db dyn Db,
@@ -2733,13 +2782,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 })
             }
 
-            // Instances of classes that inherit from an explicit `Any` base retain their nominal
-            // identity and precise members, but have the same assignability as `Any`.
-            (Type::NominalInstance(source), _)
-                if self.relation.is_assignability() && source.inherits_from_explicit_any() =>
-            {
-                self.always()
-            }
+            (source, _) if self.is_assignable_via_any_base(source) => self.always(),
 
             (Type::TypeAlias(source_alias), _) => {
                 self.with_recursion_guard(db, source, target, || {
@@ -3270,6 +3313,14 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                     self.check_type_satisfies_protocol(db, source, source, target_proto)
                 }),
 
+            // Likewise, upcast the `NewType` itself to bind `Self` in `__call__`, unless its
+            // base already permits assignment regardless of the signature.
+            (Type::NewTypeInstance(newtype), Type::Callable(target_callable))
+                if !self.is_assignable_via_any_base(newtype.concrete_base_type(db)) =>
+            {
+                self.check_target_callable(db, source, target_callable)
+            }
+
             // All other `NewType` assignments fall back to the concrete base type.
             // This case must come after the TypeVar cases above, so that when checking
             // `NewType <: TypeVar`, we use the TypeVar handling rather than falling back
@@ -3383,39 +3434,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             }
 
             (_, Type::Callable(target_callable)) => {
-                self.with_recursion_guard(db, source, target, || {
-                    // Bound methods can be assigned to inferred function-like callback types,
-                    // but are not nominal subtypes of functions.
-                    let target_callable = if self.relation.is_assignability()
-                        && matches!(source, Type::BoundMethod(_))
-                        && target_callable.is_function_like(db)
-                    {
-                        target_callable.into_regular(db)
-                    } else {
-                        target_callable
-                    };
-                    let Some(callables) = source.try_upcast_to_callable_with_policy(
-                        db,
-                        env,
-                        UpcastPolicy::from(self.relation),
-                    ) else {
-                        return self.never();
-                    };
-
-                    let result = self.check_callables_vs_callable(db, &callables, target_callable);
-
-                    if let Some(context) = self.report_context()
-                        && self.should_provide_callable_upcast_context(source)
-                        && result.is_never_satisfied(db, env, self.inferable)
-                    {
-                        context.push(ErrorContext::InferredCallableType {
-                            source,
-                            callable: callables.to_type(db, env),
-                        });
-                    }
-
-                    result
-                })
+                self.check_target_callable(db, source, target_callable)
             }
 
             // `type[Any]` is assignable to arbitrary protocols as it has arbitrary attributes

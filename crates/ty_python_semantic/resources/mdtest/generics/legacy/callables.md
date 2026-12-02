@@ -1071,7 +1071,7 @@ assert_type(infer_return((callback, callback, callback), 0), Unknown)
 assert_type(infer_return(default=0, callback=(callback, callback, callback)), Unknown)
 ```
 
-## Inference from a bounded callable type variable
+## Inferring a callback's return type
 
 The upper bound of a bounded type variable is used to infer the signature of a callable type:
 
@@ -1133,6 +1133,24 @@ H = TypeVar("H", bound=ClassClone)
 def _(callback: H) -> H:
     reveal_type(apply(callback))  # revealed: H@_
     return apply(callback)
+```
+
+When a `NewType` wraps `Clone`, a generic callback protocol also preserves the receiver type:
+
+```py
+from typing import NewType, Protocol
+
+NewClone = NewType("NewClone", Clone)
+T_co = TypeVar("T_co", covariant=True)
+
+class Callback(Protocol[T_co]):
+    def __call__(self, value: int) -> T_co: ...
+
+def invoke(callback: Callback[T_co]) -> T_co:
+    return callback(1)
+
+def _(clone: NewClone):
+    reveal_type(invoke(clone))  # revealed: NewClone
 ```
 
 ## Explicit receivers in callable bounds
