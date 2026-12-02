@@ -467,7 +467,7 @@ mod tests {
 
         assert!(script(&db, ordinary).is_none());
         let events = db.take_salsa_events();
-        assert_function_query_was_not_run(&db, crate::should_check_file, ordinary, &events);
+        assert_function_query_was_not_run(&db, crate::is_project_file, ordinary, &events);
         assert_function_query_was_not_run(&db, script, ordinary, &events);
 
         Ok(())

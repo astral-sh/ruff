@@ -135,16 +135,12 @@ impl SourceDb for Db {
 impl ty_module_resolver::Db for Db {}
 
 #[salsa::db]
-impl ty_python_core::Db for Db {
-    fn should_check_file(&self, file: File) -> bool {
-        !file.path(self).is_vendored_path()
-    }
-}
+impl ty_python_core::Db for Db {}
 
 #[salsa::db]
 impl SemanticDb for Db {
     fn check_file(&self, file: File) -> Vec<Diagnostic> {
-        if !self.should_check_file(file) {
+        if !self.should_collect_diagnostics(file) {
             return Vec::new();
         }
 

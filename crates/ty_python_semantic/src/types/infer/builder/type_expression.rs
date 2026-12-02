@@ -101,7 +101,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         // Diagnostics and suppression usage belong to the file defining the alias.
         if definition.program_file(db) == self.program_file()
-            && self.context.should_collect_diagnostics()
+            && self.context.should_collect_alias_diagnostics()
         {
             self.legacy_aliases.insert(definition);
         }

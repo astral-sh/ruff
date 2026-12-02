@@ -403,7 +403,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         ];
 
         !self.in_string_annotation()
-            && self.context.should_check_file()
+            && self.context.should_collect_diagnostics()
             && !self.file().is_stub(self.db())
             && RELEVANT_RULES
                 .iter()

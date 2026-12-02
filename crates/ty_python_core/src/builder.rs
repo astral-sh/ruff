@@ -377,7 +377,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             python_version: file.python_version(db),
             source_text: OnceCell::new(),
             semantic_checker: db
-                .should_index_diagnostics(source_file)
+                .should_collect_diagnostics(source_file)
                 .then(SemanticSyntaxChecker::default),
             in_try_statement: false,
             semantic_syntax_errors: RefCell::default(),

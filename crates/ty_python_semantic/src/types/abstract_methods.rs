@@ -118,7 +118,9 @@ impl<'db> AbstractMethods<'db> {
             // If the implicitly abstract method is defined in first-party code
             // and the return type is assignable to `None`, they may not have intended
             // for it to be implicitly abstract; add a clarificatory note:
-            if kind.is_implicit_due_to_stub_body() && db.should_check_file(definition.file(db)) {
+            if kind.is_implicit_due_to_stub_body()
+                && db.should_collect_diagnostics(definition.file(db))
+            {
                 let function_type_as_callable = infer_definition_types(db, *definition)
                     .binding_type(*definition)
                     .try_upcast_to_callable(db, env);
@@ -193,7 +195,7 @@ impl<'db> AbstractMethods<'db> {
 
             let file = declaration.file(db);
 
-            if db.should_check_file(file) {
+            if db.should_collect_diagnostics(file) {
                 let mut sub = SubDiagnostic::new(
                     SubDiagnosticSeverity::Help,
                     "Either assign a value or add `ClassVar` to this declaration",

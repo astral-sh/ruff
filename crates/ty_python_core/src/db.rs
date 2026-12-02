@@ -7,15 +7,12 @@ use crate::program::{Program, ProgramSettings};
 /// Database giving access to semantic information about a Python program.
 #[salsa::db]
 pub trait Db: ModuleResolverDb {
-    /// Returns `true` if the file should be checked.
-    fn should_check_file(&self, file: File) -> bool;
-
-    /// Whether the semantic index should collect syntax errors and boolean test roots.
+    /// Whether indexing and type inference should collect diagnostics for this file.
     ///
-    /// This must be true for every file we check. Editors can also collect this information
-    /// for closed files so opening them doesn't invalidate the semantic index.
-    fn should_index_diagnostics(&self, file: File) -> bool {
-        self.should_check_file(file)
+    /// This must be true for every file whose diagnostics we report. An editor can also
+    /// collect diagnostics for closed files so opening them can reuse the same queries.
+    fn should_collect_diagnostics(&self, file: File) -> bool {
+        !file.path(self).is_vendored_path()
     }
 }
 
@@ -45,7 +42,7 @@ pub(crate) mod tests {
     use anyhow::Context;
 
     use ruff_db::Db as SourceDb;
-    use ruff_db::files::{File, Files};
+    use ruff_db::files::Files;
     use ruff_db::system::{
         DbWithTestSystem, DbWithWritableSystem as _, System, SystemPath, SystemPathBuf, TestSystem,
     };
@@ -118,11 +115,7 @@ pub(crate) mod tests {
     }
 
     #[salsa::db]
-    impl Db for TestDb {
-        fn should_check_file(&self, file: File) -> bool {
-            !file.path(self).is_vendored_path()
-        }
-    }
+    impl Db for TestDb {}
 
     #[salsa::db]
     impl ModuleResolverDb for TestDb {}

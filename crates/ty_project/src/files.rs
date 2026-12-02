@@ -328,7 +328,7 @@ mod tests {
 
         // Calling files a second time should not dead-lock.
         // This can e.g. happen when `check_file` iterates over all files and
-        // `should_check_file` queries the open files.
+        // diagnostic collection checks project membership.
         let files_2 = project.files(&db);
         assert_eq!(
             files_2.iter().collect::<Vec<_>>(),

@@ -103,16 +103,12 @@ impl DbWithTestSystem for TestDb {
 impl ModuleResolverDb for TestDb {}
 
 #[salsa::db]
-impl ty_python_core::Db for TestDb {
-    fn should_check_file(&self, file: File) -> bool {
-        !file.path(self).is_vendored_path()
-    }
-}
+impl ty_python_core::Db for TestDb {}
 
 #[salsa::db]
 impl SemanticDb for TestDb {
     fn check_file(&self, file: File) -> Vec<Diagnostic> {
-        if self.should_check_file(file) {
+        if self.should_collect_diagnostics(file) {
             ty_python_semantic::check_file_unwrap(self, self.program_file(file))
         } else {
             Vec::new()
