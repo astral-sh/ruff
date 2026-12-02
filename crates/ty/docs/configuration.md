@@ -33,7 +33,8 @@ Diagnostic baselines are in preview. The file format may change between ty relea
 ## `required-version`
 
 The versions of ty this project supports. If the running version of ty doesn't match,
-ty exits with an error instead of checking the project.
+ty still checks the project with the configured settings, but reports an error, so that
+`ty check` fails.
 
 Use it to keep ty consistent across environments, e.g. local installs, pre-commit and CI.
 

@@ -58,7 +58,7 @@
       ]
     },
     "required-version": {
-      "description": "The versions of ty this project supports. If the running version of ty doesn't match,\nty exits with an error instead of checking the project.\n\nUse it to keep ty consistent across environments, e.g. local installs, pre-commit and CI.\n\nAccepts a [PEP 440](https://peps.python.org/pep-0440/) specifier, like `==0.0.1` or `>=0.0.1`.\nA bare version such as `0.0.1` is treated as `==0.0.1`.",
+      "description": "The versions of ty this project supports. If the running version of ty doesn't match,\nty still checks the project with the configured settings, but reports an error, so that\n`ty check` fails.\n\nUse it to keep ty consistent across environments, e.g. local installs, pre-commit and CI.\n\nAccepts a [PEP 440](https://peps.python.org/pep-0440/) specifier, like `==0.0.1` or `>=0.0.1`.\nA bare version such as `0.0.1` is treated as `==0.0.1`.",
       "anyOf": [
         {
           "$ref": "#/definitions/RequiredVersion"
