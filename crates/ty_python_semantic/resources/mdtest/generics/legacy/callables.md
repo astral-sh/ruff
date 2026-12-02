@@ -1046,6 +1046,33 @@ def check_partition(ints: list[int], strs: list[str]):
     wrong: tuple[str, int] = partition(identity, ints, strs)  # error: [invalid-assignment]
 ```
 
+## Projecting a callback's local type variable out of a union
+
+When used as a `Callback`, `first` returns its first argument, a `list[str]`. Since `A` is bounded
+by `int`, only the `list[B]` arm can match. The invariance of `list` therefore fixes `B` to `str`.
+
+```py
+from typing import Protocol, TypeVar
+
+A = TypeVar("A", bound=int)
+B = TypeVar("B")
+T = TypeVar("T")
+
+class Callback(Protocol[B]):
+    def __call__(self, x: list[str], y: A, /) -> list[A] | list[B]: ...
+
+def first(x: T, y: int) -> T:
+    return x
+
+def infer(f: Callback[B]) -> B:
+    raise NotImplementedError
+
+# We lose the disjunction `A = str ∨ B = str` when projecting out `A`.
+# TODO: revealed: str
+# revealed: Unknown
+reveal_type(infer(first))
+```
+
 ## Return type inference from partially annotated overloads
 
 The catch-all overload returns `object`, which is preserved when inferring a return type from the

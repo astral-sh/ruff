@@ -1677,6 +1677,29 @@ def check_partition(ints: list[int], strs: list[str]):
     wrong: tuple[str, int] = partition(identity, ints, strs)  # error: [invalid-assignment]
 ```
 
+## Projecting a callback's local type variable out of a union
+
+When used as a `Callback`, `first` returns its first argument, a `list[str]`. Since `A` is bounded
+by `int`, only the `list[B]` arm can match. The invariance of `list` therefore fixes `B` to `str`.
+
+```py
+from typing import Protocol
+
+class Callback[B](Protocol):
+    def __call__[A: int](self, x: list[str], y: A, /) -> list[A] | list[B]: ...
+
+def first[T](x: T, y: int) -> T:
+    return x
+
+def infer[B](f: Callback[B]) -> B:
+    raise NotImplementedError
+
+# We lose the disjunction `A = str ∨ B = str` when projecting out `A`.
+# TODO: revealed: str
+# revealed: Unknown
+reveal_type(infer(first))
+```
+
 ## Type variables captured by a generic callback
 
 ```py

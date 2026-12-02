@@ -38,6 +38,8 @@ type LocalSequent = Sequent<AtomicConstraintId, usize, u16>;
 #[derive(Debug)]
 struct DiagramConclusion {
     node: NodeId,
+    // TODO(#29027): Remove this field along with the projection walk in `PathAssignments::visit`.
+    is_conjunction: bool,
     atoms: Box<[AtomicConstraintId]>,
     fuel_cost: u16,
 }
@@ -388,6 +390,8 @@ impl PathAssignments {
         }
     }
 
+    // TODO(#29027): Scoped existentials keep the body intact until solution walking.
+    // We can then remove this traversal and its only visitor, `AbstractVisitor`.
     #[expect(clippy::too_many_arguments)]
     pub(super) fn visit<'db, V: PathVisitor<Break = ProjectionError>>(
         &mut self,
@@ -444,13 +448,19 @@ impl PathAssignments {
                             let mut pending = SmallVec::<[_; 1]>::new();
                             if child != ALWAYS_FALSE {
                                 for index in diagrams {
-                                    path.seed_implied_diagram(index);
-                                    let (node, fuel, _) = path.implied_diagram(index);
-                                    if visitor.retain_diagram(storage, node) {
+                                    let (id, fuel) = path.active_diagrams[index];
+                                    let diagram = &path.diagrams[id];
+                                    if visitor.retain_diagram(storage, diagram.node) {
                                         retained.push(index);
+                                    } else if diagram.is_conjunction {
+                                        pending.push((diagram.node, Some(fuel)));
                                     } else {
-                                        pending.push((node, Some(fuel)));
+                                        // Projecting a disjunction can enumerate exponentially many
+                                        // paths. We lose some bounds here until we can keep the
+                                        // quantified variables in the diagram.
+                                        continue;
                                     }
+                                    path.seed_implied_diagram(index);
                                 }
                             }
                             // Each satisfying alternative resumes the remaining diagrams and
@@ -737,7 +747,7 @@ impl PathAssignments {
                         let (node, order) = storage.load_with_provenance(
                             db,
                             env,
-                            post,
+                            &post.constraints,
                             Some(provenance),
                             construction,
                         )?;
@@ -752,12 +762,13 @@ impl PathAssignments {
                             .map(|&atom| storage.sequent_fuel_cost(db, env, atom, left.max(right)))
                             .max()
                             .unwrap_or(1);
-                        let post = path.diagrams.len();
                         path.diagrams.push(DiagramConclusion {
                             node,
+                            is_conjunction: post.is_conjunction,
                             atoms,
                             fuel_cost,
                         });
+                        let post = path.diagrams.len() - 1;
                         Sequent::DiagramImplication { ante1, ante2, post }
                     }
                     Sequent::PairImplication {

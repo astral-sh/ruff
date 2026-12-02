@@ -3101,19 +3101,25 @@ impl NodeId {
         Some(interior.constraint)
     }
 
-    fn positive_conjunction(
+    // TODO(#29027): Once projection goes away, we only need to recognize conjunctions of
+    // positive atoms for direct propagation. We can stop at the first negative atom.
+    fn single_conjunction(
         self,
         storage: &ConstraintSetStorage<'_>,
-    ) -> Option<SmallVec<[AtomicConstraintId; 4]>> {
+    ) -> Option<SmallVec<[Assignment<AtomicConstraintId>; 4]>> {
         let mut atoms = SmallVec::new();
         let mut node = self;
         while let Node::Interior(_) = node.node() {
             let interior = storage.interior_node_data(node);
-            if interior.if_false != ALWAYS_FALSE || interior.if_uncertain != ALWAYS_FALSE {
-                return None;
-            }
-            atoms.push(interior.constraint.as_atomic(storage)?);
-            node = interior.if_true;
+            let atom = interior.constraint.as_atomic(storage)?;
+            let (assignment, next) =
+                match (interior.if_true, interior.if_uncertain, interior.if_false) {
+                    (next, ALWAYS_FALSE, ALWAYS_FALSE) => (atom.when_true(), next),
+                    (ALWAYS_FALSE, ALWAYS_FALSE, next) => (atom.when_false(), next),
+                    _ => return None,
+                };
+            atoms.push(assignment);
+            node = next;
         }
         (node == ALWAYS_TRUE).then_some(atoms)
     }

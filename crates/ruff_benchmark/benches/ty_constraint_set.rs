@@ -261,21 +261,23 @@ fn benchmark_overlapping_upper_bounds(criterion: &mut Criterion) {
     }
 }
 
-/// Comparing the two bounds on `X` checks the generic identity function against
-/// `Callable[[Letters], A | B]`. Projecting out `T` can enumerate every partition
-/// of the literals between `A` and `B` before the lists fix both types.
+/// Comparing the two bounds on `X` requires `Letters ≤ A | B`. Projecting out the
+/// callback's local type variables can enumerate every partition of the literals.
 fn benchmark_project_callback_union(criterion: &mut Criterion) {
     setup_rayon();
 
-    let code = r#"
-        from typing import Callable, Literal, assert_type
+    let common = r#"
+        from typing import Callable, Literal, Protocol, assert_type
 
         type Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k",
                                "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v"]
 
         def identity[T](x: T) -> T:
             return x
+    "#;
 
+    // Both A and B survive projection, so the conclusion can be kept intact.
+    let independent = r#"
         def apply[X, A, B](
             callback: Callable[[X], Callable[[Letters], A | B]], f: X, a: list[A], b: list[B]
         ) -> tuple[A, B]:
@@ -284,13 +286,35 @@ fn benchmark_project_callback_union(criterion: &mut Criterion) {
         def check(ints: list[int], strs: list[str]):
             assert_type(apply(identity, identity, ints, strs), tuple[int, str])
     "#;
-    criterion.bench_function("ty_micro[project_callback_union]", |b| {
-        b.iter_batched_ref(
-            || setup_micro_case(code),
-            |Case { db }| assert_eq!(db.check().len(), 0),
-            BatchSize::SmallInput,
-        );
-    });
+
+    // Here A belongs to the callback and must also be projected out.
+    let mixed = r#"
+        class Callback[B](Protocol):
+            def __call__[A](self, x: Letters, y: A, z: B, /) -> A | B: ...
+
+        def first[T](x: T, y: object, z: object) -> T:
+            return x
+
+        def apply[X, B](callback: Callable[[X], Callback[B]], f: X, b: list[B]) -> B:
+            raise NotImplementedError
+
+        def check(strs: list[str]):
+            assert_type(apply(identity, first, strs), str)
+    "#;
+
+    for (name, case) in [
+        ("project_callback_union", independent),
+        ("project_callback_union_mixed", mixed),
+    ] {
+        let code = format!("{common}{case}");
+        criterion.bench_function(&format!("ty_micro[{name}]"), |b| {
+            b.iter_batched_ref(
+                || setup_micro_case(&code),
+                |Case { db }| assert_eq!(db.check().len(), 0),
+                BatchSize::SmallInput,
+            );
+        });
+    }
 }
 
 /// Bokeh's constructor combines a large literal alias with `str` in its receiver (ty#5046).
