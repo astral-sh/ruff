@@ -221,8 +221,7 @@ fn own_meta<'db>(
         .then_some(meta)
 }
 
-/// List the names Django generates for a model. The caller resolves each name on
-/// the original receiver so that overrides and descriptor binding work as usual.
+/// List the names that Django generates for a model.
 pub(in crate::types) fn synthesized_member_names<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
@@ -260,13 +259,10 @@ pub(in crate::types) fn synthesized_member_names<'db>(
     }
 
     names.retain(|name| {
-        // An explicit field name can contain arbitrary text, including editor snippet syntax.
         if !is_identifier(name) {
             return false;
         }
 
-        // Some candidates (e.g. `id` on a model with a custom primary key) may be absent.
-        // Only include names defined on the class, ignoring dynamic bases and `__getattr__`.
         !class
             .class_member(db, env, name, MemberLookupPolicy::REQUIRE_CONCRETE)
             .place

@@ -562,8 +562,9 @@ impl<'db> AllMembers<'db> {
                 });
             }
 
-            // We already walk the full MRO for completions. Only inspect model fields
-            // if we encounter Django's Model, so other classes need no extra traversal.
+            // Only check for synthesized Django members if we encounter
+            // `django.db.models.Model` as a base class. This avoids an extra
+            // MRO traversal for non-Django classes.
             if parent.is_known(db, KnownClass::DjangoModel) {
                 for name in django::synthesized_member_names(db, env, ty) {
                     if let Some(ty) = ty.member(db, env, &name).place.ignore_possibly_undefined() {
