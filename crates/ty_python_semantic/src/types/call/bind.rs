@@ -1709,6 +1709,9 @@ impl<'db> Bindings<'db> {
         // Each special case listed here should have a corresponding clause in `Type::bindings`.
         for binding in self.iter_flat_mut() {
             let binding_type = binding.callable_type;
+            let known_function = binding_type
+                .as_function_literal()
+                .and_then(|function| function.known(db));
             let has_bound_receiver = binding.bound_type.is_some();
             for (overload_index, overload) in binding.matching_overloads_mut() {
                 match binding_type {
@@ -2263,69 +2266,7 @@ impl<'db> Bindings<'db> {
                         )));
                     }
 
-                    ty if let Some((_, params)) = ty.dataclass_transformer_function(db) => {
-                        // For a keyword argument like `order=False`, check whether its inferred
-                        // type is a boolean literal. If so, use that value to override the
-                        // corresponding flag from `@dataclass_transform`.
-                        let mut flags = params.flags(db);
-                        for (param, flag) in DATACLASS_FLAGS {
-                            if let Some(ty) = call_arguments.iter().find_map(|argument| {
-                                if let Argument::Keyword(name) = argument.kind()
-                                    && *name == **param
-                                {
-                                    argument.source_types().get_default()
-                                } else {
-                                    None
-                                }
-                            }) && let Some(LiteralValueTypeKind::Bool(value)) =
-                                ty.as_literal_value_kind()
-                            {
-                                flags.set(*flag, value);
-                            }
-                        }
-                        let params = DataclassParams::new(db, flags, params.field_specifiers(db));
-
-                        // The `dataclass_transform` spec doesn't say how to tell whether a decorated
-                        // function is a decorator or a decorator factory. We use the arguments
-                        // supplied to positional parameters, excluding any bound `self` or `cls`.
-                        //
-                        // - With zero or multiple arguments, assume it's a decorator factory.
-                        // - With one argument that isn't a class, also assume it's a factory.
-                        // - A single class argument is ambiguous. For example, `model(Base)` could
-                        //   decorate `Base` or configure a decorator for another class. Assume it
-                        //   decorates `Base` only if the return type is class-like.
-                        let positional_arg = overload
-                            .signature
-                            .parameters()
-                            .iter()
-                            .zip(overload.parameter_types())
-                            .skip(usize::from(has_bound_receiver))
-                            .filter(|(param, _)| !param.is_keyword_only())
-                            .filter_map(|(_, ty)| *ty)
-                            .exactly_one();
-                        let returns_class = matches!(
-                            overload.return_type(),
-                            Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)
-                        );
-                        let return_type = match positional_arg {
-                            Ok(Type::ClassLiteral(class)) if returns_class => {
-                                Type::from(class.with_dataclass_params(db, Some(params)))
-                            }
-                            Ok(Type::GenericAlias(alias)) if returns_class => {
-                                let origin =
-                                    alias.origin(db).with_dataclass_params(db, Some(params));
-                                Type::GenericAlias(GenericAlias::new(
-                                    db,
-                                    origin,
-                                    alias.specialization(db),
-                                ))
-                            }
-                            _ => Type::DataclassDecorator(params),
-                        };
-                        overload.set_return_type(return_type);
-                    }
-
-                    Type::FunctionLiteral(function_type) => match function_type.known(db) {
+                    Type::FunctionLiteral(_) | Type::BoundMethod(_) => match known_function {
                         Some(KnownFunction::IsEquivalentTo) => {
                             if let [Some(ty_a), Some(ty_b)] = overload.parameter_types() {
                                 let ty_a = ty_a.project_type_form(db, env);
@@ -2923,7 +2864,73 @@ impl<'db> Bindings<'db> {
                             overload.set_return_type(return_type);
                         }
 
-                        _ => {}
+                        _ => {
+                            let Some((_, params)) = binding_type.dataclass_transformer_function(db)
+                            else {
+                                continue;
+                            };
+
+                            // For a keyword argument like `order=False`, check whether its inferred
+                            // type is a boolean literal. If so, use that value to override the
+                            // corresponding flag from `@dataclass_transform`.
+                            let mut flags = params.flags(db);
+                            for (param, flag) in DATACLASS_FLAGS {
+                                if let Some(ty) = call_arguments.iter().find_map(|argument| {
+                                    if let Argument::Keyword(name) = argument.kind()
+                                        && *name == **param
+                                    {
+                                        argument.source_types().get_default()
+                                    } else {
+                                        None
+                                    }
+                                }) && let Some(LiteralValueTypeKind::Bool(value)) =
+                                    ty.as_literal_value_kind()
+                                {
+                                    flags.set(*flag, value);
+                                }
+                            }
+                            let params =
+                                DataclassParams::new(db, flags, params.field_specifiers(db));
+
+                            // The `dataclass_transform` spec doesn't say how to tell whether a decorated
+                            // function is a decorator or a decorator factory. We use the arguments
+                            // supplied to positional parameters, excluding any bound `self` or `cls`.
+                            //
+                            // - With zero or multiple arguments, assume it's a decorator factory.
+                            // - With one argument that isn't a class, also assume it's a factory.
+                            // - A single class argument is ambiguous. For example, `model(Base)` could
+                            //   decorate `Base` or configure a decorator for another class. Assume it
+                            //   decorates `Base` only if the return type is class-like.
+                            let positional_arg = overload
+                                .signature
+                                .parameters()
+                                .iter()
+                                .zip(overload.parameter_types())
+                                .skip(usize::from(has_bound_receiver))
+                                .filter(|(param, _)| !param.is_keyword_only())
+                                .filter_map(|(_, ty)| *ty)
+                                .exactly_one();
+                            let returns_class = matches!(
+                                overload.return_type(),
+                                Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)
+                            );
+                            let return_type = match positional_arg {
+                                Ok(Type::ClassLiteral(class)) if returns_class => {
+                                    Type::from(class.with_dataclass_params(db, Some(params)))
+                                }
+                                Ok(Type::GenericAlias(alias)) if returns_class => {
+                                    let origin =
+                                        alias.origin(db).with_dataclass_params(db, Some(params));
+                                    Type::GenericAlias(GenericAlias::new(
+                                        db,
+                                        origin,
+                                        alias.specialization(db),
+                                    ))
+                                }
+                                _ => Type::DataclassDecorator(params),
+                            };
+                            overload.set_return_type(return_type);
+                        }
                     },
 
                     Type::KnownBoundMethod(KnownBoundMethodType::ConstraintSetLowerBound) => {
