@@ -246,6 +246,7 @@
 //! [`SemanticIndexBuilder`](crate::builder::SemanticIndexBuilder), e.g. where it
 //! visits a `StmtIf` node.
 
+use bitvec::prelude::{BitSlice, BitVec};
 use hashbrown::hash_table::Entry;
 use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
 use std::ops::Index;
@@ -2442,19 +2443,29 @@ impl PendingPlaceState {
             narrowing: reachability,
         }
     }
+
+    /// Whether both paths share the same state and pending constraints.
+    fn shares_state_with(&self, other: &Self) -> bool {
+        self.reachability == other.reachability
+            && self.narrowing == other.narrowing
+            && Rc::ptr_eq(&self.state, &other.state)
+    }
 }
 
-/// Snapshots only grow as the scope discovers places. A missing tail
-/// represents undefined places on both paths.
+/// A new place needs a merge. Places beyond the incoming snapshot are
+/// undefined on both paths and are implicitly covered.
 fn covered_places<I: Idx>(
     incoming: &IndexVec<I, PendingPlaceState>,
     earlier: &IndexVec<I, PendingPlaceState>,
-) -> Vec<bool> {
-    let mut result = vec![false; incoming.len()];
-    for ((new, old), flag) in incoming.iter().zip(earlier.iter()).zip(&mut result) {
-        *flag = new.reachability == old.reachability
-            && new.narrowing == old.narrowing
-            && Rc::ptr_eq(&new.state, &old.state);
+) -> BitVec {
+    let mut result = BitVec::repeat(true, incoming.len());
+    for (place, new) in incoming.iter_enumerated() {
+        if earlier
+            .get(place)
+            .is_none_or(|old| !new.shares_state_with(old))
+        {
+            result.set(place.index(), false);
+        }
     }
     result
 }
@@ -2591,27 +2602,22 @@ impl PendingReachability {
         &mut self,
         current_states: &mut IndexVec<I, PendingPlaceState>,
         branch_states: IndexVec<I, PendingPlaceState>,
-        covered: Option<&[bool]>,
+        covered: Option<&BitSlice>,
         branch: PendingBranch,
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
     ) {
-        let mut covered = covered.map(<[bool]>::iter);
         let mut last_singleton_merge = None;
         let mut branch_states = branch_states.into_iter();
-        for current in current_states {
+        for (index, current) in current_states.iter_mut().enumerate() {
             let incoming = branch_states.next();
-            let redundant = covered
-                .as_mut()
-                .is_some_and(|flags| flags.next().copied().unwrap_or(true));
 
             // Both paths lead to the same place. Its pending gates now
             // include the joined branch, so its state can remain shared.
-            if incoming.as_ref().is_some_and(|other| {
-                current.reachability == other.reachability
-                    && current.narrowing == other.narrowing
-                    && Rc::ptr_eq(&current.state, &other.state)
-            }) {
+            if incoming
+                .as_ref()
+                .is_some_and(|other| current.shares_state_with(other))
+            {
                 continue;
             }
 
@@ -2619,7 +2625,7 @@ impl PendingReachability {
             // path restricted it. Its contribution is already in the union.
             // Preserve pending gates on the destination and start recording
             // new gates there at the join, as for an ordinary eager merge.
-            if redundant
+            if covered.is_some_and(|flags| flags.get(index).is_none_or(|flag| *flag))
                 && !reachability_constraints.is_saturated()
                 && !narrowing_constraints.is_saturated()
             {
@@ -3807,7 +3813,14 @@ impl<'db> UseDefMapBuilder<'db> {
         // unchanged places to this handler. An intervening condition or call
         // can only restrict their visibility. A sibling checkpoint supplies
         // no such guarantee, even if the two snapshots share storage.
-        if snapshots.len() <= 1 || self.has_deferred_terminal_path {
+        //
+        // Once either arena fills, no later merge can use coverage. We also
+        // check each place because an arena can fill during the merge.
+        if snapshots.len() <= 1
+            || self.has_deferred_terminal_path
+            || self.reachability_constraints.is_saturated()
+            || self.narrowing_constraints.is_saturated()
+        {
             let mut snapshots = snapshots.into_iter();
             let normal = self.restore(snapshots.next()?);
             for snapshot in snapshots {
@@ -3864,7 +3877,7 @@ impl<'db> UseDefMapBuilder<'db> {
         self.merge_inner(snapshot, None);
     }
 
-    fn merge_inner(&mut self, snapshot: FlowSnapshot, covered: Option<&(Vec<bool>, Vec<bool>)>) {
+    fn merge_inner(&mut self, snapshot: FlowSnapshot, covered: Option<&(BitVec, BitVec)>) {
         // As an optimization, if we know statically that either of the snapshots is always
         // unreachable, we can leave it out of the merged result entirely. Note that we cannot
         // perform any type inference at this point, so this is largely limited to unreachability
@@ -3900,7 +3913,7 @@ impl<'db> UseDefMapBuilder<'db> {
         self.pending_reachability.merge_place_states(
             &mut self.symbol_states,
             snapshot.symbol_states,
-            covered.map(|c| c.0.as_slice()),
+            covered.map(|c| c.0.as_bitslice()),
             branch,
             &mut self.narrowing_constraints,
             &mut self.reachability_constraints,
@@ -3909,7 +3922,7 @@ impl<'db> UseDefMapBuilder<'db> {
             self.pending_reachability.merge_place_states(
                 &mut self.member_states,
                 snapshot.member_states,
-                covered.map(|c| c.1.as_slice()),
+                covered.map(|c| c.1.as_bitslice()),
                 branch,
                 &mut self.narrowing_constraints,
                 &mut self.reachability_constraints,
