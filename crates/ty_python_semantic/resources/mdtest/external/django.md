@@ -589,4 +589,50 @@ def _(book1: Book1, book2: Book2):
     reveal_type(book2.title)  # revealed: str
 ```
 
+## Completions for generated members
+
+Completions on a model and its instances include the attributes and methods Django generates,
+including those inherited from a base model.
+
+```py
+from django.db import models
+from ty_extensions import static_assert
+from ty_extensions._internal import has_member
+
+class Author(models.Model):
+    name = models.CharField(primary_key=True)
+
+class Article(models.Model):
+    author = models.ForeignKey(Author, on_delete=models.CASCADE)
+    status = models.CharField(name="state", choices=[("D", "Draft")])
+    published = models.DateField()
+    reviewed = models.DateField(null=True)
+
+class NewsArticle(Article):
+    pass
+
+def _(article: NewsArticle):
+    static_assert(has_member(article, "id"))
+    static_assert(has_member(article, "pk"))
+    static_assert(has_member(article, "author_id"))
+    static_assert(has_member(article, "get_state_display"))
+    static_assert(has_member(article, "get_next_by_published"))
+    static_assert(has_member(article, "get_previous_by_published"))
+
+    static_assert(has_member(Article, "get_state_display"))
+    static_assert(has_member(NewsArticle, "author_id"))
+
+    # The display method uses the explicit field name `state`.
+    static_assert(not has_member(article, "get_status_display"))
+
+    # Nullable date fields have no navigation methods.
+    static_assert(not has_member(article, "get_next_by_reviewed"))
+
+    # `published` is a date field, so it has no foreign key ID.
+    static_assert(not has_member(article, "published_id"))
+
+    # `Author` declares its own primary key, so Django doesn't add an automatic `id`.
+    static_assert(not has_member(Author, "id"))
+```
+
 [django-types]: https://github.com/sbdchd/django-types

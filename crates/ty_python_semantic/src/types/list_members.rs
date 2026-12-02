@@ -21,7 +21,7 @@ use crate::{
     types::{
         ClassBase, ClassLiteral, KnownClass, ProgramEnvironment, StaticClassLiteral,
         SubclassOfInner, Type, TypeVarBoundOrConstraints, UnionType, class::CodeGeneratorKind,
-        function::FunctionType, infer_definition_types, may_exist_at_runtime,
+        dedicated::django, function::FunctionType, infer_definition_types, may_exist_at_runtime,
     },
 };
 use ty_python_core::{
@@ -560,6 +560,21 @@ impl<'db> AllMembers<'db> {
                     ty,
                     is_type_check_only: memberdef.member.is_type_check_only,
                 });
+            }
+
+            // Only check for synthesized Django members if we encounter
+            // `django.db.models.Model` as a base class. This avoids an extra
+            // MRO traversal for non-Django classes.
+            if parent.is_known(db, KnownClass::DjangoModel) {
+                for name in django::synthesized_member_names(db, env, ty) {
+                    if let Some(ty) = ty.member(db, env, &name).place.ignore_possibly_undefined() {
+                        self.members.insert(Member {
+                            name,
+                            ty,
+                            is_type_check_only: false,
+                        });
+                    }
+                }
             }
         }
     }
