@@ -372,19 +372,6 @@ impl<'db> PathAssignments<'db> {
         }
     }
 
-    pub(super) fn discovered_constraints(&self) -> impl Iterator<Item = AtomicConstraintId> {
-        self.discovered.keys().copied()
-    }
-
-    /// Returns the conclusions of the rules discovered during this walk, including those
-    /// that exceeded the fuel budget. A callable comparison can imply both a `ParamSpec`
-    /// capture and a bound on one of its binders. The path may have fuel for only the bound.
-    pub(super) fn implied_constraints(&self) -> impl Iterator<Item = AtomicConstraintId> {
-        self.sequents
-            .iter()
-            .flat_map(|rule| self.conclusions(rule).iter().copied())
-    }
-
     fn conclusions<'a>(&'a self, rule: &'a LocalSequent) -> &'a [AtomicConstraintId] {
         match rule {
             Sequent::SingleImplication { post, .. } | Sequent::PairImplication { post, .. } => {

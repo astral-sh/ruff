@@ -164,16 +164,13 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         // too late: sequent pairs are not commutative, and TDD traversal order can otherwise
         // discard gradual evidence before solution extraction.
         let path = original_node.path_assignments(db, env, storage, &source_orders);
-        let captures = inferable.captured_typevars(db, storage, || path.discovered_constraints());
         let walker = Self {
             source_orders,
             original_node,
             requested_typevars: inferable,
             // Witnesses are inferable within their bodies. Path assignments track which
             // witnesses are in scope so that they do not escape into a returned solution.
-            inferable: inferable
-                .merge(db, captures)
-                .merge(db, original_node.quantified_typevars(db, storage)),
+            inferable: inferable.merge(db, original_node.quantified_typevars(db, storage)),
             context,
             remaining_valid: None,
             remaining_failed_paths: None,

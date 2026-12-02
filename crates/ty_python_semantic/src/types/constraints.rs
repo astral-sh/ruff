@@ -147,10 +147,9 @@ impl<'db> TypeVarSet<'db> {
     /// generic callable brings its own binders into scope when comparing its parameters
     /// with other bounds, such as the arguments forwarded by `fn(*args, **kwargs)`.
     ///
-    /// XXX: Bind the captured signature's type variables when constructing the
-    /// existential [1] so we can remove this search. For example, suppose `P` captures
-    /// the parameters of `def identity[T](x: T, /) -> T` when we match it against
-    /// `Callable[P, R]`.
+    /// TODO: We anticipate that this method can be removed as part of the scoped
+    /// existentials work [1]. For example, suppose `P` captures the parameters
+    /// of `def identity[T](x: T, /) -> T` when we match it against `Callable[P, R]`.
     /// We could express that match as `∃ T. (P = (x: T, /) ∧ T ≤ R)`.
     ///
     /// If the capture retains that existential scope, we can open it when checking
@@ -170,21 +169,7 @@ impl<'db> TypeVarSet<'db> {
         let mut owners = self.explicit_typevars();
         while owners.iter(db).any(|typevar| typevar.is_paramspec(db)) {
             let start = contexts.len();
-            // An existential keeps the original capture on P. A surviving Q can still
-            // reach that capture through Q = P inside the body.
-            let mut equivalent = Vec::new();
             for id in constraints() {
-                if let AtomicConstraint::TypeVarEquivalence(eq) = storage.atomic_constraint_data(id)
-                {
-                    for (owner, other) in [(eq.left, eq.right), (eq.right, eq.left)] {
-                        if owner.is_inferable(db, owners)
-                            && other.is_paramspec(db)
-                            && seen_paramspecs.insert(other.identity(db))
-                        {
-                            equivalent.push(other);
-                        }
-                    }
-                }
                 if let Some((parameter, Type::Callable(captured))) =
                     storage.atomic_constraint_data(id).as_concrete()
                     && parameter.is_paramspec(db)
@@ -205,8 +190,7 @@ impl<'db> TypeVarSet<'db> {
                 contexts[start..]
                     .iter()
                     .flat_map(|context| context.variables(db))
-                    .filter(|var| var.is_paramspec(db) && seen_paramspecs.insert(var.identity(db)))
-                    .chain(equivalent),
+                    .filter(|var| var.is_paramspec(db) && seen_paramspecs.insert(var.identity(db))),
             );
         }
         Self::from_contexts(db, &contexts)
@@ -982,10 +966,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         let diagram = self.diagram().expect("completed relation");
         let storage = diagram.builder.storage.borrow();
         let constraints = diagram.node.atomic_constraints(&storage);
-        let captures = inferable.captured_typevars(db, &storage, || constraints.iter().copied());
-        let scope = inferable
-            .merge(db, captures)
-            .merge(db, diagram.node.quantified_typevars(db, &storage));
+        let scope = inferable.merge(db, diagram.node.quantified_typevars(db, &storage));
         constraints.iter().all(|&id| {
             storage
                 .atomic_constraint_data(id)
@@ -1257,46 +1238,6 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         )
     }
 
-    /// Projects out callable-local typevars that the outer solve cannot recover from a captured
-    /// `ParamSpec`. A failed prefix check or a relation between two `ParamSpec` variables can
-    /// produce constraints without a captured signature.
-    pub(super) fn reduce_uncaptured_typevars(
-        mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        outer: TypeVarSet<'db>,
-        mut candidates: TypeVarSet<'db>,
-        budget: &ConstructionBudget,
-    ) -> Self {
-        // A local can occur free in another captured parameter list. Projecting it out
-        // removes that capture too, so check which binders the caller can still reach.
-        while let Self::Valid(diagram) = self
-            && !diagram.node.is_terminal()
-            && candidates != outer
-        {
-            let retained = outer.merge(db, diagram.captured_typevars(db, outer));
-            let unreachable = candidates.difference(db, retained);
-            if unreachable == TypeVarSet::None {
-                break;
-            }
-
-            // Project a ParamSpec before its binders so its signature can transfer to a
-            // surviving ParamSpec. If every unreachable variable is itself captured,
-            // there is a cycle and we project the whole unreachable set together.
-            let captured = diagram.captured_typevars(db, candidates);
-            let roots = unreachable.difference(db, captured);
-            let to_remove = if roots == TypeVarSet::None {
-                unreachable
-            } else {
-                roots
-            };
-            let body_scope = candidates.merge(db, captured);
-            (self, candidates) = diagram.project_typevars(db, env, to_remove, body_scope, budget);
-            candidates = candidates.difference(db, to_remove);
-        }
-        self
-    }
-
     /// Reduces the set of inferable typevars for this constraint set. You provide the typevars that
     /// were inferable when this constraint set was created, and which should be abstracted away.
     /// Those typevars will be removed from the constraint set, and the constraint set will return
@@ -1317,21 +1258,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         if to_remove == TypeVarSet::None {
             return self;
         }
-        let scope = inferable.merge(db, diagram.captured_typevars(db, inferable));
-        let (projected, candidates) =
-            diagram.project_typevars(db, env, to_remove, scope, build.budget);
-        if inferable == TypeVarSet::All {
-            return projected;
-        }
-        // Quantified parameters still appear in the body. Only start looking for captures
-        // from parameters that remain visible outside the quantifier.
-        projected.reduce_uncaptured_typevars(
-            db,
-            env,
-            inferable.difference(db, to_remove),
-            candidates.difference(db, to_remove),
-            build.budget,
-        )
+        diagram.project_typevars(db, env, to_remove, inferable, build.budget)
     }
 }
 
@@ -1511,14 +1438,6 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
             .is_some_and(|support| support.iter().any(|id| storage.typevar_data(id) == typevar))
     }
 
-    fn captured_typevars(self, db: &'db dyn Db, inferable: TypeVarSet<'db>) -> TypeVarSet<'db> {
-        let storage = self.builder.storage.borrow();
-        let constraints = LazyCell::new(|| self.node.atomic_constraints(&storage));
-        inferable.captured_typevars(db, &storage, || constraints.iter().copied())
-    }
-
-    /// Returns the projection and the variables in scope during it, including any
-    /// binders introduced while deriving constraints.
     fn project_typevars(
         self,
         db: &'db dyn Db,
@@ -1526,7 +1445,7 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
         to_remove: TypeVarSet<'db>,
         inferable: TypeVarSet<'db>,
         budget: &ConstructionBudget,
-    ) -> (ConstraintSet<'db, 'c>, TypeVarSet<'db>) {
+    ) -> ConstraintSet<'db, 'c> {
         let builder = self.builder;
         let mut storage = builder.storage.borrow_mut();
         // A quantified body is false if no assignment to its locals or free variables can
@@ -1548,9 +1467,9 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
                     &SolutionCache::default(),
                 ),
             ) {
-                Ok(true) => return (ConstraintSet::never(builder), inferable),
+                Ok(true) => return ConstraintSet::never(builder),
                 Err(ProjectionError::ConstructionBudgetExceeded) => {
-                    return (ConstraintSet::BudgetExceeded, inferable);
+                    return ConstraintSet::BudgetExceeded;
                 }
                 // An inconclusive satisfiability check still permits projection.
                 _ => {}
@@ -1560,9 +1479,9 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
         drop(storage);
         match self.evaluate_closed(db, env, to_remove, &to_remove_support, budget) {
             Ok(Some(satisfied)) => {
-                return (ConstraintSet::from_bool(builder, satisfied), inferable);
+                return ConstraintSet::from_bool(builder, satisfied);
             }
-            Err(_) => return (ConstraintSet::BudgetExceeded, inferable),
+            Err(_) => return ConstraintSet::BudgetExceeded,
             Ok(None) => {}
         }
         let mut storage = builder.storage.borrow_mut();
@@ -1573,17 +1492,11 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
             self.node,
             self.source_order,
         ) else {
-            return (
-                ConstraintSet::from_node(builder, self.node, self.source_order),
-                inferable,
-            );
+            return ConstraintSet::from_node(builder, self.node, self.source_order);
         };
         let (node, source_order) =
             Constraint::Existential(existential).new_node(db, env, &mut storage);
-        (
-            ConstraintSet::from_node(builder, node, source_order),
-            inferable,
-        )
+        ConstraintSet::from_node(builder, node, source_order)
     }
 
     #[expect(dead_code, reason = "XXX: to be removed")]
@@ -1594,7 +1507,7 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
         to_remove: TypeVarSet<'db>,
         inferable: TypeVarSet<'db>,
         budget: &ConstructionBudget,
-    ) -> (ConstraintSet<'db, 'c>, TypeVarSet<'db>) {
+    ) -> ConstraintSet<'db, 'c> {
         let builder = self.builder;
         let mut storage = builder.storage.borrow_mut();
         let Ok(projection) = self.node.exists(
@@ -1606,7 +1519,7 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
             self.source_order,
             budget,
         ) else {
-            return (ConstraintSet::BudgetExceeded, inferable);
+            return ConstraintSet::BudgetExceeded;
         };
         // The eliminated typevars must also leave the source-order history. Otherwise recursive
         // relations can re-import each other's quantified constraints after their live graphs have
@@ -1627,10 +1540,7 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
             });
         let source_order =
             storage.ordered_source_order(source_order, projection.derived_source_order);
-        (
-            ConstraintSet::from_node(builder, projection.node, source_order),
-            projection.scope,
-        )
+        ConstraintSet::from_node(builder, projection.node, source_order)
     }
 }
 
@@ -1746,11 +1656,9 @@ type ExistsCacheKey<'db> = (
 );
 
 #[derive(Clone, Copy, Debug)]
-struct Projection<'db> {
+struct Projection {
     node: NodeId,
     derived_source_order: Option<SourceOrderId>,
-    /// Includes binders from intermediate captures that may still occur in `node`.
-    scope: TypeVarSet<'db>,
 }
 
 /// Interns entries by the part of each entry that determines its identity. Small arenas
@@ -1897,7 +1805,7 @@ struct ConstraintSetStorage<'db> {
     and_cache: FxHashMap<(NodeId, NodeId), NodeId>,
     /// Existential abstraction derives new constraints in source order and returns their
     /// source-order sidecar, so distinct orderings of the same BDD must not share a cache entry.
-    exists_cache: FxHashMap<ExistsCacheKey<'db>, Projection<'db>>,
+    exists_cache: FxHashMap<ExistsCacheKey<'db>, Projection>,
 }
 
 impl<'db> ConstraintSetStorage<'db> {
@@ -4149,11 +4057,10 @@ impl NodeId {
         bound_typevars: TypeVarSet<'db>,
         source_order: Option<SourceOrderId>,
         construction: &ConstructionBudget,
-    ) -> Result<Projection<'db>, ProjectionError> {
+    ) -> Result<Projection, ProjectionError> {
         let unchanged = Projection {
             node: self,
             derived_source_order: None,
-            scope: inferable,
         };
         if bound_typevars == TypeVarSet::None {
             return Ok(unchanged);
@@ -4658,7 +4565,7 @@ impl<'db> CandidateTypeVarSolver<'db> {
         CandidateTypeVarSolution {
             bound_typevar,
             // A projected candidate can be checked again after its path walk has ended.
-            // Retain any binders introduced by captured generic callables for those checks.
+            // Keep the typevars that were inferable on that path for those checks.
             inferable,
             evidence_lower,
             inferred_lower,
@@ -6299,7 +6206,7 @@ impl InteriorNode {
         bound_typevars: TypeVarSet<'db>,
         source_order: Option<SourceOrderId>,
         construction: &ConstructionBudget,
-    ) -> Result<Projection<'db>, ProjectionError> {
+    ) -> Result<Projection, ProjectionError> {
         self.abstract_inner(
             db,
             env,
@@ -6328,7 +6235,7 @@ impl InteriorNode {
         source_order: Option<SourceOrderId>,
         construction: &ConstructionBudget,
         should_remove: F,
-    ) -> ControlFlow<ProjectionError, Projection<'db>>
+    ) -> ControlFlow<ProjectionError, Projection>
     where
         F: FnMut(&ConstraintSetStorage<'_>, &Support) -> bool,
     {
@@ -6537,38 +6444,9 @@ impl InteriorNode {
         )?;
         let derived_source_order =
             path.projection_source_order(storage, source_order, derived_source_order);
-        // Comparing lower and upper callable bounds can capture a generic signature in
-        // a ParamSpec being projected out. Other derived facts can still refer to its
-        // binders, so include these intermediate captures when checking what left scope.
-        //
-        // TODO: We shouldn't have to inspect the sequent map to figure out which
-        // type variables are local to a callable comparison.
-        //
-        // For example, suppose we're trying to eliminate a ParamSpec `P`. While
-        // comparing its bounds, we encounter a generic callback `[T](x: T) -> T`.
-        // We can infer both that `P` captures `(x: T)` and that `T <= R`, where `R`
-        // is the expected return type. When we eliminate `P`, we can lose the capture
-        // but keep `T <= R`. The outer solver then sees a bound on `T` with no way
-        // to tell that `T` belonged to the callback. We look through the sequents
-        // here to find the lost capture so we know to eliminate `T` too.
-        //
-        // With scoped existentials [1], we'll keep the constraints from the callback
-        // comparison under a BDD node that says “there exists a T such that ...”.
-        // Quantifying over P will add another existential node. The capture and
-        // `T <= R` will both still be there, under the node that binds T. At that
-        // point, we won't need this search for lost captures.
-        //
-        // [1] https://github.com/astral-sh/ruff/pull/29027
-        let scope = if derived_source_order.is_some() {
-            let captured = inferable.captured_typevars(db, storage, || path.implied_constraints());
-            inferable.merge(db, captured)
-        } else {
-            inferable
-        };
         ControlFlow::Continue(Projection {
             node,
             derived_source_order,
-            scope,
         })
     }
 

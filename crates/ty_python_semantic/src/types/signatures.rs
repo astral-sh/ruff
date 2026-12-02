@@ -2745,13 +2745,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         source_hint: Option<usize>,
         goal: G,
     ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
-        let has_bare_paramspec = || {
-            [source_overloads, target_overloads]
-                .into_iter()
-                .any(|signatures| {
-                    CallableSignature::signatures_is_single_paramspec(signatures).is_some()
-                })
-        };
         // For a single pair, ordinary signature comparison specializes a callback's own
         // ParamSpec. A ParamSpec in the caller's scope can capture the opposite signature.
         // Across overloads, a bare ParamSpec matches the entire set of parameter lists.
@@ -2763,7 +2756,11 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         .as_paramspec_with_prefix()
                         .is_some_and(|(_, paramspec)| paramspec.is_inferable(db, self.inferable))
                 }),
-                _ => has_bare_paramspec(),
+                _ => [source_overloads, target_overloads]
+                    .into_iter()
+                    .any(|signatures| {
+                        CallableSignature::signatures_is_single_paramspec(signatures).is_some()
+                    }),
             };
         if match_paramspecs && self.inferable != TypeVarSet::All {
             let mut inferable = self.inferable;
@@ -2789,19 +2786,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     match_paramspecs,
                     CollectConstraints,
                 );
-            if has_bare_paramspec() {
-                // A bare P can capture the whole generic signature, including its binders.
-                return Ok(when.reduce_uncaptured_typevars(
-                    db,
-                    self.env,
-                    self.inferable,
-                    inferable,
-                    self.constraints.budget,
-                ));
-            }
-            // Matching `[T](x: T, y: T) -> T` against `Callable[Concatenate[int, P], R]`
-            // gives `int <= T <= R`. Project out the local T to preserve `int <= R` for the
-            // enclosing call. The parameter list captured by P still binds T for `y`.
+            // Matching `[T](x: T, /) -> T` against `Callable[P, R]` gives
+            // ∃T. (P = (T, /) ∧ T ≤ R). The capture and the return constraint
+            // must refer to the same specialization of T.
             // TODO(#30566): If the enclosing call forwards arguments through `P`, defer
             // projection until those arguments have also constrained `T`.
             let locals = inferable.difference(db, self.inferable);
