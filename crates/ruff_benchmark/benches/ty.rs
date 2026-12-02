@@ -2103,6 +2103,39 @@ fn benchmark_class_or_pattern_captures(criterion: &mut Criterion) {
     }
 }
 
+/// Regression benchmark for <https://github.com/astral-sh/ty/issues/5187>.
+///
+/// Each class can have a subclass that implements `Mapping`. Computing what reaches the
+/// second case used to negate a union of intersections, one per class, at exponential cost.
+fn benchmark_mapping_class_pattern_fallthrough(criterion: &mut Criterion) {
+    for num_classes in [8, 12] {
+        let classes = (0..num_classes)
+            .map(|i| format!("class C{i}: ..."))
+            .join("\n");
+        let members = (0..num_classes).map(|i| format!("C{i}")).join(", ");
+        let code = format!(
+            "from collections.abc import Mapping
+from typing import Union
+
+{classes}
+
+def f(subject: Union[{members}]) -> None:
+    match subject:
+        case Mapping():
+            pass
+        case C0():
+            pass
+"
+        );
+
+        benchmark_micro_case(
+            criterion,
+            &format!("ty_micro[mapping_class_pattern_fallthrough_{num_classes}]"),
+            &code,
+        );
+    }
+}
+
 /// Benchmark for narrowing through a long `isinstance` elif chain.
 ///
 /// This pattern is common in visitor-style dispatch code (e.g. koda-validate's
@@ -3301,6 +3334,7 @@ criterion_group!(
     benchmark_literal_union_aliases,
     benchmark_large_union_narrowing,
     benchmark_class_or_pattern_captures,
+    benchmark_mapping_class_pattern_fallthrough,
     benchmark_large_isinstance_narrowing,
     benchmark_literal_match_fallthrough,
     benchmark_int_match_fallthrough,
