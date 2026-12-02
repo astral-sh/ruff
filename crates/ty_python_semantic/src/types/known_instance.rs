@@ -28,7 +28,7 @@ use ty_python_core::definition::Definition;
 /// mdtests. In theory, that means there's no need for this to be interned; being tracked would be
 /// sufficient. However, we currently think that tracked structs are unsound w.r.t. salsa cycles,
 /// so out of an abundance of caution, we are interning the struct.
-#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct InternedConstraintSet<'db> {
     #[returns(ref)]
     pub(super) constraints: OwnedConstraintSet<'db>,
@@ -51,7 +51,7 @@ impl<'db> InternedConstraintSet<'db> {
 }
 
 /// A Salsa-interned solution path exposed to mdtests as `ConstraintSetSolution`.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct InternedConstraintSetSolution<'db> {
     #[returns(ref)]
     pub(super) bindings: Box<[TypeVarSolution<'db>]>,
@@ -61,7 +61,7 @@ pub struct InternedConstraintSetSolution<'db> {
 impl get_size2::GetSize for InternedConstraintSetSolution<'_> {}
 
 /// A salsa-interned payload for `functools.partial(...)` instances.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct FunctoolsPartialInstance<'db> {
     #[returns(copy)]
     pub wrapped: InternedType<'db>,
@@ -77,7 +77,7 @@ impl get_size2::GetSize for FunctoolsPartialInstance<'_> {}
 /// The nominal `classmethod[T, P, R]` and `staticmethod[P, R]` types expose only a
 /// callable signature, which cannot preserve the wrapped object's attributes or
 /// correlations between its overloads.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct MethodWrapper<'db> {
     #[returns(copy)]
     pub(super) wrapped: Type<'db>,
@@ -692,7 +692,7 @@ impl<'db> KnownInstanceType<'db> {
 }
 
 /// Contains information about a sentinel object created with `typing_extensions.Sentinel`.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct SentinelInstance<'db> {
     #[returns(ref)]
     pub name: Name,
@@ -735,7 +735,7 @@ impl FieldInstanceKind {
 
 /// Contains information about instances of `dataclasses.Field`, typically created using
 /// `dataclasses.field()`.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct FieldInstance<'db> {
     #[returns(copy)]
     pub(crate) kind: FieldInstanceKind,
@@ -927,7 +927,7 @@ impl<'db> FunctoolsPartialInstance<'db> {
 }
 
 /// A salsa-interned `Type`
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct InternedType<'db> {
     #[returns(copy)]
     pub(super) inner: Type<'db>,

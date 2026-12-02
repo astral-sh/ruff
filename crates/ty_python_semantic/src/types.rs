@@ -1689,7 +1689,7 @@ pub struct PropertyAccessorDefinitions<'db> {
 }
 
 /// Represents a property with known accessors and the standard descriptor behavior.
-#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct PropertyInstanceType<'db> {
     #[returns(copy)]
     pub getter: Option<Type<'db>>,
@@ -2084,7 +2084,7 @@ impl From<DataclassTransformerFlags> for DataclassFlags {
 /// Metadata for a dataclass. Stored inside a `Type::DataclassDecorator(…)`
 /// instance that we use as the return type of a `dataclasses.dataclass` and
 /// dataclass-transformer decorator calls.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct DataclassParams<'db> {
     #[returns(copy)]
     flags: DataclassFlags,
@@ -2145,6 +2145,33 @@ fn normalize_field_specifiers<'db>(
             if nested { ty } else { Some(ty.unwrap_or(div)) }
         })
         .collect()
+}
+
+/// Salsa handles in nested `Type` variants only need byte alignment.
+/// A full ID, including its generation, then fits alongside a discriminant
+/// in nine bytes. Two further tags still fit in an eleven-byte `Type`.
+/// Always access the ID by value to avoid unaligned references.
+#[repr(Rust, packed)]
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+struct TypeIngredientId(salsa::Id);
+
+impl std::fmt::Debug for TypeIngredientId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let id = self.0;
+        id.fmt(f)
+    }
+}
+
+impl salsa::plumbing::AsId for TypeIngredientId {
+    fn as_id(&self) -> salsa::Id {
+        self.0
+    }
+}
+
+impl salsa::plumbing::FromId for TypeIngredientId {
+    fn from_id(id: salsa::Id) -> Self {
+        Self(id)
+    }
 }
 
 /// Representation of a type: a set of possible values at runtime.
@@ -12232,7 +12259,7 @@ impl get_size2::GetSize for DivergentFlags {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum DivergentOrigin {
     /// A back-reference to the query that caused a recursive inference cycle.
-    Recursive(salsa::Id),
+    Recursive(TypeIngredientId),
     /// A predicate's narrowing is not yet known. This carries no recursive type identity.
     PendingNarrowing,
 }
@@ -12259,7 +12286,7 @@ impl get_size2::GetSize for DivergentType {}
 impl DivergentType {
     const fn new(id: salsa::Id) -> Self {
         Self {
-            origin: DivergentOrigin::Recursive(id),
+            origin: DivergentOrigin::Recursive(TypeIngredientId(id)),
             flags: DivergentFlags::empty(),
             materialization: None,
         }
@@ -12905,7 +12932,7 @@ impl<'db> AwaitError<'db> {
     }
 }
 
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct ModuleLiteralType<'db> {
     /// The imported module.
     #[returns(copy)]
@@ -13190,7 +13217,7 @@ pub(super) struct MetaclassTransformInfo<'db> {
     from_explicit_metaclass: bool,
 }
 
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct TypeIsType<'db> {
     #[returns(copy)]
     type_argument: Type<'db>,
@@ -13338,7 +13365,7 @@ impl<'db> VarianceInferable<'db> for TypeIsType<'db> {
     }
 }
 
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct TypeGuardType<'db> {
     #[returns(copy)]
     return_type: Type<'db>,
@@ -13488,10 +13515,9 @@ pub(super) fn determine_self_class<'db>(
 // Make sure that the `Type` enum does not grow unexpectedly.
 #[cfg(not(debug_assertions))]
 #[cfg(target_pointer_width = "64")]
-static_assertions::assert_eq_size!(Type, [u8; 16]);
+static_assertions::assert_eq_size!(Type, [u8; 11]);
 
-// Make sure that `LiteralValueTypeInner` stays at 12 bytes.
-// The `LiteralFlags` byte must fit in the discriminant's padding.
+// A literal must fit next to the outer discriminant.
 #[cfg(not(debug_assertions))]
 #[cfg(target_pointer_width = "64")]
-static_assertions::assert_eq_size!(literal::LiteralValueType, [u8; 12]);
+static_assertions::assert_eq_size!(literal::LiteralValueType, [u8; 10]);

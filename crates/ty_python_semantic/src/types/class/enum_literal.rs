@@ -104,7 +104,7 @@ impl<'db> DynamicEnumAnchor<'db> {
 }
 
 /// A class created via the functional enum syntax, e.g. `Enum("Color", "RED GREEN BLUE")`.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct DynamicEnumLiteral<'db> {
     #[returns(ref)]
     pub name: Name,

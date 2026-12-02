@@ -51,7 +51,7 @@ use ty_python_core::{definition::Definition, scope::ScopeId};
 /// - For assigned calls, the `Definition` uniquely identifies the class.
 /// - For dangling calls, a call location anchored to the enclosing scope
 ///   provides stable identity that only changes when the scope itself changes.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct DynamicClassLiteral<'db> {
     /// The name of the class (from the first argument).
     #[returns(ref)]

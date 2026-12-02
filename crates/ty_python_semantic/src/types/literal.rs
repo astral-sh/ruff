@@ -16,10 +16,7 @@ use ty_python_core::{place_table, use_def_map};
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub struct LiteralValueType<'db>(LiteralValueTypeInner<'db>);
 
-/// Each variant carries a [`LiteralFlags`] byte alongside its payload.
-/// Because the flags byte fits into the padding between the enum discriminant
-/// (1 byte) and the 4-byte-aligned payload, the overall size of this enum
-/// stays at 12 bytes, the same as the original flagless representation.
+/// Each variant stores one byte of flags alongside the tag and payload.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 enum LiteralValueTypeInner<'db> {
     Int(IntLiteralType, LiteralFlags),
@@ -33,8 +30,8 @@ enum LiteralValueTypeInner<'db> {
 bitflags! {
     /// Bit-packed flags for promotability and recursive-definition status.
     ///
-    /// Stored in each [`LiteralValueTypeInner`] variant, fitting into the
-    /// discriminant's padding so that the enum size is unchanged.
+    /// Together with the discriminant these occupy two bytes in
+    /// [`LiteralValueTypeInner`], leaving eight bytes for the payload.
     #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
     struct LiteralFlags: u8 {
         const PROMOTABLE = 1 << 0;
@@ -346,13 +343,15 @@ impl<'db> From<LiteralValueType<'db>> for Type<'db> {
     }
 }
 
-// This type has the same alignment as `salsa::Id`, allowing `LiteralValueType` to use a smaller
-// discriminant.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize)]
+// Match the alignment of the other literal payloads.
+#[repr(Rust, packed)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct IntLiteralType {
     high: u32,
     low: u32,
 }
+
+impl get_size2::GetSize for IntLiteralType {}
 
 impl IntLiteralType {
     pub(crate) fn as_i64(self) -> i64 {
@@ -394,7 +393,7 @@ impl std::cmp::PartialOrd for IntLiteralType {
     }
 }
 
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct StringLiteralType<'db> {
     #[returns(deref)]
     pub(crate) value: CompactString,
@@ -410,7 +409,7 @@ impl<'db> StringLiteralType<'db> {
     }
 }
 
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct BytesLiteralType<'db> {
     #[returns(deref)]
     pub(crate) value: Box<[u8]>,
@@ -434,7 +433,7 @@ impl<'db> BytesLiteralType<'db> {
 ///     NO = 0
 ///     YES = 1
 /// ```
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct EnumLiteralType<'db> {
     /// The enum class this literal belongs to.
     #[returns(copy)]

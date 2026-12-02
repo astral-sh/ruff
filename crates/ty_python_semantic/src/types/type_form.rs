@@ -3,7 +3,7 @@ use super::{BoundTypeVarIdentity, CycleDetector, IntersectionType, Type, UnionTy
 use crate::Db;
 use crate::ProgramEnvironment;
 
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct TypeFormType<'db> {
     #[returns(copy)]
     pub(crate) type_argument: Type<'db>,

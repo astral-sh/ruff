@@ -11,7 +11,7 @@ use crate::{Db, FxOrderSet, Program, ProgramEnvironment};
 /// The type of a single Python union object, which can be used as a value or as an annotation.
 /// For example, `bool | int` retains both classes as runtime operands and denotes `int` as an
 /// annotation.
-#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct UnionTypeInstance<'db> {
     #[returns(ref)]
     kind: RuntimeUnion<'db>,

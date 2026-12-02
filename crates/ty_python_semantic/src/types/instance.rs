@@ -1637,7 +1637,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
 }
 
 /// The class of a nominal instance whose MRO contains an explicit `Any` base.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 struct ExplicitAnyInstanceClass<'db> {
     #[returns(copy)]
     class: ClassType<'db>,
@@ -2171,7 +2171,7 @@ impl<'db> VarianceInferable<'db> for ProtocolInstanceType<'db> {
 }
 
 /// A class-backed protocol materialization whose member requirements remain lazy.
-#[salsa::interned(debug, heap_size = ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size = ruff_memory_usage::heap_size)]
 pub(super) struct MaterializedProtocolType<'db> {
     #[returns(copy)]
     pub(super) origin: ProtocolClass<'db>,

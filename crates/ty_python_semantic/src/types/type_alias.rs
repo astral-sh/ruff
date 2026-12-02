@@ -191,7 +191,7 @@ impl<'db> AliasCycleRecovery<'_, 'db> {
     }
 }
 
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct PEP695TypeAliasType<'db> {
     #[returns(ref)]
     pub name: Name,
@@ -317,7 +317,7 @@ pub(super) fn type_alias_arguments(arguments: &ast::Arguments) -> Option<(&ast::
 ///
 /// The value type is computed lazily via [`ManualPEP695TypeAliasType::value_type()`]
 /// to avoid cycle non-convergence for mutually recursive definitions.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct ManualPEP695TypeAliasType<'db> {
     #[returns(ref)]
     pub name: Name,
