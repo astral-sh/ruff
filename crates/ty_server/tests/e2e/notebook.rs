@@ -155,6 +155,67 @@ fn publish_unreachable_code_diagnostics_open() -> anyhow::Result<()> {
 }
 
 #[test]
+fn publish_unreachable_code_across_cells() -> anyhow::Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let mut notebook = NotebookBuilder::virtual_file("test.ipynb");
+    notebook.add_python_cell("raise Exception\nx = 1");
+    notebook.add_python_cell("");
+    notebook.add_python_cell("y = 2");
+    notebook.open(&mut server);
+
+    let diagnostics = server.collect_publish_diagnostic_notifications(3);
+    assert_json_snapshot!(diagnostics, @r#"
+    {
+      "vscode-notebook-cell://test.ipynb#0": [
+        {
+          "range": {
+            "start": {
+              "line": 1,
+              "character": 0
+            },
+            "end": {
+              "line": 1,
+              "character": 5
+            }
+          },
+          "severity": 4,
+          "source": "ty",
+          "message": "Code is always unreachable",
+          "tags": [
+            1
+          ]
+        }
+      ],
+      "vscode-notebook-cell://test.ipynb#1": [],
+      "vscode-notebook-cell://test.ipynb#2": [
+        {
+          "range": {
+            "start": {
+              "line": 0,
+              "character": 0
+            },
+            "end": {
+              "line": 0,
+              "character": 5
+            }
+          },
+          "severity": 4,
+          "source": "ty",
+          "message": "Code is always unreachable",
+          "tags": [
+            1
+          ]
+        }
+      ]
+    }
+    "#);
+    Ok(())
+}
+
+#[test]
 fn diagnostic_end_of_file() -> anyhow::Result<()> {
     let mut server = TestServerBuilder::new()?
         .build()

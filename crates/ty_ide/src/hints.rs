@@ -1,4 +1,5 @@
 use ruff_db::files::File;
+use ruff_db::source::source_text;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 use ty_python_semantic::types::ide_support::{
@@ -63,10 +64,37 @@ pub fn hints(db: &dyn Db, file: File) -> Vec<Hint> {
         })
         .collect::<Vec<_>>();
 
-    hints.extend(unreachable.iter().map(|range| Hint {
-        range: range.range,
-        kind: HintKind::UnreachableCode(range.kind),
-    }));
+    let source = source_text(db, file.file(db));
+    for unreachable in unreachable.iter() {
+        let mut add_hint = |range| {
+            hints.push(Hint {
+                range,
+                kind: HintKind::UnreachableCode(unreachable.kind),
+            });
+        };
+
+        if let Some(notebook) = source.as_notebook() {
+            // An LSP diagnostic belongs to one cell. Unreachable statements can be
+            // merged across cells, so report each cell's actual contents separately.
+            let offsets = notebook.cell_offsets();
+            let first_cell = offsets
+                .partition_point(|offset| *offset <= unreachable.range.start())
+                .saturating_sub(1);
+            for cell in offsets
+                .content_ranges()
+                .skip(first_cell)
+                .take_while(|cell| cell.start() < unreachable.range.end())
+            {
+                if let Some(range) = cell.intersect(unreachable.range)
+                    && !range.is_empty()
+                {
+                    add_hint(range);
+                }
+            }
+        } else {
+            add_hint(unreachable.range);
+        }
+    }
 
     hints.sort_unstable_by(|left, right| {
         (left.range.start(), left.range.end(), &left.kind).cmp(&(
