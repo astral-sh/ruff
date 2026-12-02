@@ -1156,21 +1156,6 @@ impl<'db> CallableTypes<'db> {
     pub(crate) fn map(self, mut f: impl FnMut(CallableType<'db>) -> CallableType<'db>) -> Self {
         Self::from_elements(self.0.iter().map(|element| f(*element)))
     }
-
-    /// Merges reduced callables into one precise `functools.partial(...)` instance type.
-    pub(crate) fn into_precise_functools_partial_instance(
-        self,
-        db: &'db dyn Db,
-        wrapped: Type<'db>,
-    ) -> Type<'db> {
-        let signatures = CallableSignature::from_partial_overloads(self.signatures(db).cloned());
-        debug_assert!(
-            !signatures.overloads.is_empty(),
-            "CallableTypes should not be empty"
-        );
-        CallableType::new(db, signatures, CallableTypeKind::Regular)
-            .into_precise_functools_partial_instance(db, wrapped)
-    }
 }
 
 impl<'a, 'db> IntoIterator for &'a CallableTypes<'db> {

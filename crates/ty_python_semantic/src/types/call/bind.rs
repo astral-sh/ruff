@@ -85,13 +85,13 @@ use crate::types::visitor::{
     walk_non_atomic_type, walk_type_with_recursion_guard,
 };
 use crate::types::{
-    BoundTypeVarInstance, CallableType, CallableTypes, ClassLiteral, CycleDetector,
-    DATACLASS_FLAGS, DataclassFlags, DataclassParams, DynamicType, GenericAlias,
-    InternedConstraintSet, IntersectionType, KnownBoundMethodType, KnownClass, KnownInstanceType,
-    LiteralValueTypeKind, NominalInstanceType, ParamSpecValue, PropertyInstanceType, RecursiveType,
-    StringLiteralType, TypeAliasType, TypeContext, TypeIdentity, TypeMapping, TypePair,
-    TypeVarBoundOrConstraints, TypeVarVariance, UnionAccumulator, UnionBuilder, UnionType,
-    WrapperDescriptorKind, enums, factory_name_literal, is_property_method, list_members,
+    BoundTypeVarInstance, CallableType, ClassLiteral, CycleDetector, DATACLASS_FLAGS,
+    DataclassFlags, DataclassParams, DynamicType, GenericAlias, InternedConstraintSet,
+    IntersectionType, KnownBoundMethodType, KnownClass, KnownInstanceType, LiteralValueTypeKind,
+    NominalInstanceType, ParamSpecValue, PropertyInstanceType, RecursiveType, StringLiteralType,
+    TypeAliasType, TypeContext, TypeIdentity, TypeMapping, TypePair, TypeVarBoundOrConstraints,
+    TypeVarVariance, UnionAccumulator, UnionBuilder, UnionType, WrapperDescriptorKind, enums,
+    factory_name_literal, is_property_method, list_members,
 };
 use crate::{DisplaySettings, FxOrderSet};
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span, SubDiagnostic, SubDiagnosticSeverity};
@@ -446,22 +446,6 @@ impl<'db> CallableItem<'db> {
 
     fn is_callable(&self) -> bool {
         self.callable().is_callable()
-    }
-
-    /// Returns the possible reduced callables for this item, one per distinct stored argument case.
-    fn functools_partial_callables<'a>(
-        &self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        partial_overload: &mut Binding<'db>,
-        bound_call_arguments: &CallArguments<'a, 'db>,
-    ) -> Option<SmallVec<[CallableType<'db>; 1]>> {
-        match self {
-            CallableItem::Regular(binding) => {
-                binding.partially_applied_callables(db, env, partial_overload, bound_call_arguments)
-            }
-            CallableItem::Constructor(_) => None,
-        }
     }
 
     fn map<F>(self, f: &F) -> CallableItem<'db>
@@ -1137,18 +1121,6 @@ impl<'db> Bindings<'db> {
             .any(|constructor| constructor.init_argument_matches_keyword_variadic(argument_index))
     }
 
-    fn clear_deferred_constructor_errors_for_partial_application(&mut self) {
-        for binding in self.iter_flat_mut() {
-            binding.clear_deferred_constructor_errors_for_partial_application();
-        }
-
-        for constructor in self.iter_constructor_items_mut() {
-            if let Some(downstream) = constructor.downstream_constructor_mut() {
-                downstream.clear_deferred_constructor_errors_for_partial_application();
-            }
-        }
-    }
-
     /// Visits the callables that should contribute argument type context, including deferred
     /// constructor callables that are relevant to the matched upstream constructor path.
     pub(crate) fn visit_type_context_callables<'a>(
@@ -1241,67 +1213,38 @@ impl<'db> Bindings<'db> {
         UnionType::from_elements(db, env, element_types)
     }
 
-    /// Maps each `CallableItem` to a type and combines results while preserving
-    /// the union-of-intersections structure:
-    ///
-    /// - callable items inside an element are intersected
-    /// - elements are unioned
-    fn map_item_types(
-        &self,
+    /// Prepare the wrapped callable for partial application, before matching any arguments.
+    fn for_partial_application(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        mut map: impl FnMut(&CallableItem<'db>) -> Option<Type<'db>>,
-    ) -> Type<'db> {
-        let mut element_types = Vec::with_capacity(self.elements.len());
-        for element in &self.elements {
-            let mut item_types = Vec::new();
-            for item in element.items() {
-                if let Some(ty) = map(item) {
-                    item_types.push(ty);
+        wrapped: Type<'db>,
+    ) -> Option<Self> {
+        // A constructor can require arguments to satisfy both `__new__` and `__init__`.
+        // Converting the class to a callable represents these requirements as a union,
+        // with the constructed instance as the return type of the `__init__` signature.
+        // Keep ordinary call bindings for functions and methods so we retain information
+        // such as inferred return types.
+        let prepare = |ty: Type<'db>| {
+            let callables = ty.try_upcast_to_callable(db, env)?;
+            Some(match ty {
+                Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_) => {
+                    callables.to_type(db, env)
                 }
-            }
+                _ => ty,
+            })
+        };
+        let callable = match wrapped.expand_top_level_aliases(db, env) {
+            Type::Union(union) => union.try_map(db, env, |&ty| prepare(ty))?,
+            ty => prepare(ty)?,
+        };
 
-            if !item_types.is_empty() {
-                element_types.push(IntersectionType::from_elements(db, env, item_types));
-            }
-        }
-
-        UnionType::from_elements(db, env, element_types)
-    }
-
-    /// Builds matched bindings for the callable wrapped by `functools.partial(...)`.
-    ///
-    /// This handles the shared partial-specific preprocessing (callable validation and argument
-    /// normalization) used by both inference and known-call evaluation.
-    fn functools_partial_matched_bindings<'a>(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        wrapped_callable_ty: Type<'db>,
-        call_arguments: &CallArguments<'a, 'db>,
-    ) -> Option<(CallArguments<'a, 'db>, Bindings<'db>, bool)> {
-        // We can only infer bound-argument context from an actual callable.
-        wrapped_callable_ty.try_upcast_to_callable(db, env)?;
-
-        let (bound_call_arguments, can_synthesize_signature) =
-            call_arguments.functools_partial_bound_arguments(db, env)?;
-
-        let mut partial_bindings = wrapped_callable_ty.bindings(db, env);
-        for binding in partial_bindings.iter_flat_mut() {
+        let mut bindings = callable.bindings(db, env);
+        for binding in bindings.iter_flat_mut() {
             for overload in &mut binding.overloads {
                 overload.is_partial_application = true;
             }
         }
-        partial_bindings = partial_bindings.match_parameters(db, env, &bound_call_arguments);
-        for constructor in partial_bindings.iter_constructor_items_mut() {
-            if let Some(downstream) = constructor.downstream_constructor_mut() {
-                downstream.clear_deferred_constructor_errors_for_partial_application();
-            }
-        }
-        Some((
-            bound_call_arguments,
-            partial_bindings,
-            can_synthesize_signature,
-        ))
+        Some(bindings)
     }
 
     /// Synthesizes the precise `functools.partial(...)` type for the already-matched bindings.
@@ -1317,38 +1260,21 @@ impl<'db> Bindings<'db> {
         partial_overload: &mut Binding<'db>,
         bound_call_arguments: &CallArguments<'a, 'db>,
     ) -> Type<'db> {
-        let mut reduce = |item: &CallableItem<'db>| {
-            item.functools_partial_callables(db, env, partial_overload, bound_call_arguments)
-        };
-        if wrapped_callable_ty.is_union()
-            || wrapped_callable_ty.is_intersection()
-            || self
-                .iter_flat()
-                .any(|binding| binding.partial_keyword_cases().is_some())
-        {
-            return self.map_item_types(db, env, |item| {
-                Some(UnionType::from_elements(
-                    db,
-                    env,
-                    reduce(item)?.into_iter().map(|callable| {
-                        callable.into_precise_functools_partial_instance(db, wrapped_callable_ty)
-                    }),
-                ))
-            });
-        }
-
-        let partial_callables: SmallVec<[CallableType<'db>; 1]> = self
-            .iter_callable_items()
-            .filter_map(reduce)
-            .flatten()
-            .collect();
-
-        if partial_callables.is_empty() {
-            Type::Never
-        } else {
-            CallableTypes::from_elements(partial_callables)
-                .into_precise_functools_partial_instance(db, wrapped_callable_ty)
-        }
+        self.map_types(db, env, |binding| {
+            let callables = binding.partially_applied_callables(
+                db,
+                env,
+                partial_overload,
+                bound_call_arguments,
+            )?;
+            Some(UnionType::from_elements(
+                db,
+                env,
+                callables.into_iter().map(|callable| {
+                    callable.into_precise_functools_partial_instance(db, wrapped_callable_ty)
+                }),
+            ))
+        })
     }
 
     fn map_with<F>(self, f: &F) -> Self
@@ -3881,18 +3807,6 @@ impl<'db> CallableBinding<'db> {
             if nonce_generator.should_freshen(db, generic_context) {
                 overload.freshen_bound_typevars(db, env, nonce.value());
             }
-        }
-    }
-
-    /// Ignore downstream constructor call-shape errors when constructing
-    /// `functools.partial(...)`.
-    ///
-    /// The merged partial signature decides which parameters remain callable, so downstream
-    /// arity/name mismatches caused by as-yet-unbound constructor parameters should not reject
-    /// partial construction. Explicit bound-argument type errors are still preserved.
-    fn clear_deferred_constructor_errors_for_partial_application(&mut self) {
-        for overload in &mut self.overloads {
-            overload.clear_deferred_constructor_errors_for_partial_application();
         }
     }
 
@@ -10340,8 +10254,10 @@ impl<'db> Binding<'db> {
         let failed_synthesis_return_type =
             KnownClass::FunctoolsPartial.to_specialized_instance(db, env, &[Type::unknown()]);
 
-        let (bound_call_arguments, partial_bindings, can_synthesize_signature) =
-            Bindings::functools_partial_matched_bindings(db, env, func_ty, call_arguments)?;
+        let (bound_call_arguments, can_synthesize_signature) =
+            call_arguments.functools_partial_bound_arguments(db, env)?;
+        let partial_bindings = Bindings::for_partial_application(db, env, func_ty)?
+            .match_parameters(db, env, &bound_call_arguments);
 
         // Reuse call-binding machinery to resolve which wrapped overloads are compatible with
         // bound arguments and to surface binding diagnostics.
@@ -10366,22 +10282,6 @@ impl<'db> Binding<'db> {
         } else {
             new_return_type
         })
-    }
-
-    /// Downstream constructor validation is deferred until after partial signatures are merged.
-    fn clear_deferred_constructor_errors_for_partial_application(&mut self) {
-        self.is_partial_application = true;
-        self.errors.retain(|error| {
-            !matches!(
-                error,
-                BindingError::MissingArguments { .. }
-                    | BindingError::UnknownArgument { .. }
-                    | BindingError::UnknownKeywordVariadicArgument { .. }
-                    | BindingError::PositionalOnlyParameterAsKwarg { .. }
-                    | BindingError::TooManyPositionalArguments { .. }
-                    | BindingError::ParameterAlreadyAssigned { .. }
-            )
-        });
     }
 
     /// Collects the parameter-level effects of a `functools.partial(...)` application.

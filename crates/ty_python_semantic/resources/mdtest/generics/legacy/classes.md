@@ -1394,6 +1394,17 @@ reveal_type(C(1))  # revealed: C[int]
 wrong_innards: C[int] = C("five")
 ```
 
+A partially applied constructor can infer the class type argument when we bind the value or when we
+call the partial. An explicit specialization fixes the parameter type in advance.
+
+```py
+from functools import partial
+
+reveal_type(partial(C, 1)())  # revealed: C[int]
+reveal_type(partial(C)(1))  # revealed: C[int]
+reveal_type(partial(C[int]))  # revealed: partial[(x: int) -> C[int]]
+```
+
 An explicit `self: Self` annotation does not affect the inferred type:
 
 ```py
