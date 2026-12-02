@@ -1,4 +1,5 @@
 use std::cell::{OnceCell, RefCell};
+use std::convert::Infallible;
 use std::hash::BuildHasher;
 use std::sync::Arc;
 
@@ -49,11 +50,9 @@ use crate::place::{
 };
 use crate::platform::PythonPlatform;
 use crate::predicate::{
-    CallableAndCallExpr, ClassPatternKeywordPredicateKind, ClassPatternPredicateKind,
-    MappingPatternEntryPredicateKind, MappingPatternPredicateKind, PatternPredicate,
-    PatternPredicateKind, Predicate, PredicateNode, PredicateOrLiteral, ScopedPredicateId,
-    SequencePatternPredicateKind, StarImportContext, StarImportPlaceholderPredicate, StatementCall,
-    SubjectElementPatternPredicate,
+    CallableAndCallExpr, PatternPredicate, PatternPredicateKind, Predicate, PredicateNode,
+    PredicateOrLiteral, ScopedPredicateId, StarImportContext, StarImportPlaceholderPredicate,
+    StatementCall, SubjectElementPatternPredicate,
 };
 use crate::re_exports::exported_names;
 use crate::reachability_constraints::{
@@ -2701,83 +2700,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         }
     }
 
-    fn predicate_kind(&mut self, pattern: &ast::Pattern) -> PatternPredicateKind<'db> {
-        match pattern {
-            ast::Pattern::MatchValue(pattern) => {
-                let value = self.add_standalone_expression(&pattern.value);
-                PatternPredicateKind::Value(value)
-            }
-            ast::Pattern::MatchSingleton(singleton) => {
-                PatternPredicateKind::Singleton(singleton.value)
-            }
-            ast::Pattern::MatchClass(pattern) => {
-                let cls = self.add_standalone_expression(&pattern.cls);
-
-                PatternPredicateKind::Class(ClassPatternPredicateKind {
-                    class: cls,
-                    positional: pattern
-                        .arguments
-                        .patterns
-                        .iter()
-                        .map(|pattern| self.predicate_kind(pattern))
-                        .collect(),
-                    keywords: pattern
-                        .arguments
-                        .keywords
-                        .iter()
-                        .map(|keyword| ClassPatternKeywordPredicateKind {
-                            attr: keyword.attr.id.clone(),
-                            pattern: self.predicate_kind(&keyword.pattern),
-                        })
-                        .collect(),
-                })
-            }
-            ast::Pattern::MatchMapping(pattern) => {
-                // Retain keyed entries for subject-aware exhaustiveness analysis.
-                PatternPredicateKind::Mapping(MappingPatternPredicateKind {
-                    entries: pattern
-                        .keys
-                        .iter()
-                        .zip(&pattern.patterns)
-                        .map(|(key, pattern)| MappingPatternEntryPredicateKind {
-                            key: self.add_standalone_expression(key),
-                            pattern: self.predicate_kind(pattern),
-                        })
-                        .collect(),
-                    rest: pattern.rest.as_ref().map(|name| name.id.clone()),
-                })
-            }
-            ast::Pattern::MatchSequence(pattern) => {
-                PatternPredicateKind::Sequence(SequencePatternPredicateKind {
-                    patterns: pattern
-                        .patterns
-                        .iter()
-                        .map(|pattern| self.predicate_kind(pattern))
-                        .collect(),
-                })
-            }
-            ast::Pattern::MatchOr(pattern) => {
-                let predicates = pattern
-                    .patterns
-                    .iter()
-                    .map(|pattern| self.predicate_kind(pattern))
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice();
-                PatternPredicateKind::Or(predicates)
-            }
-            ast::Pattern::MatchAs(pattern) => PatternPredicateKind::As(
-                pattern
-                    .pattern
-                    .as_ref()
-                    .map(|p| Box::new(self.predicate_kind(p))),
-                pattern.name.as_ref().map(|name| name.id.clone()),
-            ),
-            ast::Pattern::MatchStar(pattern) => {
-                PatternPredicateKind::Star(pattern.name.as_ref().map(|name| name.id.clone()))
-            }
-        }
-    }
-
     fn create_pattern_predicate(
         &mut self,
         subject: Expression<'db>,
@@ -2796,7 +2718,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         //
         // See the comment in TypeInferenceBuilder::infer_match_pattern for more details.
 
-        let kind = self.predicate_kind(pattern);
+        let kind = PatternPredicateKind::from_ast(pattern, &mut |expr| {
+            Ok::<_, Infallible>(self.add_standalone_expression(expr))
+        })
+        .unwrap_or_else(|never| match never {});
         let guard =
             guard.map(|guard| self.add_predicate_expression(guard, ExpressionContext::Condition));
 

@@ -20,16 +20,19 @@ use crate::place::definitions::{DefinitionResolution, definitions_for_module_glo
 use crate::place::implicit_globals::all_implicit_module_globals;
 use crate::place::{builtins_module_scope, implicit_builtins_symbol_scope};
 use crate::place_load::{PlaceLoadMode, PlaceLoadResolver};
+use crate::reachability::match_case_fallthrough_type;
 use crate::types::ide_support::{ImportAliasResolution, definition_for_name};
 use crate::types::list_members::{all_members, all_reachable_members};
 use crate::types::{
     CycleDetector, DisplaySettings, LiteralValueTypeKind, ProgramEnvironment, SpecialFormType,
-    Type, TypeQualifiers, binding_type, expand_type, infer_complete_scope_types,
+    Type, TypeQualifiers, UnionType, binding_type, expand_type, infer_complete_scope_types,
     infer_definition_types, inferred_declaration, is_discarded_dict_key_assignment,
+    pattern_binding_fallthrough_type,
 };
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::place::PlaceExpr;
 use ty_python_core::place_table;
+use ty_python_core::predicate::PatternPredicateKind;
 use ty_python_core::scope::{FileScopeId, Scope};
 use ty_python_core::semantic_index;
 use ty_python_core::symbol::Symbol;
@@ -788,12 +791,6 @@ impl<'db> SemanticModel<'db> {
         case: &ast::MatchCase,
         alternative_index: Option<usize>,
     ) -> Vec<MatchCaseCompletion<'db>> {
-        let db = self.db;
-        let env = self.program_environment();
-        let Some(subject_ty) = match_stmt.subject.inferred_type(self) else {
-            return Vec::new();
-        };
-
         struct MatchCaseValues;
         type MatchCaseValuesVisitor<'db> =
             CycleDetector<'db, MatchCaseValues, Type<'db>, Vec<Type<'db>>, 3>;
@@ -825,10 +822,41 @@ impl<'db> SemanticModel<'db> {
             })
         }
 
-        // TODO: narrow by earlier cases and earlier alternatives in this case (Step 3).
-        let remaining_ty = subject_ty;
+        let db = self.db;
+        let env = self.program_environment();
+        let Some(subject_ty) = match_stmt.subject.inferred_type(self) else {
+            return Vec::new();
+        };
 
-        collect(db, &env, subject_ty, &MatchCaseValuesVisitor::default())
+        let index = semantic_index(db, self.program_file());
+        let resolve_expr = &mut |expr: &ast::Expr| index.try_expression(expr).ok_or(());
+        let values = collect(db, &env, subject_ty, &MatchCaseValuesVisitor::default());
+        let mut remaining_ty = UnionType::from_elements(db, &env, values.iter().copied());
+
+        for earlier in match_stmt
+            .cases
+            .iter()
+            .take_while(|earlier| earlier.range() != case.range())
+        {
+            if let Ok(pattern) = PatternPredicateKind::from_ast(&earlier.pattern, resolve_expr)
+                && let Ok(guard) = earlier.guard.as_deref().map(&mut *resolve_expr).transpose()
+            {
+                remaining_ty = match_case_fallthrough_type(db, &env, &pattern, guard, remaining_ty);
+            }
+        }
+
+        if let Some(current) = alternative_index
+            && let ast::Pattern::MatchOr(match_or) = &case.pattern
+        {
+            for alternative in match_or.patterns.iter().take(current) {
+                if let Ok(pattern) = PatternPredicateKind::from_ast(alternative, resolve_expr) {
+                    remaining_ty =
+                        pattern_binding_fallthrough_type(db, &env, &pattern, remaining_ty);
+                }
+            }
+        }
+
+        values
             .into_iter()
             .map(|ty| MatchCaseCompletion {
                 label: ty
