@@ -1,20 +1,17 @@
-use std::sync::LazyLock;
-
-use anyhow::{Result, anyhow};
-use libcst_native::{Arg, Expression};
-use regex::Regex;
+use anyhow::{Result, anyhow, ensure};
+use libcst_native::Arg;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::{self as ast, Expr};
 use ruff_python_codegen::Stylist;
-use ruff_text_size::Ranged;
+use ruff_python_literal::format::{FormatPart, FormatString};
+use ruff_python_parser::parse_expression;
+use ruff_text_size::{Ranged, TextRange};
 
 use crate::Locator;
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
-use crate::cst::matchers::{
-    match_attribute, match_call_mut, match_expression, transform_expression_text,
-};
+use crate::cst::matchers::{match_call_mut, match_expression, transform_expression_text};
 use crate::fix::codemods::CodegenStylist;
 use crate::rules::pyflakes::format::FormatSummary;
 use crate::{Edit, Fix, FixAvailability, Violation};
@@ -121,8 +118,14 @@ pub(crate) fn unnecessary_positional_str_format_indices(
     let mut diagnostic =
         checker.report_diagnostic(UnnecessaryPositionalStrFormatIndices, call.range());
     diagnostic.try_set_fix(|| {
-        generate_call(call, arguments, checker.locator(), checker.stylist())
-            .map(|suggestion| Fix::unsafe_edit(Edit::range_replacement(suggestion, call.range())))
+        generate_call(
+            call,
+            arguments,
+            &summary.indices,
+            checker.locator(),
+            checker.stylist(),
+        )
+        .map(|suggestion| Fix::unsafe_edit(Edit::range_replacement(suggestion, call.range())))
     });
 }
 
@@ -131,52 +134,61 @@ fn is_sequential(indices: &[usize]) -> bool {
     indices.iter().enumerate().all(|(idx, value)| idx == *value)
 }
 
-static FORMAT_SPECIFIER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?x)
-            (?P<prefix>
-                ^|[^{]|(?:\{{2})+  # preceded by nothing, a non-brace, or an even number of braces
-            )
-            \{                     # opening curly brace
-                (?P<int>\d+)       # followed by any integer
-                (?P<fmt>.*?)       # followed by any text
-            }                      # followed by a closing brace
-        ",
-    )
-    .unwrap()
-});
-
-/// Remove the explicit positional indices from a format string.
-fn remove_specifiers<'a>(value: &mut Expression<'a>, arena: &'a typed_arena::Arena<String>) {
-    match value {
-        Expression::SimpleString(expr) => {
-            expr.value = arena.alloc(
-                FORMAT_SPECIFIER
-                    .replace_all(expr.value, "$prefix{$fmt}")
-                    .to_string(),
+/// Remove positional indices without re-serializing the other format text.
+fn remove_indices(text: &str, is_raw: bool, indices: &mut Vec<usize>) -> Result<String> {
+    let mut output = String::with_capacity(text.len());
+    for part in FormatString::iter_parts(text, is_raw) {
+        let (part, source) = part?;
+        if let FormatPart::Field { field_name, .. } = part {
+            let index = field_name.split(['.', '[']).next().unwrap_or_default();
+            ensure!(
+                index.bytes().all(|byte| byte.is_ascii_digit()),
+                "Expected an explicit positional index"
             );
+            indices.push(index.parse()?);
+            output.push('{');
+            output.push_str(&source[1 + index.len()..]);
+        } else {
+            output.push_str(source);
         }
-        Expression::ConcatenatedString(expr) => {
-            let mut stack = vec![&mut expr.left, &mut expr.right];
-            while let Some(string) = stack.pop() {
-                match string.as_mut() {
-                    libcst_native::String::Simple(string) => {
-                        string.value = arena.alloc(
-                            FORMAT_SPECIFIER
-                                .replace_all(string.value, "$prefix{$fmt}")
-                                .to_string(),
-                        );
-                    }
-                    libcst_native::String::Concatenated(string) => {
-                        stack.push(&mut string.left);
-                        stack.push(&mut string.right);
-                    }
-                    libcst_native::String::Formatted(_) | libcst_native::String::Templated(_) => {}
-                }
-            }
-        }
-        _ => {}
     }
+    Ok(output)
+}
+
+/// Rewrite a single Python string token, keeping its prefix, quotes and escapes.
+fn rewrite_literal(
+    literal: &ast::StringLiteral,
+    locator: &Locator,
+    indices: &mut Vec<usize>,
+) -> Result<String> {
+    let range = literal.content_range();
+    let source = locator.slice(range);
+    // Parse each token independently: a field or an escaped brace pair split across
+    // tokens cannot be rewritten by editing the tokens in isolation.
+    let rewritten = remove_indices(literal.as_str(), true, indices)?;
+    let mut output = String::with_capacity(literal.range().len().to_usize());
+    output.push_str(locator.slice(TextRange::new(literal.start(), range.start())));
+    if source == literal.as_str() {
+        output.push_str(&rewritten);
+    } else {
+        output.push_str(&remove_indices(
+            source,
+            literal.flags.prefix().is_raw(),
+            &mut Vec::new(),
+        )?);
+    }
+    output.push_str(locator.slice(TextRange::new(range.end(), literal.end())));
+
+    if source != literal.as_str() {
+        // Python escapes can themselves produce braces or digits. Only keep the
+        // source edit if it makes the intended change to the decoded string.
+        let parsed = parse_expression(&output)?;
+        ensure!(
+            matches!(&*parsed.syntax().body, Expr::StringLiteral(value) if value.value == *rewritten),
+            "Could not remove positional indices from the string source"
+        );
+    }
+    Ok(output)
 }
 
 /// Return the corrected argument vector.
@@ -217,32 +229,36 @@ enum Arguments<'a> {
 fn generate_call(
     call: &ast::ExprCall,
     arguments: Arguments,
+    expected_indices: &[usize],
     locator: &Locator,
     stylist: &Stylist,
 ) -> Result<String> {
-    let source_code = locator.slice(call);
+    let Expr::Attribute(attribute) = call.func.as_ref() else {
+        return Err(anyhow!("Expected a .format call"));
+    };
+    let Expr::StringLiteral(string) = attribute.value.as_ref() else {
+        return Err(anyhow!("Expected a string literal"));
+    };
 
-    let output = transform_expression_text(source_code, |source_code| {
-        let mut expression = match_expression(&source_code)?;
-
-        // Fix the call arguments.
-        let call = match_call_mut(&mut expression)?;
-        if let Arguments::Reorder(order) = arguments {
-            call.args = generate_arguments(&call.args, order)?;
-        }
-
-        // Fix the string itself.
-        let item = match_attribute(&mut call.func)?;
-        let arena = typed_arena::Arena::new();
-        remove_specifiers(&mut item.value, &arena);
-
-        Ok(expression.codegen_stylist(stylist))
-    })?;
-
-    // Ex) `'{' '0}'.format(1)`
-    if output == source_code {
-        return Err(anyhow!("Unable to identify format literals"));
+    let mut indices = Vec::with_capacity(expected_indices.len());
+    let mut output = String::with_capacity(call.range().len().to_usize());
+    let mut start = call.start();
+    for literal in &string.value {
+        output.push_str(locator.slice(TextRange::new(start, literal.start())));
+        output.push_str(&rewrite_literal(literal, locator, &mut indices)?);
+        start = literal.end();
     }
+    output.push_str(locator.slice(TextRange::new(start, call.end())));
+    ensure!(indices == expected_indices, "Unexpected positional indices");
 
-    Ok(output)
+    if let Arguments::Reorder(order) = arguments {
+        transform_expression_text(&output, |source_code| {
+            let mut expression = match_expression(&source_code)?;
+            let call = match_call_mut(&mut expression)?;
+            call.args = generate_arguments(&call.args, order)?;
+            Ok(expression.codegen_stylist(stylist))
+        })
+    } else {
+        Ok(output)
+    }
 }

@@ -1,7 +1,7 @@
 use crate::fix::codemods::CodegenStylist;
 use anyhow::{Result, bail};
 use libcst_native::{
-    Arg, Attribute, Call, Comparison, CompoundStatement, Dict, Expression, FormattedString,
+    Arg, Call, Comparison, CompoundStatement, Dict, Expression, FormattedString,
     FormattedStringContent, FormattedStringExpression, FunctionDef, GeneratorExp, If, Import,
     ImportAlias, ImportFrom, ImportNames, IndentedBlock, Lambda, LazyImport, LazyImportFrom,
     ListComp, Module, NameOrAttribute, SmallStatement, Statement, Suite, Tuple, With,
@@ -99,16 +99,6 @@ pub(crate) fn match_dict<'a, 'b>(expression: &'a mut Expression<'b>) -> Result<&
         Ok(dict)
     } else {
         bail!("Expected Expression::Dict")
-    }
-}
-
-pub(crate) fn match_attribute<'a, 'b>(
-    expression: &'a mut Expression<'b>,
-) -> Result<&'a mut Attribute<'b>> {
-    if let Expression::Attribute(attribute) = expression {
-        Ok(attribute)
-    } else {
-        bail!("Expected Expression::Attribute")
     }
 }
 

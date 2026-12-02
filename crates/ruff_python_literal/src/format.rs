@@ -699,22 +699,36 @@ impl FormatString {
         })
     }
 
-    fn parse(text: &str, is_raw: bool) -> Result<Self, FormatParseError> {
-        let mut cur_text: &str = text;
-        let mut parts: Vec<FormatPart> = Vec::new();
-        while !cur_text.is_empty() {
-            // Try to parse both literals and bracketed format parts until we
-            // run out of text
-            cur_text = FormatString::parse_literal(cur_text, is_raw)
-                .or_else(|_| FormatString::parse_spec(cur_text, AllowPlaceholderNesting::Yes))
-                .map(|(part, new_text)| {
-                    parts.push(part);
-                    new_text
-                })?;
-        }
-        Ok(FormatString {
-            format_parts: parts,
+    /// Iterate over format parts and the original text each part consumed.
+    ///
+    /// Set `is_raw` to `true` for raw literals or already-decoded text, where
+    /// `\N{...}` should not be treated as a Python string escape.
+    pub fn iter_parts(
+        mut text: &str,
+        is_raw: bool,
+    ) -> impl Iterator<Item = Result<(FormatPart, &str), FormatParseError>> {
+        std::iter::from_fn(move || {
+            if text.is_empty() {
+                return None;
+            }
+            Some(
+                Self::parse_literal(text, is_raw)
+                    .or_else(|_| Self::parse_spec(text, AllowPlaceholderNesting::Yes))
+                    .map(|(part, remaining)| {
+                        let source = &text[..text.len() - remaining.len()];
+                        text = remaining;
+                        (part, source)
+                    })
+                    .inspect_err(|_| text = ""),
+            )
         })
+    }
+
+    fn parse(text: &str, is_raw: bool) -> Result<Self, FormatParseError> {
+        let format_parts = Self::iter_parts(text, is_raw)
+            .map(|result| result.map(|(part, _)| part))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { format_parts })
     }
 }
 

@@ -486,10 +486,276 @@ UP030 [*] Use implicit references for positional format fields
 64 |
 65 | "{{{0}}}".format(123)
    | ^^^^^^^^^^^^^^^^^^^^^
+66 |
+67 | # Adjacent fields, including conversions, format specs, and field access.
+   |
 help: Remove explicit positional indices
    |
 64 |
    - "{{{0}}}".format(123)
 65 + "{{{}}}".format(123)
+66 |
    |
 note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:68:1
+   |
+67 | # Adjacent fields, including conversions, format specs, and field access.
+68 | r"{0}{1}".format(x, y)
+   | ^^^^^^^^^^^^^^^^^^^^^^
+69 | "{0}{1}{2}".format(a, b, c)
+70 | "{0!r}{1:.2f}".format(x, y)
+   |
+help: Remove explicit positional indices
+   |
+67 | # Adjacent fields, including conversions, format specs, and field access.
+   - r"{0}{1}".format(x, y)
+68 + r"{}{}".format(x, y)
+69 | "{0}{1}{2}".format(a, b, c)
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:69:1
+   |
+67 | # Adjacent fields, including conversions, format specs, and field access.
+68 | r"{0}{1}".format(x, y)
+69 | "{0}{1}{2}".format(a, b, c)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+70 | "{0!r}{1:.2f}".format(x, y)
+71 | "{0[0]}{1.attr}".format(x, y)
+   |
+help: Remove explicit positional indices
+   |
+68 | r"{0}{1}".format(x, y)
+   - "{0}{1}{2}".format(a, b, c)
+69 + "{}{}{}".format(a, b, c)
+70 | "{0!r}{1:.2f}".format(x, y)
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:70:1
+   |
+68 | r"{0}{1}".format(x, y)
+69 | "{0}{1}{2}".format(a, b, c)
+70 | "{0!r}{1:.2f}".format(x, y)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+71 | "{0[0]}{1.attr}".format(x, y)
+72 | "{1}{0}".format(a, b)
+   |
+help: Remove explicit positional indices
+   |
+69 | "{0}{1}{2}".format(a, b, c)
+   - "{0!r}{1:.2f}".format(x, y)
+70 + "{!r}{:.2f}".format(x, y)
+71 | "{0[0]}{1.attr}".format(x, y)
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:71:1
+   |
+69 | "{0}{1}{2}".format(a, b, c)
+70 | "{0!r}{1:.2f}".format(x, y)
+71 | "{0[0]}{1.attr}".format(x, y)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+72 | "{1}{0}".format(a, b)
+73 | """{0:
+   |
+help: Remove explicit positional indices
+   |
+70 | "{0!r}{1:.2f}".format(x, y)
+   - "{0[0]}{1.attr}".format(x, y)
+71 + "{[0]}{.attr}".format(x, y)
+72 | "{1}{0}".format(a, b)
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:72:1
+   |
+70 | "{0!r}{1:.2f}".format(x, y)
+71 | "{0[0]}{1.attr}".format(x, y)
+72 | "{1}{0}".format(a, b)
+   | ^^^^^^^^^^^^^^^^^^^^^
+73 | """{0:
+74 | >5}{1}""".format(a, b)
+   |
+help: Remove explicit positional indices
+   |
+71 | "{0[0]}{1.attr}".format(x, y)
+   - "{1}{0}".format(a, b)
+72 + "{}{}".format(b, a)
+73 | """{0:
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:73:1
+   |
+71 |   "{0[0]}{1.attr}".format(x, y)
+72 |   "{1}{0}".format(a, b)
+73 | / """{0:
+74 | | >5}{1}""".format(a, b)
+   | |______________________^
+75 |
+76 |   # Escaped braces next to fields must stay literal.
+   |
+help: Remove explicit positional indices
+   |
+72 | "{1}{0}".format(a, b)
+   - """{0:
+   - >5}{1}""".format(a, b)
+73 + """{:
+74 + >5}{}""".format(a, b)
+75 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:77:1
+   |
+76 | # Escaped braces next to fields must stay literal.
+77 | "{{{0}}}{{{1}}}".format(x, y)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+78 | "{{0}}{0}{1}".format(x, y)
+79 | "{0}{{1}}{1}".format(x, y)
+   |
+help: Remove explicit positional indices
+   |
+76 | # Escaped braces next to fields must stay literal.
+   - "{{{0}}}{{{1}}}".format(x, y)
+77 + "{{{}}}{{{}}}".format(x, y)
+78 | "{{0}}{0}{1}".format(x, y)
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:78:1
+   |
+76 | # Escaped braces next to fields must stay literal.
+77 | "{{{0}}}{{{1}}}".format(x, y)
+78 | "{{0}}{0}{1}".format(x, y)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+79 | "{0}{{1}}{1}".format(x, y)
+   |
+help: Remove explicit positional indices
+   |
+77 | "{{{0}}}{{{1}}}".format(x, y)
+   - "{{0}}{0}{1}".format(x, y)
+78 + "{{0}}{}{}".format(x, y)
+79 | "{0}{{1}}{1}".format(x, y)
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:79:1
+   |
+77 | "{{{0}}}{{{1}}}".format(x, y)
+78 | "{{0}}{0}{1}".format(x, y)
+79 | "{0}{{1}}{1}".format(x, y)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+80 |
+81 | # Preserve implicit concatenation, and don't partially fix split fields.
+   |
+help: Remove explicit positional indices
+   |
+78 | "{{0}}{0}{1}".format(x, y)
+   - "{0}{{1}}{1}".format(x, y)
+79 + "{}{{1}}{}".format(x, y)
+80 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:82:1
+   |
+81 | # Preserve implicit concatenation, and don't partially fix split fields.
+82 | "{0}" "{1}".format(a, b)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+83 | "{0}{1}" "{2}{3}".format(a, b, c, d)
+84 | "{0}{" "1}".format(a, b)
+   |
+help: Remove explicit positional indices
+   |
+81 | # Preserve implicit concatenation, and don't partially fix split fields.
+   - "{0}" "{1}".format(a, b)
+82 + "{}" "{}".format(a, b)
+83 | "{0}{1}" "{2}{3}".format(a, b, c, d)
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:83:1
+   |
+81 | # Preserve implicit concatenation, and don't partially fix split fields.
+82 | "{0}" "{1}".format(a, b)
+83 | "{0}{1}" "{2}{3}".format(a, b, c, d)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+84 | "{0}{" "1}".format(a, b)
+85 | "{1}{" "0}".format(a, b)
+   |
+help: Remove explicit positional indices
+   |
+82 | "{0}" "{1}".format(a, b)
+   - "{0}{1}" "{2}{3}".format(a, b, c, d)
+83 + "{}{}" "{}{}".format(a, b, c, d)
+84 | "{0}{" "1}".format(a, b)
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 Use implicit references for positional format fields
+  --> UP030_0.py:84:1
+   |
+82 | "{0}" "{1}".format(a, b)
+83 | "{0}{1}" "{2}{3}".format(a, b, c, d)
+84 | "{0}{" "1}".format(a, b)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+85 | "{1}{" "0}".format(a, b)
+86 | "{{0}" "}{0}{1}".format(a, b)
+   |
+help: Remove explicit positional indices
+
+UP030 Use implicit references for positional format fields
+  --> UP030_0.py:85:1
+   |
+83 | "{0}{1}" "{2}{3}".format(a, b, c, d)
+84 | "{0}{" "1}".format(a, b)
+85 | "{1}{" "0}".format(a, b)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+86 | "{{0}" "}{0}{1}".format(a, b)
+   |
+help: Remove explicit positional indices
+
+UP030 Use implicit references for positional format fields
+  --> UP030_0.py:86:1
+   |
+84 | "{0}{" "1}".format(a, b)
+85 | "{1}{" "0}".format(a, b)
+86 | "{{0}" "}{0}{1}".format(a, b)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+87 |
+88 | # The braces can also come from Python string escapes.
+   |
+help: Remove explicit positional indices
+
+UP030 Use implicit references for positional format fields
+  --> UP030_0.py:89:1
+   |
+88 | # The braces can also come from Python string escapes.
+89 | "\x7b0}{1}".format(a, b)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+90 | "\x7b{1}}{0}".format(a)
+   |
+help: Remove explicit positional indices
+
+UP030 Use implicit references for positional format fields
+  --> UP030_0.py:90:1
+   |
+88 | # The braces can also come from Python string escapes.
+89 | "\x7b0}{1}".format(a, b)
+90 | "\x7b{1}}{0}".format(a)
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices

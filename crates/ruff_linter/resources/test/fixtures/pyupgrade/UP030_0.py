@@ -63,3 +63,28 @@ kwargs = {x: x for x in range(10)}
 r"\d{{1,2}} {0}".format(42)
 
 "{{{0}}}".format(123)
+
+# Adjacent fields, including conversions, format specs, and field access.
+r"{0}{1}".format(x, y)
+"{0}{1}{2}".format(a, b, c)
+"{0!r}{1:.2f}".format(x, y)
+"{0[0]}{1.attr}".format(x, y)
+"{1}{0}".format(a, b)
+"""{0:
+>5}{1}""".format(a, b)
+
+# Escaped braces next to fields must stay literal.
+"{{{0}}}{{{1}}}".format(x, y)
+"{{0}}{0}{1}".format(x, y)
+"{0}{{1}}{1}".format(x, y)
+
+# Preserve implicit concatenation, and don't partially fix split fields.
+"{0}" "{1}".format(a, b)
+"{0}{1}" "{2}{3}".format(a, b, c, d)
+"{0}{" "1}".format(a, b)
+"{1}{" "0}".format(a, b)
+"{{0}" "}{0}{1}".format(a, b)
+
+# The braces can also come from Python string escapes.
+"\x7b0}{1}".format(a, b)
+"\x7b{1}}{0}".format(a)
