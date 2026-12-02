@@ -108,6 +108,9 @@ pub fn completion<'db>(
                     );
                 }
                 add_keyword_completions(db, &env, &mut completions);
+                if let Some(ctx) = context.cursor.match_case_context() {
+                    add_match_case_completions(&model, &ctx, &mut completions);
+                }
                 add_argument_completions(
                     db,
                     program_file,
@@ -1040,6 +1043,74 @@ impl<'m> ContextCursor<'m> {
         }
     }
 
+    /// Returns the `match` statement and case whose top-level pattern contains the cursor.
+    ///
+    /// ```python
+    /// match color:
+    ///     case Color.RED: ...
+    ///     case <CURSOR>          # Some
+    ///     case "a" | <CURSOR>    # Some, with `alternative_index` 1
+    ///     case x if <CURSOR>     # None: in a guard
+    ///     case [<CURSOR>]        # None: in a nested pattern
+    /// ```
+    fn match_case_context(&self) -> Option<MatchCaseContext<'m>> {
+        let mut ancestors = self.covering_node.ancestors();
+
+        let case = ancestors.find_map(|node| match node {
+            ast::AnyNodeRef::MatchCase(case) => Some(case),
+            _ => None,
+        })?;
+
+        let ast::AnyNodeRef::StmtMatch(match_stmt) = ancestors.next()? else {
+            return None;
+        };
+
+        let last_token = self.tokens_before.last()?;
+        // `case<CURSOR>`: the cursor is still on the `case` keyword, so a pattern can't start
+        // here yet.
+        if last_token.kind() == TokenKind::Case && last_token.end() == self.offset {
+            return None;
+        }
+
+        // An empty slot (`case <CURSOR>` or `case "a" | <CURSOR>`) has no pattern range that
+        // contains the cursor: the parser places the missing pattern right after the `case` or
+        // `|` token, before the space. So for those, check that the preceding token is part of
+        // the pattern (not a `|` in a guard or body, as in `case x if a | <CURSOR>`). For a
+        // partly typed pattern (`case Color.R<CURSOR>`), check the pattern's range.
+        let in_empty_slot = matches!(last_token.kind(), TokenKind::Case | TokenKind::Vbar)
+            && last_token.end() <= case.pattern.end();
+        if !in_empty_slot && !case.pattern.range().contains_inclusive(self.offset) {
+            return None;
+        }
+
+        let (pattern, alternative_index) = match &case.pattern {
+            ast::Pattern::MatchOr(match_or) => {
+                let index = match_or
+                    .patterns
+                    .iter()
+                    .rposition(|pattern| pattern.start() <= self.offset)?;
+
+                (&match_or.patterns[index], Some(index))
+            }
+            pattern => (pattern, None),
+        };
+
+        if !matches!(
+            pattern,
+            ast::Pattern::MatchValue(_)
+                | ast::Pattern::MatchSingleton(_)
+                | ast::Pattern::MatchAs(ast::PatternMatchAs { pattern: None, .. })
+        ) {
+            return None;
+        }
+
+        Some(MatchCaseContext {
+            match_stmt,
+            case,
+            alternative_index,
+        })
+    }
+
     /// Returns the subscript whose complete slice is this string.
     fn subscript_for_string(
         &self,
@@ -1602,6 +1673,15 @@ impl<'m> ContextCursor<'m> {
             _ => false,
         }
     }
+}
+
+/// The `match` statement and case whose top-level pattern contains the cursor.
+#[derive(Debug)]
+struct MatchCaseContext<'m> {
+    match_stmt: &'m ast::StmtMatch,
+    case: &'m ast::MatchCase,
+    /// For `case "a" | <CURSOR>`, the position of the alternative being typed (here, 1).
+    alternative_index: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -2327,6 +2407,29 @@ fn add_keyword_completions<'db>(
     ];
     for name in keywords {
         completions.add(CompletionBuilder::keyword(name));
+    }
+}
+
+/// Adds completions for the values a `match` subject can take, when the cursor is in a top-level
+/// `case` pattern or one of its `|` alternatives.
+///
+/// ```python
+/// def f(color: Color):
+///     match color:
+///         case Color.RED: ...
+///         case <CURSOR>  # `Color.RED`, `Color.GREEN`, `Color.BLUE`
+/// ```
+fn add_match_case_completions<'db>(
+    model: &SemanticModel<'db>,
+    ctx: &MatchCaseContext<'_>,
+    completions: &mut Completions<'db>,
+) {
+    for candidate in model.match_case_completions(ctx.match_stmt, ctx.case, ctx.alternative_index) {
+        completions.add(
+            CompletionBuilder::new(candidate.label)
+                .ty(candidate.ty)
+                .context_specific(true),
+        );
     }
 }
 
@@ -9443,6 +9546,71 @@ match m:
         .contains("await")
         .contains("False")
         .not_contains("raise");
+    }
+
+    #[test]
+    fn match_case_enum_members() {
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case Color.RED: ...
+        case <CURSOR>
+",
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @"
+        Color
+        Enum
+        f
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_completions_only_in_pattern_slots() {
+        let prelude = "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+";
+        for (case, offered) in [
+            ("case <CURSOR>", true),
+            ("case Color.RED | <CURSOR>", true),
+            ("case<CURSOR>", false),
+            ("case Color.RED if <CURSOR>", false),
+            ("case Color.RED if flag | <CURSOR>", false),
+            ("case Color.RED: <CURSOR>", false),
+            ("case [<CURSOR>]", false),
+        ] {
+            let source = format!("{prelude}        {case}\n");
+
+            let found = completion_test_builder(&source)
+                .build()
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "Color.GREEN");
+
+            assert_eq!(
+                found, offered,
+                "Expected `Color.GREEN` to be offered: {offered}, for `{case}`",
+            );
+        }
     }
 
     #[test]

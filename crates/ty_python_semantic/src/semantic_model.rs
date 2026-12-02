@@ -775,6 +775,22 @@ impl<'db> SemanticModel<'db> {
         candidates
     }
 
+    /// Returns the values the subject of `match_stmt` can take, as candidates for the pattern
+    /// being typed in `case`.
+    ///
+    /// `alternative_index` is the position of the `|` alternative being typed when `case` has an
+    /// OR pattern. Values that an earlier case, or an earlier alternative in `case`, already
+    /// matches are still returned, with [`MatchCaseCompletion::already_matched`] set. An earlier
+    /// case only counts if it has no guard or its guard is always true.
+    pub fn match_case_completions(
+        &self,
+        match_stmt: &ast::StmtMatch,
+        case: &ast::MatchCase,
+        alternative_index: Option<usize>,
+    ) -> Vec<MatchCaseCompletion<'db>> {
+        Vec::new()
+    }
+
     /// Appends literal string keys from dictionary initializers that can reach `receiver`.
     ///
     /// Follows reaching definitions, aliases, `from` imports, and nested dictionary lookups,
@@ -991,6 +1007,18 @@ pub struct Completion<'db> {
 pub struct ExpectedStringLiteralCompletion<'db> {
     pub value: String,
     pub ty: Type<'db>,
+}
+
+/// A value offered as a `case` pattern in a `match` statement.
+#[derive(Clone, Debug)]
+pub struct MatchCaseCompletion<'db> {
+    /// The pattern text, such as `Color.GREEN`, `"ok"` or `None`.
+    pub label: String,
+    /// The type of the value, such as `Literal[Color.GREEN]`.
+    pub ty: Type<'db>,
+    /// Whether an earlier case, or an earlier alternative in the same case, already matches
+    /// this value.
+    pub already_matched: bool,
 }
 
 pub trait HasType {

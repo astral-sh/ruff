@@ -303,6 +303,15 @@ pub enum PatternPredicateKind<'db> {
     Star(Option<Name>),
 }
 
+impl<'db> PatternPredicateKind<'db> {
+    pub fn from_ast<E>(
+        pattern: &ast::Pattern,
+        resolve_expr: &mut impl FnMut(&ast::Expr) -> Result<Expression<'db>, E>,
+    ) -> Result<Self, E> {
+        todo!()
+    }
+}
+
 #[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct PatternPredicate<'db> {
     #[returns(copy)]
