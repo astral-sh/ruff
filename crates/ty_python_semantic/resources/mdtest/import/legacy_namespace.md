@@ -132,10 +132,7 @@ reveal_type(airflow_version)  # revealed: Literal["3.2.0"]
 reveal_type(amazon_provider_version)  # revealed: Literal["9.15.0"]
 ```
 
-## `from pkgutil import extend_path`
-
-When both initializers extend the package path, ty finds submodules under both search roots. An
-initializer can import `extend_path` under an alias and call it after unrelated simple statements.
+## `from pkgutil import extend_path` with and without an alias
 
 ```toml
 [environment]
