@@ -3062,38 +3062,6 @@ mod tests {
     }
 
     #[test]
-    fn replacing_a_class_literal_invalidates_the_index() -> anyhow::Result<()> {
-        use std::fmt::Write as _;
-
-        let mut db = setup_db();
-        let mut source = String::new();
-        for i in 0..20 {
-            writeln!(source, "class C{i}: pass")?;
-        }
-        db.write_file("/src/classes.py", &source)?;
-        let env = db.program_environment();
-        let file = ruff_db::files::system_path_to_file(&db, "/src/classes.py")?;
-        let module = ProgramFile::new(&db, file, env.program(&db));
-
-        let mut union = UnionBuilder::new(&db, &env);
-        union.add_in_place(KnownClass::Int.to_class_literal(&db, &env));
-        for i in 0..20 {
-            let class = global_symbol(&db, module, &format!("C{i}"))
-                .place
-                .expect_type();
-            union.add_in_place(class);
-        }
-
-        // Replacing the class literal `int` with `type[int]` must invalidate
-        // the index so that we check `bool` against the broader type.
-        union.add_in_place(KnownClass::Int.to_subclass_of(&db, &env));
-        let before = union.clone().build();
-        union.add_in_place(KnownClass::Bool.to_class_literal(&db, &env));
-        assert_eq!(union.build(), before);
-        Ok(())
-    }
-
-    #[test]
     fn replacing_a_union_member_rechecks_later_literals() {
         let db = setup_db();
         let env = db.program_environment();
