@@ -2841,8 +2841,9 @@ impl<'db> Bindings<'db> {
                             overload.set_return_type(Type::DataclassTransformer(params));
                         }
 
-                        Some(KnownFunction::Unpack) => {
-                            let [Some(format), Some(_buffer)] = overload.parameter_types() else {
+                        Some(KnownFunction::Unpack | KnownFunction::UnpackFrom) => {
+                            let [Some(format), Some(_buffer), ..] = overload.parameter_types()
+                            else {
                                 continue;
                             };
 

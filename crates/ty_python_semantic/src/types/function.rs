@@ -2467,6 +2467,8 @@ pub enum KnownFunction {
     RevealMro,
     /// `struct.unpack`
     Unpack,
+    /// `struct.unpack_from`
+    UnpackFrom,
     /// `types.new_class`
     NewClass,
 }
@@ -2569,7 +2571,7 @@ impl KnownFunction {
             | Self::RevealMro
             | Self::AllMembers => module.is_ty_extensions_internal(),
             Self::ImportModule => module.is_importlib(),
-            Self::Unpack => {
+            Self::Unpack | Self::UnpackFrom => {
                 matches!(module, KnownModule::Struct)
             }
             Self::NewClass => {
@@ -2685,7 +2687,7 @@ pub(crate) mod tests {
                 KnownFunction::ImportModule => KnownModule::ImportLib,
                 KnownFunction::NamedTuple => KnownModule::Collections,
                 KnownFunction::TotalOrdering => KnownModule::Functools,
-                KnownFunction::Unpack => KnownModule::Struct,
+                KnownFunction::Unpack | KnownFunction::UnpackFrom => KnownModule::Struct,
                 KnownFunction::NewClass => KnownModule::Types,
             };
 
