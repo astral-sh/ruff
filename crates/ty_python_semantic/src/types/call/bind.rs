@@ -3629,7 +3629,7 @@ impl ParameterCoverage {
         };
         match ty.resolve_type_alias(db) {
             Type::Union(union) if union.has_aliases(db) => {
-                union.for_each_expanded_element(db, add_arm)
+                union.for_each_expanded_element(db, add_arm);
             }
             Type::Union(union) => union.elements(db).iter().copied().for_each(add_arm),
             ty => add_arm(ty),

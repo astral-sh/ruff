@@ -1718,38 +1718,6 @@ fn benchmark_paramspec_bounded_overloads(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[paramspec_bounded_overloads]", &code);
 }
 
-/// The empty list alternates between `list[int]` and `list[str]`. Each new context can
-/// reuse the fact that earlier overloads exclude a plain object in the first position.
-fn benchmark_overload_filtering(criterion: &mut Criterion) {
-    let overloads = (0..384)
-        .map(|i| {
-            let item = if i % 2 == 0 { "int" } else { "str" };
-            format!("@overload\n        def f(x: Number, items: list[{item}], tag: Literal[{i}]) -> int: ...")
-        })
-        .join("\n        ");
-    let code = format!(
-        "
-        from typing import Any, Literal, SupportsComplex, SupportsFloat, SupportsIndex, SupportsInt, overload
-
-        Number = SupportsFloat | SupportsInt | SupportsComplex | SupportsIndex
-
-        {overloads}
-        @overload
-        def f(x: object, items: object, tag: object) -> object: ...
-        def f(x: object, items: object, tag: object) -> object:
-            return 0
-
-        def check(x: Any, tag: Any):
-            f(x, [], tag)
-        "
-    );
-    benchmark_micro_case(
-        criterion,
-        "ty_micro[overload_filtering_alternating_contexts]",
-        &code,
-    );
-}
-
 /// Regression benchmark for many precise arguments flowing into one variadic parameter.
 ///
 /// The declared type is intentionally non-gradual, so argument checks still run. The important
@@ -3323,7 +3291,6 @@ criterion_group!(
     benchmark_async_context_manager_recursive_protocol,
     benchmark_list_of_generic_callable,
     benchmark_paramspec_bounded_overloads,
-    benchmark_overload_filtering,
     benchmark_vararg_parameter_type_accumulation,
     benchmark_typed_dict_get_large_literal_union,
     benchmark_dict_literal_union_context,
