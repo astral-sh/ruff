@@ -78,23 +78,7 @@ impl<'db> VarianceTerm<'db> {
     }
 
     /// Evaluate an expression using declared variance at protocol-parameter references.
-    #[inline]
     pub(crate) fn evaluate(self, db: &'db dyn Db) -> TypeVarVariance {
-        // Long chains of generic classes often alternate between a direct
-        // reference from a specialization and a reference with a fixed polarity
-        // from a field. Avoid keeping a recursive expression frame for each link.
-        match self {
-            Self::Constant(variance) => return variance,
-            Self::Variable(variable) => return variable.effective_variance(db),
-            Self::Compose(product) => {
-                if let Self::Constant(polarity) = product.left(db)
-                    && let Self::Variable(variable) = product.right(db)
-                {
-                    return polarity.compose_thunk(|| variable.effective_variance(db));
-                }
-            }
-            Self::Join(_) => {}
-        }
         self.evaluate_with(db, &mut |variable| variable.effective_variance(db))
     }
 
