@@ -734,25 +734,16 @@ enum MemberKey<'db> {
     Module(Type<'db>),
     TypedDict(Type<'db>),
     Method(FunctionLiteral<'db>),
-    TaggedTuple(StringLiteralType<'db>),
 }
 
 impl<'db> MemberKey<'db> {
-    /// Return the identity or literal tag used by the pairwise checks below.
+    /// Return the identity used by the pairwise checks below.
     fn of(db: &'db dyn Db, ty: Type<'db>) -> Option<Self> {
         match ty {
             Type::ClassLiteral(_) => Some(Self::Class(ty)),
             Type::ModuleLiteral(_) => Some(Self::Module(ty)),
             Type::TypedDict(_) => Some(Self::TypedDict(ty)),
             Type::BoundMethod(method) => Some(Self::Method(method.function(db)?.literal(db))),
-            Type::NominalInstance(_) => {
-                let tuple = ty.exact_tuple_instance_spec(db)?;
-                let first = tuple.as_fixed_length()?.elements_slice().first()?;
-                match first.as_literal_value_kind()? {
-                    LiteralValueTypeKind::String(tag) => Some(Self::TaggedTuple(tag)),
-                    _ => None,
-                }
-            }
             _ => None,
         }
     }
@@ -3071,28 +3062,35 @@ mod tests {
     }
 
     #[test]
-    fn replacing_a_tagged_tuple_invalidates_the_index() {
-        let db = setup_db();
+    fn replacing_a_class_literal_invalidates_the_index() -> anyhow::Result<()> {
+        use std::fmt::Write as _;
+
+        let mut db = setup_db();
+        let mut source = String::new();
+        for i in 0..20 {
+            writeln!(source, "class C{i}: pass")?;
+        }
+        db.write_file("/src/classes.py", &source)?;
         let env = db.program_environment();
-        let int = KnownClass::Int.to_instance(&db, &env);
-        let str_ty = KnownClass::Str.to_instance(&db, &env);
-        let pair = |tag, value| Type::heterogeneous_tuple(&db, &env, [tag, value]);
+        let file = ruff_db::files::system_path_to_file(&db, "/src/classes.py")?;
+        let module = ProgramFile::new(&db, file, env.program(&db));
 
         let mut union = UnionBuilder::new(&db, &env);
-        union.add_in_place(pair(Type::string_literal(&db, "first"), int));
+        union.add_in_place(KnownClass::Int.to_class_literal(&db, &env));
         for i in 0..20 {
-            union.add_in_place(pair(
-                Type::string_literal(&db, format!("tag{i}").as_str()),
-                str_ty,
-            ));
+            let class = global_symbol(&db, module, &format!("C{i}"))
+                .place
+                .expect_type();
+            union.add_in_place(class);
         }
 
-        // This replaces only the first tuple. A new tag must still be checked
-        // against its replacement, which accepts every string.
-        union.add_in_place(pair(str_ty, int));
+        // Replacing the class literal `int` with `type[int]` must invalidate
+        // the index so that we check `bool` against the broader type.
+        union.add_in_place(KnownClass::Int.to_subclass_of(&db, &env));
         let before = union.clone().build();
-        union.add_in_place(pair(Type::string_literal(&db, "new"), int));
+        union.add_in_place(KnownClass::Bool.to_class_literal(&db, &env));
         assert_eq!(union.build(), before);
+        Ok(())
     }
 
     #[test]
