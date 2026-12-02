@@ -2,6 +2,7 @@ use crate::Db;
 use crate::files::{File, system_path_to_file, vendored_path_to_file};
 use crate::system::{SystemPath, SystemPathBuf, SystemVirtualPath, SystemVirtualPathBuf};
 use crate::vendored::{VendoredPath, VendoredPathBuf};
+use ruff_python_ast::PySourceType;
 use std::fmt::{Display, Formatter};
 
 /// Path to a file.
@@ -90,6 +91,16 @@ impl FilePath {
             FilePath::Vendored(path) => vendored_path_to_file(db, path).ok(),
             FilePath::SystemVirtual(_) => None,
         }
+    }
+
+    /// Returns the source type implied by the path, without editor overrides.
+    pub fn source_type(&self) -> PySourceType {
+        let extension = match self {
+            FilePath::System(path) => path.extension(),
+            FilePath::SystemVirtual(path) => path.extension(),
+            FilePath::Vendored(_) => return PySourceType::Stub,
+        };
+        extension.map_or(PySourceType::Python, PySourceType::from_extension)
     }
 
     #[must_use]

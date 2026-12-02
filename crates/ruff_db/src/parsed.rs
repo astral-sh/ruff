@@ -1069,6 +1069,7 @@ mod tests {
         let parsed = parsed_module(&db, file).load(&db);
 
         assert!(parsed.has_valid_syntax());
+        assert_eq!(parsed.syntax().body.len(), 1);
 
         Ok(())
     }

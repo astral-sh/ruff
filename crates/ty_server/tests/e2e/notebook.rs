@@ -66,10 +66,10 @@ fn pull_diagnostics_for_notebook_cells() -> anyhow::Result<()> {
         .build()
         .wait_until_workspaces_are_initialized();
 
-    let mut builder = NotebookBuilder::virtual_file("test.ipynb");
+    let mut builder = NotebookBuilder::virtual_file("Untitled-1");
     let first_cell = builder.add_python_cell("value: str = 1\n");
     let second_cell = builder.add_python_cell("def example():\n    unused = 1\n    return 0\n");
-    let third_cell = builder.add_python_cell("value.upper()\n");
+    let third_cell = builder.add_python_cell("value.upper()\n%pwd\n");
 
     builder.open(&mut server);
     server.collect_publish_diagnostic_notifications(3);

@@ -404,6 +404,7 @@ struct SyncPathResult {
     status_changed: bool,
 }
 
+#[salsa::tracked]
 impl File {
     /// Reads the content of the file into a [`String`].
     ///
@@ -580,14 +581,18 @@ impl File {
     }
 
     pub fn source_type(self, db: &dyn Db) -> PySourceType {
+        self.source_type_override(db)
+            .unwrap_or_else(|| self.path(db).source_type())
+    }
+
+    #[salsa::tracked(returns(copy))]
+    pub(crate) fn source_type_override(self, db: &dyn Db) -> Option<PySourceType> {
+        // Opening a document can change its source type without changing its path.
+        let _ = self.revision(db);
         match self.path(db) {
-            FilePath::System(path) => path
-                .extension()
-                .map_or(PySourceType::Python, PySourceType::from_extension),
-            FilePath::Vendored(_) => PySourceType::Stub,
-            FilePath::SystemVirtual(path) => path
-                .extension()
-                .map_or(PySourceType::Python, PySourceType::from_extension),
+            FilePath::System(path) => db.system().source_type(path),
+            FilePath::SystemVirtual(path) => db.system().virtual_path_source_type(path),
+            FilePath::Vendored(_) => None,
         }
     }
 }

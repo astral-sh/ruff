@@ -48,7 +48,7 @@ use ruff_db::files::{File, FilePath, FileRootKind, directory_listing, system_pat
 use ruff_db::source::source_text;
 use ruff_db::system::{System, SystemPath, SystemPathBuf};
 use ruff_db::vendored::VendoredFileSystem;
-use ruff_python_ast::{self as ast, PySourceType};
+use ruff_python_ast as ast;
 
 use crate::db::Db;
 use crate::module::{Module, ModuleKind};
@@ -440,6 +440,7 @@ pub fn stub_file_to_real_module<'db>(
         ImportingFile::ResolverFile(resolver_file),
         module.name(db),
     )
+    .filter(|module| module.file(db).is_none_or(|file| !file.is_stub(db)))
 }
 
 fn file_to_module_impl<'db, 'a>(
@@ -467,12 +468,10 @@ fn file_to_module_impl<'db, 'a>(
     let file_path = file.path(db);
     if file_path == module_file.path(db) {
         return Some(module);
-    } else if file.source_type(db) == PySourceType::Python
-        && module_file.source_type(db) == PySourceType::Stub
-    {
-        // If a .py and .pyi are both defined, the .pyi will be the one returned by `resolve_module().file`,
-        // which would make us erroneously believe the `.py` is *not* also this module (breaking things
-        // like relative imports). So here we try `resolve_real_module().file` to cover both cases.
+    } else if file_path.source_type().is_py_file() && module_file.path(db).source_type().is_stub() {
+        // Typing resolution prefers foo.pyi even when the caller asked about foo.py.
+        // Python uses the filenames regardless of editor overrides. Check that runtime
+        // resolution finds this particular foo.py on the search path.
         let module =
             resolve_real_module(db, ImportingFile::ResolverFile(resolver_file), &module_name)?;
         let module_file = module.file(db)?;
