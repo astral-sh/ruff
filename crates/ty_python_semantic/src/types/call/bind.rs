@@ -2283,9 +2283,15 @@ impl<'db> Bindings<'db> {
                         }
                         let params = DataclassParams::new(db, flags, params.field_specifiers(db));
 
-                        // The spec doesn't distinguish direct decoration from a decorator factory
-                        // call. Assume direct decoration only for a single positional class argument
-                        // (excluding any bound receiver) and a class-like return type.
+                        // The `dataclass_transform` spec doesn't say how to tell whether a decorated
+                        // function is a decorator or a decorator factory. We use the arguments
+                        // supplied to positional parameters, excluding any bound `self` or `cls`.
+                        //
+                        // - With zero or multiple arguments, assume it's a decorator factory.
+                        // - With one argument that isn't a class, also assume it's a factory.
+                        // - A single class argument is ambiguous. For example, `model(Base)` could
+                        //   decorate `Base` or configure a decorator for another class. Assume it
+                        //   decorates `Base` only if the return type is class-like.
                         let positional_arg = overload
                             .signature
                             .parameters()
