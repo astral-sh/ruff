@@ -2721,13 +2721,19 @@ impl<'db> Type<'db> {
         }
     }
 
-    /// Use the lookup type to identify the class that owns `Self` when the receiver
-    /// has no single nominal class, as with a narrowed intersection.
+    /// Bind `Self` in this attribute type to `receiver`.
+    ///
+    /// Each class has its own `Self`. [`SelfBinding::should_bind`] checks whether the class
+    /// that introduced a `Self` appears in the MRO of `lookup_ty`. This lets us bind `Self`
+    /// in inherited annotations while leaving `Self` from unrelated classes unchanged.
+    ///
+    /// For example, a receiver of type `Child & P` has no MRO of its own. If we look up the
+    /// attribute on `Child` (`lookup_ty`), we replace `Self` from `Child` or its bases with `Child & P`.
     fn bind_self_typevars_for_lookup(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        object_ty: Type<'db>,
+        lookup_ty: Type<'db>,
         receiver: Type<'db>,
     ) -> Self {
         // Property accessors are function literals, whose signatures are opaque to the ordinary
@@ -2740,7 +2746,7 @@ impl<'db> Type<'db> {
             env,
             &TypeMapping::BindSelf(SelfBinding {
                 ty: receiver,
-                class_literal: object_ty
+                class_literal: lookup_ty
                     .nominal_class(db, env)
                     .map(|class| class.class_literal(db)),
                 binding_context: None,
@@ -11976,7 +11982,7 @@ impl<'db> SelfBinding<'db> {
             return true;
         }
 
-        // Check that Self's originating class is in the receiver's MRO. Receiver placeholders
+        // Check that Self's originating class is in the lookup class's MRO. Receiver placeholders
         // and synthesized TypedDict schemas have no class to restrict matching.
         self.class_literal.is_some_and(|class_literal| {
             let class_mro = class_mro_literals(db, class_literal);
