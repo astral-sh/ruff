@@ -4211,7 +4211,7 @@ parameter.
 Type narrowing functions must accept at least one positional argument (non-static methods must
 accept another in addition to `self`/`cls`).
 
-Extra arguments are allowed. They can affect the narrowed type but are not narrowing targets.
+Extra parameters are allowed. They can affect the narrowed type but are not narrowing targets.
 
 **Examples**
 
