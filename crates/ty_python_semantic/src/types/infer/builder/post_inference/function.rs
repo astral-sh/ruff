@@ -16,7 +16,7 @@ use crate::{
         member::class_member,
         signatures::ReturnCallableTypeVarScope,
         typevar::TypeVarInstance,
-        variance::{MemberVariance, VarianceEvaluator, VarianceInferable},
+        variance::{MemberVariance, MethodVariance, VarianceInferable},
         visitor::find_over_type,
     },
 };
@@ -144,7 +144,7 @@ fn method_variance_violations<'db>(
 ) -> Box<[MethodVarianceViolation]> {
     let env = &ProgramEnvironment::from_file(class.program_file(db));
     let instance = class.variance_receiver(db, env);
-    let mut evaluator = VarianceEvaluator::default();
+    let mut evaluator = MethodVariance::default();
     let mut violations = FxIndexMap::default();
     for member in all_end_of_scope_members(db, class.body_scope(db))
         .unique_by(|member| member.member.name.clone())
@@ -228,7 +228,7 @@ fn check_method_typevar_variance<'db>(
     generic_context: GenericContext<'db>,
     function: FunctionType<'db>,
     member: MemberVariance<'db>,
-    evaluator: &mut VarianceEvaluator<'db>,
+    evaluator: &mut MethodVariance<'db>,
     violations: &mut FxIndexMap<
         (Definition<'db>, BoundTypeVarIdentity<'db>),
         MethodVarianceViolation,

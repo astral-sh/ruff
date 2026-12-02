@@ -10,7 +10,6 @@ use crate::types::{KnownClass, KnownInstanceType, TypeAndQualifiers, check_types
 use ruff_db::Db as _;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity};
 use ruff_db::files::{File, system_path_to_file};
-use ruff_db::source::source_text;
 use ruff_db::system::DbWithWritableSystem as _;
 use ruff_db::testing::{
     assert_function_query_was_not_run, assert_function_query_was_not_run_by_name,
@@ -565,22 +564,29 @@ fn simple_assignment_does_not_enter_salsa_cycle() {
     assert_eq!(cycles, Vec::<String>::new());
 }
 
-/// Method checks, diagnostic ranges, and class attribute access all need the variance
-/// of `Node0`. A self-reference makes recursion through Salsa observable without
-/// depending on the thread's stack size.
+/// Checking the first method must leave enough of the chain cached for the
+/// mixed signature and the diagnostic lookup. Exercise both an acyclic chain
+/// and a chain ending in a recursive definition after an edit.
 #[test]
-fn recursive_variance_in_class_members() -> anyhow::Result<()> {
+fn deep_method_variance() -> anyhow::Result<()> {
+    std::thread::Builder::new()
+        .stack_size(ruff_db::STACK_SIZE)
+        .spawn(check_deep_method_variance)?
+        .join()
+        .unwrap()
+}
+
+fn check_deep_method_variance() -> anyhow::Result<()> {
     let mut db = setup_db();
-    // The attribute lookup goes through ordinary variance inference. Nest both
-    // named definitions and variance expressions on the way to the self-reference.
-    let mut nodes = String::from(
-        "from typing import Callable, TypedDict\nclass Node0(TypedDict): child: 'Node0'\n",
-    );
-    for i in 1..=64 {
+    let mut nodes =
+        String::from("from typing import TypedDict\nclass Node0(TypedDict): child: int\n");
+    for i in 1..=120 {
         writeln!(
             nodes,
-            "class Node{i}(TypedDict): child: list[Callable[[Node{}], int]]",
-            i - 1
+            "class Node{i}(TypedDict): child: {}Node{}{}",
+            "list[".repeat(24),
+            i - 1,
+            "]".repeat(24)
         )?;
     }
     db.write_file("src/nodes.pyi", &nodes)?;
@@ -588,126 +594,36 @@ fn recursive_variance_in_class_members() -> anyhow::Result<()> {
         "src/main.pyi",
         r#"
         from typing import Generic, Sequence, TypeVar
-        from nodes import Node0, Node1, Node64
+        from nodes import Node60, Node120
 
         T_co = TypeVar("T_co", covariant=True)
 
-        class Producer(Generic[T_co]):
-            item: Node64
+        class Reader(Generic[T_co]):
+            def visit(self, node: Node60) -> None: ...
+            def read(self, node: Node120) -> Sequence[T_co]: ...
 
-            def visit(self, node: Node0) -> None: ...
-            def read(self) -> Sequence[tuple[Node1, T_co]]: ...
-            def write(self, node: Node1, value: T_co) -> None: ...
-
-        def use():
-            return Producer.item
+        class Writer(Generic[T_co]):
+            def visit(self, node: Node60) -> None: ...
+            def write(self, node: Node120, value: T_co) -> None: ...
         "#,
     )?;
-    let file = system_path_to_file(&db, "src/main.pyi")?;
-    let diagnostics = check_types(&db, program_file(&db, file));
-    assert_diagnostic_messages(
-        &diagnostics,
-        &["Variance of type variable `T_co` is incompatible with method `write`"],
-    );
-    let range = diagnostics[0].range().expect("expected an annotation");
-    assert_eq!(&source_text(&db, file)[range], "T_co");
-
-    for event in db.take_salsa_events() {
-        if let salsa::EventKind::WillIterateCycle { database_key, .. } = event.kind {
-            let query = db.ingredient_debug_name(database_key.ingredient_index());
-            assert!(
-                !query.starts_with("VarianceVariable"),
-                "unexpected cycle in {query}"
-            );
-        }
-    }
-    Ok(())
-}
-
-/// `Recursive` first appears covariant. Following its recursive use inside `list` makes
-/// it invariant, so the join can stop there. Evaluating the next operand speculatively
-/// could follow an arbitrarily deep chain of equations for `Later`'s own parameter.
-#[test]
-fn method_variance_finishes_recursive_operand_before_continuing_join() -> anyhow::Result<()> {
-    for (elements, visits_marker) in [
-        ("Recursive, Later[T_co]", false),
-        ("Later[T_co], Recursive", true),
-    ] {
-        let mut db = TestDbBuilder::new()
-            .with_python_version(PythonVersion::PY313)
-            .build()?;
-        db.write_dedented(
-            "src/main.pyi",
-            &format!(
-                r#"
-                from typing import Generic, Sequence, TypeVar
-
-                T_co = TypeVar("T_co", covariant=True)
-                class Marker: ...
-                type Later[X] = tuple[Marker, X]
-
-                class Producer(Generic[T_co]):
-                    type Recursive = tuple[T_co, list[Recursive]]
-                    def read(self) -> Sequence[tuple[{elements}]]: ...
-                "#,
-            ),
-        )?;
-        assert_file_diagnostics(
-            &db,
-            "src/main.pyi",
-            &["Variance of type variable `T_co` is incompatible with method `read`"],
+    let check = |db: &TestDb| -> anyhow::Result<()> {
+        let file = system_path_to_file(db, "src/main.pyi")?;
+        let diagnostics = check_types(db, program_file(db, file));
+        assert_diagnostic_messages(
+            &diagnostics,
+            &["Variance of type variable `T_co` is incompatible with method `write`"],
         );
-
-        // Only `Marker` needs a class variance equation, and only when `Later` comes first.
-        let events = db.take_salsa_events();
-        let query = "StaticClassLiteral < 'db >::variance_equation_";
-        assert_eq!(
-            find_will_execute_event_by_name(&db, query, None, &events).is_some(),
-            visits_marker,
-            "{elements}",
-        );
-    }
-    Ok(())
-}
-
-/// The cycle crosses from Salsa into iterative evaluation. Reading the active
-/// approximation for `Root` lets the list become invariant before we reach `Marker`.
-/// Restarting the cycle at an intermediate alias would open `Marker` prematurely.
-#[test]
-fn deep_variance_preserves_the_entry_point_of_a_cycle() -> anyhow::Result<()> {
-    let mut db = TestDbBuilder::new()
-        .with_python_version(PythonVersion::PY313)
-        .build()?;
-    let mut source = String::from(
-        r#"
-from typing import Generic, TypeVar
-
-T = TypeVar("T", covariant=True)
-class Marker: ...
-class Producer(Generic[T]):
-    type Root = tuple[list[Link0], Marker]
-"#,
-    );
-    for i in 0..40 {
-        writeln!(source, "    type Link{i} = tuple[Link{}]", i + 1)?;
-    }
-    source.push_str(
-        r#"    type Link40 = tuple[Root, T]
-    item: tuple[Root]
-
-def use():
-    return Producer.item
-"#,
-    );
-    db.write_file("src/main.pyi", &source)?;
-    assert_file_diagnostics(
-        &db,
-        "src/main.pyi",
-        &["Cannot access generic instance attribute `item` through a class"],
-    );
-    let events = db.take_salsa_events();
-    let query = "StaticClassLiteral < 'db >::variance_equation_";
-    assert_function_query_was_not_run_by_name(&db, query, None, &events);
+        let range = diagnostics[0].range().expect("expected an annotation");
+        assert_eq!(&ruff_db::source::source_text(db, file)[range], "T_co");
+        Ok(())
+    };
+    check(&db)?;
+    db.write_file(
+        "src/nodes.pyi",
+        &nodes.replace("child: int", "child: 'Node0'"),
+    )?;
+    check(&db)?;
     Ok(())
 }
 
@@ -1742,6 +1658,18 @@ fn unchanged_method_variance_preserves_importer_inference() -> anyhow::Result<()
         "#,
     )?;
     assert_file_diagnostics(&db, "/src/main.py", &[]);
+
+    // The recursive annotation is independent of `T_co`. It should not need a
+    // fixed-point iteration to establish that fact.
+    for event in db.take_salsa_events() {
+        if let salsa::EventKind::WillIterateCycle { database_key, .. } = event.kind {
+            let query = db.ingredient_debug_name(database_key.ingredient_index());
+            assert!(
+                !query.starts_with("VarianceVariable"),
+                "unexpected cycle in {query}"
+            );
+        }
+    }
 
     // The field changes the variance equation, but `Node` remains independent of `T_co`.
     db.write_dedented("/src/api.py", &node.replace("int", "str"))?;

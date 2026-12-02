@@ -9,9 +9,7 @@ use crate::{
 
 mod equations;
 
-pub(super) use equations::{
-    VarianceEvaluator, VarianceOrigin, VarianceTerm, infer_protocol_variance,
-};
+pub(super) use equations::{MethodVariance, VarianceOrigin, VarianceTerm, infer_protocol_variance};
 
 impl<'db> StaticClassLiteral<'db> {
     /// Keeps `Self` symbolic while inspecting a class's interface. Substituting `C[T]` would
