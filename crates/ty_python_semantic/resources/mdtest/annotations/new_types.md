@@ -688,7 +688,7 @@ info: Perhaps you were looking for: `Foo = NewType('Foo', X)`
 info: Definition of class `Foo` will raise `TypeError` at runtime
 ```
 
-## `NewType`-wrapped enums match their members
+## `NewType`-wrapped enums
 
 A `NewType` constructor returns its argument unchanged at runtime, and an ordinary literal does not
 restrict `NewType` tags. An enum member can therefore inhabit both its literal type and a `NewType`
@@ -705,6 +705,7 @@ class Foo(Enum):
 N = NewType("N", Foo)
 
 def f(x: N):
+    reveal_type(x.value)  # revealed: Literal[0, 1]
     match x:
         case Foo.X:
             reveal_type(x)  # revealed: N & Literal[Foo.X]
@@ -712,6 +713,40 @@ def f(x: N):
             reveal_type(x)  # revealed: N & Literal[Foo.Y]
         case _:
             reveal_type(x)  # revealed: Never
+```
+
+If the enum annotates `_value_` with `Self`, both `value` and `_value_` bind it to the receiver.
+
+```py
+from typing_extensions import Self
+
+class Link(Enum):
+    _value_: Self | str
+    START = "start"
+    END = "end"
+
+Node = NewType("Node", Link)
+
+def _(node: Node):
+    reveal_type(node.value)  # revealed: Node | str
+    reveal_type(node._value_)  # revealed: Node | str
+    if node is Link.END:
+        reveal_type(node.value)  # revealed: (Node & Literal[Link.END]) | str
+```
+
+If an enum overrides `value` with a method, the method remains callable through a `NewType`.
+
+```py
+class Labeled(Enum):
+    ITEM = 1
+
+    def value(self) -> str:
+        return "label"
+
+Item = NewType("Item", Labeled)
+
+reveal_type(Labeled.ITEM.value())  # revealed: str
+reveal_type(Item(Labeled.ITEM).value())  # revealed: str
 ```
 
 ## The base of a `NewType` can't be a protocol class or a `TypedDict`
