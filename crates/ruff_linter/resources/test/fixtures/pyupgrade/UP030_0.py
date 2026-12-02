@@ -63,3 +63,13 @@ kwargs = {x: x for x in range(10)}
 r"\d{{1,2}} {0}".format(42)
 
 "{{{0}}}".format(123)
+
+"{0}{1}".format(1, 2)
+
+r"{0}{1}".format(1, 2)
+
+"{0}{1}{2}".format(1, 2, 3)
+
+"{1}{0}".format(1, 2)
+
+"{{{0}}}{1}".format(1, 2)
