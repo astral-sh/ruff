@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 
 use ruff_db::diagnostic::LintName;
 use ty_python_semantic::default_lint_registry;
-use ty_python_semantic::lint::{LintId, LintStatus};
+use ty_python_semantic::lint::{FixAvailability, LintId, LintStatus};
 
 use crate::ROOT_DIR;
 use crate::generate_all::{Mode, REGENERATE_ALL_COMMAND, generated_file_diff};
@@ -151,6 +151,25 @@ fn write_rule(output: &mut String, lint: LintId, aliases: &FxHashMap<LintId, Vec
         }
     };
 
+    let fix_text = match lint.fix_availability() {
+        FixAvailability::Never => None,
+        FixAvailability::Sometimes(applicability) => Some(("sometimes", applicability)),
+        FixAvailability::Always(applicability) => Some(("always", applicability)),
+    }
+    .map_or_default(|(frequency, applicability)| {
+        if applicability.is_safe() {
+            format!(
+                r#"<a href="../cli#ty-check--fix" title="`ty check --fix` applies this rule's fixes.">Fix {frequency} available</a> ·
+"#
+            )
+        } else {
+            format!(
+                r#"<a href="../../features/language-server#code-actions-and-refactorings" title="Editors offer this rule's fixes as quick fixes. `ty check --fix` doesn't apply them because they may change your code's behavior.">Unsafe fix {frequency} available</a> ·
+"#
+            )
+        }
+    });
+
     let _ = writeln!(output, "## `{rule_name}`\n", rule_name = lint.name());
 
     let quoted_name = |name: LintName| format!("\"{name}\"");
@@ -169,7 +188,7 @@ fn write_rule(output: &mut String, lint: LintId, aliases: &FxHashMap<LintId, Vec
         r#"<small>
 Default level: <a href="../../rules#rule-levels" title="This lint has a default level of '{level}'."><code>{level}</code></a> ·
 {status_text} ·
-<a href="https://github.com/astral-sh/ty/issues?q=sort%3Aupdated-desc%20is%3Aissue%20is%3Aopen%20{encoded_terms}" target="_blank">Related issues</a> ·
+{fix_text}<a href="https://github.com/astral-sh/ty/issues?q=sort%3Aupdated-desc%20is%3Aissue%20is%3Aopen%20{encoded_terms}" target="_blank">Related issues</a> ·
 <a href="https://github.com/astral-sh/ruff/blob/main/{file}#L{line}" target="_blank">View source</a>
 </small>
 

@@ -12,7 +12,7 @@ use super::{
 use crate::dependency::is_direct_dependency;
 use crate::diagnostic::{did_you_mean, format_enumeration};
 use crate::importer::{ImportAction, ImportRequest, MembersInScope};
-use crate::lint::{Level, LintMetadata, LintRegistryBuilder, LintStatus};
+use crate::lint::{FixAvailability, Level, LintMetadata, LintRegistryBuilder, LintStatus};
 use crate::place::{DefinedPlace, Place, imported_symbol, place_from_bindings};
 use crate::suppression::FileSuppressionId;
 use crate::types::abstract_methods::AbstractMethods;
@@ -290,6 +290,7 @@ declare_lint! {
     pub(crate) static NOT_CALLABLE = {
         summary: "detects calls to non-callable objects",
         status: LintStatus::stable("0.0.1-alpha.1"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Error,
     }
 }
@@ -471,6 +472,7 @@ declare_lint! {
     pub(crate) static INCONSISTENT_MRO = {
         summary: "detects class definitions with an inconsistent MRO",
         status: LintStatus::stable("0.0.1-alpha.1"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Error,
     }
 }
@@ -489,6 +491,7 @@ declare_lint! {
     pub(crate) static INVALID_TYPED_DICT_KEY = {
         summary: "detects invalid keys when accessing TypedDict items",
         status: LintStatus::stable("0.0.100"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Error,
     }
 }
@@ -669,6 +672,7 @@ declare_lint! {
     pub(crate) static INVALID_EXCEPTION_CAUGHT = {
         summary: "detects exception handlers that catch classes that do not inherit from `BaseException`",
         status: LintStatus::stable("0.0.1-alpha.1"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Error,
     }
 }
@@ -696,6 +700,7 @@ declare_lint! {
     pub(crate) static INVALID_GENERIC_CLASS = {
         summary: "detects invalid generic classes",
         status: LintStatus::stable("0.0.1-alpha.1"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Error,
     }
 }
@@ -773,6 +778,7 @@ declare_lint! {
     pub(crate) static MISMATCHED_ENUM_NAME = {
         summary: "detects mismatched names in enum classes",
         status: LintStatus::stable("0.0.108"),
+        fix_availability: FixAvailability::Always(Applicability::Unsafe),
         default_level: Level::Ignore,
     }
 }
@@ -782,6 +788,7 @@ declare_lint! {
     pub(crate) static MISMATCHED_NAMEDTUPLE_NAME = {
         summary: "detects mismatched names in named tuples",
         status: LintStatus::stable("0.0.108"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Ignore,
     }
 }
@@ -791,6 +798,7 @@ declare_lint! {
     pub(crate) static MISMATCHED_NEWTYPE_NAME = {
         summary: "detects mismatched names in `NewType` definitions",
         status: LintStatus::stable("0.0.108"),
+        fix_availability: FixAvailability::Always(Applicability::Safe),
         default_level: Level::Warn,
     }
 }
@@ -800,6 +808,7 @@ declare_lint! {
     pub(crate) static MISMATCHED_PARAMSPEC_NAME = {
         summary: "detects mismatched names in `ParamSpec` definitions",
         status: LintStatus::stable("0.0.108"),
+        fix_availability: FixAvailability::Always(Applicability::Safe),
         default_level: Level::Warn,
     }
 }
@@ -809,6 +818,7 @@ declare_lint! {
     pub(crate) static MISMATCHED_TYPE_ALIAS_NAME = {
         summary: "detects mismatched names in `TypeAliasType` definitions",
         status: LintStatus::stable("0.0.108"),
+        fix_availability: FixAvailability::Always(Applicability::Safe),
         default_level: Level::Warn,
     }
 }
@@ -818,6 +828,7 @@ declare_lint! {
     pub(crate) static MISMATCHED_TYPEDDICT_NAME = {
         summary: "detects mismatched names in typed dictionaries",
         status: LintStatus::stable("0.0.108"),
+        fix_availability: FixAvailability::Always(Applicability::Safe),
         default_level: Level::Warn,
     }
 }
@@ -827,6 +838,7 @@ declare_lint! {
     pub(crate) static MISMATCHED_TYPEVAR_NAME = {
         summary: "detects mismatched names in `TypeVar` definitions",
         status: LintStatus::stable("0.0.108"),
+        fix_availability: FixAvailability::Always(Applicability::Safe),
         default_level: Level::Warn,
     }
 }
@@ -836,6 +848,7 @@ declare_lint! {
     pub(crate) static MISMATCHED_TYPEVARTUPLE_NAME = {
         summary: "detects mismatched names in `TypeVarTuple` definitions",
         status: LintStatus::stable("0.0.108"),
+        fix_availability: FixAvailability::Always(Applicability::Safe),
         default_level: Level::Warn,
     }
 }
@@ -845,6 +858,7 @@ declare_lint! {
     pub(crate) static MISMATCHED_SENTINEL_NAME = {
         summary: "detects sentinel definitions whose declared name does not match the assigned variable",
         status: LintStatus::stable("0.0.87"),
+        fix_availability: FixAvailability::Always(Applicability::Unsafe),
         default_level: Level::Ignore,
     }
 }
@@ -890,6 +904,7 @@ declare_lint! {
     pub(crate) static INVALID_RAISE = {
         summary: "detects `raise` statements that raise invalid exceptions or use invalid causes",
         status: LintStatus::stable("0.0.1-alpha.1"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Error,
     }
 }
@@ -926,6 +941,7 @@ declare_lint! {
     pub(crate) static INVALID_TYPE_FORM = {
         summary: "detects invalid type forms",
         status: LintStatus::stable("0.0.1-alpha.1"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Error,
     }
 }
@@ -1201,6 +1217,7 @@ declare_lint! {
     pub(crate) static OVERRIDE_OF_FINAL_METHOD = {
         summary: "detects overrides of final methods",
         status: LintStatus::stable("0.0.1-alpha.29"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Error,
     }
 }
@@ -1345,6 +1362,7 @@ declare_lint! {
     pub static UNDEFINED_REVEAL = {
         summary: "detects usages of `reveal_type` without importing it",
         status: LintStatus::stable("0.0.1-alpha.1"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Warn,
     }
 }
@@ -1434,6 +1452,7 @@ declare_lint! {
     pub static UNRESOLVED_REFERENCE = {
         summary: "detects references to names that are not defined",
         status: LintStatus::stable("0.0.1-alpha.1"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Error,
     }
 }
@@ -1452,6 +1471,7 @@ declare_lint! {
     pub(crate) static UNUSED_AWAITABLE = {
         summary: "detects awaitable objects that are used as expression statements without being awaited",
         status: LintStatus::stable("0.0.21"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Warn,
     }
 }
@@ -1497,6 +1517,7 @@ declare_lint! {
     pub(crate) static REDUNDANT_CAST = {
         summary: "detects redundant `cast` calls",
         status: LintStatus::stable("0.0.1-alpha.1"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Safe),
         default_level: Level::Warn,
     }
 }
@@ -1650,6 +1671,7 @@ declare_lint! {
     pub(crate) static REDUNDANT_CONDITION = {
         summary: "detects conditions that are always truthy or always falsey",
         status: LintStatus::stable("0.0.79"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Warn,
     }
 }
@@ -1659,6 +1681,7 @@ declare_lint! {
     pub(crate) static REDUNDANT_CONDITION_STRICT = {
         summary: "detects conditions that are always truthy or always falsey (strict)",
         status: LintStatus::stable("0.0.79"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Ignore,
     }
 }
@@ -1668,6 +1691,7 @@ declare_lint! {
     pub(crate) static TRUTHINESS_TEST_OF_CALLABLE = {
         summary: "detects truthiness tests of `Callable`-typed objects",
         status: LintStatus::stable("0.0.83"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Warn,
     }
 }
@@ -1677,6 +1701,7 @@ declare_lint! {
     pub(crate) static TRUTHINESS_TEST_OF_ITERABLE = {
         summary: "detects truthiness tests of `Iterable`-typed objects",
         status: LintStatus::stable("0.0.83"),
+        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
         default_level: Level::Warn,
     }
 }

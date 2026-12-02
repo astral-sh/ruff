@@ -10,14 +10,14 @@ use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, IntoDiagnosticMessage, LintName, Severity, Span,
 };
 use ruff_db::{PythonFile, files::File, parsed::parsed_module, source::source_text};
-use ruff_diagnostics::{Edit, Fix};
+use ruff_diagnostics::{Applicability, Edit, Fix};
 use ruff_python_ast::token::{TokenKind, Tokens};
 use ruff_python_trivia::indentation_at_offset;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use rustc_hash::FxHasher;
 
 use crate::diagnostic::DiagnosticGuard;
-use crate::lint::{GetLintError, Level, LintMetadata, LintRegistry, LintStatus};
+use crate::lint::{FixAvailability, GetLintError, Level, LintMetadata, LintRegistry, LintStatus};
 pub use crate::suppression::add_ignore::suppress_single;
 pub(crate) use crate::suppression::add_ignore::{SuppressFix, suppress_all};
 use crate::suppression::parser::{
@@ -32,6 +32,7 @@ declare_lint! {
     pub(crate) static UNUSED_IGNORE_COMMENT = {
         summary: "detects unused `ty: ignore` comments",
         status: LintStatus::stable("0.0.1-alpha.1"),
+        fix_availability: FixAvailability::Always(Applicability::Safe),
         default_level: Level::Warn,
     }
 }
@@ -41,6 +42,7 @@ declare_lint! {
     pub(crate) static UNUSED_TYPE_IGNORE_COMMENT = {
         summary: "detects unused `type: ignore` comments",
         status: LintStatus::stable("0.0.15"),
+        fix_availability: FixAvailability::Always(Applicability::Safe),
         default_level: Level::Warn,
     }
 }
@@ -59,6 +61,7 @@ declare_lint! {
     pub(crate) static RENAMED_RULE_IN_IGNORE_COMMENT = {
         summary: "detects ignore comments that use a rule's old name",
         status: LintStatus::stable("0.0.98"),
+        fix_availability: FixAvailability::Always(Applicability::Safe),
         default_level: Level::Warn,
     }
 }

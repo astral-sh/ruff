@@ -2,6 +2,7 @@ use crate::diagnostic::did_you_mean;
 use core::fmt;
 use itertools::Itertools;
 use ruff_db::diagnostic::{DiagnosticId, LintName, RuleMetadata, Severity};
+use ruff_diagnostics::Applicability;
 use rustc_hash::FxHashMap;
 use std::error::Error;
 use std::fmt::Formatter;
@@ -22,6 +23,9 @@ pub struct LintMetadata {
     pub default_level: Level,
 
     pub status: LintStatus,
+
+    /// Whether the lint's diagnostics come with a fix, and how safe that fix is.
+    pub fix_availability: FixAvailability,
 
     /// The source file in which the lint is declared.
     pub file: &'static str,
@@ -135,6 +139,10 @@ impl LintMetadata {
         &self.status
     }
 
+    pub fn fix_availability(&self) -> FixAvailability {
+        self.fix_availability
+    }
+
     pub fn file(&self) -> &str {
         self.file
     }
@@ -156,9 +164,31 @@ pub const fn lint_metadata_defaults(status: LintStatus) -> LintMetadata {
         raw_documentation: "",
         default_level: Level::Error,
         status,
+        fix_availability: FixAvailability::Never,
         file: "",
         line: 1,
     }
+}
+
+/// Whether a lint's diagnostics come with a fix.
+///
+/// The mdtest suite checks every diagnostic against its lint's declared availability, so a lint
+/// that starts or stops offering fixes needs to update its declaration.
+///
+/// The [`Applicability`] is the most applicable fix the lint can offer. `ty check --fix` only
+/// applies [`Applicability::Safe`] fixes, while editors offer both safe and unsafe fixes as quick
+/// fixes. Display-only fixes are never applied and don't count as fixes, so a lint that only offers
+/// those is [`FixAvailability::Never`].
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum FixAvailability {
+    /// No diagnostic of this lint comes with a fix.
+    Never,
+
+    /// Some diagnostics of this lint come with a fix.
+    Sometimes(Applicability),
+
+    /// Every diagnostic of this lint comes with a fix.
+    Always(Applicability),
 }
 
 #[derive(Copy, Clone, Debug)]
