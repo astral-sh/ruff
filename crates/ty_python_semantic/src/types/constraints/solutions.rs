@@ -1335,8 +1335,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 .has_evidence_without_validity(EvidenceSource::All);
         let is_preservable_typevar = |typevar: BoundTypeVarInstance<'db>| {
             typevar.can_specialize_typevar(db, env, bound_typevar)
-                || (typevar.is_inferable(db, self.inferable)
-                    && bound_typevar.can_specialize_typevar(db, env, typevar))
         };
         let mut bounds = evidence
             .evidence_lower
@@ -1348,8 +1346,8 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             if is_preservable_typevar(peer) {
                 try_family_solution = true;
             } else if peer.is_inferable(db, self.inferable) {
-                // Neither variable can stand for this family. Checking individual alternatives
-                // retains directional assignments such as `bool <= int`.
+                // The peer can specialize outside this variable's declared constraints.
+                // Check the individual alternatives to retain restrictions on the peer.
                 try_family_solution = false;
                 break;
             }

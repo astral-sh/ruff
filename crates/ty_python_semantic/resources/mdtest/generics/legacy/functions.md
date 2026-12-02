@@ -6824,6 +6824,23 @@ def check(default: str):
     reveal_type(wrapped)
 ```
 
+The return type can also restrict the input. Passing `identity` below requires `T ≤ N`. Neither
+choice of `N` allows the wrapper to accept a string.
+
+```py
+N = TypeVar("N", int, float)
+
+def consume_text(x: str) -> None: ...
+def ratio(sink: Callable[[T], None], fn: Callable[[T], N]) -> Callable[[T], tuple[int, int]]:
+    def wrapped(x: T) -> tuple[int, int]:
+        sink(x)
+        return fn(x).as_integer_ratio()
+    return wrapped
+
+wrapped = ratio(consume_text, identity)
+wrapped("text")  # error: [invalid-argument-type]
+```
+
 ## Related type parameters in higher-order functions
 
 The output keeps its integer bound when the input tuple is empty.
