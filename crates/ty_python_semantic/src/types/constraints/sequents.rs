@@ -14,8 +14,8 @@ use crate::types::constraints::variables::{
     TypeVarRangeBound,
 };
 use crate::types::constraints::{
-    ALWAYS_FALSE, ALWAYS_TRUE, AtomicConstraintId, ConstraintSetBuilder, ConstraintSetStorage,
-    OwnedConstraintSet,
+    ALWAYS_FALSE, ALWAYS_TRUE, Assignment, AtomicConstraintId, ConstraintSetBuilder,
+    ConstraintSetStorage, OwnedConstraintSet,
 };
 use crate::types::generics::AliasPolicy;
 use crate::types::relation::TypeVarEvaluation;
@@ -107,8 +107,16 @@ pub(super) struct GroupedSequents<'db> {
     pub(super) rightwards: Box<[CachedSequent<'db>]>,
 }
 
+// TODO(#29027): Only projection needs `is_conjunction`. Once we use scoped existentials,
+// `CachedSequent` can store the boxed `OwnedConstraintSet` directly.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+pub(super) struct CachedDiagram<'db> {
+    pub(super) constraints: OwnedConstraintSet<'db>,
+    pub(super) is_conjunction: bool,
+}
+
 pub(super) type CachedSequent<'db> =
-    Sequent<InternedSequentConstraint<'db>, Box<OwnedConstraintSet<'db>>>;
+    Sequent<InternedSequentConstraint<'db>, Box<CachedDiagram<'db>>>;
 
 /// Describes one rule for deriving new implicit constraints from existing constraints in a BDD
 /// path. Fuel costs are filled in when cached sequents are imported into a builder.
@@ -196,7 +204,8 @@ impl<'db> SequentMap<'db> {
                             ante1.constraint(db).display(db, env, Some(true)),
                             ante2.constraint(db).display(db, env, Some(true)),
                         )?;
-                        post.query(|_, set| write!(f, "{}", set.display(db, env)))?;
+                        post.constraints
+                            .query(|_, set| write!(f, "{}", set.display(db, env)))?;
                     }
 
                     Sequent::PairImplication {
@@ -868,10 +877,15 @@ impl<'db> AtomicConstraint<'db> {
         // can then propagate the atoms directly without importing and visiting a BDD.
         when.query(|builder, _| {
             let storage = builder.storage.borrow();
-            if let Some(atoms) = when.node.positive_conjunction(&storage) {
-                for id in atoms {
+            let conjunction = when.node.single_conjunction(&storage);
+            if let Some(atoms) = &conjunction
+                && atoms
+                    .iter()
+                    .all(|atom| matches!(atom, Assignment::Positive(_)))
+            {
+                for atom in atoms {
                     let atom = storage
-                        .atomic_constraint_data(id)
+                        .atomic_constraint_data(atom.constraint())
                         .with_provenance(provenance);
                     map.add_pair_implication(lower_constraint, upper_constraint, atom);
                 }
@@ -879,7 +893,10 @@ impl<'db> AtomicConstraint<'db> {
                 map.pending.push(Sequent::DiagramImplication {
                     ante1: InternedSequentConstraint::new(map.db, lower_constraint),
                     ante2: InternedSequentConstraint::new(map.db, upper_constraint),
-                    post: Box::new(when.clone()),
+                    post: Box::new(CachedDiagram {
+                        constraints: when.clone(),
+                        is_conjunction: conjunction.is_some(),
+                    }),
                 });
             }
         });
