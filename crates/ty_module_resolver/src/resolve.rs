@@ -1739,7 +1739,7 @@ fn is_pkgutil_extend_path(assign: &ast::StmtAssign, preceding: &[ast::Stmt]) -> 
         }
         // For a bare name, the import tells us which function the author intended.
         Some(ast::Expr::Name(name)) => {
-            pkgutil_import(preceding, name.id()) == Some(PkgutilImport::ExtendPath)
+            pkgutil_import(name.id(), preceding) == Some(PkgutilImport::ExtendPath)
         }
         _ => false,
     }
@@ -1750,7 +1750,7 @@ fn is_pkgutil_module(expr: &ast::Expr, preceding: &[ast::Stmt]) -> bool {
         // pkgutil.extend_path(__path__, __name__)
         ast::Expr::Name(name) => {
             name.id() == "pkgutil"
-                || pkgutil_import(preceding, name.id()) == Some(PkgutilImport::Module)
+                || pkgutil_import(name.id(), preceding) == Some(PkgutilImport::Module)
         }
         // __import__("pkgutil").extend_path(__path__, __name__)
         ast::Expr::Call(ruff_python_ast::ExprCall {
@@ -1804,7 +1804,7 @@ enum PkgutilImport {
 }
 
 /// Look for a `pkgutil` import that binds `local` before the call.
-fn pkgutil_import(preceding: &[ast::Stmt], local: &str) -> Option<PkgutilImport> {
+fn pkgutil_import(local: &str, preceding: &[ast::Stmt]) -> Option<PkgutilImport> {
     for stmt in preceding.iter().rev() {
         match stmt {
             ast::Stmt::ImportFrom(import) => {
