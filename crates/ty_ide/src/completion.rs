@@ -1054,7 +1054,9 @@ impl<'m> ContextCursor<'m> {
     ///     case [<CURSOR>]        # None: in a nested pattern
     /// ```
     fn match_case_context(&self) -> Option<MatchCaseContext<'m>> {
-        let mut ancestors = self.covering_node.ancestors();
+        let last_token = self.tokens_before.last()?;
+        let covering_node = self.covering_node(last_token.range());
+        let mut ancestors = covering_node.ancestors();
 
         let case = ancestors.find_map(|node| match node {
             ast::AnyNodeRef::MatchCase(case) => Some(case),
@@ -1064,8 +1066,6 @@ impl<'m> ContextCursor<'m> {
         let ast::AnyNodeRef::StmtMatch(match_stmt) = ancestors.next()? else {
             return None;
         };
-
-        let last_token = self.tokens_before.last()?;
 
         // `case<CURSOR>`: the cursor is still on the `case` keyword.
         if last_token.kind() == TokenKind::Case && last_token.end() == self.offset {
@@ -1400,6 +1400,12 @@ impl<'m> ContextCursor<'m> {
                 .iter()
                 .any(|token| !token.kind().is_trivia())
         {
+            return None;
+        }
+        // A `|` is always followed by another operand or pattern alternative, never a keyword. The
+        // parser gives a missing alternative an empty range right after the `|`, so without this
+        // check `case "a" | <CURSOR>` would look like a complete pattern followed by `as` or `if`.
+        if token.kind() == TokenKind::Vbar {
             return None;
         }
         let covering_node = self.covering_node(token.range());
@@ -9572,11 +9578,51 @@ def f(color: Color):
         assert_snapshot!(
             builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
             @"
+        Color.BLUE
+        Color.GREEN
+        Color.RED
         Color
         Enum
         f
         ",
         );
+    }
+
+    #[test]
+    fn match_case_bool_and_none() {
+        completion_test_builder(
+            "\
+def f(flag: bool | None):
+    match flag:
+        case <CURSOR>
+",
+        )
+        .skip_keywords()
+        .skip_builtins()
+        .skip_auto_import()
+        .build()
+        .contains("True")
+        .contains("False")
+        .contains("None");
+    }
+
+    #[test]
+    fn match_case_string_literals() {
+        completion_test_builder(
+            r#"
+from typing import Literal
+
+def f(status: Literal["ok", "warn"]):
+    match status:
+        case <CURSOR>
+"#,
+        )
+        .skip_keywords()
+        .skip_builtins()
+        .skip_auto_import()
+        .build()
+        .contains(r#""ok""#)
+        .contains(r#""warn""#);
     }
 
     #[test]

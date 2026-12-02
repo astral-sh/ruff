@@ -23,9 +23,9 @@ use crate::place_load::{PlaceLoadMode, PlaceLoadResolver};
 use crate::types::ide_support::{ImportAliasResolution, definition_for_name};
 use crate::types::list_members::{all_members, all_reachable_members};
 use crate::types::{
-    CycleDetector, ProgramEnvironment, SpecialFormType, Type, TypeQualifiers, binding_type,
-    infer_complete_scope_types, infer_definition_types, inferred_declaration,
-    is_discarded_dict_key_assignment,
+    CycleDetector, DisplaySettings, LiteralValueTypeKind, ProgramEnvironment, SpecialFormType,
+    Type, TypeQualifiers, binding_type, expand_type, infer_complete_scope_types,
+    infer_definition_types, inferred_declaration, is_discarded_dict_key_assignment,
 };
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::place::PlaceExpr;
@@ -788,7 +788,56 @@ impl<'db> SemanticModel<'db> {
         case: &ast::MatchCase,
         alternative_index: Option<usize>,
     ) -> Vec<MatchCaseCompletion<'db>> {
-        Vec::new()
+        let db = self.db;
+        let env = self.program_environment();
+        let Some(subject_ty) = match_stmt.subject.inferred_type(self) else {
+            return Vec::new();
+        };
+
+        struct MatchCaseValues;
+        type MatchCaseValuesVisitor<'db> =
+            CycleDetector<'db, MatchCaseValues, Type<'db>, Vec<Type<'db>>, 3>;
+
+        fn collect<'db>(
+            db: &'db dyn Db,
+            env: &ProgramEnvironment<'db>,
+            ty: Type<'db>,
+            visitor: &MatchCaseValuesVisitor<'db>,
+        ) -> Vec<Type<'db>> {
+            // `LiteralString` is a literal type but not a single value, so it isn't a candidate.
+            let is_single_value = match ty {
+                Type::LiteralValue(literal) => {
+                    !matches!(literal.kind(), LiteralValueTypeKind::LiteralString)
+                }
+                _ => ty.is_none(db),
+            };
+            if is_single_value {
+                return vec![ty];
+            }
+
+            visitor.visit(db, ty, || {
+                expand_type(db, env, ty).map_or_default(|types| {
+                    types
+                        .into_iter()
+                        .flat_map(|ty| collect(db, env, ty, visitor))
+                        .collect()
+                })
+            })
+        }
+
+        // TODO: narrow by earlier cases and earlier alternatives in this case (Step 3).
+        let remaining_ty = subject_ty;
+
+        collect(db, &env, subject_ty, &MatchCaseValuesVisitor::default())
+            .into_iter()
+            .map(|ty| MatchCaseCompletion {
+                label: ty
+                    .representation(db, &env, DisplaySettings::default())
+                    .to_string(),
+                ty,
+                already_matched: !ty.is_subtype_of(db, &env, remaining_ty),
+            })
+            .collect()
     }
 
     /// Appends literal string keys from dictionary initializers that can reach `receiver`.

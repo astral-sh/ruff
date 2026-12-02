@@ -761,7 +761,7 @@ impl<'db> Type<'db> {
         }
     }
 
-    fn representation<'env>(
+    pub(crate) fn representation<'env>(
         self,
         db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
@@ -1158,7 +1158,7 @@ fn fmt_type_guard_like<'db, T: TypeGuardLike<'db>>(
 /// Writes the string representation of a type, which is the value displayed either as
 /// `Literal[<repr>]` or `Literal[<repr1>, <repr2>]` for literal types or as `<repr>` for
 /// non literals
-struct DisplayRepresentation<'env, 'db> {
+pub(crate) struct DisplayRepresentation<'env, 'db> {
     ty: Type<'db>,
     db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
