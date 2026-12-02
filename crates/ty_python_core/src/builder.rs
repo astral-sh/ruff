@@ -7,7 +7,7 @@ use itertools::Itertools;
 use ruff_python_ast::helpers::{Truthiness, any_over_expr, is_dotted_name};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
-use ruff_db::parsed::ParsedModuleRef;
+use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 
 use ruff_db::source::{SourceText, source_text};
 use ruff_index::IndexVec;
@@ -289,6 +289,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     scope_ids_by_scope: IndexVec<FileScopeId, ScopeId<'db>>,
     place_tables: IndexVec<FileScopeId, PlaceTableBuilder>,
     ast_ids: AstIdsBuilder<'db>,
+    deferred_parameters: Vec<(DefinitionNodeKey, (FileScopeId, u32))>,
     use_def_maps: UseDefMaps<'db>,
     scopes_by_node: FxHashMap<NodeWithScopeKey, FileScopeId>,
     expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
@@ -352,6 +353,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             scopes: IndexVec::new(),
             place_tables: IndexVec::new(),
             ast_ids: AstIdsBuilder::with_node_count(module_ref.node_count()),
+            deferred_parameters: Vec::new(),
             scope_ids_by_scope: IndexVec::new(),
             use_def_maps: UseDefMaps::default(),
 
@@ -3221,10 +3223,16 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         if parameter_only && self.source_type.is_stub() && !self.in_type_checking_block {
             // These bodies have no control flow. Inside a TYPE_CHECKING block we still
             // need the map to retain the ranges of statements guarded by the block.
-            for node in nodes {
-                self.declare_stub_parameter(node);
-            }
             self.current_use_def_map_mut().stub_parameters = Some(StubParameters::Deferred);
+            let scope = self.current_scope();
+            for (position, node) in nodes.enumerate() {
+                self.declare_stub_symbol(node);
+                // Use the position because repeated names share a symbol.
+                let position =
+                    u32::try_from(position).expect("parameter positions fit in a node index");
+                self.deferred_parameters
+                    .push((node.parameter().into(), (scope, position)));
+            }
         } else if parameter_only {
             let parameters = nodes
                 .map(|node| self.declare_stub_parameter(node))
@@ -3248,6 +3256,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         &mut self,
         node: ParameterDefinitionNodeRef<'ast>,
     ) -> StubParameter<'db> {
+        let symbol = self.declare_stub_symbol(node);
+        StubParameter {
+            symbol,
+            definition: self.create_definition(symbol.into(), node),
+            annotated: node.parameter().annotation.is_some(),
+        }
+    }
+
+    fn declare_stub_symbol(&mut self, node: ParameterDefinitionNodeRef<'ast>) -> ScopedSymbolId {
         let parameter = node.parameter();
         let (symbol, _) = self
             .current_place_table_mut()
@@ -3255,15 +3272,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let info = self.current_place_table_mut().symbol_mut(symbol);
         info.mark_bound();
         info.mark_parameter();
-        let annotated = parameter.annotation.is_some();
-        if annotated {
+        if parameter.annotation.is_some() {
             info.mark_declared();
         }
-        StubParameter {
-            symbol,
-            definition: self.create_definition(symbol.into(), node),
-            annotated,
-        }
+        symbol
     }
 
     fn declare_lambda_parameters(
@@ -3439,6 +3451,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .collect();
 
         SemanticIndex {
+            deferred_parameters: FrozenMap::from_entries(self.deferred_parameters),
             place_tables,
             scopes: self.scopes.into(),
             expressions_by_node: self.expressions_by_node,
@@ -5533,7 +5546,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 }
 
 /// Iterate in the order in which the function scope assigns symbol IDs.
-pub(super) fn parameter_nodes(
+fn parameter_nodes(
     parameters: &ast::Parameters,
 ) -> impl Iterator<Item = ParameterDefinitionNodeRef<'_>> {
     parameters
@@ -5551,6 +5564,34 @@ pub(super) fn parameter_nodes(
                 .as_deref()
                 .map(ParameterDefinitionNodeRef::VariadicKeywordParameter),
         )
+}
+
+/// Create a stub function's parameter definitions on first use. Signature inference and
+/// the use-def map must share the same definitions regardless of which query runs first.
+#[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
+pub(super) fn stub_parameters<'db>(
+    db: &'db dyn Db,
+    scope: ScopeId<'db>,
+) -> Box<[StubParameter<'db>]> {
+    let module = parsed_module(db, scope.python_file(db)).load(db);
+    let function = scope.node(db).expect_function().node(&module);
+    let table =
+        crate::semantic_index(db, scope.program_file(db)).place_table(scope.file_scope_id(db));
+    parameter_nodes(&function.parameters)
+        .map(|node| {
+            let parameter = node.parameter();
+            let symbol = table
+                .symbol_id(parameter.name.id())
+                .expect("stub parameter has an indexed symbol");
+            let kind = DefinitionNodeRef::from(node).into_owned(&module);
+            let is_reexported = kind.is_reexported();
+            StubParameter {
+                symbol,
+                definition: Definition::new(db, scope, symbol.into(), kind, is_reexported),
+                annotated: parameter.annotation.is_some(),
+            }
+        })
+        .collect()
 }
 
 impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {

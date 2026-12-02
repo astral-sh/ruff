@@ -1763,17 +1763,19 @@ impl DefinitionNodeKey {
         self.0.index()
     }
 
-    pub(crate) fn from_node_ref(node: ast::AnyNodeRef<'_>) -> Self {
-        match node {
-            ast::AnyNodeRef::ParameterWithDefault(parameter) => parameter.into(),
-            _ => Self(NodeKey::from_node(node)),
-        }
-    }
-
     pub fn from_assignment(node: &ast::StmtAssign) -> impl Iterator<Item = DefinitionNodeKey> {
         node.targets
             .iter()
             .map(|target| Self(NodeKey::from_node(target)))
+    }
+}
+
+impl From<ast::AnyNodeRef<'_>> for DefinitionNodeKey {
+    fn from(node: ast::AnyNodeRef<'_>) -> Self {
+        match node {
+            ast::AnyNodeRef::ParameterWithDefault(parameter) => parameter.into(),
+            _ => Self(NodeKey::from_node(node)),
+        }
     }
 }
 
