@@ -1709,6 +1709,7 @@ impl<'db> Bindings<'db> {
         // Each special case listed here should have a corresponding clause in `Type::bindings`.
         for binding in self.iter_flat_mut() {
             let binding_type = binding.callable_type;
+            let has_bound_receiver = binding.bound_type.is_some();
             for (overload_index, overload) in binding.matching_overloads_mut() {
                 match binding_type {
                     Type::KnownBoundMethod(KnownBoundMethodType::FunctionTypeDunderGet(
@@ -2260,6 +2261,60 @@ impl<'db> Bindings<'db> {
                                 frozen,
                             ),
                         )));
+                    }
+
+                    ty if let Some((_, params)) = ty.dataclass_transformer_function(db) => {
+                        // Explicit keyword arguments override the defaults from `@dataclass_transform`.
+                        let mut flags = params.flags(db);
+                        for (param, flag) in DATACLASS_FLAGS {
+                            if let Some(ty) = call_arguments.iter().find_map(|argument| {
+                                if let Argument::Keyword(name) = argument.kind()
+                                    && *name == **param
+                                {
+                                    argument.source_types().get_default()
+                                } else {
+                                    None
+                                }
+                            }) && let Some(LiteralValueTypeKind::Bool(value)) =
+                                ty.as_literal_value_kind()
+                            {
+                                flags.set(*flag, value);
+                            }
+                        }
+                        let params = DataclassParams::new(db, flags, params.field_specifiers(db));
+
+                        // The spec doesn't distinguish direct decoration from a decorator factory
+                        // call. Assume direct decoration only for a single positional class argument
+                        // (excluding any bound receiver) and a class-like return type.
+                        let positional_arg = overload
+                            .signature
+                            .parameters()
+                            .iter()
+                            .zip(overload.parameter_types())
+                            .skip(usize::from(has_bound_receiver))
+                            .filter(|(param, _)| !param.is_keyword_only())
+                            .filter_map(|(_, ty)| *ty)
+                            .exactly_one();
+                        let returns_class = matches!(
+                            overload.return_type(),
+                            Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)
+                        );
+                        let return_type = match positional_arg {
+                            Ok(Type::ClassLiteral(class)) if returns_class => {
+                                Type::from(class.with_dataclass_params(db, Some(params)))
+                            }
+                            Ok(Type::GenericAlias(alias)) if returns_class => {
+                                let origin =
+                                    alias.origin(db).with_dataclass_params(db, Some(params));
+                                Type::GenericAlias(GenericAlias::new(
+                                    db,
+                                    origin,
+                                    alias.specialization(db),
+                                ))
+                            }
+                            _ => Type::DataclassDecorator(params),
+                        };
+                        overload.set_return_type(return_type);
                     }
 
                     Type::FunctionLiteral(function_type) => match function_type.known(db) {
@@ -2860,105 +2915,7 @@ impl<'db> Bindings<'db> {
                             overload.set_return_type(return_type);
                         }
 
-                        _ => {
-                            if let Some(dataclass_params) = function_type.dataclass_params(db) {
-                                // If this function was called with a keyword argument like
-                                // `order=False`, we extract the argument type and overwrite
-                                // the corresponding flag in `dataclass_params`.
-                                let mut flags = dataclass_params.flags(db);
-
-                                for (param, flag) in DATACLASS_FLAGS {
-                                    if let Some(ty) = call_arguments.iter().find_map(|argument| {
-                                        let arg = argument.kind();
-                                        let arg_types = argument.source_types();
-                                        if let Argument::Keyword(arg_name) = arg
-                                            && *arg_name == **param
-                                        {
-                                            arg_types.get_default()
-                                        } else {
-                                            None
-                                        }
-                                    }) && let Some(LiteralValueTypeKind::Bool(value)) =
-                                        ty.as_literal_value_kind()
-                                    {
-                                        flags.set(*flag, value);
-                                    }
-                                }
-
-                                let dataclass_params = DataclassParams::new(
-                                    db,
-                                    flags,
-                                    dataclass_params.field_specifiers(db),
-                                );
-
-                                // The dataclass_transform spec doesn't clarify how to tell whether
-                                // a decorated function is a decorator or a decorator factory. We
-                                // use heuristics based on the number and type of positional arguments:
-                                //
-                                // - Zero positional arguments: assume it's a decorator factory.
-                                // - More than one positional argument: assume it's a decorator factory.
-                                // - Exactly one positional argument that's a class: ambiguous, so check
-                                //   the return type to disambiguate (class-like means decorate directly).
-                                let mut positional_args = overload
-                                    .signature
-                                    .parameters()
-                                    .iter()
-                                    .zip(overload.parameter_types())
-                                    .filter(|(param, ty)| ty.is_some() && !param.is_keyword_only())
-                                    .map(|(_, ty)| ty);
-
-                                let first_positional = positional_args.next();
-                                let has_more = positional_args.next().is_some();
-
-                                // Only attempt direct decoration if exactly one positional argument.
-                                if !has_more {
-                                    // Helper to check if return type is class-like.
-                                    let returns_class = || {
-                                        matches!(
-                                            overload.return_type(),
-                                            Type::ClassLiteral(_)
-                                                | Type::GenericAlias(_)
-                                                | Type::SubclassOf(_)
-                                        )
-                                    };
-
-                                    match first_positional {
-                                        Some(Some(Type::ClassLiteral(class_literal)))
-                                            if returns_class() =>
-                                        {
-                                            overload.set_return_type(Type::from(
-                                                class_literal.with_dataclass_params(
-                                                    db,
-                                                    Some(dataclass_params),
-                                                ),
-                                            ));
-                                            continue;
-                                        }
-                                        Some(Some(Type::GenericAlias(generic_alias)))
-                                            if returns_class() =>
-                                        {
-                                            let new_origin = generic_alias
-                                                .origin(db)
-                                                .with_dataclass_params(db, Some(dataclass_params));
-                                            overload.set_return_type(Type::GenericAlias(
-                                                GenericAlias::new(
-                                                    db,
-                                                    new_origin,
-                                                    generic_alias.specialization(db),
-                                                ),
-                                            ));
-                                            continue;
-                                        }
-                                        _ => {}
-                                    }
-                                }
-
-                                // Zero or more than one positional argument, or the argument is
-                                // not a class: assume it's a decorator factory.
-                                overload
-                                    .set_return_type(Type::DataclassDecorator(dataclass_params));
-                            }
-                        }
+                        _ => {}
                     },
 
                     Type::KnownBoundMethod(KnownBoundMethodType::ConstraintSetLowerBound) => {
