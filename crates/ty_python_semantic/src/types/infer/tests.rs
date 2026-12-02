@@ -621,7 +621,7 @@ fn check_deep_method_variance() -> anyhow::Result<()> {
     check(&db)?;
     db.write_file(
         "src/nodes.pyi",
-        &nodes.replace("child: int", "child: 'Node0'"),
+        nodes.replace("child: int", "child: 'Node0'"),
     )?;
     check(&db)?;
     Ok(())
