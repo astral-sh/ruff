@@ -27,12 +27,6 @@ alice = Person(name="Alice", age=30)
 print(f"The height of Alice is {alice['height']}")  # error
 ```
 
-## Fix safety
-
-If an unknown key looks like a misspelling of an existing key, this rule's fix replaces it with
-that key. The fix is always marked as unsafe because the suggested key might not be the one you
-meant, and changing the key changes which item the code reads or writes.
-
 ## Rule history
 
 - v0.0.100: ty used to have a rule called `invalid-key` that covered `invalid-typed-dict-key`,
@@ -41,3 +35,9 @@ meant, and changing the key changes which item the code reads or writes.
     The old `invalid-key` name is now an alias for `invalid-typed-dict-key` only. If you previously
     had any configuration for `invalid-key` specifically, you should go through the other two rules
     to see if you want to configure them in the same way.
+
+## Fix safety
+
+If an unknown key looks like a misspelling of an existing key, this rule's fix replaces it with
+that key. The fix is always marked as unsafe because the suggested key might not be the one you
+meant, and changing the key changes which item the code reads or writes.

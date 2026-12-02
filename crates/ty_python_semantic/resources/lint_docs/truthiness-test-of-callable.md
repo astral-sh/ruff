@@ -28,16 +28,16 @@ def announce_if_ready_fixed(is_ready: Callable[[], bool]):
         print("Ready")
 ```
 
-## Fix safety
-
-If the callable takes no arguments, this rule's fix calls it by adding `()`, and adds `await` if the
-call returns an awaitable. The fix is always marked as unsafe because calling the function runs it,
-which changes what the code does at runtime. If the callable takes arguments, ty only suggests a
-call without offering a fix.
-
 ## See also
 
 - `redundant-condition` and `redundant-condition-strict` detect conditions that can be inferred as
     always being truthy or falsy
 - `truthiness-test-of-iterable` detects suspicious boolean tests where `Iterable`-typed variables
     are tested for their truthiness
+
+## Fix safety
+
+If the callable takes no arguments, this rule's fix calls it by adding `()`, and adds `await` if the
+call returns an awaitable. The fix is always marked as unsafe because calling the function runs it,
+which changes what the code does at runtime. If the callable takes arguments, ty only suggests a
+call without offering a fix.

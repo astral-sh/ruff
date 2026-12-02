@@ -379,6 +379,13 @@ if DEBUGGING:  # error: [redundant-condition-strict]
     print("Doing debugging stuff...")
 ```
 
+## See also
+
+- `truthiness-test-of-callable` detects suspicious boolean tests where `Callable`-typed variables
+    are tested for their truthiness
+- `truthiness-test-of-iterable` detects suspicious boolean tests where `Iterable`-typed variables
+    are tested for their truthiness
+
 ## Fix safety
 
 If the last `elif` condition in an `if` chain is always true, this rule offers one of two fixes:
@@ -390,10 +397,3 @@ If the last `elif` condition in an `if` chain is always true, this rule offers o
 
 Both fixes are always marked as unsafe because the new branch fails at runtime if ty's assumptions
 about the types are wrong. In addition, Python removes `assert` statements when it runs with `-O`.
-
-## See also
-
-- `truthiness-test-of-callable` detects suspicious boolean tests where `Callable`-typed variables
-    are tested for their truthiness
-- `truthiness-test-of-iterable` detects suspicious boolean tests where `Iterable`-typed variables
-    are tested for their truthiness

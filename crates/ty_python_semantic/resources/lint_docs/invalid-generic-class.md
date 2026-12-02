@@ -29,13 +29,13 @@ class C[U](Generic[T]): ...  # error
 class D(Generic[U, T]): ...  # error
 ```
 
+## References
+
+- [Typing spec: Generics](https://typing.python.org/en/latest/spec/generics.html#introduction)
+
 ## Fix safety
 
 If a `Protocol[...]` base repeats the same type parameters as a `Generic[...]` base or the class's
 PEP 695 type parameters, this rule's fix removes the type parameters from the `Protocol` base. The
 fix is always marked as unsafe because it changes the class's bases, which code that inspects the
 class at runtime (for example, through `__orig_bases__`) can observe.
-
-## References
-
-- [Typing spec: Generics](https://typing.python.org/en/latest/spec/generics.html#introduction)

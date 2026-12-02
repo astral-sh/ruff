@@ -28,11 +28,6 @@ Point = NamedTuple("Vector", [("x", int)])
 Pair = namedtuple("Coordinates", "x y")
 ```
 
-## Fix safety
-
-This rule's autofix is always marked as unsafe because the runtime name may intentionally differ
-from the variable name.
-
 ## See also
 
 `invalid-named-tuple` is emitted on namedtuples that will actually lead to exceptions being raised
@@ -41,3 +36,8 @@ at runtime, due to a `typename` that is either an invalid identifier or a keywor
 ## Rule history
 
 - v0.0.108: Split out from `mismatched-type-name`.
+
+## Fix safety
+
+This rule's autofix is always marked as unsafe because the runtime name may intentionally differ
+from the variable name.
