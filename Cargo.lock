@@ -219,35 +219,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "attribute-derive"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2f9ef7a68684657ce9da341c934c73b63df7a3585a61e366d84c84ed5d3d167"
-dependencies = [
- "attribute-derive-macro",
- "manyhow",
- "proc-macro2",
- "quote",
- "syn 3.0.9",
-]
-
-[[package]]
-name = "attribute-derive-macro"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300d426e5e73549125bb8e4649bdd5508f82c94ddf898fb0517246e71dfb8e98"
-dependencies = [
- "collection_literals",
- "interpolator",
- "manyhow",
- "proc-macro-utils",
- "proc-macro2",
- "quote",
- "quote-use",
- "syn 3.0.9",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -439,7 +410,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "243d126bb3dd2afb1cd119791c13ce9b3f9614d2856bd3ac1a52ccb884e9045b"
 dependencies = [
  "castaway",
- "get-size2 0.12.0",
+ "get-size2",
  "itoa",
  "ryu",
  "serde_core",
@@ -652,12 +623,6 @@ dependencies = [
  "libc",
  "regex-lite",
 ]
-
-[[package]]
-name = "collection_literals"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26b3f65b8fb8e88ba339f7d23a390fe1b0896217da05e2a66c584c9b29a91df8"
 
 [[package]]
 name = "colorchoice"
@@ -1265,28 +1230,13 @@ dependencies = [
 
 [[package]]
 name = "get-size-derive2"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28f0daa179069133df60523e0f59d0a6bd2d3db9ccae01b630896d269c4a802e"
+checksum = "2007cfbb1e24ca59586d844b97b3985b7939290a2d42a2214980ba49468136ab"
 dependencies = [
- "attribute-derive",
+ "proc-macro2",
  "quote",
  "syn 3.0.9",
-]
-
-[[package]]
-name = "get-size2"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "050a5d07359ebfac7f0b74916d94cfa30575e45fdc7e9bfbb0f76d5d4203325a"
-dependencies = [
- "compact_str",
- "get-size-derive2",
- "hashbrown 0.17.1",
- "indexmap",
- "ordermap",
- "smallvec",
- "thin-vec",
 ]
 
 [[package]]
@@ -1294,6 +1244,16 @@ name = "get-size2"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0612c70bfddc3e0bbdc94256fcaa93234a31a428a4982e13072c92315a725356"
+dependencies = [
+ "compact_str",
+ "get-size-derive2",
+ "hashbrown 0.17.1",
+ "indexmap",
+ "ordermap",
+ "parking_lot",
+ "smallvec",
+ "thin-vec",
+]
 
 [[package]]
 name = "getrandom"
@@ -1661,12 +1621,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "interpolator"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71dd52191aae121e8611f1e8dc3e324dd0dd1dee1e6dd91d10ee07a3cfb4d9d8"
-
-[[package]]
 name = "intrusive-collections"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1991,29 +1945,6 @@ dependencies = [
  "serde",
  "serde_derive",
  "serde_json",
-]
-
-[[package]]
-name = "manyhow"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1704b073316272a6785b70599f91f73b49022c2e290b065591ee6b9109ed8c7"
-dependencies = [
- "manyhow-macros",
- "proc-macro2",
- "quote",
- "syn 3.0.9",
-]
-
-[[package]]
-name = "manyhow-macros"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31601db71f1f5fb6f831a18aa3052d13a62528ee4f2cba7e8c9a5e258d953725"
-dependencies = [
- "proc-macro-utils",
- "proc-macro2",
- "quote",
 ]
 
 [[package]]
@@ -2727,17 +2658,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "proc-macro-utils"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eeaf08a13de400bc215877b5bdc088f241b12eb42f0a548d3390dc1c56bb7071"
-dependencies = [
- "proc-macro2",
- "quote",
- "smallvec",
-]
-
-[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2826,28 +2746,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
-]
-
-[[package]]
-name = "quote-use"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48356e493823dc3c1d7e9fc7b3ff204ecec48afbdd718fc4134091b88eb63f3d"
-dependencies = [
- "quote",
- "quote-use-macros",
-]
-
-[[package]]
-name = "quote-use-macros"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cf1c5de6a7cc231c71e03c77aa4c7019097859ea7029156b54d2894a8430704"
-dependencies = [
- "proc-macro-utils",
- "proc-macro2",
- "quote",
- "syn 3.0.9",
 ]
 
 [[package]]
@@ -3211,7 +3109,7 @@ dependencies = [
  "dunce",
  "etcetera",
  "filetime",
- "get-size2 0.11.1",
+ "get-size2",
  "ignore",
  "insta",
  "matchit",
@@ -3299,7 +3197,7 @@ dependencies = [
 name = "ruff_diagnostics"
 version = "0.0.23"
 dependencies = [
- "get-size2 0.11.1",
+ "get-size2",
  "is-macro",
  "ruff_text_size",
  "serde",
@@ -3346,7 +3244,7 @@ dependencies = [
 name = "ruff_index"
 version = "0.0.23"
 dependencies = [
- "get-size2 0.11.1",
+ "get-size2",
  "ruff_macros",
  "salsa",
  "static_assertions",
@@ -3462,7 +3360,7 @@ dependencies = [
 name = "ruff_memory_usage"
 version = "0.0.23"
 dependencies = [
- "get-size2 0.11.1",
+ "get-size2",
 ]
 
 [[package]]
@@ -3497,7 +3395,7 @@ dependencies = [
  "bitflags 2.13.2",
  "char_str",
  "compact_str",
- "get-size2 0.11.1",
+ "get-size2",
  "is-macro",
  "memchr",
  "ruff_cache",
@@ -3625,7 +3523,7 @@ dependencies = [
  "bstr",
  "datatest-stable",
  "drop_bomb",
- "get-size2 0.11.1",
+ "get-size2",
  "hashbrown 0.17.1",
  "insta",
  "itertools 0.15.0",
@@ -3704,7 +3602,7 @@ dependencies = [
 name = "ruff_ranged_value"
 version = "0.0.23"
 dependencies = [
- "get-size2 0.11.1",
+ "get-size2",
  "ruff_db",
  "ruff_python_ast",
  "ruff_text_size",
@@ -3763,7 +3661,7 @@ dependencies = [
 name = "ruff_source_file"
 version = "0.0.23"
 dependencies = [
- "get-size2 0.11.1",
+ "get-size2",
  "memchr",
  "ruff_text_size",
  "serde",
@@ -3773,7 +3671,7 @@ dependencies = [
 name = "ruff_text_size"
 version = "0.0.23"
 dependencies = [
- "get-size2 0.11.1",
+ "get-size2",
  "schemars",
  "serde",
  "serde_test",
@@ -4768,7 +4666,7 @@ dependencies = [
  "bitflags 2.13.2",
  "camino",
  "compact_str",
- "get-size2 0.11.1",
+ "get-size2",
  "indexmap",
  "insta",
  "itertools 0.15.0",
@@ -4806,7 +4704,7 @@ dependencies = [
  "anyhow",
  "camino",
  "compact_str",
- "get-size2 0.11.1",
+ "get-size2",
  "insta",
  "itertools 0.15.0",
  "memchr",
@@ -4838,7 +4736,7 @@ dependencies = [
  "colored",
  "compact_str",
  "crossbeam",
- "get-size2 0.11.1",
+ "get-size2",
  "globset",
  "insta",
  "notify",
@@ -4888,7 +4786,7 @@ dependencies = [
  "bitflags 2.13.2",
  "bitvec",
  "char_str",
- "get-size2 0.11.1",
+ "get-size2",
  "hashbrown 0.17.1",
  "itertools 0.15.0",
  "ruff_db",
@@ -4926,7 +4824,7 @@ dependencies = [
  "compact_str",
  "datatest-stable",
  "drop_bomb",
- "get-size2 0.11.1",
+ "get-size2",
  "glob",
  "indexmap",
  "indoc",
@@ -5023,7 +4921,7 @@ version = "0.0.23"
 dependencies = [
  "camino",
  "colored",
- "get-size2 0.11.1",
+ "get-size2",
  "indexmap",
  "ruff_annotate_snippets",
  "ruff_db",
