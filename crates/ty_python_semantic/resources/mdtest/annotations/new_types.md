@@ -720,21 +720,19 @@ def _(node: Node):
         reveal_type(node.value)  # revealed: (Node & Literal[Link.END]) | str
 ```
 
-An enum can override `value` with its own descriptor. The descriptor determines the read type.
+If an enum overrides `value` with a method, the method remains callable through a `NewType`.
 
 ```py
-class Label:
-    def __get__(self, instance: object, owner: type) -> str:
-        return "label"
-
 class Labeled(Enum):
     ITEM = 1
-    value = Label()
+
+    def value(self) -> str:
+        return "label"
 
 Item = NewType("Item", Labeled)
 
-def _(item: Item):
-    reveal_type(item.value)  # revealed: str
+reveal_type(Labeled.ITEM.value())  # revealed: str
+reveal_type(Item(Labeled.ITEM).value())  # revealed: str
 ```
 
 ## The base of a `NewType` can't be a protocol class or a `TypedDict`
