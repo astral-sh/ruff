@@ -1584,6 +1584,15 @@ def implied_upper[T, U]() -> None:
     reveal_type(bounds.solutions_for(U, inferable=tuple[T, U]))
 ```
 
+The excluded type can itself be inferable. From `U & ~V ≤ T ≤ int` we derive `U ≤ int | V`.
+
+```py
+def inferable_exclusion[T, U, V]() -> None:
+    bounds = ConstraintSet.lower_bound(Intersection[U, Not[V]], T) & ConstraintSet.upper_bound(T, int)
+    # revealed: tuple[Solution[U=int | V@inferable_exclusion]]
+    reveal_type(bounds.solutions_for(U, inferable=tuple[T, U, V]))
+```
+
 For a static specialization of `U`, `(U & ~str) ≤ str` holds exactly when `U ≤ str`. With a bound of
 `Any`, assignability can materialize the bound to `str`, making the intersection `Never`. Subtyping
 also considers a bound of `object`, which permits `U = int`.

@@ -2004,6 +2004,15 @@ def combine(left: Box[bool], right: Box[int]):
     reveal_type(Box(left, right))  # revealed: Box[int]
 ```
 
+The right box can contribute both `str` and `None` to the result without widening the left
+parameter.
+
+```py
+def combine_union(left: Box[int], right: Box[str | None]) -> Box[int | str | None]:
+    result = Box(left, right)  # ok
+    return result
+```
+
 If the left box carries a caller's type variable, the result keeps it in the union.
 
 ```py
