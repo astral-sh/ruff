@@ -8605,7 +8605,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 let path_bounds =
                     identity_instance.assignable_solutions_with_inferable(db, env, tcx, inferable);
                 let preliminary_solver = CandidateSolutions::preliminary_solver(db, env);
-                let solutions = path_bounds.solve_with(|variance, path_bound| {
+                let solutions = path_bounds.solve_with(db, env, |variance, path_bound| {
                     let identity = path_bound.bound_typevar.identity(db);
                     elt_tcx_variance
                         .entry(identity)
@@ -8624,22 +8624,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     Solutions::Constrained(solutions) => {
                         for solution in solutions.as_slice() {
                             for binding in &solution.solved_typevars {
-                                // The SequentMap's transitivity reasoning can inject
-                                // cross-typevar references into the solution bounds.
-                                // For example, `_KT ≤ str ∧ str ≤ _VT` derives `_KT ≤ _VT`,
-                                // which adds `_KT` to `_VT`'s lower bound. Remove inferable
-                                // typevars from the same generic context, since they represent
-                                // cross-typevar relationships that are resolved independently.
-                                let inferred_ty = builder
-                                    .remove_inferable_typevar_artifacts_from_solution(
-                                        binding.bound_typevar,
-                                        binding.solution,
-                                    );
-
                                 // Avoid inferring a preferred type based on partially specialized
                                 // type context from an outer generic call. If the type context is
                                 // a union, we try to keep any concrete elements.
-                                let inferred_ty = inferred_ty.filter_union(db, env, |ty| {
+                                let inferred_ty = binding.solution.filter_union(db, env, |ty| {
                                     !ty.has_unspecialized_type_var(db, env)
                                 });
                                 if inferred_ty.has_unspecialized_type_var(db, env) {

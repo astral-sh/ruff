@@ -131,6 +131,7 @@ impl<'db> CandidateSolutions<'db> {
     pub(super) fn solve_with_budget(
         &self,
         db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         budget: SolutionBudget,
         choose: impl FnMut(
             TypeVarVariance,
@@ -138,7 +139,7 @@ impl<'db> CandidateSolutions<'db> {
         ) -> Result<PathBoundSolution<'db>, ProjectionError>,
     ) -> Result<Solutions<'db>, ProjectionError> {
         let mut type_budget = ProjectionTypeBudget::new(budget.type_terms);
-        self.try_solve_with(choose, |solution| {
+        self.try_solve_with(db, env, choose, |solution| {
             for violation in solution.violations() {
                 for evidence in violation.evidence_types() {
                     type_budget.charge_type(db, *evidence)?;
@@ -254,7 +255,7 @@ impl<'db> ConstraintSet<'db, '_> {
             )
         };
         if diagram.node.is_terminal() {
-            return collect()?.solve_with_budget(db, budget, choose);
+            return collect()?.solve_with_budget(db, env, budget, choose);
         }
 
         // For a single argument, preliminary inference, the call-wide solve and
@@ -273,7 +274,7 @@ impl<'db> ConstraintSet<'db, '_> {
             Some(previous) if previous.0 == key => previous,
             _ => Box::new((key, collect()?)),
         };
-        let result = projection.1.solve_with_budget(db, budget, choose);
+        let result = projection.1.solve_with_budget(db, env, budget, choose);
         diagram.builder.storage.borrow_mut().last_projection = Some(projection);
         result
     }
@@ -323,6 +324,8 @@ impl<'db> ConstraintSet<'db, '_> {
         )?;
 
         path_bounds.try_fold_with(
+            db,
+            env,
             choose,
             initial,
             &mut ProjectionTypeBudget::new(budget.type_terms),
@@ -334,6 +337,8 @@ impl<'db> ConstraintSet<'db, '_> {
 impl<'db> CandidateSolutions<'db> {
     fn try_fold_with<T>(
         &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         mut choose: impl FnMut(
             TypeVarVariance,
             &CandidateTypeVarSolution<'db>,
@@ -355,7 +360,7 @@ impl<'db> CandidateSolutions<'db> {
         let mut retained = false;
         for candidate in candidates {
             let Some((solution, incomplete)) =
-                Self::solve_path_with(candidate, &mut |variance, bounds| {
+                Self::solve_path_with(db, env, candidate, &mut |variance, bounds| {
                     Ok(choose(variance, bounds))
                 })?
             else {

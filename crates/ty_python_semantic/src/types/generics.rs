@@ -3476,14 +3476,8 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
             Ok(SolutionProjection::Constrained(inference)) => inference,
         };
 
-        // Sequent-map transitivity can add relationships between inferable typevars to path
-        // bounds. Those relationships are important while solving, but should not become recursive
-        // specialization outputs when concrete bounds are available. (This is tested in "Generic
-        // callable chains" in the call/function.md mdtest.)
-        //
-        // TODO: This is a solution-level projection. A more principled version would live in the
-        // constraint-set solution extraction layer, taking an explicit domain of typevars to solve
-        // for and existentially quantifying away the other typevars in that domain.
+        // Merging paths can introduce a symbolic alternative even when no individual path
+        // needs cleanup. For example, one path can give T = U and another T = int.
         for (identity, parameter) in generic_context.variables_inner(db) {
             if let Some(ty) = inference.merged_types.get_mut(identity) {
                 *ty =
@@ -3515,20 +3509,10 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         let complete = matches!(solutions, SolutionPaths::Complete(_));
         let single = complete && solutions.as_slice().len() == 1;
 
-        // The compatibility projection must be cleaned after merging, independently of these
-        // alternatives: a bare `U` survives on one path, but is removed from a merged `U | int`.
         let mut paths = Vec::with_capacity(solutions.as_slice().len());
         for mut path in solutions.into_vec() {
-            path.solved_typevars.retain_mut(|binding| {
-                if !generic_context.contains(db, binding.bound_typevar.identity(db)) {
-                    return false;
-                }
-                binding.solution = self.remove_inferable_typevar_artifacts_from_solution(
-                    binding.bound_typevar,
-                    binding.solution,
-                );
-                true
-            });
+            path.solved_typevars
+                .retain(|binding| generic_context.contains(db, binding.bound_typevar.identity(db)));
             let resolved = resolve_solution(db, self.env, self.inferable, &path.solved_typevars);
             let path_types: FxHashMap<_, _> = path
                 .solved_typevars
@@ -3659,7 +3643,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
 
     /// Remove inferable type variables introduced by transitivity within the target's binding
     /// context while preserving intentional relationships to other generic contexts.
-    pub(crate) fn remove_inferable_typevar_artifacts_from_solution(
+    fn remove_inferable_typevar_artifacts_from_solution(
         &self,
         target: BoundTypeVarInstance<'db>,
         ty: Type<'db>,
@@ -3945,11 +3929,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
 
         for solution in solutions.as_slice() {
             for binding in &solution.solved_typevars {
-                let solution = self.remove_inferable_typevar_artifacts_from_solution(
-                    binding.bound_typevar,
-                    binding.solution,
-                );
-                self.insert_hash_map_type_mapping(binding.bound_typevar, solution);
+                self.insert_hash_map_type_mapping(binding.bound_typevar, binding.solution);
             }
         }
     }
