@@ -3210,6 +3210,7 @@ def equivalent_keys(
     reveal_type(data.get(required, default))  # revealed: int
     reveal_type(data.get(optional))  # revealed: int | None
     reveal_type(data.get(optional, default))  # revealed: int | bytes
+    reveal_type(data.get("optional_second", default))  # revealed: int | bytes
 ```
 
 The field type also provides context for an empty dictionary default with a union of optional keys:
@@ -3223,8 +3224,8 @@ def _(data: ResolvedPayload, key: Literal["first", "second"]):
     reveal_type(data.get(key, {}))  # revealed: ResolvedData
 ```
 
-Grouping currently uses type identity rather than equivalence. TODO: Reordered unions and aliases
-for the same type do not share an overload:
+Grouping currently uses type identity. Reordered unions get separate overloads, as do a PEP 695 type
+alias and its target. TODO: Group keys with equivalent declared types.
 
 ```py
 class ReorderedFields(TypedDict):
