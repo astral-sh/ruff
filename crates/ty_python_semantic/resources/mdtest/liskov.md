@@ -4160,14 +4160,17 @@ class Child(Base):
 
 ## Removing attribute writes
 
-Replacing a mutable attribute with a read-only property or a final attribute removes an operation
-promised by the superclass. A property with a compatible setter preserves it.
+Replacing a mutable attribute or class variable with a read-only property or a final attribute
+removes an operation promised by the superclass
+([ty #5013](https://github.com/astral-sh/ty/issues/5013)). A property with a compatible setter
+preserves it.
 
 ```py
-from typing import Final
+from typing import ClassVar, Final
 
 class Base:
     value: int
+    count: ClassVar[int] = 0
 
 class ReadOnly(Base):
     @property
@@ -4176,9 +4179,11 @@ class ReadOnly(Base):
 
 class FinalOverride(Base):
     value: Final[int] = 0  # error: [incompatible-attribute-override]
+    count: Final[int] = 1  # error: [incompatible-attribute-override]
 
 class BareFinalOverride(Base):
     value: Final = 0  # error: [incompatible-attribute-override]
+    count: Final = "one"  # error: [incompatible-attribute-override]
 
 class Writable(Base):
     @property
@@ -4187,26 +4192,6 @@ class Writable(Base):
 
     @value.setter
     def value(self, value: int) -> None: ...
-```
-
-The same applies to a writable class variable
-([ty #5013](https://github.com/astral-sh/ty/issues/5013)). A final override must also keep the
-inherited type.
-
-```py
-from typing import ClassVar, Final
-
-class Base:
-    count: ClassVar[int] = 0
-
-class FinalOverride(Base):
-    count: Final[int] = 1  # error: [incompatible-attribute-override]
-
-class FinalWithoutType(Base):
-    count: Final = 1  # error: [incompatible-attribute-override]
-
-class FinalWithWrongType(Base):
-    count: Final = "one"  # error: [incompatible-attribute-override]
 ```
 
 ## Frozen fields overriding neutral dataclass-transform bases
