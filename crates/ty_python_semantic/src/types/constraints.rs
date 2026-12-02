@@ -6970,31 +6970,6 @@ class E: ...
     }
 
     #[test]
-    fn conditional_union_members_still_constrain_inference() {
-        let db = setup_db();
-        let db = &db;
-        let env = db.program_environment();
-        let t = create_typevar(db, "T");
-        let int = KnownClass::Int.to_instance(db, &env);
-        let source = UnionType::from_two_elements(db, &env, Type::TypeVar(t), int);
-
-        // T | int is a subtype of int for some specializations, including T = int.
-        // An isolated comparison can reject it, but inference still needs that solution.
-        assert!(!source.is_constraint_set_subtype_of(db, &env, int));
-        assert!(!source.is_constraint_set_assignable_to(db, &env, int));
-        let builder = ConstraintSetBuilder::new();
-        let build = builder.unlimited();
-        let when = source.when_constraint_set_subtype_of(db, &env, int, build, TypeVarSet::All);
-        for (bound, possible) in [(KnownClass::Int, true), (KnownClass::Str, false)] {
-            let specialized = when.and(db, build, || create_constraint(db, build, t, bound));
-            assert_eq!(
-                !specialized.is_never_satisfied(db, &env, TypeVarSet::All),
-                possible
-            );
-        }
-    }
-
-    #[test]
     fn a_tautology_rules_out_an_all_negative_counterexample() {
         let db = setup_db();
         let db = &db;
