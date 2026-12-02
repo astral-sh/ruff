@@ -9,6 +9,14 @@ use crate::program::{Program, ProgramSettings};
 pub trait Db: ModuleResolverDb {
     /// Returns `true` if the file should be checked.
     fn should_check_file(&self, file: File) -> bool;
+
+    /// Whether the semantic index should collect syntax errors and boolean test roots.
+    ///
+    /// This must be true for every file we check. Editors can also collect this information
+    /// for closed files so opening them doesn't invalidate the semantic index.
+    fn should_index_diagnostics(&self, file: File) -> bool {
+        self.should_check_file(file)
+    }
 }
 
 #[cfg(any(test, feature = "testing"))]

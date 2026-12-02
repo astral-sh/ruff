@@ -676,6 +676,11 @@ impl ty_python_core::Db for ProjectDatabase {
         self.project
             .is_some_and(|_| crate::should_check_file(self, file))
     }
+
+    fn should_index_diagnostics(&self, file: File) -> bool {
+        self.project
+            .is_some_and(|_| crate::should_index_diagnostics(self, file))
+    }
 }
 
 #[salsa::db]
@@ -885,6 +890,10 @@ pub(crate) mod testing {
     impl ty_python_core::Db for TestDb {
         fn should_check_file(&self, file: ruff_db::files::File) -> bool {
             crate::should_check_file(self, file)
+        }
+
+        fn should_index_diagnostics(&self, file: File) -> bool {
+            crate::should_index_diagnostics(self, file)
         }
     }
 

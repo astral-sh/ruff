@@ -1430,7 +1430,7 @@ impl Session {
 
                         // Only mark this file as open if it's part of the project.
                         // This ensures that we don't show diagnostics for files outside the project.
-                        if project.is_file_included(db, system_path).is_included() {
+                        if ty_project::is_eligible_for_editor_diagnostics(db, file) {
                             project.open_file(db, file);
                         }
                     }
