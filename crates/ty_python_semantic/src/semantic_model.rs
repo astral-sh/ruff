@@ -864,6 +864,12 @@ impl<'db> SemanticModel<'db> {
                     .to_string(),
                 ty,
                 already_matched: !ty.is_subtype_of(db, &env, remaining_ty),
+                string_value: match ty {
+                    Type::LiteralValue(literal) => literal
+                        .as_string()
+                        .map(|string| string.value(db).to_string()),
+                    _ => None,
+                },
             })
             .collect()
     }
@@ -1096,6 +1102,9 @@ pub struct MatchCaseCompletion<'db> {
     /// Whether an earlier case, or an earlier alternative in the same case, already matches
     /// this value.
     pub already_matched: bool,
+    /// The value itself when it's a string, such as `ok` for `"ok"`. Completions inside a string
+    /// (`case "<CURSOR>`) insert this, escaped for the string's quotes, instead of the label.
+    pub string_value: Option<String>,
 }
 
 pub trait HasType {

@@ -62,13 +62,24 @@ pub fn completion<'db>(
             UserQuery::fuzzy(context.cursor.typed_string_prefix()),
         );
 
-        add_string_literal_completions(
-            &model,
-            string_expr,
-            context.cursor.subscript_for_string(string_expr),
-            context.cursor.string_quote_style(),
-            &mut completions,
-        );
+        // In a `case` pattern (`case "<CURSOR>`), the string can only usefully be one of the
+        // subject's string values. Elsewhere, offer values from the string's expected type.
+        if let Some(ctx) = context.cursor.match_case_context() {
+            add_match_case_string_completions(
+                &model,
+                &ctx,
+                context.cursor.string_quote_style(),
+                &mut completions,
+            );
+        } else {
+            add_string_literal_completions(
+                &model,
+                string_expr,
+                context.cursor.subscript_for_string(string_expr),
+                context.cursor.string_quote_style(),
+                &mut completions,
+            );
+        }
 
         return completions.into_completions();
     }
@@ -2496,6 +2507,78 @@ fn add_match_case_completions<'db>(
     }
 }
 
+/// Adds the subject's string values when the cursor is inside a string in a top-level `case`
+/// pattern, ranked like [`add_match_case_completions`].
+///
+/// ```python
+/// def f(status: Literal["ok", "warn"]):
+///     match status:
+///         case "ok": ...
+///         case "<CURSOR>  # `warn`, then `ok`
+/// ```
+fn add_match_case_string_completions<'db>(
+    model: &SemanticModel<'db>,
+    ctx: &MatchCaseContext<'_>,
+    quote_style: Option<Quote>,
+    completions: &mut Completions<'db>,
+) {
+    let quote_style = quote_style.unwrap_or(Quote::Double);
+    let values = model.match_case_completions(ctx.match_stmt, ctx.case, ctx.alternative_index);
+    for (position, value) in values.into_iter().enumerate() {
+        let Some(string_value) = value.string_value else {
+            continue;
+        };
+        let Some(insert) = escape_for_quote(&string_value, quote_style) else {
+            continue;
+        };
+        if !completions.query.is_match(&insert) {
+            continue;
+        }
+        completions.add_skip_query(
+            Completion::builder(string_value.as_str())
+                .insert(insert)
+                .ty(value.ty)
+                .context_specific(true)
+                .match_case_rank(MatchCaseRank {
+                    already_matched: value.already_matched,
+                    position,
+                }),
+        );
+    }
+}
+
+fn force_escape_quote(body: &str, quote: Quote) -> String {
+    let quote_char = quote.as_char();
+    let mut escaped = String::with_capacity(body.len());
+    let mut consecutive_backslashes = 0usize;
+
+    for ch in body.chars() {
+        if ch == '\\' {
+            consecutive_backslashes += 1;
+            escaped.push(ch);
+            continue;
+        }
+
+        if ch == quote_char && consecutive_backslashes.is_multiple_of(2) {
+            escaped.push('\\');
+        }
+        consecutive_backslashes = 0;
+        escaped.push(ch);
+    }
+
+    escaped
+}
+
+// When we insert a completion for a string literal, we need to make sure
+// to properly escape any special characters in the completion value and
+// to use the appropriate quote style.
+fn escape_for_quote(value: &str, quote: Quote) -> Option<String> {
+    let escaped = UnicodeEscape::with_preferred_quote(value, quote);
+    let mut out = String::new();
+    escaped.write_body(&mut out).ok()?;
+    Some(force_escape_quote(&out, quote))
+}
+
 fn add_string_literal_completions<'db>(
     model: &SemanticModel<'db>,
     string_expr: &ast::ExprStringLiteral,
@@ -2503,38 +2586,6 @@ fn add_string_literal_completions<'db>(
     quote_style: Option<Quote>,
     completions: &mut Completions<'db>,
 ) {
-    fn force_escape_quote(body: &str, quote: Quote) -> String {
-        let quote_char = quote.as_char();
-        let mut escaped = String::with_capacity(body.len());
-        let mut consecutive_backslashes = 0usize;
-
-        for ch in body.chars() {
-            if ch == '\\' {
-                consecutive_backslashes += 1;
-                escaped.push(ch);
-                continue;
-            }
-
-            if ch == quote_char && consecutive_backslashes.is_multiple_of(2) {
-                escaped.push('\\');
-            }
-            consecutive_backslashes = 0;
-            escaped.push(ch);
-        }
-
-        escaped
-    }
-
-    // When we insert a completion for a string literal, we need to make sure
-    // to properly escape any special characters in the completion value and
-    // to use the appropriate quote style.
-    fn escape_for_quote(value: &str, quote: Quote) -> Option<String> {
-        let escaped = UnicodeEscape::with_preferred_quote(value, quote);
-        let mut out = String::new();
-        escaped.write_body(&mut out).ok()?;
-        Some(force_escape_quote(&out, quote))
-    }
-
     let candidates = model.expected_string_literal_completions(string_expr, subscript);
     if candidates.is_empty() {
         return;
@@ -9784,6 +9835,62 @@ def f(flag: bool | None):
                 .count();
             assert_eq!(count, 1, "Expected `{value}` to be offered once");
         }
+    }
+
+    #[test]
+    fn match_case_string_literal_alternative() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+type Status = Literal["ok", "warn", "error"]
+
+def f(status: Status):
+    match status:
+        case "ok":
+            pass
+        case "warn" | <CURSOR>:
+            pass
+"#,
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @r#"
+        "error"
+        "ok"
+        "warn"
+        Literal
+        Status
+        f
+        "#,
+        );
+    }
+
+    #[test]
+    fn match_case_inside_string_literal() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+type Status = Literal["ok", "warn", "error"]
+
+def f(status: Status):
+    match status:
+        case "ok":
+            pass
+        case "<CURSOR>
+"#,
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @"
+        warn
+        error
+        ok
+        ",
+        );
     }
 
     #[test]
