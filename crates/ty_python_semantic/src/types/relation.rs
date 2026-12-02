@@ -3169,11 +3169,17 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 Type::NominalInstance(_) | Type::SubclassOf(_) | Type::Callable(_),
             ) if source.is_object() => self.never(),
 
-            // `object` is not a subtype of a non-universal protocol because some subclasses
-            // might not implement it. For assignability, still inspect its actual members:
-            // `object()` is hashable and commonly used as a sentinel for `Hashable` parameters.
+            // `object` and `NewType`s based on it can hold instances of any class, so they
+            // aren't subtypes of non-universal protocols. For assignability, still inspect
+            // the actual members because `object()` is commonly used as a `Hashable` sentinel.
             (Type::NominalInstance(source), Type::ProtocolInstance(_))
                 if source.is_object() && !self.relation.is_assignability() =>
+            {
+                self.never()
+            }
+            (Type::NewTypeInstance(newtype), Type::ProtocolInstance(_))
+                if !self.relation.is_assignability()
+                    && newtype.concrete_base_type(db).is_object() =>
             {
                 self.never()
             }
