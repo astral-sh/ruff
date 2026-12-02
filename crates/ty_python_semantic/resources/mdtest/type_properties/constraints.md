@@ -1142,6 +1142,45 @@ def f[T]():
     static_assert(c1 == c2)
 ```
 
+### Disjunctive implications
+
+For `list[int] ≤ X ≤ list[A] | list[B]` to hold, at least one of `A` and `B` must be `int`. Either
+alternative can satisfy the implication, including when we check it under negation.
+
+```py
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet
+
+def check[X, A, B]() -> None:
+    lower = ConstraintSet.lower_bound(list[int], X)
+    upper = ConstraintSet.upper_bound(X, list[A] | list[B])
+    a = ConstraintSet.equality(A, int)
+    b = ConstraintSet.equality(B, int)
+
+    both = lower & upper
+    static_assert(not (both & ~a).is_never_satisfied(inferable=tuple[X, A, B]))
+    static_assert(not (both & ~b).is_never_satisfied(inferable=tuple[X, A, B]))
+    static_assert((both & ~a & ~b).is_never_satisfied(inferable=tuple[X, A, B]))
+    static_assert((~both | a | b).is_always_satisfied(inferable=tuple[X, A, B]))
+
+    # Neither bound alone restricts A or B.
+    static_assert(not ((lower | upper) & ~a & ~b).is_never_satisfied(inferable=tuple[X, A, B]))
+```
+
+An alternative can itself imply another disjunction. Ruling out `list[int] ≤ Z` forces
+`list[int] ≤ Y`, so the upper bound on `Y` again requires `A` or `B` to be `int`.
+
+```py
+def nested[X, Y, Z, A, B]() -> None:
+    bounds = ConstraintSet.range(tuple[list[int]], X, tuple[Y] | tuple[Z])
+    left = ConstraintSet.upper_bound(Y, list[A] | list[B])
+    right = ConstraintSet.lower_bound(list[int], Z)
+    neither = ~ConstraintSet.equality(A, int) & ~ConstraintSet.equality(B, int)
+
+    impossible = bounds & left & ~right & neither
+    static_assert(impossible.is_never_satisfied(inferable=tuple[X, Y, Z, A, B]))
+```
+
 ### Implication with gradual bounds
 
 A constraint implies another when every specialization allowed by the first also satisfies the
@@ -1731,6 +1770,24 @@ def bound[X: list[int], A]() -> None:
     impossible = lower & ~ConstraintSet.equality(A, int)
     # revealed: None
     reveal_type(impossible.solutions(inferable=tuple[X, A]))
+```
+
+### A declared bound implies alternative solutions
+
+Validating `X` against its declared upper bound gives two possible specializations of `A`.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def alternatives[X: list[int] | list[str], A]() -> None:
+    lower = ConstraintSet.lower_bound(list[A], X)
+    # revealed: tuple[Solution[A=int], Solution[A=str]]
+    reveal_type(lower.solutions_for(A, inferable=tuple[X, A]))
+
+    # Both exclusions contradict the derived alternatives despite their different provenances.
+    neither = ~ConstraintSet.equality(A, int) & ~ConstraintSet.equality(A, str)
+    # revealed: None
+    reveal_type((lower & neither).solutions(inferable=tuple[X, A]))
 ```
 
 ### Valid alternatives after a declared-bound violation

@@ -1652,13 +1652,11 @@ def identity[T](value: T) -> T:
     return value
 
 def check_generic(ints: list[int], strs: list[str], other: list[bytes]):
-    # XXX: revealed: str
-    # revealed: Unknown
+    # revealed: str
     reveal_type(infer(identity, ints))
-    # XXX: revealed: int
-    # revealed: Unknown
+    # revealed: int
     reveal_type(infer(identity, strs))
-    infer(identity, other)  # XXX: error: [invalid-argument-type]
+    infer(identity, other)  # error: [invalid-argument-type]
 ```
 
 ## Type variables captured by a generic callback

@@ -3097,49 +3097,21 @@ impl NodeId {
         Some(interior.constraint)
     }
 
-    /// Checks whether this BDD represents a single conjunction (of an arbitrary number of
-    /// positive or negative constraints).
-    fn is_single_conjunction(self, storage: &mut ConstraintSetStorage<'_>) -> bool {
-        // A BDD can be viewed as an encoding of the formula's DNF representation (OR of ANDs).
-        // Each path from the root node to the `always` terminals represents one of the disjoints.
-        // The constraints that we encounter on the path represent the conjoints. That means that a
-        // BDD can only represent a single conjunction if there is precisely one path from the root
-        // node to the `always` terminal.
-        //
-        // We can take advantage of local reductions. We never create an interior node whose true
-        // and false branches both lead to `never` while the uncertain branch also contributes
-        // nothing. That means that if we ever encounter a node with both true and false branches
-        // pointing to something other than `never`, that node must have at least two paths to the
-        // `always` terminal.
-        let mut current = self.node();
-        loop {
-            match current {
-                Node::AlwaysTrue => return true,
-                Node::AlwaysFalse => return false,
-                Node::Interior(interior) => {
-                    let data = storage.interior_node_data(interior.node());
-
-                    // If both if_true and if_false point to non-never, there are multiple paths to
-                    // `always`, so this cannot be a simple conjunction.
-                    if data.if_true != ALWAYS_FALSE && data.if_false != ALWAYS_FALSE {
-                        return false;
-                    }
-
-                    // The uncertain branch must also be never for a simple conjunction, since it
-                    // contributes to all paths.
-                    if data.if_uncertain != ALWAYS_FALSE {
-                        return false;
-                    }
-
-                    // Follow the non-never branch.
-                    current = if data.if_true != ALWAYS_FALSE {
-                        data.if_true.node()
-                    } else {
-                        data.if_false.node()
-                    };
-                }
+    fn positive_conjunction(
+        self,
+        storage: &ConstraintSetStorage<'_>,
+    ) -> Option<SmallVec<[AtomicConstraintId; 4]>> {
+        let mut atoms = SmallVec::new();
+        let mut node = self;
+        while let Node::Interior(_) = node.node() {
+            let interior = storage.interior_node_data(node);
+            if interior.if_false != ALWAYS_FALSE || interior.if_uncertain != ALWAYS_FALSE {
+                return None;
             }
+            atoms.push(interior.constraint.as_atomic(storage)?);
+            node = interior.if_true;
         }
+        (node == ALWAYS_TRUE).then_some(atoms)
     }
 
     /// Look for a counterexample by falsifying each atom. When the false branch
@@ -3551,6 +3523,28 @@ impl NodeId {
             }
         });
         constraints
+    }
+
+    fn atoms_by_source_order(
+        self,
+        storage: &ConstraintSetStorage<'_>,
+        source_orders: &FxIndexSet<AtomicConstraintId>,
+    ) -> impl Iterator<Item = AtomicConstraintId> + use<> {
+        // Distinct nodes can test the same constraint, and the source order can include
+        // constraints that were simplified out of the diagram. Record each reachable
+        // constraint once at its source position. `PathAssignments` needs this order
+        // when constructing non-commutative sequent pairs.
+        let mut constraints: SmallVec<[_; 8]> = SmallVec::from_elem(None, source_orders.len());
+        self.for_each_unique_constraint(storage, &mut |constraint| {
+            if let Some(constraint) = constraint.as_atomic(storage) {
+                let index = source_orders
+                    .get_index_of(&constraint)
+                    .expect("every BDD constraint should have a source-order entry");
+                constraints[index] = Some(constraint);
+            }
+        });
+
+        constraints.into_iter().flatten()
     }
 
     /// Invokes a closure for each unique BDD node that appears anywhere in a BDD.
@@ -5536,8 +5530,17 @@ impl InteriorNode {
             should_remove,
             construction,
         };
-        let (node, derived_source_order) =
-            path.visit(db, env, storage, inferable, self.node(), &mut visitor)?;
+        let (node, derived_source_order) = path.visit(
+            db,
+            env,
+            storage,
+            inferable,
+            self.node(),
+            &mut visitor,
+            construction,
+            None,
+            &[],
+        )?;
         let derived_source_order =
             path.projection_source_order(storage, source_order, derived_source_order);
         // Comparing lower and upper callable bounds can capture a generic signature in
@@ -5582,48 +5585,8 @@ impl InteriorNode {
         storage: &mut ConstraintSetStorage<'db>,
         source_orders: &FxIndexSet<AtomicConstraintId>,
     ) -> PathAssignments {
-        // Distinct nodes can test the same constraint, and the source order can include
-        // constraints that were simplified out of the diagram. Record each reachable
-        // constraint once at its source position. `PathAssignments` needs this order
-        // when constructing non-commutative sequent pairs.
-        let mut constraints: SmallVec<[_; 8]> = SmallVec::from_elem(None, source_orders.len());
-        self.node()
-            .for_each_unique_constraint(storage, &mut |constraint| {
-                if let Some(constraint) = constraint.as_atomic(storage) {
-                    let index = source_orders
-                        .get_index_of(&constraint)
-                        .expect("every BDD constraint should have a source-order entry");
-                    constraints[index] = Some(constraint);
-                }
-            });
-
-        let bound_is_concrete = |bound: Type<'db>| {
-            !bound.has_typevar(db, env)
-                && !bound.has_unspecialized_type_var(db, env)
-                && bound.bottom_materialization(db, env) == bound.top_materialization(db, env)
-        };
-
-        let mut independent_typevars = FxHashSet::default();
-        let mut dependent_typevars = FxHashSet::default();
-        for &constraint_id in constraints.iter().flatten() {
-            let constraint = storage.atomic_constraint_data(constraint_id);
-            if let Some((typevar, bound)) = constraint.as_concrete()
-                && bound_is_concrete(bound)
-            {
-                let typevar = storage.typevar_id(db, typevar);
-                independent_typevars.insert(typevar);
-            } else {
-                dependent_typevars.extend(
-                    storage
-                        .constraint_support(constraint_id.into_inner())
-                        .iter(),
-                );
-            }
-        }
-
-        independent_typevars.retain(|typevar| !dependent_typevars.contains(typevar));
-
-        PathAssignments::new(constraints.into_iter().flatten(), independent_typevars)
+        let constraints = self.node().atoms_by_source_order(storage, source_orders);
+        PathAssignments::new(db, env, storage, constraints)
     }
 }
 
