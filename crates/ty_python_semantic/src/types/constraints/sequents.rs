@@ -346,6 +346,17 @@ impl<'db> SequentMapBuilder<'db> {
         });
     }
 
+    fn check_direct_implication(
+        &mut self,
+        env: &ProgramEnvironment<'db>,
+        ante: AtomicConstraint<'db>,
+        post: AtomicConstraint<'db>,
+    ) {
+        if ante.directly_implies(self.db, env, post) {
+            self.add_single_implication(ante, post);
+        }
+    }
+
     fn add_single_implication(&mut self, ante: AtomicConstraint<'db>, post: AtomicConstraint<'db>) {
         self.pending.push(Sequent::SingleImplication {
             ante: InternedSequentConstraint::new(self.db, ante),
@@ -532,6 +543,52 @@ impl ReplacementSource {
 }
 
 impl<'db> AtomicConstraint<'db> {
+    /// Tests a subset of the single implications we can derive between bounds on the same
+    /// typevar. This lets the walker prove a conclusion without adding either it or any
+    /// other consequences of the pair to the path.
+    pub(super) fn directly_implies(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        other: Self,
+    ) -> bool {
+        let (Some((left, _)), Some((right, _))) = (self.as_concrete(), other.as_concrete()) else {
+            return false;
+        };
+        if !left.is_same_typevar_as(db, right) {
+            return false;
+        }
+
+        match (self, other) {
+            // Compare materializations by subtyping. Although `int` and `Any` are mutually
+            // assignable, their bounds on T admit different specializations.
+            (Self::ConcreteLower(ante), Self::ConcreteLower(post)) => post
+                .bound
+                .bottom_materialization(db, env)
+                .is_constraint_set_subtype_of(db, env, ante.bound.bottom_materialization(db, env)),
+            (Self::ConcreteUpper(ante), Self::ConcreteUpper(post)) => ante
+                .bound
+                .top_materialization(db, env)
+                .is_constraint_set_subtype_of(db, env, post.bound.top_materialization(db, env)),
+
+            // This requires a static equivalence bound. `T = Any` permits `T = str`, so
+            // assignability of `int` to `Any` does not imply `int ≤ T`.
+            (Self::ConcreteEquivalence(ante), Self::ConcreteLower(post)) => {
+                ante.bound.is_static_sequent_eligible(db, env)
+                    && post
+                        .bound
+                        .is_constraint_set_assignable_to(db, env, ante.bound)
+            }
+            (Self::ConcreteEquivalence(ante), Self::ConcreteUpper(post)) => {
+                ante.bound.is_static_sequent_eligible(db, env)
+                    && ante
+                        .bound
+                        .is_constraint_set_assignable_to(db, env, post.bound)
+            }
+            _ => false,
+        }
+    }
+
     /// Returns whether this atom produces a [`Sequent::SingleTautology`].
     pub(super) fn is_tautology(self, db: &'db dyn Db) -> bool {
         match self {
@@ -1443,20 +1500,11 @@ impl<'db> ConcreteLowerBound<'db> {
         // elements. (For instance, when processing `τ₁ & τ₂ ≤ T` and `τ₂ & τ₁ ≤ T`, these clauses
         // would add sequents for `(τ₁ & τ₂ ≤ T) → (τ₂ & τ₁ ≤ T)` and vice versa.)
 
-        // We use subtyping here, as a gradual range `Any <= T` permits materializations not implied
-        // by `int <= T`, despite `Any` and `int` being mutually assignable.
-        let lower = self.bound.bottom_materialization(db, env);
-        let other_lower = other.bound.bottom_materialization(db, env);
-
         // (β ≤ α) ⇒ ((α ≤ T) ⇒ (β ≤ T))
-        if other_lower.is_constraint_set_subtype_of(db, env, lower) {
-            map.add_single_implication(self.into(), other.into());
-        }
+        map.check_direct_implication(env, self.into(), other.into());
 
         // (α ≤ β) ⇒ ((β ≤ T) ⇒ (α ≤ T))
-        if lower.is_constraint_set_subtype_of(db, env, other_lower) {
-            map.add_single_implication(other.into(), self.into());
-        }
+        map.check_direct_implication(env, other.into(), self.into());
 
         // `(α ≤ T) ∧ (β ≤ T)` is equivalent to `(α | β) ≤ T`. We do not create lower bounds that
         // are unions, so only add sequents when the union simplifies away.
@@ -1568,15 +1616,7 @@ impl<'db> ConcreteLowerBound<'db> {
         }
 
         // (α ≤ β) ⇒ ((T = β) ⇒ (α ≤ T))
-        // This requires a static equivalence bound: `T = Any` permits `T = str`, so
-        // assignability of `int` to `Any` does not imply `int ≤ T`.
-        if other.bound.is_static_sequent_eligible(db, env)
-            && self
-                .bound
-                .is_constraint_set_assignable_to(db, env, other.bound)
-        {
-            map.add_single_implication(other.into(), self.into());
-        }
+        map.check_direct_implication(env, other.into(), self.into());
 
         // Given constraints `α ≤ T` and `T = β`, `α ≤ β` must also hold. If those bounds contain
         // other typevars, we can infer additional constraints.
@@ -1694,20 +1734,11 @@ impl<'db> ConcreteUpperBound<'db> {
         // `T ≤ τ₂ | τ₁`, these clauses would add sequents for `(T ≤ τ₁ | τ₂) → (T ≤ τ₂ | τ₁)` and
         // vice versa.)
 
-        // We use subtyping here, as a gradual range `T <= Any` permits materializations not implied
-        // by `T <= int`, despite `Any` and `int` being mutually assignable.
-        let upper = self.bound.top_materialization(db, env);
-        let other_upper = other.bound.top_materialization(db, env);
-
         // (α ≤ β) ⇒ ((T ≤ α) ⇒ (T ≤ β))
-        if upper.is_constraint_set_subtype_of(db, env, other_upper) {
-            map.add_single_implication(self.into(), other.into());
-        }
+        map.check_direct_implication(env, self.into(), other.into());
 
         // (β ≤ α) ⇒ ((T ≤ β) ⇒ (T ≤ α))
-        if other_upper.is_constraint_set_subtype_of(db, env, upper) {
-            map.add_single_implication(other.into(), self.into());
-        }
+        map.check_direct_implication(env, other.into(), self.into());
 
         // Keep unions as separate, factored upper bounds. Intersecting a union with another bound
         // can distribute the result into a union of intersections. That expanded type no longer
@@ -1771,15 +1802,7 @@ impl<'db> ConcreteUpperBound<'db> {
         }
 
         // (β ≤ α) ⇒ ((T = β) ⇒ (T ≤ α))
-        // This requires a static equivalence bound: `T = Any` permits `T = str`, so
-        // assignability of `Any` to `int` does not imply `T ≤ int`.
-        if other.bound.is_static_sequent_eligible(db, env)
-            && other
-                .bound
-                .is_constraint_set_assignable_to(db, env, self.bound)
-        {
-            map.add_single_implication(other.into(), self.into());
-        }
+        map.check_direct_implication(env, other.into(), self.into());
 
         // Given constraints `T ≤ α` and `T = β`, `β ≤ α` must also hold. If those bounds contain
         // other typevars, we can infer additional constraints.

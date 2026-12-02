@@ -2013,6 +2013,19 @@ def combine_union(left: Box[int], right: Box[str | None]) -> Box[int | str | Non
     return result
 ```
 
+If the left box contains a union of string literals, each literal already belongs to `A`. We can
+infer `Box[str]` without exploring whether each literal also belongs to `B`.
+
+```py
+from typing import Literal
+
+Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+
+def combine_literals(left: Box[Letters], right: Box[str]):
+    # revealed: Box[str]
+    reveal_type(Box(left, right))
+```
+
 If the left box carries a caller's type variable, the result keeps it in the union.
 
 ```py

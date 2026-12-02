@@ -784,6 +784,8 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     /// turn trigger many more implications.
     fn already_satisfied(
         &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         storage: &ConstraintSetStorage<'db>,
         path: &PathAssignments,
         node: NodeId,
@@ -807,6 +809,18 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 pending.push(interior.if_true);
             } else if path.assignments.contains_key(&atom.when_false()) {
                 pending.push(interior.if_false);
+            } else {
+                // The path may already imply an atom that sequent discovery hasn't seen yet.
+                // For example, `T = str` proves every `Literal["..."] ≤ T` in a union without
+                // having to propagate each literal as a new assignment.
+                let post = storage.atomic_constraint_data(atom);
+                if path.positive_constraints().any(|(ante, _)| {
+                    storage
+                        .atomic_constraint_data(ante)
+                        .directly_implies(db, env, post)
+                }) {
+                    pending.push(interior.if_true);
+                }
             }
         }
         ControlFlow::Continue(false)
@@ -824,12 +838,13 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         while let Some(index) = diagrams.next() {
             let (node, fuel, atoms) = path.implied_diagram(index);
             if self
-                .already_satisfied(storage, path, node)
+                .already_satisfied(db, env, storage, path, node)
                 .map_break(B::from)?
             {
                 continue;
             }
             self.source_orders.extend(atoms);
+            path.seed_implied_diagram(index);
             return self.visit_implied_node(
                 db,
                 env,

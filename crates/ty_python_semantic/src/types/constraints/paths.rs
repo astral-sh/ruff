@@ -377,6 +377,16 @@ impl PathAssignments {
         (diagram.node, fuel, &diagram.atoms)
     }
 
+    /// Seed discovery in source order before traversal chooses which alternative to visit first.
+    /// Wait until we need to visit the diagram. Otherwise even a conclusion that already holds
+    /// can cause every subsequent assignment to be paired with all of its atoms.
+    pub(super) fn seed_implied_diagram(&mut self, index: usize) {
+        let (id, _) = self.active_diagrams[index];
+        for &atom in &self.diagrams[id].atoms {
+            self.discovered.entry(atom).or_insert(false);
+        }
+    }
+
     #[expect(clippy::too_many_arguments)]
     pub(super) fn visit<'db, V: PathVisitor<Break = ProjectionError>>(
         &mut self,
@@ -436,6 +446,9 @@ impl PathAssignments {
                             let (next, fuel, remaining) = if let Some(first) = diagrams.next()
                                 && child != ALWAYS_FALSE
                             {
+                                for index in first..diagrams.end {
+                                    path.seed_implied_diagram(index);
+                                }
                                 rest = remaining.to_vec();
                                 rest.push((child, derived_fuel));
                                 rest.extend(diagrams.rev().map(|index| {
@@ -1156,11 +1169,6 @@ impl PathAssignments {
                         && let Some(overall) = self.remaining_overall_fuel.checked_sub(cost)
                     {
                         self.remaining_overall_fuel = overall;
-                        // As with the original diagram, seed discovery in source order before
-                        // traversal chooses which alternative to visit first.
-                        for &atom in &self.diagrams[post].atoms {
-                            self.discovered.entry(atom).or_insert(false);
-                        }
                         self.active_diagrams.push((post, fuel));
                     }
                 }
