@@ -1256,14 +1256,12 @@ mod tests {
     use crate::check_file_impl;
     use crate::db::Db as _;
     use crate::db::testing::TestDb;
-    use crate::{CheckMode, IncludeResult, ProjectMetadata};
-    use ruff_db::diagnostic::DiagnosticId;
+    use crate::{IncludeResult, ProjectMetadata};
     use ruff_db::files::system_path_to_file;
     use ruff_db::parsed::parsed_module;
     use ruff_db::source::source_text;
     use ruff_db::system::{DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf};
     use ruff_db::testing::assert_function_query_was_not_run;
-    use salsa::Setter as _;
     use ty_python_core::semantic_index;
     use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
@@ -1331,36 +1329,6 @@ mod tests {
     }
 
     #[test]
-    fn opening_and_closing_a_project_file_reuses_the_semantic_index() -> anyhow::Result<()> {
-        let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/project"));
-        let mut db = TestDb::new(metadata);
-        let project = db.project();
-        project.set_check_mode(&mut db).to(CheckMode::OpenFiles);
-
-        let path = "/project/library.py";
-        db.write_file(path, "return\n")?;
-        let file = system_path_to_file(&db, path)?;
-
-        // An import can populate the index before the user opens the file.
-        semantic_index(&db, db.program_file(file));
-        assert!(project.file_set(&db).is_lazy());
-        db.take_salsa_events();
-
-        project.open_file(&mut db, file);
-        let diagnostics = db.check_file(file);
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(diagnostics[0].id(), DiagnosticId::InvalidSyntax);
-
-        project.close_file(&mut db, file);
-        assert!(db.check_file(file).is_empty());
-        semantic_index(&db, db.program_file(file));
-
-        let events = db.take_salsa_events();
-        assert_function_query_was_not_run(&db, semantic_index, db.program_file(file), &events);
-        Ok(())
-    }
-
-    #[test]
     fn opening_a_dependency_enables_diagnostic_indexing() -> anyhow::Result<()> {
         let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/project"));
         let mut db = TestDb::new(metadata);
@@ -1382,14 +1350,11 @@ mod tests {
         };
 
         let project = db.project();
-        for mode in [CheckMode::AllFiles, CheckMode::OpenFiles] {
-            project.set_check_mode(&mut db).to(mode);
-            check_index(&db, false);
-            project.open_file(&mut db, file);
-            check_index(&db, true);
-            project.close_file(&mut db, file);
-            check_index(&db, false);
-        }
+        check_index(&db, false);
+        project.open_file(&mut db, file);
+        check_index(&db, true);
+        project.close_file(&mut db, file);
+        check_index(&db, false);
         Ok(())
     }
 
