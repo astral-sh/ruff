@@ -274,28 +274,27 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 continue;
             }
 
-            if let Type::FunctionLiteral(f) = decorator_ty {
+            if let Some((function, params)) = decorator_ty.dataclass_transformer_function(db) {
                 // In class-decorator position, dataclass-transform metadata shapes the
                 // original class object. We keep it metadata-only here because the call path
                 // uses synthetic dataclass-transform return types to model decorator factories;
                 // treating this as an ordinary replacement-returning class decorator would
                 // conflate those two cases.
-                if let Some(params) = f.dataclass_params(db) {
-                    dataclass_params = Some(params);
-                    // We only model the metadata of this application, but its selected overload
-                    // can still be deprecated. Avoid resolving the call when no overload is
-                    // deprecated: the decorator's annotations may depend on this class.
-                    if f.iter_overloads_and_implementation(db).any(|overload| {
-                        overload.is_overload(db) && overload.deprecated(db).is_some()
-                    }) {
-                        decorators_to_apply.push((
-                            decorator_ty,
-                            decorator,
-                            ClassDecoratorApplication::DataclassTransform,
-                        ));
-                    }
-                    continue;
+                dataclass_params = Some(params);
+                // We only model the metadata of this application, but its selected overload
+                // can still be deprecated. Avoid resolving the call when no overload is
+                // deprecated: the decorator's annotations may depend on this class.
+                if function
+                    .iter_overloads_and_implementation(db)
+                    .any(|overload| overload.is_overload(db) && overload.deprecated(db).is_some())
+                {
+                    decorators_to_apply.push((
+                        decorator_ty,
+                        decorator,
+                        ClassDecoratorApplication::DataclassTransform,
+                    ));
                 }
+                continue;
             }
 
             if let Type::DataclassTransformer(params) = decorator_ty {
