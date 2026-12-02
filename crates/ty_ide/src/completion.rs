@@ -1066,23 +1066,26 @@ impl<'m> ContextCursor<'m> {
         };
 
         let last_token = self.tokens_before.last()?;
-        // `case<CURSOR>`: the cursor is still on the `case` keyword, so a pattern can't start
-        // here yet.
+
+        // `case<CURSOR>`: the cursor is still on the `case` keyword.
         if last_token.kind() == TokenKind::Case && last_token.end() == self.offset {
             return None;
         }
 
-        // An empty slot (`case <CURSOR>` or `case "a" | <CURSOR>`) has no pattern range that
-        // contains the cursor: the parser places the missing pattern right after the `case` or
-        // `|` token, before the space. So for those, check that the preceding token is part of
-        // the pattern (not a `|` in a guard or body, as in `case x if a | <CURSOR>`). For a
-        // partly typed pattern (`case Color.R<CURSOR>`), check the pattern's range.
+        // For an empty slot (`case <CURSOR>`, `case "a" | <CURSOR>`), the parser puts the missing
+        // pattern's empty range before the space, so it doesn't contain the cursor. Check the
+        // preceding `case` or `|` instead, and that it belongs to the pattern, not a guard
+        // (`case x if a | <CURSOR>`). Otherwise, the cursor must be in the pattern
+        // (`case Color.R<CURSOR>`).
         let in_empty_slot = matches!(last_token.kind(), TokenKind::Case | TokenKind::Vbar)
             && last_token.end() <= case.pattern.end();
+
         if !in_empty_slot && !case.pattern.range().contains_inclusive(self.offset) {
             return None;
         }
 
+        // Find the pattern being typed. In an OR pattern, the last alternative starting before the
+        // cursor.
         let (pattern, alternative_index) = match &case.pattern {
             ast::Pattern::MatchOr(match_or) => {
                 let index = match_or
