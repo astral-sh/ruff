@@ -107,10 +107,10 @@ pub fn completion<'db>(
                             .module_dependency_kind(module_dependency_kind),
                     );
                 }
-                add_keyword_completions(db, &env, &mut completions);
                 if let Some(ctx) = context.cursor.match_case_context() {
                     add_match_case_completions(&model, &ctx, &mut completions);
                 }
+                add_keyword_completions(db, &env, &mut completions);
                 add_argument_completions(
                     db,
                     program_file,
@@ -236,6 +236,16 @@ impl<'db> Completions<'db> {
                 })
             })
             .collect()
+    }
+
+    /// Returns whether a completion with the given name has already been added.
+    ///
+    /// This scans every completion added so far (at most [`Completions::LIMIT`]), so use it
+    /// sparingly.
+    fn contains_name(&self, name: &str) -> bool {
+        self.items
+            .iter()
+            .any(|CompletionRanker(completion)| completion.name == name)
     }
 
     /// Attempts to adds the given completion to this collection.
@@ -428,6 +438,7 @@ struct CompletionBuilder<'db> {
     documentation: Option<Docstring>,
     module_dependency_kind: Option<ModuleDependencyKind>,
     deprecated: bool,
+    match_case_rank: Option<MatchCaseRank>,
 }
 
 impl<'db> CompletionBuilder<'db> {
@@ -451,6 +462,7 @@ impl<'db> CompletionBuilder<'db> {
             documentation: None,
             module_dependency_kind: None,
             deprecated: false,
+            match_case_rank: None,
         }
     }
 
@@ -630,6 +642,11 @@ impl<'db> CompletionBuilder<'db> {
 
     fn context_specific(mut self, yes: bool) -> CompletionBuilder<'db> {
         self.is_context_specific = yes;
+        self
+    }
+
+    fn match_case_rank(mut self, rank: MatchCaseRank) -> CompletionBuilder<'db> {
+        self.match_case_rank = Some(rank);
         self
     }
 
@@ -1905,6 +1922,10 @@ struct Relevance {
     /// When there's an *exact* name match from the end user's query
     /// with the completion's name, we give strong deference to it.
     exact: Sort,
+    /// Orders the values offered for a `match` case pattern among themselves: values that no
+    /// earlier case matches come first. Other completions have `None`, but they never tie with a
+    /// `match` case value up to here, because those values are context specific.
+    match_case_rank: Option<MatchCaseRank>,
     /// At time of writing (2025-11-11), keyword completions are
     /// classified as builtins, which makes them sort after everything
     /// else. But we probably want keyword completions to sort *before*
@@ -1969,6 +1990,7 @@ impl Relevance {
             } else {
                 Sort::Even
             },
+            match_case_rank: c.match_case_rank,
             keyword: if c.kind == Some(CompletionKind::Keyword) {
                 Sort::Higher
             } else {
@@ -2015,6 +2037,27 @@ impl Relevance {
             match_quality: query.match_quality(&c.name),
         }
     }
+}
+
+/// How a value offered for a `match` case pattern ranks among the others.
+///
+/// ```python
+/// class Color(Enum):
+///     RED = 1
+///     GREEN = 2
+///     BLUE = 3
+///
+/// match color:
+///     case Color.RED: ...
+///     case <CURSOR>  # `Color.GREEN`, `Color.BLUE`, then `Color.RED`
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
+struct MatchCaseRank {
+    /// Whether an earlier case already matches the value. `false` sorts first.
+    already_matched: bool,
+    /// The value's position among the subject's values: declaration order for enum members,
+    /// source order for the members of a `Literal` or union.
+    position: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -2388,6 +2431,9 @@ pub(crate) fn unresolved_fixes<'db>(
 /// This should generally only be used when offering "scoped" completions.
 /// This will include keywords corresponding to Python values (like `None`)
 /// and general language keywords (like `raise`).
+///
+/// A value keyword is skipped when a completion with the same name was already added, such as
+/// `None` offered as a `match` case value, so it isn't listed twice.
 fn add_keyword_completions<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
@@ -2399,6 +2445,9 @@ fn add_keyword_completions<'db>(
         ("False", Type::bool_literal(false)),
     ];
     for (name, ty) in keyword_values {
+        if completions.contains_name(name) {
+            continue;
+        }
         completions.add(CompletionBuilder::keyword(name).ty(ty).builtin(true));
     }
 
@@ -2420,24 +2469,29 @@ fn add_keyword_completions<'db>(
 }
 
 /// Adds completions for the values a `match` subject can take, when the cursor is in a top-level
-/// `case` pattern or one of its `|` alternatives.
+/// `case` pattern or one of its `|` alternatives. Values that no earlier case matches rank first.
 ///
 /// ```python
 /// def f(color: Color):
 ///     match color:
 ///         case Color.RED: ...
-///         case <CURSOR>  # `Color.RED`, `Color.GREEN`, `Color.BLUE`
+///         case <CURSOR>  # `Color.GREEN`, `Color.BLUE`, then `Color.RED`
 /// ```
 fn add_match_case_completions<'db>(
     model: &SemanticModel<'db>,
     ctx: &MatchCaseContext<'_>,
     completions: &mut Completions<'db>,
 ) {
-    for candidate in model.match_case_completions(ctx.match_stmt, ctx.case, ctx.alternative_index) {
+    let values = model.match_case_completions(ctx.match_stmt, ctx.case, ctx.alternative_index);
+    for (position, value) in values.into_iter().enumerate() {
         completions.add(
-            CompletionBuilder::new(candidate.label)
-                .ty(candidate.ty)
-                .context_specific(true),
+            CompletionBuilder::new(value.label)
+                .ty(value.ty)
+                .context_specific(true)
+                .match_case_rank(MatchCaseRank {
+                    already_matched: value.already_matched,
+                    position,
+                }),
         );
     }
 }
@@ -9578,8 +9632,8 @@ def f(color: Color):
         assert_snapshot!(
             builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
             @"
-        Color.BLUE
         Color.GREEN
+        Color.BLUE
         Color.RED
         Color
         Enum
@@ -9623,6 +9677,113 @@ def f(status: Literal["ok", "warn"]):
         .build()
         .contains(r#""ok""#)
         .contains(r#""warn""#);
+    }
+
+    #[test]
+    fn match_case_guarded_case_does_not_count_as_matched() {
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color, flag: bool):
+    match color:
+        case Color.RED: ...
+        case Color.GREEN if flag: ...
+        case <CURSOR>
+",
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @"
+        Color.GREEN
+        Color.BLUE
+        Color.RED
+        Color
+        Enum
+        f
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_earlier_alternatives_count_as_matched() {
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case Color.RED: ...
+        case Color.BLUE | <CURSOR>
+",
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @"
+        Color.GREEN
+        Color.RED
+        Color.BLUE
+        Color
+        Enum
+        f
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_bool_after_earlier_case() {
+        let builder = completion_test_builder(
+            "\
+def f(flag: bool | None):
+    match flag:
+        case True: ...
+        case <CURSOR>
+",
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @"
+        False
+        None
+        True
+        f
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_values_replace_keyword_values() {
+        let builder = completion_test_builder(
+            "\
+def f(flag: bool | None):
+    match flag:
+        case <CURSOR>
+",
+        )
+        .skip_auto_import();
+        let test = builder.build();
+
+        for value in ["True", "False", "None"] {
+            let count = test
+                .completions()
+                .iter()
+                .filter(|completion| completion.name == value)
+                .count();
+            assert_eq!(count, 1, "Expected `{value}` to be offered once");
+        }
     }
 
     #[test]
