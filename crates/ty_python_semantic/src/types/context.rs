@@ -287,9 +287,8 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
             && !self.is_in_no_type_check()
     }
 
-    /// Whether inference emitted any diagnostics after applying suppressions.
     pub(super) fn has_diagnostics(&self) -> bool {
-        !self.diagnostics.borrow().diagnostics().is_empty()
+        self.diagnostics.borrow().has_diagnostics()
     }
 
     /// Records a reachable failed call even when its diagnostic is suppressed. A recovery type

@@ -1954,6 +1954,11 @@ impl TypeCheckDiagnostics {
         self.diagnostics
     }
 
+    /// Whether inference emitted any diagnostics after applying suppressions.
+    pub(super) fn has_diagnostics(&self) -> bool {
+        !self.diagnostics.is_empty()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.diagnostics.is_empty() && self.used_suppressions.is_empty()
     }
@@ -1962,7 +1967,7 @@ impl TypeCheckDiagnostics {
         self.diagnostics().iter()
     }
 
-    pub(super) fn diagnostics(&self) -> &[Diagnostic] {
+    fn diagnostics(&self) -> &[Diagnostic] {
         self.diagnostics.as_slice()
     }
 }
