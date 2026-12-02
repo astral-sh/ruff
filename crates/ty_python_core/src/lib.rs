@@ -39,7 +39,7 @@ pub use use_def::{
     ImportedFinalCandidate, ImportedFinalCandidatesIterator, LiveBinding, LoopHeaderId,
     NarrowingEvaluator, PredicateNarrowingTargets, ScopedDefinitionId, UseDefMap,
 };
-use use_def::{EnclosingSnapshotKey, ScopedEnclosingSnapshotId};
+use use_def::{EnclosingSnapshotKey, ScopedEnclosingSnapshotId, StubParameter};
 
 pub mod ast_ids;
 pub mod ast_node_ref;
@@ -107,7 +107,22 @@ pub fn use_def_map<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> Arc<UseDefMap<'
     let program_file = scope.program_file(db);
     let _span = tracing::trace_span!("use_def_map", scope=?scope.as_id(), ?program_file).entered();
     let index = semantic_index(db, program_file);
-    Arc::clone(&index.use_def_maps[scope.file_scope_id(db)])
+    if let Some(map) = &index.use_def_maps[scope.file_scope_id(db)] {
+        return Arc::clone(map);
+    }
+
+    let module = parsed_module(db, program_file.python_file(db)).load(db);
+    let function = scope.node(db).expect_function().node(&module);
+    let parameters = builder::parameter_nodes(&function.parameters).map(|node| {
+        let parameter = node.parameter();
+        let definition = index.expect_single_definition(parameter);
+        StubParameter {
+            symbol: definition.place(db).expect_symbol(),
+            definition,
+            annotated: parameter.annotation.is_some(),
+        }
+    });
+    Arc::new(UseDefMap::for_stub_parameters(parameters))
 }
 
 /// All the bindings made in a loop, which are visible to the entire loop via "loop header
@@ -312,8 +327,9 @@ pub struct SemanticIndex<'db> {
     /// Map from the file-local [`FileScopeId`] to the salsa-ingredient [`ScopeId`].
     scope_ids_by_scope: FrozenIndexVec<FileScopeId, ScopeId<'db>>,
 
-    /// Use-def map for each scope in this file.
-    use_def_maps: FrozenIndexVec<FileScopeId, Arc<UseDefMap<'db>>>,
+    /// A missing map belongs to a stub function whose only bindings are parameters.
+    /// The per-scope [`use_def_map`] query builds its map on first access.
+    use_def_maps: FrozenIndexVec<FileScopeId, Option<Arc<UseDefMap<'db>>>>,
 
     /// Definitions, lexical scopes and scope-local use IDs recorded at source occurrences.
     ///
@@ -400,8 +416,10 @@ impl<'db> SemanticIndex<'db> {
     /// Use the Salsa cached [`use_def_map()`] query if you only need the
     /// use-def map for a single scope.
     #[track_caller]
-    pub fn use_def_map(&self, _db: &'db dyn Db, scope_id: FileScopeId) -> &UseDefMap<'db> {
-        &self.use_def_maps[scope_id]
+    pub fn use_def_map(&self, db: &'db dyn Db, scope_id: FileScopeId) -> &UseDefMap<'db> {
+        self.use_def_maps[scope_id]
+            .as_deref()
+            .unwrap_or_else(|| use_def_map(db, self.scope_id(scope_id)))
     }
 
     /// Returns the modules imported anywhere in this file, including their parent packages.
@@ -606,8 +624,11 @@ impl<'db> SemanticIndex<'db> {
     }
 
     pub fn is_in_type_checking_block(&self, scope_id: FileScopeId, range: TextRange) -> bool {
-        self.ancestor_scopes(scope_id)
-            .any(|(scope_id, _)| self.use_def_maps[scope_id].is_range_in_type_checking_block(range))
+        self.ancestor_scopes(scope_id).any(|(scope_id, _)| {
+            self.use_def_maps[scope_id]
+                .as_ref()
+                .is_some_and(|map| map.is_range_in_type_checking_block(range))
+        })
     }
 
     /// Return `true` if `expression` is an outermost "boolean test" in a file checked for diagnostics.
@@ -634,9 +655,8 @@ impl<'db> SemanticIndex<'db> {
     /// and store the required data for answering this query during semantic indexing.
     pub fn is_boolean_test_root(&self, expression: &ast::Expr) -> bool {
         self.try_expression_scope_id(expression)
-            .is_some_and(|scope| {
-                self.use_def_maps[scope].is_boolean_test_root(expression.node_index().load())
-            })
+            .and_then(|scope| self.use_def_maps[scope].as_ref())
+            .is_some_and(|map| map.is_boolean_test_root(expression.node_index().load()))
     }
 
     /// Returns an iterator over the descendent scopes of `scope`.
@@ -1211,14 +1231,16 @@ mod tests {
     }
 
     fn test_case(content: &str) -> TestCase {
-        const FILENAME: &str = "test.py";
+        test_case_with_path("test.py", content)
+    }
 
+    fn test_case_with_path(path: &str, content: &str) -> TestCase {
         let db = TestDbBuilder::new()
-            .with_file(FILENAME, content)
+            .with_file(path, content)
             .build()
             .unwrap();
 
-        let file = system_path_to_file(&db, FILENAME).unwrap();
+        let file = system_path_to_file(&db, path).unwrap();
 
         TestCase { db, file }
     }
@@ -1608,9 +1630,11 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
         );
     }
 
-    #[test]
-    fn stub_layouts_preserve_type_checking_ranges() {
-        let TestCase { db, file } = test_case(
+    #[test_case("test.py")]
+    #[test_case("test.pyi")]
+    fn stub_layouts_preserve_type_checking_ranges(path: &str) {
+        let TestCase { db, file } = test_case_with_path(
+            path,
             "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    def f(): 'doc'; pass; ...\n    def g(): ...; pass\ndef h(): 'doc'",
         );
         let file = program_file(&db, file);
@@ -1639,9 +1663,11 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
         }
     }
 
-    #[test]
-    fn stub_parameter_bindings_belong_to_their_own_function() {
-        let TestCase { db, file } = test_case(
+    #[test_case("test.py")]
+    #[test_case("test.pyi")]
+    fn stub_parameter_bindings_belong_to_their_own_function(path: &str) {
+        let TestCase { db, file } = test_case_with_path(
+            path,
             "def first(a, /, *rest: int, b: str, **options): ...\n\
              def second(c, /, *values: float, d: bytes, **kwargs): 'doc'; pass",
         );

@@ -69,7 +69,7 @@ use crate::unpack::{Unpack, UnpackKind, UnpackPosition, UnpackValue};
 use crate::use_def::{
     BindingKind, EnclosingSnapshotKey, FlowSnapshot, FutureDefinitions, ImportedQualifierAction,
     LiveBinding, LiveBindingStatus, PreviousDefinitions, ScopedDefinitionId,
-    ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMaps,
+    ScopedEnclosingSnapshotId, StubParameter, StubParameters, UseDefMapBuilder, UseDefMaps,
 };
 use crate::{
     AncestorsIter, EvaluationMode, LoopHeader, LoopHeaderId, NarrowingAliasPredicate,
@@ -3217,26 +3217,20 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn declare_parameters(&mut self, parameters: &'ast ast::Parameters, parameter_only: bool) {
-        let nodes = parameters
-            .iter_non_variadic_params()
-            .map(ParameterDefinitionNodeRef::Parameter)
-            .chain(
-                parameters
-                    .vararg
-                    .as_deref()
-                    .map(ParameterDefinitionNodeRef::VariadicPositionalParameter),
-            )
-            .chain(
-                parameters
-                    .kwarg
-                    .as_deref()
-                    .map(ParameterDefinitionNodeRef::VariadicKeywordParameter),
-            );
-        if parameter_only {
+        let nodes = parameter_nodes(parameters);
+        if parameter_only && self.source_type.is_stub() && !self.in_type_checking_block {
+            // These bodies have no control flow. Inside a TYPE_CHECKING block we still
+            // need the map to retain the ranges of statements guarded by the block.
+            for node in nodes {
+                self.declare_stub_parameter(node);
+            }
+            self.current_use_def_map_mut().stub_parameters = Some(StubParameters::Deferred);
+        } else if parameter_only {
             let parameters = nodes
                 .map(|node| self.declare_stub_parameter(node))
                 .collect();
-            self.current_use_def_map_mut().stub_parameters = Some(parameters);
+            self.current_use_def_map_mut().stub_parameters =
+                Some(StubParameters::Eager(parameters));
         } else {
             for node in nodes {
                 let symbol = self.add_symbol(node.parameter().name.id().clone());
@@ -5536,6 +5530,27 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             }
         }
     }
+}
+
+/// Iterate in the order in which the function scope assigns symbol IDs.
+pub(super) fn parameter_nodes(
+    parameters: &ast::Parameters,
+) -> impl Iterator<Item = ParameterDefinitionNodeRef<'_>> {
+    parameters
+        .iter_non_variadic_params()
+        .map(ParameterDefinitionNodeRef::Parameter)
+        .chain(
+            parameters
+                .vararg
+                .as_deref()
+                .map(ParameterDefinitionNodeRef::VariadicPositionalParameter),
+        )
+        .chain(
+            parameters
+                .kwarg
+                .as_deref()
+                .map(ParameterDefinitionNodeRef::VariadicKeywordParameter),
+        )
 }
 
 impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
