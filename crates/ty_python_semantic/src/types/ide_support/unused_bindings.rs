@@ -84,7 +84,7 @@ fn function_scope_is_overload_declaration(
         return false;
     };
 
-    let definition = index.expect_single_definition(function);
+    let definition = index.expect_single_definition(db, function);
     function_known_decorator_flags(db, definition).contains(FunctionDecorators::OVERLOAD)
 }
 
@@ -129,7 +129,9 @@ pub fn unused_bindings(db: &dyn Db, file: ProgramFile<'_>) -> Box<[UnusedBinding
             continue;
         }
 
-        let is_method_scope = index.class_definition_of_method(file_scope_id).is_some();
+        let is_method_scope = index
+            .class_definition_of_method(db, file_scope_id)
+            .is_some();
         let method_has_stub_body = is_method_scope
             && scope.node().as_function().is_some_and(|function| {
                 crate::types::function::function_has_stub_body(function.node(&parsed))

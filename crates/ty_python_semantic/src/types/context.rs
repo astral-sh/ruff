@@ -426,7 +426,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
             .ancestor_scopes(scope_id)
             .filter_map(|(_, scope)| scope.node().as_function())
             .filter_map(|node| {
-                infer_definition_types(self.db(), index.expect_single_definition(node))
+                infer_definition_types(self.db(), index.expect_single_definition(self.db(), node))
                     .undecorated_type()
                     .and_then(Type::as_function_literal)
             })

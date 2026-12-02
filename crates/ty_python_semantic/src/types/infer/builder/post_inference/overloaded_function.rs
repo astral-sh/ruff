@@ -151,7 +151,7 @@ pub(crate) fn check_overloaded_function<'db>(
         } else if let NodeWithScopeKind::Class(class_node_ref) = scope
             && let Some(class) = original_class_type(
                 db,
-                index.expect_single_definition(class_node_ref.node(context.module())),
+                index.expect_single_definition(db, class_node_ref.node(context.module())),
             )
         {
             if class.is_protocol(db)

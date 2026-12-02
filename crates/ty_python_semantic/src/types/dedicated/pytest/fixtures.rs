@@ -157,7 +157,7 @@ pub fn fixture_bindings_for_parameter<'db>(
         })
         .map_while(|scope| index.scope(scope).node().as_class())
         {
-            let class_definition = index.expect_single_definition(class_ref);
+            let class_definition = index.expect_single_definition(db, class_ref);
             let Some(class) = original_class_type(db, class_definition) else {
                 return Box::default();
             };
@@ -696,7 +696,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
         module: &'ast ParsedModuleRef,
         index: &'db ty_python_core::SemanticIndex<'db>,
     ) -> Option<Self> {
-        let function_definition = index.expect_single_definition(function_ref);
+        let function_definition = index.expect_single_definition(db, function_ref);
         let function = function_ref.node(module);
 
         // Parameters on fixture declarations request their values from other fixtures:
@@ -850,7 +850,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
         })
         .any(|class_scope| {
             let class_ref = self.index.scope(class_scope).node().expect_class();
-            let definition = self.index.expect_single_definition(class_ref);
+            let definition = self.index.expect_single_definition(db, class_ref);
             class_ref
                 .node(self.module)
                 .decorator_list
@@ -1111,7 +1111,7 @@ fn is_available_fixture_search_scope<'db>(
             }
 
             let class_ref = index.scope(scope).node().expect_class();
-            let definition = index.expect_single_definition(class_ref);
+            let definition = index.expect_single_definition(db, class_ref);
             is_available_definition(db, definition)
         }),
         _ => false,
@@ -4363,7 +4363,7 @@ resource = None
             let file = self.db.program_file(file);
             let module = parsed_module(&self.db, file.python_file(&self.db)).load(&self.db);
             let function = find_function(module.suite(), name).expect("function exists");
-            semantic_index(&self.db, file).expect_single_definition(function)
+            semantic_index(&self.db, file).expect_single_definition(&self.db, function)
         }
 
         fn global_definition<'db>(&'db self, path: &str, name: &str) -> Definition<'db> {
@@ -4446,14 +4446,7 @@ resource = None
                 .iter()
                 .find(|candidate| candidate.name().as_str() == parameter_name)
                 .expect("test parameter exists");
-            match parameter {
-                ast::AnyParameterRef::Variadic(parameter) => {
-                    index.expect_single_definition(parameter)
-                }
-                ast::AnyParameterRef::NonVariadic(parameter) => {
-                    index.expect_single_definition(parameter)
-                }
-            }
+            index.expect_single_definition(db, parameter)
         }
     }
 

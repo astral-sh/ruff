@@ -115,7 +115,7 @@ pub fn use_def_map<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> Arc<UseDefMap<'
     let function = scope.node(db).expect_function().node(&module);
     let parameters = builder::parameter_nodes(&function.parameters).map(|node| {
         let parameter = node.parameter();
-        let definition = index.expect_single_definition(parameter);
+        let definition = index.expect_single_definition(db, parameter);
         StubParameter {
             symbol: definition.place(db).expect_symbol(),
             definition,
@@ -570,6 +570,7 @@ impl<'db> SemanticIndex<'db> {
     /// method's body scope, or `None` if it is not a method.
     pub fn class_definition_of_method(
         &self,
+        db: &'db dyn Db,
         function_body_scope: FileScopeId,
     ) -> Option<Definition<'db>> {
         let current_scope = self.scope(function_body_scope);
@@ -596,7 +597,7 @@ impl<'db> SemanticIndex<'db> {
         class_scope
             .node()
             .as_class()
-            .map(|node_ref| self.expect_single_definition(node_ref))
+            .map(|node_ref| self.expect_single_definition(db, node_ref))
     }
 
     pub fn enclosing_lambda_statement(&self, lambda: ExpressionNodeKey) -> Option<Statement<'db>> {
@@ -698,7 +699,11 @@ impl<'db> SemanticIndex<'db> {
     /// There will only ever be >1 `Definition` associated with a `definition_key`
     /// if the definitions are created by a wildcard (`*`) import.
     #[track_caller]
-    pub fn definitions(&self, definition_key: impl Into<DefinitionNodeKey>) -> &[Definition<'db>] {
+    pub fn definitions(
+        &self,
+        _db: &'db dyn Db,
+        definition_key: impl Into<DefinitionNodeKey>,
+    ) -> &[Definition<'db>] {
         self.ast_ids
             .definitions(definition_key.into())
             .expect("definition should be present in the semantic index")
@@ -707,6 +712,7 @@ impl<'db> SemanticIndex<'db> {
     /// Returns the [`definition::Definition`] salsa ingredient(s) for `definition_node`, if any.
     pub fn try_definitions(
         &self,
+        _db: &'db dyn Db,
         definition_node: ast::AnyNodeRef<'_>,
     ) -> Option<&[Definition<'db>]> {
         let definition_key = DefinitionNodeKey::from_node_ref(definition_node);
@@ -727,9 +733,10 @@ impl<'db> SemanticIndex<'db> {
     #[track_caller]
     pub fn expect_single_definition(
         &self,
+        db: &'db dyn Db,
         definition_key: impl Into<DefinitionNodeKey> + std::fmt::Debug + Copy,
     ) -> Definition<'db> {
-        let definitions = self.definitions(definition_key);
+        let definitions = self.definitions(db, definition_key);
         debug_assert_eq!(
             definitions.len(),
             1,
@@ -741,6 +748,7 @@ impl<'db> SemanticIndex<'db> {
 
     pub fn try_definition(
         &self,
+        _db: &'db dyn Db,
         definition_key: impl Into<DefinitionNodeKey>,
     ) -> Option<Definition<'db>> {
         self.ast_ids.definition(definition_key.into()).copied()
@@ -1262,13 +1270,13 @@ mod tests {
         let index = semantic_index(&db, file);
         let module = parsed_module(&db, file.python_file(&db)).load(&db);
         let alias = &module.suite()[1].as_import_from_stmt().unwrap().names[0];
-        let definition = index.try_definition(alias).unwrap();
+        let definition = index.try_definition(&db, alias).unwrap();
         assert_eq!(definition.kind(&db).target_range(&module), alias.range);
         for stmt in &module.suite()[2..] {
             let ast::Stmt::AugAssign(assignment) = stmt else {
                 panic!("expected augmented assignment");
             };
-            let definition = index.try_definition(assignment).unwrap();
+            let definition = index.try_definition(&db, assignment).unwrap();
             assert_eq!(definition.kind(&db).full_range(&module), assignment.range);
         }
     }
@@ -1705,7 +1713,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
                 &reference.finish(&mut crate::use_def::UseDefMapInterner::default())
             );
             for parameter in &function.parameters {
-                let definition = index.expect_single_definition(parameter);
+                let definition = index.expect_single_definition(&db, parameter);
                 let symbol = table.symbol_id(parameter.name()).unwrap();
                 assert_eq!(use_def.first_public_binding(symbol), Some(definition));
                 assert_eq!(
@@ -1799,8 +1807,8 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             let index = semantic_index(&db, file);
             let alias = &module.suite()[0].as_import_from_stmt().unwrap().names[0];
 
-            assert_eq!(index.definitions(alias).len(), count);
-            assert_eq!(index.try_definition(alias).is_some(), count == 1);
+            assert_eq!(index.definitions(&db, alias).len(), count);
+            assert_eq!(index.try_definition(&db, alias).is_some(), count == 1);
         }
     }
 

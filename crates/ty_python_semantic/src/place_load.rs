@@ -1352,7 +1352,10 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
 
     fn dunder_class_cell_definition(self) -> Option<Definition<'db>> {
         let current_scope = self.scope;
-        if let Some(definition) = self.index.class_definition_of_method(current_scope) {
+        if let Some(definition) = self
+            .index
+            .class_definition_of_method(self.db, current_scope)
+        {
             return Some(definition);
         }
 
@@ -1364,7 +1367,7 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
             return None;
         }
         let class = self.index.parent_scope(current_scope)?.node().as_class()?;
-        Some(self.index.expect_single_definition(class))
+        Some(self.index.expect_single_definition(self.db, class))
     }
 }
 

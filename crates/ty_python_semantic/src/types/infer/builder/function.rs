@@ -855,7 +855,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 
     pub(super) fn infer_function_type_params(&mut self, function: &ast::StmtFunctionDef) {
-        let binding_context = self.index.expect_single_definition(function);
+        let binding_context = self.index.expect_single_definition(self.db(), function);
         let previous_typevar_binding_context =
             self.typevar_binding_context.replace(binding_context);
         self.infer_function_signature_annotations(function, binding_context);
@@ -1126,7 +1126,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.current_function_definition()
                 .expect("parameter in a function body scope")
         });
-        let function_definition = LazyCell::new(|| self.index.expect_single_definition(*function));
+        let function_definition =
+            LazyCell::new(|| self.index.expect_single_definition(db, *function));
         let default_type = |expr: &ast::Expr| {
             infer_function_default_types(db, *function_definition).expression_type(expr)
         };
@@ -1325,8 +1326,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return None;
         }
 
-        let class_definition = self.index.class_definition_of_method(scope)?;
-        let method_definition = self.index.expect_single_definition(function);
+        let class_definition = self.index.class_definition_of_method(db, scope)?;
+        let method_definition = self.index.expect_single_definition(db, function);
         let receiver_kind =
             MethodReceiverKind::from_function(db, method_definition, function_node)?;
         let class_literal = original_class_type(db, class_definition)?;

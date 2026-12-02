@@ -57,7 +57,8 @@ impl<'db> ScopeId<'db> {
 
     /// Returns the class definition for the enclosing class if this scope is a method body.
     fn class_definition_of_method(self, db: &'db dyn Db) -> Option<Definition<'db>> {
-        semantic_index(db, self.program_file(db)).class_definition_of_method(self.file_scope_id(db))
+        semantic_index(db, self.program_file(db))
+            .class_definition_of_method(db, self.file_scope_id(db))
     }
 
     pub fn is_method_scope(self, db: &'db dyn Db) -> bool {
