@@ -2264,7 +2264,9 @@ impl<'db> Bindings<'db> {
                     }
 
                     ty if let Some((_, params)) = ty.dataclass_transformer_function(db) => {
-                        // Explicit keyword arguments override the defaults from `@dataclass_transform`.
+                        // For a keyword argument like `order=False`, check whether its inferred
+                        // type is a boolean literal. If so, use that value to override the
+                        // corresponding flag from `@dataclass_transform`.
                         let mut flags = params.flags(db);
                         for (param, flag) in DATACLASS_FLAGS {
                             if let Some(ty) = call_arguments.iter().find_map(|argument| {
