@@ -89,7 +89,7 @@ app = App()
 class Worker:
     key: str = parameter()
 
-reveal_type(Worker.__init__)  # revealed: (self: Worker, *, key: str) -> None
+reveal_type(Worker.__init__)  # revealed: (self: Worker, /, *, key: str) -> None
 Worker(key="a")
 ```
 
