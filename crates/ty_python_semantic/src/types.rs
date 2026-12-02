@@ -4416,6 +4416,9 @@ impl<'db> Type<'db> {
                 // a tuple or a union that repeats the same compound can take
                 // exponential time. Skip that pass only if we can see every
                 // occurrence the normalization would replace.
+                // The visitor checks a nominal instance's stored class or tuple
+                // elements. Projecting a tuple to its class here would compare
+                // the elements and could introduce new cycle heads.
                 if member.same_divergent_marker(div)
                     || !matches!(
                         member,
@@ -4431,7 +4434,6 @@ impl<'db> Type<'db> {
                     )
                     || member.is_pending_narrowing()
                     || matches!(member, Self::Union(u) if u.recursively_defined(db) == set_theoretic::RecursivelyDefined::Yes)
-                    || matches!(member, Type::NominalInstance(i) if i.class_literal(db, env).as_static().is_none())
                 {
                     needs_normalization.set(true);
                 }

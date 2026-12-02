@@ -4121,3 +4121,63 @@ def outside() -> "Intersection[Literal[-1], Not[TypeOf[first()]]]":
 outside()
 bad: str = 1  # error: [invalid-assignment]
 ```
+
+## Dependencies of a cycle recovery query
+
+### A tuple containing a class defined in the loop
+
+Inspecting the tuple's structure during recovery should not require comparing its elements. Looking
+up the metaclass of `C` at that point would introduce a new cycle through its bases.
+
+```py
+class C: ...
+
+while (C, input()):  # error: [redundant-condition]
+    # error: [invalid-base]
+    # error: [not-subscriptable]
+    class C("", C[int]):
+        pass
+```
+
+### A specialized alias depends on the annotated function
+
+The loop reads the alias before the function's return annotation has been resolved. Evaluating the
+alias body for the first time during recovery can introduce a new cycle.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+type Alias[T] = Result  # error: [cyclic-type-alias-definition]
+
+active = bool()
+while active:
+    active: Alias[int] = 0
+
+def read() -> Alias[int]:
+    raise RuntimeError
+
+Result = read()
+```
+
+### A specialized alias inside a constructed return
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+type Alias[T] = Result  # error: [invalid-type-form]
+
+active = bool()
+while active:
+    active: Alias[int] = 0
+
+def read() -> list[Alias[int]]:
+    raise RuntimeError
+
+Result = read
+```

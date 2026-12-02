@@ -1195,7 +1195,7 @@ impl<'db> Signature<'db> {
     }
 
     /// Return the "bottom" signature, subtype of all other fully-static signatures.
-    pub(crate) fn bottom() -> Self {
+    fn bottom() -> Self {
         Self::new(Parameters::bottom(), Type::Never)
     }
 

@@ -277,7 +277,8 @@ fn cyclic_return<'db>(
     db: &'db dyn Db,
     annotation: ReturnAnnotation<'db>,
 ) -> Option<CyclicReturn<'db>> {
-    let ty = annotation_inputs(db, annotation.definition(db));
+    let definition = annotation.definition(db);
+    let ty = annotation_inputs(db, definition);
     // A different query can already be the head of this cycle. Make this declaration a
     // head as well so its estimate is revised regardless of which query was read first.
     let before = cyclic_return(db, annotation).map(|r| r.ty);
@@ -286,6 +287,10 @@ fn cyclic_return<'db>(
     let ty = release_computations(db, annotation, ty);
     let ty = revalidate_copied_returns(db, annotation, ty);
     let ty = advance_fields(db, annotation, ty);
+    // An alias body can depend on another active query. Read it here so
+    // Salsa knows all the cycle heads before it invokes recovery.
+    let env = ProgramEnvironment::from_definition(definition);
+    let ty = ty.expose_previous_return(db, &env, before, definition);
     Some(CyclicReturn {
         trial,
         computed: None,
@@ -587,7 +592,7 @@ fn revise_cyclic_return<'db>(
     let old = previous.map(|r| r.ty);
     let definition = annotation.definition(db);
     let env = ProgramEnvironment::from_definition(definition);
-    let input = current.map(|r| r.ty.expose_previous_return(db, &env, old, definition));
+    let input = current.map(|r| r.ty);
     let mut computed = previous.and_then(|p| p.computed);
     let mut ty = revise_return(db, cycle, &old, input, annotation, &mut computed)?;
     if cycle.iteration() < Type::MAX_TYPE_CYCLE_ITERATIONS {
@@ -691,7 +696,7 @@ fn revise_cyclic_return<'db>(
     })
 }
 
-/// Evaluate pending operations here, where Salsa can track their inputs.
+/// Evaluate pending operations and specialized aliases where Salsa can track their inputs.
 /// The recovery callback can only shorten, compare and forward stored types.
 fn advance_fields<'db>(
     db: &'db dyn Db,
@@ -701,12 +706,11 @@ fn advance_fields<'db>(
     let definition = annotation.definition(db);
     let env = ProgramEnvironment::from_definition(definition);
     if !ReturnFields::is_data(ty) && !matches!(ty, Type::Union(_))
-        || !any_over_type_including_alias_arguments(
-            db,
-            &env,
-            ty,
-            |term| matches!(term, Type::Divergent(m) if matches!(m.origin, DivergentOrigin::Choice(_, _, true))),
-        )
+        || !any_over_type_including_alias_arguments(db, &env, ty, |term| match term {
+            Type::Divergent(m) => matches!(m.origin, DivergentOrigin::Choice(_, _, true)),
+            Type::TypeAlias(alias) => alias.specialization(db).is_some(),
+            _ => false,
+        })
     {
         return ty;
     }
@@ -1943,6 +1947,7 @@ impl<'db> Type<'db> {
                 return marker.materialization_kind().is_some() && !marker.is_unbounded_input();
             }
             if let Type::NominalInstance(instance) = ty
+                && !instance.is_exact_tuple()
                 && let Some(alias) = instance.class(db, env).into_generic_alias()
             {
                 return alias.specialization(db).materialization_kind(db).is_some();
@@ -2831,13 +2836,15 @@ impl<'db> ReturnFields<'db> {
         #[derive(PartialEq, Eq, Hash)]
         enum Shape<'db> {
             Instance(crate::types::ClassLiteral<'db>),
+            Tuple,
             Callable,
             ClassObject,
             Alias(Definition<'db>),
             Other(std::mem::Discriminant<Type<'db>>),
         }
         let shape = |member: Type<'db>| match member {
-            Type::NominalInstance(i) => Some(Shape::Instance(i.class(db, env).class_literal(db))),
+            Type::NominalInstance(i) if i.is_exact_tuple() => Some(Shape::Tuple),
+            Type::NominalInstance(i) => Some(Shape::Instance(i.class_literal(db, env))),
             Type::Callable(_) => Some(Shape::Callable),
             Type::ProtocolInstance(_) | Type::TypedDict(_) => member
                 .class_specialization(db, env)
@@ -3251,6 +3258,7 @@ impl<'db> ReturnFields<'db> {
             Type::NominalInstance(_) | Type::ProtocolInstance(_) | Type::TypedDict(_) => {
                 let (origin, args) = current.class_specialization(db, env)?;
                 let old = match previous {
+                    Some(Type::NominalInstance(i)) if i.is_exact_tuple() => return None,
                     Some(
                         ty @ (Type::NominalInstance(_)
                         | Type::ProtocolInstance(_)
@@ -4008,9 +4016,11 @@ impl<'db> ReturnFields<'db> {
             }
             return projected;
         }
-        let ty = if self.definition.is_some() {
-            match ty {
-                Type::TypeAlias(a) if !a.is_recursive(db) && a.specialization(db).is_some() => {
+        if self.checked_inputs.is_some() {
+            // An alias body is lazy and can read another cycle head. Resolve
+            // it only in the tracked input passes, before recovery.
+            let ty = match ty {
+                Type::TypeAlias(a) if a.specialization(db).is_some() && !a.is_recursive(db) => {
                     let exposed = ty.expose_return_reference(db, env);
                     if exposed != ty {
                         exposed
@@ -4021,11 +4031,7 @@ impl<'db> ReturnFields<'db> {
                     }
                 }
                 _ => ty,
-            }
-        } else {
-            ty
-        };
-        if self.checked_inputs.is_some() {
+            };
             if ty.only_return_estimates(db) || ty.is_closed_return(db) || ty == Type::unknown() {
                 if self
                     .checked_inputs
