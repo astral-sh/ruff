@@ -65,6 +65,7 @@ pub fn hints(db: &dyn Db, file: File) -> Vec<Hint> {
         .collect::<Vec<_>>();
 
     let source = source_text(db, file.file(db));
+    hints.reserve(unreachable.len());
     for unreachable in unreachable.iter() {
         let mut add_hint = |range| {
             hints.push(Hint {
