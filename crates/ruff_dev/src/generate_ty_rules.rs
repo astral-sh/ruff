@@ -151,7 +151,14 @@ fn write_rule(output: &mut String, lint: LintId, aliases: &FxHashMap<LintId, Vec
         }
     };
 
+    // A handwritten `## Fix safety` section explains a rule's fixes in more detail than the
+    // generated paragraph, so don't repeat that information.
+    let has_fix_safety_section = lint
+        .documentation_lines()
+        .any(|line| line.starts_with('#') && line.trim_start_matches('#').trim() == "Fix safety");
+
     let fix_section = match lint.fix_availability() {
+        _ if has_fix_safety_section => None,
         FixAvailability::Never => None,
         FixAvailability::Sometimes(safety) => {
             Some(("Some of this rule's diagnostics come with a fix.", safety))

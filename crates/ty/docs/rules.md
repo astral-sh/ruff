@@ -4866,10 +4866,6 @@ from the variable name.
 
 - v0.0.108: Split out from `mismatched-type-name`.
 
-**Fix availability**
-
-Every diagnostic from this rule comes with a fix. These fixes are unsafe because they may change your code's behavior, so [`ty check --fix`](./cli.md#ty-check--fix) doesn't apply them. Editors offer them as [quick fixes](../features/language-server.md#code-actions-and-refactorings).
-
 ## `mismatched-namedtuple-name`
 
 <small>
@@ -4931,10 +4927,6 @@ at runtime, due to a `typename` that is either an invalid identifier or a keywor
 
 - v0.0.108: Split out from `mismatched-type-name`.
 
-**Fix availability**
-
-Some of this rule's diagnostics come with a fix. These fixes are unsafe because they may change your code's behavior, so [`ty check --fix`](./cli.md#ty-check--fix) doesn't apply them. Editors offer them as [quick fixes](../features/language-server.md#code-actions-and-refactorings).
-
 ## `mismatched-newtype-name`
 
 <small>
@@ -4989,10 +4981,6 @@ conditions holds:
 
 - v0.0.108: Split out from `mismatched-type-name`.
 
-**Fix availability**
-
-Every diagnostic from this rule comes with a fix. Some of these fixes are safe, and [`ty check --fix`](./cli.md#ty-check--fix) applies them. Others are unsafe because they may change your code's behavior, so [`ty check --fix`](./cli.md#ty-check--fix) doesn't apply them. Editors offer both as [quick fixes](../features/language-server.md#code-actions-and-refactorings).
-
 ## `mismatched-paramspec-name`
 
 <small>
@@ -5046,10 +5034,6 @@ conditions holds:
 
 
 - v0.0.108: Split out from `mismatched-type-name`.
-
-**Fix availability**
-
-Every diagnostic from this rule comes with a fix. Some of these fixes are safe, and [`ty check --fix`](./cli.md#ty-check--fix) applies them. Others are unsafe because they may change your code's behavior, so [`ty check --fix`](./cli.md#ty-check--fix) doesn't apply them. Editors offer both as [quick fixes](../features/language-server.md#code-actions-and-refactorings).
 
 ## `mismatched-sentinel-name`
 
@@ -5109,10 +5093,6 @@ class Container:
 This rule's autofix is always marked as unsafe because the runtime name may intentionally differ
 from the variable name.
 
-**Fix availability**
-
-Every diagnostic from this rule comes with a fix. These fixes are unsafe because they may change your code's behavior, so [`ty check --fix`](./cli.md#ty-check--fix) doesn't apply them. Editors offer them as [quick fixes](../features/language-server.md#code-actions-and-refactorings).
-
 ## `mismatched-type-alias-name`
 
 <small>
@@ -5165,10 +5145,6 @@ conditions holds:
 
 
 - v0.0.108: Split out from `mismatched-type-name`.
-
-**Fix availability**
-
-Every diagnostic from this rule comes with a fix. Some of these fixes are safe, and [`ty check --fix`](./cli.md#ty-check--fix) applies them. Others are unsafe because they may change your code's behavior, so [`ty check --fix`](./cli.md#ty-check--fix) doesn't apply them. Editors offer both as [quick fixes](../features/language-server.md#code-actions-and-refactorings).
 
 ## `mismatched-typeddict-name`
 
@@ -5223,10 +5199,6 @@ conditions holds:
 
 - v0.0.108: Split out from `mismatched-type-name`.
 
-**Fix availability**
-
-Every diagnostic from this rule comes with a fix. Some of these fixes are safe, and [`ty check --fix`](./cli.md#ty-check--fix) applies them. Others are unsafe because they may change your code's behavior, so [`ty check --fix`](./cli.md#ty-check--fix) doesn't apply them. Editors offer both as [quick fixes](../features/language-server.md#code-actions-and-refactorings).
-
 ## `mismatched-typevar-name`
 
 <small>
@@ -5280,10 +5252,6 @@ conditions holds:
 
 - v0.0.108: Split out from `mismatched-type-name`.
 
-**Fix availability**
-
-Every diagnostic from this rule comes with a fix. Some of these fixes are safe, and [`ty check --fix`](./cli.md#ty-check--fix) applies them. Others are unsafe because they may change your code's behavior, so [`ty check --fix`](./cli.md#ty-check--fix) doesn't apply them. Editors offer both as [quick fixes](../features/language-server.md#code-actions-and-refactorings).
-
 ## `mismatched-typevartuple-name`
 
 <small>
@@ -5336,10 +5304,6 @@ conditions holds:
 
 
 - v0.0.108: Split out from `mismatched-type-name`.
-
-**Fix availability**
-
-Every diagnostic from this rule comes with a fix. Some of these fixes are safe, and [`ty check --fix`](./cli.md#ty-check--fix) applies them. Others are unsafe because they may change your code's behavior, so [`ty check --fix`](./cli.md#ty-check--fix) doesn't apply them. Editors offer both as [quick fixes](../features/language-server.md#code-actions-and-refactorings).
 
 ## `misplaced-overload-decorator`
 
