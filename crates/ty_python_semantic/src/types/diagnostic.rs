@@ -404,7 +404,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/invalid-dataclass.md")]
     pub(crate) static INVALID_DATACLASS = {
         summary: "detects invalid `@dataclass` applications",
-        status: LintStatus::stable("0.0.12"),
+        status: LintStatus::stable("0.0.13"),
         default_level: Level::Error,
     }
 }
@@ -603,7 +603,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/unsound-assignment.md")]
     pub(crate) static UNSOUND_ASSIGNMENT = {
         summary: "detects assignments that unsoundly assign a type that is not a subtype of the declared type",
-        status: LintStatus::stable("0.0.73"),
+        status: LintStatus::stable("0.0.74"),
         default_level: Level::Ignore,
     }
 }
@@ -675,7 +675,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/invalid-enum-member-annotation.md")]
     pub(crate) static INVALID_ENUM_MEMBER_ANNOTATION = {
         summary: "detects type annotations on enum members",
-        status: LintStatus::stable("0.0.20"),
+        status: LintStatus::stable("0.0.21"),
         default_level: Level::Warn,
     }
 }
@@ -998,7 +998,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/invalid-type-variable-default.md")]
     pub(crate) static INVALID_TYPE_VARIABLE_DEFAULT = {
         summary: "detects invalid type variable defaults",
-        status: LintStatus::stable("0.0.16"),
+        status: LintStatus::stable("0.0.17"),
         default_level: Level::Error,
     }
 }
@@ -1007,7 +1007,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/unbound-type-variable.md")]
     pub(crate) static UNBOUND_TYPE_VARIABLE = {
         summary: "detects type variables used outside of their bound scope",
-        status: LintStatus::stable("0.0.20"),
+        status: LintStatus::stable("0.0.21"),
         default_level: Level::Error,
     }
 }
@@ -1207,7 +1207,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/override-of-final-variable.md")]
     pub(crate) static OVERRIDE_OF_FINAL_VARIABLE = {
         summary: "detects overrides of Final class variables",
-        status: LintStatus::stable("0.0.16"),
+        status: LintStatus::stable("0.0.17"),
         default_level: Level::Error,
     }
 }
@@ -1252,7 +1252,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/abstract-method-in-final-class.md")]
     pub(crate) static ABSTRACT_METHOD_IN_FINAL_CLASS = {
         summary: "detects `@final` classes with unimplemented abstract methods",
-        status: LintStatus::stable("0.0.13"),
+        status: LintStatus::stable("0.0.14"),
         default_level: Level::Error,
     }
 }
@@ -1539,7 +1539,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/invalid-typed-dict-statement.md")]
     pub(crate) static INVALID_TYPED_DICT_STATEMENT = {
         summary: "detects invalid statements in `TypedDict` class bodies",
-        status: LintStatus::stable("0.0.9"),
+        status: LintStatus::stable("0.0.10"),
         default_level: Level::Error,
     }
 }
@@ -1638,7 +1638,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/truthiness-test-of-none-union.md")]
     pub(crate) static TRUTHINESS_TEST_OF_NONE_UNION = {
         summary: "detects truthiness checks that conflate `None` with other falsy values",
-        status: LintStatus::stable("0.0.84"),
+        status: LintStatus::stable("0.0.85"),
         default_level: Level::Ignore,
     }
 }
