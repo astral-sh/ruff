@@ -7,8 +7,9 @@ name = "ruff"
 version = "0.17.6"
 description = "An extremely fast Python linter and code formatter, written in Rust."
 authors = [
-    { name = "Astral Software Inc.", email = "hey@astral.sh" },
+    { name = "Astral Software Inc." },
     { name = "OpenAI" },
+    { email = "hey@astral.sh" },
 ]
 readme = "README.md"
 requires-python = ">=3.7"
