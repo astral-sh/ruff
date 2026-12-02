@@ -1728,7 +1728,7 @@ fn has_legacy_namespace_declaration(db: &dyn Db, init: PythonFile<'_>) -> bool {
     })
 }
 
-/// Check for `__path__ = pkgutil.extend_path(__path__, __name__)` or
+/// Checks for `__path__ = pkgutil.extend_path(__path__, __name__)` or
 /// `__path__ = __import__("pkgutil").extend_path(__path__, __name__)`.
 /// The initializer can also import `extend_path` directly or alias either import.
 fn is_pkgutil_extend_path(assign: &ast::StmtAssign, preceding: &[ast::Stmt]) -> bool {
@@ -1745,10 +1745,10 @@ fn is_pkgutil_extend_path(assign: &ast::StmtAssign, preceding: &[ast::Stmt]) -> 
     }
 }
 
-/// Recognize the `pkgutil` module in `expr.extend_path(...)`.
+/// Recognizes the `pkgutil` module in `expr.extend_path(...)`.
 ///
-/// We recognize `pkgutil` and `__import__("pkgutil")` by spelling alone. For an alias
-/// such as `_pkgutil`, we look for a preceding `import pkgutil as _pkgutil`.
+/// Matches `pkgutil` and `__import__("pkgutil")` by spelling alone. An alias such as
+/// `_pkgutil` requires a preceding `import pkgutil as _pkgutil`.
 fn is_pkgutil_module(expr: &ast::Expr, preceding: &[ast::Stmt]) -> bool {
     match expr {
         // pkgutil.extend_path(__path__, __name__)
@@ -1782,7 +1782,7 @@ fn is_pkgutil_module(expr: &ast::Expr, preceding: &[ast::Stmt]) -> bool {
     }
 }
 
-/// Return the callee in `__path__ = f(__path__, __name__)`.
+/// Returns the callee in `__path__ = f(__path__, __name__)`.
 fn path_extension_callee(assign: &ast::StmtAssign) -> Option<&ast::Expr> {
     if !matches!(assign.targets.as_slice(), [ast::Expr::Name(target)] if target.id() == "__path__")
     {
@@ -1807,10 +1807,10 @@ enum PkgutilImport {
     ExtendPath,
 }
 
-/// Check whether the most recent import of `local` binds it to `pkgutil` or `pkgutil.extend_path`.
+/// Checks whether the most recent import of `local` binds it to `pkgutil` or `pkgutil.extend_path`.
 ///
-/// Scan the preceding top-level statements backwards, matching imports by their local name.
-/// Return `None` if a compound statement, a wildcard import, or a statement that assigns to
+/// Scans the preceding top-level statements backwards, matching imports by their local name.
+/// Returns `None` if a compound statement, a wildcard import, or a statement that assigns to
 /// or deletes `local` intervenes.
 fn pkgutil_import(local: &str, preceding: &[ast::Stmt]) -> Option<PkgutilImport> {
     for stmt in preceding.iter().rev() {
