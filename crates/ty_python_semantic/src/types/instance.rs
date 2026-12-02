@@ -300,8 +300,8 @@ impl<'db> NominalInstanceType<'db> {
             return false;
         };
         let (Some(left), Some(right)) = (
-            left.class(db).class_literal(db).as_static(),
-            right.class(db).class_literal(db).as_static(),
+            left.class(db).static_class_literal(db),
+            right.class(db).static_class_literal(db),
         ) else {
             return false;
         };
@@ -422,9 +422,8 @@ impl<'db> NominalInstanceType<'db> {
             | NominalInstanceInner::SysVersionInfo
             | NominalInstanceInner::Object => return None,
         };
-        let (class_literal, specialization) = class.static_class_literal(db)?;
-        let specialization = specialization?;
-        if !class_literal.is_known(db, KnownClass::Slice) {
+        let specialization = class.specialization(db)?;
+        if !class.is_known(db, KnownClass::Slice) {
             return None;
         }
         let [start, stop, step] = specialization.types(db) else {
@@ -734,7 +733,7 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
                     };
                     if class.class_literal(db) != self.origin {
                         self.invalid.set(true);
-                    } else if let Some((_, Some(specialization))) = class.static_class_literal(db) {
+                    } else if let Some(specialization) = class.specialization(db) {
                         // Type variables in a recursive specialization are expected, but an
                         // embedded gradual or unresolved type can change under materialization.
                         self.invalid.set(
@@ -775,7 +774,7 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
         }
     }
 
-    let Some((origin, specialization)) = class.static_class_literal(db) else {
+    let Some((origin, specialization)) = class.static_class_literal_and_specialization(db) else {
         return false;
     };
     if specialization
@@ -921,7 +920,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     // `Bottom` protocol wrapper then has that top-materialized specialization
                     // as its origin, not the original gradual `P[Any]`.
                     source_origin
-                        .static_class_literal(db)
+                        .static_class_literal_and_specialization(db)
                         .is_some_and(|(_, specialization)| {
                             specialization.is_none_or(|specialization| {
                                 specialization.materialization_kind(db).is_none()
@@ -1455,7 +1454,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 NominalInstanceInner::ExactTuple(target_tuple),
             ) => self.check_tuple_type_pair(db, source_tuple, target_tuple),
             (NominalInstanceInner::ExactTuple(tuple), NominalInstanceInner::NonTuple(class))
-                if let Some(target) = class.class(db).class_literal(db).as_static()
+                if let Some(target) = class.class(db).static_class_literal(db)
                     && let Some(source) = KnownClass::Tuple.try_to_class_literal(
                         db,
                         &ProgramEnvironment::from_program(tuple.program(db)),
@@ -1763,9 +1762,9 @@ pub(super) fn walk_protocol_instance_type<'db, V: super::visitor::TypeVisitor<'d
         match protocol.inner {
             Protocol::FromClass(_) | Protocol::Materialized(_) => {
                 visitor.notify_skipped_lazy_type_attributes();
-                if let Some((_, Some(specialization))) = protocol
+                if let Some(specialization) = protocol
                     .class_origin(db)
-                    .and_then(|class| class.static_class_literal(db))
+                    .and_then(|class| class.specialization(db))
                 {
                     walk_specialization(db, specialization, visitor);
                 }
@@ -1905,8 +1904,7 @@ impl<'db> ProtocolInstanceType<'db> {
         };
         let origin = materialized.origin(db);
         if origin
-            .static_class_literal(db)
-            .and_then(|(_, specialization)| specialization)
+            .specialization(db)
             .and_then(|specialization| specialization.materialization_kind(db))
             .is_some()
         {

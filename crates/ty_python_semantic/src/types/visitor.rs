@@ -639,7 +639,7 @@ pub(super) fn dynamic_content_impl<'db>(
             let protocol_ty = Type::ProtocolInstance(protocol);
             let Some((origin, specialization)) = protocol
                 .class_origin(db)
-                .and_then(|class| class.static_class_literal(db))
+                .and_then(|class| class.static_class_literal_and_specialization(db))
             else {
                 // The synthesized interface is immutable. A changed member produces a different
                 // protocol type; lazy types inside its members are still inspected here.
@@ -668,7 +668,7 @@ pub(super) fn dynamic_content_impl<'db>(
         }
 
         fn visit_typed_dict_type(&self, db: &'db dyn Db, typed_dict: TypedDictType<'db>) {
-            let Some((origin, _)) = typed_dict
+            let Some(origin) = typed_dict
                 .defining_class()
                 .and_then(|class| class.static_class_literal(db))
             else {
@@ -815,9 +815,9 @@ pub(super) fn may_contain_typevar_matching<'db>(
                 || {
                     // The body has already exposed any captured variables. Only argument
                     // substitution can introduce further dependencies on this recursive edge.
-                    if let Some((_, Some(specialization))) = protocol
+                    if let Some(specialization) = protocol
                         .class_origin(db)
-                        .and_then(|class| class.static_class_literal(db))
+                        .and_then(|class| class.specialization(db))
                     {
                         walk_specialization_types(db, specialization, self);
                     }
@@ -941,7 +941,7 @@ pub(super) fn contains_growing_type<'db>(
             let protocol_ty = Type::ProtocolInstance(protocol);
             let Some((origin, specialization)) = protocol
                 .class_origin(db)
-                .and_then(|class| class.static_class_literal(db))
+                .and_then(|class| class.static_class_literal_and_specialization(db))
             else {
                 walk_protocol_instance_interface(db, protocol.interface(db), protocol_ty, self);
                 return;

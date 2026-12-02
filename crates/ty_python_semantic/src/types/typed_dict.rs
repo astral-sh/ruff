@@ -553,7 +553,9 @@ impl<'db> TypedDictType<'db> {
             heap_size=ruff_memory_usage::heap_size
         )]
         fn class_based_items<'db>(db: &'db dyn Db, class: ClassType<'db>) -> TypedDictSchema<'db> {
-            let Some((class_literal, specialization)) = class.static_class_literal(db) else {
+            let Some((class_literal, specialization)) =
+                class.static_class_literal_and_specialization(db)
+            else {
                 return TypedDictSchema::default();
             };
             class_literal

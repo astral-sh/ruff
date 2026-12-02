@@ -1817,7 +1817,7 @@ fn enum_metaclass_may_transform_values<'db>(
         .class_literal(db)
         .iter_mro(db)
         .filter_map(ClassBase::into_class)
-        .filter_map(|base| base.class_literal(db).as_static())
+        .filter_map(|base| base.static_class_literal(db))
         .take_while(|base| base.known(db) != Some(KnownClass::EnumType))
         .any(|base| {
             ["__prepare__", "__new__"]
@@ -1841,7 +1841,7 @@ fn iter_parent_enum_classes<'db>(
         .skip(1)
         .filter_map(ClassBase::into_class)
         .filter_map(move |class_type| {
-            let base = class_type.class_literal(db).as_static()?;
+            let base = class_type.static_class_literal(db)?;
             let is_traversable = base.known(db).is_none_or(|k| {
                 matches!(
                     k,
@@ -2031,7 +2031,7 @@ fn inherited_user_defined_mixin_new<'db>(
         .skip(1)
         .filter_map(ClassBase::into_class)
         .find_map(|class_type| {
-            let (base, specialization) = class_type.static_class_literal(db)?;
+            let (base, specialization) = class_type.static_class_literal_and_specialization(db)?;
             if base.known(db).is_some() {
                 return None;
             }

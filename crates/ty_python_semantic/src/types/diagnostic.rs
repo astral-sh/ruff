@@ -4089,7 +4089,7 @@ pub(crate) fn report_bad_argument_to_protocol_interface(
                 class.name(db)
             ),
         );
-        if let Some((class_literal, _)) = class.static_class_literal(db) {
+        if let Some(class_literal) = class.static_class_literal(db) {
             class_def_diagnostic.annotate(Annotation::primary(class_literal.header_span(db)));
         }
         diagnostic.sub(class_def_diagnostic);
@@ -5605,7 +5605,7 @@ pub(super) fn report_incompatible_method_override<'db>(
         );
     }
 
-    let Some((superclass_literal, _)) = superclass.static_class_literal(db) else {
+    let Some(superclass_literal) = superclass.static_class_literal(db) else {
         return;
     };
     let superclass_scope = superclass_literal.body_scope(db);
@@ -5865,7 +5865,7 @@ pub(super) fn report_overridden_final_method<'db>(
     if let Type::FunctionLiteral(function) = subclass_type
         && function.contains_definition(db, subclass_definition)
     {
-        let Some((subclass_literal, _)) = subclass.static_class_literal(db) else {
+        let Some(subclass_literal) = subclass.static_class_literal(db) else {
             return;
         };
         let class_node = subclass_literal
@@ -6509,7 +6509,7 @@ pub(super) fn report_subclass_of_class_with_non_callable_init_subclass<'db>(
             let env = &context.program_environment();
             let class_and_def = class
                 .iter_mro(db, None)
-                .filter_map(|base| base.into_class()?.class_literal(db).as_static())
+                .filter_map(|base| base.into_class()?.static_class_literal(db))
                 .find_map(|class| {
                     let scope = class.body_scope(db);
                     let place_table = place_table(db, scope);

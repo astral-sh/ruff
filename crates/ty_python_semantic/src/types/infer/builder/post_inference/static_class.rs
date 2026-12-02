@@ -486,7 +486,7 @@ pub(crate) fn check_static_class_definitions<'db>(
             ));
         }
 
-        if let Some((base_class_literal, _)) = base_class.static_class_literal(db)
+        if let Some(base_class_literal) = base_class.static_class_literal(db)
             && let (Some(base_is_frozen), Some(class_is_frozen)) = (
                 base_class_literal.is_frozen_dataclass(db),
                 class.is_frozen_dataclass(db),
@@ -1259,7 +1259,7 @@ fn has_inherited_dataclass_field_order_violation<'db>(
         .iter_mro(db, None)
         .skip(1)
         .filter_map(ClassBase::into_class)
-        .filter_map(|ancestor| ancestor.static_class_literal(db))
+        .filter_map(|ancestor| ancestor.static_class_literal_and_specialization(db))
         .any(|(ancestor, specialization)| {
             let Some(field_policy @ CodeGeneratorKind::DataclassLike(_)) =
                 CodeGeneratorKind::from_class(db, ancestor.into())
@@ -1297,7 +1297,7 @@ fn metaclass_namespace_members<'db>(
     for metaclass in metaclass
         .iter_mro(db)
         .filter_map(ClassBase::into_class)
-        .filter_map(|class| class.static_class_literal(db).map(|(literal, _)| literal))
+        .filter_map(|class| class.static_class_literal(db))
     {
         let body_scope = metaclass.body_scope(db);
         let metaclass_index = semantic_index(db, body_scope.program_file(db));
@@ -1452,7 +1452,7 @@ fn ordered_dataclass_base_class<'db>(
     base_class: ClassType<'db>,
 ) -> Option<ClassType<'db>> {
     for ancestor in base_class.iter_mro(db).filter_map(ClassBase::into_class) {
-        let Some((ancestor_literal, _)) = ancestor.static_class_literal(db) else {
+        let Some(ancestor_literal) = ancestor.static_class_literal(db) else {
             continue;
         };
 

@@ -172,7 +172,7 @@ fn model_metadata<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> Model
     };
 
     for meta_base in meta.iter_mro(db, None).filter_map(ClassBase::into_class) {
-        let Some((meta_base, _)) = meta_base.static_class_literal(db) else {
+        let Some(meta_base) = meta_base.static_class_literal(db) else {
             return ModelMetadata::default();
         };
         // Django resets an abstract model's Meta.abstract to False during model creation.
@@ -241,7 +241,7 @@ pub(in crate::types) fn synthesized_member_names<'db>(
         .iter_mro(db)
         .filter_map(ClassBase::into_class)
         .take_while(|base| !base.is_known(db, KnownClass::DjangoModel))
-        .filter_map(|base| base.static_class_literal(db))
+        .filter_map(|base| base.static_class_literal_and_specialization(db))
     {
         for field in own_model_fields(db, base) {
             let name = field.name.as_str();
@@ -392,8 +392,8 @@ fn primary_key_field<'db>(
         .iter_mro(db, specialization)
         .filter_map(ClassBase::into_class)
         .filter_map(|base| base.static_class_literal(db))
-        .filter(|(base, _)| !base.is_known(db, KnownClass::DjangoModel))
-        .any(|(base, _)| !class_member(db, base.body_scope(db), name).is_undefined())
+        .filter(|base| !base.is_known(db, KnownClass::DjangoModel))
+        .any(|base| !class_member(db, base.body_scope(db), name).is_undefined())
     {
         return None;
     }
@@ -401,7 +401,7 @@ fn primary_key_field<'db>(
     for (base, specialization) in class
         .iter_mro(db, specialization)
         .filter_map(ClassBase::into_class)
-        .filter_map(|base| base.static_class_literal(db))
+        .filter_map(|base| base.static_class_literal_and_specialization(db))
     {
         if base.is_known(db, KnownClass::DjangoModel) {
             break;

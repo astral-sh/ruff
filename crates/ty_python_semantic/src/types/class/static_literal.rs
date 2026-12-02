@@ -355,9 +355,7 @@ impl<'db> StaticClassLiteral<'db> {
                         }
                         let member = class_member(db, base_literal.body_scope(db), name);
                         if let Some(ty) = member.ignore_possibly_undefined() {
-                            let base_specialization = base_class
-                                .static_class_literal(db)
-                                .and_then(|(_, spec)| spec);
+                            let base_specialization = base_class.specialization(db);
                             return Some(ty.apply_optional_specialization(db, base_specialization));
                         }
                     }
@@ -984,7 +982,7 @@ impl<'db> StaticClassLiteral<'db> {
             .try_class_metadata_ancestors(db)
             .unwrap_or_else(StaticMroError::fallback_ancestors);
         let params = ancestors.iter().find_map(|base| {
-            let (literal, _) = base.into_class()?.static_class_literal(db)?;
+            let literal = base.into_class()?.static_class_literal(db)?;
             literal.dataclass_transformer_params(db)
         })?;
 
@@ -1080,7 +1078,7 @@ impl<'db> StaticClassLiteral<'db> {
 
         metaclass.iter_mro(db).any(|base| match base {
             ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => true,
-            ClassBase::Class(base) => base.static_class_literal(db).is_none_or(|(base, _)| {
+            ClassBase::Class(base) => base.static_class_literal(db).is_none_or(|base| {
                 implicit_attribute_names(db, base.body_scope(db))
                     .binary_search(&Name::new_static("__getattribute__"))
                     .is_ok()
@@ -1132,7 +1130,7 @@ impl<'db> StaticClassLiteral<'db> {
                     ClassBase::Class(class)
                         if class
                             .static_class_literal(db)
-                            .is_none_or(|(class, _)| class.has_own_custom_getattribute(db)) =>
+                            .is_none_or(|class| class.has_own_custom_getattribute(db)) =>
                     {
                         flags.insert(ClassInstanceFlags::HAS_CUSTOM_GETATTRIBUTE);
                     }
@@ -1299,7 +1297,7 @@ impl<'db> StaticClassLiteral<'db> {
                 base.into_class().and_then(|class| {
                     class
                         .static_class_literal(db)
-                        .and_then(|(lit, _)| lit.dataclass_transformer_params(db))
+                        .and_then(|lit| lit.dataclass_transformer_params(db))
                 })
             })
         })
@@ -1502,7 +1500,7 @@ impl<'db> StaticClassLiteral<'db> {
 
             let transform_info = candidate
                 .metaclass
-                .static_class_literal(db)
+                .static_class_literal_and_specialization(db)
                 .and_then(|(metaclass_literal, specialization)| {
                     metaclass_literal.inherited_dataclass_transformer_params(db, specialization)
                 })
@@ -2001,8 +1999,8 @@ impl<'db> StaticClassLiteral<'db> {
                 .iter_mro(db, specialization)
                 .filter_map(ClassBase::into_class)
                 .filter_map(|class| class.static_class_literal(db))
-                .filter(|(class, _)| !class.is_known(db, KnownClass::Object))
-                .any(|(class, _)| {
+                .filter(|class| !class.is_known(db, KnownClass::Object))
+                .any(|class| {
                     class_member(db, class.body_scope(db), name)
                         .ignore_possibly_undefined()
                         .is_some()
@@ -2663,7 +2661,7 @@ impl<'db> StaticClassLiteral<'db> {
         ancestors.iter().any(|base| match base {
             ClassBase::Class(class) => class
                 .static_class_literal(db)
-                .is_some_and(|(literal, _)| literal.is_frozen_dataclass(db) == Some(true)),
+                .is_some_and(|literal| literal.is_frozen_dataclass(db) == Some(true)),
             ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => true,
             ClassBase::Protocol | ClassBase::Generic | ClassBase::TypedDict(_) => false,
         })
@@ -2687,7 +2685,8 @@ impl<'db> StaticClassLiteral<'db> {
             let Some(base_class_type) = base.into_class() else {
                 break;
             };
-            let Some((base_class, base_specialization)) = base_class_type.static_class_literal(db)
+            let Some((base_class, base_specialization)) =
+                base_class_type.static_class_literal_and_specialization(db)
             else {
                 break;
             };
@@ -2819,7 +2818,9 @@ impl<'db> StaticClassLiteral<'db> {
             .filter_map(|superclass| {
                 let class = superclass.into_class()?;
 
-                if let Some((class_literal, specialization)) = class.static_class_literal(db) {
+                if let Some((class_literal, specialization)) =
+                    class.static_class_literal_and_specialization(db)
+                {
                     // Pydantic collects annotated attributes from every class in the model's MRO,
                     // including ordinary classes that are not themselves Pydantic models.
                     if field_policy.is_pydantic() || field_policy.matches(db, class_literal.into())

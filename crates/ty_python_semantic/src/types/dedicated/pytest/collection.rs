@@ -450,7 +450,7 @@ fn has_unittest_test_methods<'db>(db: &'db dyn Db, class: ClassLiteral<'db>) -> 
         .iter_mro(db)
         .filter_map(ClassBase::into_class)
         .filter_map(|ancestor| ancestor.static_class_literal(db))
-        .any(|(ancestor, _)| {
+        .any(|ancestor| {
             place_table(db, ancestor.body_scope(db))
                 .symbols()
                 .any(|symbol| {

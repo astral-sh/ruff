@@ -1202,7 +1202,7 @@ fn bindings_in_search_scope<'db>(
                 .filter_map(ClassBase::into_class)
                 .filter(|ancestor| !ancestor.is_object(db))
                 .filter_map(|ancestor| ancestor.static_class_literal(db))
-                .map(|(ancestor, _)| ancestor.body_scope(db)),
+                .map(|ancestor| ancestor.body_scope(db)),
         ),
         FixtureSearchScope::Scope(scope) => Either::Right(std::iter::once(scope)),
     };
