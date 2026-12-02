@@ -4918,8 +4918,8 @@ determine the value of a string passed to the `name` argument.
 **Why is this bad?**
 
 
-The name argument sets the newtype's `__name__`. A typo can make the type appear under an unexpected
-name in diagnostics.
+The `name` argument sets the newtype's `__name__`. A typo can make the type appear under an
+unexpected name in diagnostics.
 
 **Examples**
 
@@ -4944,8 +4944,9 @@ conditions holds:
 
 - The definition is outside module scope in a non-stub file. Changing the name can break pickling in
     these scenarios.
-- The name argument is more complex than a bare name or a single string literal. Replacing it can
-    remove comments between adjacent literals or skip side effects.
+- The `name` argument is more complex than a single string literal or a simple variable name like
+    `x`. Replacing a more complex expression can remove comments between adjacent literals or skip
+    side effects.
 
 **Rule history**
 
@@ -4971,7 +4972,7 @@ determine the value of a string passed to the `name` argument.
 **Why is this bad?**
 
 
-The name argument identifies the parameter specification in a callable's signature. A mismatch can
+The `name` argument identifies the parameter specification in a callable's signature. A mismatch can
 make it harder to connect that signature to the definition.
 
 **Examples**
@@ -4997,8 +4998,9 @@ conditions holds:
 
 - The definition is outside module scope in a non-stub file. Changing the name can break pickling in
     these scenarios.
-- The name argument is more complex than a bare name or a single string literal. Replacing it can
-    remove comments between adjacent literals or skip side effects.
+- The `name` argument is more complex than a single string literal or a simple variable name like
+    `x`. Replacing a more complex expression can remove comments between adjacent literals or skip
+    side effects.
 
 **Rule history**
 
@@ -5018,9 +5020,9 @@ Added in <a href="https://github.com/astral-sh/ty/releases/tag/0.0.87">0.0.87</a
 **What it does**
 
 
-Checks for `builtins.sentinel` and `typing_extensions.Sentinel` definitions whose name argument does
-not match the variable they are assigned to. In class scope, the name can be unqualified or include
-the full enclosing class path.
+Checks for `builtins.sentinel` and `typing_extensions.Sentinel` definitions whose `name` argument
+does not match the variable they are assigned to. In class scope, the name can be unqualified or
+include the full enclosing class path.
 
 **Why is this bad?**
 
@@ -5107,8 +5109,9 @@ conditions holds:
 
 - The definition is outside module scope in a non-stub file. Changing the name can break pickling in
     these scenarios.
-- The name argument is more complex than a bare name or a single string literal. Replacing it can
-    remove comments between adjacent literals or skip side effects.
+- The `name` argument is more complex than a single string literal or a simple variable name like
+    `x`. Replacing a more complex expression can remove comments between adjacent literals or skip
+    side effects.
 
 **Rule history**
 
@@ -5159,8 +5162,9 @@ conditions holds:
 
 - The definition is outside module scope in a non-stub file. Changing the name can break pickling in
     these scenarios.
-- The name argument is more complex than a bare name or a single string literal. Replacing it can
-    remove comments between adjacent literals or skip side effects.
+- The `typename` argument is more complex than a single string literal or a simple variable name
+    like `x`. Replacing a more complex expression can remove comments between adjacent literals or
+    skip side effects.
 
 **Rule history**
 
@@ -5211,8 +5215,9 @@ conditions holds:
 
 - The definition is outside module scope in a non-stub file. Changing the name can break pickling in
     these scenarios.
-- The name argument is more complex than a bare name or a single string literal. Replacing it can
-    remove comments between adjacent literals or skip side effects.
+- The `name` argument is more complex than a single string literal or a simple variable name like
+    `x`. Replacing a more complex expression can remove comments between adjacent literals or skip
+    side effects.
 
 **Rule history**
 
@@ -5263,8 +5268,9 @@ conditions holds:
 
 - The definition is outside module scope in a non-stub file. Changing the name can break pickling in
     these scenarios.
-- The name argument is more complex than a bare name or a single string literal. Replacing it can
-    remove comments between adjacent literals or skip side effects.
+- The `name` argument is more complex than a single string literal or a simple variable name like
+    `x`. Replacing a more complex expression can remove comments between adjacent literals or skip
+    side effects.
 
 **Rule history**
 

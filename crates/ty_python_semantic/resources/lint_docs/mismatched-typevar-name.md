@@ -28,8 +28,9 @@ conditions holds:
 
 - The definition is outside module scope in a non-stub file. Changing the name can break pickling in
     these scenarios.
-- The name argument is more complex than a bare name or a single string literal. Replacing it can
-    remove comments between adjacent literals or skip side effects.
+- The `name` argument is more complex than a single string literal or a simple variable name like
+    `x`. Replacing a more complex expression can remove comments between adjacent literals or skip
+    side effects.
 
 ## Rule history
 

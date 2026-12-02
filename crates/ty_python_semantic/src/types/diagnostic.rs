@@ -1854,6 +1854,44 @@ pub(super) fn add_mismatched_name_fix(
     let applicability = if simple_argument
         && (context.scope().file_scope_id(db).is_global() || context.in_stub())
     {
+        // We *could* mark these fixes as always unsafe in `.py` files, because even at module
+        // scope, changing the name passed in can change the behavior of working Python code.
+        //
+        // For example:
+        //
+        //     from annotationlib import ForwardRef
+        //     from typing import TypeVar
+        //
+        //     T_co = TypeVar("T", covariant=True)
+        //     ForwardRef("T").evaluate(type_params=(T_co,))
+        //
+        // `ForwardRef.evaluate` looks up type parameters by their runtime names. Before the fix,
+        // the forward reference to `T` evaluates to the type variable bound to `T_co` in the
+        // source code. However, that seems unlikely to be what anybody would want. After the fix,
+        // the runtime name is also `T_co`, so the reference to `T` raises `NameError`.
+        //
+        // For another example, take this:
+        //
+        //     from typing import TypedDict
+        //
+        //     models = {}
+        //     for name in ("User", "Team"):
+        //         model = TypedDict(name, {"id": int})
+        //         models[model.__name__] = model
+        //
+        //     assert len(models) == 2
+        //
+        // Here, the fix gives both classes the name "model", so the second entry overwrites
+        // the first and the assertion fails. But dynamically creating `TypedDict`s like this
+        // is hardly a reasonable use of `TypedDict`. No type checker is going to infer
+        // distinct types for `User` and `Team` here, and there's little reason to use
+        // `TypedDict` unless you want your type checker to understand the idiom.
+        //
+        // Since both of these cases are absurd/unreasonable, we keep the caller's
+        // `Applicability::Safe` because there are also costs to marking a fix as unsafe. It won't
+        // be applied automatically when running `ty check --fix`, and even if we add an
+        // `--unsafe-fixes` flag in the future, the fix will still be a lot less discoverable to
+        // users and therefore a lot less useful.
         applicability
     } else {
         Applicability::Unsafe

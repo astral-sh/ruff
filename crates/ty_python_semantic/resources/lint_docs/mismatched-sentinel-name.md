@@ -1,8 +1,8 @@
 ## What it does
 
-Checks for `builtins.sentinel` and `typing_extensions.Sentinel` definitions whose name argument does
-not match the variable they are assigned to. In class scope, the name can be unqualified or include
-the full enclosing class path.
+Checks for `builtins.sentinel` and `typing_extensions.Sentinel` definitions whose `name` argument
+does not match the variable they are assigned to. In class scope, the name can be unqualified or
+include the full enclosing class path.
 
 ## Why is this bad?
 
