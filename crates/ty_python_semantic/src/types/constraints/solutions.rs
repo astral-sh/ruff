@@ -191,18 +191,23 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         path: &mut PathAssignments,
         atoms: &[AtomicConstraintId],
     ) -> ControlFlow<ProjectionError, bool> {
+        for atom in atoms {
+            // With only negative assignments, no pair implication can fire.
+            if !continue_if_ok(path.assume(
+                db,
+                env,
+                storage,
+                self.inferable,
+                atom.when_false(),
+                self.unspecialized_type_var_policy,
+                None,
+                self.context.limits.construction,
+            ))? {
+                return ControlFlow::Continue(false);
+            }
+        }
         ControlFlow::Continue(
-            atoms.iter().all(|atom| {
-                path.assume(
-                    db,
-                    env,
-                    storage,
-                    self.inferable,
-                    atom.when_false(),
-                    self.unspecialized_type_var_policy,
-                )
-            }) && self
-                .pending_candidate_solution(db, env, storage, path, None)?
+            self.pending_candidate_solution(db, env, storage, path, None)?
                 .is_some(),
         )
     }
@@ -413,6 +418,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             path,
             polarity,
             node,
+            None,
             &|this, storage, path, polarity, child| {
                 this.visit_node_inner(db, env, storage, path, polarity, child, validations)
             },
@@ -554,6 +560,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 path,
                 polarity,
                 node,
+                None,
                 &|this, storage, path, polarity, child| {
                     this.node_is_satisfiable_on_path_inner(
                         db,
@@ -600,6 +607,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         path: &mut PathAssignments,
         polarity: Polarity,
         node: NodeId,
+        derived_fuel: Option<u16>,
         process_node: &ProcessNode<'_, 'db, 'budget, B, ()>,
     ) -> ControlFlow<B> {
         let interior = storage.interior_node_data(node);
@@ -614,6 +622,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 polarity,
                 interior,
                 AtomicConstraintId(constraint_id),
+                derived_fuel,
                 process_node,
             ),
         }
@@ -629,6 +638,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         polarity: Polarity,
         interior: InteriorNodeData,
         constraint: AtomicConstraintId,
+        derived_fuel: Option<u16>,
         process_node: &ProcessNode<'_, 'db, 'budget, B, ()>,
     ) -> ControlFlow<B> {
         debug_assert!(
@@ -658,6 +668,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             polarity,
             constraint.when_true(),
             if_true,
+            derived_fuel,
             process_node,
         )?;
 
@@ -670,6 +681,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 polarity,
                 constraint.when_unconstrained(),
                 interior.if_uncertain,
+                derived_fuel,
                 process_node,
             )?;
         }
@@ -691,6 +703,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             polarity,
             constraint.when_false(),
             if_false,
+            derived_fuel,
             process_node,
         )?;
 
@@ -699,7 +712,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
     /// Visits one of the outgoing edges from a BDD node.
     #[expect(clippy::too_many_arguments)]
-    fn visit_atomic_edge<B>(
+    fn visit_atomic_edge<B: From<ProjectionError>>(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -708,6 +721,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         polarity: Polarity,
         assignment: Assignment<AtomicConstraintId>,
         child: NodeId,
+        derived_fuel: Option<u16>,
         process_node: &ProcessNode<'_, 'db, 'budget, B, ()>,
     ) -> ControlFlow<B> {
         // Don't bother adding the assignment and checking the sequent map if the edge takes us to
@@ -718,6 +732,28 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             return ControlFlow::Continue(());
         }
 
+        self.visit_assignment(
+            db,
+            env,
+            storage,
+            path,
+            assignment,
+            derived_fuel,
+            &|this, storage, path| process_node(this, storage, path, polarity, child),
+        )
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn visit_assignment<B: From<ProjectionError>>(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
+        path: &mut PathAssignments,
+        assignment: Assignment<AtomicConstraintId>,
+        derived_fuel: Option<u16>,
+        process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, B>,
+    ) -> ControlFlow<B> {
         path.walk_edge(
             db,
             env,
@@ -725,13 +761,131 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             self.inferable,
             assignment,
             self.unspecialized_type_var_policy,
-            |storage, path, _new_range, found_conflict| {
-                if found_conflict {
+            derived_fuel,
+            self.context.limits.construction,
+            |storage, path, extension| {
+                let Some(extension) = extension else {
                     return ControlFlow::Continue(());
-                }
-                process_node(self, storage, path, polarity, child)
+                };
+                self.visit_implied_diagrams(
+                    db,
+                    env,
+                    storage,
+                    path,
+                    extension.diagrams,
+                    process_satisfied,
+                )
             },
         )
+    }
+
+    /// A single alternative established by the current path discharges the implication.
+    /// Exploring the other alternatives would introduce redundant bounds, which can in
+    /// turn trigger many more implications.
+    fn already_satisfied(
+        &mut self,
+        storage: &ConstraintSetStorage<'db>,
+        path: &PathAssignments,
+        node: NodeId,
+    ) -> ControlFlow<ProjectionError, bool> {
+        let mut pending = SmallVec::<[_; 4]>::from_slice(&[node]);
+        let mut seen = FxHashSet::default();
+        while let Some(node) = pending.pop() {
+            self.context.limits.visit_node()?;
+            match node {
+                ALWAYS_TRUE => return ControlFlow::Continue(true),
+                ALWAYS_FALSE => continue,
+                _ if !seen.insert(node) => continue,
+                _ => {}
+            }
+            let interior = storage.interior_node_data(node);
+            pending.push(interior.if_uncertain);
+            let Some(atom) = interior.constraint.as_atomic(storage) else {
+                continue;
+            };
+            if path.assignments.contains_key(&atom.when_true()) {
+                pending.push(interior.if_true);
+            } else if path.assignments.contains_key(&atom.when_false()) {
+                pending.push(interior.if_false);
+            }
+        }
+        ControlFlow::Continue(false)
+    }
+
+    fn visit_implied_diagrams<B: From<ProjectionError>>(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
+        path: &mut PathAssignments,
+        mut diagrams: Range<usize>,
+        process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, B>,
+    ) -> ControlFlow<B> {
+        while let Some(index) = diagrams.next() {
+            let (node, fuel, atoms) = path.implied_diagram(index);
+            if self
+                .already_satisfied(storage, path, node)
+                .map_break(B::from)?
+            {
+                continue;
+            }
+            self.source_orders.extend(atoms);
+            return self.visit_implied_node(
+                db,
+                env,
+                storage,
+                path,
+                node,
+                fuel,
+                &|this, storage, path| {
+                    this.visit_implied_diagrams(
+                        db,
+                        env,
+                        storage,
+                        path,
+                        diagrams.clone(),
+                        process_satisfied,
+                    )
+                },
+            );
+        }
+        process_satisfied(self, storage, path)
+    }
+
+    // An implication holds positively even when we're walking the negation of the original
+    // diagram. Only resume the cached walk once we've satisfied all the conclusions, since
+    // the cache key doesn't include the continuation.
+    #[expect(clippy::too_many_arguments)]
+    fn visit_implied_node<B: From<ProjectionError>>(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
+        path: &mut PathAssignments,
+        node: NodeId,
+        fuel: u16,
+        process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, B>,
+    ) -> ControlFlow<B> {
+        if self.remaining_valid == Some(0) {
+            return ControlFlow::Continue(());
+        }
+        self.context.limits.visit_node().map_break(B::from)?;
+        match node {
+            ALWAYS_FALSE => ControlFlow::Continue(()),
+            ALWAYS_TRUE => process_satisfied(self, storage, path),
+            _ => self.visit_constraint(
+                db,
+                env,
+                storage,
+                path,
+                Polarity::Positive,
+                node,
+                Some(fuel),
+                &|this, storage, path, _, child| {
+                    this.visit_implied_node(db, env, storage, path, child, fuel, process_satisfied)
+                },
+            ),
+        }
     }
 
     fn with_declared_constraint_solution<R>(
@@ -749,7 +903,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         result
     }
 
-    fn visit_constraints_and_then<B>(
+    fn visit_constraints_and_then<B: From<ProjectionError>>(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -762,25 +916,22 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             return process_satisfied(self, storage, path);
         };
         self.source_orders.insert(*constraint);
-        path.walk_edge(
+        self.visit_assignment(
             db,
             env,
             storage,
-            self.inferable,
+            path,
             constraint.when_true(),
-            self.unspecialized_type_var_policy,
-            |storage, path, _new_range, found_conflict| {
-                if !found_conflict {
-                    self.visit_constraints_and_then(
-                        db,
-                        env,
-                        storage,
-                        path,
-                        constraints,
-                        process_satisfied,
-                    )?;
-                }
-                ControlFlow::Continue(())
+            None,
+            &|this, storage, path| {
+                this.visit_constraints_and_then(
+                    db,
+                    env,
+                    storage,
+                    path,
+                    constraints,
+                    process_satisfied,
+                )
             },
         )
     }
@@ -1019,7 +1170,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         // The projected path may contain derived constraints such as `T <= Never`, and source
         // order also contains constraints from other alternatives. Only collect individual bounds
         // from the original relation when it is a single conjunction: then each positive edge
-        // necessarily applies to the whole relation. As in `NodeId::is_single_conjunction`, both
+        // necessarily applies to the whole relation. Both
         // a second live branch and an uncertain branch rule out that interpretation. Charge this
         // scan to the traversal budget because diagnostic collection can occur on many paths.
         let bound_typevar = evidence.bound_typevar;

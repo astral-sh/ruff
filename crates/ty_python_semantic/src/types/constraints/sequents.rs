@@ -14,7 +14,7 @@ use crate::types::constraints::variables::{
     TypeVarRangeBound,
 };
 use crate::types::constraints::{
-    ALWAYS_FALSE, AtomicConstraintId, ConstraintSetBuilder, ConstraintSetStorage, Node,
+    ALWAYS_FALSE, ALWAYS_TRUE, AtomicConstraintId, ConstraintSetBuilder, ConstraintSetStorage,
     OwnedConstraintSet,
 };
 use crate::types::generics::AliasPolicy;
@@ -73,7 +73,7 @@ struct SequentMapBuilder<'db> {
     sequents: Vec<SequentGroup<'db>>,
     /// Pending sequents that have not yet been added to [`sequents`][Self::sequents]. This is only
     /// used during construction, and will be empty in a finalized sequent map.
-    pending: Vec<Sequent<InternedSequentConstraint<'db>>>,
+    pending: Vec<CachedSequent<'db>>,
 }
 
 /// A batch of sequents, along with information about the order they need to be imported into a
@@ -94,7 +94,7 @@ struct SequentMapBuilder<'db> {
 /// to import first, based on its builder's local typevar ordering.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) enum SequentGroup<'db> {
-    Ungrouped(Box<[Sequent<InternedSequentConstraint<'db>>]>),
+    Ungrouped(Box<[CachedSequent<'db>]>),
     // Grouped sequents are uncommon; keeping their extra metadata out of line makes the common
     // ungrouped entries smaller.
     Grouped(Box<GroupedSequents<'db>>),
@@ -103,14 +103,17 @@ pub(super) enum SequentGroup<'db> {
 #[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct GroupedSequents<'db> {
     pub(super) equivalence: TypeVarEquivalenceBound<'db>,
-    pub(super) leftwards: Box<[Sequent<InternedSequentConstraint<'db>>]>,
-    pub(super) rightwards: Box<[Sequent<InternedSequentConstraint<'db>>]>,
+    pub(super) leftwards: Box<[CachedSequent<'db>]>,
+    pub(super) rightwards: Box<[CachedSequent<'db>]>,
 }
+
+pub(super) type CachedSequent<'db> =
+    Sequent<InternedSequentConstraint<'db>, Box<OwnedConstraintSet<'db>>>;
 
 /// Describes one rule for deriving new implicit constraints from existing constraints in a BDD
 /// path. Fuel costs are filled in when cached sequents are imported into a builder.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-pub(super) enum Sequent<C, FuelCost = ()> {
+pub(super) enum Sequent<C, Diagram, FuelCost = ()> {
     /// Sequent of the form `¬C → false`
     ///
     /// This indicates that `C` is always true. Any path that assumes it is false is impossible and
@@ -123,13 +126,9 @@ pub(super) enum Sequent<C, FuelCost = ()> {
     /// path that assumes both is impossible and can be pruned.
     PairImpossibility { ante1: C, ante2: C },
 
-    /// Sequent of the form `C₁ ∧ C₂ → ¬D`, encoded as `C₁ ∧ C₂ ∧ D → false`.
-    ///
-    /// `negated_post` must store the atom `D` whose negation was derived from `ante1` and
-    /// `ante2`. Path pruning treats all three atoms symmetrically, but
-    /// [`PathAssignments::implied_constraints`][super::paths::PathAssignments::implied_constraints]
-    /// needs to identify the derived atom to recover captured type variables.
-    TripleImpossibility { ante1: C, ante2: C, negated_post: C },
+    /// Both antecedents imply the entire diagram. Its alternatives must be explored
+    /// with the other assignments on the path that established the antecedents.
+    DiagramImplication { ante1: C, ante2: C, post: Diagram },
 
     /// Sequent of the form `C → D`
     ///
@@ -189,19 +188,15 @@ impl<'db> SequentMap<'db> {
                         )?;
                     }
 
-                    Sequent::TripleImpossibility {
-                        ante1,
-                        ante2,
-                        negated_post,
-                    } => {
+                    Sequent::DiagramImplication { ante1, ante2, post } => {
                         maybe_write_prefix(f)?;
                         write!(
                             f,
-                            "{} ∧ {} ∧ {} → false",
+                            "{} ∧ {} → ",
                             ante1.constraint(db).display(db, env, Some(true)),
                             ante2.constraint(db).display(db, env, Some(true)),
-                            negated_post.constraint(db).display(db, env, Some(true)),
                         )?;
+                        post.query(|_, set| write!(f, "{}", set.display(db, env)))?;
                     }
 
                     Sequent::PairImplication {
@@ -236,19 +231,16 @@ impl<'db> SequentMap<'db> {
         })
     }
 
-    fn all_sequents(&self) -> impl Iterator<Item = Sequent<InternedSequentConstraint<'db>>> + '_ {
+    fn all_sequents(&self) -> impl Iterator<Item = &CachedSequent<'db>> {
         self.sequents.iter().flat_map(|group| match group {
-            SequentGroup::Ungrouped(ungrouped) => Either::Left(ungrouped.iter().copied()),
+            SequentGroup::Ungrouped(ungrouped) => Either::Left(ungrouped.iter()),
             SequentGroup::Grouped(grouped) => {
                 let GroupedSequents {
                     leftwards,
                     rightwards,
                     ..
                 } = grouped.as_ref();
-                Either::Right(std::iter::chain(
-                    leftwards.iter().copied(),
-                    rightwards.iter().copied(),
-                ))
+                Either::Right(std::iter::chain(leftwards.iter(), rightwards.iter()))
             }
         })
     }
@@ -264,7 +256,7 @@ impl<'db> SequentMapBuilder<'db> {
         }
     }
 
-    fn extract_pending(&mut self) -> Box<[Sequent<InternedSequentConstraint<'db>>]> {
+    fn extract_pending(&mut self) -> Box<[CachedSequent<'db>]> {
         self.pending.drain(..).collect()
     }
 
@@ -321,19 +313,6 @@ impl<'db> SequentMapBuilder<'db> {
         self.pending.push(Sequent::PairImpossibility {
             ante1: InternedSequentConstraint::new(self.db, ante1),
             ante2: InternedSequentConstraint::new(self.db, ante2),
-        });
-    }
-
-    fn add_negative_pair_implication(
-        &mut self,
-        ante1: AtomicConstraint<'db>,
-        ante2: AtomicConstraint<'db>,
-        negated_post: AtomicConstraint<'db>,
-    ) {
-        self.pending.push(Sequent::TripleImpossibility {
-            ante1: InternedSequentConstraint::new(self.db, ante1),
-            ante2: InternedSequentConstraint::new(self.db, ante2),
-            negated_post: InternedSequentConstraint::new(self.db, negated_post),
         });
     }
 
@@ -820,84 +799,31 @@ impl<'db> AtomicConstraint<'db> {
         upper_constraint: Self,
         when: &OwnedConstraintSet<'db>,
     ) {
-        when.query(|builder, when| {
-            // If the relation _never_ holds, these constraints are contradictory.
-            if when.is_trivially_never_satisfied() {
-                map.add_pair_impossibility(lower_constraint, upper_constraint);
-                return;
-            }
+        if when.node == ALWAYS_FALSE {
+            map.add_pair_impossibility(lower_constraint, upper_constraint);
+            return;
+        }
+        if when.node == ALWAYS_TRUE {
+            return;
+        }
 
-            // Fast path: If the relation _always_, there are no derived constraints
-            // that we can infer. This would be handled correctly by the logic below, but this is a
-            // useful early return. Since we only use this check as an early return happy path, we can
-            // accept false negatives. That lets us use the simpler and cheaper check against
-            // ALWAYS_TRUE, rather than a more expensive is_always_satisfiable call.
-            if when.is_trivially_always_satisfied() {
-                return;
-            }
-
-            // Technically, we've just calculated a _constraint set_ as the rhs of this implication.
-            // Unfortunately, our sequent map can currently only store implications where the rhs is a
-            // single constraint.
-            //
-            // If the constraint set that we get represents a single conjunction, we can still shoehorn
-            // it into this shape, since we can "break apart" a conjunction on the rhs of an
-            // implication:
-            //
-            //   a → b ∧ c ∧ d
-            //
-            // becomes
-            //
-            //   a → b
-            //   a → c
-            //   a → d
-            //
-            // That takes care of breaking apart the rhs conjunction: we can add each positive
-            // constraint as a separate single_implication.
-            //
-            // We can also handle _negative_ constraints, because those turn into impossibilities:
-            //
-            //   a → ¬b
-            //
-            // becomes
-            //
-            //   a ∧ b → false
-            //
-            // TODO: This should handle the most common cases. In the future, we could handle arbitrary
-            // rhs constraint sets by moving this logic into PathAssignments::walk_path, and performing
-            // it once for _every_ root→always path in the BDD. (That would require resetting the
-            // PathAssignments state for each of those paths, which is why the logic would have to
-            // move.)
-            let mut storage = builder.storage.borrow_mut();
-            let mut node = when
-                .diagram()
-                .expect("owned constraint sets are complete")
-                .node;
-            if !node.is_single_conjunction(&mut storage) {
-                return;
-            }
-
-            loop {
-                match node.node() {
-                    Node::AlwaysTrue | Node::AlwaysFalse => break,
-                    Node::Interior(interior) => {
-                        let interior = storage.interior_node_data(interior.node());
-                        let constraint = interior.constraint.expect_atomic(&storage);
-                        let constraint = storage.atomic_constraint_data(constraint);
-                        let derived = constraint.with_provenance(provenance);
-                        if interior.if_true != ALWAYS_FALSE {
-                            map.add_pair_implication(lower_constraint, upper_constraint, derived);
-                            node = interior.if_true;
-                        } else {
-                            map.add_negative_pair_implication(
-                                lower_constraint,
-                                upper_constraint,
-                                derived,
-                            );
-                            node = interior.if_false;
-                        }
-                    }
+        // Split a conjunction of positive atoms once, in the cached query. Each walk
+        // can then propagate the atoms directly without importing and visiting a BDD.
+        when.query(|builder, _| {
+            let storage = builder.storage.borrow();
+            if let Some(atoms) = when.node.positive_conjunction(&storage) {
+                for id in atoms {
+                    let atom = storage
+                        .atomic_constraint_data(id)
+                        .with_provenance(provenance);
+                    map.add_pair_implication(lower_constraint, upper_constraint, atom);
                 }
+            } else {
+                map.pending.push(Sequent::DiagramImplication {
+                    ante1: InternedSequentConstraint::new(map.db, lower_constraint),
+                    ante2: InternedSequentConstraint::new(map.db, upper_constraint),
+                    post: Box::new(when.clone()),
+                });
             }
         });
     }
