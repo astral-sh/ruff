@@ -4396,31 +4396,31 @@ impl<'db> Type<'db> {
         cycle: &salsa::Cycle,
         previous: Option<Self>,
     ) -> Self {
-        let normalized =
+        let mut ty =
             self.pending_narrowing_normalized(db, env, Type::divergent(cycle.id()), &|ty| {
                 cycle
                     .head_ids()
                     .any(|id| ty.same_divergent_marker(Type::divergent(id)))
             });
-        cycle.head_ids().fold(normalized, |ty, id| {
-            let div = Type::divergent(id);
-            // Shortening an enclosing constructor should preserve the role of the
-            // recursive reference. Otherwise the next revision sees an ordinary
-            // divergent marker with no connection to the provisional signature.
-            let estimate = std::cell::Cell::new(div);
-            let structural = matches!(ty, Type::NominalInstance(i) if i.is_exact_tuple())
-                || matches!(ty, Type::Union(_) | Type::Intersection(_));
-            let needs_normalization = std::cell::Cell::new(!structural);
-            any_over_type_including_alias_arguments(db, env, ty, |member| {
-                // The walk deduplicates shared inputs. Recursively rebuilding
-                // a tuple or a union that repeats the same compound can take
-                // exponential time. Skip that pass only if we can see every
-                // occurrence the normalization would replace.
-                // The visitor checks a nominal instance's stored class or tuple
-                // elements. Projecting a tuple to its class here would compare
+
+        let mut normalize_every_head = false;
+        for id in cycle.head_ids() {
+            let mut div = Type::divergent(id);
+            if !normalize_every_head {
+                let structural = matches!(ty, Type::NominalInstance(i) if i.is_exact_tuple())
+                    || matches!(ty, Type::Union(_) | Type::Intersection(_));
+                let opaque = Cell::new(!structural);
+                let has_marker = Cell::new(false);
+                let has_estimate = Cell::new(false);
+                let matching = Cell::new(None);
+
+                // Rebuilding a tuple or a union that repeats the same compound can
+                // take exponential time. This walk deduplicates shared inputs. Skip
+                // normalization only if it can see everything the pass might replace.
+                // Use the stored tuple elements: projecting to a class would compare
                 // the elements and could introduce new cycle heads.
-                if member.same_divergent_marker(div)
-                    || !matches!(
+                any_over_type_including_alias_arguments(db, env, ty, |member| {
+                    if !matches!(
                         member,
                         Type::Union(_)
                             | Type::Intersection(_)
@@ -4431,19 +4431,44 @@ impl<'db> Type<'db> {
                             | Type::ClassLiteral(ClassLiteral::Static(_))
                             | Type::GenericAlias(_)
                             | Type::LiteralValue(_)
-                    )
-                    || member.is_pending_narrowing()
-                    || matches!(member, Self::Union(u) if u.recursively_defined(db) == set_theoretic::RecursivelyDefined::Yes)
-                {
-                    needs_normalization.set(true);
+                    ) || member.is_pending_narrowing()
+                        || matches!(member, Self::Union(u) if u.recursively_defined(db) == set_theoretic::RecursivelyDefined::Yes)
+                    {
+                        opaque.set(true);
+                    }
+                    if let Type::Divergent(marker) = member {
+                        has_marker.set(true);
+                        if marker.is_return_estimate() {
+                            has_estimate.set(true);
+                        }
+                        if member.same_divergent_marker(div) {
+                            matching.set(Some(marker));
+                            return marker.is_return_estimate();
+                        }
+                    }
+                    false
+                });
+
+                if !opaque.get() {
+                    if !has_marker.get() {
+                        return ty;
+                    }
+                    if matching.get().is_none() {
+                        continue;
+                    }
                 }
-                if let Type::Divergent(mut marker) = member
-                    && member.is_return_estimate()
-                    && member.same_divergent_marker(div)
+
+                // A complete walk with no return estimates can establish that every
+                // head needs ordinary normalization. Reuse the inspection only while
+                // the input stays identical. A match that ended the walk early always
+                // has a return estimate.
+                normalize_every_head = opaque.get() && !has_estimate.get();
+                if let Some(mut marker) = matching.get()
+                    && marker.is_return_estimate()
                 {
-                    // The initial bound for a whole query gives no bound
-                    // for an individual field. Keep only the dependency
-                    // when shortening the recursive structure.
+                    // Shortening a constructor must preserve the reference to the
+                    // provisional signature. A bound for the whole query gives no
+                    // bound for an individual field.
                     if marker.flags().contains(DivergentFlags::PROJECTION) {
                         marker.attributes_mut().remove(DivergentFlags::BOUND);
                     }
@@ -4451,26 +4476,23 @@ impl<'db> Type<'db> {
                     marker
                         .attributes_mut()
                         .remove(DivergentFlags::NEVER_ALTERNATIVE | DivergentFlags::EMPTY_SOURCE);
-                    estimate.set(Type::Divergent(marker));
-                    true
-                } else {
-                    false
+                    div = Type::Divergent(marker);
+                    if let Some(earlier) = previous
+                        && let Some(data) = ty.revise_fields(db, env, div, earlier)
+                    {
+                        ty = data;
+                        continue;
+                    }
                 }
-            });
+            }
 
-            if !needs_normalization.get() {
-                return ty;
-            }
-            let div = estimate.get();
-            if div.is_return_estimate()
-                && let Some(earlier) = previous
-                && let Some(data) = ty.revise_fields(db, env, div, earlier)
-            {
-                return data;
-            }
-            ty.recursive_type_normalized_impl(db, env, div, false)
-                .unwrap_or(Type::divergent(id))
-        })
+            let next = ty
+                .recursive_type_normalized_impl(db, env, div, false)
+                .unwrap_or(Type::divergent(id));
+            normalize_every_head &= ty == next;
+            ty = next;
+        }
+        ty
     }
 
     /// Discard unresolved narrowing while preserving recursive structure around it. A bare

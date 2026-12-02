@@ -332,14 +332,11 @@ impl<'db> Type<'db> {
         if value == Self::Never {
             return Some(self);
         }
-        if !value.is_fixed_arm(db, env) {
-            return None;
-        }
         let m = self.as_divergent()?;
         let DivergentOrigin::Choice(c, mut flags, true) = m.origin else {
             return None;
         };
-        if flags.contains(DivergentFlags::EXPLICIT_BOUND) {
+        if flags.contains(DivergentFlags::EXPLICIT_BOUND) || !value.is_fixed_arm(db, env) {
             return None;
         }
         let independent = UnionType::from_two_elements(db, env, value, c.independent(db));

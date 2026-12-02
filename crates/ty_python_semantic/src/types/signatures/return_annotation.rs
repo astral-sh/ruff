@@ -1425,8 +1425,20 @@ impl<'db> UnionType<'db> {
             // opposite bounds of one signature may refer to different results.
             return Self::from_elements_cycle_recovery(db, env, [left, right]);
         }
-        if let Some(seeded) = Self::supplied_constructor(db, env, left, right)
-            .or_else(|| Self::supplied_constructor(db, env, right, left))
+        // One side must enclose a return input and the other a written Never.
+        // Check both shapes before searching either. The search visits tuple
+        // elements and specialization arguments, but doesn't unfold aliases.
+        let can_supply_constructor = |ty| match ty {
+            Type::NominalInstance(instance) => instance.is_definition_generic(db),
+            Type::TypeAlias(alias) => alias.specialization(db).is_some(),
+            Type::Union(_) => true,
+            _ => false,
+        };
+        if left != right
+            && can_supply_constructor(left)
+            && can_supply_constructor(right)
+            && let Some(seeded) = Self::supplied_constructor(db, env, left, right)
+                .or_else(|| Self::supplied_constructor(db, env, right, left))
         {
             return seeded;
         }
@@ -1567,16 +1579,7 @@ impl<'db> UnionType<'db> {
         estimate: Type<'db>,
         other: Type<'db>,
     ) -> Option<Type<'db>> {
-        let candidate = |ty| {
-            matches!(
-                ty,
-                Type::NominalInstance(_) | Type::Union(_) | Type::TypeAlias(_)
-            )
-        };
-        if !candidate(estimate)
-            || !candidate(other)
-            || estimate == other
-            || !estimate.contains_return_input(db, env)
+        if !estimate.contains_return_input(db, env)
             || !any_over_type_including_alias_arguments(db, env, other, |ty| ty == Type::Never)
         {
             return None;
