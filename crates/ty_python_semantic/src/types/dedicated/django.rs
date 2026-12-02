@@ -1,5 +1,6 @@
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::name::Name;
+use ruff_python_stdlib::identifiers::is_identifier;
 use ty_module_resolver::KnownModule;
 use ty_python_core::{
     definition::{Definition, DefinitionKind},
@@ -258,9 +259,14 @@ pub(in crate::types) fn synthesized_member_names<'db>(
         }
     }
 
-    // Some candidates (e.g. `id` on a model with a custom primary key) may be absent.
-    // Only include names defined on the class, ignoring dynamic bases and `__getattr__`.
     names.retain(|name| {
+        // An explicit field name can contain arbitrary text, including editor snippet syntax.
+        if !is_identifier(name) {
+            return false;
+        }
+
+        // Some candidates (e.g. `id` on a model with a custom primary key) may be absent.
+        // Only include names defined on the class, ignoring dynamic bases and `__getattr__`.
         !class
             .class_member(db, env, name, MemberLookupPolicy::REQUIRE_CONCRETE)
             .place
