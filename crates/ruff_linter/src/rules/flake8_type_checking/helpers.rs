@@ -435,9 +435,12 @@ pub(crate) fn unquote_annotation_string(
         .is_none()
         && parenthesized_range(
             // Check for parentheses inside the string """(...)"""
+            // Use source_tokens (outer-file coordinates) since `expr` has been
+            // relocated to outer-file offsets; using `checker.tokens()` (0-based
+            // inner tokens) would panic in Tokens::in_range. (#30957)
             expr.into(),
             annotation_expr.into(),
-            checker.tokens(),
+            checker.source_tokens(),
         )
         .is_none()
     {
