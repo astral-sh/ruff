@@ -429,12 +429,12 @@ impl<'db> EnumClassLiteral<'db> {
     /// This is the canonical member name when alias detection is precise. When alias detection is
     /// inconclusive, we intentionally favor useful literal inference and assume the declaration is
     /// canonical, even though custom enum construction could make it an alias of another member.
-    pub(crate) fn name_type(self, db: &'db dyn Db, name: &Name) -> Option<Type<'db>> {
+    fn name_type(self, db: &'db dyn Db, name: &Name) -> Option<Type<'db>> {
         self.resolve_member(db, name)
             .map(|name| Type::string_literal(db, name))
     }
 
-    pub(crate) fn value_type(self, db: &'db dyn Db, name: &Name) -> Option<Type<'db>> {
+    fn value_type(self, db: &'db dyn Db, name: &Name) -> Option<Type<'db>> {
         let name = self.resolve_member(db, name)?;
         let class = self.class_literal(db);
         let env = ProgramEnvironment::from_file(class.program_file(db));
@@ -632,7 +632,7 @@ impl<'db> EnumMetadata<'db> {
     /// If there is a user-defined data type, a custom `__init__` or `__new__`, or a custom enum
     /// metaclass that may transform member values, returns `Any`.
     /// Otherwise, returns the union of the individual member value types.
-    pub(crate) fn instance_value_type(
+    fn instance_value_type(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -664,7 +664,7 @@ impl<'db> EnumMetadata<'db> {
     /// narrowed to a specific member (e.g. `x: MyEnum` where `MyEnum` has multiple members).
     ///
     /// Returns the union of all member name string literals.
-    pub(crate) fn instance_name_type(
+    fn instance_name_type(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
