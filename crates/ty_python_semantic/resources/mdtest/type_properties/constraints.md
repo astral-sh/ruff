@@ -1666,6 +1666,40 @@ def correlated[I, J]() -> None:
 
 ## Solving declared bounds and constraints
 
+### Excluding declared choices
+
+A negative constraint can rule out a declared choice. If only one choice remains, it determines the
+solution.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def choices[T: (int, str)]() -> None:
+    exclude_int = ~ConstraintSet.equality(T, int)
+    exclude_str = ~ConstraintSet.equality(T, str)
+
+    # revealed: tuple[Solution[T=str]]
+    reveal_type(exclude_int.solutions(inferable=tuple[T]))
+
+    # revealed: None
+    reveal_type((exclude_int & exclude_str).solutions(inferable=tuple[T]))
+```
+
+### Excluding a consequence of a declared bound
+
+Since `list` is invariant, `list[A] ≤ X ≤ list[int]` implies `A = int`. Excluding that solution
+makes the path impossible.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def bound[X: list[int], A]() -> None:
+    lower = ConstraintSet.lower_bound(list[A], X)
+    impossible = lower & ~ConstraintSet.equality(A, int)
+    # revealed: None
+    reveal_type(impossible.solutions(inferable=tuple[X, A]))
+```
+
 ### Valid alternatives after a declared-bound violation
 
 With `T` bounded by `list[Any]`, the `list[int]` alternative still yields a solution when the `int`
@@ -1686,6 +1720,25 @@ def legacy_valid_alternative(target: T) -> None:
     valid = ConstraintSet.lower_bound(list[int], T)
     invalid = ConstraintSet.lower_bound(int, T) | ConstraintSet.lower_bound(str, T)
     reveal_type((valid | invalid).solutions(inferable=tuple[T]))  # revealed: tuple[Solution[T=list[int]]]
+```
+
+### A declared bound alone does not determine a solution
+
+In `¬(T ≤ int) ∨ U = str`, the declared bound on `T` rules out the first alternative. The remaining
+path leaves `T` open. We infer `T = int` when that path explicitly requires `T ≤ int`.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def alternatives[T: int, U]() -> None:
+    bound = ConstraintSet.upper_bound(T, int)
+    other = ConstraintSet.equality(U, str)
+
+    # revealed: tuple[Solution[U=str]]
+    reveal_type((~bound | other).solutions(inferable=tuple[T, U]))
+
+    # revealed: tuple[Solution[T=int]]
+    reveal_type((bound & other).solutions_for(T, inferable=tuple[T, U]))
 ```
 
 ### Collecting solutions within the traversal budget

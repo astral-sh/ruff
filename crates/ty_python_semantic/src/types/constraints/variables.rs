@@ -479,6 +479,10 @@ impl<'db> AtomicConstraint<'db> {
         unspecialized_type_var_policy.should_retain_constraint(db, env, bound)
     }
 
+    pub(super) fn without_provenance(self) -> Self {
+        self.with_provenance(ConstraintProvenance::empty())
+    }
+
     pub(super) fn with_provenance(mut self, provenance: ConstraintProvenance) -> Self {
         match &mut self {
             AtomicConstraint::ConcreteLower(this) => this.provenance = provenance,
