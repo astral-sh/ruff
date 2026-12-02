@@ -289,9 +289,12 @@ impl<'db> CallableSignature<'db> {
         previous: &Self,
         cycle: &salsa::Cycle,
     ) -> Self {
-        if self.is_cycle_initial() && !previous.is_cycle_initial() {
-            return previous.clone();
+        // A nested query can return its cycle-initial signature after an earlier iteration saw
+        // the declaration. Its synthetic parameters have no counterparts in that declaration.
+        if self.is_cycle_initial() {
+            return self.clone();
         }
+
         if previous.overloads.len() == self.overloads.len() {
             let mut result = Self {
                 overloads: self
@@ -1207,7 +1210,7 @@ impl<'db> Signature<'db> {
     fn is_cycle_initial(&self) -> bool {
         self.generic_context.is_none()
             && self.definition.is_none()
-            && self.parameters == Parameters::bottom()
+            && self.parameters.is_bottom()
             && self.return_ty.is_divergent()
     }
 
