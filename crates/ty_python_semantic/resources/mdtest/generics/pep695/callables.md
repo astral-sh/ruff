@@ -1621,6 +1621,46 @@ def _(a: A, b: B) -> None:
     reveal_type(infer_result_with_value(identity, consume, b))  # revealed: B
 ```
 
+## Inferring from a union in a callback's return type
+
+A callback returns a key and a value in either order. Since `list` is invariant, the type of `keys`
+fixes `K` and determines which order is possible.
+
+```py
+from typing import Callable
+
+def infer[K, V](callback: Callable[[tuple[int, str]], tuple[K, V] | tuple[V, K]], keys: list[K]) -> V:
+    raise NotImplementedError
+
+def keep_pair(pair: tuple[int, str]) -> tuple[int, str]:
+    return pair
+
+def check(ints: list[int], strs: list[str], other: list[bytes]):
+    # revealed: str
+    reveal_type(infer(keep_pair, ints))
+    # revealed: int
+    reveal_type(infer(keep_pair, strs))
+    infer(keep_pair, other)  # error: [invalid-argument-type]
+```
+
+The generic identity function returns the same pair. Eliminating its type variable `T` from
+`tuple[int, str] ≤ T ≤ tuple[K, V] | tuple[V, K]` should preserve both alternatives until we know
+`K`.
+
+```py
+def identity[T](value: T) -> T:
+    return value
+
+def check_generic(ints: list[int], strs: list[str], other: list[bytes]):
+    # XXX: revealed: str
+    # revealed: Unknown
+    reveal_type(infer(identity, ints))
+    # XXX: revealed: int
+    # revealed: Unknown
+    reveal_type(infer(identity, strs))
+    infer(identity, other)  # XXX: error: [invalid-argument-type]
+```
+
 ## Type variables captured by a generic callback
 
 ```py
