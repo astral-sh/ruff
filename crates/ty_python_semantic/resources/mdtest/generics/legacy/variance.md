@@ -418,6 +418,32 @@ class Producer(Generic[T_co]):
     def accept_marker(self, value: Marker[T_co]) -> None: ...
 ```
 
+## Method variance through mutually recursive aliases
+
+Each child contains a `T_co` through `Node`. Reading a node is safe, but accepting its children
+would let callers supply values of a wider type.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Generic, TypeVar
+
+T_co = TypeVar("T_co", covariant=True)
+
+class Tree(Generic[T_co]):
+    type Node = tuple[Children, T_co]
+    type Children = tuple[Node, ...]
+
+    def read(self) -> Node:
+        raise NotImplementedError
+
+    # error: [invalid-generic-class]
+    def write(self, children: Children) -> None: ...
+```
+
 ## Variance in composed return types
 
 A mutable member makes a union or intersection return type invariant. A union of read-only types can

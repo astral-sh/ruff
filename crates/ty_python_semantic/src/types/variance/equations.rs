@@ -10,10 +10,12 @@
 //! parameter cannot connect two components. Conversely, reaching invariance does not erase
 //! later dependencies, even though ordinary evaluation can stop there.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use salsa::plumbing::AsId;
+use smallvec::SmallVec;
 
 use crate::types::{
     BoundTypeVarIdentity, ClassType, FunctionType, GenericAlias, RecursiveType, StaticClassLiteral,
@@ -79,7 +81,7 @@ impl<'db> VarianceTerm<'db> {
 
     /// Evaluate an expression using declared variance at protocol-parameter references.
     pub(crate) fn evaluate(self, db: &'db dyn Db) -> TypeVarVariance {
-        self.evaluate_with(db, &mut |variable| variable.effective_variance(db))
+        self.evaluate_with(db, &|variable| variable.effective_variance(db))
     }
 
     /// Substitute the supplied variable values; the component solver supplies its current
@@ -87,7 +89,7 @@ impl<'db> VarianceTerm<'db> {
     fn evaluate_with(
         self,
         db: &'db dyn Db,
-        lookup: &mut impl FnMut(VarianceVariable<'db>) -> TypeVarVariance,
+        lookup: &impl Fn(VarianceVariable<'db>) -> TypeVarVariance,
     ) -> TypeVarVariance {
         match self {
             Self::Constant(variance) => variance,
@@ -123,81 +125,115 @@ impl<'db> VarianceTerm<'db> {
     }
 }
 
-/// Shared by the methods of one class, which often refer to the same recursive
-/// type. Each entry records whether we could prove bivariance for the variable.
+/// Evaluate recursive equations on an explicit stack. A single evaluator can
+/// share solutions across all the signatures and diagnostic ranges of a class.
 #[derive(Default)]
-pub(crate) struct MethodVariance<'db> {
-    bivariant: FxIndexMap<VarianceVariable<'db>, bool>,
+pub(crate) struct VarianceEvaluator<'db> {
+    /// An entry is empty while we are evaluating its equation. Insertion order
+    /// lets us discard just the descendants of a changing recursive variable.
+    values: FxIndexMap<VarianceVariable<'db>, Option<TypeVarVariance>>,
 }
 
-impl<'db> MethodVariance<'db> {
-    /// Try assigning bivariance to all referenced equations. If every equation
-    /// agrees, this is the least fixed point. A skipped operand of a composition
-    /// stays erased because the left operand keeps its provisional value.
+impl<'db> VarianceEvaluator<'db> {
+    /// Share solutions for this class parameter across methods. Other formal
+    /// parameters have definition-site equations shared by many classes.
     pub(crate) fn evaluate(
         &mut self,
         db: &'db dyn Db,
         typevar: BoundTypeVarIdentity<'db>,
         root: VarianceTerm<'db>,
     ) -> TypeVarVariance {
-        let start = self.bivariant.len();
-        if let Some(value) = self.try_evaluate(db, typevar, root) {
-            return value;
-        }
-
-        // An inconclusive proof says nothing about the actual variance.
-        // Use ordinary evaluation for this group and any future uses.
-        for (_, entry) in &mut self.bivariant[start..] {
-            *entry = false;
-        }
-        root.evaluate(db)
+        self.solve(db, root, |variable| {
+            (variable.typevar(db) != typevar).then(|| variable.effective_variance(db))
+        })
     }
 
-    fn try_evaluate(
+    /// Preserve the evaluation order of `VarianceTerm::evaluate_with`. Finish
+    /// each recursive variable before continuing its caller. For example, if it
+    /// becomes invariant, a join can skip all the remaining definitions.
+    fn solve(
         &mut self,
         db: &'db dyn Db,
-        typevar: BoundTypeVarIdentity<'db>,
         root: VarianceTerm<'db>,
-    ) -> Option<TypeVarVariance> {
-        let assume_bivariance =
-            |term: VarianceTerm<'db>, pending: &mut Vec<VarianceVariable<'db>>| {
-                let start = pending.len();
-                let value = term.evaluate_with(db, &mut |variable| {
+        external: impl Fn(VarianceVariable<'db>) -> Option<TypeVarVariance>,
+    ) -> TypeVarVariance {
+        enum Step<'db> {
+            Evaluate(VarianceTerm<'db>),
+            Join(TypeVarVariance, &'db [VarianceTerm<'db>]),
+            ComposeLeft(VarianceTerm<'db>),
+            ComposeRight(TypeVarVariance),
+            Finish(VarianceVariable<'db>, usize),
+        }
+
+        // Only recursive references need an approximation. Start at the least
+        // value and retain increases across retries, including in nested cycles.
+        let mut recursive: FxHashMap<_, TypeVarVariance> = FxHashMap::default();
+        let mut stack = SmallVec::<[_; 4]>::new();
+        stack.push(Step::Evaluate(root));
+        let mut value = TypeVarVariance::Bivariant;
+        while let Some(step) = stack.pop() {
+            match step {
+                Step::Evaluate(VarianceTerm::Constant(constant)) => value = constant,
+                Step::Evaluate(VarianceTerm::Variable(variable)) => {
                     if let VarianceOrigin::ProtocolParameter(_, declared) = variable.origin(db) {
-                        return declared;
+                        value = declared;
+                    } else if let Some(variance) = external(variable) {
+                        value = variance;
+                    } else if let Some(cached) = self.values.get(&variable) {
+                        value = cached.unwrap_or_else(|| {
+                            *recursive
+                                .entry(variable)
+                                .or_insert(TypeVarVariance::Bivariant)
+                        });
+                    } else {
+                        let (index, _) = self.values.insert_full(variable, None);
+                        stack.push(Step::Finish(variable, index));
+                        stack.push(Step::Evaluate(variable.equation(db)));
                     }
-                    pending.push(variable);
-                    TypeVarVariance::Bivariant
-                });
-                // Visit references depth-first in evaluation order. A failed proof
-                // may let ordinary evaluation skip all later operands of a join.
-                pending[start..].reverse();
-                value
-            };
-
-        let mut pending = Vec::new();
-        let value = assume_bivariance(root, &mut pending);
-        while let Some(variable) = pending.pop() {
-            // Leave other formal parameters to the ordinary memoized solver.
-            // Many consumers can share the same definition-site equation.
-            if variable.typevar(db) != typevar {
-                return None;
-            }
-            if let Some(&proved) = self.bivariant.get(&variable) {
-                if !proved {
-                    return None;
                 }
-                continue;
-            }
-
-            // Assume the least value on recursive edges until the proof finishes.
-            self.bivariant.insert(variable, true);
-            if assume_bivariance(variable.equation(db), &mut pending) != TypeVarVariance::Bivariant
-            {
-                return None;
+                Step::Finish(variable, index) => {
+                    if let Some(assumed) = recursive.get_mut(&variable) {
+                        // A nested cycle can be entered through a different variable
+                        // on retry. Its earlier approximation is still a lower bound.
+                        value = assumed.join(value);
+                        if *assumed != value {
+                            // Descendants may have read the old approximation.
+                            *assumed = value;
+                            self.values.truncate(index + 1);
+                            stack.push(Step::Finish(variable, index));
+                            stack.push(Step::Evaluate(variable.equation(db)));
+                            continue;
+                        }
+                    }
+                    self.values[index] = Some(value);
+                }
+                Step::Evaluate(VarianceTerm::Join(sum)) => {
+                    value = TypeVarVariance::Bivariant;
+                    stack.push(Step::Join(value, sum.terms(db)));
+                }
+                Step::Join(prefix, rest) => {
+                    value = prefix.join(value);
+                    if value != TypeVarVariance::Invariant
+                        && let Some((&next, rest)) = rest.split_first()
+                    {
+                        stack.push(Step::Join(value, rest));
+                        stack.push(Step::Evaluate(next));
+                    }
+                }
+                Step::Evaluate(VarianceTerm::Compose(product)) => {
+                    stack.push(Step::ComposeLeft(product.right(db)));
+                    stack.push(Step::Evaluate(product.left(db)));
+                }
+                Step::ComposeLeft(right) => {
+                    if value != TypeVarVariance::Bivariant {
+                        stack.push(Step::ComposeRight(value));
+                        stack.push(Step::Evaluate(right));
+                    }
+                }
+                Step::ComposeRight(left) => value = left.compose(value),
             }
         }
-        Some(value)
+        value
     }
 }
 
@@ -257,10 +293,34 @@ impl<'db> VarianceVariable<'db> {
     #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| TypeVarVariance::Bivariant, heap_size=ruff_memory_usage::heap_size)]
     fn effective_variance(self, db: &'db dyn Db) -> TypeVarVariance {
         if let VarianceOrigin::ProtocolParameter(_, declared) = self.origin(db) {
-            declared
-        } else {
-            self.equation(db).evaluate(db)
+            return declared;
         }
+
+        // Cache individual variables so callers can share long chains of equations.
+        // A cold lookup (e.g. class attribute access after checking methods locally)
+        // may have to walk the entire chain. Limit nested Salsa frames and solve
+        // the rest together on the heap. Both paths compute the least fixed point,
+        // so the cutoff only controls how much of the chain gets its own memo.
+        const MAX_NESTED_QUERIES: u32 = 32;
+        thread_local! {
+            static DEPTH: Cell<u32> = const { Cell::new(0) };
+        }
+        // Cancellation can unwind through the query.
+        struct RestoreDepth(u32);
+        impl Drop for RestoreDepth {
+            fn drop(&mut self) {
+                DEPTH.set(self.0);
+            }
+        }
+
+        let depth = DEPTH.get();
+        if depth >= MAX_NESTED_QUERIES {
+            return VarianceEvaluator::default().solve(db, VarianceTerm::Variable(self), |_| None);
+        }
+
+        DEPTH.set(depth + 1);
+        let _restore = RestoreDepth(depth);
+        self.equation(db).evaluate(db)
     }
 
     /// Return the defining expression, or declared variance for an unsupported protocol.
@@ -347,7 +407,7 @@ impl<'db> VarianceComponent<'db> {
         // and then to invariance, so even negative cycles need only finitely many updates.
         while let Some(index) = pending.pop_front() {
             queued[index] = false;
-            let variance = equations[index].evaluate_with(db, &mut |dependency| {
+            let variance = equations[index].evaluate_with(db, &|dependency| {
                 indices.get(&dependency).map_or_else(
                     || dependency.effective_variance(db),
                     |&dependency_index| values[dependency_index],

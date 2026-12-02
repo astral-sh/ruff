@@ -1,5 +1,5 @@
 use crate::{
-    Db,
+    Db, FxIndexMap, ProgramEnvironment,
     diagnostic::format_enumeration,
     types::{
         BoundTypeVarIdentity, KnownInstanceType, Signature, StaticClassLiteral, Type, TypeVarKind,
@@ -16,18 +16,18 @@ use crate::{
         member::class_member,
         signatures::ReturnCallableTypeVarScope,
         typevar::TypeVarInstance,
-        variance::{MemberVariance, MethodVariance, VarianceInferable},
+        variance::{MemberVariance, VarianceEvaluator, VarianceInferable},
         visitor::find_over_type,
     },
 };
+use indexmap::map::Entry;
 use itertools::Itertools;
 use ruff_db::{
     diagnostic::{Annotation, Span},
     parsed::parsed_module,
 };
-use ruff_python_ast as ast;
+use ruff_python_ast::{self as ast, name::Name};
 use ruff_text_size::{Ranged, TextRange};
-use rustc_hash::FxHashSet;
 use ty_python_core::definition::Definition;
 
 /// The overload we checked and the return type from its signature.
@@ -108,10 +108,44 @@ pub(super) fn check_class_method_typevar_variance<'db>(
         return;
     }
 
-    let env = context.program_environment();
+    for violation in method_variance_violations(db, class, generic_context) {
+        if let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, violation.range) {
+            let mut diagnostic = builder.into_diagnostic(format_args!(
+                "Variance of type variable `{}` is incompatible with method `{}`",
+                violation.typevar, violation.method,
+            ));
+            diagnostic.info(format_args!(
+                "Type variable `{}` is declared as {}, but this method requires it to be {}",
+                violation.typevar,
+                violation.declared.as_str(),
+                violation.required.as_str(),
+            ));
+        }
+    }
+}
+
+#[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+struct MethodVarianceViolation {
+    method: Name,
+    typevar: Name,
+    range: TextRange,
+    declared: TypeVarVariance,
+    required: TypeVarVariance,
+}
+
+/// An edit to an imported field can change its variance equation while leaving every
+/// method valid. Cache only the violations so that such edits preserve the importer's
+/// scope inference.
+#[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
+fn method_variance_violations<'db>(
+    db: &'db dyn Db,
+    class: StaticClassLiteral<'db>,
+    generic_context: GenericContext<'db>,
+) -> Box<[MethodVarianceViolation]> {
+    let env = &ProgramEnvironment::from_file(class.program_file(db));
     let instance = class.variance_receiver(db, env);
-    let mut reported = FxHashSet::default();
-    let mut variance = MethodVariance::default();
+    let mut evaluator = VarianceEvaluator::default();
+    let mut violations = FxIndexMap::default();
     for member in all_end_of_scope_members(db, class.body_scope(db))
         .unique_by(|member| member.member.name.clone())
     {
@@ -134,12 +168,13 @@ pub(super) fn check_class_method_typevar_variance<'db>(
                     && !exclude_from_variance(db, function)
                 {
                     check_method_typevar_variance(
-                        context,
+                        db,
+                        env,
                         generic_context,
                         function,
                         MemberVariance::accessor(db, env, accessor, instance),
-                        &mut reported,
-                        &mut variance,
+                        &mut evaluator,
+                        &mut violations,
                     );
                 }
             }
@@ -150,15 +185,17 @@ pub(super) fn check_class_method_typevar_variance<'db>(
             .filter(|(function, _)| !exclude_from_variance(db, *function))
         {
             check_method_typevar_variance(
-                context,
+                db,
+                env,
                 generic_context,
                 function,
                 MemberVariance::of(db, env, ty, instance),
-                &mut reported,
-                &mut variance,
+                &mut evaluator,
+                &mut violations,
             );
         }
     }
+    violations.into_values().collect()
 }
 
 /// Whether a source method is exempt from declared-variance validation.
@@ -186,16 +223,17 @@ fn exclude_from_variance<'db>(db: &'db dyn Db, function: FunctionType<'db>) -> b
 }
 
 fn check_method_typevar_variance<'db>(
-    context: &InferContext<'db, '_>,
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     generic_context: GenericContext<'db>,
     function: FunctionType<'db>,
     member: MemberVariance<'db>,
-    reported: &mut FxHashSet<(Definition<'db>, BoundTypeVarIdentity<'db>)>,
-    variance: &mut MethodVariance<'db>,
+    evaluator: &mut VarianceEvaluator<'db>,
+    violations: &mut FxIndexMap<
+        (Definition<'db>, BoundTypeVarIdentity<'db>),
+        MethodVarianceViolation,
+    >,
 ) {
-    let db = context.db();
-    let env = context.program_environment();
-    let last_definition = function.literal(db).last_definition;
     let signatures = match member.read_ty {
         Type::FunctionLiteral(function) => Some(function.signature(db)),
         Type::BoundMethod(method) => method.bound_signatures(db),
@@ -219,13 +257,15 @@ fn check_method_typevar_variance<'db>(
         }
         let identity = typevar.identity(db);
         let equation = member.variance_of(db, env, identity);
-        let required_variance = variance.evaluate(db, identity, equation);
-        if declared_variance.join(required_variance) == declared_variance
-            || !reported.insert((function.definition(db), identity))
-        {
+        let required_variance = evaluator.evaluate(db, identity, equation);
+        if declared_variance.join(required_variance) == declared_variance {
             continue;
         }
-        let node = last_definition.node(db, context.file(), context.module());
+        let Entry::Vacant(entry) = violations.entry((function.definition(db), identity)) else {
+            continue;
+        };
+        let module = parsed_module(db, function.python_file(db)).load(db);
+        let node = function.node(db, function.file(db), &module);
         let range = signature
             .and_then(|signature| {
                 let parameters = signature.parameters().iter().filter_map(|parameter| {
@@ -245,37 +285,28 @@ fn check_method_typevar_variance<'db>(
                         annotation.range(),
                         parameter_type
                             .with_polarity(TypeVarVariance::Contravariant)
-                            .variance_of(db, env, typevar.identity(db))
-                            .evaluate(db),
+                            .variance_of(db, env, identity),
                     ))
                 });
                 let returns = node.returns.iter().map(|annotation| {
                     (
                         annotation.range(),
-                        signature
-                            .return_ty
-                            .variance_of(db, env, typevar.identity(db))
-                            .evaluate(db),
+                        signature.return_ty.variance_of(db, env, identity),
                     )
                 });
-                parameters.chain(returns).find_map(|(range, variance)| {
+                parameters.chain(returns).find_map(|(range, equation)| {
+                    let variance = evaluator.evaluate(db, identity, equation);
                     (declared_variance.join(variance) != declared_variance).then_some(range)
                 })
             })
             .unwrap_or_else(|| node.name.range());
-        if let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, range) {
-            let mut diagnostic = builder.into_diagnostic(format_args!(
-                "Variance of type variable `{}` is incompatible with method `{}`",
-                typevar.name(db),
-                node.name,
-            ));
-            diagnostic.info(format_args!(
-                "Type variable `{}` is declared as {}, but this method requires it to be {}",
-                typevar.name(db),
-                declared_variance.as_str(),
-                required_variance.as_str(),
-            ));
-        }
+        entry.insert(MethodVarianceViolation {
+            method: node.name.id.clone(),
+            typevar: typevar.name(db).clone(),
+            range,
+            declared: declared_variance,
+            required: required_variance,
+        });
     }
 }
 
