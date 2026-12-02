@@ -2216,10 +2216,26 @@ def read_generated(value: TGenerated) -> None:
     reveal_type(value.generated)  # revealed: int
 ```
 
-This also lets a generic metaclass method rely on a protocol describing the classes it accepts:
+A `NewType` over the class also exposes the attribute, so it satisfies a protocol that requires it.
 
 ```py
-from typing import Iterator, Protocol, TypeVar
+from typing import NewType, Protocol
+
+Wrapped = NewType("Wrapped", GeneratedClass)
+
+class HasGenerated(Protocol):
+    @property
+    def generated(self) -> int: ...
+
+def _(value: Wrapped):
+    reveal_type(value.generated)  # revealed: int
+    generated: HasGenerated = value  # ok
+```
+
+A generic metaclass method can also rely on a protocol describing the classes it accepts:
+
+```py
+from typing import Iterator
 
 class EnumProtocol(Protocol):
     _member_map_: dict[str, int]

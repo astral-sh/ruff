@@ -2457,6 +2457,59 @@ static_assert(is_subtype_of(Basic, HasConvertedField))
 static_assert(is_assignable_to(Basic, HasConvertedField))
 ```
 
+The same write type applies through a `NewType`. A caller that expects to write an `int` would pass
+the wrong type to the converter.
+
+```py
+from typing import NewType
+
+class HasWritableInt(Protocol):
+    a: int
+
+Wrapped = NewType("Wrapped", Basic)
+
+def _(obj: Wrapped):
+    obj.a = "2"  # ok
+    obj.a = 2  # error: [invalid-assignment]
+    converted: HasConvertedField = obj  # ok
+    writable: HasWritableInt = obj  # error: [invalid-assignment]
+```
+
+When the converter accepts `Self`, a write through a `NewType` requires that same `NewType`.
+
+```py
+from typing import Self, cast
+
+@my_model
+class Linked:
+    other: Self = field(converter=cast(Callable[[Self], Self], lambda x: x))
+
+Node = NewType("Node", Linked)
+
+def _(node: Node, linked: Linked):
+    node.other = node  # ok
+    node.other = linked  # error: [invalid-assignment]
+```
+
+Narrowing an enum to a particular member also preserves the converter's input type.
+
+```py
+from enum import Enum
+
+@dataclass_transform(field_specifiers=(field,))
+class Model: ...
+
+class Data(Model):
+    code: int = field(converter=str_to_int)
+
+class Status(Data, Enum):
+    OK = "1"
+    ERROR = "2"
+
+Status.OK.code = "2"  # ok
+Status.OK.code = 2  # error: [invalid-assignment]
+```
+
 The default parameter for a converter field should also be verified against the converter's input
 type:
 

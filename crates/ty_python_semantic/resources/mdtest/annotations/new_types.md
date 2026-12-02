@@ -674,7 +674,7 @@ info: Perhaps you were looking for: `Foo = NewType('Foo', X)`
 info: Definition of class `Foo` will raise `TypeError` at runtime
 ```
 
-## `NewType`-wrapped enums match their members
+## `NewType`-wrapped enums
 
 A `NewType` constructor returns its argument unchanged at runtime, and an ordinary literal does not
 restrict `NewType` tags. An enum member can therefore inhabit both its literal type and a `NewType`
@@ -682,7 +682,7 @@ based on the enum. Each arm retains both types, and matching every enum member i
 
 ```py
 from enum import Enum
-from typing import NewType
+from typing import NewType, Protocol, TypeVar
 
 class Foo(Enum):
     X = 0
@@ -698,6 +698,57 @@ def f(x: N):
             reveal_type(x)  # revealed: N & Literal[Foo.Y]
         case _:
             reveal_type(x)  # revealed: Never
+```
+
+The enum's `value` keeps its literal type, so `N` cannot satisfy a protocol that requires a string.
+
+```py
+T_co = TypeVar("T_co", covariant=True)
+
+class HasValue(Protocol[T_co]):
+    @property
+    def value(self) -> T_co: ...
+
+def _(x: N):
+    reveal_type(x.value)  # revealed: Literal[0, 1]
+    string_value: HasValue[str] = x  # error: [invalid-assignment]
+```
+
+If the enum annotates `_value_` with `Self`, both `value` and `_value_` bind it to the receiver.
+
+```py
+from typing_extensions import Self
+
+class Link(Enum):
+    _value_: Self | str
+    START = "start"
+    END = "end"
+
+Node = NewType("Node", Link)
+
+def _(node: Node):
+    reveal_type(node._value_)  # revealed: Node | str
+    node_value: HasValue[Node | str] = node  # ok
+    if node is Link.END:
+        reveal_type(node.value)  # revealed: (Node & Literal[Link.END]) | str
+```
+
+An enum can override `value` with its own descriptor. The descriptor determines the read type.
+
+```py
+class Label:
+    def __get__(self, instance: object, owner: type) -> str:
+        return "label"
+
+class Labeled(Enum):
+    ITEM = 1
+    value = Label()
+
+Item = NewType("Item", Labeled)
+
+def _(item: Item):
+    reveal_type(item.value)  # revealed: str
+    int_value: HasValue[int] = item  # error: [invalid-assignment]
 ```
 
 ## The base of a `NewType` can't be a protocol class or a `TypedDict`

@@ -2721,6 +2721,34 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// Use the lookup type to identify the class that owns `Self` when the receiver
+    /// has no single nominal class, as with a narrowed intersection.
+    fn bind_self_typevars_for_lookup(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        object_ty: Type<'db>,
+        receiver: Type<'db>,
+    ) -> Self {
+        // Property accessors are function literals, whose signatures are opaque to the ordinary
+        // `Self`-occurrence check. Their receiver and value annotations still need this binding.
+        if !self.is_property_instance() && !self.supports_self_binding(db, env) {
+            return self;
+        }
+        self.apply_type_mapping(
+            db,
+            env,
+            &TypeMapping::BindSelf(SelfBinding {
+                ty: receiver,
+                class_literal: object_ty
+                    .nominal_class(db, env)
+                    .map(|class| class.class_literal(db)),
+                binding_context: None,
+            }),
+            TypeContext::default(),
+        )
+    }
+
     /// Bind `Self` type variables in this type to a concrete self type.
     ///
     /// Uses MRO-based matching: a `Self` typevar is only bound if its owner class
@@ -4757,13 +4785,9 @@ impl<'db> Type<'db> {
                 }
             }
 
-            Type::NominalInstance(instance) => ty.to_meta_type(db, env).class_namespace_member(
-                db,
-                env,
-                instance.class(db, env),
-                name,
-                policy,
-            ),
+            _ if let Some(class) = ty.nominal_class(db, env) => ty
+                .to_meta_type(db, env)
+                .class_namespace_member(db, env, class, name, policy),
 
             Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_) => ty
                 .to_meta_type(db, env)
@@ -4802,10 +4826,6 @@ impl<'db> Type<'db> {
     }
 
     /// Look up the class member that participates in descriptor access through an instance.
-    ///
-    /// The meta-type of a type variable preserves method binding to that type variable, but it does
-    /// not carry attributes stored in a nominal upper-bound class's namespace by its metaclass.
-    /// Add those attributes using the same lookup as a concrete nominal instance.
     fn instance_lookup_class_member_with_policy(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -4832,17 +4852,6 @@ impl<'db> Type<'db> {
         } else {
             key
         };
-
-        if let Type::TypeVar(_) = ty {
-            if let Some(class) = ty.nominal_class(db, env) {
-                let name = key.name(db);
-                let policy = key.policy(db);
-
-                return ty
-                    .to_meta_type(db, env)
-                    .class_namespace_member(db, env, class, name, policy);
-            }
-        }
 
         if let Some(literal) = ty.literal_member_representative(key.name(db)) {
             return literal.class_member_with_policy(db, env, key.name(db), key.policy(db));
@@ -6367,27 +6376,40 @@ impl<'db> Type<'db> {
                 let name = key.name(db);
                 let name_str = name.as_str();
 
-                // Enum members can be accessed through enum instances and other enum members,
-                // e.g. `answer.YES` or `Answer.YES.NO`.
-                if let Some(enum_class) = match this {
+                let enum_class = match this {
                     Type::LiteralValue(literal) => literal
                         .as_enum()
                         .map(|enum_literal| enum_literal.enum_class_literal(db)),
                     _ => this
                         .nominal_class(db, env)
-                        .map(|class| class.class_literal(db))
-                        .and_then(|class| class.into_enum_class(db)),
-                } && let Some(member) = enum_class.member_type(db, env, name)
-                {
-                    return Place::bound(member).into();
-                }
-
+                        .and_then(|class| class.class_literal(db).into_enum_class(db)),
+                };
+                let class_member = match enum_class {
+                    Some(class) if matches!(name_str, "name" | "_name_" | "value" | "_value_") => {
+                        let Some(overridden) =
+                            enums::enum_attribute_override(db, env, class, name_str)
+                        else {
+                            let member = this.as_enum_literal().map(|literal| literal.name(db));
+                            let ty = class.instance_attribute_type(db, env, name_str, member);
+                            return ty
+                                .map(|ty| ty.bind_self_typevars_for_lookup(db, env, this, receiver))
+                                .map_or_default(Place::bound)
+                                .into();
+                        };
+                        overridden
+                    }
+                    // Enum members can be accessed through enum instances and other enum members,
+                    // e.g. `answer.YES` or `Answer.YES.NO`.
+                    Some(class) if let Some(member) = class.member_type(db, env, name) => {
+                        return Place::bound(member).into();
+                    }
+                    _ => Type::instance_lookup_class_member_with_policy(db, env, key, receiver),
+                };
                 let fallback = this.instance_member(db, env, name_str);
-
-                let result = Type::invoke_descriptor_protocol(
+                let result = Type::resolve_descriptor_access(
                     db,
                     env,
-                    key,
+                    class_member,
                     receiver,
                     fallback.into(),
                     InstanceFallbackShadowsNonDataDescriptor::No,
@@ -6913,35 +6935,6 @@ impl<'db> Type<'db> {
                     })
                 }
 
-                Type::LiteralValue(literal)
-                    if matches!(name_str, "name" | "_name_" | "value" | "_value_")
-                        && let Some(enum_literal) = literal.as_enum()
-                        && !enums::class_overrides_enum_attribute(
-                            db,
-                            env,
-                            enum_literal.enum_class(db),
-                            name_str,
-                        ) =>
-                {
-                    let enum_class = enum_literal.enum_class_literal(db);
-                    let is_enum_subclass = Type::ClassLiteral(enum_class.class_literal(db))
-                        .is_subtype_of(db, env, KnownClass::Enum.to_subclass_of(db, env));
-
-                    let ty = match name_str {
-                        "name" if is_enum_subclass => {
-                            enum_class.name_type(db, enum_literal.name(db))
-                        }
-                        "_name_" => enum_class.name_type(db, enum_literal.name(db)),
-                        "value" if is_enum_subclass => {
-                            enum_class.value_type(db, enum_literal.name(db))
-                        }
-                        "_value_" => enum_class.value_type(db, enum_literal.name(db)),
-                        _ => None,
-                    };
-
-                    ty.map_or_default(Place::bound).into()
-                }
-
                 Type::TypeVar(typevar)
                     if typevar.is_paramspec(db)
                         && let Some(attr) = ParamSpecAttrKind::from_name(name_str) =>
@@ -6950,34 +6943,6 @@ impl<'db> Type<'db> {
                 }
                 Type::TypeVar(_) => {
                     instance_like_member_lookup(db, env, key, receiver.unwrap_or(this))
-                }
-
-                Type::NominalInstance(instance)
-                    if matches!(name_str, "name" | "_name_" | "value" | "_value_")
-                        && let class_literal = instance.class_literal(db, env)
-                        && let Some(metadata) = enum_metadata(db, class_literal)
-                        && !enums::class_overrides_enum_attribute(
-                            db,
-                            env,
-                            class_literal,
-                            name_str,
-                        ) =>
-                {
-                    let is_enum_subclass = Type::ClassLiteral(class_literal).is_subtype_of(
-                        db,
-                        env,
-                        KnownClass::Enum.to_subclass_of(db, env),
-                    );
-
-                    let ty = match name_str {
-                        "name" if is_enum_subclass => metadata.instance_name_type(db, env),
-                        "_name_" => metadata.instance_name_type(db, env),
-                        "value" if is_enum_subclass => metadata.instance_value_type(db, env),
-                        "_value_" => metadata.instance_value_type(db, env),
-                        _ => None,
-                    };
-
-                    ty.map_or_default(Place::bound).into()
                 }
 
                 // attrs defines the methods `validator`, `default`, and `converter` on field instances.
