@@ -875,6 +875,49 @@ fn document_symbols_for_cell_magic_are_empty() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[test]
+fn selection_expands_to_cell_contents() -> anyhow::Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let mut builder = NotebookBuilder::virtual_file("test.ipynb");
+    builder.add_python_cell("x = 0");
+    let cell = builder.add_python_cell("\na = 1 + 1");
+    builder.add_python_cell("");
+    builder.open(&mut server);
+    server.collect_publish_diagnostic_notifications(3);
+
+    let cell_end = Position::new(1, 9);
+    let selections = server
+        .send_request_await::<lsp_types::SelectionRangeRequest>(lsp_types::SelectionRangeParams {
+            text_document: TextDocumentIdentifier { uri: cell },
+            positions: vec![cell_end],
+            work_done_progress_params: lsp_types::WorkDoneProgressParams::default(),
+            partial_result_params: lsp_types::PartialResultParams::default(),
+        })
+        .unwrap();
+
+    // The final `1`
+    let literal = &selections[0];
+    assert_eq!(literal.range, Range::new(Position::new(1, 8), cell_end));
+
+    // `1 + 1`
+    let sum = literal.parent.as_ref().unwrap();
+    assert_eq!(sum.range, Range::new(Position::new(1, 4), cell_end));
+
+    // `a = 1 + 1`
+    let assignment = sum.parent.as_ref().unwrap();
+    assert_eq!(assignment.range, Range::new(Position::new(1, 0), cell_end));
+
+    // `\na = 1 + 1`
+    let whole_cell = assignment.parent.as_ref().unwrap();
+    assert_eq!(whole_cell.range, Range::new(Position::new(0, 0), cell_end));
+    assert!(whole_cell.parent.is_none());
+
+    Ok(())
+}
+
 /// A range that ends past the end of a cell covers only that cell, so a request for the first
 /// cell's inlay hints doesn't return the hints from the second cell.
 #[test]
