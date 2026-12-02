@@ -3145,6 +3145,16 @@ def _(values: list[int], flag: bool):
     reveal_type(x)  # revealed: list[Any]
 ```
 
+A suppressed diagnostic in the list literal still lets us use the other operand's element type.
+
+```py
+from typing import cast
+
+def _(values: list[object], value: int):
+    result = values or [cast(int, value)]  # ty: ignore[redundant-cast]
+    reveal_type(result)  # revealed: list[object]
+```
+
 ## Lambda expressions
 
 If a lambda expression is annotated as a `Callable` type, the body of the lambda is inferred with

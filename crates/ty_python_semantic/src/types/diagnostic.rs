@@ -1962,7 +1962,7 @@ impl TypeCheckDiagnostics {
         self.diagnostics().iter()
     }
 
-    fn diagnostics(&self) -> &[Diagnostic] {
+    pub(super) fn diagnostics(&self) -> &[Diagnostic] {
         self.diagnostics.as_slice()
     }
 }
