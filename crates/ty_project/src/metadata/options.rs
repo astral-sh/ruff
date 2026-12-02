@@ -137,7 +137,8 @@ pub struct Options {
     pub overrides: Option<OverridesOptions>,
 
     /// The versions of ty this project supports. If the running version of ty doesn't match,
-    /// ty exits with an error instead of checking the project.
+    /// ty still checks the project with the configured settings, but reports an error, so that
+    /// `ty check` fails.
     ///
     /// Use it to keep ty consistent across environments, e.g. local installs, pre-commit and CI.
     ///
@@ -149,11 +150,11 @@ pub struct Options {
         value_type = "str",
         example = r#"required-version = ">=0.0.1""#
     )]
-    pub required_version: Option<RequiredVersion>,
+    pub required_version: Option<RangedValue<RequiredVersion>>,
 }
 
 /// The subset of a `ty.toml` read when the full parse fails, to report a `required-version`
-/// mismatch instead of an error caused by options this version of ty doesn't know about.
+/// mismatch along with errors caused by options this version of ty doesn't know about.
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) struct RequiredVersionOnly {
@@ -203,33 +204,28 @@ impl Options {
         Ok(options)
     }
 
-    /// Parses `content`, checking `required-version` against `running_version`.
+    /// Parses `content`.
     ///
-    /// A `required-version` mismatch takes precedence over a parse error, so that a config
-    /// written for a newer ty reports the version mismatch rather than an unknown option.
-    // This follows uv (`check_uv_toml_required_version` in `crates/uv-settings/src/lib.rs` of
-    // astral-sh/uv): parse normally, and only read `required-version` on its own if that fails.
-    // Ruff instead checks `required-version` on an untyped table before deserializing, but
-    // deserializing from that table reports unknown fields at line 1, column 1 instead of at
-    // the field.
+    /// A configuration that parses reports a `required-version` mismatch later, as a diagnostic
+    /// (see [`Self::lint_unmerged`]). A configuration that doesn't parse can't produce
+    /// diagnostics, so a mismatch is reported alongside the parse error instead: a configuration
+    /// written for a newer ty often fails because of options this version doesn't know about.
+    // Reading `required-version` on its own only after the full parse fails follows uv
+    // (`check_uv_toml_required_version` in `crates/uv-settings/src/lib.rs` of astral-sh/uv).
+    // Ruff checks `required-version` on an untyped table before deserializing, but deserializing
+    // from that table reports unknown fields at line 1, column 1 instead of at the field.
     fn parse_toml(content: &str, running_version: Option<&Version>) -> Result<Self, TyTomlError> {
-        match toml::from_str::<Self>(content) {
-            Ok(options) => {
-                if let Some(required_version) = &options.required_version {
-                    required_version.check(running_version)?;
-                }
-                Ok(options)
+        toml::from_str::<Self>(content).map_err(|source| {
+            if let Ok(RequiredVersionOnly {
+                required_version: Some(required_version),
+            }) = toml::from_str(content)
+                && let Err(mismatch) = required_version.check(running_version)
+            {
+                TyTomlError::RequiredVersion { mismatch, source }
+            } else {
+                TyTomlError::TomlSyntax(source)
             }
-            Err(error) => {
-                if let Ok(RequiredVersionOnly {
-                    required_version: Some(required_version),
-                }) = toml::from_str(content)
-                {
-                    required_version.check(running_version)?;
-                }
-                Err(error.into())
-            }
-        }
+        })
     }
 
     /// Infers the Python version from `requires-python` unless it was configured explicitly.
@@ -695,6 +691,7 @@ impl Options {
     /// Checks that depend on the merged settings belong in [`Self::to_settings`].
     pub(crate) fn lint_unmerged(&self, db: &dyn Db) -> Vec<OptionDiagnostic> {
         let mut diagnostics = Vec::new();
+        self.lint_required_version(db, running_version().as_ref(), &mut diagnostics);
         if let Some(rules) = &self.rules {
             rules.lint(db, &mut diagnostics);
         }
@@ -708,6 +705,34 @@ impl Options {
             }
         }
         diagnostics
+    }
+
+    /// Reports an error if `running_version` doesn't satisfy `required-version`.
+    ///
+    /// This is a diagnostic rather than a hard error, so that ty still checks the project with
+    /// the configured settings: in an editor, a mismatch shouldn't disable the language server.
+    fn lint_required_version(
+        &self,
+        db: &dyn Db,
+        running_version: Option<&Version>,
+        diagnostics: &mut Vec<OptionDiagnostic>,
+    ) {
+        if let Some(required_version) = &self.required_version
+            && let Err(mismatch) = required_version.check(running_version)
+        {
+            diagnostics.push(
+                OptionDiagnostic::new(
+                    DiagnosticId::RequiredVersionMismatch,
+                    mismatch.to_string(),
+                    Severity::Error,
+                )
+                .at(db, required_version, None)
+                .sub(SubDiagnostic::new(
+                    SubDiagnosticSeverity::Info,
+                    "Results may differ from a run with a matching version of ty.",
+                )),
+            );
+        }
     }
 
     fn to_overrides_settings(
@@ -2692,8 +2717,14 @@ mod schema {
 pub enum TyTomlError {
     #[error(transparent)]
     TomlSyntax(#[from] toml::de::Error),
-    #[error(transparent)]
-    RequiredVersion(#[from] RequiredVersionError),
+    /// The configuration doesn't parse, and it requires a different version of ty, which is
+    /// the likely reason why.
+    #[error("{mismatch}")]
+    RequiredVersion {
+        mismatch: RequiredVersionError,
+        #[source]
+        source: toml::de::Error,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, get_size2::GetSize)]
@@ -2862,32 +2893,70 @@ mod tests {
     use std::str::FromStr;
 
     use pep440_rs::Version;
+    use ruff_db::diagnostic::{DiagnosticId, Severity};
+    use ruff_db::system::SystemPathBuf;
+    use ruff_ranged_value::{ValueSource, ValueSourceGuard};
 
-    use super::{Options, TyTomlError};
+    use super::{OptionDiagnostic, Options, TyTomlError};
+    use crate::ProjectMetadata;
+    use crate::db::testing::TestDb;
+
+    fn version(value: &str) -> Version {
+        Version::from_str(value).unwrap()
+    }
 
     fn parse(content: &str, running: &str) -> Result<Options, TyTomlError> {
-        Options::parse_toml(content, Some(&Version::from_str(running).unwrap()))
+        let _guard = ValueSourceGuard::new(ValueSource::Cli, true);
+        Options::parse_toml(content, Some(&version(running)))
+    }
+
+    fn required_version_diagnostics(content: &str, running: &str) -> Vec<OptionDiagnostic> {
+        let options = Options::from_toml_str(content, ValueSource::Cli).unwrap();
+        let root = SystemPathBuf::from(if cfg!(windows) { "C:/app" } else { "/app" });
+        let db = TestDb::new(ProjectMetadata::new("app", root));
+        let mut diagnostics = Vec::new();
+        options.lint_required_version(&db, Some(&version(running)), &mut diagnostics);
+        diagnostics
     }
 
     #[test]
-    fn required_version_matches() {
-        assert!(parse("required-version = \"0.0.5\"", "0.0.5").is_ok());
+    fn required_version_match_reports_nothing() {
+        assert!(required_version_diagnostics("required-version = \"0.0.5\"", "0.0.5").is_empty());
     }
 
     #[test]
-    fn required_version_mismatch() {
+    fn required_version_mismatch_reports_error() {
+        let diagnostics = required_version_diagnostics("required-version = \">=0.0.5\"", "0.0.4");
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].id, DiagnosticId::RequiredVersionMismatch);
+        assert_eq!(diagnostics[0].severity, Severity::Error);
+        assert_eq!(
+            diagnostics[0].message,
+            "Required ty version `>=0.0.5` does not match the running version `0.0.4`"
+        );
+    }
+
+    /// A mismatch doesn't stop ty from loading a configuration it understands.
+    #[test]
+    fn required_version_mismatch_still_parses() {
+        assert!(parse("required-version = \"0.0.5\"", "0.0.4").is_ok());
+    }
+
+    #[test]
+    fn required_version_mismatch_reported_with_parse_error() {
+        let content = "required-version = \">=0.0.5\"\n[new-section]\nkey = 1\n";
         assert!(matches!(
-            parse("required-version = \"0.0.5\"", "0.0.4"),
-            Err(TyTomlError::RequiredVersion(_))
+            parse(content, "0.0.4"),
+            Err(TyTomlError::RequiredVersion { .. })
         ));
     }
 
     #[test]
-    fn required_version_mismatch_takes_precedence_over_unknown_option() {
+    fn parse_error_without_required_version_mismatch() {
         let content = "required-version = \">=0.0.5\"\n[new-section]\nkey = 1\n";
         assert!(matches!(
-            parse(content, "0.0.4"),
-            Err(TyTomlError::RequiredVersion(_))
+            parse(content, "0.0.5"),
+            Err(TyTomlError::TomlSyntax(_))
         ));
     }
 

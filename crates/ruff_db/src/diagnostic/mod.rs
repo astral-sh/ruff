@@ -1091,6 +1091,9 @@ pub enum DiagnosticId {
     /// The configured diagnostic baseline is invalid.
     InvalidBaseline,
 
+    /// The running version of ty doesn't satisfy the configured `required-version`.
+    RequiredVersionMismatch,
+
     /// Experimental feature requires preview mode.
     PreviewFeature,
 
@@ -1151,6 +1154,7 @@ impl DiagnosticId {
             DiagnosticId::Unformatted => "unformatted",
             DiagnosticId::InvalidCliOption => "invalid-cli-option",
             DiagnosticId::InvalidBaseline => "invalid-baseline",
+            DiagnosticId::RequiredVersionMismatch => "required-version-mismatch",
             DiagnosticId::PreviewFeature => "preview-feature",
             DiagnosticId::InternalError => "internal-error",
         }
