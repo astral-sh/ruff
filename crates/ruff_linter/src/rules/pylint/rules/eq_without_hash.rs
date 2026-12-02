@@ -32,10 +32,10 @@ use crate::codes::Category;
 /// ```python
 /// class Person:
 ///     def __init__(self):
-///         self.name = "monty"
+///         self._name = "monty"
 ///
 ///     def __eq__(self, other):
-///         return isinstance(other, Person) and other.name == self.name
+///         return isinstance(other, Person) and other._name == self._name
 /// ```
 ///
 /// Use instead:
@@ -43,27 +43,13 @@ use crate::codes::Category;
 /// ```python
 /// class Person:
 ///     def __init__(self):
-///         self.name = "monty"
+///         self._name = "monty"
 ///
 ///     def __eq__(self, other):
-///         return isinstance(other, Person) and other.name == self.name
+///         return isinstance(other, Person) and other._name == self._name
 ///
 ///     def __hash__(self):
-///         return hash(self.name)
-/// ```
-///
-/// In general, it is unsound to inherit a `__hash__` implementation from a parent class while
-/// overriding the `__eq__` implementation because the two must be kept in sync. However, an easy
-/// way to resolve this error in cases where it _is_ sound is to explicitly set `__hash__` to the
-/// parent class's implementation:
-///
-/// ```python
-/// class Developer(Person):
-///     def __init__(self): ...
-///
-///     def __eq__(self, other): ...
-///
-///     __hash__ = Person.__hash__
+///         return hash(self._name)
 /// ```
 ///
 /// If the class is mutable and should not be hashable, explicitly set `__hash__ = None`
@@ -78,6 +64,20 @@ use crate::codes::Category;
 ///         return isinstance(other, MutablePerson) and other.name == self.name
 ///
 ///     __hash__ = None
+/// ```
+///
+/// In general, it is unsound to inherit a `__hash__` implementation from a parent class while
+/// overriding the `__eq__` implementation because the two must be kept in sync. However, an easy
+/// way to resolve this error in cases where it _is_ sound is to explicitly set `__hash__` to the
+/// parent class's implementation:
+///
+/// ```python
+/// class Developer(Person):
+///     def __init__(self): ...
+///
+///     def __eq__(self, other): ...
+///
+///     __hash__ = Person.__hash__
 /// ```
 ///
 /// ## References
