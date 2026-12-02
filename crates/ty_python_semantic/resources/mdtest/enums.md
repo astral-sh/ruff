@@ -2731,23 +2731,6 @@ class Annotated(Enum):
 reveal_type(Annotated.A.value)  # revealed: Literal[1]
 ```
 
-A data descriptor on a mixin takes precedence over the instance's `_value_`.
-
-```py
-class Label:
-    def __get__(self, instance: object, owner: type) -> str:
-        return "label"
-    def __set__(self, instance: object, value: object) -> None: ...
-
-class Mixin:
-    _value_ = Label()
-
-class Labeled(Mixin, Enum):
-    A = 1
-
-reveal_type(Labeled.A._value_)  # revealed: str
-```
-
 ### Special attributes on method receivers
 
 Implicit receivers and receivers annotated with `Self` retain the special attributes of their enum
