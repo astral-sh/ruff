@@ -128,7 +128,7 @@ pub(crate) enum GlobFilterCheckMode {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum IncludeResult {
+pub(crate) enum IncludeResult {
     /// The path matches or at least is a prefix of an include pattern.
     ///
     /// For directories: This isn't a guarantee that any file in this directory gets included
@@ -144,7 +144,7 @@ pub enum IncludeResult {
 }
 
 impl IncludeResult {
-    pub fn is_included(self) -> bool {
+    pub(crate) fn is_included(self) -> bool {
         matches!(self, Self::Included { .. })
     }
 
