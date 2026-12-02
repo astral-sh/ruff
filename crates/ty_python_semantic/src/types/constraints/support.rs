@@ -61,6 +61,13 @@ impl Support {
         self.chunks[chunk_index] |= bit_mask_within_chunk;
     }
 
+    pub(super) fn contains(&self, typevar: TypeVarId) -> bool {
+        let index = typevar.index();
+        self.chunks
+            .get(index / CHUNK_SIZE)
+            .is_some_and(|chunk| chunk & (1 << (index % CHUNK_SIZE)) != 0)
+    }
+
     fn iter_chunks(&self) -> impl Iterator<Item = usize> + '_ {
         self.chunks.iter().copied()
     }

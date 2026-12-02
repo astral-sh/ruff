@@ -1217,7 +1217,7 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
             self.node,
         );
         // Incomplete solving is not evidence for either terminal.
-        match walker.has_valid_solution(db, env, &mut storage, self.node, &mut path) {
+        match walker.has_valid_solution(db, env, &mut storage, Polarity::Positive, &mut path) {
             ControlFlow::Continue(satisfied) => Ok(Some(satisfied)),
             ControlFlow::Break(ProjectionError::ConstructionBudgetExceeded) => {
                 Err(ProjectionError::ConstructionBudgetExceeded)
@@ -3841,6 +3841,23 @@ impl NodeId {
 
         storage.exists_cache.insert(key, result);
         Ok(result)
+    }
+
+    fn quantified_typevars<'db>(
+        self,
+        db: &'db dyn Db,
+        storage: &ConstraintSetStorage<'db>,
+    ) -> TypeVarSet<'db> {
+        let Some(supports) = storage.node_supports(self) else {
+            return TypeVarSet::None;
+        };
+        TypeVarSet::from_typevars(
+            db,
+            supports
+                .quantified
+                .iter()
+                .map(|id| storage.typevar_data(id)),
+        )
     }
 
     fn atomic_constraints(
