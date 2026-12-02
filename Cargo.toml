@@ -13,7 +13,7 @@ authors = ["Charlie Marsh <charlie.r.marsh@gmail.com>"]
 license = "MIT"
 
 [workspace.dependencies]
-char_str = { version = "0.0.4", default-features = false, features = ["std"] }
+char_str = { version = "0.0.5", default-features = false, features = ["std"] }
 ruff = { version = "0.17.6", path = "crates/ruff" }
 ruff_annotate_snippets = { version = "0.0.23", path = "crates/ruff_annotate_snippets" }
 ruff_cache = { version = "0.0.23", path = "crates/ruff_cache" }
