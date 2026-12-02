@@ -305,6 +305,18 @@ impl<'db> UnionType<'db> {
         let env = &ProgramEnvironment::from_program(program);
         // Expose both alias forms without expanding aliases inside containers during reduction.
         let mut builder = UnionBuilder::new(db, env).unpack_aliases(false);
+        self.for_each_expanded_element(db, |ty| builder.add_in_place(ty));
+        builder.build()
+    }
+
+    /// Visit the alternatives exposed by top-level aliases in the order they appear in the union.
+    /// Callers that only need a property of each alternative can skip comparing
+    /// the alternatives for redundancy and interning a new union.
+    pub(super) fn for_each_expanded_element(
+        self,
+        db: &'db dyn Db,
+        mut visit: impl FnMut(Type<'db>),
+    ) {
         let mut pending = vec![Type::Union(self)];
         let mut seen = FxHashSet::default();
         while let Some(element) = pending.pop() {
@@ -313,10 +325,9 @@ impl<'db> UnionType<'db> {
             }
             match element.resolve_type_alias(db) {
                 Type::Union(union) => pending.extend(union.elements(db).iter().rev().copied()),
-                resolved => builder.add_in_place(resolved),
+                resolved => visit(resolved),
             }
         }
-        builder.build()
     }
 
     pub(crate) fn from_elements_cycle_recovery<I, T>(

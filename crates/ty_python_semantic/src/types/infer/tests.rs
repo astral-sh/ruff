@@ -1572,6 +1572,48 @@ fn inserting_a_binding_before_a_function_preserves_importer_inference() -> anyho
 }
 
 #[test]
+fn overload_coverage_tracks_imported_protocols() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/api.pyi",
+        "
+        from typing import overload
+        from payload import SupportsRead
+
+        @overload
+        def read(value: SupportsRead | bytes) -> str: ...
+        @overload
+        def read(value: int) -> str: ...
+        @overload
+        def read(value: object) -> bytes: ...
+        ",
+    )?;
+    db.write_dedented(
+        "/src/main.py",
+        "
+        from typing import Any, reveal_type
+        from api import read
+
+        def f(value: Any):
+            reveal_type(read(value))
+        ",
+    )?;
+
+    for (member, expected) in [
+        ("def read(self) -> str: ...", "Unknown"),
+        ("def __hash__(self) -> int: ...", "str"),
+        ("def read(self) -> str: ...", "Unknown"),
+    ] {
+        db.write_file(
+            "/src/payload.pyi",
+            format!("from typing import Protocol\nclass SupportsRead(Protocol):\n    {member}\n"),
+        )?;
+        assert_revealed_type(&db, "/src/main.py", expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn overload_signatures_track_imported_annotations() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_dedented(
