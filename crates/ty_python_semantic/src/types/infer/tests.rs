@@ -2213,22 +2213,20 @@ fn union_arm_materialization_preserves_other_members() -> anyhow::Result<()> {
         "#,
     )?;
 
-    // Materialize the substituted argument but preserve the separate gradual member.
-    for (other, tag) in [("Any", "unset"), ("bytes", "set"), ("Any", "unset")] {
+    // Switching from `bytes` to `list[T]` introduces a type argument to materialize.
+    // The separate `Any` member stays the same throughout.
+    let concrete = "tuple[bytes | Any, bytes | Any, bytes | Any]";
+    let generic = "tuple[Top[list[Any]] | Any, Bottom[list[Any]] | Any, list[Any] | Any]";
+    for (member, expected) in [
+        ("bytes", concrete),
+        ("list[T]", generic),
+        ("bytes", concrete),
+    ] {
         db.write_file(
             "/src/dep.py",
-            format!(
-                "from typing import Any, Literal\nclass Box[T]:\n    item: list[T] | {other} | Literal[\"{tag}\"]\n"
-            ),
+            format!("from typing import Any\nclass Box[T]:\n    item: {member} | Any\n"),
         )?;
-        let tail = format!(r#"{other} | Literal["{tag}"]"#);
-        assert_revealed_type(
-            &db,
-            "/src/main.py",
-            &format!(
-                "tuple[Top[list[Any]] | {tail}, Bottom[list[Any]] | {tail}, list[Any] | {tail}]"
-            ),
-        );
+        assert_revealed_type(&db, "/src/main.py", expected);
     }
     Ok(())
 }

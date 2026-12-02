@@ -457,20 +457,8 @@ impl<'db> UnionType<'db> {
                 self.recursively_defined(db),
             ))
         } else {
-            // Specializing a union such as `list[T] | set[T] | None` only needs to map
-            // each instance's arguments. Dispatch those directly, leaving callable
-            // expansion and its recursion guard to the general mapper.
-            let specializing = matches!(
-                type_mapping,
-                TypeMapping::ApplySpecialization(_)
-                    | TypeMapping::ApplySpecializationWithMaterialization { .. }
-            ) && type_mapping.without_bindings().is_none();
-            self.map_leave_aliases(db, visitor.env, |element| match *element {
-                Type::NominalInstance(instance) if specializing => {
-                    instance.apply_type_mapping_impl(db, type_mapping, tcx, visitor)
-                }
-                Type::Dynamic(_) | Type::LiteralValue(_) if specializing => *element,
-                _ => element.apply_type_mapping_impl(db, type_mapping, tcx, visitor),
+            self.map_leave_aliases(db, visitor.env, |element| {
+                element.apply_type_mapping_impl(db, type_mapping, tcx, visitor)
             })
         }
     }

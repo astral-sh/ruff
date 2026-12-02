@@ -10096,7 +10096,18 @@ impl<'db> Type<'db> {
             }
         }
 
-        if matches!(
+        if self.is_specialization_leaf() {
+            return self;
+        }
+
+        self.apply_specialization_inner(db, specialization, specialize_self_domain)
+    }
+
+    /// Returns `true` for types that every specialization leaves unchanged.
+    /// Even when we materialize substituted type variables, an existing `Any` stays `Any`.
+    #[inline]
+    fn is_specialization_leaf(self) -> bool {
+        matches!(
             self,
             Type::Dynamic(_)
                 | Type::Divergent(_)
@@ -10145,11 +10156,7 @@ impl<'db> Type<'db> {
                         | KnownBoundMethodType::ConstraintSetIsTriviallyNeverSatisfied(_)
                         | KnownBoundMethodType::ConstraintSetWithDetailedDisplay(_)
                 )
-        ) {
-            return self;
-        }
-
-        self.apply_specialization_inner(db, specialization, specialize_self_domain)
+        )
     }
 
     #[salsa::tracked(
@@ -10195,7 +10202,32 @@ impl<'db> Type<'db> {
         self.apply_type_mapping_impl(db, type_mapping, tcx, &ApplyTypeMappingVisitor::new(env))
     }
 
+    #[inline]
     fn apply_type_mapping_impl<'a>(
+        self,
+        db: &'db dyn Db,
+        type_mapping: &TypeMapping<'a, 'db>,
+        tcx: TypeContext<'db>,
+        visitor: &ApplyTypeMappingVisitor<'_, 'db>,
+    ) -> Type<'db> {
+        // Leave the general mapper to clear any bindings from an enclosing callable.
+        if let Some(specialization) = type_mapping.specialization()
+            && !matches!(specialization, ApplySpecialization::WithBindings { .. })
+        {
+            // For `list[Callable[P, T]]`, we only need to consider `ParamSpec` expansion
+            // when we recurse into the type argument.
+            if let Type::NominalInstance(instance) = self {
+                return instance.apply_type_mapping_impl(db, type_mapping, tcx, visitor);
+            }
+            if self.is_specialization_leaf() {
+                return self;
+            }
+        }
+
+        self.apply_type_mapping_inner(db, type_mapping, tcx, visitor)
+    }
+
+    fn apply_type_mapping_inner<'a>(
         self,
         db: &'db dyn Db,
         type_mapping: &TypeMapping<'a, 'db>,
@@ -10279,10 +10311,7 @@ impl<'db> Type<'db> {
         }
 
         // Expand intersection-valued `ParamSpec`s before specializing a given callable.
-        if let TypeMapping::ApplySpecialization(specialization)
-        | TypeMapping::ApplySpecializationWithMaterialization { specialization, .. } =
-            type_mapping
-        {
+        if let Some(specialization) = type_mapping.specialization() {
             let Some(choices) = self.paramspec_choices(db, visitor.env, specialization) else {
                 return Type::Callable(CallableType::unknown(db));
             };
@@ -12065,7 +12094,17 @@ pub enum TypeMapping<'a, 'db> {
     GeneralizeLocalTypes(ScopeId<'db>),
 }
 
-impl<'db> TypeMapping<'_, 'db> {
+impl<'a, 'db> TypeMapping<'a, 'db> {
+    fn specialization(&self) -> Option<&ApplySpecialization<'a, 'db>> {
+        match self {
+            Self::ApplySpecialization(specialization)
+            | Self::ApplySpecializationWithMaterialization { specialization, .. } => {
+                Some(specialization)
+            }
+            _ => None,
+        }
+    }
+
     /// Returns the mapping for nested types when a callable has selected outer parameter lists.
     fn without_bindings(&self) -> Option<Self> {
         match self {
