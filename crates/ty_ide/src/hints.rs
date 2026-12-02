@@ -70,7 +70,7 @@ pub fn hints(db: &dyn Db, file: File) -> Vec<Hint> {
         // merged across cells, so report each cell's actual contents separately.
         let offsets = notebook.cell_offsets();
         hints.reserve(unreachable.len());
-        for unreachable in unreachable.iter() {
+        for unreachable in unreachable {
             let first_cell = offsets
                 .partition_point(|offset| *offset <= unreachable.range.start())
                 .saturating_sub(1);
