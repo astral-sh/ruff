@@ -379,6 +379,18 @@ if DEBUGGING:  # error: [redundant-condition-strict]
     print("Doing debugging stuff...")
 ```
 
+## Fix safety
+
+If the last `elif` condition in an `if` chain is always true, this rule offers one of two fixes:
+
+- If the condition narrows a variable to `Never` when it's false, the fix adds an `else` branch that
+    calls `assert_never()` on that variable, importing `assert_never` if needed.
+- Otherwise, the fix replaces the `elif` with an `else` branch that starts with an `assert` of the
+    original condition.
+
+Both fixes are always marked as unsafe because the new branch fails at runtime if ty's assumptions
+about the types are wrong. In addition, Python removes `assert` statements when it runs with `-O`.
+
 ## See also
 
 - `truthiness-test-of-callable` detects suspicious boolean tests where `Callable`-typed variables

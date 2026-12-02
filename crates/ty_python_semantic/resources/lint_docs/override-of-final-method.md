@@ -21,3 +21,9 @@ class A:
 class B(A):
     def foo(self): ...  # error
 ```
+
+## Fix safety
+
+This rule's fix removes the overriding method, including its overloads. The fix is always marked
+as unsafe because the subclass then uses the `@final` method from its superclass instead, which can
+change the program's behavior.

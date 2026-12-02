@@ -51,6 +51,12 @@ def g():
     raise NotImplementedError from None
 ```
 
+## Fix safety
+
+If the code raises `NotImplemented`, this rule's fix replaces it with `NotImplementedError`. The fix
+is always marked as unsafe because it changes which exception the code raises at runtime: raising
+`NotImplemented` raises a `TypeError`, while the fixed code raises `NotImplementedError`.
+
 ## References
 
 - [Python documentation: The `raise` statement](https://docs.python.org/3/reference/simple_stmts.html#raise)

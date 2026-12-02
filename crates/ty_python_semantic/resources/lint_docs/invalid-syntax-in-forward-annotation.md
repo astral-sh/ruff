@@ -31,6 +31,12 @@ def foo() -> "C":
 class C: ...
 ```
 
+## Fix safety
+
+For a string annotation that isn't valid Python syntax, this rule's fix wraps the string in
+`Literal[...]`, importing `Literal` if needed. The fix is always marked as unsafe because ty can't
+tell whether you meant a string literal type or the annotation contains a mistake.
+
 ## References
 
 - [Typing spec: The meaning of annotations](https://typing.python.org/en/latest/spec/annotations.html#the-meaning-of-annotations)

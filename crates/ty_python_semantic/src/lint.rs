@@ -343,7 +343,7 @@ macro_rules! declare_lint {
 
 #[cfg(test)]
 mod tests {
-    use super::{Level, LintStatus};
+    use super::{FixAvailability, FixSafety, Level, LintStatus};
 
     crate::declare_lint! {
         /// First line.
@@ -378,6 +378,35 @@ mod tests {
         let documentation = INCLUDED_DOCUMENTATION.documentation();
         assert!(documentation.starts_with("## What it does"));
         assert!(documentation.contains("\n    class_var: ClassVar[int] = 1\n"));
+    }
+
+    /// `ty check --fix` doesn't apply unsafe fixes, so the documentation of a lint that offers
+    /// them must explain when and why they're unsafe.
+    #[test]
+    fn lints_with_unsafe_fixes_document_fix_safety() {
+        let undocumented: Vec<_> = crate::default_lint_registry()
+            .lints()
+            .iter()
+            .filter(|lint| {
+                matches!(
+                    lint.fix_availability(),
+                    FixAvailability::Sometimes(FixSafety::Unsafe | FixSafety::Mixed)
+                        | FixAvailability::Always(FixSafety::Unsafe | FixSafety::Mixed)
+                )
+            })
+            .filter(|lint| {
+                !lint
+                    .documentation_lines()
+                    .any(|line| line == "## Fix safety")
+            })
+            .map(|lint| lint.name())
+            .collect();
+
+        assert!(
+            undocumented.is_empty(),
+            "These lints offer unsafe fixes but their documentation has no `## Fix safety` \
+            section explaining when and why: {undocumented:?}"
+        );
     }
 }
 

@@ -20,6 +20,14 @@ Use instead:
 a = 20 / 2
 ```
 
+## Fix safety
+
+This rule's fix removes the unused suppression comment, or only its unused rule codes. The fix is
+usually safe. It's marked as unsafe when the suppression comment is on its own line and another
+comment follows it on the same line, as in `# type: ignore  # fmt: off`, because
+removing the suppression would make the following comment an own-line comment, which can change how
+other tools interpret it.
+
 ## Options
 
 This rule is skipped if

@@ -64,6 +64,13 @@ def process(items: Iterable[int]):
 process(x for x in range(42) if x > 43)
 ```
 
+## Fix safety
+
+If the iterable's type comes from an `Iterable[...]` annotation in the same file, this rule's fix
+changes that annotation to `Collection[...]`, importing `Collection` if needed. The fix is always
+marked as unsafe because it narrows the types the annotation accepts: code that passes a generator
+or another iterable without `__len__` gets new type errors.
+
 ## See also
 
 - `redundant-condition` and `redundant-condition-strict` detect conditions that can be inferred as

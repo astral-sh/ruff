@@ -151,17 +151,12 @@ fn write_rule(output: &mut String, lint: LintId, aliases: &FxHashMap<LintId, Vec
         }
     };
 
-    // A handwritten `## Fix safety` section explains a rule's fixes in more detail than the
-    // generated paragraph, so don't repeat that information.
-    let has_fix_safety_section = lint
-        .documentation_lines()
-        .any(|line| line.starts_with('#') && line.trim_start_matches('#').trim() == "Fix safety");
-
+    // Rules with unsafe fixes explain when and why in a handwritten `## Fix safety` section, so
+    // this paragraph only says where the fixes are applied.
     let fix_section = match lint.fix_availability() {
-        _ if has_fix_safety_section => None,
         FixAvailability::Never => None,
         FixAvailability::Sometimes(safety) => {
-            Some(("Some of this rule's diagnostics come with a fix.", safety))
+            Some(("Some diagnostics from this rule come with a fix.", safety))
         }
         FixAvailability::Always(safety) => {
             Some(("Every diagnostic from this rule comes with a fix.", safety))
@@ -171,19 +166,16 @@ fn write_rule(output: &mut String, lint: LintId, aliases: &FxHashMap<LintId, Vec
         const CHECK_FIX: &str = "[`ty check --fix`](./cli.md#ty-check--fix)";
         const QUICK_FIXES: &str =
             "[quick fixes](../features/language-server.md#code-actions-and-refactorings)";
-        let safety = match safety {
-            FixSafety::Safe => format!("These fixes are safe, so {CHECK_FIX} applies them."),
-            FixSafety::Unsafe => format!(
-                "These fixes are unsafe because they may change your code's behavior, so \
-                {CHECK_FIX} doesn't apply them. Editors offer them as {QUICK_FIXES}."
-            ),
+        let applied = match safety {
+            FixSafety::Safe => format!("{CHECK_FIX} applies these fixes."),
+            FixSafety::Unsafe => {
+                format!("Editors offer these fixes as {QUICK_FIXES}, but {CHECK_FIX} doesn't apply them.")
+            }
             FixSafety::Mixed => format!(
-                "Some of these fixes are safe, and {CHECK_FIX} applies them. Others are unsafe \
-                because they may change your code's behavior, so {CHECK_FIX} doesn't apply them. \
-                Editors offer both as {QUICK_FIXES}."
+                "{CHECK_FIX} applies some of these fixes. Editors offer all of them as {QUICK_FIXES}."
             ),
         };
-        format!("\n**Fix availability**\n\n{availability} {safety}\n")
+        format!("\n**Fix availability**\n\n{availability} {applied}\n")
     });
 
     let _ = writeln!(output, "## `{rule_name}`\n", rule_name = lint.name());

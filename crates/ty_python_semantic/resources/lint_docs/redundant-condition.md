@@ -168,6 +168,12 @@ def find_duplicate_coordinates(coordinates: list[tuple[int, int]]):
     print(f"Duplicates are {duplicates}")
 ```
 
+## Fix safety
+
+If the condition is an awaitable object that is always truthy, such as a coroutine that wasn't
+awaited, this rule's fix adds `await`. The fix is always marked as unsafe because awaiting the
+object runs it, which changes what the code does at runtime.
+
 ## See also
 
 - `truthiness-test-of-callable` detects suspicious boolean tests where `Callable`-typed variables

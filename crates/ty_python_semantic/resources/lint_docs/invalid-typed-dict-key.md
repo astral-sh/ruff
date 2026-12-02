@@ -27,6 +27,12 @@ alice = Person(name="Alice", age=30)
 print(f"The height of Alice is {alice['height']}")  # error
 ```
 
+## Fix safety
+
+If an unknown key looks like a misspelling of an existing key, this rule's fix replaces it with
+that key. The fix is always marked as unsafe because the suggested key might not be the one you
+meant, and changing the key changes which item the code reads or writes.
+
 ## Rule history
 
 - v0.0.100: ty used to have a rule called `invalid-key` that covered `invalid-typed-dict-key`,

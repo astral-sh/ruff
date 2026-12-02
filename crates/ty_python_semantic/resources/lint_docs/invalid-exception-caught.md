@@ -38,6 +38,13 @@ except ZeroDivisionError:
     ...
 ```
 
+## Fix safety
+
+If the `except` clause names `NotImplemented`, this rule's fix replaces it with
+`NotImplementedError`. The fix is always marked as unsafe because it changes which exceptions the
+`except` clause catches: catching `NotImplemented` raises a `TypeError` when an exception reaches the
+clause, while the fixed code catches `NotImplementedError` instead.
+
 ## References
 
 - [Python documentation: except clause](https://docs.python.org/3/reference/compound_stmts.html#except-clause)
