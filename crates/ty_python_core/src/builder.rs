@@ -4757,12 +4757,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 self.visit_body(body);
 
                 for item in items.iter().rev() {
-                    let mut exceptional_entries = self
+                    let exceptional_entries = self
                         .exception_context_stack_manager
-                        .finish_context_manager_context()
-                        .into_iter();
+                        .finish_context_manager_context();
 
-                    if let Some(exceptional_entry) = exceptional_entries.next() {
+                    if !exceptional_entries.is_empty() {
                         let normal_exit = self.flow_snapshot();
                         if normal_exit.is_always_unreachable() {
                             self.exception_context_stack_manager
@@ -4783,10 +4782,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         });
                         let predicate_id = self.add_predicate(predicate);
 
-                        self.flow_restore(exceptional_entry);
-                        for exceptional_entry in exceptional_entries {
-                            self.flow_merge(exceptional_entry);
-                        }
+                        self.current_use_def_map_mut()
+                            .merge_exception_checkpoints(exceptional_entries);
 
                         self.record_ambiguous_reachability();
                         let reachability_constraint = self
@@ -5147,12 +5144,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     // Resume the first checkpoint, keeping the normal exit from the try suite
                     // for the else suite. If nothing could raise, start the handlers on an
                     // unreachable copy of that exit instead.
-                    let mut try_block_snapshots = try_block_snapshots.into_iter();
-                    let post_try_block_state = if let Some(first) = try_block_snapshots.next() {
-                        let normal_exit = self.flow_restore(first);
-                        for snapshot in try_block_snapshots {
-                            self.flow_merge(snapshot);
-                        }
+                    let post_try_block_state = if let Some(normal_exit) = self
+                        .current_use_def_map_mut()
+                        .merge_exception_checkpoints(try_block_snapshots)
+                    {
                         normal_exit
                     } else {
                         let normal_exit = self.flow_restore(self.flow_snapshot());
@@ -5263,6 +5258,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     if has_deferred_terminal_context_manager_exit
                         && let Some(snapshot) = terminal_snapshots.next()
                     {
+                        // A deferred terminal path participates in the finally
+                        // suite even when the normal exit could not reach it.
+                        self.current_use_def_map_mut().has_deferred_terminal_path = true;
                         let continuation = self.current_use_def_map().reachability;
                         self.current_reachability_constraints_mut()
                             .mark_used(continuation);
