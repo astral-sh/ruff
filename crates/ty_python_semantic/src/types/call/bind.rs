@@ -8345,6 +8345,7 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
                 Type::SubclassOf(subclass_of) if subclass_of.into_type_var().is_some()
             );
 
+        let unspecialized_argument_type = argument_type;
         let mut expected_ty = declared_type;
         if let Some(specialization) = self.merged_specialization() {
             if !constructor_receiver {
@@ -8398,7 +8399,9 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
             && !self.should_defer_typevartuple_callable_check(
                 parameter.annotated_type(),
                 expected_ty,
-                argument_type,
+                // The call's specialization can solve every type variable of a generic argument,
+                // such as a generic function passed to itself, which leaves it non-generic.
+                unspecialized_argument_type,
             )
         {
             let positional = matches!(argument, Argument::Positional | Argument::Synthetic)

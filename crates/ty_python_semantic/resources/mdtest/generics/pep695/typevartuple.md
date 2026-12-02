@@ -1552,6 +1552,18 @@ def wrapper[AnyStr: (str, bytes)](left: AnyStr, right: AnyStr) -> str | bytes:
     return invoke(correlated, left, right)
 ```
 
+A generic function passed as its own callback is also deferred, even when the call's specialization
+solves all of the argument's type variables. Here, the inner call binds an empty pack, so the lambda
+satisfies its callback parameter.
+
+```py
+from collections.abc import Callable
+
+def burrow[*Ts](callback: Callable[[*Ts], object], *args: *Ts) -> None: ...
+
+burrow(burrow, lambda: None)
+```
+
 ### Callable inference with fixed positional parameters
 
 Fixed positional parameters surrounding an unpacked `TypeVarTuple` are excluded from the inferred
