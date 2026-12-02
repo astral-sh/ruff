@@ -1745,6 +1745,10 @@ fn is_pkgutil_extend_path(assign: &ast::StmtAssign, preceding: &[ast::Stmt]) -> 
     }
 }
 
+/// Recognize the `pkgutil` module in `expr.extend_path(...)`.
+///
+/// We recognize `pkgutil` and `__import__("pkgutil")` by spelling alone. For an alias
+/// such as `_pkgutil`, we look for a preceding `import pkgutil as _pkgutil`.
 fn is_pkgutil_module(expr: &ast::Expr, preceding: &[ast::Stmt]) -> bool {
     match expr {
         // pkgutil.extend_path(__path__, __name__)
@@ -1803,7 +1807,11 @@ enum PkgutilImport {
     ExtendPath,
 }
 
-/// Look for a `pkgutil` import that binds `local` before the call.
+/// Check whether the most recent import of `local` binds it to `pkgutil` or `pkgutil.extend_path`.
+///
+/// Scan the preceding top-level statements backwards, matching imports by their local name.
+/// Return `None` if a compound statement, a wildcard import, or a statement that assigns to
+/// or deletes `local` intervenes.
 fn pkgutil_import(local: &str, preceding: &[ast::Stmt]) -> Option<PkgutilImport> {
     for stmt in preceding.iter().rev() {
         match stmt {
