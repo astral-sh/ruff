@@ -3593,33 +3593,72 @@ struct OverloadFilterCandidate<'db> {
     slots: Box<[OverloadFilterSlot<'db>]>,
 }
 
-impl<'db> OverloadFilterCandidate<'db> {
-    /// Returns true for parameter types that exclude `object` even when unioned together.
-    ///
-    /// Complementary intersections can cover `object` together, and `object()` satisfies
-    /// some protocols, such as `Hashable`.
-    fn excludes_object_at(
-        &self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        index: usize,
-    ) -> bool {
-        let Some(slot) = self.slots.get(index) else {
-            return false;
-        };
-        let excludes_object = |ty| match ty {
-            Type::LiteralValue(_) => true,
-            Type::NominalInstance(instance) => !instance.is_object(),
-            Type::ProtocolInstance(protocol) => {
-                !has_all_protocol_members_defined(db, env, Type::object(), Type::object(), protocol)
+/// What we can prove about a union of parameter types without simplifying it.
+///
+/// For example, neither `bytes` nor `int` accepts a plain `object()`, so their
+/// union cannot cover an argument of type `Any`. Adding an arm of type `Any`
+/// makes the union accept every argument.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParameterCoverage {
+    ExcludesObject,
+    Unknown,
+    Universal,
+}
+
+impl ParameterCoverage {
+    /// Once an arm might accept a plain object, we only need to look for a
+    /// universal arm. A divergent cycle marker is provisional.
+    fn add<'db>(&mut self, db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) {
+        let mut add_arm = |arm: Type<'db>| {
+            if arm.is_object() || arm.is_non_divergent_dynamic() {
+                *self = Self::Universal;
+            } else if *self == Self::ExcludesObject {
+                let excludes = match arm {
+                    Type::ProtocolInstance(protocol) => !has_all_protocol_members_defined(
+                        db,
+                        env,
+                        Type::object(),
+                        Type::object(),
+                        protocol,
+                    ),
+                    _ => excludes_plain_object(arm),
+                };
+                if !excludes {
+                    *self = Self::Unknown;
+                }
             }
-            _ => false,
         };
-        match slot.parameter.expand_top_level_aliases(db, env) {
-            Type::Union(union) => union.elements(db).iter().copied().all(excludes_object),
-            ty => excludes_object(ty),
+        match ty.resolve_type_alias(db) {
+            Type::Union(union) if union.has_aliases(db) => {
+                union.for_each_expanded_element(db, add_arm);
+            }
+            Type::Union(union) => union.elements(db).iter().copied().for_each(add_arm),
+            ty => add_arm(ty),
         }
     }
+}
+
+/// Each of these alternatives excludes a plain object even in a union. Leave
+/// intersections to the full check because complementary arms can cover it together.
+fn excludes_plain_object(ty: Type<'_>) -> bool {
+    match ty {
+        Type::LiteralValue(_)
+        | Type::ClassLiteral(_)
+        | Type::GenericAlias(_)
+        | Type::SubclassOf(_)
+        | Type::TypedDict(_) => true,
+        Type::NominalInstance(instance) => !instance.is_object(),
+        _ => false,
+    }
+}
+
+/// A purely negative intersection like `~None` still includes a plain object
+/// if none of the excluded types can contain one.
+fn requires_plain_object<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    ty.is_object()
+        || matches!(ty, Type::Intersection(intersection)
+        if intersection.positive(db).is_empty()
+            && intersection.iter_negative(db).all(excludes_plain_object))
 }
 
 /// The specialized argument and parameter types that affect step 5 of overload resolution.
@@ -3648,41 +3687,6 @@ impl<'db> OverloadFilter<'db> {
         cached(db, self).unwrap_or_else(|| self.compute_covering_prefix_len(db))
     }
 
-    /// Returns true if one argument rules out every prefix that omits the last overload.
-    ///
-    /// For example, consider overloads accepting `str`, `bytes`, and `object`, in that order.
-    /// The top materialization of `Any` is `object`. Neither `str` nor `str | bytes` covers
-    /// it, so we can keep all three overloads without building the union.
-    ///
-    /// `arguments` is the fixed-length tuple of top materializations for `group`.
-    fn can_rule_out_shorter_prefixes(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        group: &[OverloadFilterCandidate<'db>],
-        arguments: &TupleSpec<'db>,
-        max_slot_count: usize,
-    ) -> bool {
-        // Contextual inference can give the same argument different types in other groups.
-        if group.len() != self.candidates(db).len() - 1 {
-            return false;
-        }
-
-        // Both tuples omit empty slots. If every argument slot is present, a prefix that
-        // omits a parameter slot fails on length, and all other prefixes align by index.
-        let arguments = arguments.fixed_elements();
-        if arguments.len() != max_slot_count {
-            return false;
-        }
-
-        arguments.enumerate().any(|(index, argument)| {
-            argument.is_object()
-                && group
-                    .iter()
-                    .all(|candidate| candidate.excludes_object_at(db, env, index))
-        })
-    }
-
     fn compute_covering_prefix_len(self, db: &'db dyn Db) -> usize {
         let env = &ProgramEnvironment::from_program(self.program(db));
         let candidates = self.candidates(db);
@@ -3697,10 +3701,14 @@ impl<'db> OverloadFilter<'db> {
         let mut union_parameter_types = std::iter::repeat_with(|| UnionBuilder::new(db, env))
             .take(max_slot_count)
             .collect::<Vec<_>>();
+        // Inspect each position only as far as needed. A failure in the first
+        // position can spare us from expanding recursive aliases in the others.
+        let mut coverage = vec![(0, ParameterCoverage::ExcludesObject); max_slot_count];
 
         // Variadic contributions come from the entire candidate set. Only the ordinary
         // argument types can change between prefixes, through contextual inference.
         let mut prefix_len = 0;
+        let mut built = 0;
         for group in candidates[..candidates.len() - 1].chunk_by(|left, right| {
             left.slots
                 .iter()
@@ -3732,17 +3740,48 @@ impl<'db> OverloadFilter<'db> {
                     .map(UnionBuilder::build),
             );
 
-            if self.can_rule_out_shorter_prefixes(db, env, group, &argument_types, max_slot_count) {
-                return candidates.len();
-            }
-
-            let top_materialized_argument_type =
-                Type::tuple(TupleType::new(db, env, &argument_types));
+            let mut materialized = None;
             for current in group {
                 prefix_len += 1;
-                for (builder, slot) in union_parameter_types.iter_mut().zip(&current.slots) {
-                    builder.add_in_place(slot.parameter);
+                let mut coverage_at = |index: usize| {
+                    let (examined, known) = &mut coverage[index];
+                    for candidate in &candidates[*examined..prefix_len] {
+                        if *known == ParameterCoverage::Universal {
+                            break;
+                        }
+                        if let Some(slot) = candidate.slots.get(index) {
+                            known.add(db, env, slot.parameter);
+                        }
+                    }
+                    *examined = prefix_len;
+                    *known
+                };
+
+                // Both tuples omit empty slots. If all arguments are present, either
+                // the parameters line up or this prefix is too short to cover them.
+                let arguments = argument_types.fixed_elements();
+                if arguments.len() == max_slot_count {
+                    if arguments.enumerate().any(|(index, &arg)| {
+                        requires_plain_object(db, arg)
+                            && coverage_at(index) == ParameterCoverage::ExcludesObject
+                    }) {
+                        continue;
+                    }
+                    if (0..max_slot_count)
+                        .all(|index| coverage_at(index) == ParameterCoverage::Universal)
+                    {
+                        return prefix_len;
+                    }
                 }
+                let top_materialized_argument_type = *materialized
+                    .get_or_insert_with(|| Type::tuple(TupleType::new(db, env, &argument_types)));
+                // Earlier overloads still contribute, even when the argument context changes.
+                for candidate in &candidates[built..prefix_len] {
+                    for (builder, slot) in union_parameter_types.iter_mut().zip(&candidate.slots) {
+                        builder.add_in_place(slot.parameter);
+                    }
+                }
+                built = prefix_len;
 
                 let parameter_types = Type::heterogeneous_tuple(
                     db,
