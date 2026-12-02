@@ -432,11 +432,22 @@ fn foreign_key_id_type<'db>(
         .ignore_possibly_undefined()?
         .to_instance_approximation(db, env)?
         .filter_union(db, env, |ty| !ty.is_none(db));
-    let target_name = field.metadata.to_field.as_deref().unwrap_or("pk");
-    let id_ty = related_model
-        .member(db, env, target_name)
-        .place
-        .ignore_possibly_undefined()?;
+
+    // When `to_field` names another relation, its `<field>_id` attribute holds the stored
+    // value. Inspect the field before descriptor binding turns it into a model instance.
+    let to_field = field.metadata.to_field.as_deref();
+    let target = if let Some(name) = to_field
+        && related_model
+            .class_member(db, env, name)
+            .place
+            .ignore_possibly_undefined()
+            .is_some_and(|ty| is_field_type(db, env, ty, KnownClass::DjangoForeignKey))
+    {
+        related_model.member(db, env, &Name::concat(&[name, "_id"]))
+    } else {
+        related_model.member(db, env, to_field.unwrap_or("pk"))
+    };
+    let id_ty = target.place.ignore_possibly_undefined()?;
     Some(if field.metadata.null {
         UnionType::from_elements(db, env, [id_ty, Type::none(db, env)])
     } else {

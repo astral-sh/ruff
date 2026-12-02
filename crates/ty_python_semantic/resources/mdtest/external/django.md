@@ -265,6 +265,19 @@ def _(book: Book, ebook: EbookByIsbn, review: ReviewByIsbn):
     reveal_type(review.pk)  # revealed: str
 ```
 
+Here, `to_field="book"` names a relation that is itself the primary key of `Ebook`. Django stores
+the UUID from `ebook.book_id`, just as it would if we omitted `to_field`.
+
+```py
+class EbookReview(models.Model):
+    ebook = models.ForeignKey(Ebook, to_field="book", on_delete=models.CASCADE, primary_key=True)
+
+def _(review: EbookReview):
+    reveal_type(review.ebook)  # revealed: Ebook
+    reveal_type(review.ebook_id)  # revealed: UUID
+    reveal_type(review.pk)  # revealed: UUID
+```
+
 ## Foreign key IDs
 
 ### Automatic primary key
