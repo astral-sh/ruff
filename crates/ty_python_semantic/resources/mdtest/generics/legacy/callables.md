@@ -1028,6 +1028,24 @@ def check_generic(ints: list[int], strs: list[str], other: list[bytes]):
     infer(identity, other)  # error: [invalid-argument-type]
 ```
 
+Each literal in a union can independently satisfy either side of `K | V`. When we eliminate
+`identity`'s type variable, enumerating all partitions of the literals can exhaust the inference
+budget before we learn `K` and `V` from the lists.
+
+```py
+from typing import Literal
+
+Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"]
+
+def partition(callback: Callable[[Letters], K | V], keys: list[K], values: list[V]) -> tuple[K, V]:
+    raise NotImplementedError
+
+def check_partition(ints: list[int], strs: list[str]):
+    # revealed: tuple[int, str]
+    reveal_type(partition(identity, ints, strs))
+    wrong: tuple[str, int] = partition(identity, ints, strs)  # error: [invalid-assignment]
+```
+
 ## Return type inference from partially annotated overloads
 
 The catch-all overload returns `object`, which is preserved when inferring a return type from the
