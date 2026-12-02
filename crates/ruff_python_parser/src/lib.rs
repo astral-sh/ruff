@@ -68,6 +68,7 @@ pub use crate::error::{
     UnsupportedSyntaxError, UnsupportedSyntaxErrorKind,
 };
 pub use crate::parser::ParseOptions;
+pub use crate::string::escape_sequence_ranges;
 
 use crate::parser::Parser;
 

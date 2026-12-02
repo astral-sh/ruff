@@ -29,14 +29,14 @@
 use crate::Db;
 use bitflags::bitflags;
 use ruff_db::parsed::parsed_module;
+use ruff_db::source::source_text;
 use ruff_python_ast::script::ScriptTag;
 use ruff_python_ast::visitor::source_order::{
-    SourceOrderVisitor, TraversalSignal, walk_arguments, walk_expr,
-    walk_interpolated_string_element, walk_stmt,
+    SourceOrderVisitor, TraversalSignal, walk_arguments, walk_expr, walk_stmt,
 };
 use ruff_python_ast::{
-    self as ast, AnyNodeRef, ArgOrKeyword, BytesLiteral, Expr, InterpolatedStringElement, Stmt,
-    StringLiteral, TypeParam,
+    self as ast, AnyNodeRef, AnyStringFlags, ArgOrKeyword, BytesLiteral, Expr,
+    InterpolatedStringElement, Stmt, StringLiteral, TypeParam,
 };
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use std::ops::Deref;
@@ -140,6 +140,7 @@ bitflags! {
         const READONLY = 1 << 1;
         const ASYNC = 1 << 2;
         const DOCUMENTATION = 1 << 3;
+        const ESCAPE_SEQUENCE = 1 << 4;
     }
 }
 
@@ -152,7 +153,13 @@ impl SemanticTokenModifier {
     /// highlighting. For details, refer to this LSP specification:
     /// <https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokenModifiers>
     pub fn all_names() -> Vec<&'static str> {
-        vec!["definition", "readonly", "async", "documentation"]
+        vec![
+            "definition",
+            "readonly",
+            "async",
+            "documentation",
+            "escapeSequence",
+        ]
     }
 }
 
@@ -201,7 +208,8 @@ pub fn semantic_tokens(
     let parsed = parsed_module(db, file.python_file(db)).load(db);
     let model = SemanticModel::new(db, file);
 
-    let mut visitor = SemanticTokenVisitor::new(&model, range);
+    let source = source_text(db, file.file(db));
+    let mut visitor = SemanticTokenVisitor::new(&model, &source, range);
     visitor.expecting_docstring = true;
     visitor.visit_body(parsed.suite());
 
@@ -307,6 +315,7 @@ fn script_metadata_tokens(tag: &ScriptTag, range: Option<TextRange>) -> Vec<Sema
 #[expect(clippy::struct_excessive_bools)]
 struct SemanticTokenVisitor<'db> {
     model: &'db SemanticModel<'db>,
+    source: &'db str,
     tokens: Vec<SemanticToken>,
     in_class_scope: bool,
     in_type_form: bool,
@@ -317,9 +326,14 @@ struct SemanticTokenVisitor<'db> {
 }
 
 impl<'db> SemanticTokenVisitor<'db> {
-    fn new(model: &'db SemanticModel<'db>, range_filter: Option<TextRange>) -> Self {
+    fn new(
+        model: &'db SemanticModel<'db>,
+        source: &'db str,
+        range_filter: Option<TextRange>,
+    ) -> Self {
         Self {
             model,
+            source,
             tokens: Vec::new(),
             in_class_scope: false,
             in_target_creating_definition: false,
@@ -327,6 +341,64 @@ impl<'db> SemanticTokenVisitor<'db> {
             in_docstring: false,
             range_filter,
             expecting_docstring: false,
+        }
+    }
+
+    fn highlight_string(&mut self, range: TextRange, flags: AnyStringFlags) {
+        if self
+            .range_filter
+            .is_some_and(|filter| range.intersect(filter).is_none())
+        {
+            return;
+        }
+
+        let mut modifiers = SemanticTokenModifier::empty();
+        modifiers.set(SemanticTokenModifier::DOCUMENTATION, self.in_docstring);
+
+        let mut start = range.start();
+        for escape in ruff_python_parser::escape_sequence_ranges(self.source, range, flags) {
+            self.add_token(
+                TextRange::new(start, escape.start()),
+                SemanticTokenType::String,
+                modifiers,
+            );
+            self.add_token(
+                escape,
+                SemanticTokenType::String,
+                modifiers | SemanticTokenModifier::ESCAPE_SEQUENCE,
+            );
+            start = escape.end();
+        }
+
+        self.add_token(
+            TextRange::new(start, range.end()),
+            SemanticTokenType::String,
+            modifiers,
+        );
+    }
+
+    fn visit_interpolated_elements(
+        &mut self,
+        elements: &ast::InterpolatedStringElements,
+        flags: AnyStringFlags,
+    ) {
+        for element in elements {
+            if !self.enter_node(element.into()).is_traverse() {
+                continue;
+            }
+
+            match element {
+                InterpolatedStringElement::Literal(literal) => {
+                    self.highlight_string(literal.range(), flags);
+                }
+                InterpolatedStringElement::Interpolation(field) => {
+                    self.visit_expr(&field.expression);
+
+                    if let Some(spec) = &field.format_spec {
+                        self.visit_interpolated_elements(&spec.elements, flags);
+                    }
+                }
+            }
         }
     }
 
@@ -1154,7 +1226,8 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
                 // Highlight the sub-AST of a string annotation
                 if let Some((sub_ast, sub_model)) = self.model.enter_string_annotation(string_expr)
                 {
-                    let mut sub_visitor = SemanticTokenVisitor::new(&sub_model, self.range_filter);
+                    let mut sub_visitor =
+                        SemanticTokenVisitor::new(&sub_model, self.source, self.range_filter);
                     sub_visitor.visit_expr(sub_ast.expr());
                     self.tokens.extend(sub_visitor.tokens);
                 } else {
@@ -1194,42 +1267,19 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
     }
 
     fn visit_string_literal(&mut self, string_literal: &StringLiteral) {
-        // Emit a semantic token for this string literal part
-        let modifiers = if self.in_docstring {
-            SemanticTokenModifier::DOCUMENTATION
-        } else {
-            SemanticTokenModifier::empty()
-        };
-        self.add_token(string_literal.range(), SemanticTokenType::String, modifiers);
+        self.highlight_string(string_literal.range(), string_literal.flags.into());
     }
 
     fn visit_bytes_literal(&mut self, bytes_literal: &BytesLiteral) {
-        // Emit a semantic token for this bytes literal part
-        self.add_token(
-            bytes_literal.range(),
-            SemanticTokenType::String,
-            SemanticTokenModifier::empty(),
-        );
+        self.highlight_string(bytes_literal.range(), bytes_literal.flags.into());
     }
 
-    fn visit_interpolated_string_element(
-        &mut self,
-        interpolated_string_element: &InterpolatedStringElement,
-    ) {
-        match interpolated_string_element {
-            InterpolatedStringElement::Literal(literal) => {
-                // Emit a String token for literal parts of f-strings/t-strings
-                self.add_token(
-                    literal.range(),
-                    SemanticTokenType::String,
-                    SemanticTokenModifier::empty(),
-                );
-            }
-            InterpolatedStringElement::Interpolation(_) => {
-                // The default walker handles visiting the expression and format spec
-                walk_interpolated_string_element(self, interpolated_string_element);
-            }
-        }
+    fn visit_f_string(&mut self, string: &ast::FString) {
+        self.visit_interpolated_elements(&string.elements, string.flags.into());
+    }
+
+    fn visit_t_string(&mut self, string: &ast::TString) {
+        self.visit_interpolated_elements(&string.elements, string.flags.into());
     }
 
     /// Visit decorators, handling simple name decorators vs complex expressions
@@ -4370,6 +4420,111 @@ A_1 = 1
     }
 
     #[test]
+    fn string_escapes() {
+        let test = SemanticTokenTest::new(
+            r#"
+"""é\n\t"""
+x = "\\n\"\1234\xff\u1234\U0001F600\N{SNOWMAN}"
+y = b"\x00\u1234" rb"\n"
+z = r"\n" "\q\n"
+"a\
+b"
+"#,
+        );
+
+        assert_snapshot!(test.to_snapshot(&test.highlight_file()), @r#"
+        "\"\"\"é" @ 1..6: String [documentation]
+        "\\n" @ 6..8: String [documentation, escapeSequence]
+        "\\t" @ 8..10: String [documentation, escapeSequence]
+        "\"\"\"" @ 10..13: String [documentation]
+        "x" @ 14..15: Variable [definition]
+        "\"" @ 18..19: String
+        "\\\\" @ 19..21: String [escapeSequence]
+        "n" @ 21..22: String
+        "\\\"" @ 22..24: String [escapeSequence]
+        "\\123" @ 24..28: String [escapeSequence]
+        "4" @ 28..29: String
+        "\\xff" @ 29..33: String [escapeSequence]
+        "\\u1234" @ 33..39: String [escapeSequence]
+        "\\U0001F600" @ 39..49: String [escapeSequence]
+        "\\N{SNOWMAN}" @ 49..60: String [escapeSequence]
+        "\"" @ 60..61: String
+        "y" @ 62..63: Variable [definition]
+        "b\"" @ 66..68: String
+        "\\x00" @ 68..72: String [escapeSequence]
+        "\\u1234\"" @ 72..79: String
+        "rb\"\\n\"" @ 80..86: String
+        "z" @ 87..88: Variable [definition]
+        "r\"\\n\"" @ 91..96: String
+        "\"\\q" @ 97..100: String
+        "\\n" @ 100..102: String [escapeSequence]
+        "\"" @ 102..103: String
+        "\"a" @ 104..106: String [documentation]
+        "\\\n" @ 106..108: String [documentation, escapeSequence]
+        "b\"" @ 108..110: String [documentation]
+        "#);
+    }
+
+    #[test]
+    fn interpolated_string_escapes() {
+        let test = SemanticTokenTest::new(
+            r#"
+x = 3
+f"\n{x:\t>4}"
+t"\n{x}"
+rf"\n{f'\t{x}'}\n"
+"#,
+        );
+
+        assert_snapshot!(test.to_snapshot(&test.highlight_file()), @r#"
+        "x" @ 1..2: Variable [definition]
+        "3" @ 5..6: Number
+        "\\n" @ 9..11: String [escapeSequence]
+        "x" @ 12..13: Variable
+        "\\t" @ 14..16: String [escapeSequence]
+        ">4" @ 16..18: String
+        "\\n" @ 23..25: String [escapeSequence]
+        "x" @ 26..27: Variable
+        "\\n" @ 33..35: String
+        "\\t" @ 38..40: String [escapeSequence]
+        "x" @ 41..42: Variable
+        "\\n" @ 45..47: String
+        "#);
+    }
+
+    #[test]
+    fn malformed_escapes() {
+        let test = SemanticTokenTest::new(
+            r#"x = "\x\n"
+y = "\u1é\t\x"
+z = "\N{unfinished\\n""#,
+        );
+
+        assert_snapshot!(test.to_snapshot(&test.highlight_file()), @r#"
+        "x" @ 0..1: Variable [definition]
+        "\"\\x" @ 4..7: String
+        "\\n" @ 7..9: String [escapeSequence]
+        "\"" @ 9..10: String
+        "y" @ 11..12: Variable [definition]
+        "\"\\u1é" @ 15..21: String
+        "\\t" @ 21..23: String [escapeSequence]
+        "\\x\"" @ 23..26: String
+        "z" @ 27..28: Variable [definition]
+        "\"\\N{unfinished" @ 31..45: String
+        "\\\\" @ 45..47: String [escapeSequence]
+        "n\"" @ 47..49: String
+        "#);
+    }
+
+    #[test]
+    fn range_inside_escape() {
+        let test = SemanticTokenTest::new(r#"x = "é\u0041""#);
+        let tokens = test.highlight_range(TextRange::new(10.into(), 11.into()));
+
+        assert_snapshot!(test.to_snapshot(&tokens), @r#""\\u0041" @ 7..13: String [escapeSequence]"#);
+    }
+
+    #[test]
     fn implicitly_concatenated_strings() {
         let test = SemanticTokenTest::new(
             r#"x = "hello" "world"
@@ -5084,6 +5239,12 @@ from pathlib import Missing as Alias
                         .contains(SemanticTokenModifier::DOCUMENTATION)
                     {
                         mods.push("documentation");
+                    }
+                    if token
+                        .modifiers
+                        .contains(SemanticTokenModifier::ESCAPE_SEQUENCE)
+                    {
+                        mods.push("escapeSequence");
                     }
                     format!(" [{}]", mods.join(", "))
                 };
