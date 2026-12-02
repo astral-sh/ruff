@@ -246,6 +246,9 @@ fn unbound_member_contract<'db>(
     } else if is_class_var && !qualifiers.contains(TypeQualifiers::FINAL) {
         // A bare mutable `ClassVar` promises the public type inferred from its initializer.
         own_place.public_type(db, env)
+    } else if qualifiers.contains(TypeQualifiers::FINAL) {
+        // A bare `Final` declares the type inferred from its initializer.
+        own_place.ty
     } else {
         return Some(MemberContract::Inferred(own_place.ty));
     };
@@ -487,6 +490,9 @@ fn attribute_violation<'db>(
             && !target.is_property
             && !source_is_method
             && !target_is_method
+            // The variable-kind check skips `Final` overrides, so a `Final` attribute
+            // overriding a `ClassVar` must still preserve the inherited reads and writes.
+            && !source.qualifiers.contains(TypeQualifiers::FINAL)
             && source.qualifiers.contains(TypeQualifiers::CLASS_VAR)
                 != target.qualifiers.contains(TypeQualifiers::CLASS_VAR)
     {
