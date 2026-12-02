@@ -612,7 +612,7 @@ impl<'db> OverloadLiteral<'db> {
     /// than one overload set.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _, _| Signature::bottom(),
+        cycle_initial=|_, id, _, _|Signature::cycle_initial(id),
         heap_size=ruff_memory_usage::heap_size,
     )]
     pub(super) fn public_overload_signature(self, db: &'db dyn Db) -> Signature<'db> {
@@ -1819,7 +1819,7 @@ impl<'db> FunctionType<'db> {
     /// overloaded.
     pub(crate) fn signature(self, db: &'db dyn Db) -> &'db CallableSignature<'db> {
         self.updated_signature(db)
-            .unwrap_or_else(|| self.literal_signature(db))
+            .unwrap_or_else(|| &self.literal_signature(db).signature)
     }
 
     /// The signature of this function, with the return type possibly inferred from the body.
@@ -2030,22 +2030,28 @@ impl<'db> FunctionType<'db> {
     /// computed signature changes. Updated signatures are already stored on the interned function.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|db, id, _, function: FunctionType<'db>| {
+        cycle_initial=|_, id, _, _| super::signatures::return_annotation::OverloadGroup::new(CallableSignature::cycle_initial(id)),
+        cycle_fn=|db, cycle, previous, value: super::signatures::return_annotation::OverloadGroup<'db>, function: FunctionType<'db>| {
             let env = ProgramEnvironment::from_scope(
                 function.literal(db).last_definition.body_scope(db),
             );
-            CallableSignature::cycle_initial(db, &env, id)
-        },
-        cycle_fn=|db, cycle, previous, value: CallableSignature<'db>, function: FunctionType<'db>| {
-            let env = ProgramEnvironment::from_scope(
-                function.literal(db).last_definition.body_scope(db),
-            );
-            value.cycle_normalized(db, &env, previous, cycle)
+            value.normalize(db, &env, previous, cycle)
         },
         heap_size=ruff_memory_usage::heap_size,
     )]
-    fn literal_signature(self, db: &'db dyn Db) -> CallableSignature<'db> {
-        self.literal(db).signature(db)
+    fn literal_signature(
+        self,
+        db: &'db dyn Db,
+    ) -> super::signatures::return_annotation::OverloadGroup<'db> {
+        let mut group = super::signatures::return_annotation::OverloadGroup::new(
+            self.literal(db).signature(db),
+        );
+        if group.signature.overloads.len() > 1 {
+            let env =
+                ProgramEnvironment::from_scope(self.literal(db).last_definition.body_scope(db));
+            group.forward(db, &env);
+        }
+        group
     }
 
     /// Refer to this signature's equation, including recursive `TypeOf` references to itself.
@@ -2084,7 +2090,7 @@ impl<'db> FunctionType<'db> {
     /// would depend on the function's AST and rerun for every change in that file.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _, _|Signature::bottom(),
+        cycle_initial=|_, id, _, _|Signature::cycle_initial(id),
         heap_size=ruff_memory_usage::heap_size,
     )]
     pub(crate) fn last_definition_signature(self, db: &'db dyn Db) -> Signature<'db> {
@@ -2105,7 +2111,7 @@ impl<'db> FunctionType<'db> {
     /// return-position `Callable` stay bound to the function or move to the returned callable.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _, _, _|Signature::bottom(),
+        cycle_initial=|_, id, _, _, _|Signature::cycle_initial(id),
         heap_size=ruff_memory_usage::heap_size,
     )]
     pub(super) fn last_definition_raw_signature(

@@ -46,7 +46,7 @@ use crate::{
         infer_definition_types,
         list_members::all_members,
         relation::TypeRelation,
-        signatures::{ReturnCallableTypeVarScope, function_signature_expression_type},
+        signatures::{Parameters, ReturnCallableTypeVarScope, function_signature_expression_type},
         tuple::{TupleSpec, TupleSpecBuilder, TupleType},
         typed_dict::unpacked_typed_dict_from_kwargs_annotation,
         typevar::TypeVarSet,
@@ -245,10 +245,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             });
             let public = LazyCell::new(|| expected_return_type(db, env, *declared_ty));
             let lexical = LazyCell::new(|| {
-                let annotation = function_signature_expression_type(
+                let annotation = crate::types::signatures::annotated_return(
                     db,
                     enclosing_function.definition(db),
-                    returns,
                 );
                 expected_return_type(db, env, annotation)
             });
@@ -790,7 +789,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         self.suppress_errors_for_no_type_check(definition, function);
         let previous_typevar_binding_context = self.typevar_binding_context.replace(definition);
-        self.infer_function_signature_annotations(function, definition);
+        self.infer_function_signature_annotations(
+            function,
+            definition,
+            function.returns.as_deref(),
+        );
         self.typevar_binding_context = previous_typevar_binding_context;
     }
 
@@ -841,6 +844,29 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
+    pub(in crate::types::infer) fn infer_signature_inputs(
+        mut self,
+        definition: Definition<'db>,
+        function: &ast::StmtFunctionDef,
+        has_implicitly_positional_first_parameter: bool,
+    ) -> Parameters<'db> {
+        if function.type_params.is_none() {
+            self.suppress_errors_for_no_type_check(definition, function);
+        }
+        self.typevar_binding_context = Some(definition);
+        self.context.suppress_diagnostics();
+        self.infer_function_signature_annotations(function, definition, None);
+        let params = Parameters::from_parameters(
+            self.db(),
+            self.index,
+            &function.parameters,
+            has_implicitly_positional_first_parameter,
+            &|expr| (self.expression_type(expr), self.type_expression_flags(expr)),
+        );
+        let _ = self.context.finish_uncompacted();
+        params
+    }
+
     fn infer_return_type_annotation(&mut self, returns: Option<&ast::Expr>) {
         if let Some(returns) = returns {
             self.context.inference_flags |= InferenceFlags::IN_RETURN_TYPE;
@@ -858,7 +884,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let binding_context = self.index.expect_single_definition(function);
         let previous_typevar_binding_context =
             self.typevar_binding_context.replace(binding_context);
-        self.infer_function_signature_annotations(function, binding_context);
+        self.infer_function_signature_annotations(
+            function,
+            binding_context,
+            function.returns.as_deref(),
+        );
         self.typevar_binding_context = previous_typevar_binding_context;
     }
 
@@ -873,6 +903,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         &mut self,
         function: &ast::StmtFunctionDef,
         definition: Definition<'db>,
+        returns: Option<&ast::Expr>,
     ) {
         let receiver_is_incompatible = self.infer_method_receiver_annotation(function, definition);
         let previous_incompatible_receiver = self.context.inference_flags.replace(
@@ -880,7 +911,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             receiver_is_incompatible == Some(true),
         );
 
-        self.infer_return_type_annotation(function.returns.as_deref());
+        self.infer_return_type_annotation(returns);
         if let Some(type_params) = function.type_params.as_deref() {
             self.infer_type_parameters(type_params);
         }

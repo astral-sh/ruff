@@ -836,10 +836,10 @@ def call() -> CallableTypeOf[call.__call__]:
     raise NotImplementedError
 
 def first() -> CallableTypeOf[second]:
-    raise NotImplementedError
+    return second
 
 def second() -> CallableTypeOf[first]:
-    raise NotImplementedError
+    return first
 
 def regular_first() -> RegularCallableTypeOf[regular_second]:
     raise NotImplementedError
@@ -850,8 +850,13 @@ def regular_second() -> RegularCallableTypeOf[regular_first]:
 reveal_type(callable)  # revealed: def callable[T]() -> ((*args: object, **kwargs: object) -> Never)
 reveal_type(regular)  # revealed: def regular[T]() -> ((*args: object, **kwargs: object) -> Never)
 reveal_type(call)  # revealed: def call() -> ((*args: object, **kwargs: object) -> Never)
-reveal_type(first)  # revealed: def first() -> (() -> Divergent)
-reveal_type(second)  # revealed: def second() -> (() -> (() -> Divergent))
-reveal_type(regular_first)  # revealed: def regular_first() -> (() -> Divergent)
-reveal_type(regular_second)  # revealed: def regular_second() -> (() -> (() -> Divergent))
+reveal_type(first)  # revealed: def first() -> (() -> Unknown)
+reveal_type(second)  # revealed: def second() -> (() -> (() -> Unknown))
+reveal_type(regular_first)  # revealed: def regular_first() -> (() -> Unknown)
+reveal_type(regular_second)  # revealed: def regular_second() -> (() -> (() -> Unknown))
+
+# The innermost return has no independent type. Calling it can still return.
+first()()
+regular_first()()
+bad: str = 1  # error: [invalid-assignment]
 ```

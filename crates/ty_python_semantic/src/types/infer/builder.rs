@@ -145,15 +145,14 @@ use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
     BindingContext, BoundMethodType, BoundTypeVarInstance, CallDunderError, CallableBinding,
     CallableType, ClassType, DeclaredType, DynamicType, GeneratorTypeMode, InferenceFlags,
-    InternedConstraintSet, InternedType, IntersectionBuilder, IntersectionType,
-    KnownBoundMethodType, KnownClass, KnownInstanceType, KnownUnion, LiteralValueType,
-    LiteralValueTypeKind, MemberLookupPolicy, ParamSpecAttrKind, Parameter, Parameters,
-    ProgramEnvironment, PropertyDeprecations, SentinelInstance, Signature, SpecialFormType,
-    SubclassOfType, Type, TypeAliasType, TypeAndQualifiers, TypeContext, TypeQualifiers,
-    TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, TypingModule, UnionAccumulator,
-    UnionBuilder, UnionType, any_over_type, binding_type,
-    extract_fixed_length_iterable_element_types, infer_complete_scope_types, infer_scope_types,
-    is_discarded_dict_key_assignment, todo_type,
+    InternedConstraintSet, InternedType, IntersectionType, KnownBoundMethodType, KnownClass,
+    KnownInstanceType, KnownUnion, LiteralValueType, LiteralValueTypeKind, MemberLookupPolicy,
+    ParamSpecAttrKind, Parameter, Parameters, ProgramEnvironment, PropertyDeprecations,
+    SentinelInstance, Signature, SpecialFormType, SubclassOfType, Type, TypeAliasType,
+    TypeAndQualifiers, TypeContext, TypeQualifiers, TypeVarBoundOrConstraints, TypeVarKind,
+    TypeVarVariance, TypingModule, UnionAccumulator, UnionBuilder, UnionType, any_over_type,
+    binding_type, extract_fixed_length_iterable_element_types, infer_complete_scope_types,
+    infer_scope_types, is_discarded_dict_key_assignment, todo_type,
 };
 use crate::{AnalysisSettings, Db, DisplaySettings, FxIndexSet, FxOrderSet, SemanticModel};
 use ty_python_core::ast_ids::PlaceUse;
@@ -7446,6 +7445,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         ty: Type<'db>,
         tcx: TypeContext<'db>,
     ) -> Type<'db> {
+        let ty = if ty.only_return_estimates(self.db()) {
+            ty.observe_return(
+                self.db(),
+                self.program_environment(),
+                self.scope(),
+                self.recursive_type_expression_definition(),
+            )
+        } else {
+            ty
+        };
         let ty = self.apply_type_context(expression, ty, tcx);
         self.store_expression_type(expression, ty);
         ty
@@ -7675,6 +7684,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     #[track_caller]
     fn store_expression_type(&mut self, expression: &ast::Expr, ty: Type<'db>) {
+        if self
+            .inference_flags()
+            .contains(InferenceFlags::IN_RETURN_TYPE)
+            && ty.is_return_trial()
+            && let Some(d) = self.recursive_type_expression_definition()
+            && let DefinitionKind::Function(f) = d.kind(self.db())
+            && let Some(annotation) = f.node(self.module()).returns.as_deref()
+        {
+            self.store_type_expression_flags(annotation, TypeExpressionFlags::READ_RETURN_TRIAL);
+        }
         let previous = self.expressions.insert(expression.into(), ty);
         assert_eq!(previous, None);
     }
@@ -9617,6 +9636,188 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         .truthiness(expression, context)
     }
 
+    /// Truthiness is genuinely ambiguous for a gradual value. An unfinished
+    /// scalar return has no truthiness yet. In a return annotation, defer
+    /// the choice until its input is known, without forwarding any bounds
+    /// or evidence from the condition to the result.
+    fn pending_condition(&self, test: &ast::Expr) -> Option<Type<'db>> {
+        if !self
+            .inference_flags()
+            .contains(InferenceFlags::IN_RETURN_TYPE)
+        {
+            return None;
+        }
+        let db = self.db();
+        let env = self.program_environment();
+        let waiting = std::cell::Cell::new(None);
+        // Use the same evaluation paths as the test itself. A skipped
+        // operand or an unknown list element need not affect the condition.
+        TruthinessAnalyzer::new(
+            db,
+            env,
+            |node| {
+                let ty = self.expression_type(node);
+                if waiting.get().is_none() {
+                    waiting.set(
+                        ty.expose_return_reference(db, env)
+                            .pending_truth_input(db, env),
+                    );
+                }
+                ty
+            },
+            |node| self.comparison_truthiness.get(&node.into()).copied(),
+        )
+        .truthiness(test, ExpressionContext::Condition);
+
+        waiting
+            .get()
+            .or_else(|| {
+                self.expressions
+                    .get(test.into())?
+                    .pending_truthiness(db, env)
+            })
+            .filter(|ty| {
+                ty.observe_return(
+                    db,
+                    env,
+                    self.scope(),
+                    self.recursive_type_expression_definition(),
+                )
+                .only_return_estimates(db)
+            })
+    }
+
+    fn delayed_value(&self, expression: &ast::Expr, value: Type<'db>) -> Option<Type<'db>> {
+        if !self
+            .inference_flags()
+            .contains(InferenceFlags::IN_RETURN_TYPE)
+            || !matches!(
+                expression,
+                ast::Expr::BoolOp(_)
+                    | ast::Expr::If(_)
+                    | ast::Expr::BinOp(_)
+                    | ast::Expr::UnaryOp(_)
+                    | ast::Expr::Compare(_)
+            )
+            || !value.needs_return_calculation(self.db())
+        {
+            return None;
+        }
+        let db = self.db();
+        let def = self.recursive_type_expression_definition()?;
+        if def.scope(db) != self.scope() {
+            return None;
+        }
+        let operands = ReturnExpression::operands(db, None, self.index, expression, |k| {
+            self.expressions.get(k).copied()
+        })?;
+        if !operands
+            .iter()
+            .any(|(_, v)| v.calculation_input(db).is_some())
+        {
+            return None;
+        }
+        let expr = ReturnExpression::new(
+            db,
+            def,
+            self.enclosing_node_key(expression.into()),
+            NodeKey::from_node(expression),
+            operands.into_boxed_slice(),
+        );
+        let result = value.delayed_response(db, expr)?;
+        if let ast::Expr::If(e) = expression
+            && let Some(prefix) = self.skipped_condition(
+                &e.test,
+                self.expression_type(&e.body),
+                self.expression_type(&e.orelse),
+            )
+            && let Some(result) = result.with_prefix(db, self.program_environment(), prefix)
+        {
+            return Some(result);
+        }
+        Some(result)
+    }
+
+    /// A short-circuit prefix can independently supply one arm even while
+    /// the condition's other paths depend on a pending return.
+    fn skipped_condition(
+        &self,
+        test: &ast::Expr,
+        yes: Type<'db>,
+        no: Type<'db>,
+    ) -> Option<Type<'db>> {
+        let db = self.db();
+        let env = self.program_environment();
+        // Determine which paths can finish using only supplied inputs.
+        // Suppress the paths needing a missing value or a missing implicit
+        // truthiness result in this read only. If none finish we have no
+        // prefix to contribute. This calculation cannot prove divergence.
+        let answer = TruthinessAnalyzer::new(
+            db,
+            env,
+            |node| {
+                let v = self.expression_type(node);
+                if v.only_return_estimates(db) || v.pending_truthiness(db, env).is_some() {
+                    Type::Never
+                } else if let Some(u) = v.as_union()
+                    && u.elements(db).iter().any(|t| t.is_return_estimate())
+                {
+                    UnionType::from_elements(
+                        db,
+                        env,
+                        u.elements(db)
+                            .iter()
+                            .copied()
+                            .filter(|t| !t.is_return_estimate()),
+                    )
+                } else {
+                    v
+                }
+            },
+            |node| self.comparison_truthiness.get(&node.into()).copied(),
+        )
+        .truthiness(test, ExpressionContext::Condition);
+        match answer {
+            Truthiness::Uninhabited => None,
+            Truthiness::AlwaysTrue => Some(yes),
+            Truthiness::AlwaysFalse => Some(no),
+            Truthiness::Ambiguous => Some(UnionType::from_two_elements(db, env, yes, no)),
+        }
+        .filter(|v| *v != Type::Never)
+    }
+
+    /// Is this input necessary for the condition to complete? Keep other
+    /// inputs gradual so optional paths remain possible.
+    fn pending_test(&self, test: &ast::Expr, ty: Type<'db>, pending: Type<'db>) -> Type<'db> {
+        let required = pending.waiting_on_condition(self.db(), ty);
+        if required != pending {
+            return required;
+        }
+        let found = std::cell::Cell::new(None);
+        let db = self.db();
+        let truth = TruthinessAnalyzer::new(
+            db,
+            self.program_environment(),
+            |node| {
+                let v = self.expression_type(node);
+                let candidate = pending.waiting_on_condition(db, v);
+                if candidate != pending {
+                    found.set(Some(candidate));
+                    Type::Never
+                } else {
+                    Type::unknown()
+                }
+            },
+            |_| None,
+        )
+        .truthiness(test, ExpressionContext::Condition);
+        if truth.is_uninhabited() {
+            found.get().unwrap_or(pending)
+        } else {
+            pending
+        }
+    }
+
     fn infer_if_expression(
         &mut self,
         if_expression: &ast::ExprIf,
@@ -9665,9 +9866,42 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         self.check_condition_redundancy(test, test_ty);
 
+        // Both arms of a nested test can be truthy even when evaluating
+        // its condition never finishes. Wait for a pending condition
+        // before treating the outer branch as independently reachable.
+        let waiting = self
+            .inference_flags()
+            .contains(InferenceFlags::IN_RETURN_TYPE)
+            && test_ty.only_return_estimates(db);
+        if (test_truthiness.is_ambiguous() || (waiting && !test_truthiness.is_uninhabited()))
+            && (body_ty != Type::Never || orelse_ty != Type::Never)
+            && let Some(pending) = self.pending_condition(test)
+        {
+            return pending
+                .pending_choice(db, env, test_ty, body_ty, orelse_ty, false)
+                .unwrap_or_else(|| {
+                    let wait = self.pending_test(test, test_ty, pending);
+                    self.skipped_condition(test, body_ty, orelse_ty)
+                        .map(|arm| UnionType::from_annotation_pair(db, env, arm, wait))
+                        .unwrap_or(wait)
+                });
+        }
+
         match test_truthiness {
             Truthiness::AlwaysTrue => body_ty,
             Truthiness::AlwaysFalse => orelse_ty,
+            Truthiness::Ambiguous
+                if self
+                    .inference_flags()
+                    .contains(InferenceFlags::IN_RETURN_TYPE)
+                    && (body_ty.is_return_estimate() || orelse_ty.is_return_estimate())
+                    && test_ty.is_fixed_arm(db, env) =>
+            {
+                body_ty
+                    .pending_union(db, env, orelse_ty)
+                    .or_else(|| orelse_ty.pending_union(db, env, body_ty))
+                    .unwrap_or_else(|| UnionType::from_two_elements(db, env, body_ty, orelse_ty))
+            }
             Truthiness::Ambiguous => UnionType::from_two_elements(db, env, body_ty, orelse_ty),
             Truthiness::Uninhabited => Type::Never,
         }
@@ -10900,6 +11134,51 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             _ => return_ty,
         };
 
+        if return_ty.only_return_estimates(db)
+            && let Some(single) = bindings.single_element()
+            && let Ok((_, overload)) = single.matching_overloads().exactly_one()
+            && let Some(producer) = overload.signature.definition
+        {
+            let observer = self.recursive_type_expression_definition();
+            // An active recursive read of this declaration needs its
+            // result, even when the last estimate describes several other
+            // inputs. A positive restriction on that same declaration
+            // within a disjunction also belongs to the producer. Don't
+            // forward it as a bound on the whole result.
+            if self
+                .inference_flags()
+                .contains(InferenceFlags::IN_RETURN_TYPE)
+                && overload.signature.generic_context.is_none()
+                && let Some(reader) = observer
+            {
+                let key = crate::types::DivergentType::return_estimate(
+                    crate::types::signatures::return_annotation::ReturnAnnotation::new(
+                        db, producer,
+                    ),
+                );
+                if reader == producer
+                    || return_ty.as_union().is_some_and(|u| {
+                        u.elements(db).iter().any(|t| {
+                            t.as_divergent().is_some_and(|m| {
+                                m.same_marker(key)
+                                    && m.preserves_empty()
+                                    && m.flags().contains(crate::types::DivergentFlags::STRICT)
+                            })
+                        })
+                    })
+                {
+                    return Type::Divergent(key);
+                }
+            }
+            // The operand named by an unfinished calculation can already
+            // have an answer. Observe the actual producer of the result.
+            if return_ty
+                .as_divergent()
+                .is_some_and(crate::types::DivergentType::is_named_calculation)
+            {
+                return return_ty.observe_computation(db, producer, self.scope(), observer);
+            }
+        }
         typeguard::bind_type_guard_return_type(db, self.scope(), return_ty, &bindings, arguments)
     }
 
@@ -12292,8 +12571,24 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             (_, Type::RecursiveVar(_)) => {
                 unreachable!("semantic operation on an unbound recursive variable")
             }
+            (ast::UnaryOp::Not, Type::Divergent(_))
+                if self
+                    .inference_flags()
+                    .contains(InferenceFlags::IN_RETURN_TYPE) =>
+            {
+                operand_type
+                    .pending_choice(
+                        db,
+                        env,
+                        operand_type,
+                        Type::bool_literal(false),
+                        Type::bool_literal(true),
+                        false,
+                    )
+                    .unwrap_or_else(|| operand_type.computed_return())
+            }
             (ast::UnaryOp::Invert | ast::UnaryOp::UAdd | ast::UnaryOp::USub, Type::Dynamic(_))
-            | (_, Type::Divergent(_)) => operand_type,
+            | (_, Type::Divergent(_)) => operand_type.computed_return(),
             (_, Type::Never) => Type::Never,
 
             (_, Type::TypeAlias(alias)) => {
@@ -12498,7 +12793,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // accumulating prior types cannot affect inference.
         let track_peer_types = values.iter().skip(1).any(is_collection_literal)
             && prefer_collection_literal_peer_context(self.db(), self.program_environment(), tcx);
-        self.infer_chained_boolean_types(
+        let result = self.infer_chained_boolean_types(
             *op,
             track_peer_types,
             values.iter().enumerate(),
@@ -12515,8 +12810,80 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
                 (ty, value.range())
             },
-        )
-        .value_type
+        );
+        if matches!(result.preceding_truthiness, Truthiness::Ambiguous)
+            && let Some((at, pending)) = values
+                .iter()
+                .enumerate()
+                .find_map(|(i, expr)| self.pending_condition(expr).map(|wait| (i, wait)))
+        {
+            let db = self.db();
+            let env = self.program_environment();
+            let first = self.expression_type(&values[at]);
+            let continues = Truthiness::from(op.is_and());
+            let collect = |operands: &[ast::Expr], complete: bool| {
+                let mut out = Type::Never;
+                for (pos, operand) in operands.iter().enumerate() {
+                    let ty = self.expression_type(operand);
+                    if complete && ty == first {
+                        if pos + 1 < operands.len() {
+                            continue;
+                        }
+                        if out == Type::Never {
+                            return Some(ty);
+                        }
+                    }
+                    if !ty.is_fixed_arm(db, env)
+                        || (complete && self.pending_condition(operand).is_some())
+                    {
+                        return None;
+                    }
+                    if complete && pos + 1 == operands.len() {
+                        return Some(UnionType::from_two_elements(db, env, out, ty));
+                    }
+                    match ty.try_bool(db, env).ok()? {
+                        Truthiness::Ambiguous => {
+                            out = UnionType::from_two_elements(
+                                db,
+                                env,
+                                out,
+                                ty.short_circuit_value(db, env, op.is_or()),
+                            );
+                        }
+                        t if t == continues => {}
+                        t if complete && !t.is_ambiguous() => {
+                            return Some(UnionType::from_two_elements(db, env, out, ty));
+                        }
+                        _ => return None,
+                    }
+                }
+                Some(out)
+            };
+            let last = at + 1 == values.len();
+            if let Some(prefix) = collect(&values[..at], false)
+                && let Some(suffix) = if last {
+                    Some(first)
+                } else {
+                    collect(&values[at + 1..], true)
+                }
+            {
+                let (yes, no) = if op.is_and() {
+                    (suffix, first)
+                } else {
+                    (first, suffix)
+                };
+                if let Some(choice) = pending.pending_choice(db, env, first, yes, no, !last)
+                    && let Some(out) = choice.with_prefix(db, env, prefix)
+                {
+                    return out;
+                }
+            }
+            if !last {
+                return pending;
+            }
+        }
+
+        result.value_type
     }
 
     /// Computes the output of a chain of (one) boolean operation, consuming as input an iterator
@@ -12601,13 +12968,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                     None => peer_types = Some(UnionAccumulator::new(ty)),
                                 }
                             }
-                            IntersectionBuilder::new(db, env)
-                                .add_positive(ty)
-                                .add_negative(match op {
-                                    ast::BoolOp::And => Type::AlwaysTruthy,
-                                    ast::BoolOp::Or => Type::AlwaysFalsy,
-                                })
-                                .build()
+                            ty.short_circuit_value(db, env, op.is_or())
                         }
                     }
                 }
@@ -13490,6 +13851,7 @@ impl<'db> ExpressionCache<'db> {
 
 /// The inferred types of a given expression, keyed by type context.
 enum ExpressionCacheEntries<'db> {
+    Operand(ExpressionCacheEntry<'db>),
     Single(TypeContext<'db>, ExpressionCacheEntry<'db>),
     Many(FxHashMap<TypeContext<'db>, ExpressionCacheEntry<'db>>),
 }
@@ -13497,6 +13859,7 @@ enum ExpressionCacheEntries<'db> {
 impl<'db> ExpressionCacheEntries<'db> {
     fn get(&self, tcx: TypeContext<'db>) -> Option<&ExpressionCacheEntry<'db>> {
         match self {
+            Self::Operand(value) => Some(value),
             Self::Single(cached_tcx, value) if *cached_tcx == tcx => Some(value),
             Self::Single(_, _) => None,
             Self::Many(values) => values.get(&tcx),
@@ -13513,6 +13876,7 @@ impl<'db> ExpressionCacheEntries<'db> {
 
         let previous = std::mem::replace(self, Self::Many(FxHashMap::default()));
         *self = match previous {
+            Self::Operand(operand) => Self::Operand(operand),
             Self::Single(cached_tcx, cached_value) => Self::Many(FxHashMap::from_iter([
                 (cached_tcx, cached_value),
                 (tcx, value),
@@ -14334,4 +14698,269 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
 enum BoundOrConstraintsNodes<'ast> {
     Bound(&'ast ast::Expr),
     Constraints(&'ast [ast::Expr]),
+}
+
+/// A single local calculation on call results inside a recursive annotation.
+/// Keep syntax by its original index, including the enclosing string literal.
+/// Evaluate through ordinary inference once all the operands are supplied.
+#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+pub(in crate::types) struct ReturnExpression<'db> {
+    #[returns(copy)]
+    pub(in crate::types) definition: Definition<'db>,
+    #[returns(copy)]
+    enclosing: NodeKey,
+    #[returns(copy)]
+    expression: NodeKey,
+    #[returns(ref)]
+    slots: Box<[(ExpressionNodeKey, Type<'db>)]>,
+}
+
+impl get_size2::GetSize for ReturnExpression<'_> {}
+
+/// Scalar values for computations on locally supplied operands. In a
+/// Boolean-only expression the tracked evaluator can also test an instance
+/// using its ordinary truth methods.
+fn supported_value<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    match ty {
+        Type::Never | Type::AlwaysTruthy | Type::AlwaysFalsy => true,
+        Type::Union(u) => u.elements(db).iter().all(|&v| supported_value(db, v)),
+        Type::Intersection(i) => i
+            .positive(db)
+            .iter()
+            .chain(i.negative(db))
+            .all(|&v| supported_value(db, v)),
+        Type::NominalInstance(i) => {
+            ty.is_none(db)
+                || matches!(
+                    i.known_class(db),
+                    Some(KnownClass::Int | KnownClass::Bool | KnownClass::Str | KnownClass::Bytes)
+                )
+        }
+        _ => {
+            ty == Type::unknown()
+                || ty == Type::any()
+                || ty.is_int_literal()
+                || ty.is_bool_literal()
+                || ty.is_string_literal()
+        }
+    }
+}
+
+impl<'db> ReturnExpression<'db> {
+    /// Both capture and evaluation use this walk. A binding is an operand
+    /// which has already been inferred. All calculations use ordinary syntax.
+    fn operands(
+        db: &'db dyn Db,
+        caller: Option<&ProgramEnvironment<'db>>,
+        index: &SemanticIndex<'db>,
+        expression: &ast::Expr,
+        read: impl Fn(ExpressionNodeKey) -> Option<Type<'db>>,
+    ) -> Option<Vec<(ExpressionNodeKey, Type<'db>)>> {
+        let literal = |e: &ast::Expr| {
+            matches!(
+                e,
+                ast::Expr::NumberLiteral(_)
+                    | ast::Expr::NoneLiteral(_)
+                    | ast::Expr::BooleanLiteral(_)
+                    | ast::Expr::StringLiteral(_)
+            )
+        };
+        let mut nodes = vec![expression];
+        let mut leaves = Vec::new();
+        let mut boolean = true;
+        let mut truth_only = false;
+        while let Some(expr) = nodes.pop() {
+            if index.is_standalone_expression(expr) {
+                return None;
+            }
+            match expr {
+                ast::Expr::If(e) => {
+                    nodes.push(&e.orelse);
+                    nodes.push(&e.body);
+                    nodes.push(&e.test);
+                }
+                ast::Expr::UnaryOp(op) => {
+                    boolean &= op.op == ast::UnaryOp::Not;
+                    nodes.push(&op.operand);
+                }
+                ast::Expr::BinOp(op) => {
+                    boolean = false;
+                    nodes.push(&op.right);
+                    nodes.push(&op.left);
+                }
+                ast::Expr::BoolOp(op) => nodes.extend(op.values.iter().rev()),
+                ast::Expr::Compare(op) => {
+                    boolean = false;
+                    nodes.extend(op.iter().map(|(_, _, right)| right));
+                    nodes.push(op.first_operand());
+                }
+                ast::Expr::Tuple(t) if t.elts.iter().all(literal) => {}
+                _ if literal(expr) => {}
+                ast::Expr::Call(c)
+                    if c.func.is_name_expr()
+                        && c.arguments.args.len() == 1
+                        && c.arguments.keywords.is_empty()
+                        && matches!(read(c.func.as_ref().into()), Some(Type::ClassLiteral(k))
+                            if k.known(db) == Some(KnownClass::Bool)) =>
+                {
+                    let key = c.func.as_ref().into();
+                    leaves.push((key, read(key)?));
+                    nodes.push(&c.arguments.args[0]);
+                }
+                ast::Expr::Call(_) | ast::Expr::Subscript(_) | ast::Expr::Attribute(_) => {
+                    let ty = read(expr.into())?;
+                    // Reuse a binding or projection only if its operands
+                    // could already be evaluated. During application we only
+                    // have the checked leaves, in the original slot order.
+                    let missing = |child: Type<'db>| {
+                        child.is_return_trial()
+                            || child.is_divergent()
+                            || child.is_never()
+                            || child.as_union().is_some_and(|u| {
+                                u.elements(db)
+                                    .iter()
+                                    .any(|v| v.is_divergent() || v.is_return_trial())
+                            })
+                    };
+                    if caller.is_none()
+                        && ruff_python_ast::helpers::any_over_expr(expr, |node| {
+                            !std::ptr::eq(node, expr) && read(node.into()).is_none_or(missing)
+                        })
+                    {
+                        return None;
+                    }
+                    if ty.calculation_input(db).is_none() && !supported_value(db, ty) {
+                        if !ty.truth_operand(db, caller?) {
+                            return None;
+                        }
+                        truth_only = true;
+                    }
+                    leaves.push((expr.into(), ty));
+                }
+                _ => return None,
+            }
+        }
+        (boolean || !truth_only).then_some(leaves)
+    }
+
+    pub(in crate::types) fn same_site(self, db: &'db dyn Db, other: Self) -> bool {
+        self.definition(db) == other.definition(db)
+            && self.enclosing(db) == other.enclosing(db)
+            && self.expression(db) == other.expression(db)
+    }
+
+    pub(in crate::types) fn inputs(self, db: &'db dyn Db) -> impl Iterator<Item = Type<'db>> + 'db {
+        self.slots(db).iter().map(|(_, ty)| *ty)
+    }
+
+    pub(in crate::types) fn apply(
+        self,
+        db: &'db dyn Db,
+        resolve: impl Fn(Type<'db>) -> Option<Type<'db>>,
+    ) -> Option<Type<'db>> {
+        let values = self
+            .inputs(db)
+            .map(|v| {
+                if v.calculation_input(db).is_none() {
+                    Some(v)
+                } else {
+                    resolve(v)
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+        apply_return_expression(db, self, values)
+    }
+}
+
+/// The tracked read of the original module also invalidates an operation if
+/// an edit changes its meaning while leaving the operand indices unchanged.
+#[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+fn apply_return_expression<'db>(
+    db: &'db dyn Db,
+    expression: ReturnExpression<'db>,
+    values: Vec<Type<'db>>,
+) -> Option<Type<'db>> {
+    let definition = expression.definition(db);
+    let env = ProgramEnvironment::from_definition(definition);
+    let module = ruff_db::parsed::parsed_module(db, definition.python_file(db)).load(db);
+    let index = expression.enclosing(db).index();
+    if index.as_u32()? as usize >= module.node_count() {
+        return None;
+    }
+    let ast::AnyRootNodeRef::Expr(root) = module.get_by_index(index) else {
+        return None;
+    };
+    let mut builder = TypeInferenceBuilder::for_definition(db, &env, definition, &module);
+    builder.context.defuse();
+    let parsed;
+    let root = if expression.expression(db) == expression.enclosing(db) {
+        root
+    } else {
+        let ast::Expr::StringLiteral(string) = root else {
+            return None;
+        };
+        parsed = crate::types::string_annotation::parse_string_annotation(
+            &builder.context,
+            builder.inference_flags(),
+            string,
+        )?;
+        builder.deferred_state =
+            DeferredExpressionState::InStringAnnotation(expression.enclosing(db));
+        parsed.expr()
+    };
+    let count = values.len();
+    let operands: FxHashMap<_, _> = expression
+        .slots(db)
+        .iter()
+        .map(|t| t.0)
+        .zip(values)
+        .collect();
+    let mut result = None;
+    ruff_python_ast::helpers::any_over_expr(root, |expr| {
+        if NodeKey::from_node(expr) != expression.expression(db) {
+            return false;
+        }
+        let Some(leaves) = ReturnExpression::operands(db, Some(&env), builder.index, expr, |key| {
+            operands.get(&key).copied()
+        }) else {
+            return true;
+        };
+        if leaves.len() != count
+            || leaves.len() != operands.len()
+            || !leaves
+                .iter()
+                .map(|(k, _)| *k)
+                .eq(expression.slots(db).iter().map(|t| t.0))
+        {
+            return true;
+        }
+        let mut cache = ExpressionCache::default();
+        for (key, value) in leaves {
+            cache.entries.insert(
+                key,
+                ExpressionCacheEntries::Operand(ExpressionCacheEntry::Small(value)),
+            );
+        }
+        builder.expression_cache = Some(Rc::new(RefCell::new(cache)));
+        let out = builder.infer_expression(expr, TypeContext::default());
+        if out.truth_operand(db, &env)
+            && operands
+                .iter()
+                .all(|(k, v)| builder.expressions.get(*k) == Some(v))
+        {
+            result = Some(out);
+        }
+        true
+    });
+    let ctx = builder.context.finish_uncompacted();
+    let out = result?;
+    if ctx.has_failed_call
+        || ctx.has_invalid_type_form
+        || (out == Type::Never && !ctx.diagnostics.is_empty())
+    {
+        return None;
+    }
+    // A finite computation can have more results than either operand.
+    // Widen at the recursive position, never on that cardinality change.
+    Some(out)
 }

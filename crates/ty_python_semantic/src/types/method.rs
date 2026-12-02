@@ -147,7 +147,9 @@ impl<'db> BoundMethodType<'db> {
     ) -> Self {
         let func = self.func(db);
         // The function supplies the bound method's outer signature. Its receiver is a nested type.
-        let func = if type_mapping.without_bindings().is_some() {
+        let func = if type_mapping.without_bindings().is_some()
+            || matches!(type_mapping, TypeMapping::SubstituteStored(images) if !matches!(images.borrow().get(&func), Some(Type::Callable(_))))
+        {
             func.map_type(db, type_mapping, tcx, visitor)
         } else {
             func.apply_type_mapping_impl(db, type_mapping, tcx, visitor)

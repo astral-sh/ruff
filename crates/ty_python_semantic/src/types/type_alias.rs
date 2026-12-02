@@ -121,7 +121,7 @@ impl<'db> AliasCycleSummary<'db> {
                 .chain(intersection.negative(db))
                 .find_map(|&element| Self::collect(db, element, typevars, scope)),
             Type::Divergent(divergent)
-                if divergent.flags.contains(DivergentFlags::FROM_TYPE_ALIAS) =>
+                if divergent.flags().contains(DivergentFlags::FROM_TYPE_ALIAS) =>
             {
                 Some(ty)
             }
@@ -773,7 +773,7 @@ impl<'db> TypeAliasType<'db> {
     ) -> Type<'db> {
         let ty = Type::TypeAlias(self);
         match type_mapping {
-            TypeMapping::ApplyRecursiveSubstitution(_) => {
+            TypeMapping::SubstituteStored(_) | TypeMapping::ApplyRecursiveSubstitution(_) => {
                 Type::TypeAlias(self.map_stored_specialization(db, type_mapping, visitor))
             }
             TypeMapping::ApplySpecialization(ApplySpecialization::Single(

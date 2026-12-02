@@ -12,8 +12,8 @@ use itertools::Itertools;
 use super::class::ClassInstanceFlags;
 use super::protocol_class::{ProtocolInterface, ProtocolInterfaceView, StructuralMemberPriority};
 use super::{
-    BoundTypeVarIdentity, BoundTypeVarInstance, ClassType, DivergentType, KnownClass,
-    MaterializationKind, SubclassOfType, Type, TypeAliasType, TypeVarVariance,
+    BoundTypeVarIdentity, BoundTypeVarInstance, ClassType, KnownClass, MaterializationKind,
+    SubclassOfType, Type, TypeAliasType, TypeVarVariance,
 };
 use crate::place::PlaceAndQualifiers;
 use crate::types::constraints::projection::ProjectionError;
@@ -56,11 +56,8 @@ impl<'db> Type<'db> {
         matches!(
             self,
             Type::NominalInstance(NominalInstanceType(NominalInstanceInner::Object))
-                | Type::Divergent(DivergentType {
-                    materialization: Some(MaterializationKind::Top),
-                    ..
-                })
-        )
+        ) || matches!(self, Type::Divergent(d) if !d.is_return_estimate()
+            && matches!(d.materialization_kind(), Some(MaterializationKind::Top)))
     }
 
     pub(crate) fn instance(

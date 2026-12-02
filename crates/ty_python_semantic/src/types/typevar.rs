@@ -787,6 +787,7 @@ impl<'db> TypeVarInstance<'db> {
                     | DynamicType::UnknownGeneric(_)
                     | DynamicType::UnspecializedTypeVar
                     | DynamicType::UnknownLambdaParameter
+                    | DynamicType::UndeterminedReturn(_)
                     | DynamicType::InvalidConcatenateUnknown
                     | DynamicType::AmbiguousOverload => Parameters::unknown(),
                 },
@@ -1573,12 +1574,25 @@ impl<'db> BoundTypeVarInstance<'db> {
                 // typevar itself belongs to another context.
                 Type::TypeVar(self.freshen_with_mapping(db, identity, type_mapping, visitor))
             }),
+            TypeMapping::SubstituteStored(_)
+                if matches!(
+                    self.typevar(db)._bound_or_constraints(db),
+                    Some(TypeVarBoundOrConstraintsEvaluation::Eager(_))
+                ) =>
+            {
+                Type::TypeVar(self.apply_type_mapping_to_bound_or_constraints(
+                    db,
+                    type_mapping,
+                    visitor,
+                ))
+            }
             TypeMapping::Promote(..)
             | TypeMapping::ReplaceParameterDefaults
             | TypeMapping::BindLegacyTypevars(_)
             | TypeMapping::EagerExpansion
             | TypeMapping::GeneralizeLocalTypes(_)
             | TypeMapping::RescopeReturnCallables(_)
+            | TypeMapping::SubstituteStored(_)
             | TypeMapping::ApplyRecursiveSubstitution(_) => Type::TypeVar(self),
             TypeMapping::Materialize(materialization_kind) => {
                 if visitor.materialize_typevar_bounds_and_defaults {
