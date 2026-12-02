@@ -1181,7 +1181,11 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
             .calculate_source_orders(self.source_order)
             .into_iter()
             .fold(None, |source_order, constraint| {
-                if storage.constraint_mentions_typevars(db, constraint.into_inner(), to_remove) {
+                if storage.support_mentions_typevars(
+                    db,
+                    storage.constraint_support(constraint.into_inner()),
+                    to_remove,
+                ) {
                     return source_order;
                 }
                 let constraint_source_order = storage.atomic_constraint_source_order(constraint);
@@ -2020,13 +2024,13 @@ impl<'db> ConstraintSetStorage<'db> {
         self.support_data(self.constraint_support_id(constraint))
     }
 
-    fn constraint_mentions_typevars(
+    fn support_mentions_typevars(
         &self,
         db: &'db dyn Db,
-        constraint: ConstraintId,
+        support: &Support,
         typevars: TypeVarSet<'db>,
     ) -> bool {
-        self.constraint_support(constraint)
+        support
             .iter()
             .any(|typevar| self.typevar_data(typevar).is_inferable(db, typevars))
     }
@@ -5340,8 +5344,8 @@ impl InteriorNode {
             // bound that mentions one of them. Removed constraints are still added to `path`, so
             // the sequent map can propagate any derived constraints that do not mention the
             // quantified typevars.
-            &mut |storage: &ConstraintSetStorage<'_>, constraint| {
-                storage.constraint_mentions_typevars(db, constraint, bound_typevars)
+            &mut |storage: &ConstraintSetStorage<'_>, support: &Support| {
+                storage.support_mentions_typevars(db, support, bound_typevars)
             },
         )
         .continue_ok()
@@ -5359,7 +5363,7 @@ impl InteriorNode {
         should_remove: F,
     ) -> ControlFlow<ProjectionError, Projection<'db>>
     where
-        F: FnMut(&ConstraintSetStorage<'_>, ConstraintId) -> bool,
+        F: FnMut(&ConstraintSetStorage<'_>, &Support) -> bool,
     {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         enum Disposition {
@@ -5374,7 +5378,7 @@ impl InteriorNode {
 
         impl<F> PathVisitor for AbstractVisitor<'_, F>
         where
-            F: FnMut(&ConstraintSetStorage<'_>, ConstraintId) -> bool,
+            F: FnMut(&ConstraintSetStorage<'_>, &Support) -> bool,
         {
             type Result = (NodeId, Option<SourceOrderId>);
             type Interior = (Disposition, ConstraintId);
@@ -5419,7 +5423,8 @@ impl InteriorNode {
                 interior: InteriorNode,
             ) -> ControlFlow<Self::Break, Self::Interior> {
                 let interior = storage.interior_node_data(interior.node());
-                let disposition = if (self.should_remove)(storage, interior.constraint) {
+                let support = storage.constraint_support(interior.constraint);
+                let disposition = if (self.should_remove)(storage, support) {
                     Disposition::Remove
                 } else {
                     Disposition::Keep
@@ -5427,30 +5432,50 @@ impl InteriorNode {
                 ControlFlow::Continue((disposition, interior.constraint))
             }
 
-            fn visit_edge<'db>(
+            fn retain_diagram(&mut self, storage: &ConstraintSetStorage<'_>, node: NodeId) -> bool {
+                // If C does not mention X, then ∃X. (P ∧ C) = (∃X. P) ∧ C. Enumerating
+                // all satisfying paths through C here can take exponential time.
+                storage.node_support(node).is_some_and(|support| {
+                    support.is_complete() && !(self.should_remove)(storage, support)
+                })
+            }
+
+            fn visit_edge(
                 &mut self,
-                _db: &'db dyn Db,
-                storage: &mut ConstraintSetStorage<'db>,
+                storage: &mut ConstraintSetStorage<'_>,
                 interior: &Self::Interior,
                 subtree: Self::Result,
                 path: &PathAssignments,
                 new_range: Range<usize>,
+                retained: &[usize],
             ) -> ControlFlow<Self::Break, Self::Result> {
+                let (mut result, mut result_source_order) = subtree;
+                // Either premise could be projected away, even when we keep this edge's
+                // constraint. Attach the conclusion where both premises hold.
+                for &index in retained {
+                    let (diagram, _, atoms) = path.implied_diagram(index);
+                    result = continue_if_ok(result.and(storage, diagram, self.construction))?;
+                    for &atom in atoms {
+                        let order = storage.atomic_constraint_source_order(atom);
+                        result_source_order =
+                            storage.ordered_source_order(result_source_order, Some(order));
+                    }
+                }
                 let (disposition, _) = interior;
                 match disposition {
-                    // If we are keeping this node, we don't need to add any derived facts to the
-                    // result; we can always re-derive them later.
-                    Disposition::Keep => ControlFlow::Continue(subtree),
+                    // We can re-derive the individual assignments when keeping this node.
+                    Disposition::Keep => ControlFlow::Continue((result, result_source_order)),
 
                     // If we are removing this node, we have to check if there are any derived facts
                     // that depend on the constraint we're about to remove. If so, we need to
                     // "remember" them by AND-ing them in with the corresponding branch.
                     Disposition::Remove => {
-                        let (mut result, mut result_source_order) = subtree;
                         for (assignment, _) in &path.assignments[new_range] {
                             // Don't add back any derived facts if they are ones that we would have
                             // removed!
-                            if (self.should_remove)(storage, assignment.constraint().into_inner()) {
+                            let support =
+                                storage.constraint_support(assignment.constraint().into_inner());
+                            if (self.should_remove)(storage, support) {
                                 continue;
                             }
                             let (assignment, assignment_source_order) =
@@ -5862,17 +5887,20 @@ trait PathVisitor {
         interior_node: InteriorNode,
     ) -> ControlFlow<Self::Break, Self::Interior>;
 
+    /// Whether to pass an implied diagram intact to `visit_edge` instead of walking its paths.
+    fn retain_diagram(&mut self, storage: &ConstraintSetStorage<'_>, node: NodeId) -> bool;
+
     /// Called once for each edge in the BDD. You are given the [`Result`][Self::Result] value
     /// of the subtree that the edge points to, as well as the origin and derived assignments that
-    /// are added by the edge.
-    fn visit_edge<'db>(
+    /// are added by the edge. `retained` indexes the implied diagrams that were kept intact.
+    fn visit_edge(
         &mut self,
-        db: &'db dyn Db,
-        storage: &mut ConstraintSetStorage<'db>,
+        storage: &mut ConstraintSetStorage<'_>,
         interior_value: &Self::Interior,
         subtree: Self::Result,
         path: &PathAssignments,
         new_range: Range<usize>,
+        retained: &[usize],
     ) -> ControlFlow<Self::Break, Self::Result>;
 
     /// Called on the way back up as we leave each interior node in the BDD. Combines the

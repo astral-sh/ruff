@@ -8,6 +8,7 @@ use std::ops::{ControlFlow, Range};
 use indexmap::map::Entry;
 use itertools::Itertools;
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use ruff_index::{IndexVec, newtype_index};
 
@@ -434,32 +435,36 @@ impl PathAssignments {
                         |storage, path, extension| {
                             let Some(PathExtension {
                                 assignments,
-                                mut diagrams,
+                                diagrams,
                             }) = extension
                             else {
                                 return visitor.visit_impossible(db, storage, path);
                             };
-                            // Project each conclusion while its premises are still on the path.
+                            let mut retained = SmallVec::<[_; 1]>::new();
+                            let mut pending = SmallVec::<[_; 1]>::new();
+                            if child != ALWAYS_FALSE {
+                                for index in diagrams {
+                                    path.seed_implied_diagram(index);
+                                    let (node, fuel, _) = path.implied_diagram(index);
+                                    if visitor.retain_diagram(storage, node) {
+                                        retained.push(index);
+                                    } else {
+                                        pending.push((node, Some(fuel)));
+                                    }
+                                }
+                            }
                             // Each satisfying alternative resumes the remaining diagrams and
                             // finally the original child.
                             let mut rest;
-                            let (next, fuel, remaining) = if let Some(first) = diagrams.next()
-                                && child != ALWAYS_FALSE
-                            {
-                                for index in first..diagrams.end {
-                                    path.seed_implied_diagram(index);
-                                }
-                                rest = remaining.to_vec();
-                                rest.push((child, derived_fuel));
-                                rest.extend(diagrams.rev().map(|index| {
-                                    let (node, fuel, _) = path.implied_diagram(index);
-                                    (node, Some(fuel))
-                                }));
-                                let (node, fuel, _) = path.implied_diagram(first);
-                                (node, Some(fuel), rest.as_slice())
-                            } else {
-                                (child, derived_fuel, remaining)
-                            };
+                            let (next, fuel, remaining) =
+                                if let Some((&(node, fuel), others)) = pending.split_first() {
+                                    rest = remaining.to_vec();
+                                    rest.push((child, derived_fuel));
+                                    rest.extend(others.iter().rev());
+                                    (node, fuel, rest.as_slice())
+                                } else {
+                                    (child, derived_fuel, remaining)
+                                };
                             let subtree = path.visit(
                                 db,
                                 env,
@@ -472,12 +477,12 @@ impl PathAssignments {
                                 remaining,
                             )?;
                             visitor.visit_edge(
-                                db,
                                 storage,
                                 &interior_value,
                                 subtree,
                                 path,
                                 assignments,
+                                &retained,
                             )
                         },
                     )
