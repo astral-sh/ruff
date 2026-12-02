@@ -1231,15 +1231,16 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 Type::unknown()
             }
 
-            // =================================================================================
-            // Branches where we probably should emit diagnostics in some context, but don't yet
-            // =================================================================================
-            // TODO: When this case is implemented and the `todo!` usage
-            // is removed, consider adding `todo = "warn"` to the Clippy
-            // lint configuration in `Cargo.toml`. At time of writing,
-            // 2025-08-22, this was the only usage of `todo!` in ruff/ty.
-            // ---AG
-            ast::Expr::IpyEscapeCommand(_) => todo!("Implement Ipy escape command support"),
+            ast::Expr::IpyEscapeCommand(_) => {
+                self.report_invalid_type_expression(
+                    expression,
+                    format_args!(
+                        "IPython escape commands are not allowed in {}s",
+                        self.type_expression_context()
+                    ),
+                );
+                Type::unknown()
+            }
 
             ast::Expr::EllipsisLiteral(_) => {
                 self.report_invalid_type_expression(
