@@ -246,7 +246,7 @@
 //! [`SemanticIndexBuilder`](crate::builder::SemanticIndexBuilder), e.g. where it
 //! visits a `StmtIf` node.
 
-use bitvec::prelude::{BitSlice, BitVec};
+use bitvec::slice::BitSlice;
 use hashbrown::hash_table::Entry;
 use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
 use std::ops::Index;
@@ -268,11 +268,13 @@ use crate::narrowing_constraints::{
     ConstraintKey, NarrowingConstraints, NarrowingConstraintsBuilder, ScopedNarrowingConstraint,
 };
 use crate::place::{PlaceExprRef, ScopedPlaceId};
-use crate::predicate::{PredicateOrLiteral, Predicates, PredicatesBuilder, ScopedPredicateId};
+use crate::predicate::{
+    Predicate, PredicateNode, PredicateOrLiteral, Predicates, PredicatesBuilder, ScopedPredicateId,
+};
 use crate::reachability_constraints::{
     ReachabilityConstraints, ReachabilityConstraintsBuilder, ScopedReachabilityConstraintId,
 };
-use crate::scope::{FileScopeId, ScopeKind, ScopeLaziness};
+use crate::scope::{FileScopeId, ScopeId, ScopeKind, ScopeLaziness};
 use crate::symbol::ScopedSymbolId;
 use crate::use_def::place_state::{
     Bindings, Declarations, EnclosingSnapshot, LiveBindingsIterator, LiveDeclaration,
@@ -286,7 +288,9 @@ mod exception_checkpoint;
 mod place_state;
 
 pub(super) use exception_checkpoint::ExceptionCheckpointKey;
-use exception_checkpoint::{ExceptionCheckpointSnapshot, ExceptionCheckpointState};
+use exception_checkpoint::{
+    CheckpointCoverage, ExceptionCheckpointSnapshot, ExceptionCheckpointState,
+};
 pub use place_state::LiveBinding;
 pub use place_state::ScopedDefinitionId;
 pub(super) use place_state::{FutureDefinitions, PreviousDefinitions};
@@ -2450,24 +2454,12 @@ impl PendingPlaceState {
             && self.narrowing == other.narrowing
             && Rc::ptr_eq(&self.state, &other.state)
     }
-}
 
-/// A new place needs a merge. Places beyond the incoming snapshot are
-/// undefined on both paths and are implicitly covered.
-fn covered_places<I: Idx>(
-    incoming: &IndexVec<I, PendingPlaceState>,
-    earlier: &IndexVec<I, PendingPlaceState>,
-) -> BitVec {
-    let mut result = BitVec::repeat(true, incoming.len());
-    for (place, new) in incoming.iter_enumerated() {
-        if earlier
-            .get(place)
-            .is_none_or(|old| !new.shares_state_with(old))
-        {
-            result.set(place.index(), false);
-        }
+    /// Start accumulating new constraints at the join after an eager merge.
+    fn resume_at(&mut self, joined: PendingReachabilityId) {
+        self.reachability = joined;
+        self.narrowing = joined;
     }
-    result
 }
 
 fn pending_place_state_mut<'a>(
@@ -2494,11 +2486,11 @@ impl PendingReachability {
     /// Creates the pending path after a merge and locates the last fork of the incoming path.
     fn branch_to_merge(
         &mut self,
-        reachability: ScopedReachabilityConstraintId,
-        tip: PendingReachabilityId,
+        snapshot: &FlowSnapshot,
         scope_reachability: ScopedReachabilityConstraintId,
         narrowing: &mut NarrowingConstraintsBuilder,
     ) -> PendingBranch {
+        let tip = snapshot.pending_reachability;
         let (common_ancestor, has_narrowing) = self.common_ancestor(self.current, tip);
         let mut last_fork = tip;
         while last_fork != common_ancestor
@@ -2551,7 +2543,7 @@ impl PendingReachability {
             })
         };
         PendingBranch {
-            reachability,
+            reachability: snapshot.reachability,
             tip,
             joined,
             last_fork,
@@ -2595,9 +2587,9 @@ impl PendingReachability {
 
     /// Merges an alternative branch's place states into the current control-flow path.
     ///
-    /// States shared by both branches only need their path constraints merged. States that differ
-    /// are materialized before their bindings and declarations are merged, while places absent
-    /// from the alternative branch are treated as undefined on that path.
+    /// Shared states can stay pending. For other places, merge the incoming bindings and
+    /// declarations unless an earlier exception checkpoint already covers them. A place
+    /// absent from the incoming branch is undefined on that path.
     fn merge_place_states<I: Idx>(
         &mut self,
         current_states: &mut IndexVec<I, PendingPlaceState>,
@@ -2621,24 +2613,25 @@ impl PendingReachability {
                 continue;
             }
 
-            // An earlier checkpoint exposed this state before the incoming
-            // path restricted it. Its contribution is already in the union.
-            // Preserve pending gates on the destination and start recording
-            // new gates there at the join, as for an ordinary eager merge.
-            if covered.is_some_and(|flags| flags.get(index).is_none_or(|flag| *flag))
+            // An earlier checkpoint already contributed this place to the union.
+            // Place tables only grow, so a place beyond the incoming mask was
+            // undefined at both checkpoints and is also covered.
+            if let Some(covered) = covered
+                && covered.get(index).is_none_or(|bit| *bit)
                 && !reachability_constraints.is_saturated()
                 && !narrowing_constraints.is_saturated()
             {
+                // Keep the destination's pending constraints before resuming at the join.
                 self.materialize_ref(
                     current,
                     self.current,
                     narrowing_constraints,
                     reachability_constraints,
                 );
-                current.reachability = branch.joined;
-                current.narrowing = branch.joined;
+                current.resume_at(branch.joined);
                 continue;
             }
+
             let Some(mut branch_state) = incoming else {
                 let state = self.materialize(
                     current,
@@ -2651,8 +2644,7 @@ impl PendingReachability {
                     narrowing_constraints,
                     reachability_constraints,
                 );
-                current.reachability = branch.joined;
-                current.narrowing = branch.joined;
+                current.resume_at(branch.joined);
                 continue;
             };
 
@@ -2675,8 +2667,7 @@ impl PendingReachability {
                 && inputs == previous
             {
                 Rc::make_mut(&mut current.state).set_singleton_constraints(merged);
-                current.reachability = branch.joined;
-                current.narrowing = branch.joined;
+                current.resume_at(branch.joined);
                 continue;
             }
 
@@ -2706,8 +2697,7 @@ impl PendingReachability {
                     reachability_constraints,
                 );
             }
-            current.reachability = branch.joined;
-            current.narrowing = branch.joined;
+            current.resume_at(branch.joined);
         }
     }
 }
@@ -2798,9 +2788,8 @@ pub(super) struct UseDefMapBuilder<'db> {
     /// Loop headers reserved before walking a loop and populated afterward.
     loop_headers: IndexVec<LoopHeaderId, LoopHeader>,
 
-    /// A context manager may suppress an exception on an otherwise
-    /// terminal path through a finally suite in this scope.
-    pub(super) has_deferred_terminal_path: bool,
+    /// Whether this scope has a predicate distinguishing normal and terminal paths through `finally`.
+    has_finally_terminal_predicate: bool,
 
     /// Is this a class scope?
     is_class_scope: bool,
@@ -2835,7 +2824,7 @@ impl<'db> UseDefMapBuilder<'db> {
             reachable_symbol_definitions: IndexVec::new(),
             enclosing_snapshots: EnclosingSnapshots::default(),
             loop_headers: IndexVec::new(),
-            has_deferred_terminal_path: false,
+            has_finally_terminal_predicate: false,
             is_class_scope: scope_kind.is_class(),
             reachability_narrowing_enabled: matches!(
                 scope_kind,
@@ -3006,6 +2995,38 @@ impl<'db> UseDefMapBuilder<'db> {
             PredicateOrLiteral::Literal(true) => ScopedPredicateId::ALWAYS_TRUE,
             PredicateOrLiteral::Literal(false) => ScopedPredicateId::ALWAYS_FALSE,
         }
+    }
+
+    /// Adds a predicate that holds when no normal path reaches the `finally` suite.
+    pub(super) fn add_finally_terminal_predicate(
+        &mut self,
+        scope: ScopeId<'db>,
+    ) -> ScopedPredicateId {
+        // A deferred terminal path can reach `finally` even when the normal path cannot.
+        // Once we introduce this predicate, keep both paths' narrowing constraints
+        // when merging exception checkpoints in this scope.
+        self.has_finally_terminal_predicate = true;
+        let continuation = self.reachability;
+        self.reachability_constraints.mark_used(continuation);
+        self.predicates.add_predicate(Predicate {
+            node: PredicateNode::FinallyNormalPathImpossible {
+                scope,
+                continuation,
+            },
+            is_positive: true,
+        })
+    }
+
+    /// Splits the exit from `finally`, returning the terminal path and resuming the normal path.
+    pub(super) fn split_finally_paths(&mut self, predicate: ScopedPredicateId) -> FlowSnapshot {
+        let exit = self.snapshot();
+        let terminal = self.record_call_gate(predicate);
+        let terminal_exit = self.restore(exit);
+
+        let reachability = self.reachability_constraints.add_not_constraint(terminal);
+        let narrowing = self.narrowing_constraints.add_negated_atom(predicate);
+        self.record_call_constraints(reachability, narrowing);
+        terminal_exit
     }
 
     /// Records a narrowing constraint for only the specified places.
@@ -3309,11 +3330,25 @@ impl<'db> UseDefMapBuilder<'db> {
         self.record_reachability_constraint_impl(reachability_constraint, narrowing_constraint);
     }
 
-    /// Records a reachability predicate and its corresponding narrowing gate together.
+    /// Restricts this path to the given call outcome and returns its reachability constraint.
+    /// This also handles exception suppression and the resulting paths through `finally`.
+    ///
+    /// Track calls separately from `checkpoint_flow` so successive calls with unchanged
+    /// bindings can share an exception checkpoint.
     ///
     /// Reachability is materialized when a place is used, while the narrowing gate remains pending
     /// until that place is changed or merged.
-    pub(super) fn record_non_terminal_call_constraints(
+    pub(super) fn record_call_gate(
+        &mut self,
+        predicate: ScopedPredicateId,
+    ) -> ScopedReachabilityConstraintId {
+        let reachability = self.reachability_constraints.add_atom(predicate);
+        let narrowing = self.narrowing_constraints.add_atom(predicate);
+        self.record_call_constraints(reachability, narrowing);
+        reachability
+    }
+
+    fn record_call_constraints(
         &mut self,
         reachability_constraint: ScopedReachabilityConstraintId,
         narrowing_constraint: ScopedNarrowingConstraint,
@@ -3800,84 +3835,52 @@ impl<'db> UseDefMapBuilder<'db> {
         previous
     }
 
-    /// Resumes the first checkpoint and merges successive ones in source order.
-    /// Returns the normal exit state when the suite can raise.
-    ///
-    /// Deferred terminal paths through `finally` have extra narrowing
-    /// predicates. Merge those paths normally, in their original order.
+    /// Enters the exceptional path and returns the normal exit of the `try` or `with` suite.
+    /// With no checkpoints, leaves the current state unchanged and returns `None`.
     pub(super) fn merge_exception_checkpoints(
         &mut self,
         snapshots: Vec<FlowSnapshot>,
     ) -> Option<FlowSnapshot> {
-        // A checkpoint on an ancestor of the pending path already exposes
-        // unchanged places to this handler. An intervening condition or call
-        // can only restrict their visibility. A sibling checkpoint supplies
-        // no such guarantee, even if the two snapshots share storage.
-        //
-        // Once either arena fills, no later merge can use coverage. We also
-        // check each place because an arena can fill during the merge.
-        if snapshots.len() <= 1
-            || self.has_deferred_terminal_path
+        let mut snapshots = snapshots.into_iter();
+        let first = snapshots.next()?;
+        let rest = snapshots.as_slice();
+
+        // Once either arena fills, no later merge can use coverage. An arena can
+        // also fill during a merge, so we recheck saturation for each place.
+        if rest.is_empty()
+            || self.has_finally_terminal_predicate
             || self.reachability_constraints.is_saturated()
             || self.narrowing_constraints.is_saturated()
         {
-            let mut snapshots = snapshots.into_iter();
-            let normal = self.restore(snapshots.next()?);
+            let normal_exit = self.restore(first);
             for snapshot in snapshots {
                 self.merge(snapshot);
             }
-            return Some(normal);
+            return Some(normal_exit);
         }
-        let mut ancestors = FxHashMap::default();
-        let mut coverage = Vec::with_capacity(snapshots.len() - 1);
-        let first = &snapshots[0];
-        ancestors.insert(first.pending_reachability, first);
-        let mut earliest = first.pending_reachability;
-        for snapshot in &snapshots[1..] {
-            let mut cursor = snapshot.pending_reachability;
-            // Parents have smaller IDs. Stop before scanning the prefix that
-            // precedes every checkpoint in this handler.
-            let prior = loop {
-                if cursor.index() < earliest.index() {
-                    break None;
-                }
-                if let Some(&prior) = ancestors.get(&cursor) {
-                    break (prior.reachability != ScopedReachabilityConstraintId::ALWAYS_FALSE)
-                        .then_some(prior);
-                }
-                let parent = self.pending_reachability.constraints[cursor].parent;
-                if cursor == parent {
-                    break None;
-                }
-                cursor = parent;
-            };
-            coverage.push(prior.map(|prior| {
-                (
-                    covered_places(&snapshot.symbol_states, &prior.symbol_states),
-                    covered_places(&snapshot.member_states, &prior.member_states),
-                )
-            }));
-            if snapshot.pending_reachability.index() < earliest.index() {
-                earliest = snapshot.pending_reachability;
-            }
-            ancestors.insert(snapshot.pending_reachability, snapshot);
-        }
-        let mut snapshots = snapshots.into_iter();
-        let normal = self.restore(snapshots.next()?);
+
+        // Compare the original snapshots before consuming them in source order.
+        // Keeping only the masks lets the merges take ownership of the place states.
+        let coverage = self.pending_reachability.checkpoint_coverage(&first, rest);
+        let normal_exit = self.restore(first);
         for (snapshot, covered) in snapshots.zip(coverage) {
-            self.merge_inner(snapshot, covered.as_ref());
+            self.merge_with_coverage(snapshot, covered.as_ref());
         }
-        Some(normal)
+        Some(normal_exit)
     }
 
     /// Merge the given snapshot into the current state, reflecting that we might have taken either
     /// path to get here. The new state for each place should include definitions from both the
     /// prior state and the snapshot.
     pub(super) fn merge(&mut self, snapshot: FlowSnapshot) {
-        self.merge_inner(snapshot, None);
+        self.merge_with_coverage(snapshot, None);
     }
 
-    fn merge_inner(&mut self, snapshot: FlowSnapshot, covered: Option<&(BitVec, BitVec)>) {
+    fn merge_with_coverage(
+        &mut self,
+        snapshot: FlowSnapshot,
+        covered: Option<&CheckpointCoverage>,
+    ) {
         // As an optimization, if we know statically that either of the snapshots is always
         // unreachable, we can leave it out of the merged result entirely. Note that we cannot
         // perform any type inference at this point, so this is largely limited to unreachability
@@ -3885,7 +3888,7 @@ impl<'db> UseDefMapBuilder<'db> {
         // we will include the flow in the merged result; the reachability constraints of its
         // bindings will include this reachability condition, so that later during type inference,
         // we can determine whether any particular binding is non-visible due to unreachability.
-        if snapshot.reachability == ScopedReachabilityConstraintId::ALWAYS_FALSE {
+        if snapshot.is_always_unreachable() {
             return;
         }
         if self.reachability == ScopedReachabilityConstraintId::ALWAYS_FALSE {
@@ -3905,15 +3908,14 @@ impl<'db> UseDefMapBuilder<'db> {
             .reachability_constraints
             .add_or_constraint(self.reachability, snapshot.reachability);
         let branch = self.pending_reachability.branch_to_merge(
-            snapshot.reachability,
-            snapshot.pending_reachability,
+            &snapshot,
             self.reachability,
             &mut self.narrowing_constraints,
         );
         self.pending_reachability.merge_place_states(
             &mut self.symbol_states,
             snapshot.symbol_states,
-            covered.map(|c| c.0.as_bitslice()),
+            covered.map(|coverage| coverage.symbols.as_bitslice()),
             branch,
             &mut self.narrowing_constraints,
             &mut self.reachability_constraints,
@@ -3922,7 +3924,7 @@ impl<'db> UseDefMapBuilder<'db> {
             self.pending_reachability.merge_place_states(
                 &mut self.member_states,
                 snapshot.member_states,
-                covered.map(|c| c.1.as_bitslice()),
+                covered.map(|coverage| coverage.members.as_bitslice()),
                 branch,
                 &mut self.narrowing_constraints,
                 &mut self.reachability_constraints,

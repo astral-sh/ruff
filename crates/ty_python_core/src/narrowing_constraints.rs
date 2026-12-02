@@ -267,7 +267,7 @@ impl NarrowingConstraintsBuilder {
         if let Some(cached) = self.interiors.find(&node) {
             return cached;
         }
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
+        if self.is_saturated() {
             return ALWAYS_TRUE;
         }
 
@@ -300,7 +300,7 @@ impl NarrowingConstraintsBuilder {
         a: ScopedNarrowingConstraint,
         b: ScopedNarrowingConstraint,
     ) -> ScopedNarrowingConstraint {
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
+        if self.is_saturated() {
             return ALWAYS_TRUE;
         }
 
@@ -367,7 +367,7 @@ impl NarrowingConstraintsBuilder {
         a: ScopedNarrowingConstraint,
         b: ScopedNarrowingConstraint,
     ) -> ScopedNarrowingConstraint {
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
+        if self.is_saturated() {
             // A conjunction implies either operand. Keep the more recently interned one
             // so a new check can still narrow a binding after a complex merge.
             return b;
