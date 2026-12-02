@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 
 use ruff_db::diagnostic::LintName;
 use ty_python_semantic::default_lint_registry;
-use ty_python_semantic::lint::{FixAvailability, LintId, LintStatus};
+use ty_python_semantic::lint::{FixAvailability, FixSafety, LintId, LintStatus};
 
 use crate::ROOT_DIR;
 use crate::generate_all::{Mode, REGENERATE_ALL_COMMAND, generated_file_diff};
@@ -151,23 +151,32 @@ fn write_rule(output: &mut String, lint: LintId, aliases: &FxHashMap<LintId, Vec
         }
     };
 
-    let fix_text = match lint.fix_availability() {
+    let fix_section = match lint.fix_availability() {
         FixAvailability::Never => None,
-        FixAvailability::Sometimes(applicability) => Some(("sometimes", applicability)),
-        FixAvailability::Always(applicability) => Some(("always", applicability)),
-    }
-    .map_or_default(|(frequency, applicability)| {
-        if applicability.is_safe() {
-            format!(
-                r#"<a href="../cli#ty-check--fix" title="`ty check --fix` applies this rule's fixes.">Fix {frequency} available</a> ·
-"#
-            )
-        } else {
-            format!(
-                r#"<a href="../../features/language-server#code-actions-and-refactorings" title="Editors offer this rule's fixes as quick fixes. `ty check --fix` doesn't apply them because they may change your code's behavior.">Unsafe fix {frequency} available</a> ·
-"#
-            )
+        FixAvailability::Sometimes(safety) => {
+            Some(("Some of this rule's diagnostics come with a fix.", safety))
         }
+        FixAvailability::Always(safety) => {
+            Some(("Every diagnostic from this rule comes with a fix.", safety))
+        }
+    }
+    .map_or_default(|(availability, safety)| {
+        const CHECK_FIX: &str = "[`ty check --fix`](./cli.md#ty-check--fix)";
+        const QUICK_FIXES: &str =
+            "[quick fixes](../features/language-server.md#code-actions-and-refactorings)";
+        let safety = match safety {
+            FixSafety::Safe => format!("These fixes are safe, so {CHECK_FIX} applies them."),
+            FixSafety::Unsafe => format!(
+                "These fixes are unsafe because they may change your code's behavior, so \
+                {CHECK_FIX} doesn't apply them. Editors offer them as {QUICK_FIXES}."
+            ),
+            FixSafety::Mixed => format!(
+                "Some of these fixes are safe, and {CHECK_FIX} applies them. Others are unsafe \
+                because they may change your code's behavior, so {CHECK_FIX} doesn't apply them. \
+                Editors offer both as {QUICK_FIXES}."
+            ),
+        };
+        format!("\n**Fix availability**\n\n{availability} {safety}\n")
     });
 
     let _ = writeln!(output, "## `{rule_name}`\n", rule_name = lint.name());
@@ -188,13 +197,13 @@ fn write_rule(output: &mut String, lint: LintId, aliases: &FxHashMap<LintId, Vec
         r#"<small>
 Default level: <a href="../../rules#rule-levels" title="This lint has a default level of '{level}'."><code>{level}</code></a> ·
 {status_text} ·
-{fix_text}<a href="https://github.com/astral-sh/ty/issues?q=sort%3Aupdated-desc%20is%3Aissue%20is%3Aopen%20{encoded_terms}" target="_blank">Related issues</a> ·
+<a href="https://github.com/astral-sh/ty/issues?q=sort%3Aupdated-desc%20is%3Aissue%20is%3Aopen%20{encoded_terms}" target="_blank">Related issues</a> ·
 <a href="https://github.com/astral-sh/ruff/blob/main/{file}#L{line}" target="_blank">View source</a>
 </small>
 
 
 {documentation}
-"#,
+{fix_section}"#,
         level = lint.default_level(),
         encoded_terms =
             url::form_urlencoded::byte_serialize(search_terms.as_bytes()).collect::<String>(),

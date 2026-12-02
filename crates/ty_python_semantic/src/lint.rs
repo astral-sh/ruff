@@ -173,11 +173,10 @@ pub const fn lint_metadata_defaults(status: LintStatus) -> LintMetadata {
 /// Whether a lint's diagnostics come with a fix.
 ///
 /// The mdtest suite checks every diagnostic against its lint's declared availability, so a lint
-/// that starts or stops offering fixes needs to update its declaration.
+/// that starts or stops offering fixes, or changes how safe they are, needs to update its
+/// declaration.
 ///
-/// The [`Applicability`] is the most applicable fix the lint can offer. `ty check --fix` only
-/// applies [`Applicability::Safe`] fixes, while editors offer both safe and unsafe fixes as quick
-/// fixes. Display-only fixes are never applied and don't count as fixes, so a lint that only offers
+/// Display-only fixes are never applied and don't count as fixes, so a lint that only offers
 /// those is [`FixAvailability::Never`].
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum FixAvailability {
@@ -185,10 +184,41 @@ pub enum FixAvailability {
     Never,
 
     /// Some diagnostics of this lint come with a fix.
-    Sometimes(Applicability),
+    Sometimes(FixSafety),
 
     /// Every diagnostic of this lint comes with a fix.
-    Always(Applicability),
+    Always(FixSafety),
+}
+
+/// Whether a lint's fixes are safe.
+///
+/// `ty check --fix` only applies [`Applicability::Safe`] fixes. Editors offer both safe and
+/// unsafe fixes as quick fixes.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum FixSafety {
+    /// Every fix is [`Applicability::Safe`].
+    Safe,
+
+    /// Every fix is [`Applicability::Unsafe`].
+    Unsafe,
+
+    /// Some fixes are [`Applicability::Safe`] and others are [`Applicability::Unsafe`].
+    ///
+    /// For example, removing an unused `# ty: ignore` comment is usually safe, but it's unsafe
+    /// when it would turn a following comment like `# fmt: off` into an own-line comment.
+    Mixed,
+}
+
+impl FixSafety {
+    /// Returns `true` if a lint with this fix safety can offer a fix with the given
+    /// applicability.
+    pub fn allows(self, applicability: Applicability) -> bool {
+        match self {
+            FixSafety::Safe => applicability.is_safe(),
+            FixSafety::Unsafe => applicability.is_unsafe(),
+            FixSafety::Mixed => applicability.is_safe() || applicability.is_unsafe(),
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug)]

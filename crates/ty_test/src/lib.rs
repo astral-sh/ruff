@@ -517,8 +517,8 @@ fn check_fix_availability(
 
         let is_consistent = match declared {
             FixAvailability::Never => fix.is_none(),
-            FixAvailability::Sometimes(best) => fix.is_none_or(|fix| fix <= best),
-            FixAvailability::Always(best) => fix.is_some_and(|fix| fix <= best),
+            FixAvailability::Sometimes(safety) => fix.is_none_or(|fix| safety.allows(fix)),
+            FixAvailability::Always(safety) => fix.is_some_and(|fix| safety.allows(fix)),
         };
         if is_consistent {
             continue;

@@ -1,12 +1,11 @@
 use ruff_db::parsed::parsed_string_annotation;
 use ruff_db::source::source_text;
-use ruff_diagnostics::Applicability;
 use ruff_python_ast::{self as ast, ModExpression, StringFlags};
 use ruff_python_parser::{ParseError, ParseErrorType, Parsed};
 use ruff_text_size::Ranged;
 
 use crate::declare_lint;
-use crate::lint::{FixAvailability, Level, LintStatus};
+use crate::lint::{FixAvailability, FixSafety, Level, LintStatus};
 use crate::types::diagnostic::autofix_with_literal;
 use crate::types::infer::InferenceFlags;
 
@@ -35,7 +34,7 @@ declare_lint! {
     pub(crate) static INVALID_SYNTAX_IN_FORWARD_ANNOTATION = {
         summary: "detects invalid syntax in forward annotations",
         status: LintStatus::stable("0.0.1-alpha.1"),
-        fix_availability: FixAvailability::Sometimes(Applicability::Unsafe),
+        fix_availability: FixAvailability::Sometimes(FixSafety::Unsafe),
         default_level: Level::Error,
     }
 }
