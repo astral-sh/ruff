@@ -1304,6 +1304,56 @@ def upper_bounds[T, U]() -> None:
     static_assert(not (limited & domain))
 ```
 
+## Bounds equivalent to `object` or `Never`
+
+Every type satisfies an upper bound equivalent to `object` or a lower bound equivalent to `Never`.
+We still use the original bound when inferring a specialization.
+
+```py
+from typing import Never, Protocol
+from ty_extensions import Not, static_assert
+from ty_extensions._internal import ConstraintSet
+
+type Top = object
+type Bottom = Never
+type NonInt = Not[int]
+
+class HasStr(Protocol):
+    def __str__(self) -> str: ...
+
+class HasLen(Protocol):
+    def __len__(self) -> int: ...
+
+def bounds[T]() -> None:
+    upper = ConstraintSet.upper_bound(T, Top)
+    static_assert(upper)
+    reveal_type(upper.solutions_for(T, inferable=tuple[T]))  # revealed: tuple[Solution[T=Top]]
+
+    static_assert(ConstraintSet.lower_bound(Bottom, T))
+    static_assert(ConstraintSet.upper_bound(T, int | NonInt))
+    static_assert(ConstraintSet.upper_bound(T, HasStr))
+    static_assert(not ConstraintSet.upper_bound(T, HasLen))
+```
+
+Either list can determine `V` in the call below. The first alternative requires both `T ≤ Top` and
+`T ≤ object`. Both hold for every `T`, regardless of which union member we check first.
+
+```py
+def pick[V](
+    row: tuple[Top, object, list[V], object] | tuple[object, object, object, list[V]],
+) -> list[V]:
+    raise NotImplementedError
+
+def check[T](
+    forward: tuple[T, int, list[str], list[int]] | tuple[int, T, list[str], list[int]],
+    backward: tuple[int, T, list[str], list[int]] | tuple[T, int, list[str], list[int]],
+) -> None:
+    reveal_type(pick(forward))  # revealed: list[str] | list[int]
+    result = pick(backward)
+    reveal_type(result)  # revealed: list[str] | list[int]
+    result.append(42)  # error: [invalid-argument-type]
+```
+
 ## Satisfiability with inferable typevars
 
 Satisfiability checks validate the inferred lower and upper bounds of the given inferable type
