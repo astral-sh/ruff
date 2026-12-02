@@ -65,19 +65,12 @@ pub fn hints(db: &dyn Db, file: File) -> Vec<Hint> {
         .collect::<Vec<_>>();
 
     let source = source_text(db, file.file(db));
-    hints.reserve(unreachable.len());
-    for unreachable in unreachable.iter() {
-        let mut add_hint = |range| {
-            hints.push(Hint {
-                range,
-                kind: HintKind::UnreachableCode(unreachable.kind),
-            });
-        };
-
-        if let Some(notebook) = source.as_notebook() {
-            // An LSP diagnostic belongs to one cell. Unreachable statements can be
-            // merged across cells, so report each cell's actual contents separately.
-            let offsets = notebook.cell_offsets();
+    if let Some(notebook) = source.as_notebook() {
+        // An LSP diagnostic belongs to one cell. Unreachable statements can be
+        // merged across cells, so report each cell's actual contents separately.
+        let offsets = notebook.cell_offsets();
+        hints.reserve(unreachable.len());
+        for unreachable in unreachable.iter() {
             let first_cell = offsets
                 .partition_point(|offset| *offset <= unreachable.range.start())
                 .saturating_sub(1);
@@ -89,12 +82,18 @@ pub fn hints(db: &dyn Db, file: File) -> Vec<Hint> {
                 if let Some(range) = cell.intersect(unreachable.range)
                     && !range.is_empty()
                 {
-                    add_hint(range);
+                    hints.push(Hint {
+                        range,
+                        kind: HintKind::UnreachableCode(unreachable.kind),
+                    });
                 }
             }
-        } else {
-            add_hint(unreachable.range);
         }
+    } else {
+        hints.extend(unreachable.iter().map(|range| Hint {
+            range: range.range,
+            kind: HintKind::UnreachableCode(range.kind),
+        }));
     }
 
     hints.sort_unstable_by(|left, right| {
