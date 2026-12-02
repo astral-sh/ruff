@@ -64,3 +64,32 @@ hashed = (
     )
     .hex()
 )
+
+# Parenthesized expressions (https://github.com/astral-sh/ruff/issues/30424)
+digest = (
+    hashlib.sha256(b"hello")
+    .digest()
+).hex()
+
+(sha256().digest()).hex()
+((sha256().digest())).hex()
+(sha256()).digest().hex()
+(sha256().digest)().hex()
+(sha256().digest().hex)()
+(((sha256()).digest)().hex)()
+((sha256().digest()).hex())
+
+# Comments in deleted `.hex()` range should still produce an unsafe fix
+hashed_comment = (
+    sha512(b"some data")
+    .digest()
+    # comment before hex
+    .hex()
+)
+hashed_hex_comment = (
+    sha512(b"some data")
+    .digest()
+    .hex(
+        # comment inside hex
+    )
+)

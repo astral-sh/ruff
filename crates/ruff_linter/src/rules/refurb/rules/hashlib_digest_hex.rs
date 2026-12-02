@@ -1,6 +1,7 @@
 use ruff_diagnostics::Applicability;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{Expr, ExprAttribute, ExprCall};
+use ruff_python_ast::token::parenthesized_range;
+use ruff_python_ast::{Expr, ExprCall};
 use ruff_python_semantic::Modules;
 use ruff_text_size::{Ranged, TextRange};
 
@@ -31,7 +32,7 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// ```
 ///
 /// ## Fix safety
-/// This rule's fix is marked as safe, unless the expression contains comments.
+/// This rule's fix is marked as safe, unless the fix would delete comments.
 ///
 /// ## References
 /// - [Python documentation: `hashlib`](https://docs.python.org/3/library/hashlib.html)
@@ -62,30 +63,27 @@ pub(crate) fn hashlib_digest_hex(checker: &Checker, call: &ExprCall) {
         return;
     }
 
-    let Expr::Attribute(ExprAttribute { attr, value, .. }) = call.func.as_ref() else {
+    let Expr::Attribute(hex_attr) = call.func.as_ref() else {
         return;
     };
 
-    if attr.as_str() != "hex" {
+    if hex_attr.attr.as_str() != "hex" {
         return;
     }
 
-    let Expr::Call(ExprCall {
-        func, arguments, ..
-    }) = value.as_ref()
-    else {
+    let Expr::Call(digest_call) = hex_attr.value.as_ref() else {
         return;
     };
 
-    let Expr::Attribute(ExprAttribute { attr, value, .. }) = func.as_ref() else {
+    let Expr::Attribute(digest_attr) = digest_call.func.as_ref() else {
         return;
     };
 
-    if attr.as_str() != "digest" {
+    if digest_attr.attr.as_str() != "digest" {
         return;
     }
 
-    let Expr::Call(ExprCall { func, .. }) = value.as_ref() else {
+    let Expr::Call(ExprCall { func, .. }) = digest_attr.value.as_ref() else {
         return;
     };
 
@@ -116,19 +114,49 @@ pub(crate) fn hashlib_digest_hex(checker: &Checker, call: &ExprCall) {
         })
     {
         let mut diagnostic = checker.report_diagnostic(HashlibDigestHex, call.range());
-        if arguments.is_empty() {
-            let replacement_range = TextRange::new(value.end(), call.func.end());
+        if digest_call.arguments.is_empty() {
+            let rename_digest =
+                Edit::range_replacement("hexdigest".to_string(), digest_attr.attr.range());
 
-            let applicability = if checker.comment_ranges().intersects(replacement_range) {
-                Applicability::Unsafe
+            let digest_call_end =
+                parenthesized_range(digest_call.into(), hex_attr.into(), checker.tokens())
+                    .map_or(digest_call.end(), TextRange::end);
+
+            let fix = if let Some(hex_attr_paren_range) =
+                parenthesized_range(hex_attr.into(), call.into(), checker.tokens())
+            {
+                let delete_hex_attr = TextRange::new(digest_call_end, hex_attr.end());
+                let delete_hex_args = TextRange::new(hex_attr_paren_range.end(), call.end());
+                let applicability = if checker.comment_ranges().intersects(delete_hex_attr)
+                    || checker.comment_ranges().intersects(delete_hex_args)
+                {
+                    Applicability::Unsafe
+                } else {
+                    Applicability::Safe
+                };
+                Fix::applicable_edits(
+                    rename_digest,
+                    [
+                        Edit::range_deletion(delete_hex_attr),
+                        Edit::range_deletion(delete_hex_args),
+                    ],
+                    applicability,
+                )
             } else {
-                Applicability::Safe
+                let delete_hex_call = TextRange::new(digest_call_end, call.end());
+                let applicability = if checker.comment_ranges().intersects(delete_hex_call) {
+                    Applicability::Unsafe
+                } else {
+                    Applicability::Safe
+                };
+                Fix::applicable_edits(
+                    rename_digest,
+                    [Edit::range_deletion(delete_hex_call)],
+                    applicability,
+                )
             };
 
-            diagnostic.set_fix(Fix::applicable_edit(
-                Edit::range_replacement(".hexdigest".to_string(), replacement_range),
-                applicability,
-            ));
+            diagnostic.set_fix(fix);
         }
     }
 }
