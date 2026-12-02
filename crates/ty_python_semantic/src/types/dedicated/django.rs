@@ -40,6 +40,11 @@ struct Field<'db> {
 }
 
 impl<'db> Field<'db> {
+    /// Non-nullable `DateField` subclasses, including `DateTimeField`, support date navigation.
+    fn has_date_navigation_methods(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+        !self.metadata.null && is_field_type(db, env, self.ty, KnownClass::DjangoDateField)
+    }
+
     /// Create a field by extracting the metadata from its definition.
     fn from_definition(
         db: &'db dyn Db,
@@ -215,6 +220,19 @@ fn own_meta<'db>(
         .then_some(meta)
 }
 
+fn is_field_type<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+    kind: KnownClass,
+) -> bool {
+    let Some(field_class) = kind.try_to_class_literal(db, env) else {
+        return false;
+    };
+    ty.nominal_class(db, env)
+        .is_some_and(|class| class.is_subtype_of_class_literal(db, field_class.into()))
+}
+
 /// Provides synthesized attributes and methods for Django models.
 pub(in crate::types) fn synthesized_member<'db>(
     db: &'db dyn Db,
@@ -348,11 +366,7 @@ fn foreign_key_id_type<'db>(
     specialization: Option<Specialization<'db>>,
 ) -> Option<Type<'db>> {
     let field_ty = field.ty.apply_optional_specialization(db, specialization);
-    let foreign_key = KnownClass::DjangoForeignKey.try_to_class_literal(db, env)?;
-    if !field_ty
-        .nominal_class(db, env)?
-        .is_subtype_of_class_literal(db, foreign_key.into())
-    {
+    if !is_field_type(db, env, field_ty, KnownClass::DjangoForeignKey) {
         return None;
     }
 
@@ -424,13 +438,7 @@ fn date_navigation_method<'db>(
     let field = own_model_fields(db, class)
         .iter()
         .find(|field| field.name == field_name)?;
-    if field.metadata.null {
-        return None;
-    }
-    // We add these methods for all field types that inherit from `DateField`, like `DateTimeField`.
-    let date_field = KnownClass::DjangoDateField.try_to_class_literal(db, env)?;
-    let field_class = field.ty.nominal_class(db, env)?;
-    if !field_class.is_subtype_of_class_literal(db, date_field.into()) {
+    if !field.has_date_navigation_methods(db, env) {
         return None;
     }
 
