@@ -10,9 +10,9 @@ use crate::place::{known_module_symbol, place_from_bindings};
 use crate::types::infer::nearest_enclosing_class;
 use crate::types::member::class_member;
 use crate::types::{
-    BindingContext, BoundTypeVarInstance, ClassBase, GenericContext, KnownClass, Parameter,
-    Parameters, SelfTypeVarOrigin, Signature, Specialization, StaticClassLiteral, Type, UnionType,
-    binding_type, definition_expression_type,
+    BindingContext, BoundTypeVarInstance, ClassBase, GenericContext, KnownClass,
+    MemberLookupPolicy, Parameter, Parameters, SelfTypeVarOrigin, Signature, Specialization,
+    StaticClassLiteral, Type, UnionType, binding_type, definition_expression_type,
 };
 use crate::{Db, ProgramEnvironment};
 
@@ -218,6 +218,55 @@ fn own_meta<'db>(
         .as_static()?;
     (meta.name(db).as_str() == "Meta" && meta.definition(db).scope(db) == class.body_scope(db))
         .then_some(meta)
+}
+
+/// List the names Django generates for a model. The caller resolves each name on
+/// the original receiver so that overrides and descriptor binding work as usual.
+pub(in crate::types) fn synthesized_member_names<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    receiver: Type<'db>,
+) -> Vec<Name> {
+    let Some(class) = (match receiver {
+        Type::NominalInstance(instance) => Some(instance.class(db, env)),
+        Type::SubclassOf(subclass) => subclass.subclass_of().into_class(db, env),
+        _ => receiver.to_class_type(db),
+    }) else {
+        return Vec::new();
+    };
+
+    let mut names = vec![Name::new_static("id"), Name::new_static("pk")];
+    for (base, specialization) in class
+        .iter_mro(db)
+        .filter_map(ClassBase::into_class)
+        .take_while(|base| !base.is_known(db, KnownClass::DjangoModel))
+        .filter_map(|base| base.static_class_literal(db))
+    {
+        for field in own_model_fields(db, base) {
+            let name = field.name.as_str();
+            if field.metadata.has_choices {
+                names.push(Name::concat(&["get_", name, "_display"]));
+            }
+            if field.has_date_navigation_methods(db, env) {
+                names.push(Name::concat(&["get_next_by_", name]));
+                names.push(Name::concat(&["get_previous_by_", name]));
+            }
+            let field_ty = field.ty.apply_optional_specialization(db, specialization);
+            if is_field_type(db, env, field_ty, KnownClass::DjangoForeignKey) {
+                names.push(Name::concat(&[name, "_id"]));
+            }
+        }
+    }
+
+    // Some candidates (e.g. `id` on a model with a custom primary key) may be absent.
+    // Only include names defined on the class, ignoring dynamic bases and `__getattr__`.
+    names.retain(|name| {
+        !class
+            .class_member(db, env, name, MemberLookupPolicy::REQUIRE_CONCRETE)
+            .place
+            .is_undefined()
+    });
+    names
 }
 
 fn is_field_type<'db>(

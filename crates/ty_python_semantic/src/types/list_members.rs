@@ -21,7 +21,7 @@ use crate::{
     types::{
         ClassBase, ClassLiteral, KnownClass, ProgramEnvironment, StaticClassLiteral,
         SubclassOfInner, Type, TypeVarBoundOrConstraints, UnionType, class::CodeGeneratorKind,
-        function::FunctionType, infer_definition_types, may_exist_at_runtime,
+        dedicated::django, function::FunctionType, infer_definition_types, may_exist_at_runtime,
     },
 };
 use ty_python_core::{
@@ -560,6 +560,20 @@ impl<'db> AllMembers<'db> {
                     ty,
                     is_type_check_only: memberdef.member.is_type_check_only,
                 });
+            }
+
+            // We already walk the full MRO for completions. Only inspect model fields
+            // if we encounter Django's Model, so other classes need no extra traversal.
+            if parent.is_known(db, KnownClass::DjangoModel) {
+                for name in django::synthesized_member_names(db, env, ty) {
+                    if let Some(ty) = ty.member(db, env, &name).place.ignore_possibly_undefined() {
+                        self.members.insert(Member {
+                            name,
+                            ty,
+                            is_type_check_only: false,
+                        });
+                    }
+                }
             }
         }
     }
