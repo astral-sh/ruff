@@ -2475,20 +2475,24 @@ def _(obj: Wrapped):
     writable: HasWritableInt = obj  # error: [invalid-assignment]
 ```
 
-When the converter accepts `Self`, a write through a `NewType` requires that same `NewType`.
+The converter below stores the parent's ID. Since it accepts `Self`, assigning to `parent_id` on a
+`Node` requires another `Node`.
 
 ```py
-from typing import Self, cast
+from typing import ClassVar, Self
 
 @my_model
 class Linked:
-    other: Self = field(converter=cast(Callable[[Self], Self], lambda x: x))
+    id: int
+    get_id: ClassVar[Callable[[Self], int]] = lambda obj: obj.id
+    parent_id: int = field(converter=get_id)
 
 Node = NewType("Node", Linked)
 
-def _(node: Node, linked: Linked):
-    node.other = node  # ok
-    node.other = linked  # error: [invalid-assignment]
+def _(node: Node, parent: Node, linked: Linked):
+    reveal_type(node.parent_id)  # revealed: int
+    node.parent_id = parent  # ok
+    node.parent_id = linked  # error: [invalid-assignment]
 ```
 
 Narrowing an enum to a particular member also preserves the converter's input type.
