@@ -571,12 +571,17 @@ fn simple_assignment_does_not_enter_salsa_cycle() {
 #[test]
 fn recursive_variance_in_class_members() -> anyhow::Result<()> {
     let mut db = setup_db();
-    // The attribute lookup goes through ordinary variance inference. Give it enough
-    // nested fields to reach the iterative evaluator before the self-reference.
-    let mut nodes =
-        String::from("from typing import TypedDict\nclass Node0(TypedDict): child: 'Node0'\n");
+    // The attribute lookup goes through ordinary variance inference. Nest both
+    // named definitions and variance expressions on the way to the self-reference.
+    let mut nodes = String::from(
+        "from typing import Callable, TypedDict\nclass Node0(TypedDict): child: 'Node0'\n",
+    );
     for i in 1..=64 {
-        writeln!(nodes, "class Node{i}(TypedDict): child: Node{}", i - 1)?;
+        writeln!(
+            nodes,
+            "class Node{i}(TypedDict): child: list[Callable[[Node{}], int]]",
+            i - 1
+        )?;
     }
     db.write_file("src/nodes.pyi", &nodes)?;
     db.write_dedented(
@@ -594,7 +599,8 @@ fn recursive_variance_in_class_members() -> anyhow::Result<()> {
             def read(self) -> Sequence[tuple[Node1, T_co]]: ...
             def write(self, node: Node1, value: T_co) -> None: ...
 
-        exposed = Producer.item
+        def use():
+            return Producer.item
         "#,
     )?;
     let file = system_path_to_file(&db, "src/main.pyi")?;
@@ -661,6 +667,47 @@ fn method_variance_finishes_recursive_operand_before_continuing_join() -> anyhow
             "{elements}",
         );
     }
+    Ok(())
+}
+
+/// The cycle crosses from Salsa into iterative evaluation. Reading the active
+/// approximation for `Root` lets the list become invariant before we reach `Marker`.
+/// Restarting the cycle at an intermediate alias would open `Marker` prematurely.
+#[test]
+fn deep_variance_preserves_the_entry_point_of_a_cycle() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY313)
+        .build()?;
+    let mut source = String::from(
+        r#"
+from typing import Generic, TypeVar
+
+T = TypeVar("T", covariant=True)
+class Marker: ...
+class Producer(Generic[T]):
+    type Root = tuple[list[Link0], Marker]
+"#,
+    );
+    for i in 0..40 {
+        writeln!(source, "    type Link{i} = tuple[Link{}]", i + 1)?;
+    }
+    source.push_str(
+        r#"    type Link40 = tuple[Root, T]
+    item: tuple[Root]
+
+def use():
+    return Producer.item
+"#,
+    );
+    db.write_file("src/main.pyi", &source)?;
+    assert_file_diagnostics(
+        &db,
+        "src/main.pyi",
+        &["Cannot access generic instance attribute `item` through a class"],
+    );
+    let events = db.take_salsa_events();
+    let query = "StaticClassLiteral < 'db >::variance_equation_";
+    assert_function_query_was_not_run_by_name(&db, query, None, &events);
     Ok(())
 }
 

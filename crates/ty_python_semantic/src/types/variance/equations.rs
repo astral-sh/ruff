@@ -10,7 +10,7 @@
 //! parameter cannot connect two components. Conversely, reaching invariance does not erase
 //! later dependencies, even though ordinary evaluation can stop there.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -82,6 +82,19 @@ impl<'db> VarianceTerm<'db> {
     /// Evaluate an expression using declared variance at protocol-parameter references.
     pub(crate) fn evaluate(self, db: &'db dyn Db) -> TypeVarVariance {
         self.evaluate_with(db, &|variable| variable.effective_variance(db))
+    }
+
+    /// A single reference, possibly with a fixed polarity, can be followed
+    /// without changing where a recursive join first sees its provisional value.
+    fn is_simple_reference(self, db: &'db dyn Db) -> bool {
+        match self {
+            Self::Variable(_) => true,
+            Self::Compose(product) => matches!(
+                (product.left(db), product.right(db)),
+                (Self::Variable(_), Self::Constant(_)) | (Self::Constant(_), Self::Variable(_))
+            ),
+            Self::Constant(_) | Self::Join(_) => false,
+        }
     }
 
     /// Substitute the supplied variable values; the component solver supplies its current
@@ -292,35 +305,63 @@ impl<'db> VarianceVariable<'db> {
     /// a different variance. References without a declaration are evaluated from their equations.
     #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| TypeVarVariance::Bivariant, heap_size=ruff_memory_usage::heap_size)]
     fn effective_variance(self, db: &'db dyn Db) -> TypeVarVariance {
+        // Cache individual definitions so callers can share long chains of
+        // equations. Limit nested Salsa frames when a cold lookup has to walk
+        // the entire chain, e.g. after checking a class's methods locally.
+        const MAX_NESTED_QUERIES: usize = 32;
+        thread_local! {
+            static ACTIVE: RefCell<Vec<salsa::Id>> = const { RefCell::new(Vec::new()) };
+        }
+
+        // Cancellation can unwind through the query.
+        struct PopOnDrop;
+        impl Drop for PopOnDrop {
+            fn drop(&mut self) {
+                ACTIVE.with_borrow_mut(Vec::pop);
+            }
+        }
+
         if let VarianceOrigin::ProtocolParameter(_, declared) = self.origin(db) {
             return declared;
         }
 
-        // Cache individual variables so callers can share long chains of equations.
-        // A cold lookup (e.g. class attribute access after checking methods locally)
-        // may have to walk the entire chain. Limit nested Salsa frames and solve
-        // the rest together on the heap. Both paths compute the least fixed point,
-        // so the cutoff only controls how much of the chain gets its own memo.
-        const MAX_NESTED_QUERIES: u32 = 32;
-        thread_local! {
-            static DEPTH: Cell<u32> = const { Cell::new(0) };
+        if ACTIVE.with_borrow(|active| active.len() >= MAX_NESTED_QUERIES) {
+            // Solve the remaining equations together. A reference back into
+            // the active queries must still read Salsa's approximation there.
+            // Starting that cycle at a different variable could visit an operand
+            // that the original evaluation would have short-circuited.
+            return VarianceEvaluator::default().solve(
+                db,
+                VarianceTerm::Variable(self),
+                |variable| {
+                    ACTIVE
+                        .with_borrow(|active| active.contains(&variable.as_id()))
+                        .then(|| variable.effective_variance(db))
+                },
+            );
         }
-        // Cancellation can unwind through the query.
-        struct RestoreDepth(u32);
-        impl Drop for RestoreDepth {
-            fn drop(&mut self) {
-                DEPTH.set(self.0);
+
+        ACTIVE.with_borrow_mut(|active| active.push(self.as_id()));
+        let _guard = PopOnDrop;
+
+        // Even a single equation can contain thousands of nested callable
+        // positions. Walk the expression on the heap and follow simple wrappers
+        // like `list[list[Node]]` locally so they don't use up the query budget
+        // before we reach the next shared definition. Keep branching equations
+        // in Salsa so a back edge sees the original join's approximation.
+        let equation = self.equation(db);
+        if let VarianceTerm::Constant(value) = equation {
+            return value;
+        }
+        VarianceEvaluator::default().solve(db, equation, |variable| {
+            if matches!(variable.origin(db), VarianceOrigin::GenericAlias(_))
+                && variable.equation(db).is_simple_reference(db)
+            {
+                None
+            } else {
+                Some(variable.effective_variance(db))
             }
-        }
-
-        let depth = DEPTH.get();
-        if depth >= MAX_NESTED_QUERIES {
-            return VarianceEvaluator::default().solve(db, VarianceTerm::Variable(self), |_| None);
-        }
-
-        DEPTH.set(depth + 1);
-        let _restore = RestoreDepth(depth);
-        self.equation(db).evaluate(db)
+        })
     }
 
     /// Return the defining expression, or declared variance for an unsupported protocol.
