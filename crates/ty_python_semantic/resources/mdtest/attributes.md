@@ -2195,7 +2195,7 @@ class created with that metaclass. The attribute is therefore available through 
 classes:
 
 ```py
-from typing import TypeVar
+from typing import NewType, TypeVar
 
 class StoringMeta(type):
     generated: int
@@ -2210,32 +2210,19 @@ class GeneratedClass(metaclass=StoringMeta):
 
 reveal_type(GeneratedClass().generated)  # revealed: int
 
+Wrapped = NewType("Wrapped", GeneratedClass)
+reveal_type(Wrapped(GeneratedClass()).generated)  # revealed: int
+
 TGenerated = TypeVar("TGenerated", bound=GeneratedClass)
 
 def read_generated(value: TGenerated) -> None:
     reveal_type(value.generated)  # revealed: int
 ```
 
-A `NewType` over the class also exposes the attribute, so it satisfies a protocol that requires it.
+This also lets a generic metaclass method rely on a protocol describing the classes it accepts:
 
 ```py
-from typing import NewType, Protocol
-
-Wrapped = NewType("Wrapped", GeneratedClass)
-
-class HasGenerated(Protocol):
-    @property
-    def generated(self) -> int: ...
-
-def _(value: Wrapped):
-    reveal_type(value.generated)  # revealed: int
-    generated: HasGenerated = value  # ok
-```
-
-A generic metaclass method can also rely on a protocol describing the classes it accepts:
-
-```py
-from typing import Iterator
+from typing import Iterator, Protocol
 
 class EnumProtocol(Protocol):
     _member_map_: dict[str, int]

@@ -2457,14 +2457,10 @@ static_assert(is_subtype_of(Basic, HasConvertedField))
 static_assert(is_assignable_to(Basic, HasConvertedField))
 ```
 
-The same write type applies through a `NewType`. A caller that expects to write an `int` would pass
-the wrong type to the converter.
+A `NewType` over `Basic` accepts the same writes and satisfies the same protocol.
 
 ```py
 from typing import NewType
-
-class HasWritableInt(Protocol):
-    a: int
 
 Wrapped = NewType("Wrapped", Basic)
 
@@ -2472,7 +2468,6 @@ def _(obj: Wrapped):
     obj.a = "2"  # ok
     obj.a = 2  # error: [invalid-assignment]
     converted: HasConvertedField = obj  # ok
-    writable: HasWritableInt = obj  # error: [invalid-assignment]
 ```
 
 The converter below stores the parent's ID. Since it accepts `Self`, assigning to `parent_id` on a

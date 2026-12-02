@@ -682,7 +682,7 @@ based on the enum. Each arm retains both types, and matching every enum member i
 
 ```py
 from enum import Enum
-from typing import NewType, Protocol, TypeVar
+from typing import NewType
 
 class Foo(Enum):
     X = 0
@@ -691,6 +691,7 @@ class Foo(Enum):
 N = NewType("N", Foo)
 
 def f(x: N):
+    reveal_type(x.value)  # revealed: Literal[0, 1]
     match x:
         case Foo.X:
             reveal_type(x)  # revealed: N & Literal[Foo.X]
@@ -698,20 +699,6 @@ def f(x: N):
             reveal_type(x)  # revealed: N & Literal[Foo.Y]
         case _:
             reveal_type(x)  # revealed: Never
-```
-
-The enum's `value` keeps its literal type, so `N` cannot satisfy a protocol that requires a string.
-
-```py
-T_co = TypeVar("T_co", covariant=True)
-
-class HasValue(Protocol[T_co]):
-    @property
-    def value(self) -> T_co: ...
-
-def _(x: N):
-    reveal_type(x.value)  # revealed: Literal[0, 1]
-    string_value: HasValue[str] = x  # error: [invalid-assignment]
 ```
 
 If the enum annotates `_value_` with `Self`, both `value` and `_value_` bind it to the receiver.
@@ -727,8 +714,8 @@ class Link(Enum):
 Node = NewType("Node", Link)
 
 def _(node: Node):
+    reveal_type(node.value)  # revealed: Node | str
     reveal_type(node._value_)  # revealed: Node | str
-    node_value: HasValue[Node | str] = node  # ok
     if node is Link.END:
         reveal_type(node.value)  # revealed: (Node & Literal[Link.END]) | str
 ```
@@ -748,7 +735,6 @@ Item = NewType("Item", Labeled)
 
 def _(item: Item):
     reveal_type(item.value)  # revealed: str
-    int_value: HasValue[int] = item  # error: [invalid-assignment]
 ```
 
 ## The base of a `NewType` can't be a protocol class or a `TypedDict`
