@@ -3669,3 +3669,49 @@ class Box[C]:
 
         raise NotImplementedError
 ```
+
+## Inferring a shared `ParamSpec` from overloaded methods
+
+Matching the first overload does not guarantee that the other overloads accept the same arguments.
+In the second comparison, the methods have no shared leading overload.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import Callable, overload
+
+class A: ...
+class B(A): ...
+
+def choose[**P](a: Callable[P, int], b: Callable[P, int]) -> Callable[P, int]: ...
+
+class Scope[T]:
+    @overload
+    def left(self, x: int, /) -> int: ...
+    @overload
+    def left(self, x: T, /) -> int: ...
+    @overload
+    def left(self, x: A, /) -> int: ...
+    @overload
+    def right(self, x: int, /) -> int: ...
+    @overload
+    def right(self, x: B, /) -> int: ...
+    @overload
+    def right(self, x: str, /) -> int: ...
+    @overload
+    def other(self, x: str, /) -> int: ...
+    @overload
+    def other(self, x: A, /) -> int: ...
+    @overload
+    def other(self, x: bytes, /) -> int: ...
+```
+
+```py
+from overloaded import Scope, choose
+
+def f[T](s: Scope[T]):
+    choose(s.left, s.right)  # error: [invalid-argument-type]
+    choose(s.right, s.left)  # error: [invalid-argument-type]
+    choose(s.left, s.other)  # error: [invalid-argument-type]
+    choose(s.other, s.left)  # error: [invalid-argument-type]
+```

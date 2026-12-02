@@ -10,7 +10,9 @@ use crate::{
         FunctionType, InternedType, KnownBoundMethodType, KnownClass, KnownInstanceType,
         LiteralValueTypeKind, MemberLookupPolicy, Parameter, Parameters, Signature,
         SubclassOfInner, Type, TypeContext, TypeMapping, TypeVarBoundOrConstraints, UnionType,
-        constraints::{ConstraintSet, IteratorConstraintsExtension},
+        constraints::{
+            CollectConstraints, ConstraintGoal, ConstraintSet, IteratorConstraintsExtension,
+        },
         cyclic::ActiveRecursionDetector,
         function::OverloadLiteral,
         known_instance::{FunctoolsPartialInstance, MethodWrapperKind},
@@ -1192,12 +1194,28 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         source: CallableType<'db>,
         target: CallableType<'db>,
     ) -> ConstraintSet<'db, 'c> {
+        let Ok(result) = self.check_callable_pair_with_goal(db, source, target, CollectConstraints);
+        result
+    }
+
+    pub(super) fn check_callable_pair_with_goal<G: ConstraintGoal<'db, 'c>>(
+        &self,
+        db: &'db dyn Db,
+        source: CallableType<'db>,
+        target: CallableType<'db>,
+        goal: G,
+    ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
         if target.runtime_class(db).is_some()
             && target.runtime_class(db) != source.runtime_class(db)
         {
-            return self.never();
+            return Ok(self.never());
         }
-        self.check_callable_signature_pair(db, source.signatures(db), target.signatures(db))
+        self.query_callable_signatures(
+            db,
+            &source.signatures(db).overloads,
+            &target.signatures(db).overloads,
+            goal,
+        )
     }
 
     pub(super) fn check_callables_vs_callable(

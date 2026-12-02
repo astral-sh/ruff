@@ -2403,3 +2403,24 @@ def missing_bounds[**P]() -> None:
     # revealed: ConstraintSet[(((...) ≤ P@missing_bounds) ∧ (P@missing_bounds ≤ (int, /)))]
     reveal_type(ConstraintSet.range(Callable[..., None], P, Callable[[int], None]).with_detailed_display())
 ```
+
+## Universal relation between generic callable bounds
+
+A generic callable can choose a specialization for each candidate in the upper bound. For
+`with_int`, choosing `T = int` satisfies the second callable. The return of `with_str` always
+includes `str`, so it fails both alternatives.
+
+```pyi
+from collections.abc import Callable
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet, RegularCallableTypeOf
+
+def with_int[T](arg: T, /) -> T | int: ...
+def with_str[T](arg: T, /) -> T | str: ...
+def check[F]() -> None:
+    expected = ConstraintSet.upper_bound(F, Callable[[bytes], bytes] | Callable[[int], int])
+    accepts = ConstraintSet.upper_bound(F, RegularCallableTypeOf[with_int])
+    rejects = ConstraintSet.upper_bound(F, RegularCallableTypeOf[with_str])
+    static_assert(accepts.satisfies(expected))
+    static_assert(not rejects.satisfies(expected))
+```
