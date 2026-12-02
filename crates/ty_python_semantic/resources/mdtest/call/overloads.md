@@ -1670,6 +1670,284 @@ reveal_type(client("storage"))  # revealed: int
 reveal_type(client("other"))  # revealed: str
 ```
 
+### Different overloads cover different arguments
+
+Each argument can be covered by a different parameter in the prefix. The first overload accepts any
+second argument, and the second accepts any first argument. Together they cover both arguments, so
+the fallback cannot change the result.
+
+`api.pyi`:
+
+```pyi
+from typing import Any, overload
+
+@overload
+def convert(x: bytes, y: Any) -> str: ...
+@overload
+def convert(x: int | Any, y: type[bytes]) -> str: ...
+@overload
+def convert(x: object, y: object) -> int: ...
+```
+
+```py
+from typing import Any
+from api import convert
+
+def f(x: Any, y: Any):
+    reveal_type(convert(x, y))  # revealed: str
+```
+
+### Earlier overloads still contribute after the argument context changes
+
+The first overload cannot cover the first argument, even after narrowing away `None`. The empty list
+has a different inferred type in the second overload. When checking that overload, the first
+overload's third parameter must still contribute to the union.
+
+`api.pyi`:
+
+```pyi
+from typing import Any, overload
+
+@overload
+def carry(x: bytes, y: list[int], z: Any) -> int: ...
+@overload
+def carry(x: Any, y: list[str], z: str) -> int: ...
+@overload
+def carry(x: object, y: object, z: object) -> str: ...
+```
+
+```py
+from typing import Any
+from api import carry
+
+def f(x: Any):
+    if x is not None:
+        reveal_type(carry(x, [], x))  # revealed: int
+```
+
+### Finding the first covering prefix across multiple argument contexts
+
+The empty list gets a different type in each of the first three overloads. The first two overloads
+only accept bytes and callables for `x`. The third accepts any `x`, and the first already accepts
+any `y`. These three overloads agree on the first tuple element, and the fallback is excluded.
+
+`api.pyi`:
+
+```pyi
+from collections.abc import Callable
+from typing import Any, overload
+
+@overload
+def select(x: bytes, y: object) -> tuple[int, int]: ...
+@overload
+def select(x: Callable[..., int], y: list[int]) -> tuple[int, int]: ...
+@overload
+def select(x: Any, y: list[str]) -> tuple[int, str]: ...
+@overload
+def select(x: object, y: object) -> object: ...
+```
+
+```py
+from typing import Any
+from api import select
+
+def f(x: Any):
+    reveal_type(select(x, []))  # revealed: tuple[int, Unknown]
+```
+
+### Protocols that constrain the class of an instance
+
+Both protocols require an attribute present on every object. Only the broader property accepts the
+class of a plain object, so the last overload is needed for `narrow`.
+
+`api.pyi`:
+
+```pyi
+from typing import Protocol, overload
+
+class A: ...
+class B: ...
+
+class Narrow(Protocol):
+    @property
+    def __class__(self) -> type[A] | type[B]: ...
+
+class Broad(Protocol):
+    @property
+    def __class__(self) -> type[object]: ...
+
+@overload
+def narrow(x: Narrow) -> str: ...
+@overload
+def narrow(x: bytes) -> str: ...
+@overload
+def narrow(x: object) -> int: ...
+@overload
+def broad(x: Broad) -> str: ...
+@overload
+def broad(x: bytes) -> str: ...
+@overload
+def broad(x: object) -> int: ...
+```
+
+```py
+from typing import Any
+from api import broad, narrow
+
+def f(x: Any):
+    reveal_type(narrow(x))  # revealed: Unknown
+    reveal_type(broad(x))  # revealed: str
+```
+
+### An aliased union can simplify differently after an earlier overload
+
+`Broad` accepts a plain object because it places no restriction on `__class__`. On its own,
+`Alias | Narrow` simplifies to `Narrow`, which requires `type[str]`. But when we add the overloads
+in order, `First` already covers `Narrow`. That leaves `First | Broad`, so we can discard the
+fallback.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, Protocol, overload
+
+class First(Protocol):
+    @property
+    def __class__(self) -> type[str]: ...
+
+class Narrow(Protocol):
+    @property
+    def __class__(self) -> type[str]: ...
+
+class Broad(Narrow, Protocol):
+    @property
+    def __class__(self) -> Any: ...
+
+type Alias = Broad
+
+@overload
+def choose(x: First) -> str: ...
+@overload
+def choose(x: Alias | Narrow) -> str: ...
+@overload
+def choose(x: object) -> object: ...
+def choose(x: object) -> object:
+    raise NotImplementedError
+
+def f(x: Any):
+    reveal_type(choose(x))  # revealed: str
+```
+
+### An aliased union can appear to cover the argument too soon
+
+Here `Alias | Not[Broad]` simplifies to `object` on its own. When we add the overloads in order,
+`First` absorbs `Narrow` before we add `Not[Broad]`. The resulting union, `First | ~Broad`, doesn't
+cover `object` in ty, so the fallback still contributes.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, Protocol, overload
+from ty_extensions import Not
+
+class First(Protocol):
+    def read(self) -> str: ...
+
+class Narrow(Protocol):
+    def read(self) -> str: ...
+
+class Broad(Narrow, Protocol):
+    def read(self) -> Any: ...
+
+type Alias = Narrow
+
+@overload
+def choose(x: First) -> str: ...
+@overload
+def choose(x: Alias | Not[Broad]) -> str: ...
+@overload
+def choose(x: object) -> object: ...
+def choose(x: object) -> object:
+    raise NotImplementedError
+
+def f(x: Any):
+    reveal_type(choose(x))  # revealed: Unknown
+```
+
+### Inherited class property with an aliased bound
+
+The empty protocol accepts any object. Specializing the base through an alias still lets the first
+overload cover the top materialization of `Any`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+`api.pyi`:
+
+```pyi
+from typing import Protocol, overload
+
+class Empty(Protocol): ...
+
+type Alias = Empty
+
+class Base[T](Protocol):
+    @property
+    def __class__(self) -> type[T]: ...
+
+class Child(Base[Alias], Protocol): ...
+
+@overload
+def choose(x: Child) -> int: ...
+@overload
+def choose(x: bytes) -> int: ...
+@overload
+def choose(x: object) -> object: ...
+```
+
+```py
+from typing import Any
+from api import choose
+
+def f(x: Any):
+    reveal_type(choose(x))  # revealed: int
+    reveal_type(choose(object()))  # revealed: int
+```
+
+### Class objects and an argument of type `Any`
+
+The first two overloads accept only classes. A dynamic argument can also be an ordinary instance, so
+the fallback still contributes to the result.
+
+`api.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def create(x: type[int] | type[bytes]) -> int: ...
+@overload
+def create(x: type[str]) -> int: ...
+@overload
+def create(x: object) -> str: ...
+```
+
+```py
+from typing import Any
+from api import create
+
+def f(x: Any):
+    reveal_type(create(x))  # revealed: Unknown
+```
+
 ### Single list argument
 
 `overloaded.pyi`:

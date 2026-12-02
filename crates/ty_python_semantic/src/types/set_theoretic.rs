@@ -305,18 +305,33 @@ impl<'db> UnionType<'db> {
         let env = &ProgramEnvironment::from_program(program);
         // Expose both alias forms without expanding aliases inside containers during reduction.
         let mut builder = UnionBuilder::new(db, env).unpack_aliases(false);
-        let mut pending = vec![Type::Union(self)];
-        let mut seen = FxHashSet::default();
-        while let Some(element) = pending.pop() {
-            if !seen.insert(element) {
-                continue;
-            }
-            match element.resolve_type_alias(db) {
-                Type::Union(union) => pending.extend(union.elements(db).iter().rev().copied()),
-                resolved => builder.add_in_place(resolved),
-            }
+        for element in self.expanded_elements(db) {
+            builder.add_in_place(element);
         }
         builder.build()
+    }
+
+    /// Yield the arms exposed by top-level aliases, in declaration order, before
+    /// comparing any of them for redundancy.
+    pub(super) fn expanded_elements(self, db: &'db dyn Db) -> impl Iterator<Item = Type<'db>> {
+        if !self.has_aliases(db) {
+            return Either::Left(self.elements(db).iter().copied());
+        }
+
+        let mut pending = vec![Type::Union(self)];
+        let mut seen = FxHashSet::default();
+        Either::Right(std::iter::from_fn(move || {
+            while let Some(element) = pending.pop() {
+                if !seen.insert(element) {
+                    continue;
+                }
+                match element.resolve_type_alias(db) {
+                    Type::Union(union) => pending.extend(union.elements(db).iter().rev().copied()),
+                    resolved => return Some(resolved),
+                }
+            }
+            None
+        }))
     }
 
     pub(crate) fn from_elements_cycle_recovery<I, T>(

@@ -85,13 +85,14 @@ use crate::types::visitor::{
     walk_non_atomic_type, walk_type_with_recursion_guard,
 };
 use crate::types::{
-    BoundTypeVarInstance, CallableType, CallableTypes, ClassLiteral, CycleDetector,
+    BoundTypeVarInstance, CallableType, CallableTypes, ClassLiteral, ClassType, CycleDetector,
     DATACLASS_FLAGS, DataclassFlags, DataclassParams, DynamicType, GenericAlias,
     InternedConstraintSet, IntersectionType, KnownBoundMethodType, KnownClass, KnownInstanceType,
-    LiteralValueTypeKind, NominalInstanceType, ParamSpecValue, PropertyInstanceType, RecursiveType,
-    StringLiteralType, TypeAliasType, TypeContext, TypeIdentity, TypeMapping, TypePair,
-    TypeVarBoundOrConstraints, TypeVarVariance, UnionAccumulator, UnionBuilder, UnionType,
-    WrapperDescriptorKind, enums, factory_name_literal, is_property_method, list_members,
+    LiteralValueTypeKind, NominalInstanceType, ParamSpecValue, PropertyInstanceType,
+    ProtocolInstanceType, RecursiveType, StringLiteralType, SubclassOfInner, TypeAliasType,
+    TypeContext, TypeIdentity, TypeMapping, TypePair, TypeVarBoundOrConstraints, TypeVarVariance,
+    UnionAccumulator, UnionBuilder, UnionType, WrapperDescriptorKind, enums, factory_name_literal,
+    is_property_method, list_members,
 };
 use crate::{DisplaySettings, FxOrderSet};
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span, SubDiagnostic, SubDiagnosticSeverity};
@@ -3586,6 +3587,17 @@ struct OverloadFilterSlot<'db> {
     variadic_argument: Option<Type<'db>>,
 }
 
+impl<'db> OverloadFilterSlot<'db> {
+    /// Inspect each arm before simplifying the parameter union. An arm that looks
+    /// redundant in isolation can survive when we add the preceding overloads first.
+    fn parameter_arms(self, db: &'db dyn Db) -> impl Iterator<Item = Type<'db>> {
+        match self.parameter.resolve_type_alias(db) {
+            Type::Union(union) => Either::Left(union.expanded_elements(db)),
+            ty => Either::Right(std::iter::once(ty)),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 struct OverloadFilterCandidate<'db> {
     inferable: TypeVarSet<'db>,
@@ -3593,6 +3605,69 @@ struct OverloadFilterCandidate<'db> {
 }
 
 impl<'db> OverloadFilterCandidate<'db> {
+    /// An instance's `__class__` must match the class bounds of a protocol
+    /// property. The property is always present on `object`, but its type
+    /// can be too broad.
+    fn class_property_excludes_object(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        protocol: ProtocolInstanceType<'db>,
+    ) -> bool {
+        let interface = protocol.interface(db);
+        if interface.materialization_kind().is_some()
+            || interface.member_count(db) != 1
+            || !interface.member_is_property(db, "__class__")
+        {
+            return false;
+        }
+
+        // Only inspect a directly declared property. Inherited requirements
+        // may need substitution in the subclass before we can compare them.
+        let Some(origin) = protocol.class_origin(db) else {
+            return false;
+        };
+        let Some((class, None)) = origin.static_class_literal(db) else {
+            return false;
+        };
+        let Some(member) = interface.member_by_name(db, "__class__") else {
+            return false;
+        };
+        let Some(definition) = member.definition() else {
+            return false;
+        };
+        if definition.scope(db) != class.body_scope(db) {
+            return false;
+        }
+
+        // Stay within nominal bounds to avoid unfolding recursive protocols.
+        // Even an annotation like `type[float]` can be a union of class types.
+        let Place::Defined(target) = interface.instance_member(db, env, "__class__").place else {
+            return false;
+        };
+        let bounds = match target.ty {
+            Type::Union(union) => union.elements(db),
+            _ => std::slice::from_ref(&target.ty),
+        };
+        for bound in bounds {
+            let Type::SubclassOf(class) = bound else {
+                return false;
+            };
+            let SubclassOfInner::Class(ClassType::NonGeneric(ClassLiteral::Static(literal))) =
+                class.subclass_of()
+            else {
+                return false;
+            };
+            if literal.is_protocol(db) {
+                return false;
+            }
+        }
+        let Place::Defined(source) = Type::object().member(db, env, "__class__").place else {
+            return false;
+        };
+        source.definedness == Definedness::AlwaysDefined
+            && !source.ty.is_assignable_to(db, env, target.ty)
+    }
+
     /// Returns true for parameter types that exclude `object` even when unioned together.
     ///
     /// Complementary intersections can cover `object` together, and `object()` satisfies
@@ -3602,22 +3677,32 @@ impl<'db> OverloadFilterCandidate<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         index: usize,
+        protocol_exclusions: &mut FxHashMap<ProtocolInstanceType<'db>, bool>,
     ) -> bool {
         let Some(slot) = self.slots.get(index) else {
             return false;
         };
         let excludes_object = |ty| match ty {
-            Type::LiteralValue(_) => true,
+            Type::LiteralValue(_)
+            | Type::ClassLiteral(_)
+            | Type::GenericAlias(_)
+            | Type::SubclassOf(_)
+            | Type::TypedDict(_) => true,
             Type::NominalInstance(instance) => !instance.is_object(),
             Type::ProtocolInstance(protocol) => {
-                !has_all_protocol_members_defined(db, env, Type::object(), Type::object(), protocol)
+                *protocol_exclusions.entry(protocol).or_insert_with(|| {
+                    !has_all_protocol_members_defined(
+                        db,
+                        env,
+                        Type::object(),
+                        Type::object(),
+                        protocol,
+                    ) || Self::class_property_excludes_object(db, env, protocol)
+                })
             }
             _ => false,
         };
-        match slot.parameter.expand_top_level_aliases(db, env) {
-            Type::Union(union) => union.elements(db).iter().copied().all(excludes_object),
-            ty => excludes_object(ty),
-        }
+        slot.parameter_arms(db).all(excludes_object)
     }
 }
 
@@ -3647,41 +3732,6 @@ impl<'db> OverloadFilter<'db> {
         cached(db, self).unwrap_or_else(|| self.compute_covering_prefix_len(db))
     }
 
-    /// Returns true if one argument rules out every prefix that omits the last overload.
-    ///
-    /// For example, consider overloads accepting `str`, `bytes`, and `object`, in that order.
-    /// The top materialization of `Any` is `object`. Neither `str` nor `str | bytes` covers
-    /// it, so we can keep all three overloads without building the union.
-    ///
-    /// `arguments` is the fixed-length tuple of top materializations for `group`.
-    fn can_rule_out_shorter_prefixes(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        group: &[OverloadFilterCandidate<'db>],
-        arguments: &TupleSpec<'db>,
-        max_slot_count: usize,
-    ) -> bool {
-        // Contextual inference can give the same argument different types in other groups.
-        if group.len() != self.candidates(db).len() - 1 {
-            return false;
-        }
-
-        // Both tuples omit empty slots. If every argument slot is present, a prefix that
-        // omits a parameter slot fails on length, and all other prefixes align by index.
-        let arguments = arguments.fixed_elements();
-        if arguments.len() != max_slot_count {
-            return false;
-        }
-
-        arguments.enumerate().any(|(index, argument)| {
-            argument.is_object()
-                && group
-                    .iter()
-                    .all(|candidate| candidate.excludes_object_at(db, env, index))
-        })
-    }
-
     fn compute_covering_prefix_len(self, db: &'db dyn Db) -> usize {
         let env = &ProgramEnvironment::from_program(self.program(db));
         let candidates = self.candidates(db);
@@ -3691,8 +3741,11 @@ impl<'db> OverloadFilter<'db> {
             .max()
             .unwrap_or(0);
 
-        // Each overload adds its parameter types to the same prefix. Keep the builders so
-        // earlier parameters don't need to be compared for redundancy again at every step.
+        // The candidates already hold the parameter types. Leave them there until
+        // we encounter a prefix that needs the full assignability check.
+        let mut excluded_until = vec![Some(0); max_slot_count];
+        let mut universal = vec![false; max_slot_count];
+        let mut protocol_exclusions = FxHashMap::default();
         let mut union_parameter_types = std::iter::repeat_with(|| UnionBuilder::new(db, env))
             .take(max_slot_count)
             .collect::<Vec<_>>();
@@ -3700,6 +3753,7 @@ impl<'db> OverloadFilter<'db> {
         // Variadic contributions come from the entire candidate set. Only the ordinary
         // argument types can change between prefixes, through contextual inference.
         let mut prefix_len = 0;
+        let mut built = 0;
         for group in candidates[..candidates.len() - 1].chunk_by(|left, right| {
             left.slots
                 .iter()
@@ -3731,18 +3785,71 @@ impl<'db> OverloadFilter<'db> {
                     .map(UnionBuilder::build),
             );
 
-            if self.can_rule_out_shorter_prefixes(db, env, group, &argument_types, max_slot_count) {
-                return candidates.len();
+            // Both tuples omit empty slots. When every argument is present, the
+            // parameter slots either line up by index or the prefix fails on length.
+            let aligned = argument_types.fixed_elements().len() == max_slot_count;
+            let mut object_slots = SmallVec::<[usize; 2]>::new();
+            if aligned {
+                for (index, argument) in argument_types.fixed_elements().enumerate() {
+                    // A purely negative intersection such as `~None` can still
+                    // contain a plain object.
+                    if argument.is_object()
+                        || matches!(argument, Type::Intersection(intersection)
+                        if intersection.positive(db).is_empty()
+                            && intersection.negative(db).iter().all(|ty| match ty {
+                                Type::NominalInstance(instance) => !instance.is_object(),
+                                Type::ClassLiteral(_) | Type::SubclassOf(_) => true,
+                                _ => false,
+                            }))
+                    {
+                        object_slots.push(index);
+                    }
+                }
             }
 
-            let top_materialized_argument_type =
-                Type::tuple(TupleType::new(db, env, &argument_types));
-            for current in group {
+            let mut argument_tuple = None;
+            'prefix: for current in group {
                 prefix_len += 1;
-                for (builder, slot) in union_parameter_types.iter_mut().zip(&current.slots) {
-                    builder.add_in_place(slot.parameter);
+                for &index in &object_slots {
+                    let Some(start) = excluded_until[index] else {
+                        continue;
+                    };
+                    if candidates[start..prefix_len].iter().all(|candidate| {
+                        candidate.excludes_object_at(db, env, index, &mut protocol_exclusions)
+                    }) {
+                        excluded_until[index] = Some(prefix_len);
+                        continue 'prefix;
+                    }
+                    // Once a parameter might accept object(), this slot can no
+                    // longer rule out a prefix, even if the argument context changes.
+                    excluded_until[index] = None;
                 }
 
+                // A dynamic arm survives simplification unless another dynamic type
+                // or object takes its place. A divergent cycle marker is provisional.
+                let pending = &candidates[built..prefix_len];
+                let accepts_all = |ty: Type<'db>| ty.is_object() || ty.is_non_divergent_dynamic();
+                for candidate in pending {
+                    for (covered, slot) in universal.iter_mut().zip(&candidate.slots) {
+                        if !*covered {
+                            *covered = slot.parameter_arms(db).any(accepts_all);
+                        }
+                    }
+                }
+                if aligned && universal.iter().all(|covered| *covered) {
+                    return prefix_len;
+                }
+
+                // Include deferred parameters in declaration order, even those
+                // from earlier argument contexts.
+                for candidate in pending {
+                    for (builder, slot) in union_parameter_types.iter_mut().zip(&candidate.slots) {
+                        builder.add_in_place(slot.parameter);
+                    }
+                }
+                built = prefix_len;
+                let top_materialized_argument_type = *argument_tuple
+                    .get_or_insert_with(|| Type::tuple(TupleType::new(db, env, &argument_types)));
                 let parameter_types = Type::heterogeneous_tuple(
                     db,
                     env,
