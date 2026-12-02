@@ -392,7 +392,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let scope = self.scope().file_scope_id(db);
         debug_assert!(scope.is_global());
         let places = self.index.place_table(scope);
-        let use_def = self.index.use_def_map(scope);
+        let use_def = self.index.use_def_map(db, scope);
 
         for &definition in definitions {
             let symbol = definition.place(db).expect_symbol();
