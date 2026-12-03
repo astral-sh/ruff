@@ -8,42 +8,32 @@ use rustc_hash::FxBuildHasher;
 use super::{ClassBase, ClassType, StaticClassLiteral};
 use crate::Db;
 
-#[salsa::tracked]
 impl<'db> StaticClassLiteral<'db> {
+    /// Specializations share member names, so a miss can skip the specialized MRO.
+    /// Stop at the first possible match. Reading the remaining bases would make a
+    /// lookup that ends here depend on unrelated changes to their members.
     pub(super) fn may_have_instance_member(self, db: &'db dyn Db, name: &str) -> bool {
-        self.instance_member_names(db).might_contain(name)
-    }
-
-    /// A static base can supply an instance attribute through a class-body declaration or receiver
-    /// assignment. C3 merges bases by [class identity](ClassBase::mro_identity), so specializations
-    /// share the same member names. A possible hit still uses the specialized MRO to infer its type.
-    /// A dynamic base or an unresolved MRO leaves every name possible.
-    #[salsa::tracked(returns(ref), cycle_initial=|_, _, _, _| MemberNameFilter::ALL, heap_size=ruff_memory_usage::heap_size)]
-    fn instance_member_names(self, db: &'db dyn Db) -> MemberNameFilter {
-        let mut names = MemberNameFilter::default();
-        for base in self.iter_mro(db, None) {
-            match base {
-                ClassBase::Class(class) => {
-                    let Some((literal, _)) = class.static_class_literal(db) else {
-                        return MemberNameFilter::ALL;
-                    };
-                    names.union_with(&literal.member_sources(db).instance_names);
-                }
-                ClassBase::Generic | ClassBase::Protocol => {}
-                ClassBase::Any
-                | ClassBase::Dynamic(_)
-                | ClassBase::Divergent(_)
-                | ClassBase::TypedDict(_) => return MemberNameFilter::ALL,
-            }
+        if self.member_sources(db).instance_names.might_contain(name) {
+            return true;
         }
-        names
+        let Ok(ancestors) = self.try_mro_ancestors(db, None) else {
+            return true;
+        };
+        ancestors.iter().any(|base| match base {
+            ClassBase::Class(class) => class.may_define_own_instance_member(db, name),
+            ClassBase::Generic | ClassBase::Protocol => false,
+            ClassBase::Any
+            | ClassBase::Dynamic(_)
+            | ClassBase::Divergent(_)
+            | ClassBase::TypedDict(_) => true,
+        })
     }
 }
 
 impl<'db> ClassType<'db> {
     /// Whether this class can contribute an instance member or an augmented receiver assignment.
     pub(super) fn may_define_own_instance_member(self, db: &'db dyn Db, name: &str) -> bool {
-        self.static_class_literal(db).is_none_or(|(literal, _)| {
+        self.class_literal(db).as_static().is_none_or(|literal| {
             literal
                 .member_sources(db)
                 .instance_names
@@ -53,7 +43,7 @@ impl<'db> ClassType<'db> {
 }
 
 /// A fixed-size Bloom filter for member names. A miss rules out the name. A possible hit
-/// runs ordinary lookup. Unioning two filters takes eight word operations.
+/// runs ordinary lookup.
 #[derive(Clone, Debug, Default, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct MemberNameFilter([u64; 8]);
 
@@ -73,12 +63,6 @@ impl MemberNameFilter {
     pub(super) fn might_contain(&self, name: &str) -> bool {
         let (word, mask) = Self::position(name);
         self.0[word] & mask == mask
-    }
-
-    fn union_with(&mut self, other: &Self) {
-        for (word, other) in self.0.iter_mut().zip(&other.0) {
-            *word |= other;
-        }
     }
 }
 

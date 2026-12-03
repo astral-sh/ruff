@@ -6,7 +6,10 @@ use crate::db::tests::{TestDb, TestDbBuilder, setup_db};
 use crate::lint::{LintSource, RuleSelection};
 use crate::place::symbol;
 use crate::place::{ConsideredDefinitions, Place, PlaceAndQualifiers};
-use crate::types::{KnownClass, KnownInstanceType, TypeAndQualifiers, check_types};
+use crate::types::{
+    KnownClass, KnownInstanceType, MemberLookupKey, MemberLookupPolicy, TypeAndQualifiers,
+    check_types,
+};
 use crate::{FixAllResult, fix_all_diagnostics};
 use ruff_db::Db as _;
 use ruff_db::cancellation::CancellationTokenSource;
@@ -2740,6 +2743,52 @@ fn dependency_own_instance_member() -> anyhow::Result<()> {
         &events,
     );
 
+    Ok(())
+}
+
+#[test]
+fn adding_unrelated_base_attribute_keeps_member_lookups_cached() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file("/src/parent.py", "class Parent: pass")?;
+    db.write_dedented(
+        "/src/child.py",
+        r#"
+        from parent import Parent
+
+        class Middle(Parent):
+            value: int
+
+        class Child(Middle): pass
+
+        middle: Middle
+        child: Child
+        "#,
+    )?;
+    let file = system_path_to_file(&db, "/src/child.py")?;
+    let lookup = |db: &TestDb| {
+        let env = db.program_environment();
+        ["middle", "child"].map(|name| {
+            let instance = global_symbol(db, file, name).place.expect_type();
+            let value = instance.member(db, &env, "value").place.expect_type();
+            assert_eq!(value, KnownClass::Int.to_instance(db, &env));
+            let policy = MemberLookupPolicy::default();
+            MemberLookupKey::new(db, env.program(db), instance, "value", policy).as_id()
+        })
+    };
+
+    let query = "member_lookup_with_policy_inner";
+    let keys = lookup(&db);
+    let events = db.take_salsa_events();
+    for key in keys {
+        assert!(find_will_execute_event_by_name(&db, query, Some(key), &events).is_some());
+    }
+
+    db.write_file("/src/parent.py", "class Parent:\n    unrelated: int")?;
+    assert_eq!(lookup(&db), keys);
+    let events = db.take_salsa_events();
+    for key in keys {
+        assert_function_query_was_not_run_by_name(&db, query, Some(key), &events);
+    }
     Ok(())
 }
 
