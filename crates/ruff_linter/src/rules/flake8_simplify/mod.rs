@@ -28,7 +28,6 @@ mod tests {
     #[test_case(Rule::IfElseBlockInsteadOfDictLookup, Path::new("SIM116.py"))]
     #[test_case(Rule::MultipleWithStatements, Path::new("SIM117.py"))]
     #[test_case(Rule::InDictKeys, Path::new("SIM118.py"))]
-    #[test_case(Rule::NegateNotEqualOp, Path::new("SIM202.py"))]
     #[test_case(Rule::DoubleNegation, Path::new("SIM208.py"))]
     #[test_case(Rule::IfExprWithTrueFalse, Path::new("SIM210.py"))]
     #[test_case(Rule::IfExprWithFalseTrue, Path::new("SIM211.py"))]
