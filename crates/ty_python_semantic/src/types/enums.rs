@@ -235,6 +235,10 @@ pub(crate) struct EnumMetadata<'db> {
     /// Members whose values were defined using `auto()`.
     pub(crate) auto_members: FxHashSet<Name>,
 
+    /// A member name can resolve while its value is still being computed.
+    /// The empty member map in a cycle initializer says nothing about that value.
+    pending_values: Option<salsa::Id>,
+
     /// The effective `_value_` annotation, including where it was defined.
     value_annotation: Option<EnumValueAnnotation<'db>>,
 
@@ -549,13 +553,14 @@ fn value_has_exact_known_class<'db>(
 }
 
 impl<'db> EnumMetadata<'db> {
-    fn empty() -> Self {
+    fn cycle_initial(id: salsa::Id) -> Self {
         EnumMetadata {
             members: FxIndexMap::default(),
             aliases: FxHashMap::default(),
             uncertain_members: FxHashSet::default(),
             aliases_are_known: false,
             auto_members: FxHashSet::default(),
+            pending_values: Some(id),
             value_annotation: None,
             value_construction: EnumValueConstruction::default(),
         }
@@ -580,7 +585,7 @@ impl<'db> EnumMetadata<'db> {
         member_name: &Name,
     ) -> Option<Type<'db>> {
         if !self.members.contains_key(member_name) {
-            return None;
+            return self.pending_values.map(Type::pending_projection);
         }
 
         if let Some(EnumValueAnnotation::UserDefined(annotation)) = self.value_annotation {
@@ -638,7 +643,7 @@ impl<'db> EnumMetadata<'db> {
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         if self.members.is_empty() {
-            return None;
+            return self.pending_values.map(Type::pending_projection);
         }
         if let Some(annotation) = self.value_annotation {
             Some(annotation.ty())
@@ -1194,7 +1199,7 @@ fn assigned_local_name<'db>(db: &'db dyn Db, definition: Definition<'db>) -> Opt
 }
 
 /// List all members of an enum.
-#[salsa::tracked(returns(as_ref), cycle_initial=|_, _, _, _| Some(EnumMetadata::empty()), heap_size=ruff_memory_usage::heap_size)]
+#[salsa::tracked(returns(as_ref), cycle_initial=|_, id, _, _| Some(EnumMetadata::cycle_initial(id)), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn enum_metadata<'db>(
     db: &'db dyn Db,
     class: ClassLiteral<'db>,
@@ -1255,6 +1260,7 @@ pub(crate) fn enum_metadata<'db>(
                 uncertain_members: FxHashSet::default(),
                 aliases_are_known,
                 auto_members: FxHashSet::default(),
+                pending_values: None,
                 value_annotation: None,
                 value_construction,
             });
@@ -1518,6 +1524,7 @@ pub(crate) fn enum_metadata<'db>(
         uncertain_members,
         aliases_are_known,
         auto_members: auto_values.into_keys().collect(),
+        pending_values: None,
         value_annotation,
         value_construction,
     })

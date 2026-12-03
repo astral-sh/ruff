@@ -32,7 +32,7 @@ use crate::types::generics::{
     TypeVarInference, walk_generic_context,
 };
 use crate::types::infer::{
-    TypeExpressionFlags, infer_deferred_types, infer_function_default_types,
+    TypeExpressionFlags, independent_parameters, infer_deferred_types, infer_function_default_types,
 };
 use crate::types::relation::{
     HasRelationToVisitor, IsDisjointVisitor, TypeRelation, TypeRelationChecker, TypeVarEvaluation,
@@ -54,6 +54,10 @@ use ruff_python_ast::{self as ast, name::Name};
 use ty_python_core::SemanticIndex;
 use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
 use ty_python_core::scope::NodeWithScopeRef;
+
+pub(super) mod return_annotation;
+
+pub(super) use return_annotation::annotated_return;
 
 /// Selects which binding context to use for type variables that only appear in a return-position
 /// `Callable`.
@@ -78,16 +82,42 @@ pub(super) fn function_signature_expression_type<'db>(
     definition: Definition<'db>,
     expression: &ast::Expr,
 ) -> Type<'db> {
+    try_function_signature_expression_type(db, definition, expression)
+        .map(|(ty, _)| ty)
+        .unwrap_or_else(|initial| initial)
+}
+
+/// Distinguish an inferred expression from an initial value shared by the
+/// entire region. The latter has no expression or return identity.
+fn try_function_signature_expression_type<'db>(
+    db: &'db dyn Db,
+    definition: Definition<'db>,
+    expression: &ast::Expr,
+) -> Result<(Type<'db>, TypeExpressionFlags), Type<'db>> {
     let file = definition.program_file(db);
     let index = semantic_index(db, file);
     let file_scope = index.expression_scope_id(expression);
     let scope = file_scope.to_scope_id(db, file);
     if scope == definition.scope(db) {
         // expression is in the function definition scope, but always deferred
-        infer_deferred_types(db, definition).expression_type(expression)
+        let types = infer_deferred_types(db, definition);
+        match types.fallback_type() {
+            Some(initial) => Err(initial),
+            None => Ok((
+                types.expression_type(expression),
+                types.type_expression_flags(expression),
+            )),
+        }
     } else {
         // expression is in the PEP-695 type params sub-scope
-        infer_complete_scope_types(db, scope).expression_type(expression)
+        let types = infer_complete_scope_types(db, scope);
+        match types.fallback_type() {
+            Some(initial) => Err(initial),
+            None => Ok((
+                types.expression_type(expression),
+                types.type_expression_flags(expression),
+            )),
+        }
     }
 }
 
@@ -100,8 +130,8 @@ pub(super) fn lexical_return_type<'db>(
 ) -> Option<Type<'db>> {
     function
         .returns
-        .as_deref()
-        .map(|returns| function_signature_expression_type(db, definition, returns))
+        .as_ref()
+        .map(|_| annotated_return(db, definition))
 }
 
 /// The signature of a single callable. If the callable is overloaded, there is a separate
@@ -144,26 +174,12 @@ impl<'db> CallableSignature<'db> {
         Self::single(Signature::bottom())
     }
 
-    pub(crate) fn cycle_initial(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        id: salsa::Id,
-    ) -> Self {
-        Self::single(Signature::new(
-            Parameters::bottom(),
-            Type::divergent(id).bottom_materialization(db, env),
-        ))
+    pub(crate) fn cycle_initial(id: salsa::Id) -> Self {
+        Self::single(Signature::cycle_initial(id))
     }
 
     fn is_cycle_initial(&self) -> bool {
-        matches!(
-            self.overloads.as_slice(),
-            [signature]
-                if signature.generic_context.is_none()
-                    && signature.definition.is_none()
-                    && signature.parameters.is_bottom()
-                    && signature.return_ty.is_divergent()
-        )
+        matches!(self.overloads.as_slice(), [signature] if signature.is_cycle_initial())
     }
 
     /// Creates a new `CallableSignature` from an iterator of [`Signature`]s. Returns a
@@ -280,14 +296,23 @@ impl<'db> CallableSignature<'db> {
         }
 
         if previous.overloads.len() == self.overloads.len() {
-            Self {
+            let mut result = Self {
                 overloads: self
                     .overloads
                     .iter()
                     .zip(previous.overloads.iter())
                     .map(|(curr, prev)| curr.cycle_normalized(db, env, prev, cycle))
                     .collect(),
+            };
+            if cycle.iteration() < Type::MAX_TYPE_CYCLE_ITERATIONS {
+                return_annotation::forward_overloads(
+                    db,
+                    env,
+                    Some(&previous.overloads),
+                    &mut result.overloads,
+                );
             }
+            result
         } else {
             debug_assert!(previous.is_cycle_initial());
             self.clone()
@@ -357,10 +382,9 @@ impl<'db> CallableSignature<'db> {
                             type_mapping.update_signature_generic_context(db, context, visitor)
                         }),
                         definition: self_signature.definition,
-                        extras: SignatureExtras::new(
+                        extras: self_signature.mapped_extras(
                             self_signature.source_overload_index_raw(),
                             self_signature.map_receiver_constraints(db, type_mapping, tcx, visitor),
-                            self_signature.is_paramspec_value(),
                         ),
                         parameters,
                         return_ty: if self_signature.is_paramspec_value() {
@@ -389,7 +413,7 @@ impl<'db> CallableSignature<'db> {
                             // Keep the enclosing method's definition for binding `Self` and
                             // other receiver type variables after specializing its parameters.
                             definition: self_signature.definition,
-                            extras: SignatureExtras::new(
+                            extras: self_signature.mapped_extras(
                                 signature.source_overload_index_raw(),
                                 {
                                     let mapped = self_signature.map_receiver_constraints(
@@ -403,7 +427,6 @@ impl<'db> CallableSignature<'db> {
                                         mapped.as_ref(),
                                     )
                                 },
-                                self_signature.is_paramspec_value(),
                             ),
                             parameters: signature.parameters().with_prefix(
                                 prefix_parameters.iter().map(|param| {
@@ -687,7 +710,7 @@ pub struct Signature<'db> {
     /// This is useful for locating and extracting docstring information for the signature.
     pub(crate) definition: Option<Definition<'db>>,
 
-    /// Information that is only present for overloads or signatures with a bound receiver.
+    /// Optional signature metadata, including overload and receiver information.
     extras: Option<Box<SignatureExtras<'db>>>,
 
     /// Parameters, in source order.
@@ -704,9 +727,11 @@ pub struct Signature<'db> {
     pub(crate) return_ty: Type<'db>,
 }
 
-/// Signature data needed only for overload diagnostics, receiver binding, or `ParamSpec` values.
+/// Signature data needed only for overloads, receiver binding, `ParamSpec` or cyclic returns.
 #[derive(Clone, Debug, get_size2::GetSize, PartialEq, Eq, Hash, salsa::SalsaValue)]
 struct SignatureExtras<'db> {
+    /// The annotation used a provisional input for gradual recovery.
+    read_return_trial: bool,
     /// Position of this overload in the original function definition.
     ///
     /// Filtering, receiver binding, and partial application can leave a signature at a different
@@ -731,10 +756,15 @@ impl<'db> SignatureExtras<'db> {
         source_overload_index: Option<NonZeroU32>,
         receiver_constraints: Option<ReceiverConstraints<'db>>,
         is_paramspec_value: bool,
+        read_return_trial: bool,
     ) -> Option<Box<Self>> {
-        (source_overload_index.is_some() || receiver_constraints.is_some() || is_paramspec_value)
+        (source_overload_index.is_some()
+            || receiver_constraints.is_some()
+            || is_paramspec_value
+            || read_return_trial)
             .then(|| {
                 Box::new(Self {
+                    read_return_trial,
                     source_overload_index,
                     receiver_constraints,
                     is_paramspec_value,
@@ -1019,7 +1049,7 @@ impl<'db> Signature<'db> {
         if let Some(extras) = self.extras.as_mut() {
             extras.is_paramspec_value = true;
         } else {
-            self.extras = SignatureExtras::new(None, None, true);
+            self.extras = SignatureExtras::new(None, None, true, false);
         }
         self
     }
@@ -1082,18 +1112,36 @@ impl<'db> Signature<'db> {
                 types.type_expression_flags(expression),
             ),
         };
-        let parameters = Parameters::from_parameters(
+        let (mut return_ty, trial) = function_node
+            .returns
+            .as_ref()
+            .map(|_| return_annotation::annotated_return_input(db, definition))
+            .unwrap_or_else(|| (Type::unknown(), false));
+        let mut parameters = Parameters::from_parameters(
             db,
             index,
             function_node.parameters.as_ref(),
             has_implicitly_positional_first_parameter,
             &annotation,
         );
-        let return_ty = function_node
-            .returns
-            .as_deref()
-            .map(|returns| annotation(returns).0)
-            .unwrap_or_else(Type::unknown);
+        // A recursive return can re-enter the shared annotation query before it has
+        // supplied any parameter types. In that case the first overload might match
+        // every call. Try to obtain the parameters independently before binding.
+        let missing_parameters = match LazyCell::get(&inference) {
+            Some(Either::Left(types)) => types.fallback_type().is_some(),
+            Some(Either::Right(types)) => types.fallback_type().is_some(),
+            None => false,
+        };
+        if missing_parameters {
+            if let Some(inputs) =
+                independent_parameters(db, definition, has_implicitly_positional_first_parameter)
+            {
+                parameters = inputs.clone();
+            } else {
+                // The choice of overload itself may change as the inputs resolve.
+                return_ty = return_ty.computed_return();
+            }
+        }
         let legacy_generic_context =
             GenericContext::from_function_params(db, definition, &parameters, return_ty);
         let full_generic_context = GenericContext::merge_pep695_and_legacy(
@@ -1121,7 +1169,7 @@ impl<'db> Signature<'db> {
         Self {
             generic_context,
             definition: Some(definition),
-            extras: None,
+            extras: SignatureExtras::new(None, None, false, trial),
             parameters,
             return_ty,
         }
@@ -1150,8 +1198,20 @@ impl<'db> Signature<'db> {
     }
 
     /// Return the "bottom" signature, subtype of all other fully-static signatures.
-    pub(crate) fn bottom() -> Self {
+    fn bottom() -> Self {
         Self::new(Parameters::bottom(), Type::Never)
+    }
+
+    /// The initial domain accepts all arguments, but there is no return information yet.
+    pub(super) fn cycle_initial(id: salsa::Id) -> Self {
+        Self::new(Parameters::bottom(), Type::pending_projection(id))
+    }
+
+    fn is_cycle_initial(&self) -> bool {
+        self.generic_context.is_none()
+            && self.definition.is_none()
+            && self.parameters.is_bottom()
+            && self.return_ty.is_divergent()
     }
 
     /// Returns whether this is the bottom signature, which is assignable to all other signatures.
@@ -1209,9 +1269,42 @@ impl<'db> Signature<'db> {
         previous: &Self,
         cycle: &salsa::Cycle,
     ) -> Self {
-        let return_ty = self
-            .return_ty
-            .cycle_normalized(db, env, previous.return_ty, cycle);
+        // Reentry can expose the initializer of one overload in an
+        // otherwise established group. It supplies no new signature.
+        if self.is_cycle_initial() && !previous.is_cycle_initial() {
+            return previous.clone();
+        }
+        // An annotation can change as its dependencies resolve. Joining successive
+        // estimates would retain speculative results of evaluating a partial signature.
+        let earlier = previous.return_ty.expose_return_aliases(db, env);
+        let current = self.return_ty.expose_return_aliases(db, env);
+        // A signature and its annotation can be heads of different cycles.
+        // Do not widen against a trial that the annotation just replaced.
+        let return_ty = if cycle.iteration() >= Type::MAX_TYPE_CYCLE_ITERATIONS
+            && previous.read_return_trial()
+            && !self.read_return_trial()
+            && current.is_closed_return(db)
+        {
+            current
+        } else {
+            current.revise_annotation(db, env, earlier, cycle)
+        };
+
+        // An inner head may still be iterating after this one has widened.
+        // As in the lexical annotation, don't re-arm the trial exception.
+        let extras = if cycle.iteration() > Type::MAX_TYPE_CYCLE_ITERATIONS
+            && !previous.read_return_trial()
+            && let Some(extra) = self.extras.as_deref().filter(|e| e.read_return_trial)
+        {
+            SignatureExtras::new(
+                extra.source_overload_index,
+                extra.receiver_constraints.clone(),
+                extra.is_paramspec_value,
+                false,
+            )
+        } else {
+            self.extras.clone()
+        };
 
         let parameters = if self.parameters.len() == previous.parameters.len() {
             Parameters::new(
@@ -1230,7 +1323,7 @@ impl<'db> Signature<'db> {
         Self {
             generic_context: self.generic_context,
             definition: self.definition,
-            extras: self.extras.clone(),
+            extras,
             parameters,
             return_ty,
         }
@@ -1279,10 +1372,9 @@ impl<'db> Signature<'db> {
                 type_mapping.update_signature_generic_context(db, context, visitor)
             }),
             definition: self.definition,
-            extras: SignatureExtras::new(
+            extras: self.mapped_extras(
                 self.source_overload_index_raw(),
                 self.map_receiver_constraints(db, type_mapping, tcx, visitor),
-                self.is_paramspec_value(),
             ),
             parameters: self
                 .parameters
@@ -1697,11 +1789,7 @@ impl<'db> Signature<'db> {
                 .generic_context
                 .and_then(|generic_context| generic_context.remove_self(db, binding_context)),
             definition: self.definition,
-            extras: SignatureExtras::new(
-                self.source_overload_index_raw(),
-                receiver_constraints,
-                self.is_paramspec_value(),
-            ),
+            extras: self.mapped_extras(self.source_overload_index_raw(), receiver_constraints),
             parameters,
             return_ty,
         }
@@ -2124,11 +2212,7 @@ impl<'db> Signature<'db> {
             });
         if !self.needs_self_mapping(db, env, self.parameters.as_slice()) {
             return Self {
-                extras: SignatureExtras::new(
-                    self.source_overload_index_raw(),
-                    receiver_constraints,
-                    self.is_paramspec_value(),
-                ),
+                extras: self.mapped_extras(self.source_overload_index_raw(), receiver_constraints),
                 ..self.clone()
             };
         }
@@ -2148,11 +2232,7 @@ impl<'db> Signature<'db> {
         Self {
             generic_context: self.generic_context,
             definition: self.definition,
-            extras: SignatureExtras::new(
-                self.source_overload_index_raw(),
-                receiver_constraints,
-                self.is_paramspec_value(),
-            ),
+            extras: self.mapped_extras(self.source_overload_index_raw(), receiver_constraints),
             parameters,
             return_ty,
         }
@@ -2529,12 +2609,32 @@ impl<'db> Signature<'db> {
             if index.is_none()
                 && extras.receiver_constraints.is_none()
                 && !extras.is_paramspec_value
+                && !extras.read_return_trial
             {
                 self.extras = None;
             }
         } else {
-            self.extras = SignatureExtras::new(index, None, false);
+            self.extras = SignatureExtras::new(index, None, false, false);
         }
+    }
+
+    fn read_return_trial(&self) -> bool {
+        self.extras.as_ref().is_some_and(|e| e.read_return_trial)
+    }
+
+    /// Rebinding a receiver or expanding a `ParamSpec` can replace the parameters.
+    /// Whether the return relied on provisional input belongs to the original signature.
+    fn mapped_extras(
+        &self,
+        source_overload_index: Option<NonZeroU32>,
+        receiver_constraints: Option<ReceiverConstraints<'db>>,
+    ) -> Option<Box<SignatureExtras<'db>>> {
+        SignatureExtras::new(
+            source_overload_index,
+            receiver_constraints,
+            self.is_paramspec_value(),
+            self.read_return_trial(),
+        )
     }
 
     fn source_overload_index_raw(&self) -> Option<NonZeroU32> {
@@ -5573,7 +5673,7 @@ impl<'db> Parameters<'db> {
         )
     }
 
-    fn from_parameters(
+    pub(super) fn from_parameters(
         db: &'db dyn Db,
         index: &SemanticIndex<'db>,
         parameters: &ast::Parameters,

@@ -11,6 +11,7 @@ use crate::types::diagnostic::{
 };
 use crate::types::function::OverloadLiteral;
 use crate::types::set_theoretic::RecursivelyDefined;
+use crate::types::set_theoretic::builder::MAX_NON_RECURSIVE_UNION_LITERALS;
 use crate::types::tuple::{TupleSpecBuilder, TupleType};
 use crate::types::typevar::TypeVarConstraints;
 use crate::types::{
@@ -26,6 +27,47 @@ enum BinaryExpressionOperandTypes<'db> {
 
 type BinaryExpressionVisitor<'db> =
     CycleDetector<'db, ast::Operator, (Type<'db>, ast::Operator, Type<'db>), Option<Type<'db>>, 1>;
+
+/// For these literal pairs the operation is total and every result belongs
+/// to one family. Explicit dynamic alternatives are handled separately.
+fn literal_family<'db>(
+    db: &'db dyn Db,
+    lhs: UnionType<'db>,
+    rhs: UnionType<'db>,
+    op: ast::Operator,
+) -> Option<KnownClass> {
+    if !matches!(
+        op,
+        ast::Operator::Add | ast::Operator::Sub | ast::Operator::Mult
+    ) || lhs
+        .elements(db)
+        .len()
+        .saturating_mul(rhs.elements(db).len())
+        <= MAX_NON_RECURSIVE_UNION_LITERALS
+    {
+        return None;
+    }
+    let mut family = None;
+    for union in [lhs, rhs] {
+        for &v in union.elements(db) {
+            let class = match v {
+                Type::Dynamic(DynamicType::Any | DynamicType::Unknown) => continue,
+                Type::LiteralValue(l) => match l.kind() {
+                    LiteralValueTypeKind::Int(_) => KnownClass::Int,
+                    LiteralValueTypeKind::String(_) if op == ast::Operator::Add => KnownClass::Str,
+                    LiteralValueTypeKind::Bytes(_) if op == ast::Operator::Add => KnownClass::Bytes,
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            if family.is_some_and(|k| k != class) {
+                return None;
+            }
+            family = Some(class);
+        }
+    }
+    family
+}
 
 fn is_union_type_operand(ty: Type<'_>) -> bool {
     matches!(
@@ -520,6 +562,57 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             (Type::RecursiveVar(_), _, _) | (_, Type::RecursiveVar(_), _) => {
                 unreachable!("semantic operation on an unbound recursive variable")
             }
+            // Preserve the grouping and order of ordinary union distribution.
+            // After one full row has supplied the dynamic alternatives and
+            // the union has widened to the instance, subsequent literal rows
+            // cannot add a type or issue a diagnostic.
+            (Type::Union(lhs), Type::Union(rhs), _)
+                if let Some(family) = literal_family(db, lhs, rhs, op) =>
+            {
+                let nominal = family.to_instance(db, env);
+                let mut result = UnionBuilder::new(db, env);
+                let mut sums = rustc_hash::FxHashSet::default();
+                for &a in lhs.elements(db) {
+                    if matches!(a, Type::LiteralValue(_))
+                        && (result.contains_explicit(nominal)
+                            || (family == KnownClass::Str
+                                && rhs.elements(db).len() <= MAX_NON_RECURSIVE_UNION_LITERALS
+                                && result.contains_explicit(Type::literal_string())))
+                    {
+                        continue;
+                    }
+                    let mut row = UnionBuilder::new(db, env);
+                    for &b in rhs.elements(db) {
+                        // Integer sums can overlap almost completely across
+                        // rows. Avoid constructing each repeated union. At
+                        // capacity even a duplicate triggers normal widening.
+                        if matches!(op, ast::Operator::Add | ast::Operator::Sub)
+                            && let (Some(x), Some(y)) = (a.as_int_literal(), b.as_int_literal())
+                            && let Some(n) = (if op == ast::Operator::Add {
+                                x.checked_add(y)
+                            } else {
+                                x.checked_sub(y)
+                            })
+                            && sums.len() < MAX_NON_RECURSIVE_UNION_LITERALS
+                            && !sums.insert(n)
+                        {
+                            continue;
+                        }
+                        let v =
+                            self.infer_binary_expression_type_impl(node, a, b, op, visitor, state)?;
+                        row.add_in_place(v);
+                    }
+                    result.add_in_place(
+                        row.or_recursively_defined(rhs.recursively_defined(db))
+                            .build(),
+                    );
+                }
+                Some(
+                    result
+                        .or_recursively_defined(lhs.recursively_defined(db))
+                        .build(),
+                )
+            }
             (Type::Union(lhs_union), rhs, _) => state
                 .try_map_union(db, env, lhs_union, |lhs_element, state| {
                     self.infer_binary_expression_type_impl(
@@ -597,7 +690,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
             // Non-todo Anys take precedence over Todos (as if we fix this `Todo` in the future,
             // the result would then become Any or Unknown, respectively).
-            (div @ Type::Divergent(_), _, _) | (_, div @ Type::Divergent(_), _) => Some(div),
+            (div @ Type::Divergent(_), _, _) | (_, div @ Type::Divergent(_), _) => {
+                Some(div.computed_return())
+            }
 
             (unknown @ Type::Dynamic(DynamicType::AmbiguousOverload), _, _)
             | (_, unknown @ Type::Dynamic(DynamicType::AmbiguousOverload), _) => Some(unknown),
@@ -618,7 +713,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
             (
                 placeholder @ Type::Dynamic(
-                    DynamicType::UnspecializedTypeVar | DynamicType::UnknownLambdaParameter,
+                    DynamicType::UnspecializedTypeVar
+                    | DynamicType::UnknownLambdaParameter
+                    | DynamicType::UndeterminedReturn(_),
                 ),
                 _,
                 _,
@@ -626,10 +723,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             | (
                 _,
                 placeholder @ Type::Dynamic(
-                    DynamicType::UnspecializedTypeVar | DynamicType::UnknownLambdaParameter,
+                    DynamicType::UnspecializedTypeVar
+                    | DynamicType::UnknownLambdaParameter
+                    | DynamicType::UndeterminedReturn(_),
                 ),
                 _,
-            ) => Some(placeholder),
+            ) => Some(placeholder.computed_return()),
 
             // When both operands are the same constrained TypeVar (e.g., `T: (int, str)`),
             // we check if the operation is valid for each constraint paired with itself.

@@ -23,13 +23,8 @@ impl<'db> Type<'db> {
     /// This describes the value type; a compound expression can also fail to complete because
     /// of its operands, even when its inferred result type is inhabited.
     pub(crate) fn bool(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Truthiness {
-        self.try_bool_impl(
-            db,
-            env,
-            true,
-            &TryBoolVisitor::new(Ok(Truthiness::Ambiguous)),
-        )
-        .unwrap_or_else(|err| err.fallback_truthiness())
+        self.try_bool_impl(db, env, true, &TryBoolVisitor::new())
+            .unwrap_or_else(|err| err.fallback_truthiness())
     }
 
     /// Resolves the boolean value of a type.
@@ -43,12 +38,51 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Result<Truthiness, BoolError<'db>> {
-        self.try_bool_impl(
-            db,
-            env,
-            false,
-            &TryBoolVisitor::new(Ok(Truthiness::Ambiguous)),
-        )
+        self.try_bool_impl(db, env, false, &TryBoolVisitor::new())
+    }
+
+    /// Defer a computation of truthiness on unresolved inputs. In
+    /// particular, a union of several pending references supplies no
+    /// more evidence for either branch than a single reference does.
+    pub(super) fn pending_truth_input(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<Self> {
+        match self {
+            Self::Divergent(marker) if marker.is_return_estimate() => {
+                Some(Self::Divergent(marker.waiting_for_return()))
+            }
+            Self::Union(group) if self.only_return_estimates(db) => {
+                Some(UnionType::from_elements_cycle_recovery(
+                    db,
+                    env,
+                    group
+                        .elements(db)
+                        .iter()
+                        .map(|ty| Self::Divergent(ty.as_divergent().unwrap().waiting_for_return())),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether an implicit truthiness test read a return that has no answer
+    /// yet. Such a test does not supply either branch of a cyclic annotation.
+    pub(super) fn pending_truthiness(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<Type<'db>> {
+        let visitor = TryBoolVisitor::new();
+        if matches!(
+            self.try_bool_impl(db, env, false, &visitor),
+            Ok(Truthiness::Ambiguous)
+        ) {
+            visitor.pending.get()
+        } else {
+            None
+        }
     }
 
     /// Resolves the boolean value of a type.
@@ -71,6 +105,10 @@ impl<'db> Type<'db> {
         visitor: &TryBoolVisitor<'db>,
     ) -> Result<Truthiness, BoolError<'db>> {
         let type_to_truthiness = |ty: Type<'db>| {
+            if let Some(pending) = ty.pending_truth_input(db, env) {
+                visitor.pending.set(Some(pending));
+            }
+
             match ty.as_literal_value_kind() {
                 Some(LiteralValueTypeKind::Bool(bool_val)) => Truthiness::from(bool_val),
                 Some(LiteralValueTypeKind::Int(int_val)) => Truthiness::from(int_val.as_i64() != 0),
@@ -370,7 +408,7 @@ impl<'db> Type<'db> {
                 LiteralValueTypeKind::Bytes(bytes) => Truthiness::from(!bytes.value(db).is_empty()),
             },
 
-            Type::TypeAlias(alias) => visitor.visit(db, *self, || {
+            Type::TypeAlias(alias) => visitor.aliases.visit(db, *self, || {
                 alias
                     .value_type(db)
                     .try_bool_impl(db, env, allow_short_circuit, visitor)
@@ -387,9 +425,19 @@ impl<'db> Type<'db> {
     }
 }
 
-/// A [`CycleDetector`] that is used in `try_bool` methods.
-type TryBoolVisitor<'db> =
-    CycleDetector<'db, TryBool, Type<'db>, Result<Truthiness, BoolError<'db>>, 3>;
+struct TryBoolVisitor<'db> {
+    aliases: CycleDetector<'db, TryBool, Type<'db>, Result<Truthiness, BoolError<'db>>, 3>,
+    pending: std::cell::Cell<Option<Type<'db>>>,
+}
+
+impl TryBoolVisitor<'_> {
+    fn new() -> Self {
+        Self {
+            aliases: CycleDetector::new(Ok(Truthiness::Ambiguous)),
+            pending: std::cell::Cell::new(None),
+        }
+    }
+}
 struct TryBool;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

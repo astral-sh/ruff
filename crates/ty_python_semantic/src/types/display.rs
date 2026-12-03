@@ -1190,6 +1190,24 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                 }
                 write!(f.with_type(self.ty), "{dynamic}")
             }
+            Type::Divergent(m) if m.is_unknown_return() => {
+                f.with_type(self.ty).write_str("Unknown")
+            }
+            Type::Union(u)
+                if u.elements(db).iter().all(|t| {
+                    t.as_divergent()
+                        .is_some_and(super::DivergentType::is_unknown_return)
+                }) =>
+            {
+                f.with_type(self.ty).write_str("Unknown")
+            }
+            Type::Divergent(m) if m.flags().contains(crate::types::DivergentFlags::RECOVERED) => f
+                .with_type(self.ty)
+                .write_str(match m.materialization_kind() {
+                    None => "Unknown",
+                    Some(crate::types::MaterializationKind::Top) => "object",
+                    Some(crate::types::MaterializationKind::Bottom) => "Never",
+                }),
             Type::Divergent(_) => f.with_type(self.ty).write_str("Divergent"),
             Type::RecursiveVar(_) => unreachable!("display of an unbound recursive variable"),
             Type::Never => f.with_type(self.ty).write_str("Never"),

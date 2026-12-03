@@ -2,6 +2,7 @@ use compact_str::{CompactString, ToCompactString};
 use itertools::Itertools;
 use ruff_diagnostics::{Edit, Fix};
 use rustc_hash::{FxHashMap, FxHashSet};
+use salsa::plumbing::AsId;
 
 use smallvec::SmallVec;
 use std::borrow::Cow;
@@ -2156,7 +2157,7 @@ pub enum Type<'db> {
     /// The dynamic type: a statically unknown set of values
     Dynamic(DynamicType<'db>),
     /// An unresolved value during cyclic inference, or a recursive type marker.
-    Divergent(DivergentType),
+    Divergent(DivergentType<'db>),
     /// A recursive type whose references are bound by its body.
     /// See the module documentation in `recursive.rs` for details.
     Recursive(RecursiveType<'db>),
@@ -2569,47 +2570,38 @@ impl<'db> Type<'db> {
         Self::Divergent(DivergentType::new(id))
     }
 
+    /// A type read from a query whose initializer represents several possible results.
+    /// The query id identifies the dependency but cannot identify an individual result.
+    fn pending_projection(id: salsa::Id) -> Self {
+        Self::Divergent(DivergentType::new(id).projection_estimate())
+    }
+
     /// Returns a divergent marker for a cycle in type alias inference.
     fn divergent_alias(id: salsa::Id) -> Self {
-        Self::Divergent(DivergentType {
-            flags: DivergentFlags::FROM_TYPE_ALIAS,
-            ..DivergentType::new(id)
-        })
+        let mut marker = DivergentType::new(id);
+        *marker.attributes_mut() = DivergentFlags::FROM_TYPE_ALIAS;
+        Self::Divergent(marker)
     }
 
     const fn pending_narrowing() -> Self {
         Self::Divergent(DivergentType {
-            origin: DivergentOrigin::PendingNarrowing,
-            flags: DivergentFlags::empty(),
-            materialization: None,
+            origin: DivergentOrigin::PendingNarrowing(DivergentFlags::empty()),
         })
     }
 
     const fn is_pending_narrowing(&self) -> bool {
-        matches!(
-            self,
-            Self::Divergent(DivergentType {
-                origin: DivergentOrigin::PendingNarrowing,
-                ..
-            })
-        )
+        matches!(self, Self::Divergent(d) if matches!(d.origin, DivergentOrigin::PendingNarrowing(_)))
     }
 
     const fn is_recursive_divergent(&self) -> bool {
-        matches!(
-            self,
-            Self::Divergent(DivergentType {
-                origin: DivergentOrigin::Recursive(_),
-                ..
-            })
-        )
+        self.is_divergent() && !self.is_pending_narrowing()
     }
 
     const fn is_divergent(&self) -> bool {
         matches!(self, Type::Divergent(_))
     }
 
-    const fn as_divergent(self) -> Option<DivergentType> {
+    const fn as_divergent(self) -> Option<DivergentType<'db>> {
         match self {
             Type::Divergent(divergent) => Some(divergent),
             _ => None,
@@ -2633,18 +2625,181 @@ impl<'db> Type<'db> {
             return None;
         };
 
+        // An estimate is bounded for type comparisons only. Concretizing it here
+        // would turn a dependency into a result when, e.g., a value is used as a type.
+        if divergent.is_return_estimate() {
+            return None;
+        }
+        self.divergent_relation_bound()
+    }
+
+    fn divergent_relation_bound(self) -> Option<Type<'db>> {
+        let Type::Divergent(divergent) = self else {
+            return None;
+        };
         match divergent.materialization_kind() {
             Some(MaterializationKind::Top) => Some(Type::object()),
             Some(MaterializationKind::Bottom) => Some(Type::Never),
+            None if divergent.is_return_estimate() => Some(Type::Never),
             None => None,
         }
     }
 
-    /// Negating a divergent marker preserves the marker and flips its materialization, if any.
+    fn is_forwardable_return(self) -> bool {
+        self.as_divergent().is_some_and(|m| {
+            let role = m.flags().difference(
+                DivergentFlags::NEVER_ALTERNATIVE
+                    | DivergentFlags::ISSUED
+                    | DivergentFlags::EMPTY_SOURCE,
+            );
+            role == DivergentFlags::FIELD
+                || role == DivergentFlags::FROM_RETURN
+                || role == DivergentFlags::PROJECTION
+        })
+    }
+
+    /// Propagate an unresolved operand when an operation has no result yet.
+    /// The result depends on the operand but need not have its type. Reading
+    /// a field from a known constructor instead propagates the field itself.
+    fn computed_return(self) -> Self {
+        if let Self::Dynamic(DynamicType::UndeterminedReturn(mut m)) = self {
+            m.attributes_mut()
+                .remove(DivergentFlags::NEVER_ALTERNATIVE | DivergentFlags::EMPTY_SOURCE);
+            m.attributes_mut().insert(DivergentFlags::DEPENDENT);
+            return Self::Dynamic(DynamicType::UndeterminedReturn(m));
+        }
+        if let Self::Divergent(mut marker) = self
+            && (self.is_forwardable_return()
+                || marker.flags().intersects(
+                    DivergentFlags::COMPLEMENT
+                        | DivergentFlags::EXPLICIT_BOUND
+                        | DivergentFlags::STRICT,
+                ))
+        {
+            if marker.flags().contains(DivergentFlags::COMPLEMENT) {
+                marker.attributes_mut().remove(DivergentFlags::COMPLEMENT);
+                marker.attributes_mut().insert(DivergentFlags::NEGATIVE);
+            }
+            marker.attributes_mut().remove(
+                DivergentFlags::STRICT
+                    | DivergentFlags::ISSUED
+                    | DivergentFlags::MATERIALIZED_OPERAND,
+            );
+            marker
+                .attributes_mut()
+                .remove(DivergentFlags::NEVER_ALTERNATIVE | DivergentFlags::EMPTY_SOURCE);
+            marker.attributes_mut().insert(DivergentFlags::DEPENDENT);
+            Self::Divergent(marker)
+        } else {
+            self
+        }
+    }
+
+    /// Completing the condition requires obtaining its whole value. A
+    /// dependency read only on some branch carries no such guarantee.
+    fn waiting_on_condition(self, db: &'db dyn Db, condition: Self) -> Self {
+        let (Self::Divergent(mut waiting), Self::Divergent(input)) = (self, condition) else {
+            return self;
+        };
+        if input.is_required_input() && input.source(db).same_marker(waiting.source(db)) {
+            // A further test can still require the same input without
+            // preserving the decision made by the first test.
+            waiting = waiting.source(db);
+        } else if !input.same_marker(waiting)
+            || !matches!(
+                input.origin,
+                DivergentOrigin::Return(..) | DivergentOrigin::Field(..)
+            )
+            || !matches!(
+                input.flags(),
+                DivergentFlags::FROM_RETURN | DivergentFlags::FIELD
+            )
+        {
+            return self;
+        }
+        waiting.attributes_mut().insert(DivergentFlags::STRICT);
+        Self::Divergent(waiting)
+    }
+
+    /// A positive operation such as forming a class object preserves
+    /// emptiness. A bound on its operand is not a bound on the result.
+    fn constrained_return(self) -> Self {
+        if let Type::Divergent(mut m) = self
+            && m.without_issuance().preserves_empty()
+        {
+            m.attributes_mut()
+                .remove(DivergentFlags::MATERIALIZED_OPERAND);
+            if m.flags().contains(DivergentFlags::EXPLICIT_BOUND) {
+                m.attributes_mut()
+                    .remove(DivergentFlags::EXPLICIT_BOUND | DivergentFlags::BOUND);
+                if m.flags().contains(DivergentFlags::FROM_RETURN) {
+                    m.attributes_mut().insert(DivergentFlags::LOWER);
+                }
+            }
+            m.attributes_mut().insert(DivergentFlags::STRICT);
+            return Self::Divergent(m);
+        }
+        self.computed_return()
+    }
+
+    fn intersected_return(self) -> Self {
+        let result = self.constrained_return();
+        if let (Self::Divergent(input), Self::Divergent(mut output)) = (self, result)
+            && output.without_issuance().preserves_empty()
+            && (input.flags().contains(DivergentFlags::MATERIALIZED_OPERAND)
+                || input.flags().contains(DivergentFlags::EXPLICIT_BOUND)
+                    && !input.flags().contains(DivergentFlags::STRICT))
+        {
+            output
+                .attributes_mut()
+                .insert(DivergentFlags::MATERIALIZED_OPERAND);
+            return Self::Divergent(output);
+        }
+        result
+    }
+
+    fn recovered_bound(self) -> Option<Self> {
+        self.as_divergent()
+            .filter(|m| m.flags().contains(DivergentFlags::RECOVERED))?;
+        self.materialized_divergent_fallback()
+    }
+
+    fn return_reference(self) -> Option<DivergentType<'db>> {
+        match self {
+            Type::Divergent(d)
+                if d.flags()
+                    .intersects(DivergentFlags::FROM_RETURN | DivergentFlags::FIELD) =>
+            {
+                Some(d)
+            }
+            Type::Dynamic(DynamicType::UndeterminedReturn(d)) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn is_provisional_bottom(self) -> bool {
+        self.as_divergent().is_some_and(|d| {
+            d.is_return_estimate() && d.materialization_kind() != Some(MaterializationKind::Top)
+        })
+    }
+
+    /// A comparison bound conveys no information about a negated return.
+    /// Preserve the dependency and flip any explicitly requested bound.
     fn negated_divergent(self) -> Option<Type<'db>> {
         let Type::Divergent(divergent) = self else {
             return None;
         };
+
+        if divergent.is_return_estimate() {
+            let mut marker = divergent;
+            if marker.flags().contains(DivergentFlags::EXPLICIT_BOUND)
+                && let Some(kind) = marker.materialization_kind()
+            {
+                marker = marker.materialized(kind.flip());
+            }
+            marker.attributes_mut().toggle(DivergentFlags::COMPLEMENT);
+            return Some(Type::Divergent(marker));
+        }
 
         Some(match divergent.materialization_kind() {
             Some(materialization_kind) => {
@@ -2678,20 +2833,16 @@ impl<'db> Type<'db> {
                 DynamicType::Unknown
                     | DynamicType::UnknownGeneric(_)
                     | DynamicType::UnknownLambdaParameter
+                    | DynamicType::UndeterminedReturn(_)
                     | DynamicType::AmbiguousOverload
             )
         )
     }
 
     pub(crate) const fn is_never(&self) -> bool {
-        matches!(
-            self,
-            Type::Never
-                | Type::Divergent(DivergentType {
-                    materialization: Some(MaterializationKind::Bottom),
-                    ..
-                })
-        )
+        matches!(self, Type::Never)
+            || matches!(self, Type::Divergent(d)
+            if !d.is_return_estimate() && matches!(d.materialization_kind(), Some(MaterializationKind::Bottom)))
     }
 
     /// Returns `true` if this type contains a `Self` type variable.
@@ -2800,6 +2951,245 @@ impl<'db> Type<'db> {
         self.cycle_normalized_impl(db, env, previous, cycle)
     }
 
+    const MAX_TYPE_CYCLE_ITERATIONS: u32 = 16;
+
+    /// Complete static answers whose materializations are the identity. Restrict
+    /// this check to scalars and set operations that cannot hide more inputs.
+    fn is_closed_return(self, db: &'db dyn Db) -> bool {
+        match self {
+            Self::Never => true,
+            Self::LiteralValue(value) => !value.is_enum(),
+            Self::NominalInstance(instance) => {
+                instance.known_class(db).is_some()
+                    && !self.is_specialized_generic(db)
+                    && !instance.is_exact_tuple()
+            }
+            Self::Union(union) => union.elements(db).iter().all(|t| t.is_closed_return(db)),
+            Self::Intersection(i) => i
+                .positive(db)
+                .iter()
+                .chain(i.negative(db))
+                .all(|t| t.is_closed_return(db)),
+            _ => false,
+        }
+    }
+
+    /// Apply the usual recursive literal promotion to a supplied union.
+    fn promoted_literals(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Self> {
+        let union = self.as_union()?;
+        if !union
+            .elements(db)
+            .iter()
+            .all(|v| matches!(v, Self::LiteralValue(_)))
+        {
+            return None;
+        }
+        let wider = UnionBuilder::new(db, env)
+            .cycle_recovery(true)
+            .or_recursively_defined(set_theoretic::RecursivelyDefined::Yes)
+            .add(self)
+            .build();
+        matches!(wider, Self::NominalInstance(_)).then_some(wider)
+    }
+
+    /// Re-evaluate a provisional annotation without retaining obsolete alternatives.
+    /// Use the same structural shortening and oscillation limit as other cycles.
+    fn revise_annotation(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        previous: Self,
+        cycle: &salsa::Cycle,
+    ) -> Self {
+        // The signature and lexical annotation may be heads of different
+        // cycles. Both must retain supplied answers on a provisional read.
+        if (cycle.iteration() < Self::MAX_TYPE_CYCLE_ITERATIONS && self.delays_answer(db, previous))
+            || self.same_alternatives(db, previous)
+        {
+            return previous;
+        }
+        // Replacing an estimate must also retain ty's widening for increasing
+        // tuple lengths. Require an extension of the earlier union. Comparing
+        // two different lengths alone can widen a finite chain of copies.
+        let grow = |now: UnionType<'db>| {
+            if let Type::Union(earlier) = previous {
+                return earlier.elements(db).len() < now.elements(db).len()
+                    && earlier
+                        .elements(db)
+                        .iter()
+                        .all(|&m| now.contains_member(db, m));
+            }
+            // Appending to a widened tuple preserves its variable segment.
+            previous.exact_tuple_instance_spec(db).is_some_and(|t| {
+                let TupleSpec::Variable(old) = t.as_ref() else {
+                    return false;
+                };
+                old.prefix_elements().is_empty() && old.suffix_elements().is_empty()
+                    && now.elements(db).iter().any(|m| {
+                        m.exact_tuple_instance_spec(db).is_some_and(|tuple|
+                            matches!(tuple.as_ref(), TupleSpec::Variable(t) if t.variable() == old.variable()))
+                    })
+            })
+        };
+        let at_limit = cycle.iteration() == Self::MAX_TYPE_CYCLE_ITERATIONS;
+        let mut current = self;
+        if let Type::Union(now) = current
+            && (at_limit
+                || now.elements(db).iter().any(|t| {
+                    t.as_nominal_instance()
+                        .is_some_and(NominalInstanceType::is_exact_tuple)
+                }))
+            && grow(now)
+            && !any_over_type_including_alias_arguments(db, env, self, |t| {
+                t.is_divergent() || t.return_reference().is_some()
+            })
+        {
+            if let Some(widened) = UnionType::widen_growing_tuples(db, env, previous, self) {
+                if widened == previous || at_limit {
+                    return widened;
+                }
+                current = widened;
+            } else if at_limit {
+                // An increase in the number of literals may just be a later
+                // input. Use recursive literal widening only at the existing
+                // limit, while the supplied alternatives are still growing.
+                let widened = UnionBuilder::new(db, env)
+                    .cycle_recovery(true)
+                    .or_recursively_defined(set_theoretic::RecursivelyDefined::Yes)
+                    .add(self)
+                    .build();
+                if widened != self && !widened.same_alternatives(db, self) {
+                    return widened;
+                }
+            }
+        }
+        if cycle.iteration() >= Self::MAX_TYPE_CYCLE_ITERATIONS {
+            // An unresolved input may still be needed by a computation. At
+            // widening, let that computation run on a gradual input. Issue
+            // it only at the limit, and thereafter accept a closed answer
+            // or fall back to Unknown. A written bound on a positive input
+            // still applies to the gradual result.
+            let trial = |ty| {
+                matches!(ty, Self::Dynamic(DynamicType::UndeterminedReturn(m))
+                if m.flags().contains(DivergentFlags::ISSUED))
+            };
+            if at_limit && previous.only_return_estimates(db) {
+                if trial(self) {
+                    // The same update can reach both the lexical and callable heads.
+                    return self;
+                }
+                if self.only_return_estimates(db)
+                    && !self.as_divergent().is_some_and(|m| {
+                        m.preserves_empty() && m.flags().contains(DivergentFlags::EXPLICIT_BOUND)
+                    })
+                {
+                    let input = previous.as_union().map_or(previous, |u| u.elements(db)[0]);
+                    if let Some(key) = input.as_divergent() {
+                        let mut marker = key.recovered_return();
+                        marker.attributes_mut().insert(DivergentFlags::ISSUED);
+                        return Self::Dynamic(DynamicType::UndeterminedReturn(marker));
+                    }
+                }
+            }
+            // A nested head can send an unresolved input (even a previously
+            // issued trial) *after* an answer has arrived. It adds no
+            // alternative. Never still needs independent current evidence.
+            if !previous.is_never()
+                && (self.only_return_estimates(db)
+                    || matches!(self, Self::Dynamic(DynamicType::UndeterminedReturn(_))))
+                && previous.is_closed_return(db)
+            {
+                return previous;
+            }
+            // Keep the input provisional across lexical and callable heads.
+            // Once widened, only advance from a waiting input to a trial
+            // and from a trial to a supplied answer.
+            if (at_limit || previous.only_return_estimates(db))
+                && self.is_return_trial()
+                && !previous.is_return_trial()
+            {
+                return self;
+            }
+            if previous.is_return_trial() {
+                if self.is_closed_return(db) {
+                    return self;
+                }
+                if self.only_return_estimates(db)
+                    || self.is_return_trial()
+                        && self.recovered_bound() == previous.recovered_bound()
+                {
+                    return previous;
+                }
+                if trial(previous) {
+                    return Self::unknown();
+                }
+            }
+
+            // Keep a comparable upper bound while it covers every update.
+            // After the first widening only move up to an unspecialized
+            // known class. Unlike literal sets these have finite height.
+            if self != previous && self.is_closed_return(db) && previous.is_closed_return(db) {
+                if self.is_subtype_of(db, env, previous) {
+                    return previous;
+                }
+                if (at_limit || matches!(self, Self::NominalInstance(_)))
+                    && previous.is_subtype_of(db, env, self)
+                {
+                    return self;
+                }
+                // Incomparable estimates can still retain an independent
+                // alternative. Cover both sets once at the limit. A later
+                // extension must pass the ordinary coverage check above.
+                if at_limit
+                    && let (Self::Union(a), Self::Union(b)) = (self, previous)
+                    && a.elements(db).iter().any(|&t| b.contains_member(db, t))
+                {
+                    return UnionType::from_elements_cycle_recovery(db, env, [previous, self]);
+                }
+            }
+            if self == previous || previous == Self::unknown() {
+                return previous;
+            }
+            if let Some(widened) = self.widen_return_fields(db, env, previous) {
+                if at_limit || widened == previous {
+                    return widened;
+                }
+                // A scalar can still gain a gradual component subject to
+                // a static restriction. With the restrictions fixed, only
+                // allow more literals, using ty's recursive union widening.
+                if !widened.is_closed_return(db) && widened.is_constrained_scalar(db) {
+                    if previous.is_closed_return(db) {
+                        return widened;
+                    }
+                    let includes_bounds = |a: UnionType<'db>, b: UnionType<'db>| {
+                        b.elements(db).iter().all(|&t| {
+                            matches!(t, Self::LiteralValue(_)) || a.contains_member(db, t)
+                        })
+                    };
+                    // Compare bounds independently of the declaration that
+                    // first supplied a gradual operand.
+                    let earlier = previous.canonical_gradual_return(db, env);
+                    if let (Self::Union(old), Self::Union(new)) = (earlier, widened)
+                        && old.elements(db).len() < new.elements(db).len()
+                        && includes_bounds(old, new)
+                        && includes_bounds(new, old)
+                    {
+                        return UnionBuilder::new(db, env)
+                            .cycle_recovery(true)
+                            .or_recursively_defined(set_theoretic::RecursivelyDefined::Yes)
+                            .add(widened)
+                            .build();
+                    }
+                }
+                // A later incompatible change escapes the bound.
+                return Self::unknown();
+            }
+            self.cycle_normalized_impl(db, env, previous, cycle)
+        } else {
+            current.recursive_type_normalized_impl_with_cycle(db, env, cycle, Some(previous))
+        }
+    }
+
     fn cycle_normalized_impl(
         self,
         db: &'db dyn Db,
@@ -2808,9 +3198,8 @@ impl<'db> Type<'db> {
         cycle: &salsa::Cycle,
     ) -> Self {
         // Leave room before Salsa's iteration limit for the fallback to reach other cycle heads.
-        const MAX_TYPE_CYCLE_ITERATIONS: u32 = 16;
         let iteration = cycle.iteration();
-        let at_iteration_limit = iteration >= MAX_TYPE_CYCLE_ITERATIONS;
+        let at_iteration_limit = iteration >= Self::MAX_TYPE_CYCLE_ITERATIONS;
         // Once the budget is exhausted and `previous` is `Unknown`, the cutoff below
         // returns `Unknown` for every result. Skip normalization in that case.
         if at_iteration_limit && previous == Self::unknown() {
@@ -2861,7 +3250,7 @@ impl<'db> Type<'db> {
         // lengths during those iterations too, so repeated updates are represented.
         let result = UnionType::widen_growing_tuples(db, env, previous, result)
             .unwrap_or(result)
-            .recursive_type_normalized_impl_with_cycle(db, env, cycle);
+            .recursive_type_normalized_impl_with_cycle(db, env, cycle, None);
         if at_iteration_limit && result != previous {
             Self::unknown()
         } else {
@@ -2903,6 +3292,7 @@ impl<'db> Type<'db> {
             | DynamicType::UnknownGeneric(_)
             | DynamicType::UnspecializedTypeVar
             | DynamicType::UnknownLambdaParameter
+            | DynamicType::UndeterminedReturn(_)
             | DynamicType::AmbiguousOverload => false,
             DynamicType::Todo(_) => true,
         })
@@ -2950,14 +3340,8 @@ impl<'db> Type<'db> {
     }
 
     const fn is_dynamic(&self) -> bool {
-        matches!(
-            self,
-            Type::Dynamic(_)
-                | Type::Divergent(DivergentType {
-                    materialization: None,
-                    ..
-                })
-        )
+        matches!(self, Type::Dynamic(_))
+            || matches!(self, Type::Divergent(d) if d.materialization_kind().is_none())
     }
 
     const fn is_non_divergent_dynamic(&self) -> bool {
@@ -3110,10 +3494,32 @@ impl<'db> Type<'db> {
         materialization_kind: MaterializationKind,
     ) -> Type<'db> {
         match self {
+            Type::Union(u) if self.only_return_estimates(db) => {
+                UnionType::from_elements_cycle_recovery(
+                    db,
+                    env,
+                    u.elements(db)
+                        .iter()
+                        .map(|&t| t.materialization(db, env, materialization_kind)),
+                )
+            }
+            Type::Dynamic(DynamicType::UndeterminedReturn(r)) => {
+                Type::Divergent(r.materialized(materialization_kind))
+            }
             Type::Dynamic(_) => match materialization_kind {
                 MaterializationKind::Top => Type::object(),
                 MaterializationKind::Bottom => Type::Never,
             },
+            // A requested bound is already fully static. In particular, the
+            // bottom materialization of Top[Unknown] remains object.
+            Type::Divergent(marker)
+                if marker.materialization_kind().is_some()
+                    && marker
+                        .flags()
+                        .intersects(DivergentFlags::RECOVERED | DivergentFlags::EXPLICIT_BOUND) =>
+            {
+                self
+            }
             Type::Divergent(divergent) => {
                 Type::Divergent(divergent.materialized(materialization_kind))
             }
@@ -3630,7 +4036,7 @@ impl<'db> Type<'db> {
             }
             Type::Never => Type::object(),
 
-            Type::Dynamic(_) => *self,
+            Type::Dynamic(_) => self.computed_return(),
 
             Type::Divergent(_) => (*self)
                 .negated_divergent()
@@ -3803,6 +4209,7 @@ impl<'db> Type<'db> {
                 | DynamicType::UnknownGeneric(_)
                 | DynamicType::UnspecializedTypeVar
                 | DynamicType::UnknownLambdaParameter
+                | DynamicType::UndeterminedReturn(_)
                 | DynamicType::Todo(_)
                 | DynamicType::InvalidConcatenateUnknown
                 | DynamicType::AmbiguousOverload => false,
@@ -4013,7 +4420,7 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         cycle: &salsa::Cycle,
     ) -> Self {
-        self.recursive_type_normalized_impl_with_cycle(db, env, cycle)
+        self.recursive_type_normalized_impl_with_cycle(db, env, cycle, None)
     }
 
     fn recursive_type_normalized_impl_with_cycle(
@@ -4021,17 +4428,105 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         cycle: &salsa::Cycle,
+        previous: Option<Self>,
     ) -> Self {
-        let normalized =
+        let mut ty =
             self.pending_narrowing_normalized(db, env, Type::divergent(cycle.id()), &|ty| {
                 cycle
                     .head_ids()
                     .any(|id| ty.same_divergent_marker(Type::divergent(id)))
             });
-        cycle.head_ids().fold(normalized, |ty, id| {
-            ty.recursive_type_normalized_impl(db, env, Type::divergent(id), false)
-                .unwrap_or(Type::divergent(id))
-        })
+
+        let mut normalize_every_head = false;
+        for id in cycle.head_ids() {
+            let mut div = Type::divergent(id);
+            if !normalize_every_head {
+                let structural = matches!(ty, Type::NominalInstance(i) if i.is_exact_tuple())
+                    || matches!(ty, Type::Union(_) | Type::Intersection(_));
+                let opaque = Cell::new(!structural);
+                let has_marker = Cell::new(false);
+                let has_estimate = Cell::new(false);
+                let matching = Cell::new(None);
+
+                // Rebuilding a tuple or a union that repeats the same compound can
+                // take exponential time. This walk deduplicates shared inputs. Skip
+                // normalization only if it can see everything the pass might replace.
+                // Use the stored tuple elements: projecting to a class would compare
+                // the elements and could introduce new cycle heads.
+                any_over_type_including_alias_arguments(db, env, ty, |member| {
+                    if !matches!(
+                        member,
+                        Type::Union(_)
+                            | Type::Intersection(_)
+                            | Type::NominalInstance(_)
+                            | Type::Divergent(_)
+                            | Type::Dynamic(_)
+                            | Type::Never
+                            | Type::ClassLiteral(ClassLiteral::Static(_))
+                            | Type::GenericAlias(_)
+                            | Type::LiteralValue(_)
+                    ) || member.is_pending_narrowing()
+                        || matches!(member, Self::Union(u) if u.recursively_defined(db) == set_theoretic::RecursivelyDefined::Yes)
+                    {
+                        opaque.set(true);
+                    }
+                    if let Type::Divergent(marker) = member {
+                        has_marker.set(true);
+                        if marker.is_return_estimate() {
+                            has_estimate.set(true);
+                        }
+                        if member.same_divergent_marker(div) {
+                            matching.set(Some(marker));
+                            return marker.is_return_estimate();
+                        }
+                    }
+                    false
+                });
+
+                if !opaque.get() {
+                    if !has_marker.get() {
+                        return ty;
+                    }
+                    if matching.get().is_none() {
+                        continue;
+                    }
+                }
+
+                // A complete walk with no return estimates can establish that every
+                // head needs ordinary normalization. Reuse the inspection only while
+                // the input stays identical. A match that ended the walk early always
+                // has a return estimate.
+                normalize_every_head = opaque.get() && !has_estimate.get();
+                if let Some(mut marker) = matching.get()
+                    && marker.is_return_estimate()
+                {
+                    // Shortening a constructor must preserve the reference to the
+                    // provisional signature. A bound for the whole query gives no
+                    // bound for an individual field.
+                    if marker.flags().contains(DivergentFlags::PROJECTION) {
+                        marker.attributes_mut().remove(DivergentFlags::BOUND);
+                    }
+                    // Only the occurrence with a written alternative has this evidence.
+                    marker
+                        .attributes_mut()
+                        .remove(DivergentFlags::NEVER_ALTERNATIVE | DivergentFlags::EMPTY_SOURCE);
+                    div = Type::Divergent(marker);
+                    if let Some(earlier) = previous
+                        && let Some(data) = ty.revise_fields(db, env, div, earlier)
+                    {
+                        ty = data;
+                        continue;
+                    }
+                }
+            }
+
+            let next = ty
+                .recursive_type_normalized_impl(db, env, div, false)
+                .unwrap_or(Type::divergent(id));
+            normalize_every_head &= ty == next;
+            ty = next;
+        }
+        ty
     }
 
     /// Discard unresolved narrowing while preserving recursive structure around it. A bare
@@ -4132,6 +4627,13 @@ impl<'db> Type<'db> {
     ) -> Option<Self> {
         let env = normalizer.env;
         let div = normalizer.div;
+        // The bounds of a recovered gradual return depend on the occurrence.
+        // They no longer represent growing structure. Keep each bound in place.
+        if let Type::Divergent(marker) = self
+            && marker.flags().contains(DivergentFlags::RECOVERED)
+        {
+            return Some(self);
+        }
         if nested && (self.same_divergent_marker(div) || self.is_pending_narrowing()) {
             return None;
         }
@@ -4518,7 +5020,9 @@ impl<'db> Type<'db> {
                 .map(|unfolded| unfolded.find_name_in_mro_with_policy(db, env, name, policy))
                 .unwrap_or(Some(Place::bound(self).into())),
 
-            Type::Dynamic(_) | Type::Divergent(_) | Type::Never => Some(Place::bound(self).into()),
+            Type::Dynamic(_) | Type::Divergent(_) | Type::Never => {
+                Some(Place::bound(self.computed_return()).into())
+            }
 
             Type::ClassLiteral(class) if class.is_typed_dict(db) => {
                 Some(class.typed_dict_member(db, env, None, name, policy))
@@ -5194,7 +5698,9 @@ impl<'db> Type<'db> {
                 .map(|unfolded| unfolded.instance_member(db, env, name))
                 .unwrap_or(Place::bound(self).into()),
 
-            Type::Dynamic(_) | Type::Divergent(_) | Type::Never => Place::bound(self).into(),
+            Type::Dynamic(_) | Type::Divergent(_) | Type::Never => {
+                Place::bound(self.computed_return()).into()
+            }
 
             Type::NominalInstance(instance) => {
                 instance.class(db, env).instance_member(db, env, name)
@@ -6562,7 +7068,9 @@ impl<'db> Type<'db> {
                         .into()
                 }
 
-                Type::Dynamic(..) | Type::Divergent(_) | Type::Never => Place::bound(this).into(),
+                Type::Dynamic(..) | Type::Divergent(_) | Type::Never => {
+                    Place::bound(this.computed_return()).into()
+                }
 
                 _ if name == "__get__" && this.function_like_kind(db).is_some() => {
                     Place::bound(Type::KnownBoundMethod(
@@ -7143,7 +7651,7 @@ impl<'db> Type<'db> {
             }
 
             if matches!(self, Type::Dynamic(_) | Type::Divergent(_) | Type::Never) {
-                return Place::bound(self).into();
+                return Place::bound(self.computed_return()).into();
             }
         }
 
@@ -7832,7 +8340,7 @@ impl<'db> Type<'db> {
             // Dynamic types are callable, and the return type is the same dynamic type. Similarly,
             // `Never` is always callable and returns `Never`.
             Type::Dynamic(_) | Type::Divergent(_) | Type::Never => {
-                Binding::single(self, Signature::dynamic(self)).into()
+                Binding::single(self, Signature::dynamic(self.computed_return())).into()
             }
 
             Type::Union(union) => {
@@ -9672,7 +10180,7 @@ impl<'db> Type<'db> {
                 }
             }
 
-            Type::Dynamic(_) | Type::Divergent(_) => Ok(*self),
+            Type::Dynamic(_) | Type::Divergent(_) => Ok(self.computed_return()),
 
             Type::NominalInstance(instance) => match instance.known_class(db) {
                 Some(KnownClass::NoneType) => Ok(Type::none(db, env)),
@@ -9813,7 +10321,7 @@ impl<'db> Type<'db> {
                 Type::Dynamic(dynamic) => {
                     SubclassOfType::from(db, env, SubclassOfInner::Dynamic(dynamic))
                 }
-                Type::Divergent(_) => ty,
+                Type::Divergent(_) => ty.constrained_return(),
                 Type::Intersection(intersection) => {
                     if let Some(alternatives) = intersection.finite_alternative_union(db, env) {
                         to_meta_type_inner(db, env, alternatives, context, visitor)
@@ -10202,6 +10710,20 @@ impl<'db> Type<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
+        if let TypeMapping::SubstituteStored(images) = type_mapping {
+            if let Some(&mapped) = images.borrow().get(&self) {
+                return mapped;
+            }
+            if matches!(self, Type::RecursiveVar(_)) {
+                return self;
+            }
+            // Only stored arguments and signatures are visited. Memoize
+            // every node, including unions and captured receivers.
+            images.borrow_mut().insert(self, self);
+            let image = self.map_type(db, type_mapping, tcx, visitor);
+            images.borrow_mut().insert(self, image);
+            return image;
+        }
         // Each nested type is specialized independently of the parameter lists selected for
         // the enclosing callable (e.g., the return type of `Callable[P, Callable[P, None]]`).
         let underlying = type_mapping.without_bindings();
@@ -10612,6 +11134,7 @@ impl<'db> Type<'db> {
             Type::LiteralValue(_) => match type_mapping {
                 TypeMapping::ApplySpecialization(_)
                 | TypeMapping::ApplySpecializationWithMaterialization { .. }
+                | TypeMapping::SubstituteStored(_)
                 | TypeMapping::ApplyRecursiveSubstitution(_)
                 | TypeMapping::BindLegacyTypevars(_)
                 | TypeMapping::FreshenBoundTypeVars { .. }
@@ -10635,6 +11158,7 @@ impl<'db> Type<'db> {
             Type::Dynamic(_) => match type_mapping {
                 TypeMapping::ApplySpecialization(_)
                 | TypeMapping::ApplySpecializationWithMaterialization { .. }
+                | TypeMapping::SubstituteStored(_)
                 | TypeMapping::ApplyRecursiveSubstitution(_)
                 | TypeMapping::BindLegacyTypevars(_)
                 | TypeMapping::FreshenBoundTypeVars { .. }
@@ -10645,18 +11169,10 @@ impl<'db> Type<'db> {
                 | TypeMapping::EagerExpansion
                 | TypeMapping::GeneralizeLocalTypes(_)
                 | TypeMapping::RescopeReturnCallables(_) => self,
-                TypeMapping::Materialize(materialization_kind) => match materialization_kind {
-                    MaterializationKind::Top => Type::object(),
-                    MaterializationKind::Bottom => Type::Never,
-                },
+                TypeMapping::Materialize(kind) => self.materialization(db, visitor.env, *kind),
             },
-            // `Divergent` is an internal cycle marker rather than a gradual type like `Any` or
-            // `Unknown`. Preserve the marker across materialization, while recording whether this
-            // occurrence should behave like the top (`object`) or bottom (`Never`) bound.
-            Type::Divergent(divergent) => match type_mapping {
-                TypeMapping::Materialize(materialization_kind) => {
-                    Type::Divergent(divergent.materialized(*materialization_kind))
-                }
+            Type::Divergent(_) => match type_mapping {
+                TypeMapping::Materialize(kind) => self.materialization(db, visitor.env, *kind),
                 _ => self,
             },
 
@@ -10883,6 +11399,13 @@ impl<'db> Type<'db> {
                 alias.find_legacy_typevars_impl(db, env, binding_context, typevars, visitor);
             }
 
+            // A recursive estimate can share the same tuple in many
+            // positions. Each visit contributes to the same ordered set.
+            Type::NominalInstance(instance) if instance.is_exact_tuple() => {
+                visitor.visit(db, self, || {
+                    instance.find_legacy_typevars_impl(db, env, binding_context, typevars, visitor);
+                });
+            }
             Type::NominalInstance(instance) => {
                 instance.find_legacy_typevars_impl(db, env, binding_context, typevars, visitor);
             }
@@ -11318,6 +11841,7 @@ impl<'db> Type<'db> {
                 DynamicType::Unknown
                 | DynamicType::UnknownGeneric(_)
                 | DynamicType::UnknownLambdaParameter
+                | DynamicType::UndeterminedReturn(_)
                 | DynamicType::AmbiguousOverload,
             ) => Type::SpecialForm(SpecialFormType::Unknown).definition(db, env),
             Self::Divergent(_) => Type::SpecialForm(SpecialFormType::Divergent).definition(db, env),
@@ -12009,6 +12533,9 @@ pub enum TypeMapping<'a, 'db> {
         specialization: ApplySpecialization<'a, 'db>,
         materialization_kind: MaterializationKind,
     },
+    /// Substitute exact stored types without evaluating lazy attributes. Each
+    /// occurrence of a shared subtree has the same image under this mapping.
+    SubstituteStored(&'a RefCell<FxHashMap<Type<'db>, Type<'db>>>),
     /// A structural substitution constructed only by the recursive-type binder.
     ApplyRecursiveSubstitution(RecursiveMapping<'a, 'db>),
     /// Replaces any literal types with their corresponding promoted type form (e.g. `Literal["string"]`
@@ -12094,7 +12621,7 @@ impl<'db> TypeMapping<'_, 'db> {
     ) -> Option<GenericContext<'db>> {
         let env = visitor.env;
         match self {
-            TypeMapping::FreshenBoundTypeVars { .. } => {
+            TypeMapping::SubstituteStored(_) | TypeMapping::FreshenBoundTypeVars { .. } => {
                 // A default can refer back to this signature, so keep the enclosing
                 // traversal's recursion guard when mapping its generic context.
                 Some(GenericContext::from_typevar_instances(
@@ -12198,7 +12725,8 @@ impl<'db> TypeMapping<'_, 'db> {
                 TypeMapping::ApplySpecialization(hint)
             }
             TypeMapping::Promote(mode, kind) => TypeMapping::Promote(mode.flip(), *kind),
-            TypeMapping::ApplyRecursiveSubstitution(_)
+            TypeMapping::SubstituteStored(_)
+            | TypeMapping::ApplyRecursiveSubstitution(_)
             | TypeMapping::BindLegacyTypevars(_)
             | TypeMapping::FreshenBoundTypeVars { .. }
             | TypeMapping::BindSelf(..)
@@ -12215,28 +12743,79 @@ impl<'db> TypeMapping<'_, 'db> {
     /// Binding and unfolding may traverse open recursive bodies, so neither inference queries
     /// nor semantic operations may run on the intermediate types.
     const fn is_structural(&self) -> bool {
-        matches!(self, TypeMapping::ApplyRecursiveSubstitution(_))
+        matches!(
+            self,
+            TypeMapping::SubstituteStored(_) | TypeMapping::ApplyRecursiveSubstitution(_)
+        )
     }
 }
 
 bitflags! {
     /// Metadata retained when recursive inference recovers to a divergent marker.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    struct DivergentFlags: u8 {
+    struct DivergentFlags: u16 {
         /// The cycle comes from type alias inference. Value inference can also diverge,
         /// for example when an assignment feeds into the next iteration of a loop.
         const FROM_TYPE_ALIAS = 1 << 0;
+        /// A projected result whose input has not yet been supplied.
+        const PROJECTION = 1 << 1;
+        /// Lower approximation of a particular declaration's return.
+        const FROM_RETURN = 1 << 2;
+        /// Unguarded recursive feedback, interpreted as gradual.
+        const RECOVERED = 1 << 3;
+        /// A bound has been requested independently of the initializer.
+        const EXPLICIT_BOUND = 1 << 4;
+        /// A written alternative supplied Never alongside this reference.
+        const NEVER_ALTERNATIVE = 1 << 5;
+        /// An unresolved occurrence in a known return constructor.
+        const FIELD = 1 << 6;
+        /// A provisional result that depends on a specific unfinished return.
+        const DEPENDENT = 1 << 7;
+        /// A pure negation, reversible by another negation.
+        const COMPLEMENT = 1 << 8;
+        /// The input occurs negatively in a more complex expression.
+        const NEGATIVE = 1 << 9;
+        /// A named computation awaiting an input from another position.
+        const ISSUED = 1 << 10;
+
+        /// A positive restriction of the input, empty if the input is empty.
+        const STRICT = 1 << 11;
+        /// Comparison bounds are independent of the role of a reference.
+        const LOWER = 1 << 12;
+        const UPPER = 1 << 13;
+        const BOUND = Self::LOWER.bits() | Self::UPPER.bits();
+        /// A positive union with a supplied Never still waiting on other inputs.
+        const EMPTY_SOURCE = 1 << 14;
+        /// An intersection consumed a materialized operand.
+        const MATERIALIZED_OPERAND = 1 << 15;
     }
 }
 
 impl get_size2::GetSize for DivergentFlags {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum DivergentOrigin {
+// Store the attributes with each kind of key so a marker still fits within
+// Type's size limit. Return keys retain the lifetime of their database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, salsa::SalsaValue)]
+enum DivergentOrigin<'db> {
+    Return(
+        signatures::return_annotation::ReturnAnnotation<'db>,
+        DivergentFlags,
+    ),
+    Field(
+        signatures::return_annotation::ReturnPosition<'db>,
+        DivergentFlags,
+    ),
+    /// The boolean records whether the expression still denotes this exact
+    /// decision. A derived marker keeps its dependency but loses that proof.
+    Choice(
+        signatures::return_annotation::ReturnChoice<'db>,
+        DivergentFlags,
+        bool,
+    ),
     /// A back-reference to the query that caused a recursive inference cycle.
-    Recursive(salsa::Id),
+    Recursive(salsa::Id, DivergentFlags),
     /// A predicate's narrowing is not yet known. This carries no recursive type identity.
-    PendingNarrowing,
+    PendingNarrowing(DivergentFlags),
 }
 
 /// An internal marker used while resolving cyclic type inference.
@@ -12246,40 +12825,199 @@ enum DivergentOrigin {
 /// reference a recursive type. Both must survive dynamic type reduction
 /// (e.g. `Divergent` is assignable to `@Todo`, but `@Todo | Divergent` must not be reduced to `@Todo`).
 /// Otherwise, type inference cannot converge properly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct DivergentType {
-    origin: DivergentOrigin,
-    flags: DivergentFlags,
-    /// If this divergent marker has been materialized, preserve whether it should behave like the
-    /// top (`object`) or bottom (`Never`) bound while still remaining recognizable as divergent.
-    materialization: Option<MaterializationKind>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, salsa::SalsaValue)]
+pub struct DivergentType<'db> {
+    origin: DivergentOrigin<'db>,
 }
 
 // The Salsa heap is tracked separately.
-impl get_size2::GetSize for DivergentType {}
+impl get_size2::GetSize for DivergentType<'_> {}
 
-impl DivergentType {
+impl DivergentOrigin<'_> {
+    fn id(self) -> Option<salsa::Id> {
+        match self {
+            Self::Return(a, _) => Some(a.as_id()),
+            Self::Field(p, _) => Some(p.as_id()),
+            Self::Choice(c, _, _) => Some(c.as_id()),
+            Self::Recursive(id, _) => Some(id),
+            Self::PendingNarrowing(_) => None,
+        }
+    }
+}
+
+impl<'db> DivergentType<'db> {
     const fn new(id: salsa::Id) -> Self {
         Self {
-            origin: DivergentOrigin::Recursive(id),
-            flags: DivergentFlags::empty(),
-            materialization: None,
+            origin: DivergentOrigin::Recursive(id, DivergentFlags::empty()),
         }
+    }
+
+    const fn attributes(self) -> DivergentFlags {
+        match self.origin {
+            DivergentOrigin::Choice(_, info, _)
+            | DivergentOrigin::Return(_, info)
+            | DivergentOrigin::Field(_, info)
+            | DivergentOrigin::Recursive(_, info)
+            | DivergentOrigin::PendingNarrowing(info) => info,
+        }
+    }
+
+    const fn attributes_mut(&mut self) -> &mut DivergentFlags {
+        match &mut self.origin {
+            DivergentOrigin::Choice(_, info, precise) => {
+                *precise = false;
+                info
+            }
+            DivergentOrigin::Return(_, info)
+            | DivergentOrigin::Field(_, info)
+            | DivergentOrigin::Recursive(_, info)
+            | DivergentOrigin::PendingNarrowing(info) => info,
+        }
+    }
+
+    const fn flags(self) -> DivergentFlags {
+        self.attributes().difference(DivergentFlags::BOUND)
+    }
+
+    /// True when this use preserves an empty input. The input still needs proof.
+    fn preserves_empty(self) -> bool {
+        self.is_return_estimate()
+            && !self.flags().intersects(
+                DivergentFlags::PROJECTION
+                    | DivergentFlags::ISSUED
+                    | DivergentFlags::DEPENDENT
+                    | DivergentFlags::COMPLEMENT
+                    | DivergentFlags::NEGATIVE,
+            )
+    }
+
+    /// Evaluation needs this value, but the result need not be the value itself.
+    /// Only an independently supplied Never can propagate along this edge.
+    /// Both materializations of an empty type are also empty.
+    fn is_required_input(self) -> bool {
+        self.flags().difference(DivergentFlags::EXPLICIT_BOUND)
+            == (DivergentFlags::PROJECTION | DivergentFlags::DEPENDENT | DivergentFlags::STRICT)
+    }
+
+    /// If an intersection reads a materialization of its own unfinished
+    /// result, try the upper bound of Unknown. It is neutral for the
+    /// intersection so that the other operands can impose their restrictions.
+    /// A source awaiting verification takes precedence.
+    fn neutral_input(self) -> Option<Type<'db>> {
+        (self.flags().contains(DivergentFlags::MATERIALIZED_OPERAND)
+            && self.without_issuance().preserves_empty()
+            && !self
+                .flags()
+                .intersects(DivergentFlags::NEVER_ALTERNATIVE | DivergentFlags::EMPTY_SOURCE))
+        .then(|| {
+            Type::Divergent(
+                self.recovered_return()
+                    .materialized(MaterializationKind::Top),
+            )
+        })
+    }
+
+    fn is_materialized_input(self) -> bool {
+        self.flags().contains(DivergentFlags::EXPLICIT_BOUND)
+            && matches!(
+                self.flags().difference(DivergentFlags::EXPLICIT_BOUND),
+                DivergentFlags::FROM_RETURN | DivergentFlags::FIELD
+            )
+    }
+
+    fn without_issuance(mut self) -> Self {
+        self.attributes_mut().remove(DivergentFlags::ISSUED);
+        self
+    }
+
+    fn is_named_calculation(self) -> bool {
+        self.flags()
+            .contains(DivergentFlags::PROJECTION | DivergentFlags::DEPENDENT)
+            && matches!(
+                self.origin,
+                DivergentOrigin::Return(..)
+                    | DivergentOrigin::Field(..)
+                    | DivergentOrigin::Choice(..)
+            )
+    }
+
+    fn is_unbounded_input(self) -> bool {
+        self.is_return_estimate()
+            && !self.flags().contains(DivergentFlags::EXPLICIT_BOUND)
+            && (self.materialization_kind().is_none()
+                || ((self.flags().contains(DivergentFlags::FROM_RETURN)
+                    || self.is_named_calculation())
+                    && self.materialization_kind() == Some(MaterializationKind::Bottom)))
+    }
+
+    /// An unresolved answer in a public signature has no usable bound.
+    /// A projection of a query initializer is still internal.
+    fn is_unknown_return(self) -> bool {
+        self.is_unbounded_input()
+            && (!self.flags().contains(DivergentFlags::PROJECTION) || self.is_named_calculation())
+    }
+
+    const fn is_return_estimate(self) -> bool {
+        self.flags().intersects(
+            DivergentFlags::PROJECTION
+                .union(DivergentFlags::FROM_RETURN)
+                .union(DivergentFlags::FIELD),
+        ) && !self.flags().contains(DivergentFlags::RECOVERED)
+    }
+
+    /// A choice can identify its missing input. The input and the
+    /// result need not have the same type.
+    fn waiting_for_return(self) -> Self {
+        let mut result = self.projection_estimate();
+        result.attributes_mut().insert(DivergentFlags::DEPENDENT);
+        result
+    }
+
+    fn projection_estimate(mut self) -> Self {
+        *self.attributes_mut() = DivergentFlags::PROJECTION.union(DivergentFlags::LOWER);
+        self
+    }
+
+    fn return_estimate(annotation: signatures::return_annotation::ReturnAnnotation<'db>) -> Self {
+        Self {
+            origin: DivergentOrigin::Return(
+                annotation,
+                DivergentFlags::FROM_RETURN.union(DivergentFlags::LOWER),
+            ),
+        }
+    }
+
+    fn field(key: signatures::return_annotation::ReturnPosition<'db>) -> Self {
+        Self {
+            origin: DivergentOrigin::Field(key, DivergentFlags::FIELD),
+        }
+    }
+
+    fn recovered_return(mut self) -> Self {
+        *self.attributes_mut() = DivergentFlags::RECOVERED;
+        self
     }
 
     fn same_marker(self, other: Self) -> bool {
-        self.origin == other.origin
+        self.origin.id() == other.origin.id()
     }
 
-    const fn materialized(self, kind: MaterializationKind) -> Self {
-        Self {
-            materialization: Some(kind),
-            ..self
-        }
+    const fn materialized(mut self, kind: MaterializationKind) -> Self {
+        *self.attributes_mut() = self.flags().union(match kind {
+            MaterializationKind::Top => DivergentFlags::UPPER,
+            MaterializationKind::Bottom => DivergentFlags::LOWER,
+        });
+        self
     }
 
     const fn materialization_kind(self) -> Option<MaterializationKind> {
-        self.materialization
+        if self.attributes().contains(DivergentFlags::UPPER) {
+            Some(MaterializationKind::Top)
+        } else if self.attributes().contains(DivergentFlags::LOWER) {
+            Some(MaterializationKind::Bottom)
+        } else {
+            None
+        }
     }
 }
 
@@ -12304,6 +13042,9 @@ pub enum DynamicType<'db> {
     UnspecializedTypeVar,
     /// A provisional marker inferred for a lambda parameter before access to its declared type.
     UnknownLambdaParameter,
+    /// A return annotation with unguarded recursive feedback. Behaves like Unknown,
+    /// retaining its identity if additional information reaches the declaration.
+    UndeterminedReturn(DivergentType<'db>),
     /// A special variant that represents that `Unknown` was inferred due to an invalid use of
     /// `Concatenate` in a type expression.
     ///
@@ -12342,6 +13083,7 @@ impl std::fmt::Display for DynamicType<'_> {
             DynamicType::Unknown
             | DynamicType::UnknownGeneric(_)
             | DynamicType::UnknownLambdaParameter
+            | DynamicType::UndeterminedReturn(_)
             | DynamicType::InvalidConcatenateUnknown
             | DynamicType::AmbiguousOverload => f.write_str("Unknown"),
             DynamicType::UnspecializedTypeVar => f.write_str("UnspecializedTypeVar"),

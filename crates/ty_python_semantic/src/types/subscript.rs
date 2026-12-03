@@ -665,7 +665,9 @@ impl<'db> Type<'db> {
             (Type::RecursiveVar(_), _) | (_, Type::RecursiveVar(_)) => {
                 unreachable!("semantic operation on an unbound recursive variable")
             }
-            (Type::Dynamic(_) | Type::Divergent(_) | Type::Never, _) => Some(Ok(value_ty)),
+            (Type::Dynamic(_) | Type::Divergent(_) | Type::Never, _) => {
+                Some(Ok(value_ty.computed_return()))
+            }
 
             (Type::Recursive(recursive), _) => Some(
                 recursive

@@ -164,6 +164,9 @@ where
             }
             _ => {
                 let operands_complete = match expression {
+                    ast::Expr::BinOp(binary) => {
+                        self.can_complete(&binary.left) && self.can_complete(&binary.right)
+                    }
                     ast::Expr::UnaryOp(ast::ExprUnaryOp { operand, .. }) => {
                         self.can_complete(operand)
                     }

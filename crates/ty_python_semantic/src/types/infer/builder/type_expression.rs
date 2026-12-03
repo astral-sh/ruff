@@ -35,9 +35,9 @@ use ty_python_core::scope::ScopeKind;
 use crate::types::{
     BindingContext, CallableType, DynamicType, GenericContext, IntersectionBuilder,
     IntersectionType, InvalidTypeExpression, KnownClass, KnownInstanceType, LintDiagnosticGuard,
-    Parameter, Parameters, SpecialFormType, SubclassOfType, Type, TypeCheckDiagnostics,
-    TypeContext, TypeFormType, TypeGuardType, TypeIsType, TypeMapping, TypeVarKind, UnionBuilder,
-    UnionType, any_over_type, binding_type, todo_type,
+    MaterializationKind, Parameter, Parameters, SpecialFormType, SubclassOfType, Type,
+    TypeCheckDiagnostics, TypeContext, TypeFormType, TypeGuardType, TypeIsType, TypeMapping,
+    TypeVarKind, UnionBuilder, UnionType, any_over_type, binding_type, todo_type,
 };
 use crate::{FxOrderSet, SemanticModel, add_inferred_python_version_hint_to_diagnostic};
 
@@ -552,7 +552,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     ast::Operator::BitOr => {
                         let left = self.infer_type_expression(&binary.left);
                         let right = self.infer_type_expression(&binary.right);
-                        UnionType::from_two_elements_leave_aliases(db, env, left, right)
+                        UnionType::from_annotation_pair(db, env, left, right)
                     }
                     ast::Operator::BitAnd => {
                         if let Some(builder) =
@@ -1329,12 +1329,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             None
         };
         InferredUnionOperand {
-            annotation: UnionType::from_two_elements_leave_aliases(
-                db,
-                env,
-                left.annotation,
-                right.annotation,
-            ),
+            annotation: UnionType::from_annotation_pair(db, env, left.annotation, right.annotation),
             runtime_value,
         }
     }
@@ -1878,7 +1873,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 let parameters_ty = match self.infer_expression(value, TypeContext::default()) {
                     Type::SpecialForm(SpecialFormType::Union) => match &**parameters {
                         ast::Expr::Tuple(tuple) => {
-                            let ty = UnionType::from_elements_leave_aliases(
+                            let ty = UnionType::from_annotation_elements(
                                 db,
                                 env,
                                 tuple
@@ -2059,6 +2054,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 }
                 Type::unknown()
             }
+            // Inferring the value may recursively read many other annotations.
+            // Avoid retaining the stack frame for all the other special forms.
+            Type::SpecialForm(SpecialFormType::TypeOf) => self.infer_type_of_value(subscript),
             Type::SpecialForm(special_form) => {
                 self.infer_parameterized_special_form_type_expression(subscript, special_form)
             }
@@ -2321,7 +2319,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 if !self.in_string_annotation() {
                     self.infer_expression(slice, TypeContext::default());
                 }
-                value_ty
+                value_ty.computed_return()
             }
             Type::ClassLiteral(class) => {
                 match (class.generic_context(self.db()), class.as_static()) {
@@ -2567,6 +2565,39 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         result
     }
 
+    fn infer_type_of_value(&mut self, subscript: &ast::ExprSubscript) -> Type<'db> {
+        let arguments_slice = &*subscript.slice;
+        let arguments = if let ast::Expr::Tuple(tuple) = arguments_slice {
+            &*tuple.elts
+        } else {
+            std::slice::from_ref(arguments_slice)
+        };
+        let num_arguments = arguments.len();
+        let type_of_type = if num_arguments == 1 {
+            let expr = &arguments[0];
+            let v = self.infer_expression(expr, TypeContext::default());
+            self.delayed_value(expr, v).unwrap_or(v)
+        } else {
+            if !self.in_string_annotation() {
+                for argument in arguments {
+                    self.infer_expression(argument, TypeContext::default());
+                }
+            }
+            report_invalid_argument_number_to_special_form(
+                &self.context,
+                subscript,
+                SpecialFormType::TypeOf,
+                num_arguments,
+                1,
+            );
+            Type::unknown()
+        };
+        if arguments_slice.is_tuple_expr() {
+            self.store_expression_type(arguments_slice, type_of_type);
+        }
+        type_of_type
+    }
+
     fn infer_parameterized_special_form_type_expression(
         &mut self,
         subscript: &ast::ExprSubscript,
@@ -2600,7 +2631,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             },
             SpecialFormType::Optional => {
                 let param_type = self.infer_type_expression(arguments_slice);
-                UnionType::from_two_elements_leave_aliases(db, env, param_type, Type::none(db, env))
+                UnionType::from_annotation_pair(db, env, param_type, Type::none(db, env))
             }
             SpecialFormType::Union => {
                 // TODO: Support the union of a `TypeVarTuple`'s elements. Until then, reject
@@ -2611,7 +2642,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     std::slice::from_ref(arguments_slice)
                 };
                 let mut has_unpacked_typevartuple = false;
-                let union_ty = UnionType::from_elements_leave_aliases(
+                let union_ty = UnionType::from_annotation_elements(
                     db,
                     env,
                     arguments.iter().map(|argument| {
@@ -2736,7 +2767,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     );
                     Type::unknown()
                 };
-                arg.top_materialization(db, env)
+                arg.requested_materialization(db, env, MaterializationKind::Top)
             }
             SpecialFormType::Bottom => {
                 let arguments = if let ast::Expr::Tuple(tuple) = arguments_slice {
@@ -2762,38 +2793,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     );
                     Type::unknown()
                 };
-                arg.bottom_materialization(db, env)
+                arg.requested_materialization(db, env, MaterializationKind::Bottom)
             }
-            SpecialFormType::TypeOf => {
-                let arguments = if let ast::Expr::Tuple(tuple) = arguments_slice {
-                    &*tuple.elts
-                } else {
-                    std::slice::from_ref(arguments_slice)
-                };
-                let num_arguments = arguments.len();
-                let type_of_type = if num_arguments == 1 {
-                    // N.B. This uses `infer_expression` rather than `infer_type_expression`
-                    self.infer_expression(&arguments[0], TypeContext::default())
-                } else {
-                    if !self.in_string_annotation() {
-                        for argument in arguments {
-                            self.infer_expression(argument, TypeContext::default());
-                        }
-                    }
-                    report_invalid_argument_number_to_special_form(
-                        &self.context,
-                        subscript,
-                        special_form,
-                        num_arguments,
-                        1,
-                    );
-                    Type::unknown()
-                };
-                if arguments_slice.is_tuple_expr() {
-                    self.store_expression_type(arguments_slice, type_of_type);
-                }
-                type_of_type
-            }
+            SpecialFormType::TypeOf => self.infer_type_of_value(subscript),
             SpecialFormType::TypeForm => {
                 let arguments = if let ast::Expr::Tuple(tuple) = arguments_slice {
                     &*tuple.elts

@@ -56,6 +56,7 @@ pub(super) use ty_python_core::frozen::{FrozenMap, FrozenSet, FrozenValueMap};
 use crate::types::context::InferContextResult;
 use crate::types::diagnostic::TypeCheckDiagnostics;
 use crate::types::function::{FunctionDecorators, FunctionType};
+use crate::types::signatures::Parameters;
 use crate::types::unpacker::{UnpackResult, Unpacker};
 use crate::types::{
     ClassLiteral, DeclaredType, KnownClass, RecursiveType, StaticClassLiteral, Type, TypeQualifiers,
@@ -63,11 +64,12 @@ use crate::types::{
 use crate::{Db, FxIndexSet};
 
 pub(super) use builder::MethodCall;
+pub(super) use builder::ReturnExpression;
 use builder::TypeInferenceBuilder;
 pub(super) use comparisons::{RichCompareOperator, UnsupportedComparisonError};
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::expression::{Expression, ExpressionKind};
-use ty_python_core::scope::ScopeId;
+use ty_python_core::scope::{NodeWithScopeKind, NodeWithScopeRef, ScopeId};
 use ty_python_core::statement::StatementInner;
 use ty_python_core::unpack::Unpack;
 use ty_python_core::{ExpressionNodeKey, SemanticIndex, Statement, Truthiness, semantic_index};
@@ -197,6 +199,9 @@ bitflags::bitflags! {
 
         /// The expression refers to a `TypeVarTuple` without unpacking it.
         const INVALID_BARE_TYPE_VAR_TUPLE = 1 << 2;
+
+        /// A cyclic return read an input issued for gradual recovery.
+        const READ_RETURN_TRIAL = 1 << 3;
     }
 }
 
@@ -452,6 +457,52 @@ pub(crate) fn infer_deferred_types<'db>(
     .finish_definition(definition)
 }
 
+/// Recover the parameter annotations when the shared query is blocked on the return.
+/// The parameters can themselves depend on the signature. In that case, let the
+/// shared query continue to iterate with its provisional inputs.
+#[salsa::tracked(
+    returns(ref),
+    cycle_result=|_, _, _, _| None,
+    heap_size=ruff_memory_usage::heap_size
+)]
+pub(super) fn independent_parameters<'db>(
+    db: &'db dyn Db,
+    definition: Definition<'db>,
+    has_implicitly_positional_first_parameter: bool,
+) -> Option<Parameters<'db>> {
+    let file = definition.program_file(db);
+    let module = parsed_module(db, file.python_file(db)).load(db);
+    let DefinitionKind::Function(function) = definition.kind(db) else {
+        return None;
+    };
+    let function = function.node(&module);
+    let index = semantic_index(db, file);
+    let env = ProgramEnvironment::from_file(file);
+    let region = if function.type_params.is_some() {
+        let scope = index
+            .node_scope(NodeWithScopeRef::FunctionTypeParameters(function))
+            .to_scope_id(db, file);
+        InferenceRegion::Scope(scope, TypeContext::default())
+    } else {
+        InferenceRegion::Deferred(definition)
+    };
+    let result = TypeInferenceBuilder::new(
+        db,
+        &env,
+        region,
+        file.python_file(db).file(db),
+        file,
+        index,
+        &module,
+    )
+    .infer_signature_inputs(
+        definition,
+        function,
+        has_implicitly_positional_first_parameter,
+    );
+    Some(result)
+}
+
 /// Infer a function's parameter defaults without retaining its annotation types.
 ///
 /// Callable signature checking only needs to know which parameters are optional. Inferring their
@@ -537,7 +588,7 @@ pub(crate) fn infer_scope_types<'db>(
     cycle_fn=|db, cycle, previous: &ScopeInference<'db>, inference: ScopeInference<'db>, input: InferScope<'db>| {
         let (scope, _) = input.into_inner(db);
         let env = ProgramEnvironment::from_scope(scope);
-        inference.cycle_normalized(db, &env, previous, cycle)
+        inference.cycle_normalized(db, &env, previous, cycle, scope)
     },
     heap_size=ruff_memory_usage::heap_size
 )]
@@ -1088,9 +1139,27 @@ impl<'db> ScopeInference<'db> {
         env: &ProgramEnvironment<'db>,
         previous_inference: &ScopeInference<'db>,
         cycle: &salsa::Cycle,
+        scope: ScopeId<'db>,
     ) -> ScopeInference<'db> {
+        // Generic signatures read the return from the type parameter scope.
+        let returns = match scope.node(db) {
+            NodeWithScopeKind::FunctionTypeParameters(function) => {
+                let module = parsed_module(db, scope.python_file(db)).load(db);
+                function
+                    .node(&module)
+                    .returns
+                    .as_deref()
+                    .map(ExpressionNodeKey::from)
+            }
+            _ => None,
+        };
         self.expressions.map_values(|expr, ty| {
-            ty.cycle_normalized(db, env, previous_inference.expression_type(expr), cycle)
+            let previous_ty = previous_inference.expression_type(expr);
+            if Some(expr) == returns {
+                ty.revise_annotation(db, env, previous_ty, cycle)
+            } else {
+                ty.cycle_normalized(db, env, previous_ty, cycle)
+            }
         });
 
         if cycle.iteration() > crate::TAINTED_CYCLES
@@ -1171,7 +1240,7 @@ impl<'db> ScopeInference<'db> {
             .and_then(|extra| extra.expected_types.get(&expression.into()).copied())
     }
 
-    fn fallback_type(&self) -> Option<Type<'db>> {
+    pub(super) fn fallback_type(&self) -> Option<Type<'db>> {
         self.extra.as_ref().and_then(|extra| extra.cycle_recovery)
     }
 
@@ -1701,9 +1770,31 @@ impl<'db> DefinitionInference<'db> {
             self.widen_comparison_truthiness(db, &env, previous_inference);
         }
 
+        // The deferred annotation can itself be a cycle head. Joining
+        // obsolete estimates here would reintroduce them into the signature.
+        let returns = match definition.kind(db) {
+            DefinitionKind::Function(function) => {
+                let module = parsed_module(db, definition.python_file(db)).load(db);
+                function
+                    .node(&module)
+                    .returns
+                    .as_deref()
+                    .map(ExpressionNodeKey::from)
+            }
+            _ => None,
+        };
+        let mut memo = FxHashMap::default();
         for (expr, ty) in &mut self.expressions {
             let previous_ty = previous_inference.expression_type(*expr);
-            *ty = ty.cycle_normalized(db, &env, previous_ty, cycle);
+            *ty = if Some(*expr) == returns {
+                ty.revise_annotation(db, &env, previous_ty, cycle)
+            } else if returns.is_some() {
+                *memo
+                    .entry((*ty, previous_ty))
+                    .or_insert_with(|| ty.cycle_normalized(db, &env, previous_ty, cycle))
+            } else {
+                ty.cycle_normalized(db, &env, previous_ty, cycle)
+            };
         }
         self.types = std::mem::take(&mut self.types).cycle_normalized(
             db,
@@ -1889,7 +1980,7 @@ impl<'db> DefinitionInference<'db> {
         self.types.declarations(owner)
     }
 
-    fn fallback_type(&self) -> Option<Type<'db>> {
+    pub(super) fn fallback_type(&self) -> Option<Type<'db>> {
         match self.extra.as_deref() {
             Some(DefinitionInferenceExtra::Other(extra)) => extra.cycle_recovery,
             Some(_) | None => None,

@@ -802,7 +802,7 @@ impl<'db> Type<'db> {
     /// Returns `true` if assignability is known to be unconditionally satisfied before
     /// constructing the relation checker.
     pub(super) fn is_trivially_assignable_to(self, db: &'db dyn Db, target: Type<'db>) -> bool {
-        if self.materialized_divergent_fallback().is_none() && self == target {
+        if self.divergent_relation_bound().is_none() && self == target {
             return true;
         }
 
@@ -817,10 +817,10 @@ impl<'db> Type<'db> {
                 .known_class()
                 .is_some_and(|class| instance.has_known_class(db, class)),
             (_, Type::Union(union)) => {
-                self.materialized_divergent_fallback().is_none() && union.contains_member(db, self)
+                self.divergent_relation_bound().is_none() && union.contains_member(db, self)
             }
             (Type::Intersection(intersection), _) => {
-                target.materialized_divergent_fallback().is_none()
+                target.divergent_relation_bound().is_none()
                     && intersection.positive(db).contains(&target)
             }
             _ => false,
@@ -2622,11 +2622,35 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         // Reflexivity and lazy constraints can bypass the RecursiveVar match arm below.
         source.assert_not_recursive_var();
         target.assert_not_recursive_var();
-        if let Some(source) = source.materialized_divergent_fallback() {
+        // An actual subtype of Never must itself be uninhabited. A provisional
+        // minimum is no such proof, including inside a constructed return.
+        if self.relation.is_subtyping() && target == Type::Never && source.is_provisional_bottom() {
+            return self.never();
+        }
+
+        // A lazy constraint can become the inferred type argument. Retain the
+        // provisional return itself there, while comparing its bound elsewhere.
+        let infer = self.typevar_evaluation == TypeVarEvaluation::Lazy;
+        if !(infer && target.is_type_var() && source.is_provisional_bottom())
+            && let Some(source) = source.divergent_relation_bound()
+        {
             return self.check_type_pair(db, source, target);
         }
 
-        if let Some(target) = target.materialized_divergent_fallback() {
+        // A declaration or field with no supplied result imposes no target
+        // constraint on the returned value. Its minimum is useful only
+        // for comparison. Preserve the reference in lazy type arguments.
+        if self.relation.is_assignability()
+            && target
+                .as_divergent()
+                .is_some_and(super::DivergentType::is_unbounded_input)
+            && !(infer && source.is_type_var())
+        {
+            return self.always();
+        }
+        if !(infer && source.is_type_var() && target.is_provisional_bottom())
+            && let Some(target) = target.divergent_relation_bound()
+        {
             return self.check_type_pair(db, source, target);
         }
 

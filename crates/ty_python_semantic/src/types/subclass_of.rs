@@ -104,7 +104,8 @@ impl<'db> SubclassOfType<'db> {
         // `type[A | B]` -> `type[A] | type[B]`
         // `type[A & B]` -> `type[A] & type[B]`
         match ty {
-            Type::Never | Type::Divergent(_) => Ok(ty),
+            Type::Never => Ok(ty),
+            Type::Divergent(_) => Ok(ty.constrained_return()),
             Type::Union(union) => union
                 .elements(db)
                 .iter()
@@ -231,7 +232,8 @@ impl<'db> SubclassOfType<'db> {
                 _ => Type::SubclassOf(self),
             },
             SubclassOfInner::TypeVar(typevar) => {
-                let mapped = typevar.apply_type_mapping_impl(db, type_mapping, visitor);
+                let mapped =
+                    Type::TypeVar(typevar).apply_type_mapping_impl(db, type_mapping, tcx, visitor);
                 Self::try_from_instance(db, visitor.env, mapped)
                     .unwrap_or_else(|_| visitor.project_meta_type(db, mapped))
             }
@@ -611,7 +613,9 @@ impl<'db> SubclassOfInner<'db> {
             },
             Type::TypeVar(bound_typevar) => SubclassOfInner::TypeVar(bound_typevar),
             Type::Dynamic(DynamicType::Any) => SubclassOfInner::Dynamic(DynamicType::Any),
-            Type::Dynamic(DynamicType::Unknown) => SubclassOfInner::Dynamic(DynamicType::Unknown),
+            Type::Dynamic(
+                dynamic @ (DynamicType::Unknown | DynamicType::UndeterminedReturn(_)),
+            ) => SubclassOfInner::Dynamic(dynamic),
             _ => return None,
         })
     }
