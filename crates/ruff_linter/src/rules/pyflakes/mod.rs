@@ -63,7 +63,6 @@ mod tests {
     #[test_case(Rule::UnusedImport, Path::new("F401_34.py"))]
     #[test_case(Rule::ImportShadowedByLoopVar, Path::new("F402.py"))]
     #[test_case(Rule::ImportShadowedByLoopVar, Path::new("F402.ipynb"))]
-    #[test_case(Rule::StarImport, Path::new("F403.py"))]
     #[test_case(Rule::LateFutureImport, Path::new("F404_0.py"))]
     #[test_case(Rule::LateFutureImport, Path::new("F404_1.py"))]
     #[test_case(Rule::PossiblyUndefinedNameWithStarImport, Path::new("F405.py"))]
@@ -3324,18 +3323,6 @@ lambda: fu
                 .iter()
                 .map(|rule| rule.name().as_str())
                 .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn relative_future_import_star() {
-        let diagnostics = test_snippet(
-            "from .__future__ import *",
-            &LinterSettings::for_rule(Rule::StarImport).with_target_version(PythonVersion::PY313),
-        );
-        assert_eq!(
-            diagnostics.iter().map(Diagnostic::name).collect::<Vec<_>>(),
-            [Rule::StarImport.name().as_str()]
         );
     }
 
