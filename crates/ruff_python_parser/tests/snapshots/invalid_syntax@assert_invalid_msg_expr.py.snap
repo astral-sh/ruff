@@ -165,7 +165,7 @@ Module(
 1 | assert False, *x
 2 | assert False, assert x
 3 | assert False, yield x
-  |               ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |               ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 4 | assert False, x := 1
   |
 

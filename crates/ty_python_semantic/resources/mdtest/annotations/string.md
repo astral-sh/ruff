@@ -430,7 +430,7 @@ error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
   --> src/mdtest_snippet.py:43:5
    |
 43 | m: "yield 1"
-   |     ^^^^^^^ Yield expression cannot be used here
+   |     ^^^^^^^ Unparenthesized yield expression cannot be used here
 help: Did you mean `typing.Literal["yield 1"]`?
 help: Wrap in `Literal[...]`
    |
@@ -450,7 +450,7 @@ error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
   --> src/mdtest_snippet.py:45:5
    |
 45 | n: "yield from 1"
-   |     ^^^^^^^^^^^^ Yield expression cannot be used here
+   |     ^^^^^^^^^^^^ Unparenthesized yield expression cannot be used here
 help: Did you mean `typing.Literal["yield from 1"]`?
 help: Wrap in `Literal[...]`
    |
@@ -472,7 +472,7 @@ error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
 55 | t: "list[yield from 1]"
    |     -----^^^^^^^^^^^^-
    |          |
-   |          Yield expression cannot be used here
+   |          Unparenthesized yield expression cannot be used here
 help: Did you mean `typing.Literal["list[yield from 1]"]`?
 help: Wrap in `Literal[...]`
    |

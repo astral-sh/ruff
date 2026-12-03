@@ -220,4 +220,4 @@ Module(
 3 | t"{*}"
 4 | t"{*x and y}"
 5 | t"{*yield x}"
-  |     ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |     ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

@@ -1,0 +1,285 @@
+---
+source: crates/ruff_python_parser/tests/fixtures.rs
+input_file: crates/ruff_python_parser/resources/inline/ok/parenthesized_yield_and_yield_values.py
+---
+## AST
+
+```
+Module(
+    ModModule {
+        node_index: NodeIndex(None),
+        range: 0..179,
+        body: [
+            FunctionDef(
+                StmtFunctionDef {
+                    node_index: NodeIndex(None),
+                    range: 0..178,
+                    is_async: false,
+                    decorator_list: [],
+                    name: Identifier {
+                        id: Name("generate"),
+                        range: 4..12,
+                        node_index: NodeIndex(None),
+                    },
+                    type_params: None,
+                    parameters: Parameters {
+                        range: 12..25,
+                        node_index: NodeIndex(None),
+                        posonlyargs: [],
+                        args: [
+                            ParameterWithDefault {
+                                range: 13..17,
+                                node_index: NodeIndex(None),
+                                parameter: Parameter {
+                                    range: 13..17,
+                                    node_index: NodeIndex(None),
+                                    name: Identifier {
+                                        id: Name("flag"),
+                                        range: 13..17,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    annotation: None,
+                                },
+                                default: None,
+                            },
+                            ParameterWithDefault {
+                                range: 19..24,
+                                node_index: NodeIndex(None),
+                                parameter: Parameter {
+                                    range: 19..24,
+                                    node_index: NodeIndex(None),
+                                    name: Identifier {
+                                        id: Name("items"),
+                                        range: 19..24,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    annotation: None,
+                                },
+                                default: None,
+                            },
+                        ],
+                        vararg: None,
+                        kwonlyargs: [],
+                        kwarg: None,
+                    },
+                    returns: None,
+                    body: [
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 31..56,
+                                value: If(
+                                    ExprIf {
+                                        node_index: NodeIndex(None),
+                                        range: 31..56,
+                                        test: Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 42..46,
+                                                id: Name("flag"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                        body: Yield(
+                                            ExprYield {
+                                                node_index: NodeIndex(None),
+                                                range: 32..37,
+                                                value: None,
+                                            },
+                                        ),
+                                        orelse: NoneLiteral(
+                                            ExprNoneLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 52..56,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            },
+                        ),
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 61..86,
+                                value: Yield(
+                                    ExprYield {
+                                        node_index: NodeIndex(None),
+                                        range: 61..86,
+                                        value: Some(
+                                            If(
+                                                ExprIf {
+                                                    node_index: NodeIndex(None),
+                                                    range: 67..86,
+                                                    test: Name(
+                                                        ExprName {
+                                                            node_index: NodeIndex(None),
+                                                            range: 72..76,
+                                                            id: Name("flag"),
+                                                            ctx: Load,
+                                                        },
+                                                    ),
+                                                    body: NumberLiteral(
+                                                        ExprNumberLiteral {
+                                                            node_index: NodeIndex(None),
+                                                            range: 67..68,
+                                                            value: Int(
+                                                                1,
+                                                            ),
+                                                        },
+                                                    ),
+                                                    orelse: NoneLiteral(
+                                                        ExprNoneLiteral {
+                                                            node_index: NodeIndex(None),
+                                                            range: 82..86,
+                                                        },
+                                                    ),
+                                                },
+                                            ),
+                                        ),
+                                    },
+                                ),
+                            },
+                        ),
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 91..103,
+                                value: Tuple(
+                                    ExprTuple {
+                                        node_index: NodeIndex(None),
+                                        range: 91..103,
+                                        elts: [
+                                            Yield(
+                                                ExprYield {
+                                                    node_index: NodeIndex(None),
+                                                    range: 93..98,
+                                                    value: None,
+                                                },
+                                            ),
+                                            NumberLiteral(
+                                                ExprNumberLiteral {
+                                                    node_index: NodeIndex(None),
+                                                    range: 101..102,
+                                                    value: Int(
+                                                        1,
+                                                    ),
+                                                },
+                                            ),
+                                        ],
+                                        ctx: Load,
+                                        parenthesized: true,
+                                    },
+                                ),
+                            },
+                        ),
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 108..138,
+                                value: Yield(
+                                    ExprYield {
+                                        node_index: NodeIndex(None),
+                                        range: 108..138,
+                                        value: Some(
+                                            Generator(
+                                                ExprGenerator {
+                                                    node_index: NodeIndex(None),
+                                                    range: 114..138,
+                                                    elt: Name(
+                                                        ExprName {
+                                                            node_index: NodeIndex(None),
+                                                            range: 115..119,
+                                                            id: Name("item"),
+                                                            ctx: Load,
+                                                        },
+                                                    ),
+                                                    generators: [
+                                                        Comprehension {
+                                                            range: 120..137,
+                                                            node_index: NodeIndex(None),
+                                                            target: Name(
+                                                                ExprName {
+                                                                    node_index: NodeIndex(None),
+                                                                    range: 124..128,
+                                                                    id: Name("item"),
+                                                                    ctx: Store,
+                                                                },
+                                                            ),
+                                                            iter: Name(
+                                                                ExprName {
+                                                                    node_index: NodeIndex(None),
+                                                                    range: 132..137,
+                                                                    id: Name("items"),
+                                                                    ctx: Load,
+                                                                },
+                                                            ),
+                                                            ifs: [],
+                                                            is_async: false,
+                                                        },
+                                                    ],
+                                                    parenthesized: true,
+                                                },
+                                            ),
+                                        ),
+                                    },
+                                ),
+                            },
+                        ),
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 143..178,
+                                value: YieldFrom(
+                                    ExprYieldFrom {
+                                        node_index: NodeIndex(None),
+                                        range: 143..178,
+                                        value: Generator(
+                                            ExprGenerator {
+                                                node_index: NodeIndex(None),
+                                                range: 154..178,
+                                                elt: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 155..159,
+                                                        id: Name("item"),
+                                                        ctx: Load,
+                                                    },
+                                                ),
+                                                generators: [
+                                                    Comprehension {
+                                                        range: 160..177,
+                                                        node_index: NodeIndex(None),
+                                                        target: Name(
+                                                            ExprName {
+                                                                node_index: NodeIndex(None),
+                                                                range: 164..168,
+                                                                id: Name("item"),
+                                                                ctx: Store,
+                                                            },
+                                                        ),
+                                                        iter: Name(
+                                                            ExprName {
+                                                                node_index: NodeIndex(None),
+                                                                range: 172..177,
+                                                                id: Name("items"),
+                                                                ctx: Load,
+                                                            },
+                                                        ),
+                                                        ifs: [],
+                                                        is_async: false,
+                                                    },
+                                                ],
+                                                parenthesized: true,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            },
+                        ),
+                    ],
+                },
+            ),
+        ],
+    },
+)
+```
