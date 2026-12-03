@@ -2746,6 +2746,44 @@ fn dependency_own_instance_member() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[track_caller]
+fn assert_member_lookups_stay_cached(
+    db: &mut TestDb,
+    lookups: &[(&str, &str, &str)],
+    edited_file: &str,
+    replacement: &str,
+) -> anyhow::Result<()> {
+    let file = system_path_to_file(db, "/src/child.py")?;
+    let lookup = |db: &TestDb| {
+        let env = db.program_environment();
+        let policy = MemberLookupPolicy::default();
+        lookups
+            .iter()
+            .map(|&(receiver, name, expected)| {
+                let instance = global_symbol(db, file, receiver).place.expect_type();
+                let value = instance.member(db, &env, name).place.expect_type();
+                assert_eq!(value.display(db, &env).to_string(), expected);
+                MemberLookupKey::new(db, env.program(db), instance, name, policy).as_id()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let query = "member_lookup_with_policy_inner";
+    let keys = lookup(db);
+    let events = db.take_salsa_events();
+    for &key in &keys {
+        assert!(find_will_execute_event_by_name(db, query, Some(key), &events).is_some());
+    }
+
+    db.write_dedented(edited_file, replacement)?;
+    assert_eq!(lookup(db), keys);
+    let events = db.take_salsa_events();
+    for key in keys {
+        assert_function_query_was_not_run_by_name(db, query, Some(key), &events);
+    }
+    Ok(())
+}
+
 #[test]
 fn adding_unrelated_base_attribute_keeps_member_lookups_cached() -> anyhow::Result<()> {
     let mut db = setup_db();
@@ -2764,31 +2802,111 @@ fn adding_unrelated_base_attribute_keeps_member_lookups_cached() -> anyhow::Resu
         child: Child
         "#,
     )?;
-    let file = system_path_to_file(&db, "/src/child.py")?;
-    let lookup = |db: &TestDb| {
-        let env = db.program_environment();
-        ["middle", "child"].map(|name| {
-            let instance = global_symbol(db, file, name).place.expect_type();
-            let value = instance.member(db, &env, "value").place.expect_type();
-            assert_eq!(value, KnownClass::Int.to_instance(db, &env));
-            let policy = MemberLookupPolicy::default();
-            MemberLookupKey::new(db, env.program(db), instance, "value", policy).as_id()
-        })
-    };
+    assert_member_lookups_stay_cached(
+        &mut db,
+        &[("middle", "value", "int"), ("child", "value", "int")],
+        "/src/parent.py",
+        "class Parent:\n    unrelated: int",
+    )
+}
 
-    let query = "member_lookup_with_policy_inner";
-    let keys = lookup(&db);
-    let events = db.take_salsa_events();
-    for key in keys {
-        assert!(find_will_execute_event_by_name(&db, query, Some(key), &events).is_some());
-    }
+#[test]
+fn slotted_member_lookups_stay_cached_when_base_gains_an_attribute() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file("/src/parent.py", "class Parent:\n    __slots__ = ()")?;
+    db.write_dedented(
+        "/src/child.py",
+        r#"
+        from parent import Parent
 
-    db.write_file("/src/parent.py", "class Parent:\n    unrelated: int")?;
-    assert_eq!(lookup(&db), keys);
-    let events = db.take_salsa_events();
-    for key in keys {
-        assert_function_query_was_not_run_by_name(&db, query, Some(key), &events);
-    }
+        class Child(Parent):
+            __slots__ = ()
+
+            def __eq__(self, other: object) -> bool:
+                return self is other
+
+        child: Child
+        "#,
+    )?;
+    assert_member_lookups_stay_cached(
+        &mut db,
+        &[
+            (
+                "child",
+                "__eq__",
+                "bound method Child.__eq__(other: object) -> bool",
+            ),
+            ("child", "__hash__", "None"),
+        ],
+        "/src/parent.py",
+        "class Parent:\n    __slots__ = ()\n    unrelated = 1",
+    )
+}
+
+#[test]
+fn inherited_member_lookup_stays_cached_when_a_method_becomes_a_property() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    // The first property keeps the class's symbol table unchanged when adding the second decorator.
+    let child = indoc::indoc! {r#"
+        from typing import reveal_type
+
+        class Parent:
+            value: int = 1
+
+            def method(self) -> int: return 1
+
+        class Child(Parent):
+            @property
+            def first(self) -> int: return 1
+
+            def second(self) -> int: return 2
+
+        child: Child
+
+        def read(other: Child):
+            reveal_type(other.second)
+    "#};
+    db.write_file("/src/child.py", child)?;
+    assert_revealed_type(&db, "/src/child.py", "bound method Child.second() -> int");
+    assert_member_lookups_stay_cached(
+        &mut db,
+        &[
+            ("child", "value", "int"),
+            ("child", "method", "bound method Child.method() -> int"),
+        ],
+        "/src/child.py",
+        &child.replace("def second", "@property\n    def second"),
+    )?;
+    assert_revealed_type(&db, "/src/child.py", "int");
+    Ok(())
+}
+
+#[test]
+fn member_lookup_stays_cached_for_unchanged_specialization() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY312)
+        .build()?;
+    db.write_file("/src/parent.py", "class Parent[T]:\n    value: T")?;
+    let child = indoc::indoc! {r#"
+        from typing import reveal_type
+        from parent import Parent
+
+        class Child[T](Parent[T]): pass
+
+        child: Child[int]
+
+        def read(other: Child[str]):
+            reveal_type(other.value)
+    "#};
+    db.write_file("/src/child.py", child)?;
+    assert_revealed_type(&db, "/src/child.py", "str");
+    assert_member_lookups_stay_cached(
+        &mut db,
+        &[("child", "value", "int")],
+        "/src/child.py",
+        &child.replace("Parent[T]", "Parent[int]"),
+    )?;
+    assert_revealed_type(&db, "/src/child.py", "int");
     Ok(())
 }
 

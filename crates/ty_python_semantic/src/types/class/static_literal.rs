@@ -12,7 +12,6 @@ use ruff_text_size::{Ranged, TextRange};
 use std::cell::{LazyCell, RefCell};
 
 use super::implicit_attributes::{ClassMemberSources, implicit_attribute_names};
-use super::member_names::MemberNameFilter;
 use crate::{
     Db, FxIndexMap, FxIndexSet, TypeQualifiers,
     place::{
@@ -214,7 +213,6 @@ struct OwnClassFields<'db> {
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 struct ClassNamespace<'db> {
     sources: ClassMemberSources<'db>,
-    names: MemberNameFilter,
     generator: Option<CodeGeneratorKind<'db>>,
     may_have_slot_descriptors: bool,
 }
@@ -1663,7 +1661,6 @@ impl<'db> StaticClassLiteral<'db> {
         returns(ref),
         cycle_initial=|db, _, _, class: StaticClassLiteral<'db>| ClassNamespace {
             sources: class.member_sources(db).clone(),
-            names: MemberNameFilter::ALL,
             generator: None,
             may_have_slot_descriptors: true,
         },
@@ -1674,10 +1671,8 @@ impl<'db> StaticClassLiteral<'db> {
         // Both explicit and generated slot names can depend on members of this class.
         // Defer resolving them until we check for a descriptor.
         let may_have_slot_descriptors = generator.is_some() || self.has_explicit_slots(db);
-        let sources = self.member_sources(db);
         ClassNamespace {
-            sources: sources.clone(),
-            names: sources.class_member_names(),
+            sources: self.member_sources(db).clone(),
             generator,
             may_have_slot_descriptors,
         }
@@ -1787,7 +1782,7 @@ impl<'db> StaticClassLiteral<'db> {
         let sources = &namespace.sources;
         // A miss rules out class-body and receiver assignments. Slots and other
         // synthesized members still go through their usual lookup below.
-        let may_define = namespace.names.might_contain(name);
+        let may_define = sources.names.might_contain(name);
         let symbol = if may_define {
             sources.table.local_symbol_id(name)
         } else {
@@ -3324,9 +3319,9 @@ impl<'db> StaticClassLiteral<'db> {
         specialization: Option<Specialization<'db>>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
-        if !self.may_have_instance_member(db, name)
-            || self.is_typed_dict(db)
+        if self.is_typed_dict(db)
             || self.lacks_instance_storage(db, name)
+            || !self.may_have_instance_member(db, name)
         {
             return Place::Undefined.into();
         }
@@ -3367,7 +3362,7 @@ impl<'db> StaticClassLiteral<'db> {
         // - Proper diagnostics
 
         let sources = self.member_sources(db);
-        if !sources.instance_names.might_contain(name) {
+        if !sources.names.might_contain(name) {
             return Member::unbound();
         }
         let body_scope = sources.scope;

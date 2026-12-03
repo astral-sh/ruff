@@ -8,25 +8,36 @@ use rustc_hash::FxBuildHasher;
 use super::{ClassBase, ClassType, StaticClassLiteral};
 use crate::Db;
 
+#[salsa::tracked]
 impl<'db> StaticClassLiteral<'db> {
-    /// Specializations share member names, so a miss can skip the specialized MRO.
-    /// Stop at the first possible match. Reading the remaining bases would make a
-    /// lookup that ends here depend on unrelated changes to their members.
+    /// Specializations share member names. Stop at the first possible match so that a
+    /// lookup ending there stays cached when a later base gains an unrelated member.
     pub(super) fn may_have_instance_member(self, db: &'db dyn Db, name: &str) -> bool {
-        if self.member_sources(db).instance_names.might_contain(name) {
-            return true;
+        self.member_sources(db).may_define_instance_member(db, name)
+            || self.instance_member_bases(db).is_none_or(|bases| {
+                bases
+                    .iter()
+                    .any(|base| base.member_sources(db).may_define_instance_member(db, name))
+            })
+    }
+
+    /// Keep only the class identities needed to rule out a name. Changing a base's
+    /// type arguments can leave the MRO for a particular specialization unchanged.
+    /// If any base needs ordinary lookup, fall back to the specialized MRO.
+    #[salsa::tracked(returns(as_ref), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+    fn instance_member_bases(self, db: &'db dyn Db) -> Option<Box<[StaticClassLiteral<'db>]>> {
+        let mut bases = Vec::new();
+        for base in self.try_mro_ancestors(db, None).ok()? {
+            match base {
+                ClassBase::Class(class) => bases.push(class.class_literal(db).as_static()?),
+                ClassBase::Generic | ClassBase::Protocol => {}
+                ClassBase::Any
+                | ClassBase::Dynamic(_)
+                | ClassBase::Divergent(_)
+                | ClassBase::TypedDict(_) => return None,
+            }
         }
-        let Ok(ancestors) = self.try_mro_ancestors(db, None) else {
-            return true;
-        };
-        ancestors.iter().any(|base| match base {
-            ClassBase::Class(class) => class.may_define_own_instance_member(db, name),
-            ClassBase::Generic | ClassBase::Protocol => false,
-            ClassBase::Any
-            | ClassBase::Dynamic(_)
-            | ClassBase::Divergent(_)
-            | ClassBase::TypedDict(_) => true,
-        })
+        Some(bases.into_boxed_slice())
     }
 }
 
@@ -36,8 +47,7 @@ impl<'db> ClassType<'db> {
         self.class_literal(db).as_static().is_none_or(|literal| {
             literal
                 .member_sources(db)
-                .instance_names
-                .might_contain(name)
+                .may_define_instance_member(db, name)
         })
     }
 }
@@ -48,8 +58,6 @@ impl<'db> ClassType<'db> {
 pub(super) struct MemberNameFilter([u64; 8]);
 
 impl MemberNameFilter {
-    pub(super) const ALL: Self = Self([u64::MAX; 8]);
-
     fn position(name: &str) -> (usize, u64) {
         let [low, high, ..] = FxBuildHasher.hash_one(name).to_le_bytes();
         let hash = u16::from_le_bytes([low, high]);

@@ -24,7 +24,9 @@ use ty_python_core::{
     definition::{Definition, DefinitionKind, DefinitionState, TargetKind},
     place_table,
     scope::ScopeId,
-    semantic_index, use_def_map,
+    semantic_index,
+    symbol::ScopedSymbolId,
+    use_def_map,
 };
 
 #[salsa::tracked]
@@ -69,21 +71,10 @@ impl<'db> StaticClassLiteral<'db> {
     pub(super) fn member_sources(self, db: &'db dyn Db) -> ClassMemberSources<'db> {
         let scope = self.body_scope(db);
         let index = semantic_index(db, scope.program_file(db));
-        let file_scope = scope.file_scope_id(db);
-        let table = index.shared_place_table(file_scope);
+        let table = index.shared_place_table(scope.file_scope_id(db));
         let implicit_names = collect_implicit_attribute_names(db, scope, true);
-        let use_def = index.use_def_map(db, file_scope);
-        let is_stub = scope.file(db).is_stub(db);
-        // In a stub, a method can declare the value of an inherited slot. In a source file,
-        // a plain method supplies a class member. Receiver assignments are indexed separately.
-        let is_plain_method = |symbol| {
-            use_def.unconditional_end_of_scope_definition(symbol).is_some_and(|definition| {
-                matches!(definition.kind(db), DefinitionKind::Function(function) if !function.has_decorators())
-            })
-        };
-        let instance_names = table
+        let names = table
             .local_symbols()
-            .filter(|(id, _)| is_stub || !is_plain_method(*id))
             .map(|(_, symbol)| symbol.name())
             .chain(&implicit_names)
             .collect();
@@ -91,7 +82,7 @@ impl<'db> StaticClassLiteral<'db> {
             scope,
             table,
             implicit_names: implicit_names.into(),
-            instance_names,
+            names,
         }
     }
 
@@ -485,24 +476,61 @@ pub(super) fn implicit_attribute_names<'db>(
     collect_implicit_attribute_names(db, class_body_scope, false)
 }
 
+/// The class-local symbols that only bind an undecorated method, in symbol ID order.
+/// Keep this separate from `member_sources` so changing decorators or method bodies
+/// leaves lookups of unrelated inherited names cached.
+#[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
+fn plain_methods<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> Box<[ScopedSymbolId]> {
+    // A method in a stub can declare the value of an inherited slot.
+    if scope.file(db).is_stub(db) {
+        return Box::default();
+    }
+    let index = semantic_index(db, scope.program_file(db));
+    let file_scope = scope.file_scope_id(db);
+    let use_def = index.use_def_map(db, file_scope);
+    index
+        .place_table(file_scope)
+        .local_symbols()
+        .filter_map(|(symbol, _)| {
+            let definition = use_def.unconditional_end_of_scope_definition(symbol)?;
+            matches!(
+                definition.kind(db),
+                DefinitionKind::Function(function) if !function.has_decorators()
+            )
+            .then_some(symbol)
+        })
+        .collect()
+}
+
 /// Syntax-derived sources for an explicit class member or an implicit receiver attribute.
 #[derive(Clone, Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct ClassMemberSources<'db> {
     pub(super) scope: ScopeId<'db>,
     pub(super) table: Arc<ty_python_core::place::PlaceTable>,
     implicit_names: Arc<[Name]>,
-    pub(super) instance_names: MemberNameFilter,
+    pub(super) names: MemberNameFilter,
 }
 
 impl<'db> ClassMemberSources<'db> {
-    /// Use the same local symbols as class lookup. A synthetic loop binding for a
-    /// global or nonlocal name does not introduce a class member.
-    pub(super) fn class_member_names(&self) -> MemberNameFilter {
-        self.table
-            .local_symbols()
-            .map(|(_, symbol)| symbol.name())
-            .chain(self.implicit_names.iter())
-            .collect()
+    pub(super) fn may_define_instance_member(&self, db: &'db dyn Db, name: &str) -> bool {
+        if !self.names.might_contain(name) {
+            return false;
+        }
+        // A filter hit can be a collision. Only depend on method decorators for
+        // names that actually occur in the class body.
+        self.table.local_symbol_id(name).is_some_and(|symbol| {
+            plain_methods(db, self.scope)
+                .binary_search(&symbol)
+                .is_err()
+        }) || self.implicit_name(name).is_some()
+    }
+
+    fn implicit_name(&self, name: &str) -> Option<&Name> {
+        let index = self
+            .implicit_names
+            .binary_search_by(|candidate| candidate.as_str().cmp(name))
+            .ok()?;
+        Some(&self.implicit_names[index])
     }
 
     fn implicit_attribute_name(
@@ -512,14 +540,10 @@ impl<'db> ClassMemberSources<'db> {
         decorator: MethodDecorator,
         initializer_only: bool,
     ) -> Option<ImplicitAttributeName<'db>> {
-        let index = self
-            .implicit_names
-            .binary_search_by(|candidate| candidate.as_str().cmp(name))
-            .ok()?;
         Some(ImplicitAttributeName::new(
             db,
             self.scope,
-            &self.implicit_names[index],
+            self.implicit_name(name)?,
             decorator,
             initializer_only,
         ))
