@@ -462,6 +462,21 @@ def _():
     # error: [invalid-syntax] "yield expression cannot be used within a generic definition"
     class C[T]((yield from [object])):
         pass
+
+from typing import Annotated
+
+type ValidLambda = Annotated[int, lambda value: (walrus := value) + walrus]
+type ValidGeneratorLambda = Annotated[int, lambda: (yield 1)]
+
+def valid_annotation(value: Annotated[int, lambda item: (walrus := item) + walrus]):
+    pass
+
+def valid_generic[T: Annotated[int, lambda item: (walrus := item) + walrus]]():
+    pass
+
+# The lambda's default expression is evaluated in the enclosing type-alias scope.
+type InvalidLambdaDefault = Annotated[int, lambda value=(walrus := 1): value]
+# error: [invalid-syntax] "named expression cannot be used within a type alias"
 ```
 
 ## `await` outside async function
