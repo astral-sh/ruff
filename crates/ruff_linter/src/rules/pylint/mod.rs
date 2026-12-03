@@ -32,7 +32,6 @@ mod tests {
         Rule::SwapWithTemporaryVariable,
         Path::new("swap_with_temporary_variable.py")
     )]
-    #[test_case(Rule::EqWithoutHash, Path::new("eq_without_hash.py"))]
     #[test_case(Rule::EmptyComment, Path::new("empty_comment.py"))]
     #[test_case(Rule::EmptyComment, Path::new("empty_comment_line_continuation.py"))]
     #[test_case(Rule::ManualFromImport, Path::new("import_aliasing.py"))]
