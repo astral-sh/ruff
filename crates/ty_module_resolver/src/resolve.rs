@@ -1703,10 +1703,15 @@ fn is_legacy_namespace_package(
 fn has_legacy_namespace_declaration(db: &dyn Db, init: PythonFile<'_>) -> bool {
     static PKG_FINDER: LazyLock<Finder<'static>> = LazyLock::new(|| Finder::new("pkg"));
 
+    let file = init.file(db);
+    if file.capped_byte_len(db) == 0 && file.source_text_override(db).is_none() {
+        return false;
+    }
+
     // Both namespace idioms reference `pkgutil` or `pkg_resources`. Keep non-ASCII
     // sources as candidates because Python normalizes identifiers with NFKC.
     // This best-effort filter does not account for escaped or concatenated module names.
-    let source = source_text(db, init.file(db));
+    let source = source_text(db, file);
     if source.is_ascii() && PKG_FINDER.find(source.as_bytes()).is_none() {
         return false;
     }
@@ -1976,6 +1981,7 @@ mod tests {
     use ruff_db::system::{DbWithTestSystem as _, DbWithWritableSystem as _};
     use ruff_db::testing::assert_function_query_was_not_run;
     use ruff_python_ast::PythonVersion;
+    use salsa::Setter;
 
     use crate::db::tests::TestDb;
     use crate::module::ModuleKind;
@@ -2016,6 +2022,32 @@ mod tests {
             .build();
         db.write_dedented("/src/package/__init__.py", init).unwrap();
         db
+    }
+
+    #[test]
+    fn empty_initializer_shadows_namespace_without_reading_source() {
+        let TestCase { mut db, .. } = TestCaseBuilder::new()
+            .with_src_files(&[("pkg/__init__.py", "")])
+            .with_site_packages_files(&[("pkg/child.py", "")])
+            .build();
+        let path = "/src/pkg/__init__.py";
+        let init = system_path_to_file(&db, path).unwrap();
+        let child = ModuleName::new_static("pkg.child").unwrap();
+
+        assert!(resolve_module_confident(&db, &child).is_none());
+        let events = db.take_salsa_events();
+        assert_function_query_was_not_run(&db, source_text, init, &events);
+
+        db.write_file(path, "__path__ = pkgutil.extend_path(__path__, __name__)")
+            .unwrap();
+        db.assert_module_file("pkg.child", Typing, "/site-packages/pkg/child.py");
+
+        // The same declaration can come from an override while the file on disk is empty.
+        let declaration = source_text(&db, init);
+        db.write_file(path, "").unwrap();
+        assert!(resolve_module_confident(&db, &child).is_none());
+        init.set_source_text_override(&mut db).to(Some(declaration));
+        db.assert_module_file("pkg.child", Typing, "/site-packages/pkg/child.py");
     }
 
     #[test]
