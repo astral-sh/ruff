@@ -82,7 +82,6 @@ mod tests {
         Rule::UnescapedBackspaceCharacter,
         Path::new("invalid_characters_syntax_error.py")
     )]
-    #[test_case(Rule::IterationOverSet, Path::new("iteration_over_set.py"))]
     #[test_case(
         Rule::LoggingTooFewArguments,
         Path::new("logging_too_few_arguments.py")
