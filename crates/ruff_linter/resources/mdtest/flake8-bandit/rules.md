@@ -185,3 +185,102 @@ x = 1
 # error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with truthy `shell` seems safe, but may be changed in the future; consider rewriting without `shell`"
 Popen("true", shell=f"{x=}")
 ```
+
+## Untrusted subprocess commands
+
+```toml
+target-version = "py315"
+lint.select = ["S603"]
+```
+
+An untrusted command is reported when the subprocess call’s `shell` value is not known to be truthy.
+
+```py
+from subprocess import Popen, call, check_call, check_output, run
+
+# Different Popen wrappers are checked.
+a = input()
+# snapshot: subprocess-without-shell-equals-true
+Popen(a, shell=False)
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+call(a, shell=False)
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+check_call(a, shell=False)
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+check_output(a, shell=False)
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+run(a, shell=False)
+```
+
+```snapshot
+error[S603]: `subprocess` call: check for execution of untrusted input
+ --> src/mdtest_snippet.py:6:1
+  |
+6 | Popen(a, shell=False)
+  | ^^^^^
+```
+
+Falsey, omitted, and unknown `shell` values follow the same check.
+
+```py
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+Popen(a, shell=0)
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+Popen(a, shell=[])
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+Popen(a, shell={})
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+Popen(a, shell=None)
+
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+Popen(a, shell=True if True else False)
+
+# No value is also caught.
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+Popen(a)
+```
+
+Literal command arguments are treated as trusted.
+
+```py
+run("true")
+Popen(["true"])
+Popen("true", shell=False)
+call("true", shell=False)
+check_call("true", shell=False)
+check_output("true", shell=False)
+run("true", shell=False)
+```
+
+A command stored in a variable is not trusted, while an immediately used named expression with a
+literal value is accepted.
+
+```py
+cmd = ["true"]
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+run(cmd)
+
+# Instant named expressions are fine.
+run(c := "true")
+
+# But non-instant are not.
+(e := "echo")
+# error: [subprocess-without-shell-equals-true] "`subprocess` call: check for execution of untrusted input"
+run(e)
+```
+
+Tuple literals and commands based on `sys.executable` are trusted.
+
+```py
+check_output(("literal", "cmd", "using", "tuple"), text=True)
+Popen(("literal", "cmd", "using", "tuple"))
+
+# https://github.com/astral-sh/ruff/issues/24084
+# sys.executable is trusted
+import sys
+
+run([sys.executable, "-m", "pip", "install", "ruff"], check=True)
+Popen([sys.executable, "-m", "pip"])
+run(sys.executable)
+check_output((sys.executable, "-m", "pip"))
+```
