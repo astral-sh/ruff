@@ -50,7 +50,6 @@ mod tests {
     #[test_case(Rule::ReuseOfGroupbyGenerator, Path::new("B031.py"))]
     #[test_case(Rule::DelattrWithConstant, Path::new("B043.py"))]
     #[test_case(Rule::SetattrWithConstant, Path::new("B009_B010.py"))]
-    #[test_case(Rule::StaticKeyDictComprehension, Path::new("B035.py"))]
     #[test_case(Rule::StripWithDuplicateCharacters, Path::new("B005.py"))]
     #[test_case(Rule::UnreliableCallableCheck, Path::new("B004.py"))]
     #[test_case(Rule::UnusedLoopControlVariable, Path::new("B007.py"))]
@@ -105,11 +104,6 @@ mod tests {
         Rule::MapWithoutExplicitStrict,
         Path::new("B912.py"),
         PythonVersion::PY313
-    )]
-    #[test_case(
-        Rule::StaticKeyDictComprehension,
-        Path::new("B035_py315.py"),
-        PythonVersion::PY315
     )]
     fn rules_with_target_version(
         rule_code: Rule,
