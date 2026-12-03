@@ -3645,7 +3645,9 @@ impl<'db> StaticClassLiteral<'db> {
                         continue;
                     };
                     if !classes_on_stack.insert(explicit_base_class_literal) {
-                        return true;
+                        // Another base can still lead back to the starting class.
+                        result = true;
+                        continue;
                     }
 
                     if visited_classes.insert(explicit_base_class_literal) {
