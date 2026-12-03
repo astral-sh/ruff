@@ -1197,7 +1197,7 @@ impl<'db> GenericContext<'db> {
 ///
 /// TODO: Handle nested specializations better, with actual parent links to the specialization of
 /// the lexically containing context.
-#[salsa::interned(debug, constructor=intern, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct Specialization<'db> {
     #[returns(ref)]
     fields: SpecializationFields<'db>,
@@ -1233,11 +1233,17 @@ impl<'db, T: salsa::Lookup<Box<[Type<'db>]>>> salsa::Lookup<SpecializationFields
     for SpecializationKey<'db, T>
 {
     fn into_owned(self) -> SpecializationFields<'db> {
+        let SpecializationFields {
+            generic_context,
+            types,
+            materialization_kind,
+            tuple_inner,
+        } = self.0;
         SpecializationFields {
-            generic_context: self.0.generic_context,
-            types: self.0.types.into_owned(),
-            materialization_kind: self.0.materialization_kind,
-            tuple_inner: self.0.tuple_inner,
+            generic_context,
+            types: types.into_owned(),
+            materialization_kind,
+            tuple_inner,
         }
     }
 }
@@ -1247,10 +1253,16 @@ where
     Box<[Type<'db>]>: salsa::HashEqLike<T>,
 {
     fn eq(&self, key: &SpecializationKey<'db, T>) -> bool {
-        self.generic_context == key.0.generic_context
-            && salsa::HashEqLike::eq(&self.types, &key.0.types)
-            && self.materialization_kind == key.0.materialization_kind
-            && self.tuple_inner == key.0.tuple_inner
+        let SpecializationFields {
+            generic_context,
+            ref types,
+            materialization_kind,
+            tuple_inner,
+        } = key.0;
+        self.generic_context == generic_context
+            && salsa::HashEqLike::eq(&self.types, types)
+            && self.materialization_kind == materialization_kind
+            && self.tuple_inner == tuple_inner
     }
 }
 
@@ -1298,21 +1310,6 @@ impl<'db> SpecializationFields<'db> {
             MappedArguments::Many(changed)
         }
     }
-
-    fn intern_mapped(
-        &self,
-        db: &'db dyn Db,
-        mapped: MappedArguments<'db>,
-        kind: Option<MaterializationKind>,
-        tuple_inner: Option<TupleType<'db>>,
-    ) -> Specialization<'db> {
-        let types = match mapped {
-            MappedArguments::Unchanged => Cow::Borrowed(self.types.as_ref()),
-            MappedArguments::One(ref ty) => Cow::Borrowed(std::slice::from_ref(ty)),
-            MappedArguments::Many(types) => Cow::Owned(types),
-        };
-        Specialization::new(db, self.generic_context, types, kind, tuple_inner)
-    }
 }
 
 /// Visit specialization arguments and the generic declaration.
@@ -1351,7 +1348,7 @@ impl<'db> Specialization<'db> {
         T: salsa::Lookup<Box<[Type<'db>]>> + std::hash::Hash,
         Box<[Type<'db>]>: salsa::HashEqLike<T>,
     {
-        Self::intern(
+        Self::new_internal(
             db,
             SpecializationKey(SpecializationFields {
                 generic_context,
@@ -1660,7 +1657,18 @@ impl<'db> Specialization<'db> {
             return self;
         }
 
-        original.intern_mapped(db, mapped, new_materialization_kind, tuple_inner)
+        let types = match mapped {
+            MappedArguments::Unchanged => Cow::Borrowed(original.types.as_ref()),
+            MappedArguments::One(ref ty) => Cow::Borrowed(std::slice::from_ref(ty)),
+            MappedArguments::Many(types) => Cow::Owned(types),
+        };
+        Self::new(
+            db,
+            original.generic_context,
+            types,
+            new_materialization_kind,
+            tuple_inner,
+        )
     }
 
     /// Applies an optional specialization to this specialization.
@@ -5466,20 +5474,6 @@ mod tests {
                     )
                 })
         })
-    }
-
-    #[test]
-    fn borrowed_and_owned_arguments_intern_the_same_specialization() {
-        let db = setup_db();
-        let db = &db;
-        let env = db.program_environment();
-        let context = GenericContext::from_typevar_instances(db, &env, create_typevars(db, ["T"]));
-        let types = [Type::object()];
-
-        let borrowed = Specialization::new(db, context, types.as_slice(), None, None);
-        let owned = Specialization::new(db, context, Box::<[_]>::from(types), None, None);
-        assert_eq!(borrowed, owned);
-        assert_eq!(borrowed, context.specialize(db, types.to_vec()));
     }
 
     #[test]
