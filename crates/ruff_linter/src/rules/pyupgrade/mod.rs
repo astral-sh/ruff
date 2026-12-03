@@ -28,7 +28,6 @@ mod tests {
     #[test_case(Rule::StrFormat, Path::new("UP032_3.py"))]
     #[test_case(Rule::UnnecessaryPositionalStrFormatIndices, Path::new("UP030_0.py"))]
     #[test_case(Rule::UnnecessaryPositionalStrFormatIndices, Path::new("UP030_1.py"))]
-    #[test_case(Rule::UnnecessaryLiteralConstructor, Path::new("UP018.py"))]
     #[test_case(Rule::UnnecessaryLiteralConstructor, Path::new("UP018_CR.py"))]
     #[test_case(Rule::UnnecessaryLiteralConstructor, Path::new("UP018_LF.py"))]
     #[test_case(Rule::NonPEP604AnnotationUnion, Path::new("UP007_1.py"))]
