@@ -2585,8 +2585,14 @@ impl<'db> UpperBound<'db> {
             )
         };
         let mut always = true;
-        for clause in self.iter_clauses(source) {
-            if !when_assignable(clause)
+        for (index, clause) in self.iter_clauses(source).enumerate() {
+            let relation = when_assignable(clause);
+            // The conjunction below would stop at the first false relation. If it
+            // comes first, there are no earlier imports to charge to the budget.
+            if index == 0 && relation.node == ALWAYS_FALSE {
+                return Ok(false);
+            }
+            if !relation
                 .query(|_, when| when.try_is_always_satisfied(db, env, inferable, construction))?
             {
                 always = false;
