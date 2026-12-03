@@ -108,17 +108,17 @@ export default function ShareButton({
           <ShareMenuItem
             onAction={() => startTransition(() => dispatch("share"))}
           >
-            Link
+            Copy link
           </ShareMenuItem>
           <ShareMenuItem
             onAction={() => startTransition(() => dispatch("copyMarkdownLink"))}
           >
-            Markdown Link
+            Copy link as Markdown
           </ShareMenuItem>
           <ShareMenuItem
             onAction={() => startTransition(() => dispatch("copyMarkdown"))}
           >
-            Markdown
+            Copy code and link as Markdown
           </ShareMenuItem>
           <Separator className="my-1 border-t border-gray-200 dark:border-gray-700" />
           <ShareMenuItem onAction={onDownload}>Download ZIP</ShareMenuItem>
