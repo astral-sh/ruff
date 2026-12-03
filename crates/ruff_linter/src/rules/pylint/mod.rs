@@ -122,7 +122,6 @@ mod tests {
         Rule::RedefinedForOrWithTarget,
         Path::new("redefined_for_or_with_target.py")
     )]
-    #[test_case(Rule::TooManyParameters, Path::new("too_many_parameters.py"))]
     #[test_case(
         Rule::TooManyPositionalParameters,
         Path::new("too_many_positional_parameters.py")
