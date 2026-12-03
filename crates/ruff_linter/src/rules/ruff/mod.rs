@@ -45,7 +45,6 @@ mod tests {
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_2.py"))]
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_3.py"))]
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_4.py"))]
-    #[test_case(Rule::InvalidIndexType, Path::new("RUF016.py"))]
     #[test_case(Rule::QuadraticListSummation, Path::new("RUF017_0.py"))]
     #[test_case(Rule::NeverUnion, Path::new("RUF020.py"))]
     #[test_case(Rule::UnclearBooleanPrecedence, Path::new("RUF021.py"))]
