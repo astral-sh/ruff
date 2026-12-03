@@ -23,161 +23,277 @@ use std::{
 use ty_module_resolver::{ImportingFile, KnownModule, file_to_module};
 use ty_python_core::{SemanticIndex, Truthiness, scope::NodeWithScopeKind};
 
-/// Non-exhaustive enumeration of known classes (e.g. `builtins.int`, `typing.Any`, ...) to allow
-/// for easier syntax when interacting with very common classes.
+/// Classes that ty recognizes by name, such as `builtins.int` or `typing.Iterable`.
 ///
-/// Feel free to expand this enum if you ever find yourself using the same class in multiple
-/// places.
-/// Note: good candidates are any classes in `[ty_module_resolver::module::KnownModule]`
+/// Each variant documents the class's fully qualified name. The classes are
+/// grouped by module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize)]
 #[cfg_attr(test, derive(strum_macros::EnumIter))]
 pub enum KnownClass {
-    // To figure out where an stdlib symbol is defined, you can go into `crates/ty_vendored`
-    // and grep for the symbol name in any `.pyi` file.
-
-    // Builtins
-    Bool,
-    Object,
-    Bytes,
-    Bytearray,
-    Memoryview,
-    Type,
-    Int,
-    Float,
-    Complex,
-    Str,
-    List,
-    Tuple,
-    Range,
-    Set,
-    FrozenSet,
-    Dict,
-    Slice,
-    Property,
-    BaseException,
-    Exception,
-    Warning,
-    BaseExceptionGroup,
-    ExceptionGroup,
-    Staticmethod,
-    Classmethod,
-    Super,
-    NotImplementedError,
-    // enum
-    Enum,
-    EnumProperty,
-    EnumType,
-    Auto,
-    Member,
-    Nonmember,
-    StrEnum,
-    IntEnum,
-    Flag,
-    IntFlag,
-    // abc
+    /// `abc.ABCMeta`
     ABCMeta,
-    // Types
-    GenericAlias,
-    ModuleType,
-    FunctionType,
-    MethodType,
-    MethodWrapperType,
-    WrapperDescriptorType,
-    MemberDescriptorType,
-    GetSetDescriptorType,
-    UnionType,
-    GeneratorType,
-    AsyncGeneratorType,
-    CoroutineType,
-    NotImplementedType,
-    BuiltinFunctionType,
-    // Exposed as `types.EllipsisType` on Python >=3.10;
-    // backported as `builtins.ellipsis` by typeshed on Python <=3.9
-    EllipsisType,
-    // Typeshed
-    NoneType, // Part of `types` for Python >= 3.10
-    SupportsKeysAndGetItem,
-    // Typing
-    Awaitable,
-    Generator,
-    AsyncGenerator,
-    Deprecated,
-    StdlibAlias,
-    SpecialForm,
-    TypeVar,
-    ParamSpec,
-    // typing_extensions.ParamSpec
-    ExtensionsParamSpec, // must be distinct from typing.ParamSpec, backports new features
-    ParamSpecArgs,
-    ParamSpecKwargs,
-    ProtocolMeta,
-    TypeVarTuple,
-    ExtensionsTypeVarTuple, // must be distinct from typing.TypeVarTuple, backports new features
-    TypeAliasType,
-    ExtensionsTypeAliasType, // may be distinct from typing.TypeAliasType
-    NoDefaultType,
-    NewType,
-    Hashable,
-    SupportsIndex,
-    Iterable,
-    Iterator,
-    AsyncIterator,
-    Sequence,
-    Mapping,
-    MutableMapping,
-    // typing_extensions
-    ExtensionsTypeVar, // must be distinct from typing.TypeVar, backports new features
-    ExtensionTypedDictFallback,
+
+    /// `builtins.BaseException`
+    BaseException,
+    /// `builtins.BaseExceptionGroup`
+    BaseExceptionGroup,
+    /// `builtins.bool`
+    Bool,
+    /// `builtins.bytearray`
+    Bytearray,
+    /// `builtins.bytes`
+    Bytes,
+    /// `builtins.classmethod`
+    Classmethod,
+    /// `builtins.complex`
+    Complex,
+    /// `builtins.dict`
+    Dict,
+    /// `builtins.Exception`
+    Exception,
+    /// `builtins.ExceptionGroup`
+    ExceptionGroup,
+    /// `builtins.float`
+    Float,
+    /// `builtins.frozenset`
+    FrozenSet,
+    /// `builtins.int`
+    Int,
+    /// `builtins.list`
+    List,
+    /// `builtins.memoryview`
+    Memoryview,
+    /// `builtins.NotImplementedError`
+    NotImplementedError,
+    /// `builtins.object`
+    Object,
+    /// `builtins.property`
+    Property,
+    /// `builtins.range`
+    Range,
+    /// `builtins.sentinel` on Python 3.15+, otherwise `typing_extensions.sentinel`.
     Sentinel,
-    // Collections
+    /// `builtins.set`
+    Set,
+    /// `builtins.slice`
+    Slice,
+    /// `builtins.staticmethod`
+    Staticmethod,
+    /// `builtins.str`
+    Str,
+    /// `builtins.super`
+    Super,
+    /// `builtins.tuple`
+    Tuple,
+    /// `builtins.type`
+    Type,
+    /// `builtins.Warning`
+    Warning,
+
+    /// `collections.ChainMap`
     ChainMap,
+    /// `collections.Counter`
     Counter,
+    /// `collections.defaultdict`
     DefaultDict,
+    /// `collections.deque`
     Deque,
+    /// `collections.OrderedDict`
     OrderedDict,
-    // sys
-    VersionInfo,
-    // dataclasses
+
+    /// `dataclasses.Field`
     Field,
+    /// `dataclasses.KW_ONLY`
     KwOnly,
-    // _typeshed._type_checker_internals
-    NamedTupleFallback,
-    NamedTupleLike,
-    TypedDictFallback,
-    // string.templatelib
-    Template,
-    // pathlib
-    Path,
-    // functools
-    FunctoolsPartial,
-    // unittest
-    /// The standard-library `unittest.case.TestCase` class.
-    UnittestTestCase,
-    // ty_extensions
-    ConstraintSet,
-    ConstraintSetSolution,
-    GenericContext,
-    Specialization,
-    TyExtensionsAsyncIterable,
-    TyExtensionsAsyncIterator,
-    TyExtensionsIterable,
-    TyExtensionsIterator,
-    // Django
+
+    /// `django.db.models.base.Model`
     DjangoModel,
-    DjangoField,
+
+    /// `django.db.models.fields.DateField`
     DjangoDateField,
+    /// `django.db.models.fields.Field`
+    DjangoField,
+
+    /// `django.db.models.fields.related.ForeignKey`
     DjangoForeignKey,
-    // factory_boy
+
+    /// `enum.auto`
+    Auto,
+    /// `enum.Enum`
+    Enum,
+    /// `enum.EnumType` on Python 3.11+, otherwise `enum.EnumMeta`.
+    EnumType,
+    /// `enum.Flag`
+    Flag,
+    /// `enum.IntEnum`
+    IntEnum,
+    /// `enum.IntFlag`
+    IntFlag,
+    /// `enum.member`
+    Member,
+    /// `enum.nonmember`
+    Nonmember,
+    /// `enum.property`
+    EnumProperty,
+    /// `enum.StrEnum`
+    StrEnum,
+
+    /// `factory.base.FactoryMetaClass`
     FactoryMetaClass,
-    // Pydantic
-    PydanticBaseModel,
-    PydanticBaseSettings,
+
+    /// `functools.partial`
+    FunctoolsPartial,
+
+    /// `pathlib.Path`
+    Path,
+
+    /// `pydantic.config.ConfigDict`
     PydanticConfigDict,
-    PydanticSettingsConfigDict,
+
+    /// `pydantic.main.BaseModel`
+    PydanticBaseModel,
+
+    /// `pydantic.root_model.RootModel`
     PydanticRootModel,
+
+    /// `pydantic.types.Strict`
     PydanticStrict,
-    // Pytest
+
+    /// `pydantic_settings.main.BaseSettings`
+    PydanticBaseSettings,
+    /// `pydantic_settings.main.SettingsConfigDict`
+    PydanticSettingsConfigDict,
+
+    /// `_pytest.mark.structures._ParametrizeMarkDecorator`
     PytestParametrizeMarkDecorator,
+
+    /// `string.templatelib.Template`
+    Template,
+
+    /// `sys._version_info`
+    VersionInfo,
+
+    /// `ty_extensions._internal.AsyncIterable`
+    TyExtensionsAsyncIterable,
+    /// `ty_extensions._internal.AsyncIterator`
+    TyExtensionsAsyncIterator,
+    /// `ty_extensions._internal.ConstraintSet`
+    ConstraintSet,
+    /// `ty_extensions._internal.ConstraintSetSolution`
+    ConstraintSetSolution,
+    /// `ty_extensions._internal.GenericContext`
+    GenericContext,
+    /// `ty_extensions._internal.Iterable`
+    TyExtensionsIterable,
+    /// `ty_extensions._internal.Iterator`
+    TyExtensionsIterator,
+    /// `ty_extensions._internal.NamedTupleLike`
+    NamedTupleLike,
+    /// `ty_extensions._internal.Specialization`
+    Specialization,
+
+    /// `types.AsyncGeneratorType`
+    AsyncGeneratorType,
+    /// `types.BuiltinFunctionType`
+    BuiltinFunctionType,
+    /// `types.CoroutineType`
+    CoroutineType,
+    /// `types.EllipsisType`, available at runtime since Python 3.10.
+    /// Typeshed also defines the alias `builtins.ellipsis`.
+    EllipsisType,
+    /// `types.FunctionType`
+    FunctionType,
+    /// `types.GeneratorType`
+    GeneratorType,
+    /// `types.GenericAlias`
+    GenericAlias,
+    /// `types.GetSetDescriptorType`
+    GetSetDescriptorType,
+    /// `types.MemberDescriptorType`
+    MemberDescriptorType,
+    /// `types.MethodType`
+    MethodType,
+    /// `types.MethodWrapperType`
+    MethodWrapperType,
+    /// `types.ModuleType`
+    ModuleType,
+    /// `types.NotImplementedType`
+    NotImplementedType,
+    /// `types.UnionType`
+    UnionType,
+    /// `types.WrapperDescriptorType`
+    WrapperDescriptorType,
+
+    /// `_typeshed.NoneType`, a re-export of `types.NoneType` (available since Python 3.10).
+    NoneType,
+    /// `_typeshed.SupportsKeysAndGetItem`
+    SupportsKeysAndGetItem,
+
+    /// `_typeshed._type_checker_internals.NamedTupleFallback`
+    NamedTupleFallback,
+    /// `_typeshed._type_checker_internals.TypedDictFallback`
+    TypedDictFallback,
+
+    /// `typing._Alias`
+    StdlibAlias,
+    /// `typing.AsyncGenerator`
+    AsyncGenerator,
+    /// `typing.AsyncIterator`
+    AsyncIterator,
+    /// `typing.Awaitable`
+    Awaitable,
+    /// `typing.Generator`
+    Generator,
+    /// `typing.Hashable`
+    Hashable,
+    /// `typing.Iterable`
+    Iterable,
+    /// `typing.Iterator`
+    Iterator,
+    /// `typing.Mapping`
+    Mapping,
+    /// `typing.MutableMapping`
+    MutableMapping,
+    /// `typing._NoDefaultType` on Python 3.13+, otherwise `typing_extensions._NoDefaultType`.
+    NoDefaultType,
+    /// `typing.ParamSpec`
+    ParamSpec,
+    /// `typing._ProtocolMeta`
+    ProtocolMeta,
+    /// `typing.Sequence`
+    Sequence,
+    /// `typing._SpecialForm`
+    SpecialForm,
+    /// `typing.SupportsIndex`
+    SupportsIndex,
+    /// `typing.TypeAliasType` on Python 3.12+, otherwise `typing_extensions.TypeAliasType`.
+    TypeAliasType,
+    /// `typing.TypeVar`
+    TypeVar,
+    /// `typing.TypeVarTuple` on Python 3.11+, otherwise `typing_extensions.TypeVarTuple`.
+    TypeVarTuple,
+
+    /// `typing_extensions.deprecated`
+    Deprecated,
+    /// `typing_extensions.NewType`
+    NewType,
+    /// `typing_extensions.ParamSpec`, which backports newer `typing.ParamSpec` features.
+    ExtensionsParamSpec,
+    /// `typing_extensions.ParamSpecArgs`
+    ParamSpecArgs,
+    /// `typing_extensions.ParamSpecKwargs`
+    ParamSpecKwargs,
+    /// `typing_extensions.TypeAliasType`, which can be distinct from `typing.TypeAliasType`.
+    ExtensionsTypeAliasType,
+    /// `typing_extensions._TypedDict`
+    ExtensionTypedDictFallback,
+    /// `typing_extensions.TypeVar`, which backports newer `typing.TypeVar` features.
+    ExtensionsTypeVar,
+    /// `typing_extensions.TypeVarTuple`, which backports newer `typing.TypeVarTuple` features.
+    ExtensionsTypeVarTuple,
+
+    /// `unittest.case.TestCase`
+    UnittestTestCase,
 }
 
 bitflags::bitflags! {
@@ -490,125 +606,131 @@ impl KnownClass {
         // Keep this match exhaustive so that new known classes need to be categorized.
         // Do not merge match arms so that diffs are easy to review.
         match self {
-            Self::Bool => Properties::empty(),
-            Self::Object => Properties::empty(),
-            Self::Bytes => Properties::empty(),
-            Self::Bytearray => Properties::empty(),
-            Self::Memoryview => Properties::empty(),
-            Self::Type => Properties::empty(),
-            Self::Int => Properties::empty(),
-            Self::Float => Properties::empty(),
-            Self::Complex => Properties::empty(),
-            Self::Str => Properties::empty(),
-            Self::List => Properties::empty(),
+            Self::PydanticConfigDict => Properties::TYPED_DICT_SUBCLASS,
+            Self::PydanticSettingsConfigDict => Properties::TYPED_DICT_SUBCLASS,
+
             Self::Tuple => Properties::TUPLE_SUBCLASS,
-            Self::Range => Properties::empty(),
-            Self::Set => Properties::empty(),
-            Self::FrozenSet => Properties::empty(),
-            Self::Dict => Properties::empty(),
-            Self::Slice => Properties::empty(),
-            Self::Property => Properties::empty(),
-            Self::BaseException => Properties::empty(),
-            Self::Exception => Properties::empty(),
-            Self::Warning => Properties::empty(),
-            Self::BaseExceptionGroup => Properties::empty(),
-            Self::ExceptionGroup => Properties::empty(),
-            Self::Staticmethod => Properties::empty(),
-            Self::Classmethod => Properties::empty(),
-            Self::Super => Properties::empty(),
-            Self::NotImplementedError => Properties::empty(),
-            Self::Enum => Properties::empty(),
-            Self::EnumProperty => Properties::empty(),
-            Self::EnumType => Properties::empty(),
-            Self::Auto => Properties::empty(),
-            Self::Member => Properties::empty(),
-            Self::Nonmember => Properties::empty(),
-            Self::StrEnum => Properties::empty(),
-            Self::IntEnum => Properties::empty(),
-            Self::Flag => Properties::empty(),
-            Self::IntFlag => Properties::empty(),
-            Self::ABCMeta => Properties::empty(),
-            Self::GenericAlias => Properties::empty(),
-            Self::ModuleType => Properties::empty(),
-            Self::FunctionType => Properties::empty(),
-            Self::MethodType => Properties::empty(),
-            Self::MethodWrapperType => Properties::empty(),
-            Self::WrapperDescriptorType => Properties::empty(),
-            Self::MemberDescriptorType => Properties::empty(),
-            Self::GetSetDescriptorType => Properties::empty(),
-            Self::UnionType => Properties::empty(),
-            Self::GeneratorType => Properties::empty(),
-            Self::AsyncGeneratorType => Properties::empty(),
-            Self::CoroutineType => Properties::empty(),
-            Self::NotImplementedType => Properties::SINGLETON,
-            Self::BuiltinFunctionType => Properties::empty(),
-            Self::EllipsisType => Properties::SINGLETON,
-            Self::NoneType => Properties::SINGLETON,
-            Self::SupportsKeysAndGetItem => Properties::PROTOCOL,
+            Self::VersionInfo => Properties::TUPLE_SUBCLASS,
+
+            Self::NamedTupleFallback => Properties::FALLBACK_CLASS | Properties::TUPLE_SUBCLASS,
+
+            Self::ExtensionTypedDictFallback => Properties::FALLBACK_CLASS,
+            Self::TypedDictFallback => Properties::FALLBACK_CLASS,
+
+            Self::AsyncGenerator => Properties::PROTOCOL,
+            Self::AsyncIterator => Properties::PROTOCOL,
             Self::Awaitable => Properties::PROTOCOL,
             Self::Generator => Properties::PROTOCOL,
-            Self::AsyncGenerator => Properties::PROTOCOL,
-            Self::Deprecated => Properties::empty(),
-            Self::StdlibAlias => Properties::empty(),
-            Self::SpecialForm => Properties::empty(),
-            Self::TypeVar => Properties::empty(),
-            Self::ParamSpec => Properties::empty(),
-            Self::ExtensionsParamSpec => Properties::empty(),
-            Self::ParamSpecArgs => Properties::empty(),
-            Self::ParamSpecKwargs => Properties::empty(),
-            Self::ProtocolMeta => Properties::empty(),
-            Self::TypeVarTuple => Properties::empty(),
-            Self::ExtensionsTypeVarTuple => Properties::empty(),
-            Self::TypeAliasType => Properties::empty(),
-            Self::ExtensionsTypeAliasType => Properties::empty(),
-            Self::NoDefaultType => Properties::SINGLETON,
-            Self::NewType => Properties::empty(),
             Self::Hashable => Properties::PROTOCOL,
-            Self::SupportsIndex => Properties::PROTOCOL,
             Self::Iterable => Properties::PROTOCOL,
             Self::Iterator => Properties::PROTOCOL,
-            Self::AsyncIterator => Properties::PROTOCOL,
-            Self::Sequence => Properties::empty(),
-            Self::Mapping => Properties::empty(),
-            Self::MutableMapping => Properties::empty(),
-            Self::ExtensionsTypeVar => Properties::empty(),
-            Self::ExtensionTypedDictFallback => Properties::FALLBACK_CLASS,
-            Self::Sentinel => Properties::empty(),
-            Self::ChainMap => Properties::empty(),
-            Self::Counter => Properties::empty(),
-            Self::DefaultDict => Properties::empty(),
-            Self::Deque => Properties::empty(),
-            Self::OrderedDict => Properties::empty(),
-            Self::VersionInfo => Properties::TUPLE_SUBCLASS,
-            Self::Field => Properties::empty(),
-            Self::KwOnly => Properties::empty(),
-            Self::NamedTupleFallback => Properties::FALLBACK_CLASS | Properties::TUPLE_SUBCLASS,
             Self::NamedTupleLike => Properties::PROTOCOL,
-            Self::TypedDictFallback => Properties::FALLBACK_CLASS,
-            Self::Template => Properties::empty(),
-            Self::Path => Properties::empty(),
-            Self::FunctoolsPartial => Properties::empty(),
-            Self::UnittestTestCase => Properties::empty(),
-            Self::ConstraintSet => Properties::empty(),
-            Self::ConstraintSetSolution => Properties::empty(),
-            Self::GenericContext => Properties::empty(),
-            Self::Specialization => Properties::empty(),
+            Self::SupportsIndex => Properties::PROTOCOL,
+            Self::SupportsKeysAndGetItem => Properties::PROTOCOL,
             Self::TyExtensionsAsyncIterable => Properties::PROTOCOL,
             Self::TyExtensionsAsyncIterator => Properties::PROTOCOL,
             Self::TyExtensionsIterable => Properties::PROTOCOL,
             Self::TyExtensionsIterator => Properties::PROTOCOL,
-            Self::DjangoModel => Properties::empty(),
-            Self::DjangoField => Properties::empty(),
+
+            Self::EllipsisType => Properties::SINGLETON,
+            Self::NoDefaultType => Properties::SINGLETON,
+            Self::NoneType => Properties::SINGLETON,
+            Self::NotImplementedType => Properties::SINGLETON,
+
+            Self::ABCMeta => Properties::empty(),
+            Self::AsyncGeneratorType => Properties::empty(),
+            Self::Auto => Properties::empty(),
+            Self::BaseException => Properties::empty(),
+            Self::BaseExceptionGroup => Properties::empty(),
+            Self::Bool => Properties::empty(),
+            Self::BuiltinFunctionType => Properties::empty(),
+            Self::Bytearray => Properties::empty(),
+            Self::Bytes => Properties::empty(),
+            Self::ChainMap => Properties::empty(),
+            Self::Classmethod => Properties::empty(),
+            Self::Complex => Properties::empty(),
+            Self::ConstraintSet => Properties::empty(),
+            Self::ConstraintSetSolution => Properties::empty(),
+            Self::CoroutineType => Properties::empty(),
+            Self::Counter => Properties::empty(),
+            Self::DefaultDict => Properties::empty(),
+            Self::Deprecated => Properties::empty(),
+            Self::Deque => Properties::empty(),
+            Self::Dict => Properties::empty(),
             Self::DjangoDateField => Properties::empty(),
+            Self::DjangoField => Properties::empty(),
             Self::DjangoForeignKey => Properties::empty(),
+            Self::DjangoModel => Properties::empty(),
+            Self::Enum => Properties::empty(),
+            Self::EnumProperty => Properties::empty(),
+            Self::EnumType => Properties::empty(),
+            Self::Exception => Properties::empty(),
+            Self::ExceptionGroup => Properties::empty(),
+            Self::ExtensionsParamSpec => Properties::empty(),
+            Self::ExtensionsTypeAliasType => Properties::empty(),
+            Self::ExtensionsTypeVar => Properties::empty(),
+            Self::ExtensionsTypeVarTuple => Properties::empty(),
             Self::FactoryMetaClass => Properties::empty(),
+            Self::Field => Properties::empty(),
+            Self::Flag => Properties::empty(),
+            Self::Float => Properties::empty(),
+            Self::FrozenSet => Properties::empty(),
+            Self::FunctionType => Properties::empty(),
+            Self::FunctoolsPartial => Properties::empty(),
+            Self::GeneratorType => Properties::empty(),
+            Self::GenericAlias => Properties::empty(),
+            Self::GenericContext => Properties::empty(),
+            Self::GetSetDescriptorType => Properties::empty(),
+            Self::Int => Properties::empty(),
+            Self::IntEnum => Properties::empty(),
+            Self::IntFlag => Properties::empty(),
+            Self::KwOnly => Properties::empty(),
+            Self::List => Properties::empty(),
+            Self::Mapping => Properties::empty(),
+            Self::Member => Properties::empty(),
+            Self::MemberDescriptorType => Properties::empty(),
+            Self::Memoryview => Properties::empty(),
+            Self::MethodType => Properties::empty(),
+            Self::MethodWrapperType => Properties::empty(),
+            Self::ModuleType => Properties::empty(),
+            Self::MutableMapping => Properties::empty(),
+            Self::NewType => Properties::empty(),
+            Self::Nonmember => Properties::empty(),
+            Self::NotImplementedError => Properties::empty(),
+            Self::Object => Properties::empty(),
+            Self::OrderedDict => Properties::empty(),
+            Self::ParamSpec => Properties::empty(),
+            Self::ParamSpecArgs => Properties::empty(),
+            Self::ParamSpecKwargs => Properties::empty(),
+            Self::Path => Properties::empty(),
+            Self::Property => Properties::empty(),
+            Self::ProtocolMeta => Properties::empty(),
             Self::PydanticBaseModel => Properties::empty(),
             Self::PydanticBaseSettings => Properties::empty(),
-            Self::PydanticConfigDict => Properties::TYPED_DICT_SUBCLASS,
-            Self::PydanticSettingsConfigDict => Properties::TYPED_DICT_SUBCLASS,
             Self::PydanticRootModel => Properties::empty(),
             Self::PydanticStrict => Properties::empty(),
             Self::PytestParametrizeMarkDecorator => Properties::empty(),
+            Self::Range => Properties::empty(),
+            Self::Sentinel => Properties::empty(),
+            Self::Sequence => Properties::empty(),
+            Self::Set => Properties::empty(),
+            Self::Slice => Properties::empty(),
+            Self::SpecialForm => Properties::empty(),
+            Self::Specialization => Properties::empty(),
+            Self::Staticmethod => Properties::empty(),
+            Self::StdlibAlias => Properties::empty(),
+            Self::Str => Properties::empty(),
+            Self::StrEnum => Properties::empty(),
+            Self::Super => Properties::empty(),
+            Self::Template => Properties::empty(),
+            Self::Type => Properties::empty(),
+            Self::TypeAliasType => Properties::empty(),
+            Self::TypeVar => Properties::empty(),
+            Self::TypeVarTuple => Properties::empty(),
+            Self::UnionType => Properties::empty(),
+            Self::UnittestTestCase => Properties::empty(),
+            Self::Warning => Properties::empty(),
+            Self::WrapperDescriptorType => Properties::empty(),
         }
     }
 
