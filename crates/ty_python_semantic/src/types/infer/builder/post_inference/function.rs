@@ -16,7 +16,7 @@ use crate::{
         member::class_member,
         signatures::ReturnCallableTypeVarScope,
         typevar::TypeVarInstance,
-        variance::{MemberVariance, MethodVariance, VarianceInferable},
+        variance::{MemberVariance, VarianceEvaluator, VarianceInferable},
         visitor::find_over_type,
     },
 };
@@ -144,7 +144,7 @@ fn method_variance_violations<'db>(
 ) -> Box<[MethodVarianceViolation]> {
     let env = &ProgramEnvironment::from_file(class.program_file(db));
     let instance = class.variance_receiver(db, env);
-    let mut evaluator = MethodVariance::default();
+    let mut evaluator = VarianceEvaluator::default();
     let mut violations = FxIndexMap::default();
     for member in all_end_of_scope_members(db, class.body_scope(db))
         .unique_by(|member| member.member.name.clone())
@@ -228,7 +228,7 @@ fn check_method_typevar_variance<'db>(
     generic_context: GenericContext<'db>,
     function: FunctionType<'db>,
     member: MemberVariance<'db>,
-    evaluator: &mut MethodVariance<'db>,
+    evaluator: &mut VarianceEvaluator<'db>,
     violations: &mut FxIndexMap<
         (Definition<'db>, BoundTypeVarIdentity<'db>),
         MethodVarianceViolation,
@@ -257,7 +257,7 @@ fn check_method_typevar_variance<'db>(
         }
         let identity = typevar.identity(db);
         let equation = member.variance_of(db, env, identity);
-        let required_variance = evaluator.evaluate(db, identity, equation);
+        let required_variance = evaluator.evaluate(db, equation);
         if declared_variance.join(required_variance) == declared_variance {
             continue;
         }
@@ -295,7 +295,7 @@ fn check_method_typevar_variance<'db>(
                     )
                 });
                 parameters.chain(returns).find_map(|(range, equation)| {
-                    let variance = evaluator.evaluate(db, identity, equation);
+                    let variance = evaluator.evaluate(db, equation);
                     (declared_variance.join(variance) != declared_variance).then_some(range)
                 })
             })

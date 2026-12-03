@@ -2059,11 +2059,6 @@ impl<'db> FunctionType<'db> {
 
     /// Build the signature's equation in the function's defining environment, independent of
     /// the caller's environment. Recursive `TypeOf` annotations remain named references.
-    #[salsa::tracked(
-        returns(copy),
-        cycle_initial=|_, _, _, _, _| VarianceTerm::BIVARIANT,
-        heap_size=ruff_memory_usage::heap_size,
-    )]
     pub(in crate::types) fn variance_equation(
         self,
         db: &'db dyn Db,

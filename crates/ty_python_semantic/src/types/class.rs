@@ -656,11 +656,6 @@ impl<'db> GenericAlias<'db> {
     /// Compose each type argument's variance with its formal parameter's variance. Inferred
     /// parameters refer to the unspecialized class equation, keeping references such as
     /// `P[list[T]]` finite without expanding specialized class bodies.
-    #[salsa::tracked(
-        returns(copy),
-        cycle_initial=|_, _, _, _, _| VarianceTerm::BIVARIANT,
-        heap_size=ruff_memory_usage::heap_size
-    )]
     pub(in crate::types) fn variance_equation(
         self,
         db: &'db dyn Db,

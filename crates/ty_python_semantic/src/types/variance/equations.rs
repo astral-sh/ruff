@@ -1,6 +1,10 @@
 //! Variance inference separates constructing equations from evaluating them. Recursive types
 //! contribute named variables, so references such as `P[list[T]]` do not expand indefinitely.
 //!
+//! Ordinary evaluation follows equations on an explicit stack. A caller checking several
+//! related types can reuse completed solutions. Even a cold lookup avoids allocating a Rust
+//! stack frame for every equation in a chain.
+//!
 //! Ordinary evaluation honors explicit protocol declarations. To validate a declaration, we
 //! instead solve the equations in that parameter's strongly connected component, starting at
 //! bivariance. Declarations outside the component still apply: referencing an independent
@@ -14,6 +18,7 @@ use std::collections::VecDeque;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use salsa::plumbing::AsId;
+use smallvec::SmallVec;
 
 use crate::types::{
     BoundTypeVarIdentity, ClassType, FunctionType, GenericAlias, RecursiveType, StaticClassLiteral,
@@ -77,30 +82,34 @@ impl<'db> VarianceTerm<'db> {
         }
     }
 
-    /// Evaluate an expression using declared variance at protocol-parameter references.
-    pub(crate) fn evaluate(self, db: &'db dyn Db) -> TypeVarVariance {
-        self.evaluate_with(db, &mut |variable| variable.effective_variance(db))
+    /// A single reference, optionally composed with a fixed polarity.
+    fn reference(self, db: &'db dyn Db) -> Option<(VarianceVariable<'db>, TypeVarVariance)> {
+        match self {
+            Self::Variable(next) => Some((next, TypeVarVariance::Covariant)),
+            Self::Compose(product) => match (product.left(db), product.right(db)) {
+                (Self::Constant(polarity), Self::Variable(next))
+                | (Self::Variable(next), Self::Constant(polarity)) => Some((next, polarity)),
+                _ => None,
+            },
+            Self::Constant(_) | Self::Join(_) => None,
+        }
     }
 
-    /// Substitute the supplied variable values; the component solver supplies its current
-    /// approximations for members and effective variance for references outside the component.
+    /// Share the results for this expression's named references with other callers.
+    pub(crate) fn evaluate(self, db: &'db dyn Db) -> TypeVarVariance {
+        self.evaluate_with(db, |variable| variable.effective_variance(db))
+    }
+
+    /// Substitute already known values, including the protocol solver's current approximations.
     fn evaluate_with(
         self,
         db: &'db dyn Db,
-        lookup: &mut impl FnMut(VarianceVariable<'db>) -> TypeVarVariance,
+        lookup: impl Fn(VarianceVariable<'db>) -> TypeVarVariance,
     ) -> TypeVarVariance {
         match self {
-            Self::Constant(variance) => variance,
+            Self::Constant(value) => value,
             Self::Variable(variable) => lookup(variable),
-            Self::Join(sum) => sum
-                .terms(db)
-                .iter()
-                .map(|term| term.evaluate_with(db, lookup))
-                .collect(),
-            Self::Compose(product) => product
-                .left(db)
-                .evaluate_with(db, lookup)
-                .compose_thunk(|| product.right(db).evaluate_with(db, lookup)),
+            _ => VarianceEvaluator::default().solve(db, self, |variable| lookup(variable).into()),
         }
     }
 
@@ -123,148 +132,148 @@ impl<'db> VarianceTerm<'db> {
     }
 }
 
-/// Shared by the methods of one class, which often refer to the same recursive type.
+/// Evaluate related expressions, such as the methods of a class, with a shared set of solutions.
 #[derive(Default)]
-pub(crate) struct MethodVariance<'db> {
-    /// Zero means ordinary evaluation already cached the result. Otherwise the
-    /// depth estimates how many nested terms an uncached lookup would traverse.
-    proved: FxIndexMap<VarianceVariable<'db>, usize>,
-    failed: FxHashSet<VarianceVariable<'db>>,
-    deferred: Vec<VarianceTerm<'db>>,
-    use_ordinary: bool,
+pub(crate) struct VarianceEvaluator<'db> {
+    solved: FxHashMap<VarianceVariable<'db>, TypeVarVariance>,
 }
 
-impl<'db> MethodVariance<'db> {
-    /// Leave room for recursive schemas such as Pydantic's `CoreSchema` (about
-    /// 300 nested terms), while caching intermediate results on longer paths.
-    /// This heuristic only decides when to resume ordinary evaluation.
-    const MAX_DEFERRED_DEPTH: usize = 512;
-
-    /// Try assigning bivariance to all referenced equations. If every equation
-    /// agrees, this is the least fixed point. A skipped operand of a composition
-    /// stays erased because the left operand keeps its provisional value.
-    pub(crate) fn evaluate(
-        &mut self,
-        db: &'db dyn Db,
-        typevar: BoundTypeVarIdentity<'db>,
-        root: VarianceTerm<'db>,
-    ) -> TypeVarVariance {
-        if self.use_ordinary {
-            return root.evaluate(db);
-        }
-
-        let start = self.proved.len();
-        let mut active = FxHashSet::default();
-        if let Some((value, depth)) = self.try_evaluate(db, typevar, root, &mut active) {
-            if depth > 0 {
-                self.deferred.push(root);
-            }
-            if depth >= Self::MAX_DEFERRED_DEPTH {
-                // Later methods and attribute lookups can rely on the intermediate
-                // results that ordinary evaluation caches. Replay the original
-                // roots in order so Salsa also enters each cycle at the same place.
-                for term in self.deferred.drain(..) {
-                    term.evaluate(db);
-                }
-                self.use_ordinary = true;
-            }
+impl<'db> VarianceEvaluator<'db> {
+    /// Follow references locally, honoring declared protocol variance. Even if no intermediate
+    /// results are cached, a long chain of references uses a single stack frame.
+    pub(crate) fn evaluate(&mut self, db: &'db dyn Db, root: VarianceTerm<'db>) -> TypeVarVariance {
+        if let VarianceTerm::Constant(value) = root {
             return value;
         }
-
-        // An inconclusive proof says nothing about the actual variance. Discard
-        // provisional results and use ordinary evaluation for this group.
-        self.failed.extend(active);
-        self.failed
-            .extend(self.proved.drain(start..).map(|(variable, _)| variable));
-        root.evaluate(db)
+        self.solve(db, root, |variable| variable.effective_equation(db))
     }
 
-    /// Include the expressions between references. A single equation can contain
-    /// hundreds of nested callable positions. Stop counting once we reach the limit.
-    fn term_depth(db: &'db dyn Db, term: VarianceTerm<'db>, limit: usize) -> usize {
-        if limit <= 1 {
-            return limit;
-        }
-        1 + match term {
-            VarianceTerm::Constant(_) | VarianceTerm::Variable(_) => 0,
-            VarianceTerm::Join(sum) => sum
-                .terms(db)
-                .iter()
-                .map(|&term| Self::term_depth(db, term, limit - 1))
-                .max()
-                .unwrap_or_default(),
-            VarianceTerm::Compose(product) => Self::term_depth(db, product.left(db), limit - 1)
-                .max(Self::term_depth(db, product.right(db), limit - 1)),
-        }
-    }
-
-    fn try_evaluate(
+    /// Solve the supplied equations on an explicit stack.
+    /// Finish each operand before starting the next so that an invariant join or a
+    /// bivariant composition can skip the rest, even when the first operand is recursive.
+    fn solve(
         &mut self,
         db: &'db dyn Db,
-        typevar: BoundTypeVarIdentity<'db>,
         root: VarianceTerm<'db>,
-        active: &mut FxHashSet<VarianceVariable<'db>>,
-    ) -> Option<(TypeVarVariance, usize)> {
+        equation: impl Fn(VarianceVariable<'db>) -> VarianceTerm<'db>,
+    ) -> TypeVarVariance {
         enum Step<'db> {
-            Visit(VarianceVariable<'db>),
-            Finish(VarianceVariable<'db>, usize),
+            Evaluate(VarianceTerm<'db>),
+            Join(TypeVarVariance, &'db [VarianceTerm<'db>]),
+            ComposeLeft(VarianceTerm<'db>),
+            ComposeRight(TypeVarVariance),
+            Finish {
+                variable: VarianceVariable<'db>,
+                index: usize,
+                parent: usize,
+                term: VarianceTerm<'db>,
+            },
         }
 
-        let assume_bivariance = |term: VarianceTerm<'db>, pending: &mut Vec<Step<'db>>| {
-            let start = pending.len();
-            let value = term.evaluate_with(db, &mut |variable| {
-                if let VarianceOrigin::ProtocolParameter(_, declared) = variable.origin(db) {
-                    return declared;
-                }
-                pending.push(Step::Visit(variable));
-                TypeVarVariance::Bivariant
-            });
-            // A failed proof may let ordinary evaluation skip later operands of a join.
-            pending[start..].reverse();
-            value
-        };
-
-        let mut pending = Vec::new();
-        let value = assume_bivariance(root, &mut pending);
-        let mut depth = 0;
-        while let Some(step) = pending.pop() {
-            let variable = match step {
-                Step::Finish(variable, previous) => {
-                    active.remove(&variable);
-                    // Only recursive equations benefit from bypassing Salsa's
-                    // cycle recovery. Keep acyclic results available to all callers.
-                    if depth == 0 {
-                        variable.effective_variance(db);
-                    } else {
-                        depth +=
-                            Self::term_depth(db, variable.equation(db), Self::MAX_DEFERRED_DEPTH);
+        // As in Tarjan's algorithm, track the earliest open equation each result depends on.
+        // An open equation is either still being evaluated or waiting for a cycle to settle.
+        // Independent results can enter the shared cache immediately and survive retries.
+        let mut open: FxIndexMap<_, Option<(usize, TypeVarVariance)>> = FxIndexMap::default();
+        let mut earliest = 0;
+        // Only a back edge needs an approximation. Start at the least variance and
+        // retry the equation if the value we used for that edge was too low.
+        let mut recursive = FxHashMap::default();
+        let mut stack = SmallVec::<[_; 4]>::new();
+        stack.push(Step::Evaluate(root));
+        let mut value = TypeVarVariance::Bivariant;
+        while let Some(step) = stack.pop() {
+            match step {
+                Step::Evaluate(VarianceTerm::Constant(constant)) => value = constant,
+                Step::Evaluate(VarianceTerm::Variable(variable)) => {
+                    if let Some(&known) = self.solved.get(&variable) {
+                        value = known;
+                        continue;
                     }
-                    self.proved.insert(variable, depth);
-                    depth = depth.max(previous);
-                    continue;
+                    if let Some((index, _, &result)) = open.get_full(&variable) {
+                        let (dependency, known) = result.unwrap_or_else(|| {
+                            let assumed = recursive
+                                .entry(variable)
+                                .or_insert(TypeVarVariance::Bivariant);
+                            (index, *assumed)
+                        });
+                        earliest = earliest.min(dependency);
+                        value = known;
+                        continue;
+                    }
+                    let term = equation(variable);
+                    if let VarianceTerm::Constant(constant) = term {
+                        value = constant;
+                        continue;
+                    }
+                    let (index, _) = open.insert_full(variable, None);
+                    stack.push(Step::Finish {
+                        variable,
+                        index,
+                        parent: earliest,
+                        term,
+                    });
+                    earliest = index;
+                    stack.push(Step::Evaluate(term));
                 }
-                Step::Visit(variable) => variable,
-            };
-            // Leave other formal parameters to the ordinary memoized solver.
-            if variable.typevar(db) != typevar || self.failed.contains(&variable) {
-                return None;
-            }
-            if let Some(&known) = self.proved.get(&variable) {
-                depth = depth.max(known);
-                continue;
-            }
-            if !active.insert(variable) {
-                depth = depth.max(1);
-                continue;
-            }
-            pending.push(Step::Finish(variable, depth));
-            depth = 0;
-            if assume_bivariance(variable.equation(db), &mut pending) != TypeVarVariance::Bivariant
-            {
-                return None;
+                Step::Finish {
+                    variable,
+                    index,
+                    parent,
+                    term,
+                } => {
+                    if let Some(assumed) = recursive.get_mut(&variable) {
+                        // A retry can enter a nested cycle through a different variable.
+                        // Its previous approximation is still a lower bound. Each variable
+                        // can increase at most twice, from bivariance to a polarity to invariance.
+                        value = assumed.join(value);
+                        if *assumed != value {
+                            *assumed = value;
+                            open.truncate(index + 1);
+                            earliest = index;
+                            stack.push(step);
+                            stack.push(Step::Evaluate(term));
+                            continue;
+                        }
+                    }
+                    open[index] = Some((earliest, value));
+                    // No member depends on an earlier assumption. All the values
+                    // since this equation was opened are now safe to reuse.
+                    if earliest == index {
+                        for (member, result) in open.drain(index..) {
+                            let (_, variance) =
+                                result.expect("all equations in the component have finished");
+                            self.solved.insert(member, variance);
+                        }
+                    }
+                    earliest = parent.min(earliest);
+                }
+                Step::Evaluate(VarianceTerm::Join(sum)) => {
+                    value = TypeVarVariance::Bivariant;
+                    stack.push(Step::Join(value, sum.terms(db)));
+                }
+                Step::Join(prefix, rest) => {
+                    value = prefix.join(value);
+                    if value != TypeVarVariance::Invariant
+                        && let Some((&next, rest)) = rest.split_first()
+                    {
+                        stack.push(Step::Join(value, rest));
+                        stack.push(Step::Evaluate(next));
+                    }
+                }
+                Step::Evaluate(VarianceTerm::Compose(product)) => {
+                    stack.push(Step::ComposeLeft(product.right(db)));
+                    stack.push(Step::Evaluate(product.left(db)));
+                }
+                Step::ComposeLeft(right) => {
+                    if value != TypeVarVariance::Bivariant {
+                        stack.push(Step::ComposeRight(value));
+                        stack.push(Step::Evaluate(right));
+                    }
+                }
+                Step::ComposeRight(left) => value = left.compose(value),
             }
         }
-        Some((value, depth))
+        value
     }
 }
 
@@ -317,22 +326,107 @@ pub(crate) struct VarianceVariable<'db> {
 
 impl get_size2::GetSize for VarianceVariable<'_> {}
 
+/// A sequence of references, each optionally composed with a constant polarity.
+/// A branch ends the sequence because its other operands may affect the result.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+enum VariancePath<'db> {
+    Resolved(TypeVarVariance),
+    Branch,
+    Continue {
+        next: VarianceVariable<'db>,
+        polarity: TypeVarVariance,
+        minimum: VarianceVariable<'db>,
+    },
+}
+
 #[salsa::tracked]
 impl<'db> VarianceVariable<'db> {
-    /// Honor the protocol declaration attached to this reference even when its equation infers
-    /// a different variance. References without a declaration are evaluated from their equations.
+    /// Cache the requested result in Salsa. Independent lookups can start at every
+    /// link in a chain such as `class B[T]: item: A[T]`. Share those paths so we
+    /// do not walk every suffix from scratch. Branches stay on the evaluator's stack.
     #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| TypeVarVariance::Bivariant, heap_size=ruff_memory_usage::heap_size)]
     fn effective_variance(self, db: &'db dyn Db) -> TypeVarVariance {
-        if let VarianceOrigin::ProtocolParameter(_, declared) = self.origin(db) {
-            declared
-        } else {
-            self.equation(db).evaluate(db)
+        let equation = self.effective_equation(db);
+        if let VarianceTerm::Constant(value) = equation {
+            return value;
+        }
+        if let Some((next, polarity)) = equation.reference(db) {
+            let mut power = 0;
+            loop {
+                match next.path(db, power) {
+                    VariancePath::Resolved(value) => return polarity.compose(value),
+                    VariancePath::Branch => break,
+                    VariancePath::Continue { .. } => power += 1,
+                }
+            }
+        }
+
+        // Enter a branching cycle at the original root. Skipping a reference here
+        // could change which operands we open before the cycle settles.
+        VarianceEvaluator::default().evaluate(db, VarianceTerm::Variable(self))
+    }
+
+    fn effective_equation(self, db: &'db dyn Db) -> VarianceTerm<'db> {
+        match self.origin(db) {
+            VarianceOrigin::ProtocolParameter(_, declared) => declared.into(),
+            _ => self.equation(db),
         }
     }
 
-    /// Return the defining expression, or declared variance for an unsupported protocol.
-    /// Recursive references remain symbolic, allowing the same equation to serve
-    /// ordinary evaluation and declaration validation.
+    /// Cache paths of length `2^power` so that separate lookups along a chain can
+    /// reuse its suffixes. Combining two half paths keeps query nesting logarithmic.
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _| VariancePath::Resolved(TypeVarVariance::Bivariant), heap_size=ruff_memory_usage::heap_size)]
+    fn path(self, db: &'db dyn Db, power: u32) -> VariancePath<'db> {
+        if power == 0 {
+            let equation = self.effective_equation(db);
+            if let VarianceTerm::Constant(value) = equation {
+                return VariancePath::Resolved(value);
+            }
+            let Some((next, polarity)) = equation.reference(db) else {
+                return VariancePath::Branch;
+            };
+            return VariancePath::Continue {
+                next,
+                polarity,
+                minimum: self,
+            };
+        }
+
+        let left = self.path(db, power - 1);
+        let VariancePath::Continue {
+            next,
+            polarity,
+            minimum,
+        } = left
+        else {
+            return left;
+        };
+        match next.path(db, power - 1) {
+            VariancePath::Resolved(value) => VariancePath::Resolved(polarity.compose(value)),
+            VariancePath::Branch => VariancePath::Branch,
+            VariancePath::Continue {
+                next,
+                polarity: right,
+                minimum: other,
+            } => {
+                // Equal minima mean the two halves visited the same variable. A cycle
+                // of pure references has least value bivariance. Once each half spans
+                // the entire cycle, both necessarily contain its smallest variable.
+                if minimum == other {
+                    return VariancePath::Resolved(TypeVarVariance::Bivariant);
+                }
+                VariancePath::Continue {
+                    next,
+                    polarity: polarity.compose(right),
+                    minimum: std::cmp::min_by_key(minimum, other, AsId::as_id),
+                }
+            }
+        }
+    }
+
+    /// Cache the defining expression once per variable. Recursive references remain
+    /// symbolic, allowing ordinary evaluation and declaration validation to share
+    /// the same equation. Unsupported protocols keep their declared variance.
     #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| VarianceTerm::BIVARIANT, heap_size=ruff_memory_usage::heap_size)]
     fn equation(self, db: &'db dyn Db) -> VarianceTerm<'db> {
         let typevar = self.typevar(db);
@@ -414,7 +508,7 @@ impl<'db> VarianceComponent<'db> {
         // and then to invariance, so even negative cycles need only finitely many updates.
         while let Some(index) = pending.pop_front() {
             queued[index] = false;
-            let variance = equations[index].evaluate_with(db, &mut |dependency| {
+            let variance = equations[index].evaluate_with(db, |dependency| {
                 indices.get(&dependency).map_or_else(
                     || dependency.effective_variance(db),
                     |&dependency_index| values[dependency_index],

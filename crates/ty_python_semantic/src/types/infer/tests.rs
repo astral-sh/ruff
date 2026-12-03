@@ -6,7 +6,10 @@ use crate::db::tests::{TestDb, TestDbBuilder, setup_db};
 use crate::lint::{LintSource, RuleSelection};
 use crate::place::symbol;
 use crate::place::{ConsideredDefinitions, Place, PlaceAndQualifiers};
-use crate::types::{KnownClass, KnownInstanceType, TypeAndQualifiers, check_types};
+use crate::types::variance::{VarianceInferable, VarianceTerm};
+use crate::types::{
+    KnownClass, KnownInstanceType, TypeAndQualifiers, TypeVarVariance, check_types,
+};
 use ruff_db::Db as _;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity};
 use ruff_db::files::{File, system_path_to_file};
@@ -564,9 +567,8 @@ fn simple_assignment_does_not_enter_salsa_cycle() {
     assert_eq!(cycles, Vec::<String>::new());
 }
 
-/// Checking the first method must leave enough of the chain cached for the
-/// mixed signature and the diagnostic lookup. Exercise both an acyclic chain
-/// and a chain ending in a recursive definition after an edit.
+/// Ordinary evaluation, method checks, and attribute checks must each handle
+/// the whole chain with an empty solution cache. An edit makes the leaf recursive.
 #[test]
 fn deep_method_variance() -> anyhow::Result<()> {
     std::thread::Builder::new()
@@ -594,20 +596,27 @@ fn check_deep_method_variance() -> anyhow::Result<()> {
         "src/main.pyi",
         r#"
         from typing import Generic, Sequence, TypeVar
-        from nodes import Node60, Node120
+        from nodes import Node120
 
+        T = TypeVar("T")
         T_co = TypeVar("T_co", covariant=True)
 
-        class Reader(Generic[T_co]):
-            def visit(self, node: Node60) -> None: ...
-            def read(self, node: Node120) -> Sequence[T_co]: ...
+        class Box(Generic[T]):
+            item: Node120
 
-        class Writer(Generic[T_co]):
-            def visit(self, node: Node60) -> None: ...
+        def use():
+            return Box.item
+
+        class Producer(Generic[T_co]):
+            def read(self, node: Node120) -> Sequence[T_co]: ...
             def write(self, node: Node120, value: T_co) -> None: ...
         "#,
     )?;
     let check = |db: &TestDb| -> anyhow::Result<()> {
+        assert_eq!(
+            class_variance_term(db, "Node120", "Box").evaluate(db),
+            TypeVarVariance::Bivariant
+        );
         let file = system_path_to_file(db, "src/main.pyi")?;
         let diagnostics = check_types(db, program_file(db, file));
         assert_diagnostic_messages(
@@ -624,6 +633,114 @@ fn check_deep_method_variance() -> anyhow::Result<()> {
         nodes.replace("child: int", "child: 'Node0'"),
     )?;
     check(&db)?;
+    Ok(())
+}
+
+fn class_variance_term<'db>(
+    db: &'db TestDb,
+    class_name: &str,
+    parameter_owner: &str,
+) -> VarianceTerm<'db> {
+    let class = |name| {
+        get_symbol(db, "src/main.pyi", &[], name)
+            .expect_type()
+            .expect_class_literal()
+    };
+    let parameter = class(parameter_owner)
+        .generic_context(db)
+        .and_then(|context| context.variables(db).next())
+        .expect("expected a generic class");
+    class(class_name).variance_of(db, &db.program_environment(), parameter.identity(db))
+}
+
+/// Following `Entry` leads into a cycle of three classes that only forward their
+/// parameters. Breaking the cycle exposes a return type through two parameter
+/// positions, each of which reverses the polarity.
+#[test]
+fn forwarding_variance_after_breaking_cycle() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY313)
+        .build()?;
+    let source = r#"
+        from typing import Any
+
+        class Entry[T]:
+            def put(self, value: A[T]) -> Any: ...
+
+        class A[T]:
+            def get(self) -> B[T]: ...
+
+        class B[T]:
+            def put(self, value: C[T]) -> Any: ...
+
+        class C[T]:
+            def get(self) -> A[T]: ...
+    "#;
+    let variances = |db: &TestDb| {
+        ["Entry", "A", "B", "C"].map(|name| class_variance_term(db, name, name).evaluate(db))
+    };
+    db.write_dedented("src/main.pyi", source)?;
+    assert_eq!(variances(&db), [TypeVarVariance::Bivariant; 4]);
+
+    db.write_dedented("src/main.pyi", &source.replace("-> A[T]", "-> T"))?;
+    assert_eq!(
+        variances(&db),
+        [
+            TypeVarVariance::Covariant,
+            TypeVarVariance::Contravariant,
+            TypeVarVariance::Contravariant,
+            TypeVarVariance::Covariant,
+        ]
+    );
+    Ok(())
+}
+
+/// On the first pass, `Child` sees a provisional bivariant `Recursive`. Once we
+/// find the covariant use of `T_co`, we must revisit `Child`. Both aliases then
+/// become invariant, so a later tuple element can stay unevaluated.
+#[test]
+fn recursive_variance_short_circuits_join() -> anyhow::Result<()> {
+    for (elements, visits_marker) in [("Recursive, Marker", false), ("Marker, Recursive", true)] {
+        let mut db = TestDbBuilder::new()
+            .with_python_version(PythonVersion::PY313)
+            .build()?;
+        db.write_dedented(
+            "src/main.pyi",
+            &format!(
+                r#"
+                from typing import Generic, TypeVar
+
+                T_co = TypeVar("T_co", covariant=True)
+                class Marker: ...
+
+                class Producer(Generic[T_co]):
+                    type Recursive = tuple[Child, T_co]
+                    type Child = list[Recursive]
+                    def read(self) -> tuple[{elements}]: ...
+                    def child(self) -> Child: ...
+                "#,
+            ),
+        )?;
+        assert_file_diagnostics(
+            &db,
+            "src/main.pyi",
+            &[
+                "Variance of type variable `T_co` is incompatible with method `read`",
+                "Variance of type variable `T_co` is incompatible with method `child`",
+            ],
+        );
+
+        let events = db.take_salsa_events();
+        let VarianceTerm::Variable(marker) = class_variance_term(&db, "Marker", "Producer") else {
+            anyhow::bail!("expected a class reference");
+        };
+        let query = "VarianceVariable < 'db >::equation_";
+        assert_eq!(
+            find_will_execute_event_by_name(&db, query, Some(marker.as_id()), &events).is_some(),
+            visits_marker,
+            "{elements}",
+        );
+    }
     Ok(())
 }
 
@@ -1635,7 +1752,7 @@ fn inserting_a_binding_before_a_function_preserves_importer_inference() -> anyho
 }
 
 #[test]
-fn unchanged_method_variance_preserves_importer_inference() -> anyhow::Result<()> {
+fn unchanged_variance_preserves_importer_inference() -> anyhow::Result<()> {
     let mut db = setup_db();
     let node = r#"
         from typing import TypedDict
@@ -1654,7 +1771,10 @@ fn unchanged_method_variance_preserves_importer_inference() -> anyhow::Result<()
         T_co = TypeVar("T_co", covariant=True)
 
         class Producer(Generic[T_co]):
+            item: Node
             def accept(self, node: Node) -> None: ...
+
+        Producer.item
         "#,
     )?;
     assert_file_diagnostics(&db, "/src/main.py", &[]);
@@ -1688,9 +1808,10 @@ fn unchanged_method_variance_preserves_importer_inference() -> anyhow::Result<()
 }
 
 #[test]
-fn method_variance_tracks_imported_alias_changes() -> anyhow::Result<()> {
+fn variance_tracks_recursive_alias_changes() -> anyhow::Result<()> {
     let mut db = setup_db();
-    db.write_file("/src/api.py", "type Payload[T] = int")?;
+    let unused = "type Payload[T] = tuple[int, list[Payload[T]]]";
+    db.write_file("/src/api.py", unused)?;
     db.write_dedented(
         "/src/main.py",
         r#"
@@ -1700,19 +1821,31 @@ fn method_variance_tracks_imported_alias_changes() -> anyhow::Result<()> {
         T_co = TypeVar("T_co", covariant=True)
 
         class Producer(Generic[T_co]):
+            item: Payload[T_co]
             def accept(self, value: Payload[T_co]) -> None: ...
+
+        def use():
+            return Producer.item
         "#,
     )?;
     assert_file_diagnostics(&db, "/src/main.py", &[]);
 
-    db.write_file("/src/api.py", "type Payload[T] = T")?;
+    // The direct use of T makes the recursive list invariant. Both the method
+    // check and the separately cached attribute lookup must see the change.
+    db.write_file(
+        "/src/api.py",
+        "type Payload[T] = tuple[T, list[Payload[T]]]",
+    )?;
     assert_file_diagnostics(
         &db,
         "/src/main.py",
-        &["Variance of type variable `T_co` is incompatible with method `accept`"],
+        &[
+            "Variance of type variable `T_co` is incompatible with method `accept`",
+            "Cannot access generic instance attribute `item` through a class",
+        ],
     );
 
-    db.write_file("/src/api.py", "type Payload[T] = int")?;
+    db.write_file("/src/api.py", unused)?;
     assert_file_diagnostics(&db, "/src/main.py", &[]);
     Ok(())
 }

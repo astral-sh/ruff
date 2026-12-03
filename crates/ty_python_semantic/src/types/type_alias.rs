@@ -927,16 +927,10 @@ impl<'db> VarianceInferable<'db> for TypeAliasType<'db> {
     }
 }
 
-#[salsa::tracked]
 impl<'db> TypeAliasType<'db> {
     /// Measure the alias's own parameters in its raw RHS, and external parameters through its
     /// specialization arguments. For `type Items[T] = list[T]`, querying `Items[int]` for its
     /// formal `T` still describes `list[T]`, not the specialized `list[int]`.
-    #[salsa::tracked(
-        returns(copy),
-        cycle_initial=|_, _, _, _, _| VarianceTerm::BIVARIANT,
-        heap_size=ruff_memory_usage::heap_size
-    )]
     pub(in crate::types) fn variance_equation(
         self,
         db: &'db dyn Db,
