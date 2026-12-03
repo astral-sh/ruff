@@ -23,7 +23,7 @@ use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use strum::IntoEnumIterator;
-use ty_module_resolver::{ImportingFile, ModuleName, resolve_module};
+use ty_module_resolver::{ModuleName, resolve_module};
 use ty_python_core::ast_ids::HasScopedUseId;
 use ty_python_core::statement::StatementInner;
 
@@ -3886,11 +3886,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         if let Some(special_form) = target.as_name_expr().and_then(|name| {
             let db = self.db();
-            let importing_file = ImportingFile::File(
-                self.file(),
-                self.program_environment().resolver_environment(db),
-            );
-            SpecialFormType::try_from_file_and_name(db, importing_file, &name.id)
+            SpecialFormType::try_from_file_and_name(db, self.context.importing_file(), &name.id)
         }) {
             target_ty = Type::SpecialForm(special_form);
         }
@@ -5122,10 +5118,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if let Some(name_expr) = target.as_name_expr()
             && let Some(special_form) = SpecialFormType::try_from_file_and_name(
                 self.db(),
-                ImportingFile::File(
-                    self.file(),
-                    self.program_environment().resolver_environment(self.db()),
-                ),
+                self.context.importing_file(),
                 &name_expr.id,
             )
         {
@@ -5858,11 +5851,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     fn module_type_from_name(&self, module_name: &ModuleName) -> Option<Type<'db>> {
         let db = self.db();
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(db),
-        );
-        resolve_module(db, importing_file, module_name)
+        resolve_module(db, self.context.importing_file(), module_name)
             .map(|module| Type::module_literal(self.db(), self.program_file(), module))
     }
 
@@ -11924,10 +11913,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             maybe_submodule_name.extend(&relative_submodule);
                             if resolve_module(
                                 db,
-                                ImportingFile::File(
-                                    self.file(),
-                                    self.program_environment().resolver_environment(db),
-                                ),
+                                self.context.importing_file(),
                                 &maybe_submodule_name,
                             )
                             .is_some()

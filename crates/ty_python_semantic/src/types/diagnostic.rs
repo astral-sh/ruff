@@ -58,8 +58,7 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::{self, Formatter};
 use ty_module_resolver::{
-    ImportingFile, KnownModule, Module, ModuleName, SearchPath, file_to_module,
-    resolve_real_shadowable_module,
+    KnownModule, Module, ModuleName, SearchPath, file_to_module, resolve_real_shadowable_module,
 };
 use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
 use ty_python_core::place::{PlaceTable, ScopedPlaceId};
@@ -3568,14 +3567,8 @@ pub(super) fn typing_module_for_fix(
     if module == KnownModule::TypingExtensions {
         // Bundled stubs can export a member that the installed backport does not provide.
         // A dependency declaration alone is therefore insufficient for a runtime import.
-        let runtime_module = resolve_real_shadowable_module(
-            db,
-            ImportingFile::File(
-                context.file(),
-                context.program_file().resolver_environment(db),
-            ),
-            &module.name(),
-        )?;
+        let runtime_module =
+            resolve_real_shadowable_module(db, context.importing_file(), &module.name())?;
         let runtime_file = env.program(db).program_file(db, runtime_module.file(db)?);
         if !imported_symbol(db, env, Some(runtime_file), member, None)
             .place
