@@ -62,7 +62,8 @@ use crate::types::function::{
 };
 use crate::types::generics::{
     ApplySpecialization, GenericContext, Specialization, SpecializationBuilder,
-    SpecializationError, TypeVarInference, TypeVarInferenceSolutions, walk_specialization_types,
+    SpecializationError, TypeVarInference, TypeVarInferenceFallback, TypeVarInferenceSolutions,
+    walk_specialization_types,
 };
 use crate::types::infer::{TypeContextKind, original_class_type};
 use crate::types::known_instance::{
@@ -8412,6 +8413,37 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
                 .validate(db, argument_type)
         };
 
+        let incompatible = || {
+            let vars = self.inferable_typevars;
+            if argument_type
+                .when_assignable_to_owned(db, self.env, expected_ty, vars)
+                .query(|_, when| when.is_never_satisfied(db, self.env, vars))
+            {
+                return Some((expected_ty, argument_type));
+            }
+            // A diagnostic specialization can replace a type variable with Unknown.
+            // Don't let that hide an argument which no specialization can accept.
+            if expected_ty != declared_type
+                && let Some(inference) = self.inference
+                && matches!(
+                    inference.solutions(db),
+                    TypeVarInferenceSolutions::Unavailable(TypeVarInferenceFallback::Unsatisfiable)
+                )
+                && let Some(when) = relation.argument_type.inference_relation(
+                    db,
+                    self.env,
+                    declared_type,
+                    vars,
+                    ConstraintProvenance::INFERRED,
+                )
+                && when.query(|_, when| when.is_never_satisfied_bounded(db, self.env, vars))
+                    == Some(true)
+            {
+                return Some((declared_type, relation.argument_type));
+            }
+            None
+        };
+
         // This is one of the few places where we want to check if there's _any_ specialization
         // where assignability holds; normally we want to check that assignability holds for
         // _all_ specializations.
@@ -8431,9 +8463,7 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
             && !constructor_receiver
             && (!has_starred_annotation || matched_parameter.expected_type.is_some())
             && !is_valid_isinstance_target()
-            && argument_type
-                .when_assignable_to_owned(db, self.env, expected_ty, self.inferable_typevars)
-                .query(|_, when| when.is_never_satisfied(db, self.env, self.inferable_typevars))
+            && let Some((expected_ty, argument_type)) = incompatible()
             && !self.should_defer_typevartuple_callable_check(
                 parameter.annotated_type(),
                 expected_ty,
