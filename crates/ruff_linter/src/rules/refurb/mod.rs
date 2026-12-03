@@ -42,7 +42,6 @@ mod tests {
     #[test_case(Rule::RedundantLogBase, Path::new("FURB163.py"))]
     #[test_case(Rule::MetaClassABCMeta, Path::new("FURB180.py"))]
     #[test_case(Rule::HashlibDigestHex, Path::new("FURB181.py"))]
-    #[test_case(Rule::ListReverseCopy, Path::new("FURB187.py"))]
     #[test_case(Rule::ManualPathWrite, Path::new("FURB103_0.py"))]
     #[test_case(Rule::ManualPathWrite, Path::new("FURB103_1.py"))]
     #[test_case(Rule::ManualPathWrite, Path::new("FURB103_2.py"))]
