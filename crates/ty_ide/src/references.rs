@@ -15,6 +15,7 @@ use crate::{Db, ReferenceKind, ReferenceTarget};
 use rayon::prelude::*;
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
+use ruff_db::system::SystemPath;
 use ruff_python_ast::find_node::CoveringNode;
 use ruff_python_ast::{
     self as ast, AnyNodeRef,
@@ -105,13 +106,24 @@ pub(crate) fn references(
     let import_alias_resolution = mode.to_import_alias_resolution();
     // An identifier can have both ordinary Python references and pytest fixture references.
     // Keep its Python definitions alongside any fixture roots used for the same search.
-    let fixture_target = matches!(
+    let fixture = matches!(
         mode,
         ReferencesMode::References | ReferencesMode::ReferencesSkipDeclaration
     )
-    .then(|| FixtureReferenceTarget::from_goto_target(&model, goto_target, &target_text))
+    .then(|| {
+        let conftest_cutoff = db.project().root(db);
+        let target = FixtureReferenceTarget::from_goto_target(
+            &model,
+            goto_target,
+            &target_text,
+            conftest_cutoff,
+        )?;
+        Some(FixtureReferenceSearch {
+            resolution: target.resolution,
+            conftest_cutoff,
+        })
+    })
     .flatten();
-    let fixture_resolution = fixture_target.map(|target| target.resolution);
 
     let is_externally_visible_symbol =
         has_any_external_visible_definitions(db, &target_definitions);
@@ -127,7 +139,7 @@ pub(crate) fn references(
         matcher: NameMatcher::new(&target_text),
         target_definitions,
         import_alias_resolution,
-        fixture_resolution,
+        fixture,
     };
     references_for_search(
         db,
@@ -149,7 +161,7 @@ fn references_for_search(
 ) -> Option<Vec<ReferenceTarget>> {
     let source_file = file.file(db);
     let mut references = references_for_file(db, file, search, mode);
-    let has_fixture_target = search.fixture_resolution.is_some();
+    let has_fixture_target = search.fixture.is_some();
     let search_across_files = matches!(
         mode,
         ReferencesMode::References
@@ -159,9 +171,9 @@ fn references_for_search(
 
     if search_across_files && (has_fixture_target || is_parameter || is_externally_visible_symbol) {
         let program = file.program(db);
-        let files: Vec<_> = if let Some(fixture_resolution) = &search.fixture_resolution {
+        let files: Vec<_> = if let Some(fixture) = &search.fixture {
             let mut files: FxHashSet<File> = db.project().files(db).iter().collect();
-            files.extend(fixture_resolution.files.iter().copied());
+            files.extend(fixture.resolution.files.iter().copied());
             files.extend(
                 pytest_global_plugin_files(db, program)
                     .iter()
@@ -170,7 +182,7 @@ fn references_for_search(
             // Fixtures in plugins registered through `pytest_plugins` can request the target
             // fixture, and those plugins can be outside the project.
             files.extend(
-                pytest_registered_plugin_files(db, file)
+                pytest_registered_plugin_files(db, file, fixture.conftest_cutoff)
                     .iter()
                     .map(|plugin| plugin.file(db)),
             );
@@ -217,9 +229,10 @@ fn references_for_search(
     }
 
     if matches!(mode, ReferencesMode::References)
-        && let Some(fixture_resolution) = &search.fixture_resolution
+        && let Some(fixture) = &search.fixture
     {
-        let declarations: FxHashSet<_> = fixture_resolution
+        let declarations: FxHashSet<_> = fixture
+            .resolution
             .roots
             .iter()
             .filter_map(|root| match root {
@@ -414,7 +427,10 @@ impl<'db> FixtureReferenceTarget<'db> {
             matcher: NameMatcher::new(&self.name),
             target_definitions: Definitions::new(Vec::new()),
             import_alias_resolution: ImportAliasResolution::PreserveAliases,
-            fixture_resolution: Some(self.resolution),
+            fixture: Some(FixtureReferenceSearch {
+                resolution: self.resolution,
+                conftest_cutoff: db.project().root(db),
+            }),
         };
         references_for_search(db, file, &search, mode, false, false)
     }
@@ -423,6 +439,7 @@ impl<'db> FixtureReferenceTarget<'db> {
         model: &SemanticModel<'db>,
         goto_target: &GotoTarget<'_>,
         name: &str,
+        conftest_cutoff: &SystemPath,
     ) -> Option<Self> {
         let definitions = goto_target.definitions(model, ImportAliasResolution::PreserveAliases)?;
         let mut resolution = FixtureReferenceResolution::default();
@@ -435,6 +452,7 @@ impl<'db> FixtureReferenceTarget<'db> {
                 model.db(),
                 definition,
                 name,
+                conftest_cutoff,
             ));
         }
 
@@ -461,7 +479,12 @@ struct LocalReferenceSearch<'db> {
     matcher: NameMatcher<'db>,
     target_definitions: Definitions<'db>,
     import_alias_resolution: ImportAliasResolution,
-    fixture_resolution: Option<FixtureReferenceResolution<'db>>,
+    fixture: Option<FixtureReferenceSearch<'db>>,
+}
+
+struct FixtureReferenceSearch<'db> {
+    resolution: FixtureReferenceResolution<'db>,
+    conftest_cutoff: &'db SystemPath,
 }
 
 /// The name sources used to match fixture references and the files visited to find them.
@@ -484,6 +507,7 @@ fn fixture_reference_resolution_for_definition<'db>(
     db: &'db dyn SemanticDb,
     definition: Definition<'db>,
     name: &str,
+    conftest_cutoff: &SystemPath,
 ) -> FixtureReferenceResolution<'db> {
     let mut resolution = FixtureReferenceResolution::default();
 
@@ -494,7 +518,7 @@ fn fixture_reference_resolution_for_definition<'db>(
     match definition.kind(db) {
         DefinitionKind::Parameter(_) => {
             // Fixture requests can use either a binding name or an explicit decorator name.
-            for binding in fixture_bindings_for_parameter(db, definition) {
+            for binding in fixture_bindings_for_parameter(db, definition, conftest_cutoff) {
                 binding
                     .exposures()
                     .iter()
@@ -778,7 +802,7 @@ impl<'a> LocalReferencesFinder<'a> {
         // Fixture references match by exposure roots rather than Python definitions.
         let mut fixture_match = false;
         let mut fixture_request_match = false;
-        if let Some(fixture_resolution) = &self.search.fixture_resolution
+        if let Some(fixture) = &self.search.fixture
             && let Some(definitions) =
                 // Preserve import aliases so an imported fixture requested under a new name keeps its own root.
                 goto_target.definitions(self.model, ImportAliasResolution::PreserveAliases)
@@ -787,7 +811,7 @@ impl<'a> LocalReferencesFinder<'a> {
                 .iter()
                 .filter_map(ResolvedDefinition::definition)
             {
-                if self.definition_matches_fixture_target(definition, fixture_resolution) {
+                if self.definition_matches_fixture_target(definition, fixture) {
                     fixture_match = true;
                     fixture_request_match |= matches!(
                         definition.kind(self.model.db()),
@@ -836,7 +860,7 @@ impl<'a> LocalReferencesFinder<'a> {
     fn definition_matches_fixture_target(
         &mut self,
         definition: Definition<'a>,
-        fixture_resolution: &FixtureReferenceResolution<'a>,
+        fixture: &FixtureReferenceSearch<'a>,
     ) -> bool {
         // A parameter and its uses share one definition:
         //
@@ -854,8 +878,9 @@ impl<'a> LocalReferencesFinder<'a> {
                     self.model.db(),
                     definition,
                     self.search.target_text,
+                    fixture.conftest_cutoff,
                 );
-                !resolution.roots.is_disjoint(&fixture_resolution.roots)
+                !resolution.roots.is_disjoint(&fixture.resolution.roots)
             })
     }
 

@@ -48,6 +48,7 @@ use itertools::Either;
 use ruff_db::files::FileRange;
 use ruff_db::files::system_path_to_file;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
+use ruff_db::system::{SystemPath, SystemPathBuf};
 use ruff_python_ast::{self as ast, name::Name};
 use ruff_text_size::TextRange;
 use rustc_hash::FxHashSet;
@@ -127,10 +128,10 @@ use crate::{Db, FxIndexMap, FxIndexSet};
 /// named `dependency`, but for now we just resolve both A and B with the same
 /// approach (a search through lexical scopes). That always resolves that to the
 /// global `dependency` fixture at B even though that result is incomplete.
-#[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 pub fn fixture_bindings_for_parameter<'db>(
     db: &'db dyn Db,
     parameter: Definition<'db>,
+    conftest_cutoff: &SystemPath,
 ) -> Box<[FixtureBinding<'db>]> {
     let Some(request) = fixture_request_for_parameter(db, parameter) else {
         return Box::default();
@@ -180,7 +181,7 @@ pub fn fixture_bindings_for_parameter<'db>(
     }
 
     // Third, resolve bindings from the conftest hierarchy.
-    for conftest in conftest_files(db, request_file) {
+    for conftest in conftest_files(db, request_file, conftest_cutoff) {
         let bindings = bindings_in_search_scope(
             db,
             &request,
@@ -206,7 +207,7 @@ pub fn fixture_bindings_for_parameter<'db>(
     // Fifth, search plugins registered through `pytest_plugins` in reverse registration order.
     // Their fixtures are visible to the whole session, so conftest fixtures take precedence.
     // https://github.com/pytest-dev/pytest/blob/9.1.1/src/_pytest/fixtures.py#L1776-L1792
-    for plugin in pytest_registered_plugin_files(db, request_file)
+    for plugin in pytest_registered_plugin_files(db, request_file, conftest_cutoff)
         .iter()
         .rev()
     {
@@ -325,24 +326,29 @@ pub fn fixture_exposures_for_definition<'db>(
 }
 
 /// Returns the plugins registered through `pytest_plugins` by `request_file` and its conftest
-/// hierarchy, in registration order.
+/// hierarchy through `conftest_cutoff`, inclusive, in registration order.
 ///
 /// Plugins registered by unrelated conftests or test modules can also be visible at runtime,
 /// depending on collection order, but we don't consider them.
 pub fn pytest_registered_plugin_files<'db>(
     db: &'db dyn Db,
     request_file: ProgramFile<'db>,
+    conftest_cutoff: &SystemPath,
 ) -> &'db [ProgramFile<'db>] {
     // A file without registrations of its own sees the same plugins as its nearest conftest.
     // Selecting that conftest before entering the tracked query lets the test modules that share a
     // conftest also share its cached registrations.
     let registration_file = if pytest_plugin_names(db, request_file).is_empty() {
-        conftest_files(db, request_file).into_iter().next()
+        conftest_files(db, request_file, conftest_cutoff)
+            .into_iter()
+            .next()
     } else {
         Some(request_file)
     };
 
-    registration_file.map_or_default(|file| pytest_registered_plugin_files_from(db, file))
+    registration_file.map_or_default(|file| {
+        pytest_registered_plugin_files_from(db, file, conftest_cutoff.to_path_buf())
+    })
 }
 
 /// Returns the plugins registered through `pytest_plugins` by `registration_file` and its conftest
@@ -350,13 +356,15 @@ pub fn pytest_registered_plugin_files<'db>(
 ///
 /// Pytest imports conftests from the outermost directory inward and registers the plugins named by
 /// each module depth-first, since a plugin can name further plugins.
+#[allow(clippy::needless_pass_by_value, reason = "Salsa owns the query key")]
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 fn pytest_registered_plugin_files_from<'db>(
     db: &'db dyn Db,
     registration_file: ProgramFile<'db>,
+    conftest_cutoff: SystemPathBuf,
 ) -> Box<[ProgramFile<'db>]> {
     let mut registry = PytestPluginRegistry::new(db, registration_file.program(db));
-    registry.register_plugins_in_hierarchy(db, registration_file);
+    registry.register_plugins_in_hierarchy(db, registration_file, &conftest_cutoff);
     registry.into_plugins()
 }
 
@@ -388,8 +396,9 @@ impl<'db> PytestPluginRegistry<'db> {
         &mut self,
         db: &'db dyn Db,
         registration_file: ProgramFile<'db>,
+        conftest_cutoff: &SystemPath,
     ) {
-        let mut modules = conftest_files(db, registration_file);
+        let mut modules = conftest_files(db, registration_file, conftest_cutoff);
         modules.reverse();
         // Pytest reads `registration_file`'s own registrations when it loads the file as a
         // conftest, test module, or plugin. As an approximation, we always read them.
@@ -1265,20 +1274,16 @@ fn bindings_in_search_scope<'db>(
 }
 
 /// Returns applicable `conftest.py` files from nearest to outermost.
-fn conftest_files<'db>(db: &'db dyn Db, request_file: ProgramFile<'db>) -> Vec<ProgramFile<'db>> {
+fn conftest_files<'db>(
+    db: &'db dyn Db,
+    request_file: ProgramFile<'db>,
+    conftest_cutoff: &SystemPath,
+) -> Vec<ProgramFile<'db>> {
     let Some(path) = request_file.file(db).path(db).as_system_path() else {
         return Vec::new();
     };
 
     let program = request_file.program(db);
-    let Some(root) = program
-        .search_paths(db)
-        .first_party_roots()
-        .filter(|root| path.starts_with(*root))
-        .min_by_key(|root| root.components().count())
-    else {
-        return Vec::new();
-    };
     let Some(request_directory) = path.parent() else {
         return Vec::new();
     };
@@ -1297,7 +1302,7 @@ fn conftest_files<'db>(db: &'db dyn Db, request_file: ProgramFile<'db>) -> Vec<P
 
     start_directory
         .ancestors()
-        .take_while(|directory| directory.starts_with(root))
+        .take_while(|directory| directory.starts_with(conftest_cutoff))
         .filter_map(|directory| system_path_to_file(db, directory.join("conftest.py")).ok())
         .map(|file| ProgramFile::new(db, file, program))
         .collect()
@@ -1857,7 +1862,7 @@ mod tests {
     };
     use ruff_db::files::system_path_to_file;
     use ruff_db::parsed::parsed_module;
-    use ruff_db::system::{DbWithWritableSystem, SystemPathBuf};
+    use ruff_db::system::{DbWithWritableSystem, SystemPath, SystemPathBuf};
     use ruff_python_ast as ast;
     use ruff_python_trivia::textwrap::dedent;
     use ruff_text_size::Ranged;
@@ -3144,7 +3149,7 @@ def test_use(unreachable, typing_only, typing_only_declaration, typing_only_reex
     }
 
     #[test]
-    fn resolves_conftest_fixtures_from_request_directory_to_first_party_root() {
+    fn resolves_conftest_fixtures_within_the_cutoff() {
         let test = PytestTestCase::with_files(
             "/src/tests/test_example.py",
             &[
@@ -3235,41 +3240,45 @@ def test_use(
     }
 
     #[test]
-    fn resolves_conftest_providers_from_outermost_matching_first_party_root() {
+    fn resolves_pytest_plugins_registered_above_the_import_root() {
         let test = PytestTestCase::with_files_and_src_roots(
             "/src/tests/test_example.py",
             &[
+                ("/conftest.py", r#"pytest_plugins = ["resources"]"#),
+                ("/src/tests/conftest.py", ""),
                 (
-                    "/conftest.py",
+                    "/src/tests/resources.py",
                     r#"
 import pytest
 
 @pytest.fixture
-def outer_fixture(): ...
+def resource(): ...
 "#,
                 ),
                 (
                     "/src/tests/test_example.py",
                     r#"
-def test_use(outer_fixture): ...
+def test_use(resource): ...
 "#,
                 ),
             ],
-            // The relative environment roots `["src", "."]` resolve to these absolute paths.
-            vec![SystemPathBuf::from("/src"), SystemPathBuf::from("/")],
+            vec![SystemPathBuf::from("/src/tests")],
         );
 
-        assert_snapshot!(test.function("test_use").fixture_resolution("outer_fixture"), @"
+        let test_use = test.function("test_use");
+
+        assert_snapshot!(test_use.fixture_resolution("resource"), @"No fixture resolved for parameter `resource`");
+        assert_snapshot!(test_use.fixture_resolution_with_conftest_cutoff("resource", "/"), @"
         info[pytest-fixture]: Resolve fixture for parameter
          --> src/tests/test_example.py:2:14
           |
-        2 | def test_use(outer_fixture): ...
-          |              ^^^^^^^^^^^^^ fixture requested here
+        2 | def test_use(resource): ...
+          |              ^^^^^^^^ fixture requested here
         info: Found 1 fixture
-         --> conftest.py:5:5
+         --> src/tests/resources.py:5:5
           |
-        5 | def outer_fixture(): ...
-          |     -------------
+        5 | def resource(): ...
+          |     --------
         ");
     }
 
@@ -3473,7 +3482,9 @@ def resource(): ...
 
         let test_use = test.function("test_use");
         let parameter = test_use.parameter_definition("resource");
-        assert!(fixture_bindings_for_parameter(&test.db, parameter).is_empty());
+        assert!(
+            fixture_bindings_for_parameter(&test.db, parameter, SystemPath::new("/src")).is_empty()
+        );
     }
 
     #[test]
@@ -4210,8 +4221,8 @@ def test_use(helper): ...
 
         let test_use = test.function("test_use");
         let request = test_use.parameter_definition("helper");
-        let bindings = fixture_bindings_for_parameter(&test.db, request);
-        let [binding] = bindings else {
+        let bindings = fixture_bindings_for_parameter(&test.db, request, SystemPath::new("/src"));
+        let [binding] = bindings.as_ref() else {
             panic!("fixture request should have one binding");
         };
         assert_eq!(binding.fixture(), fixture);
@@ -4262,8 +4273,8 @@ def test_use(resource): ...
 
         let test_use = test.function("test_use");
         let request = test_use.parameter_definition("resource");
-        let bindings = fixture_bindings_for_parameter(&test.db, request);
-        let [binding] = bindings else {
+        let bindings = fixture_bindings_for_parameter(&test.db, request, SystemPath::new("/src"));
+        let [binding] = bindings.as_ref() else {
             panic!("explicit fixture request should have one binding");
         };
         assert_eq!(binding.exposures(), alias_exposures);
@@ -4381,7 +4392,8 @@ resource = None
         #[track_caller]
         fn assert_fixture(&self, parameter_name: &str, path: &str, name: &str) {
             let parameter = self.parameter_definition(parameter_name);
-            let fixtures = fixture_bindings_for_parameter(&self.test.db, parameter);
+            let fixtures =
+                fixture_bindings_for_parameter(&self.test.db, parameter, SystemPath::new("/src"));
             assert_eq!(
                 fixtures
                     .iter()
@@ -4392,9 +4404,18 @@ resource = None
         }
 
         fn fixture_resolution(&self, parameter_name: &str) -> String {
+            self.fixture_resolution_with_conftest_cutoff(parameter_name, "/src")
+        }
+
+        fn fixture_resolution_with_conftest_cutoff(
+            &self,
+            parameter_name: &str,
+            conftest_cutoff: &str,
+        ) -> String {
             let db = &self.test.db;
             let parameter = self.parameter_definition(parameter_name);
-            let fixtures = fixture_bindings_for_parameter(db, parameter);
+            let fixtures =
+                fixture_bindings_for_parameter(db, parameter, SystemPath::new(conftest_cutoff));
             if fixtures.is_empty() {
                 return format!("No fixture resolved for parameter `{parameter_name}`");
             }
