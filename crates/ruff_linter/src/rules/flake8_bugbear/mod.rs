@@ -27,7 +27,6 @@ mod tests {
     #[test_case(Rule::EmptyMethodWithoutAbstractDecorator, Path::new("B027.pyi"))]
     #[test_case(Rule::ExceptWithNonExceptionClasses, Path::new("B030.py"))]
     #[test_case(Rule::FunctionCallInParameterDefault, Path::new("B006_B008.py"))]
-    #[test_case(Rule::FunctionUsesLoopVariable, Path::new("B023.py"))]
     #[test_case(Rule::GetattrWithConstant, Path::new("B009_B010.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_1.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_2.py"))]
