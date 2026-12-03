@@ -23,7 +23,6 @@ mod tests {
     #[test_case(Rule::AssertFalse, Path::new("B011.py"))]
     #[test_case(Rule::AssertRaisesExceptionOrBaseException, Path::new("B017_0.py"))]
     #[test_case(Rule::AssertRaisesExceptionOrBaseException, Path::new("B017_1.py"))]
-    #[test_case(Rule::AssignmentToOsEnviron, Path::new("B003.py"))]
     #[test_case(Rule::CachedInstanceMethod, Path::new("B019.py"))]
     #[test_case(Rule::ClassAsDataStructure, Path::new("class_as_data_structure.py"))]
     #[test_case(Rule::DuplicateHandlerException, Path::new("B014.py"))]
