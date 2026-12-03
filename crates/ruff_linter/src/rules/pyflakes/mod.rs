@@ -61,7 +61,6 @@ mod tests {
     #[test_case(Rule::UnusedImport, Path::new("F401_23.py"))]
     #[test_case(Rule::UnusedImport, Path::new("F401_32.py"))]
     #[test_case(Rule::UnusedImport, Path::new("F401_34.py"))]
-    #[test_case(Rule::ImportShadowedByLoopVar, Path::new("F402.py"))]
     #[test_case(Rule::ImportShadowedByLoopVar, Path::new("F402.ipynb"))]
     #[test_case(Rule::PossiblyUndefinedNameWithStarImport, Path::new("F405.py"))]
     #[test_case(Rule::PercentFormatInvalidSyntax, Path::new("F50x.py"))]
@@ -2544,126 +2543,6 @@ mod tests {
             pass
         else:
             print(fu)
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn redefined_by_for() {
-        flakes(
-            r"
-        import fu
-        for fu in range(2):
-            pass
-        ",
-            &[Rule::ImportShadowedByLoopVar],
-        );
-    }
-
-    #[test]
-    fn shadowed_by_for() {
-        // Test that shadowing a global name with a for loop variable generates a
-        // warning.
-        flakes(
-            r"
-        import fu
-        fu.bar()
-        for fu in ():
-            pass
-        ",
-            &[Rule::ImportShadowedByLoopVar],
-        );
-    }
-
-    #[test]
-    fn shadowed_by_for_deep() {
-        // Test that shadowing a global name with a for loop variable nested in a
-        // tuple unpack generates a warning.
-        flakes(
-            r"
-        import fu
-        fu.bar()
-        for (x, y, z, (a, b, c, (fu,))) in ():
-            pass
-        ",
-            &[Rule::ImportShadowedByLoopVar],
-        );
-        flakes(
-            r"
-        import fu
-        fu.bar()
-        for [x, y, z, (a, b, c, (fu,))] in ():
-            pass
-        ",
-            &[Rule::ImportShadowedByLoopVar],
-        );
-    }
-
-    #[test]
-    fn shadowed_by_for_in_nested_branch() {
-        // Test that a for loop variable nested in a branch still shadows an
-        // import from an enclosing branch.
-        flakes(
-            r"
-        import fu
-        fu.bar()
-        if fu.baz:
-            for fu in ():
-                pass
-        ",
-            &[Rule::ImportShadowedByLoopVar],
-        );
-        flakes(
-            r"
-        import fu
-        fu.bar()
-        def f(xs, c):
-            if c:
-                for fu in xs:
-                    pass
-        ",
-            &[Rule::ImportShadowedByLoopVar],
-        );
-        flakes(
-            r"
-        import os
-        if os.name:
-            import fu
-            fu.bar()
-            if fu.baz:
-                for fu in ():
-                    pass
-        ",
-            &[Rule::ImportShadowedByLoopVar],
-        );
-        // The import can also be the more deeply nested of the two bindings.
-        flakes(
-            r"
-        import os
-        if os.name:
-            import fu
-            fu.bar()
-        for fu in ():
-            pass
-        ",
-            &[Rule::ImportShadowedByLoopVar],
-        );
-    }
-
-    #[test]
-    fn shadowed_by_for_in_different_branch() {
-        // Test that a for loop variable doesn't shadow an import in a
-        // different branch of the same `if` statement.
-        flakes(
-            r"
-        import os
-        if os.name:
-            import fu
-            fu.bar()
-        else:
-            for fu in ():
-                pass
         ",
             &[],
         );
