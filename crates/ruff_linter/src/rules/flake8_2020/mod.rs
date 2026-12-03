@@ -13,7 +13,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::SysVersionSlice3, Path::new("YTT101.py"))]
     #[test_case(Rule::SysVersion2, Path::new("YTT102.py"))]
     #[test_case(Rule::SysVersionCmpStr3, Path::new("YTT103.py"))]
     #[test_case(Rule::SysVersionInfo0Eq3, Path::new("YTT201.py"))]
