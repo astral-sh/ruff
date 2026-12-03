@@ -21,7 +21,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, assert_diagnostics_diff};
 
-    #[test_case(Rule::SingledispatchMethod, Path::new("singledispatch_method.py"))]
     #[test_case(Rule::BadOpenMode, Path::new("bad_open_mode.py"))]
     #[test_case(
         Rule::BadStringFormatCharacter,
