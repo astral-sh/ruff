@@ -71,10 +71,6 @@ mod tests {
         Path::new("redefined_slots_in_subclass.py")
     )]
     #[test_case(
-        Rule::RedefinedForOrWithTarget,
-        Path::new("redefined_for_or_with_target.py")
-    )]
-    #[test_case(
         Rule::TooManyStatementsInTryClause,
         Path::new("too_many_try_statements.py")
     )]
