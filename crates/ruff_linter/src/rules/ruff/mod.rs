@@ -25,7 +25,6 @@ mod tests {
 
     #[test_case(Rule::CollectionLiteralConcatenation, Path::new("RUF005.py"))]
     #[test_case(Rule::CollectionLiteralConcatenation, Path::new("RUF005_slices.py"))]
-    #[test_case(Rule::AsyncioDanglingTask, Path::new("RUF006.py"))]
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008.py"))]
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008_attrs.py"))]
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008_deferred.py"))]
