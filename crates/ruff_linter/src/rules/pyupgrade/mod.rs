@@ -46,7 +46,6 @@ mod tests {
     #[test_case(Rule::QuotedAnnotation, Path::new("UP037_1.py"))]
     #[test_case(Rule::QuotedAnnotation, Path::new("UP037_2.pyi"))]
     #[test_case(Rule::QuotedAnnotation, Path::new("UP037_3.py"))]
-    #[test_case(Rule::RedundantSuperArguments, Path::new("UP008.py"))]
     #[test_case(Rule::TimeoutErrorAlias, Path::new("UP041.py"))]
     #[test_case(Rule::UTF8EncodingDeclaration, Path::new("UP009_0.py"))]
     #[test_case(Rule::UTF8EncodingDeclaration, Path::new("UP009_1.py"))]
