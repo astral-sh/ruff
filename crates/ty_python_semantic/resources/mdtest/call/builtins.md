@@ -573,7 +573,7 @@ from collections.abc import Mapping
 
 def copy(value: object) -> dict[str, str]:
     if isinstance(value, Mapping):
-        # TODO: This should error. See https://github.com/astral-sh/ty/issues/4645.
+        # error: [no-matching-overload]
         return dict(value)
 
     return {}
@@ -594,7 +594,7 @@ from collections.abc import Mapping
 
 def clean(value: dict[str, int] | str | None) -> None:
     if isinstance(value, Mapping):
-        # TODO: This should error. See https://github.com/astral-sh/ty/issues/4645.
+        # error: [no-matching-overload]
         value = dict(value)
         for key, item in value.items():
             value[key] = item

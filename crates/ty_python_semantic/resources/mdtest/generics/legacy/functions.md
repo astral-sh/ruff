@@ -1419,6 +1419,26 @@ def _(value: Any, text: str) -> None:
     reveal_type(f(value, text))  # revealed: str
 ```
 
+## Diagnostic recovery when no specialization accepts an argument
+
+The callback requires `T` to be a subtype of `int` and a supertype of `str`. Falling back to
+`Unknown` when inference fails used to hide the error.
+
+```py
+from collections.abc import Callable
+from typing import TypeVar
+
+T = TypeVar("T")
+
+def apply(callback: Callable[[T], T]) -> list[T]:
+    raise NotImplementedError
+
+def incompatible(value: int) -> str:
+    return str(value)
+
+apply(incompatible)  # error: [invalid-argument-type]
+```
+
 ## Diagnostic recovery with conflicting bounds
 
 If conflicting invariant arguments create an unsatisfiable set of constraints for a given
