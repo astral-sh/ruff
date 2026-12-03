@@ -2,10 +2,12 @@ use itertools::{Either, Itertools};
 use ruff_db::diagnostic::{Annotation, Diagnostic, SubDiagnostic, SubDiagnosticSeverity};
 use ruff_db::source::source_text;
 use ruff_diagnostics::{Edit, Fix};
+use ruff_python_ast::find_node::covering_node;
 use ruff_python_ast::helpers::is_dotted_name;
 use ruff_python_ast::name::{Name, UnqualifiedName};
 use ruff_python_ast::token::parenthesized_range;
-use ruff_python_ast::{self as ast, PythonVersion};
+use ruff_python_ast::{self as ast, HasNodeIndex, PythonVersion};
+use ruff_python_edits::{AnnotationArguments, quoted_type_expression};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange};
 use ty_module_resolver::KnownModule;
@@ -42,7 +44,7 @@ use crate::types::{
 };
 use crate::{
     Db, FxOrderSet, ProgramEnvironment, SemanticModel,
-    add_inferred_python_version_hint_to_diagnostic,
+    add_inferred_python_version_hint_to_diagnostic, stylist,
 };
 
 /// The type an annotation denotes and, when valid in the enclosing `|`'s context, its runtime value.
@@ -1505,10 +1507,70 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             "Put quotes around the whole union \
                                 rather than just certain elements",
                         );
+                        if let Some(fix) = self.quote_union(binary) {
+                            diagnostic.set_fix(fix);
+                        }
                     }
                 }
             }
         }
+    }
+
+    /// Build an unsafe fix that quotes the entire chain of `|` operations, even if only
+    /// an inner operation failed.
+    fn quote_union(&self, binary: &ast::ExprBinOp) -> Option<Fix> {
+        let module = self.module();
+        let covering = covering_node(module.syntax().into(), binary.range());
+        let union = covering
+            .ancestors()
+            .map_while(|node| match node {
+                ast::AnyNodeRef::ExprBinOp(binary) if binary.op.is_bit_or() => Some(binary),
+                _ => None,
+            })
+            .last()?;
+        // Regenerating the union from the AST would discard any comments inside it.
+        if module
+            .tokens()
+            .in_range(union.range())
+            .iter()
+            .any(|token| token.kind().is_comment())
+        {
+            return None;
+        }
+
+        let db = self.db();
+        let stylist = stylist(db, self.program_file().python_file(db));
+        let replacement = quoted_type_expression(
+            ast::Expr::BinOp(union.clone()),
+            &source_text(db, self.file()),
+            stylist,
+            ast::StringLiteralFlags::empty().with_quote_style(stylist.quote()),
+            |value| {
+                // Keep strings quoted if we can't rule out `Literal` or `Annotated`.
+                // A later operand may not have been inferred yet, and nodes parsed from
+                // a forward reference have no index.
+                let ty = if value.node_index().load().as_u32().is_none() {
+                    Type::unknown()
+                } else {
+                    self.expression_type(value)
+                };
+                Some(match ty {
+                    Type::Dynamic(_)
+                    | Type::Union(_)
+                    | Type::SpecialForm(SpecialFormType::Literal) => AnnotationArguments::Values,
+                    Type::SpecialForm(SpecialFormType::Annotated) => AnnotationArguments::Annotated,
+                    _ => AnnotationArguments::Types,
+                })
+            },
+        );
+        // ty rejects escape characters in string annotations.
+        if replacement.contains('\\') {
+            return None;
+        }
+        Some(Fix::unsafe_edit(Edit::range_replacement(
+            replacement,
+            union.range(),
+        )))
     }
 
     fn infer_starred_type_expression(&mut self, starred: &ast::ExprStarred) -> Type<'db> {
