@@ -225,7 +225,7 @@ impl Default for DataclassTransformerFlags {
 
 /// Metadata for a dataclass-transformer. Stored inside a `Type::DataclassTransformer(…)`
 /// instance that we use as the return type for `dataclass_transform(…)` calls.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct DataclassTransformerParams<'db> {
     #[returns(copy)]
     pub flags: DataclassTransformerFlags,
@@ -1269,7 +1269,7 @@ impl<'db> UpdatedFunctionSignatures<'db> {
 
 /// Represents a function type, which might be a non-generic function, or a specialization of a
 /// generic function.
-#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct FunctionType<'db> {
     #[returns(copy)]
     pub(crate) literal: FunctionLiteral<'db>,

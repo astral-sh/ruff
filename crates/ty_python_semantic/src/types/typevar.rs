@@ -199,7 +199,7 @@ impl<'db> Type<'db> {
 /// the typevar is defined and immediately bound to a single generic context. Just like in the
 /// legacy case, we will create a `TypeVarInstance` and [`BoundTypeVarInstance`], and the type of
 /// `T` at `[1]` and `[2]` will be that `TypeVarInstance` and `BoundTypeVarInstance`, respectively.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct TypeVarInstance<'db> {
     /// The identity of this typevar
     #[returns(copy)]
@@ -1088,6 +1088,7 @@ pub(super) fn freshening_delta<'db>(
 /// A type variable that has been bound to a generic context, and which can be specialized to a
 /// concrete type.
 #[salsa::interned(
+    id = crate::types::TypeIngredientId,
     debug,
     constructor = new_internal,
     heap_size = ruff_memory_usage::heap_size

@@ -700,7 +700,7 @@ impl<'db> EnumMetadata<'db> {
 ///     if color is not Color.RED:
 ///         reveal_type(color)  # Color, excluding Color.RED
 /// ```
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct EnumComplementType<'db> {
     #[returns(copy)]
     pub(crate) enum_class_literal: EnumClassLiteral<'db>,

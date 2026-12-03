@@ -945,7 +945,7 @@ impl<'db> DynamicTypedDictAnchor<'db> {
     }
 }
 
-#[salsa::interned(debug, heap_size = ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size = ruff_memory_usage::heap_size)]
 pub struct DynamicTypedDictLiteral<'db> {
     /// The name of the TypedDict (from the first argument).
     #[returns(ref)]

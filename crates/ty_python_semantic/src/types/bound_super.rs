@@ -379,7 +379,7 @@ impl<'db> SuperOwnerKind<'db> {
 }
 
 /// Represent a bound super object like `super(PivotClass, owner)`
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct BoundSuperType<'db> {
     #[returns(copy)]
     pub pivot_class: ClassBase<'db>,

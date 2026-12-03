@@ -27,7 +27,7 @@ enum SlotDefinition {
 ///
 /// Its `__get__` and `__set__` methods access the memory reserved for the slot in each instance,
 /// without invoking the Python-level getter, setter, or deleter callbacks used by a `property`.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct SlotDescriptorType<'db> {
     #[returns(copy)]
     pub(crate) value_type: Type<'db>,

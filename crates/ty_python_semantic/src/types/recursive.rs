@@ -84,7 +84,7 @@ use crate::{Db, ProgramEnvironment};
 /// An escaping reference has no type semantics; in particular, it is neither a
 /// gradual type nor an assignability operand.
 /// Only recursive-type binding and substitution operations may construct or operate on recursive variables.
-#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct RecursiveVar<'db> {
     /// The constructor's index in the enclosing graph. Graph-local references keep mutually
     /// recursive bodies shared during unfolding, avoiding substitution through nested binders.
@@ -270,7 +270,7 @@ impl get_size2::GetSize for RecursiveCycle {}
 /// references with closed types, then applies that substitution before exposing the
 /// result to ordinary type operations.
 /// Use the binding operations in this module to construct recursive types.
-#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(id = crate::types::TypeIngredientId, debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct RecursiveType<'db> {
     /// Shared unspecialized bodies; specialization only changes this application's arguments.
     #[returns(copy)]
