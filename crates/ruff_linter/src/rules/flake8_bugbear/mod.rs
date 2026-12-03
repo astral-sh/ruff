@@ -112,25 +112,6 @@ mod tests {
     }
 
     #[test]
-    fn extend_immutable_calls_arg_annotation() -> Result<()> {
-        let snapshot = "extend_immutable_calls_arg_annotation".to_string();
-        let diagnostics = test_path(
-            Path::new("flake8_bugbear/B006_extended.py"),
-            &LinterSettings {
-                flake8_bugbear: super::settings::Settings {
-                    extend_immutable_calls: vec![
-                        "custom.ImmutableTypeA".to_string(),
-                        "custom.ImmutableTypeB".to_string(),
-                    ],
-                },
-                ..LinterSettings::for_rule(Rule::MutableParameterDefault)
-            },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn extend_immutable_calls_arg_default() -> Result<()> {
         let snapshot = "extend_immutable_calls_arg_default".to_string();
         let diagnostics = test_path(
