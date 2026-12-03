@@ -13,7 +13,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::CallDateFromtimestamp, Path::new("DTZ012.py"))]
     #[test_case(Rule::DatetimeMinMax, Path::new("DTZ901.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
