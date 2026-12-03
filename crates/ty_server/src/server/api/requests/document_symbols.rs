@@ -5,7 +5,7 @@ use lsp_types::{DocumentSymbol, DocumentSymbolParams, Uri};
 use ty_ide::{HierarchicalSymbols, SymbolId, SymbolInfo, document_symbols};
 use ty_project::{ProjectDatabase, SemanticDb as _};
 
-use crate::document::{RangeConverter, cell_range};
+use crate::document::{RangeConverter, cell_content_range};
 use crate::server::api::symbols::{convert_symbol_kind, convert_to_lsp_symbol_information};
 use crate::server::api::traits::{
     BackgroundDocumentRequestHandler, RequestHandler, RetriableRequestHandler,
@@ -41,7 +41,7 @@ impl BackgroundDocumentRequestHandler for DocumentSymbolRequestHandler {
             return Ok(None);
         };
 
-        let cell_range = cell_range(db, file, snapshot.document().uri());
+        let cell_range = cell_content_range(db, file, snapshot.document().uri());
         if snapshot.document().is_cell() && cell_range.is_none() {
             return Ok(None);
         }
