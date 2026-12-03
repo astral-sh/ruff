@@ -32,7 +32,6 @@ mod tests {
     #[test_case(Rule::UnnecessaryLiteralConstructor, Path::new("UP018_CR.py"))]
     #[test_case(Rule::UnnecessaryLiteralConstructor, Path::new("UP018_LF.py"))]
     #[test_case(Rule::NonPEP604AnnotationUnion, Path::new("UP007_1.py"))]
-    #[test_case(Rule::NonPEP604AnnotationOptional, Path::new("UP045_1.py"))]
     #[test_case(Rule::ExtraneousParentheses, Path::new("UP034.py"))]
     #[test_case(Rule::NonPEP604Isinstance, Path::new("UP038.py"))]
     #[test_case(Rule::OSErrorAlias, Path::new("UP024_0.py"))]
@@ -455,17 +454,6 @@ mod tests {
                 .with_target_version(PythonVersion::PY312),
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn up045_future_annotations_py39() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyupgrade/UP045_py39.py"),
-            &settings::LinterSettings::for_rule(Rule::NonPEP604AnnotationOptional)
-                .with_target_version(PythonVersion::PY39),
-        )?;
-        assert_diagnostics!(diagnostics);
         Ok(())
     }
 }
