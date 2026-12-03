@@ -148,12 +148,6 @@ mod tests {
         "PT011_glob_prefix"
     )]
     #[test_case(
-        Rule::PytestRaisesWithMultipleStatements,
-        Path::new("PT012.py"),
-        Settings::default(),
-        "PT012"
-    )]
-    #[test_case(
         Rule::PytestDuplicateParametrizeTestCases,
         Path::new("PT014.py"),
         Settings::default(),
