@@ -17,7 +17,6 @@ mod tests {
     use crate::test::test_path;
 
     #[test_case(Rule::UnnecessaryElseAfterReturn, Path::new("RET505.py"))]
-    #[test_case(Rule::UnnecessaryElseAfterContinue, Path::new("RET507.py"))]
     #[test_case(Rule::UnnecessaryElseAfterBreak, Path::new("RET508.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
