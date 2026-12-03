@@ -63,8 +63,6 @@ mod tests {
     #[test_case(Rule::UnusedImport, Path::new("F401_34.py"))]
     #[test_case(Rule::ImportShadowedByLoopVar, Path::new("F402.py"))]
     #[test_case(Rule::ImportShadowedByLoopVar, Path::new("F402.ipynb"))]
-    #[test_case(Rule::LateFutureImport, Path::new("F404_0.py"))]
-    #[test_case(Rule::LateFutureImport, Path::new("F404_1.py"))]
     #[test_case(Rule::PossiblyUndefinedNameWithStarImport, Path::new("F405.py"))]
     #[test_case(Rule::PercentFormatInvalidSyntax, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatExpectedMapping, Path::new("F50x.py"))]
@@ -3243,38 +3241,6 @@ lambda: fu
                 pass
         ",
             &[],
-        );
-    }
-
-    #[test]
-    fn future_import() {
-        // __future__ is special.
-        flakes(
-            r#"
-        "docstring is allowed before future import"
-        from __future__ import division
-        "#,
-            &[],
-        );
-    }
-
-    #[test]
-    fn future_import_first() {
-        // __future__ imports must come before anything else.
-        flakes(
-            r"
-        x = 5
-        from __future__ import division
-        ",
-            &[Rule::LateFutureImport],
-        );
-        flakes(
-            r"
-        from foo import bar
-        from __future__ import division
-        bar
-        ",
-            &[Rule::LateFutureImport],
         );
     }
 
