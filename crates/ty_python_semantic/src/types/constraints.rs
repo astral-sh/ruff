@@ -1284,7 +1284,7 @@ pub(crate) struct ConstraintSetBuilder<'db> {
     storage: LazyCell<Box<RefCell<ConstraintSetStorage<'db>>>>,
 }
 
-type BoundsCacheKey<'db> = (Type<'db>, Arc<[Type<'db>]>, TypeVarSet<'db>);
+type BoundsCheck<'db> = (Type<'db>, Box<[Type<'db>]>, TypeVarSet<'db>);
 
 type ExistsCacheKey<'db> = (
     NodeId,
@@ -1434,9 +1434,9 @@ struct ConstraintSetStorage<'db> {
     ///
     /// `None` marks a check in progress so a nested walk can detect a cycle.
     never_satisfied_cache: FxHashMap<(NodeId, TypeVarSet<'db>), Option<bool>>,
-    /// A nested bounds check chooses its own BDD order, so only this cache can travel
-    /// between builders. A missing result marks a check in progress, as above.
-    bounds_cache: FxHashMap<BoundsCacheKey<'db>, Option<bool>>,
+    /// Nested bounds checks use fresh builders to choose their own BDD order. Track
+    /// the bounds themselves so we can recognize recursion across different node arenas.
+    active_bounds_checks: Vec<BoundsCheck<'db>>,
     /// A walk that encountered a provisional result must not cache its own result.
     satisfiability_cycles: usize,
 
@@ -2660,35 +2660,25 @@ impl<'db> UpperBound<'db> {
             return Ok(true);
         }
 
-        let key: BoundsCacheKey<'db> = (lower, self.iter_clauses(source).collect(), inferable);
-        if let Some(result) = storage.bounds_cache.get(&key) {
-            if let Some(result) = result {
-                return Ok(*result);
-            }
+        let check = (lower, self.iter_clauses(source).collect(), inferable);
+        if storage.active_bounds_checks.contains(&check) {
             // Assume a recursive comparison holds while checking the remaining bounds.
             storage.satisfiability_cycles += 1;
             return Ok(true);
         }
 
         let solve = |builder: &ConstraintSetBuilder<'db>, when: ConstraintSet<'db, '_>| {
-            // Checking a candidate in the new builder can lead back to these same bounds.
-            // Carry the bounds cache into the nested check and propagate any cycles back
-            // out, so that neither walk caches a result that relied on a provisional answer.
-            storage.bounds_cache.insert(key.clone(), None);
-            builder.storage.borrow_mut().bounds_cache = std::mem::take(&mut storage.bounds_cache);
+            storage.active_bounds_checks.push(check);
+            builder.storage.borrow_mut().active_bounds_checks =
+                std::mem::take(&mut storage.active_bounds_checks);
             let result = when
                 .try_is_never_satisfied(db, env, inferable, construction)
                 .map(|never| !never);
             let mut nested = builder.storage.borrow_mut();
-            storage.bounds_cache = std::mem::take(&mut nested.bounds_cache);
+            storage.active_bounds_checks = std::mem::take(&mut nested.active_bounds_checks);
+            storage.active_bounds_checks.pop();
+            // The enclosing walk must not cache a result that relied on a provisional answer.
             storage.satisfiability_cycles += nested.satisfiability_cycles;
-            if let Ok(permitted) = result
-                && nested.satisfiability_cycles == 0
-            {
-                storage.bounds_cache.insert(key, Some(permitted));
-            } else {
-                storage.bounds_cache.remove(&key);
-            }
             result
         };
 
