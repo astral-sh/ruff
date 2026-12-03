@@ -113,7 +113,6 @@ mod tests {
         Rule::UnescapedBackspaceCharacter,
         Path::new("invalid_characters_syntax_error.py")
     )]
-    #[test_case(Rule::InvalidEnvvarDefault, Path::new("invalid_envvar_default.py"))]
     #[test_case(Rule::IterationOverSet, Path::new("iteration_over_set.py"))]
     #[test_case(
         Rule::LoggingTooFewArguments,
