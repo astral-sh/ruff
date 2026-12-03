@@ -1452,6 +1452,11 @@ impl Violation for IncorrectDocstringSectionOrder {
 /// Tools like numpydoc reject docstrings with duplicate sections, while
 /// others, like Sphinx's napoleon extension, render both copies.
 ///
+/// In Google-style docstrings, callout sections like `Note`, `Warning`,
+/// `See Also`, and `Example` may repeat, since each one can sit next to the
+/// text it relates to. Headings indented past the docstring, such as those
+/// inside example code, are ignored.
+///
 /// This rule is enabled when using the `google` and `numpy` conventions, and
 /// disabled when using the `pep257` convention.
 ///
@@ -1511,7 +1516,7 @@ pub(crate) fn sections(
     section_contexts: &SectionContexts,
     convention: Option<Convention>,
 ) {
-    check_duplicate_sections(checker, section_contexts);
+    check_duplicate_sections(checker, docstring, section_contexts);
 
     match convention {
         Some(Convention::Google) => {
@@ -2358,13 +2363,29 @@ fn check_section_order<P: PartialOrd>(
 }
 
 /// D422
-fn check_duplicate_sections(checker: &Checker, section_contexts: &SectionContexts) {
+fn check_duplicate_sections(
+    checker: &Checker,
+    docstring: &Docstring,
+    section_contexts: &SectionContexts,
+) {
     if !checker.is_rule_enabled(Rule::DuplicateDocstringSection) {
         return;
     }
 
+    let docstring_indentation = docstring.compute_indentation().len();
+    let is_google = section_contexts.style().is_google();
+
     let mut seen = FxHashSet::default();
     for context in section_contexts {
+        // A heading indented past the docstring belongs to an example or another section.
+        if leading_space(context.summary_line()).len() > docstring_indentation {
+            continue;
+        }
+
+        if is_google && is_google_callout(context.kind()) {
+            continue;
+        }
+
         if !seen.insert(context.kind()) {
             checker.report_diagnostic(
                 DuplicateDocstringSection {
@@ -2374,4 +2395,25 @@ fn check_duplicate_sections(checker: &Checker, section_contexts: &SectionContext
             );
         }
     }
+}
+
+/// Google-style sections that Napoleon and Griffe render as standalone callouts, so each
+/// occurrence can sit next to the text it relates to.
+const fn is_google_callout(kind: SectionKind) -> bool {
+    matches!(
+        kind,
+        SectionKind::Attention
+            | SectionKind::Caution
+            | SectionKind::Danger
+            | SectionKind::Error
+            | SectionKind::Example
+            | SectionKind::Examples
+            | SectionKind::Hint
+            | SectionKind::Important
+            | SectionKind::Note
+            | SectionKind::SeeAlso
+            | SectionKind::Tip
+            | SectionKind::Todo
+            | SectionKind::Warning
+    )
 }

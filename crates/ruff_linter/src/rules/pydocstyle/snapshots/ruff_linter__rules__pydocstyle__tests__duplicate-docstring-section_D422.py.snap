@@ -55,3 +55,14 @@ D422 Section "Args" appears more than once
 59 |         y: The y.
 60 |     """
    |
+
+D422 Section "See Also" appears more than once
+   --> D422.py:113:5
+    |
+111 |     >>> 1
+112 |
+113 |     See Also
+    |     ^^^^^^^^
+114 |     --------
+115 |     third : A third function.
+    |

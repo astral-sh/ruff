@@ -97,3 +97,57 @@ def numpy_ok(x):
     -------
     int
     """
+
+
+def numpy_duplicate_see_also():
+    """Summary.
+
+    See Also
+    --------
+    other : Another function.
+
+    Examples
+    --------
+    >>> 1
+
+    See Also
+    --------
+    third : A third function.
+    """
+
+
+# OK: Google-style callouts may repeat next to the text they relate to.
+def google_callouts():
+    """Summary.
+
+    Example:
+        >>> save(path, data)
+
+    Warning:
+        Saving replaces any existing file.
+
+    Example:
+        >>> save(path, data, append=True)
+
+    Warning:
+        Appending the same data twice creates duplicate records.
+    """
+
+
+# OK: headings inside example code aren't sections of this docstring.
+def nested_in_example():
+    """Summary.
+
+    Args:
+        x: The x.
+
+    Examples:
+        Write a tool:
+
+            def foo(bar: str) -> str:
+                '''The foo.
+
+                Args:
+                    bar: The bar.
+                '''
+    """
