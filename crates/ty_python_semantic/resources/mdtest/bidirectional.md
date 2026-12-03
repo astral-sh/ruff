@@ -693,6 +693,23 @@ x4: tuple[list[Literal[1]], ...] = (*[[1], []],)
 reveal_type(x4)  # revealed: tuple[list[Literal[1]], list[Literal[1]]]
 ```
 
+A nominal collection annotation can also supply context to a tuple expression:
+
+```py
+from collections.abc import Iterable, Sequence
+
+def consume(values: Iterable[list[int]]) -> None: ...
+
+consume(([True],))
+consume((["wrong"],))  # error: [invalid-argument-type]
+
+x5: Sequence[list[int]] = ([True], *[[]])
+reveal_type(x5)  # revealed: tuple[list[int], list[int]]
+
+x6: Iterable[list[int]] | Iterable[list[str]] = ([True],)
+reveal_type(x6)  # revealed: tuple[list[int]]
+```
+
 ## Generator expressions
 
 ```py
