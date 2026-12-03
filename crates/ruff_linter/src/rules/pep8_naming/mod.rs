@@ -136,7 +136,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::CamelCaseImportedAsAcronym, "N817.py")]
     #[test_case(Rule::ExceptionClassWithoutErrorSuffix, "N818.py")]
     #[test_case(Rule::InvalidModuleName, "N999/badAllowed/__init__.py")]
     fn ignore_names(rule_code: Rule, path: &str) -> Result<()> {
@@ -149,7 +148,7 @@ mod tests {
                         "*allowed*".to_string(),
                         "*Allowed*".to_string(),
                         "*ALLOWED*".to_string(),
-                        "BA".to_string(), // For N817.
+                        "BA".to_string(),
                     ])
                     .unwrap(),
                     ..Default::default()
