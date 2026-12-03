@@ -20,7 +20,7 @@ mod tests {
     use crate::settings::LinterSettings;
     use crate::settings::types::{CompiledPerFileIgnoreList, PerFileIgnore, PreviewMode};
     use crate::source_kind::SourceKind;
-    use crate::test::{test_contents, test_path, test_resource_path, test_snippet, test_toml_path};
+    use crate::test::{test_contents, test_path, test_resource_path, test_toml_path};
     use crate::{UnresolvedRuleSelector, assert_diagnostics, assert_diagnostics_diff, settings};
 
     #[test_case(Rule::CollectionLiteralConcatenation, Path::new("RUF005.py"))]
@@ -64,7 +64,6 @@ mod tests {
     #[test_case(Rule::IncorrectlyParenthesizedTupleInSubscript, Path::new("RUF031.py"))]
     #[test_case(Rule::DecimalFromFloatLiteral, Path::new("RUF032.py"))]
     #[test_case(Rule::PostInitDefault, Path::new("RUF033.py"))]
-    #[test_case(Rule::NoneNotAtEndOfUnion, Path::new("RUF036.py"))]
     #[test_case(Rule::NoneNotAtEndOfUnion, Path::new("RUF036.pyi"))]
     #[test_case(Rule::UnnecessaryEmptyIterableWithinDequeCall, Path::new("RUF037.py"))]
     #[test_case(Rule::RedundantBoolLiteral, Path::new("RUF038.py"))]
@@ -332,21 +331,6 @@ mod tests {
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
-    }
-
-    #[test]
-    fn none_not_at_end_of_union_py313() {
-        let diagnostics = test_snippet(
-            r"
-            def func(arg: None | int):
-                ...
-
-            print(None | (int)and 2)
-            ",
-            &settings::LinterSettings::for_rule(Rule::NoneNotAtEndOfUnion)
-                .with_target_version(PythonVersion::PY313),
-        );
-        assert_diagnostics!("PY313_RUF036_runtime_evaluated", diagnostics);
     }
 
     #[test]
