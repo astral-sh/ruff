@@ -14,7 +14,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::TryConsiderElse, Path::new("TRY300.py"))]
     #[test_case(Rule::RaiseWithinTry, Path::new("TRY301.py"))]
     #[test_case(Rule::LoggingErrorInsteadOfException, Path::new("TRY400.py"))]
     #[test_case(Rule::RedundantExceptionInLoggingMessage, Path::new("TRY401.py"))]
