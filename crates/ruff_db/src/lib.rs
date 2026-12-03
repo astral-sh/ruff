@@ -115,10 +115,6 @@ impl Db {
             .expect("all other handles were dropped")
     }
 
-    pub fn freeze_files(&mut self) {
-        self.files.freeze();
-    }
-
     pub fn forget_storage_on_exit(mut self) {
         std::mem::forget(std::mem::take(&mut self.storage));
     }

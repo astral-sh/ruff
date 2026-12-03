@@ -236,7 +236,8 @@ pub(crate) fn stylist(db: &Db, file: PythonFile<'_>) -> Stylist<'static> {
     Stylist::from_tokens(parsed.tokens(), &source).into_owned()
 }
 
-pub fn check_file_unwrap(db: &Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
+#[cfg(any(test, feature = "testing"))]
+fn check_file_unwrap(db: &Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     check_file(db, file)
         .map(<[ruff_db::diagnostic::Diagnostic]>::into_vec)
         .unwrap_or_else(|error| vec![error])

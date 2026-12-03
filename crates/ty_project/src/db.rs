@@ -193,7 +193,7 @@ impl ProjectDatabase {
     /// Initial script synchronization only updates `ScriptEnvironment` inputs, which remain mutable.
     pub fn freeze(&mut self) {
         self.project().freeze(self);
-        self.freeze_files();
+        self.files().freeze();
     }
 
     /// Permanently marks the project as never having open files.

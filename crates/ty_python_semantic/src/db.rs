@@ -64,11 +64,11 @@ impl Db {
         self.configuration.python_version_with_source(self, file)
     }
 
-    pub fn rule_selection(&self, file: File) -> &RuleSelection {
+    pub(crate) fn rule_selection(&self, file: File) -> &RuleSelection {
         self.configuration.analysis_options(self, file).0
     }
 
-    pub fn analysis_settings(&self, file: File) -> &AnalysisSettings {
+    pub(crate) fn analysis_settings(&self, file: File) -> &AnalysisSettings {
         self.configuration.analysis_options(self, file).1
     }
 
@@ -80,7 +80,7 @@ impl Db {
         self.registry
     }
 
-    pub fn verbose(&self) -> bool {
+    pub(crate) fn verbose(&self) -> bool {
         self.verbosity.enabled(self)
     }
 
