@@ -33,8 +33,8 @@ pub struct UnionType<'db> {
     pub(crate) recursively_defined: RecursivelyDefined,
 }
 
-// Whole-input memoization pays for its key on wider unions, where the individual
-// ordered redundancy comparisons would otherwise be repeated quadratically.
+// For wide unions, memoizing whole inputs and indexing members in the builder
+// can avoid a quadratic number of pairwise comparisons.
 const WIDE_UNION: usize = 8;
 
 #[salsa::interned(heap_size=ruff_memory_usage::heap_size)]
