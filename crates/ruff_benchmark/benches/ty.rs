@@ -272,6 +272,19 @@ fn benchmark_dense_recursive_alias_definitions(criterion: &mut Criterion) {
     );
 }
 
+/// Inferring the return type of a function that recursively transforms a slice's start,
+/// stop, and step can produce deeply nested unions. We build the same shape explicitly
+/// here to isolate the cost of mapping those unions.
+///
+/// If `x` has type `U`, the next assignment gives it type `slice[U, U, U] | int | str`.
+/// Each level adds just one distinct union, but naively mapping each occurrence of `U`
+/// independently would visit the innermost union `3^n` times after `n` levels.
+fn benchmark_shared_union_type_arguments(criterion: &mut Criterion) {
+    let mut code = String::from("def build(value: int | str, flag: bool):\n    x = value\n");
+    code.push_str(&"    x = slice(x, x, x) if flag else value\n".repeat(11));
+    benchmark_micro_case(criterion, "ty_micro[shared_union_type_arguments]", &code);
+}
+
 fn benchmark_many_string_assignments(criterion: &mut Criterion) {
     // This is a micro benchmark, but it is effectively identical to a code sample
     // observed "in the wild":
@@ -3289,6 +3302,7 @@ criterion_group!(
     micro,
     benchmark_mutually_recursive_aliases,
     benchmark_dense_recursive_alias_definitions,
+    benchmark_shared_union_type_arguments,
     benchmark_many_string_assignments,
     benchmark_many_tuple_assignments,
     benchmark_tuple_implicit_instance_attributes,

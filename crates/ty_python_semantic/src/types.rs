@@ -567,6 +567,7 @@ pub(crate) struct ApplyTypeMappingVisitor<'env, 'db> {
     /// Whether materialization also transforms type-variable bounds and defaults.
     materialize_typevar_bounds_and_defaults: bool,
     default: OnceCell<Box<TypeTransformer<'db, ApplyTypeMappingTag>>>,
+    inside_non_union_guard: Cell<bool>,
     /// A method's context, receiver, and return type often repeat the same `Self`.
     specialized_self: Cell<Option<SpecializedSelf<'db>>>,
     /// Transforms argument hints in contravariant positions, such as callback inputs.
@@ -593,6 +594,7 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
             recursion_context: None,
             materialize_typevar_bounds_and_defaults: true,
             default: OnceCell::default(),
+            inside_non_union_guard: Cell::new(false),
             specialized_self: Cell::default(),
             flipped_argument_transformer: OnceCell::default(),
             top_materialization: OnceCell::default(),
@@ -652,7 +654,16 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
         };
         let type_transformer = type_transformer.get_or_init(Box::default);
         let TypeMapping::Materialize(kind) = type_mapping else {
-            return type_transformer.visit_type(db, ty, func);
+            // Keep caching nested unions unless a non-union recursion guard is active.
+            // For example, with `type Tree = T | tuple[Tree]`, expanding `Tree` can revisit
+            // the union we're already mapping. Calling `visit_type` on that union again would
+            // return it unchanged. Bypassing the union cache inside the alias lets us map
+            // `T` and stop at the recursive reference to `Tree` instead.
+            let guarded = self.inside_non_union_guard.get();
+            self.inside_non_union_guard.set(guarded || !ty.is_union());
+            let result = type_transformer.visit_type(db, ty, func);
+            self.inside_non_union_guard.set(guarded);
+            return result;
         };
         let key = (ty, *kind);
         if let Some(cached) = self.dependent_materializations.borrow().get(&key) {
@@ -10319,10 +10330,16 @@ impl<'db> Type<'db> {
 
         let map = || self.map_type(db, type_mapping, tcx, visitor);
         // Inferred types can share entire unions across multiple alternatives.
-        // Materialize each shared union once per direction.
-        if matches!(self, Type::Callable(_) | Type::FunctionLiteral(_))
-            || (self.is_union() && matches!(type_mapping, TypeMapping::Materialize(_)))
-        {
+        // Mapping each occurrence independently can take exponential time for
+        // deeply nested types. Reuse the mapped union whenever possible.
+        //
+        // Each mapping direction has its own cache keyed by type. Materialization tracks
+        // dependencies on recursion guards separately. For other mappings, skip the cache
+        // when an expected type or an enclosing non-union guard could affect the result.
+        let cache_union = self.is_union()
+            && (matches!(type_mapping, TypeMapping::Materialize(_))
+                || (tcx.expected_type().is_none() && !visitor.inside_non_union_guard.get()));
+        if matches!(self, Type::Callable(_) | Type::FunctionLiteral(_)) || cache_union {
             visitor.visit(db, self, type_mapping, map)
         } else {
             map()
