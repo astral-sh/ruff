@@ -175,6 +175,42 @@ def g(x: RegularCallableTypeOf[j]):
     reveal_type(x)  # revealed: (a: str) -> bytes
 ```
 
+When `__call__` returns `Self`, the `NewType` satisfies a callback protocol that also returns
+`Self`. It is also assignable to a `Callable` that returns the `NewType`.
+
+```py
+from typing import Protocol
+from typing_extensions import Self
+
+class SelfCallback(Protocol):
+    def __call__(self) -> Self: ...
+
+class Cloner:
+    def __call__(self) -> Self:
+        return self
+
+NewCloner = NewType("NewCloner", Cloner)
+
+def _(clone: NewCloner):
+    reveal_type(clone())  # revealed: NewCloner
+    callback: SelfCallback = clone  # ok
+    func: Callable[[], NewCloner] = clone  # ok
+```
+
+If the base class explicitly inherits from `Any`, its instances remain assignable to any `Callable`,
+even when the declared `__call__` signature differs.
+
+```py
+class Dynamic(Any):
+    def __call__(self) -> int:
+        return 1
+
+NewDynamic = NewType("NewDynamic", Dynamic)
+
+def _(callback: NewDynamic):
+    func: Callable[[], str] = callback  # ok
+```
+
 ## Names passed through a variable
 
 When the name argument has type `str`, `mismatched-newtype-name` reports that ty cannot verify that
