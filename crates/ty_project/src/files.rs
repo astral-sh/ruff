@@ -1,5 +1,3 @@
-use ruff_db::QueryDb;
-use salsa::Database as _;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -11,6 +9,7 @@ use ruff_db::diagnostic::Diagnostic;
 use ruff_db::files::File;
 
 use crate::Project;
+use crate::db::Db;
 
 /// The indexed files of a project.
 ///
@@ -60,7 +59,7 @@ impl IndexedFiles {
     }
 
     /// Permanently freezes the project's file-set input without cloning the indexed files.
-    pub(super) fn freeze(db: &mut QueryDb, project: Project) {
+    pub(super) fn freeze(db: &mut Db, project: Project) {
         let state = {
             let files = project.file_set(db);
             std::mem::replace(&mut *files.state.lock(), State::Lazy)
@@ -77,7 +76,7 @@ impl IndexedFiles {
     /// Returns a mutable view on the index that allows cheap in-place mutations.
     ///
     /// The changes are automatically written back to the database once the view is dropped.
-    pub(super) fn indexed_mut(db: &mut QueryDb, project: Project) -> Option<IndexedMut<'_>> {
+    pub(super) fn indexed_mut(db: &mut Db, project: Project) -> Option<IndexedMut<'_>> {
         // Calling `trigger_cancellation` cancels all pending salsa queries. This ensures that there are no pending
         // reads to the file set (this `db` is the only alive db).
         db.trigger_cancellation();
@@ -238,7 +237,7 @@ impl<'a> IntoIterator for &'a Indexed<'_> {
 /// Allows in-place mutation of the files without deep cloning the hash set.
 /// The changes are written back when the mutable view is dropped.
 pub(super) struct IndexedMut<'db> {
-    db: Option<&'db mut QueryDb>,
+    db: Option<&'db mut Db>,
     project: Project,
     indexed: Arc<IndexedInner>,
     did_change: bool,
@@ -306,10 +305,9 @@ mod tests {
     use std::assert_matches;
     use std::time::{Duration, Instant};
 
-    use salsa::{Database, Durability, EventKind};
+    use salsa::{Durability, EventKind};
 
     use crate::ProjectMetadata;
-    use crate::db::Db;
     use crate::db::testing::TestDb;
     use ruff_db::files::system_path_to_file;
     use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf};

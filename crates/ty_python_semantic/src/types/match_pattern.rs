@@ -1,4 +1,3 @@
-use ruff_db::QueryDb;
 use std::hash::{Hash, Hasher};
 
 use crate::{Db, FxOrderSet, ProgramEnvironment};
@@ -65,7 +64,7 @@ impl Hash for PatternCacheKey<'_, '_> {
 type PatternTypeCache<'pattern, 'db> = FxHashMap<PatternCacheKey<'pattern, 'db>, Type<'db>>;
 
 pub(crate) fn singleton_pattern_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     singleton: ast::Singleton,
 ) -> Type<'db> {
@@ -78,10 +77,7 @@ pub(crate) fn singleton_pattern_type<'db>(
     ty
 }
 
-pub(crate) fn mapping_pattern_type<'db>(
-    db: &'db QueryDb,
-    env: &ProgramEnvironment<'db>,
-) -> Type<'db> {
+pub(crate) fn mapping_pattern_type<'db>(db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
     KnownClass::Mapping
         .to_instance(db, env)
         .top_materialization(db, env)
@@ -89,7 +85,7 @@ pub(crate) fn mapping_pattern_type<'db>(
 
 /// Return the class expression type for coverage analysis.
 pub(crate) fn class_pattern_coverage_target<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     pattern: &ClassPatternPredicateKind<'db>,
 ) -> Type<'db> {
     let class_ty = infer_same_file_expression_type(db, pattern.class, TypeContext::default());
@@ -112,7 +108,7 @@ pub(crate) fn class_pattern_coverage_target<'db>(
 /// value is a dictionary. A `TypedDict` therefore matches class patterns such as `dict()`,
 /// `Mapping()`, and `MutableMapping()`.
 pub(crate) fn typed_dict_matches_class_pattern<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     class: ClassLiteral<'db>,
 ) -> bool {
@@ -131,7 +127,7 @@ pub(crate) fn typed_dict_matches_class_pattern<'db>(
 
 /// Return whether every value in `ty` belongs to a `TypedDict` domain accepted by `predicate`.
 fn typed_dict_pattern_domain_satisfies<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     predicate: &mut impl FnMut(TypedDictType<'db>) -> bool,
@@ -163,7 +159,7 @@ fn typed_dict_pattern_domain_satisfies<'db>(
 
 /// Return whether every value in `ty` is represented by a `TypedDict` schema at runtime.
 pub(super) fn is_typed_dict_runtime_domain(
-    db: &QueryDb,
+    db: &Db,
     env: &ProgramEnvironment<'_>,
     ty: Type<'_>,
 ) -> bool {
@@ -171,7 +167,7 @@ pub(super) fn is_typed_dict_runtime_domain(
 }
 
 pub(crate) fn sequence_pattern_type_builder<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
 ) -> IntersectionBuilder<'db> {
     IntersectionBuilder::new(db, env)
@@ -188,7 +184,7 @@ pub(crate) fn sequence_pattern_type_builder<'db>(
 }
 
 fn sequence_pattern_getitem_method<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     indexed_element_types: impl IntoIterator<Item = (i64, Type<'db>)>,
     fallback_return_type: Option<Type<'db>>,
@@ -239,7 +235,7 @@ fn sequence_pattern_getitem_method<'db>(
 /// whose `__len__` and indexed `__getitem__` methods encode the fixed length
 /// and element types.
 pub(crate) fn exact_sequence_pattern_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     element_types: impl ExactSizeIterator<Item = Type<'db>>,
 ) -> Type<'db> {
@@ -282,7 +278,7 @@ pub(crate) fn exact_sequence_pattern_type<'db>(
 /// Fixed prefix elements use non-negative indices and fixed suffix elements use
 /// negative indices. Other integer indices retain the sequence's element type.
 pub(crate) fn starred_sequence_pattern_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     prefix_element_types: impl ExactSizeIterator<Item = Type<'db>>,
     suffix_element_types: impl ExactSizeIterator<Item = Type<'db>>,
@@ -322,7 +318,7 @@ pub(crate) fn starred_sequence_pattern_type<'db>(
 /// case Base(x=_): ...
 /// ```
 fn class_pattern_is_exhaustive<'pattern, 'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     class: ClassLiteral<'db>,
     subject_ty: Type<'db>,
@@ -405,7 +401,7 @@ pub(crate) enum ClassPatternPositionalSource {
 /// remains authoritative. `PossiblyUndefined` is distinct from `Undefined` because only a truly
 /// absent `__match_args__` enables match-self behavior.
 fn class_match_args_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     class: ClassLiteral<'db>,
 ) -> ClassMatchArgs<'db> {
@@ -440,7 +436,7 @@ fn class_match_args_type<'db>(
 /// Callers must first establish that `__match_args__` is statically absent. A definite definition
 /// overrides match-self behavior, while a conditional definition makes it runtime-dependent;
 /// neither case should consult this flag.
-fn class_has_match_self_flag(db: &QueryDb, class: ClassLiteral<'_>) -> bool {
+fn class_has_match_self_flag(db: &Db, class: ClassLiteral<'_>) -> bool {
     class
         .iter_mro(db)
         .filter_map(ClassBase::into_class)
@@ -474,7 +470,7 @@ pub(crate) enum ClassPatternPositionalResult<'db> {
 
 /// Validate positional subpatterns against a statically known `__match_args__` type.
 pub(crate) fn class_pattern_positional_result<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     class: ClassLiteral<'db>,
 ) -> Option<ClassPatternPositionalResult<'db>> {
@@ -529,7 +525,7 @@ pub(crate) fn class_pattern_positional_result<'db>(
 ///         pass
 /// ```
 pub(crate) fn class_pattern_positional_sources(
-    db: &QueryDb,
+    db: &Db,
     env: &ProgramEnvironment<'_>,
     class: ClassLiteral<'_>,
     positional_count: usize,
@@ -571,7 +567,7 @@ pub(crate) fn class_pattern_positional_sources(
 
 /// Return whether `name` is definitely bound and `pattern` consumes its entire static member type.
 fn member_pattern_is_exhaustive<'pattern, 'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     instance_ty: Type<'db>,
     name: &str,
@@ -587,7 +583,7 @@ fn member_pattern_is_exhaustive<'pattern, 'db>(
 
 /// Return whether `pattern` is statically guaranteed to match every value in `subject_ty`.
 fn pattern_is_exhaustive_for_subject<'pattern, 'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     pattern: &'pattern PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -606,7 +602,7 @@ fn pattern_is_exhaustive_for_subject<'pattern, 'db>(
 /// field and every nested pattern exhausts that field's declared type. Other mapping types do not
 /// guarantee that a particular key is present.
 fn mapping_pattern_is_exhaustive<'pattern, 'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &'pattern MappingPatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -637,7 +633,7 @@ fn mapping_pattern_is_exhaustive<'pattern, 'db>(
 /// Each aligned element is checked with the subject-aware matcher so nested class patterns use the
 /// tuple element's actual static type.
 fn sequence_pattern_is_exhaustive_for_subject<'pattern, 'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &'pattern SequencePatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -711,7 +707,7 @@ fn sequence_pattern_is_exhaustive_for_subject<'pattern, 'db>(
 /// case [Base(x=_)]: ...
 /// ```
 pub(crate) fn definite_match_pattern_type_for_subject<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -746,7 +742,7 @@ pub(crate) fn definite_match_pattern_type_for_subject<'db>(
 /// reused when deciding which values can reach a later case. The cache is local to one analysis,
 /// where the database and program environment remain the same.
 fn definite_match_pattern_type_for_subject_cached<'pattern, 'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &'pattern PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -769,7 +765,7 @@ fn definite_match_pattern_type_for_subject_cached<'pattern, 'db>(
 }
 
 fn definite_match_pattern_type_for_subject_impl<'pattern, 'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &'pattern PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -910,7 +906,7 @@ fn definite_match_pattern_type_for_subject_impl<'pattern, 'db>(
 ///             reveal_type(other)  # Literal[2]
 /// ```
 fn pattern_fallthrough_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -961,7 +957,7 @@ fn pattern_fallthrough_type<'db>(
 
 /// Return the exact set of values matched within the subject's enum by an OR of member patterns.
 pub(crate) fn same_enum_or_pattern_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     patterns: &[PatternPredicateKind<'db>],
     subject_ty: Type<'db>,
@@ -1023,7 +1019,7 @@ pub(crate) fn same_enum_or_pattern_type<'db>(
 ///             reveal_type(value)
 /// ```
 pub(crate) fn pattern_binding_fallthrough_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -1039,7 +1035,7 @@ pub(crate) fn pattern_binding_fallthrough_type<'db>(
 /// An error means that the caller must discard the partially expanded type and recompute the
 /// complete pattern conservatively.
 fn try_pattern_binding_fallthrough_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -1075,7 +1071,7 @@ fn try_pattern_binding_fallthrough_type<'db>(
 /// This preserves the recursive handling of `Or` and `As` patterns while providing the fallback
 /// used when the precise traversal exceeds its expansion budget.
 fn conservative_pattern_binding_fallthrough_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -1103,7 +1099,7 @@ fn conservative_pattern_binding_fallthrough_type<'db>(
 /// The budget is shared by unions, intersections, and nested patterns so that their cumulative
 /// expansion cannot exceed the configured limits.
 fn try_sequence_pattern_binding_fallthrough_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &SequencePatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -1212,7 +1208,7 @@ impl ExactTuplePatternExpansionBudget {
 /// alternative per element. Large expansions and gradual tuples keep the synthesized-protocol
 /// representation used by the general fallthrough path.
 fn exact_tuple_sequence_pattern_fallthrough_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &SequencePatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -1264,7 +1260,7 @@ fn exact_tuple_sequence_pattern_fallthrough_type<'db>(
 /// Return whether every possible value of `ty` belongs to the same enum as `right`, including
 /// bounded type variables nested inside unions or intersections.
 fn is_same_enum_pattern_domain<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     right: EnumLiteralType<'db>,
@@ -1296,7 +1292,7 @@ fn is_same_enum_pattern_domain<'db>(
 /// context-free approximation. In particular, attribute class patterns can depend on members of
 /// the static subject type.
 fn subject_independent_definite_match_pattern_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &PatternPredicateKind<'db>,
 ) -> Option<Type<'db>> {
@@ -1349,7 +1345,7 @@ fn subject_independent_definite_match_pattern_type<'db>(
 ///
 /// Reachability and negative narrowing can only subtract this under-approximation.
 pub(crate) fn definite_match_pattern_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &PatternPredicateKind<'db>,
 ) -> Type<'db> {
@@ -1406,7 +1402,7 @@ pub(crate) fn definite_match_pattern_type<'db>(
 
 /// Return the values that are guaranteed to match a sequence pattern.
 fn definite_sequence_pattern_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &SequencePatternPredicateKind<'db>,
 ) -> Type<'db> {
@@ -1417,7 +1413,7 @@ fn definite_sequence_pattern_type<'db>(
 }
 
 fn build_definite_sequence_pattern_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     kind: &SequencePatternPredicateKind<'db>,
     mut element_type: impl FnMut(&PatternPredicateKind<'db>) -> Option<Type<'db>>,

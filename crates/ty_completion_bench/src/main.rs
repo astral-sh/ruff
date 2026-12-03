@@ -17,7 +17,7 @@ use ty_ide::{Completion, CompletionCapabilities};
 use ty_project::metadata::Options;
 use ty_project::metadata::options::EnvironmentOptions;
 use ty_project::metadata::value::RelativePathBuf;
-use ty_project::{ProjectDatabase, ProjectMetadata, SemanticDb as _};
+use ty_project::{ProjectDatabase, ProjectMetadata};
 
 #[derive(Debug, clap::Parser)]
 #[command(

@@ -1,9 +1,9 @@
 use crate::symbols::{FlatSymbols, symbols_for_file};
-use ruff_db::QueryDb;
+use ty_project::Db;
 use ty_python_core::ProgramFile;
 
 /// Get all document symbols for a file with the given options.
-pub fn document_symbols<'db>(db: &'db QueryDb, file: ProgramFile<'db>) -> &'db FlatSymbols {
+pub fn document_symbols<'db>(db: &'db Db, file: ProgramFile<'db>) -> &'db FlatSymbols {
     symbols_for_file(db, file)
 }
 

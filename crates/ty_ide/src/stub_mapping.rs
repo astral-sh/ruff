@@ -1,5 +1,4 @@
 use itertools::Either;
-use ruff_db::QueryDb;
 use ruff_db::system::SystemPathBuf;
 use ty_python_semantic::{ResolvedDefinition, map_stub_definition};
 
@@ -12,12 +11,12 @@ use crate::cached_vendored_root;
 /// other language server providers (like hover, completion, and signature help) to find
 /// docstrings for functions that resolve to stubs.
 pub(crate) struct StubMapper<'db> {
-    db: &'db QueryDb,
+    db: &'db ty_python_semantic::Db,
     cached_vendored_root: Option<SystemPathBuf>,
 }
 
 impl<'db> StubMapper<'db> {
-    pub(crate) fn new(db: &'db QueryDb) -> Self {
+    pub(crate) fn new(db: &'db ty_python_semantic::Db) -> Self {
         let cached_vendored_root = cached_vendored_root(db);
         Self {
             db,

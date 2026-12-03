@@ -2,7 +2,6 @@
 //! that return symbol information.
 
 use lsp_types::{BaseSymbolInformation, SymbolInformation, SymbolKind};
-use ruff_db::QueryDb;
 use ty_ide::SymbolInfo;
 
 use crate::document::{PositionEncoding, ToRangeExt};
@@ -30,7 +29,7 @@ pub(crate) fn convert_symbol_kind(kind: ty_ide::SymbolKind) -> SymbolKind {
 /// Returns `None` if the symbol's range cannot be converted to a location
 /// (e.g., if the file cannot be converted to a URI).
 pub(crate) fn convert_to_lsp_symbol_information(
-    db: &QueryDb,
+    db: &ty_project::ProjectDatabase,
     file: ruff_db::files::File,
     symbol: SymbolInfo<'_>,
     encoding: PositionEncoding,

@@ -1,6 +1,6 @@
+use crate::Db;
 use crate::FxIndexMap;
 use crate::ProgramEnvironment;
-use ruff_db::QueryDb;
 use std::ops::Deref;
 
 use rustc_hash::FxHashSet;
@@ -53,7 +53,7 @@ impl<'db> Mro<'db> {
     /// (We emit a diagnostic warning about the runtime `TypeError` in
     /// [`super::infer::infer_scope_types`].)
     pub(super) fn ancestors_of_static_class(
-        db: &'db QueryDb,
+        db: &'db Db,
         class_literal: StaticClassLiteral<'db>,
         specialization: Option<Specialization<'db>>,
         original_bases: &[Type<'db>],
@@ -343,7 +343,7 @@ impl<'db> Mro<'db> {
     }
 
     pub(super) fn from_error(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         class: ClassType<'db>,
     ) -> Self {
@@ -358,7 +358,7 @@ impl<'db> Mro<'db> {
     ///
     /// Uses C3 linearization when possible, returning an error if the MRO cannot be resolved.
     pub(super) fn of_dynamic_class(
-        db: &'db QueryDb,
+        db: &'db Db,
         dynamic: DynamicClassLiteral<'db>,
     ) -> Result<Self, DynamicMroError<'db>> {
         let env = &ProgramEnvironment::from_scope(dynamic.scope(db));
@@ -448,7 +448,7 @@ impl<'db> Mro<'db> {
     /// `class Http(int, Enum)` at runtime, so the MRO must be C3-linearized from
     /// both bases to produce `[Http, int, Enum, object]`
     pub(super) fn of_dynamic_enum(
-        db: &'db QueryDb,
+        db: &'db Db,
         dynamic_enum: DynamicEnumLiteral<'db>,
     ) -> Result<Self, DynamicMroError<'db>> {
         let env = &ProgramEnvironment::from_scope(dynamic_enum.scope(db));
@@ -511,7 +511,7 @@ impl<'db> Mro<'db> {
     ///
     /// Preserves known bases even when an invalid base must be replaced with `Unknown`.
     fn dynamic_fallback(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         dynamic: DynamicClassLiteral<'db>,
     ) -> Self {
@@ -532,7 +532,7 @@ impl<'db> Mro<'db> {
     /// This preserves known members while keeping class identities unique and `object` last,
     /// including when subclasses inherit this fallback MRO.
     fn fallback_from_bases(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         class: ClassType<'db>,
         bases: impl IntoIterator<Item = ClassBase<'db>>,
@@ -600,7 +600,7 @@ impl<'db> FromIterator<ClassBase<'db>> for Mro<'db> {
 /// Salsa-tracked [`StaticClassLiteral::try_mro_ancestors`] method unless it's absolutely necessary.
 #[derive(Clone)]
 pub(crate) struct MroIterator<'db> {
-    db: &'db QueryDb,
+    db: &'db Db,
 
     /// The class whose MRO we're iterating over
     class: ClassLiteral<'db>,
@@ -621,7 +621,7 @@ pub(crate) struct MroIterator<'db> {
 
 impl<'db> MroIterator<'db> {
     pub(super) fn new(
-        db: &'db QueryDb,
+        db: &'db Db,
         class: ClassLiteral<'db>,
         specialization: Option<Specialization<'db>>,
     ) -> Self {
@@ -735,7 +735,7 @@ impl<'db> ClassType<'db> {
     /// entry always has the source's origin, even when a bare class is specialized.
     pub(super) fn relation_bases(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         target: ClassLiteral<'db>,
     ) -> impl Iterator<Item = ClassBase<'db>> {
         if self.class_literal(db) == target {
@@ -776,11 +776,7 @@ pub(super) struct StaticMroError<'db> {
 
 impl<'db> StaticMroError<'db> {
     /// Construct an MRO error of kind `InheritanceCycle`.
-    pub(super) fn cycle(
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-        class: ClassType<'db>,
-    ) -> Self {
+    pub(super) fn cycle(db: &'db Db, env: &ProgramEnvironment<'db>, class: ClassType<'db>) -> Self {
         StaticMroErrorKind::InheritanceCycle.into_mro_error(db, env, class)
     }
 
@@ -841,7 +837,7 @@ pub(super) enum StaticMroErrorKind<'db> {
 impl<'db> StaticMroErrorKind<'db> {
     fn into_mro_error(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         class: ClassType<'db>,
     ) -> StaticMroError<'db> {
@@ -868,7 +864,7 @@ pub(super) struct DuplicateBaseError<'db> {
 ///
 /// [C3-merge algorithm]: https://docs.python.org/3/howto/mro.html#python-2-3-mro
 /// [method resolution order]: https://docs.python.org/3/glossary.html#term-method-resolution-order
-fn c3_merge<'db>(db: &'db QueryDb, sequences: Vec<Vec<ClassBase<'db>>>) -> Option<Mro<'db>> {
+fn c3_merge<'db>(db: &'db Db, sequences: Vec<Vec<ClassBase<'db>>>) -> Option<Mro<'db>> {
     // A class can be emitted once it is at the head of every sequence that contains it.
     // Count the occurrences that are still behind a head, using the runtime identity so
     // that different specializations of the same class share a count.
@@ -930,7 +926,7 @@ fn c3_merge<'db>(db: &'db QueryDb, sequences: Vec<Vec<ClassBase<'db>>>) -> Optio
 /// If so, this function will return `Some(i)`, where `i` is the index of
 /// the `Generic[]` base. If not, this function will return `None`.
 fn check_generic_reorder_fixes_mro<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     resolved_bases: &[ClassBase<'db>],
     original_bases: &[Type<'db>],
@@ -1015,7 +1011,7 @@ pub(crate) enum DynamicMroErrorKind<'db> {
 impl<'db> DynamicMroErrorKind<'db> {
     fn into_error(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         class_literal: DynamicClassLiteral<'db>,
     ) -> DynamicMroError<'db> {

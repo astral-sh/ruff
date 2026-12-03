@@ -1,7 +1,7 @@
 //! Inference for subscript expressions (e.g., `x[0]`, `list[int]`).
 
+use crate::Db;
 use crate::{Program, ProgramEnvironment};
-use ruff_db::QueryDb;
 use std::fmt::{self, Display};
 
 use compact_str::{CompactString, ToCompactString};
@@ -74,7 +74,7 @@ impl DunderMethod {
 
     fn call<'db>(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         value_ty: Type<'db>,
         slice_ty: Type<'db>,
@@ -94,7 +94,7 @@ impl DunderMethod {
 
         #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn call_subscript_method<'db>(
-            db: &'db QueryDb,
+            db: &'db Db,
             program: Program<'db>,
             method: DunderMethod,
             value_ty: Type<'db>,
@@ -473,7 +473,7 @@ impl<'db> SubscriptErrorKind<'db> {
 
 /// Preserve a constrained type variable when each alternative's result matches that constraint.
 fn map_subscript_alternatives<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     full_object_ty: Type<'db>,
     alternatives: impl IntoIterator<Item = Type<'db>>,
@@ -518,7 +518,7 @@ fn map_subscript_alternatives<'db>(
 }
 
 fn map_intersection_subscript<'db, F>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     intersection: IntersectionType<'db>,
     mut map_fn: F,
@@ -589,7 +589,7 @@ where
 // invalid keys recover with `Unknown`. Synthesized `__getitem__` overloads cannot express both
 // the error and its recovery type.
 fn typed_dict_subscript<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     slice_ty: Type<'db>,
@@ -646,7 +646,7 @@ fn typed_dict_subscript<'db>(
 impl<'db> Type<'db> {
     pub(super) fn subscript(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         slice_ty: Type<'db>,
         expr_context: ast::ExprContext,

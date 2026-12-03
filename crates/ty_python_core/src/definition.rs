@@ -1,5 +1,4 @@
 use ruff_db::PythonFile;
-use ruff_db::QueryDb;
 use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::find_node::covering_node;
@@ -22,7 +21,7 @@ use crate::scope::{FileScopeId, ScopeId};
 use crate::symbol::ScopedSymbolId;
 use crate::unpack::{Unpack, UnpackPosition};
 use crate::use_def::BindingWithConstraintsIterator;
-use crate::{Program, SemanticIndex};
+use crate::{Db, Program, SemanticIndex};
 
 /// A definition of a place.
 ///
@@ -64,7 +63,7 @@ impl get_size2::GetSize for Definition<'_> {}
 
 impl<'db> Definition<'db> {
     pub(crate) fn new(
-        db: &'db QueryDb,
+        db: &'db Db,
         scope_id: ScopeId<'db>,
         place: ScopedPlaceId,
         kind: DefinitionKind<'db>,
@@ -78,35 +77,35 @@ impl<'db> Definition<'db> {
         )
     }
 
-    pub fn scope(self, db: &'db QueryDb) -> ScopeId<'db> {
+    pub fn scope(self, db: &'db Db) -> ScopeId<'db> {
         self.scope_id(db)
     }
 
-    pub fn file(self, db: &'db QueryDb) -> File {
+    pub fn file(self, db: &'db Db) -> File {
         self.scope_id(db).file(db)
     }
 
-    pub fn python_file(self, db: &'db QueryDb) -> PythonFile<'db> {
+    pub fn python_file(self, db: &'db Db) -> PythonFile<'db> {
         self.scope_id(db).python_file(db)
     }
 
-    pub fn program_file(self, db: &'db QueryDb) -> ProgramFile<'db> {
+    pub fn program_file(self, db: &'db Db) -> ProgramFile<'db> {
         self.scope_id(db).program_file(db)
     }
 
-    pub fn program(self, db: &'db QueryDb) -> Program<'db> {
+    pub fn program(self, db: &'db Db) -> Program<'db> {
         self.scope_id(db).program(db)
     }
 
-    pub fn file_scope(self, db: &'db QueryDb) -> FileScopeId {
+    pub fn file_scope(self, db: &'db Db) -> FileScopeId {
         self.scope_id(db).file_scope_id(db)
     }
 
-    pub fn place(self, db: &'db QueryDb) -> ScopedPlaceId {
+    pub fn place(self, db: &'db Db) -> ScopedPlaceId {
         self.place_info(db).place()
     }
 
-    pub fn is_reexported(self, db: &'db QueryDb) -> bool {
+    pub fn is_reexported(self, db: &'db Db) -> bool {
         self.place_info(db).is_reexported()
     }
 
@@ -114,7 +113,7 @@ impl<'db> Definition<'db> {
     ///
     /// Recover the guard from the syntax when needed, since the reachability constraint
     /// only records the outcome for the configured environment.
-    pub fn has_folded_environment_guard(self, db: &'db QueryDb, module: &ParsedModuleRef) -> bool {
+    pub fn has_folded_environment_guard(self, db: &'db Db, module: &ParsedModuleRef) -> bool {
         let file = self.file(db);
         if !file.path(db).is_vendored_path() || !file.is_stub(db) {
             return false;
@@ -139,16 +138,16 @@ impl<'db> Definition<'db> {
             })
     }
 
-    pub fn full_range(self, db: &'db QueryDb, module: &ParsedModuleRef) -> FileRange {
+    pub fn full_range(self, db: &'db Db, module: &ParsedModuleRef) -> FileRange {
         FileRange::new(self.file(db), self.kind(db).full_range(module))
     }
 
-    pub fn focus_range(self, db: &'db QueryDb, module: &ParsedModuleRef) -> FileRange {
+    pub fn focus_range(self, db: &'db Db, module: &ParsedModuleRef) -> FileRange {
         FileRange::new(self.file(db), self.kind(db).target_range(module))
     }
 
     /// Returns the name of the item being defined, if applicable.
-    pub fn name(self, db: &'db QueryDb) -> Option<String> {
+    pub fn name(self, db: &'db Db) -> Option<String> {
         let module = parsed_module(db, self.python_file(db)).load(db);
         let kind = self.kind(db);
         match kind {
@@ -184,7 +183,7 @@ impl<'db> Definition<'db> {
     /// Extract a docstring from this definition, if applicable.
     /// This method returns a docstring for function, class, and attribute definitions.
     /// The docstring is extracted from the first statement in the body if it's a string literal.
-    pub fn docstring(self, db: &'db QueryDb) -> Option<String> {
+    pub fn docstring(self, db: &'db Db) -> Option<String> {
         let module = parsed_module(db, self.python_file(db)).load(db);
         let kind = self.kind(db);
 
@@ -1677,7 +1676,7 @@ impl NestedBindingsDefinitionKind {
     /// Use [`Self::visible_binding_sources`] when resolving the binding in a particular scope.
     fn binding_sources<'index, 'db>(
         &'index self,
-        db: &'db QueryDb,
+        db: &'db Db,
         index: &'index SemanticIndex<'db>,
     ) -> impl Iterator<Item = (bool, BindingWithConstraintsIterator<'index, 'db>)> + 'index {
         self.nested_declarations
@@ -1720,7 +1719,7 @@ impl NestedBindingsDefinitionKind {
     /// own bindings.
     pub fn visible_binding_sources<'index, 'db>(
         &'index self,
-        db: &'db QueryDb,
+        db: &'db Db,
         index: &'index SemanticIndex<'db>,
         scope: FileScopeId,
     ) -> impl Iterator<Item = BindingWithConstraintsIterator<'index, 'db>> + 'index {

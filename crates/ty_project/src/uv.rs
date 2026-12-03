@@ -1,7 +1,5 @@
 //! Runs uv commands and coordinates project and script environments.
 
-use ruff_db::Db as _;
-use ruff_db::QueryDb;
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::system::System;
 use ruff_ranged_value::{RangedValue, ValueSource};
@@ -68,7 +66,7 @@ impl Combine for UseUv {
 
 /// Explain why ty tried to run uv, using the setting's current source and range.
 pub(crate) fn add_uv_setting_info<T>(
-    db: &QueryDb,
+    db: &ty_python_semantic::Db,
     diagnostic: &mut Diagnostic,
     setting: &RangedValue<T>,
     option: &str,

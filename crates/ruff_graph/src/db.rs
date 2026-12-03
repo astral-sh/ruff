@@ -1,10 +1,7 @@
 use anyhow::{Context, Result};
 use std::panic::RefUnwindSafe;
-use std::sync::Arc;
 use zip::CompressionMethod;
 
-use ruff_db::Db as SourceDb;
-use ruff_db::files::Files;
 use ruff_db::system::{System, SystemPathBuf};
 use ruff_db::vendored::{VendoredFileSystem, VendoredFileSystemBuilder};
 use ty_module_resolver::{FallibleStrategy, SearchPathSettings, SearchPaths};
@@ -17,16 +14,10 @@ static EMPTY_VENDORED: std::sync::LazyLock<VendoredFileSystem> = std::sync::Lazy
 });
 
 #[salsa::db]
-#[derive(Clone, ref_cast::RefCast)]
-pub struct ModuleDb {
-    db: ruff_db::QueryDb,
-}
 #[derive(Clone)]
-struct ModuleDbState {
-    files: Files,
-    system: Arc<dyn System + Send + Sync + RefUnwindSafe>,
+pub struct ModuleDb {
+    base: ruff_db::Db,
 }
-ruff_db::query_database!(ModuleDb, ModuleDbState);
 
 impl ModuleDb {
     /// Initialize a [`ModuleDb`] for the given system.
@@ -34,13 +25,9 @@ impl ModuleDb {
     where
         S: System + 'static + Send + Sync + RefUnwindSafe,
     {
-        Self::from_state(
-            salsa::Storage::new(None),
-            ModuleDbState {
-                files: Files::default(),
-                system: Arc::new(system),
-            },
-        )
+        Self {
+            base: ruff_db::Db::new(salsa::Storage::new(None), system, EMPTY_VENDORED.clone()),
+        }
     }
 }
 
@@ -65,19 +52,3 @@ pub fn resolve_search_paths(
         .to_search_paths(system, &EMPTY_VENDORED, &FallibleStrategy)
         .context("Invalid search path settings")
 }
-
-impl SourceDb for ModuleDb {
-    fn vendored(&self) -> &VendoredFileSystem {
-        &EMPTY_VENDORED
-    }
-
-    fn system(&self) -> &dyn System {
-        &*self.data().system
-    }
-
-    fn files(&self) -> &Files {
-        &self.data().files
-    }
-}
-
-impl ty_module_resolver::Db for ModuleDb {}

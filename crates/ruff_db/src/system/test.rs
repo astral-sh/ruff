@@ -254,7 +254,7 @@ impl WritableSystem for TestSystem {
 /// File mutation helpers for databases, intended for tests.
 ///
 /// Operations return an error when the database's system does not support writing.
-pub trait DbWithWritableSystem: Db + Sized + std::ops::DerefMut<Target = crate::QueryDb> {
+pub trait DbWithWritableSystem: salsa::InheritsDb<Db> {
     /// Returns the writable system, or an error if writing is unsupported.
     fn writable_system(&self) -> Result<&dyn WritableSystem>;
 
@@ -263,7 +263,7 @@ pub trait DbWithWritableSystem: Db + Sized + std::ops::DerefMut<Target = crate::
         let path = path.as_ref();
         match self.writable_system()?.write_file(path, content.as_ref()) {
             Ok(()) => {
-                File::sync_path(self, path);
+                File::sync_path(self.parent_mut(), path);
                 Ok(())
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -271,11 +271,11 @@ pub trait DbWithWritableSystem: Db + Sized + std::ops::DerefMut<Target = crate::
                     self.writable_system()?.create_directory_all(parent)?;
 
                     for ancestor in parent.ancestors() {
-                        File::sync_path(self, ancestor);
+                        File::sync_path(self.parent_mut(), ancestor);
                     }
 
                     self.writable_system()?.write_file(path, content.as_ref())?;
-                    File::sync_path(self, path);
+                    File::sync_path(self.parent_mut(), path);
 
                     Ok(())
                 } else {
@@ -310,7 +310,7 @@ pub trait DbWithWritableSystem: Db + Sized + std::ops::DerefMut<Target = crate::
     fn remove_file(&mut self, path: impl AsRef<SystemPath>) -> Result<()> {
         let path = path.as_ref();
         self.writable_system()?.remove_file(path)?;
-        File::sync_path(self, path);
+        File::sync_path(self.parent_mut(), path);
         Ok(())
     }
 }
@@ -318,10 +318,18 @@ pub trait DbWithWritableSystem: Db + Sized + std::ops::DerefMut<Target = crate::
 /// Extension trait for databases that use [`TestSystem`].
 ///
 /// Provides various helper function that ease testing.
-pub trait DbWithTestSystem: Db + Sized + std::ops::DerefMut<Target = crate::QueryDb> {
-    fn test_system(&self) -> &TestSystem;
+pub trait DbWithTestSystem: salsa::InheritsDb<Db> {
+    fn test_system(&self) -> &TestSystem {
+        self.parent().system().as_any().downcast_ref().unwrap()
+    }
 
-    fn test_system_mut(&mut self) -> &mut TestSystem;
+    fn test_system_mut(&mut self) -> &mut TestSystem {
+        self.parent_mut()
+            .system_mut()
+            .as_any_mut()
+            .downcast_mut()
+            .unwrap()
+    }
 
     /// Writes the content of the given virtual file.
     ///
@@ -359,12 +367,14 @@ pub trait DbWithTestSystem: Db + Sized + std::ops::DerefMut<Target = crate::Quer
     }
 }
 
-impl<T> DbWithWritableSystem for T
-where
-    T: DbWithTestSystem,
-{
+impl<T: salsa::InheritsDb<Db>> DbWithWritableSystem for T {
     fn writable_system(&self) -> Result<&dyn WritableSystem> {
-        Ok(self.test_system())
+        self.parent().system().as_writable().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "The system does not support writing files",
+            )
+        })
     }
 }
 

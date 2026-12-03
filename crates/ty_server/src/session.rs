@@ -1,6 +1,5 @@
 //! Data model, state management, and configuration resolution.
 
-use ruff_db::QueryDb;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::{Deref, DerefMut};
 use std::panic::RefUnwindSafe;
@@ -18,7 +17,6 @@ use lsp_types::{
     UnregistrationRequest, WorkspaceDiagnosticRequest,
 };
 use lsp_types::{ExitNotification, Notification};
-use ruff_db::Db;
 use ruff_db::files::{File, system_path_to_file, vendored_path_to_file};
 use ruff_db::system::{System, SystemPath, SystemPathBuf, SystemVirtualPath};
 use ruff_python_ast::PySourceType;
@@ -26,7 +24,7 @@ use ty_combine::Combine;
 use ty_project::metadata::Options;
 use ty_project::watch::{ChangeEvent, DeletedKind};
 use ty_project::{
-    ChangeResult, Db as _, ProjectDatabase, ProjectMetadata, ProjectReloadResult,
+    ChangeResult, ProjectDatabase, ProjectMetadata, ProjectReloadResult,
     ScriptEnvironmentAvailability, UvSyncChanges, UvWorkspace,
 };
 
@@ -2016,7 +2014,7 @@ impl OpenDocumentHandle {
     /// It returns [`None`] for the following cases:
     /// - For virtual file, if it's not yet opened
     /// - For regular file, if it does not exists or is a directory
-    pub(crate) fn notebook_or_file(&self, db: &QueryDb) -> Option<File> {
+    pub(crate) fn notebook_or_file(&self, db: &ty_project::ProjectDatabase) -> Option<File> {
         match &self.notebook_or_file_path() {
             AnySystemPath::System(path) => system_path_to_file(db, path).ok(),
             AnySystemPath::SystemVirtual(virtual_path) => db

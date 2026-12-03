@@ -1,5 +1,4 @@
-use crate::platform::PythonPlatform;
-use ruff_db::QueryDb;
+use crate::{Db, platform::PythonPlatform};
 
 use std::fmt;
 
@@ -28,7 +27,7 @@ impl get_size2::GetSize for Program<'_> {}
 
 impl<'db> Program<'db> {
     /// Creates a program from settings whose search roots have already been registered.
-    pub fn from_settings(db: &'db QueryDb, settings: &ProgramSettings) -> Self {
+    pub fn from_settings(db: &'db Db, settings: &ProgramSettings) -> Self {
         let ProgramSettings {
             python_version,
             python_platform,
@@ -41,19 +40,19 @@ impl<'db> Program<'db> {
         Program::new(db, python_platform, resolver_environment)
     }
 
-    pub fn python_version(self, db: &'db QueryDb) -> PythonVersion {
+    pub fn python_version(self, db: &'db Db) -> PythonVersion {
         self.resolver_environment(db).python_version(db)
     }
 
-    pub fn search_paths(self, db: &'db QueryDb) -> &'db SearchPaths {
+    pub fn search_paths(self, db: &'db Db) -> &'db SearchPaths {
         self.resolver_environment(db).search_paths(db)
     }
 
-    pub fn program_file(self, db: &'db QueryDb, file: File) -> ProgramFile<'db> {
+    pub fn program_file(self, db: &'db Db, file: File) -> ProgramFile<'db> {
         ProgramFile::new(db, file, self)
     }
 
-    pub fn custom_stdlib_search_path(self, db: &'db QueryDb) -> Option<&'db SystemPath> {
+    pub fn custom_stdlib_search_path(self, db: &'db Db) -> Option<&'db SystemPath> {
         self.search_paths(db).custom_stdlib()
     }
 }

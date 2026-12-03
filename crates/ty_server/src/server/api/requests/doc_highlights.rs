@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use lsp_types::DocumentHighlightRequest;
 use lsp_types::{DocumentHighlight, DocumentHighlightKind, DocumentHighlightParams, Uri};
 use ty_ide::{ReferenceKind, document_highlights};
-use ty_project::{ProjectDatabase, SemanticDb as _};
+use ty_project::ProjectDatabase;
 
 use crate::document::{PositionExt, RangeConverter, cell_content_range};
 use crate::server::api::traits::{

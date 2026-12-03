@@ -1,7 +1,6 @@
 //! Match [`Diagnostic`]s against assertions and produce test failure
 //! messages for any mismatches.
 
-use ruff_db::QueryDb;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::ops::Range;
@@ -9,6 +8,7 @@ use std::sync::LazyLock;
 
 use colored::Colorize;
 use path_slash::PathExt;
+use ruff_db::Db;
 use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId};
 use ruff_db::files::File;
@@ -93,7 +93,7 @@ struct LineFailures {
 }
 
 pub fn match_file(
-    db: &QueryDb,
+    db: &Db,
     file: File,
     python_version: PythonVersion,
     diagnostics: &[Diagnostic],
@@ -319,7 +319,7 @@ struct Matcher {
 }
 
 impl Matcher {
-    fn from_file(db: &QueryDb, file: File, options: RunOptions) -> Self {
+    fn from_file(db: &Db, file: File, options: RunOptions) -> Self {
         Self {
             line_index: line_index(db, file),
             source: source_text(db, file),

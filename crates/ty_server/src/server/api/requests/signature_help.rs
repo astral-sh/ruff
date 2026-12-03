@@ -12,7 +12,7 @@ use lsp_types::{
     SignatureHelpParams, SignatureInformation, Uri,
 };
 use ty_ide::{MarkupKind, signature_help};
-use ty_project::{ProjectDatabase, SemanticDb as _};
+use ty_project::ProjectDatabase;
 
 pub(crate) struct SignatureHelpRequestHandler;
 

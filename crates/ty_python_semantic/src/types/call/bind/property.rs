@@ -1,17 +1,17 @@
 use super::{Bindings, ConstructorCallableKind};
+use crate::db::Db;
 use crate::types::call::CallArguments;
 use crate::types::{
     ClassBase, KnownClass, MemberLookupPolicy, ProgramEnvironment, PropertyInstanceType, Type,
     is_property_method,
 };
 use itertools::Itertools;
-use ruff_db::QueryDb;
 
 impl<'db> Bindings<'db> {
     /// Retains the accessors and nominal class when the property initializer is inherited.
     pub(super) fn evaluate_property_calls(
         &mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         call_arguments: &CallArguments<'_, 'db>,
     ) {

@@ -1,10 +1,10 @@
 use crate::ProgramEnvironment;
-use ruff_db::QueryDb;
 use ruff_db::{diagnostic::Span, parsed::parsed_module};
 use ruff_python_ast::{PythonVersion, name::Name};
 use ruff_text_size::TextRange;
 
 use crate::{
+    Db,
     place::{Place, PlaceAndQualifiers},
     types::{
         BindingContext, BoundTypeVarInstance, ClassBase, ClassLiteral, ClassType, GenericContext,
@@ -28,7 +28,7 @@ use ty_python_core::{definition::Definition, scope::ScopeId};
 /// The `inherited_generic_context` parameter is used for declarative namedtuples to preserve
 /// generic context in the synthesized `__new__` signature.
 pub(super) fn synthesize_namedtuple_class_member<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     name: &str,
     class: ClassType<'db>,
@@ -173,7 +173,7 @@ impl get_size2::GetSize for DynamicNamedTupleLiteral<'_> {}
 impl<'db> DynamicNamedTupleLiteral<'db> {
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -190,7 +190,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
 #[salsa::tracked]
 impl<'db> DynamicNamedTupleLiteral<'db> {
     /// Returns the definition where this namedtuple is created, if it was assigned to a variable.
-    pub(crate) fn definition(self, db: &'db QueryDb) -> Option<Definition<'db>> {
+    pub(crate) fn definition(self, db: &'db Db) -> Option<Definition<'db>> {
         match self.anchor(db) {
             DynamicNamedTupleAnchor::CollectionsDefinition { definition, .. }
             | DynamicNamedTupleAnchor::TypingDefinition(definition) => Some(*definition),
@@ -199,7 +199,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
     }
 
     /// Returns the scope in which this dynamic class was created.
-    pub(crate) fn scope(self, db: &'db QueryDb) -> ScopeId<'db> {
+    pub(crate) fn scope(self, db: &'db Db) -> ScopeId<'db> {
         match self.anchor(db) {
             DynamicNamedTupleAnchor::CollectionsDefinition { definition, .. }
             | DynamicNamedTupleAnchor::TypingDefinition(definition) => definition.scope(db),
@@ -208,12 +208,12 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
     }
 
     /// Returns an instance type for this dynamic namedtuple.
-    fn to_instance(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn to_instance(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         Type::instance(db, env, ClassType::NonGeneric(self.into()))
     }
 
     /// Returns the range of the namedtuple call expression.
-    pub(crate) fn header_range(self, db: &'db QueryDb) -> TextRange {
+    pub(crate) fn header_range(self, db: &'db Db) -> TextRange {
         let anchor = match self.anchor(db) {
             DynamicNamedTupleAnchor::CollectionsDefinition { definition, .. }
             | DynamicNamedTupleAnchor::TypingDefinition(definition) => {
@@ -227,7 +227,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
     }
 
     /// Returns a [`Span`] pointing to the namedtuple call expression.
-    pub(super) fn header_span(self, db: &'db QueryDb) -> Span {
+    pub(super) fn header_span(self, db: &'db Db) -> Span {
         Span::from(self.scope(db).file(db)).with_range(self.header_range(db))
     }
 
@@ -255,7 +255,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
             ClassType::NonGeneric(ClassLiteral::DynamicNamedTuple(self_)),
         ),
     )]
-    pub(crate) fn mro(self, db: &'db QueryDb) -> Mro<'db> {
+    pub(crate) fn mro(self, db: &'db Db) -> Mro<'db> {
         let env = ProgramEnvironment::from_scope(self.scope(db));
         let self_base = ClassBase::Class(ClassType::NonGeneric(self.into()));
         let tuple_class = self.tuple_base_class(db, &env);
@@ -267,7 +267,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
     /// Returns the metaclass of this namedtuple.
     ///
     /// Namedtuples always have `type` as their metaclass.
-    pub(crate) fn metaclass(self, db: &'db QueryDb) -> Type<'db> {
+    pub(crate) fn metaclass(self, db: &'db Db) -> Type<'db> {
         let env = ProgramEnvironment::from_scope(self.scope(db));
         KnownClass::Type.to_class_literal(db, &env)
     }
@@ -277,7 +277,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
     /// For example, `namedtuple("Point", [("x", int), ("y", int)])` inherits from `tuple[int, int]`.
     pub(crate) fn tuple_base_class(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> ClassType<'db> {
         // If fields are unknown, return `tuple[Unknown, ...]` to avoid false positives
@@ -294,7 +294,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
     ///
     /// `NamedTuple` fields are exposed via synthesized descriptors on the class rather than
     /// instance attributes. If fields are unknown (dynamic), return `Any` for any attribute.
-    pub(super) fn own_instance_member(self, db: &'db QueryDb, _name: &str) -> Member<'db> {
+    pub(super) fn own_instance_member(self, db: &'db Db, _name: &str) -> Member<'db> {
         if !self.has_known_fields(db) {
             return Member::definitely_declared(Type::any());
         }
@@ -305,7 +305,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
     /// Look up an instance member by name (including superclasses).
     pub(crate) fn instance_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
@@ -322,7 +322,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
     /// Look up a class-level member by name.
     pub(crate) fn class_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -352,7 +352,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
     ///
     /// This only checks synthesized members and field properties, without falling
     /// back to tuple or other base classes.
-    pub(super) fn own_class_member(self, db: &'db QueryDb, name: &str) -> Member<'db> {
+    pub(super) fn own_class_member(self, db: &'db Db, name: &str) -> Member<'db> {
         let env = ProgramEnvironment::from_scope(self.scope(db));
         // Handle synthesized namedtuple attributes.
         if let Some(ty) = self.synthesized_class_member(db, &env, name) {
@@ -372,7 +372,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
     /// Generate synthesized class members for namedtuples.
     fn synthesized_class_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> Option<Type<'db>> {
@@ -441,14 +441,14 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
         }
     }
 
-    fn spec(self, db: &'db QueryDb) -> NamedTupleSpec<'db> {
+    fn spec(self, db: &'db Db) -> NamedTupleSpec<'db> {
         #[salsa::tracked(
             returns(copy),
             cycle_initial=|db, _, _, _| NamedTupleSpec::unknown(db),
             heap_size=ruff_memory_usage::heap_size
         )]
         fn deferred_spec<'db>(
-            db: &'db QueryDb,
+            db: &'db Db,
             class: DynamicNamedTupleLiteral<'db>,
         ) -> NamedTupleSpec<'db> {
             let definition = class
@@ -475,16 +475,16 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
         }
     }
 
-    fn fields(self, db: &'db QueryDb) -> &'db [NamedTupleField<'db>] {
+    fn fields(self, db: &'db Db) -> &'db [NamedTupleField<'db>] {
         self.spec(db).fields(db)
     }
 
     /// Returns the field declared directly on this dynamic named tuple, if any.
-    pub(crate) fn field(self, db: &'db QueryDb, name: &Name) -> Option<&'db NamedTupleField<'db>> {
+    pub(crate) fn field(self, db: &'db Db, name: &Name) -> Option<&'db NamedTupleField<'db>> {
         self.fields(db).iter().find(|field| field.name == *name)
     }
 
-    pub(super) fn has_known_fields(self, db: &'db QueryDb) -> bool {
+    pub(super) fn has_known_fields(self, db: &'db Db) -> bool {
         self.spec(db).has_known_fields(db)
     }
 }
@@ -549,7 +549,7 @@ pub enum DynamicNamedTupleAnchor<'db> {
 impl<'db> DynamicNamedTupleAnchor<'db> {
     fn recursive_type_normalized_impl(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -586,18 +586,18 @@ pub struct NamedTupleSpec<'db> {
 
 impl<'db> NamedTupleSpec<'db> {
     /// Create a [`NamedTupleSpec`] with the given fields.
-    pub(crate) fn known(db: &'db QueryDb, fields: Box<[NamedTupleField<'db>]>) -> Self {
+    pub(crate) fn known(db: &'db Db, fields: Box<[NamedTupleField<'db>]>) -> Self {
         Self::new(db, fields, true)
     }
 
     /// Create a [`NamedTupleSpec`] that indicates a namedtuple class has unknown fields.
-    pub(crate) fn unknown(db: &'db QueryDb) -> Self {
+    pub(crate) fn unknown(db: &'db Db) -> Self {
         Self::new(db, Box::default(), false)
     }
 
     pub(crate) fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -636,7 +636,7 @@ impl<'db> NamedTupleSpec<'db> {
 impl get_size2::GetSize for NamedTupleSpec<'_> {}
 
 /// Create a property type for a namedtuple field.
-fn create_field_property<'db>(db: &'db QueryDb, field_ty: Type<'db>) -> Type<'db> {
+fn create_field_property<'db>(db: &'db Db, field_ty: Type<'db>) -> Type<'db> {
     let property_getter_signature = Signature::new(
         Parameters::standard([Parameter::positional_only(Some(Name::new_static("self")))]),
         field_ty,

@@ -1,10 +1,10 @@
-use ruff_db::QueryDb;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
 use ty_python_core::place::{PlaceExpr, ScopedPlaceId};
 use ty_python_core::scope::{FileScopeId, NodeWithScopeRef, ScopeId};
 use ty_python_core::{ProgramFile, SemanticIndex, semantic_index};
 
+use crate::Db;
 use crate::types::ClassLiteral;
 use crate::types::infer::{
     infer_definition_types, nearest_enclosing_function, original_class_type,
@@ -13,7 +13,7 @@ use crate::types::infer::{
 /// Returns whether a variable annotation is allowed on this assignment target.
 /// Names and attributes of an implicit method receiver (such as `self.x` or `cls.x`) can
 /// introduce a declaration.
-pub fn is_valid_annotation_target(db: &QueryDb, file: ProgramFile, target: &ast::Expr) -> bool {
+pub fn is_valid_annotation_target(db: &Db, file: ProgramFile, target: &ast::Expr) -> bool {
     let ast::Expr::Attribute(attribute) = target else {
         return target.is_name_expr();
     };
@@ -33,7 +33,7 @@ pub fn is_valid_annotation_target(db: &QueryDb, file: ProgramFile, target: &ast:
 
 /// Whether this method can initialize a `Final` instance attribute of its defining class.
 pub(super) fn is_final_attribute_initializer(
-    db: &QueryDb,
+    db: &Db,
     index: &SemanticIndex,
     method: &ast::StmtFunctionDef,
 ) -> bool {
@@ -55,7 +55,7 @@ pub(super) fn is_final_attribute_initializer(
 /// parameter is visible through any intervening scopes. Static methods also have a first
 /// parameter, so check whether the enclosing function has an implicit receiver.
 pub(super) fn is_instance_attribute_assignment(
-    db: &QueryDb,
+    db: &Db,
     index: &SemanticIndex,
     scope: ScopeId,
     target: &ast::ExprAttribute,
@@ -84,7 +84,7 @@ pub(super) fn is_instance_attribute_assignment(
 ///             self.attribute = 1
 /// ```
 pub(super) fn receiver_method_scope(
-    db: &QueryDb,
+    db: &Db,
     index: &SemanticIndex,
     scope: ScopeId,
     receiver: &ast::ExprName,

@@ -80,10 +80,7 @@
 //!
 //! The above terms are used consistently throughout this module.
 
-use ruff_db::Db as _;
-use ruff_db::QueryDb;
 use std::borrow::Cow;
-use ty_python_semantic::Db as _;
 
 use crate::RangedValue;
 use itertools::Itertools;
@@ -160,7 +157,7 @@ use ty_python_semantic::{DefinitionResolution, HasType, SemanticModel};
 ///
 /// In the import from `facade`, `old` may or may not refer to the renamed module, so it is left
 /// unchanged. The import becomes `from facade import another, old`.
-pub fn will_rename_files(db: &QueryDb, renames: &[FileRename]) -> Vec<FileRenameEdit> {
+pub fn will_rename_files(db: &Db, renames: &[FileRename]) -> Vec<FileRenameEdit> {
     let module_name_changes = ModuleNameChanges::new(db, renames);
     if module_name_changes.is_empty() {
         return Vec::new();
@@ -204,7 +201,7 @@ struct ModuleNameChanges<'db> {
 }
 
 impl<'db> ModuleNameChanges<'db> {
-    fn new(db: &'db QueryDb, renames: &[FileRename]) -> Self {
+    fn new(db: &'db Db, renames: &[FileRename]) -> Self {
         let module_renames = validate_renames(db, renames);
         let has_package_renames = module_renames
             .values()
@@ -333,7 +330,7 @@ impl PackageRename {
 /// accounting for explicit aliases and re-exports. A rejected imported name edit leaves its bound
 /// name unchanged.
 fn edits_for_file(
-    db: &QueryDb,
+    db: &Db,
     file: File,
     module_name_changes: &ModuleNameChanges<'_>,
 ) -> Vec<FileRenameEdit> {
@@ -573,7 +570,7 @@ struct ImportStatementChanges<'db> {
 ///
 /// Bound name analysis follows re-exports and is cached by import definition.
 struct ImportAnalyzer<'db> {
-    db: &'db QueryDb,
+    db: &'db Db,
     module_name_changes: &'db ModuleNameChanges<'db>,
     bound_name_decisions_by_import: FxHashMap<Definition<'db>, EditDecision>,
     import_definitions_in_progress: FxHashSet<Definition<'db>>,
@@ -581,7 +578,7 @@ struct ImportAnalyzer<'db> {
 }
 
 impl<'db> ImportAnalyzer<'db> {
-    fn new(db: &'db QueryDb, module_name_changes: &'db ModuleNameChanges<'db>) -> Self {
+    fn new(db: &'db Db, module_name_changes: &'db ModuleNameChanges<'db>) -> Self {
         Self {
             db,
             module_name_changes,
@@ -878,7 +875,7 @@ impl<'db> ImportAnalyzer<'db> {
 /// For module references through attributes, the visitor uses module types and, when the receiver
 /// defines the attribute, [`ImportAnalyzer`] to decide whether and how to edit it.
 struct ModuleReferenceVisitor<'a, 'db> {
-    db: &'db QueryDb,
+    db: &'db Db,
     model: &'a SemanticModel<'db>,
     source: &'a str,
     bound_name_changes: &'a BoundNameChanges<'db>,
@@ -888,7 +885,7 @@ struct ModuleReferenceVisitor<'a, 'db> {
 
 impl<'a, 'db> ModuleReferenceVisitor<'a, 'db> {
     fn new(
-        db: &'db QueryDb,
+        db: &'db Db,
         model: &'a SemanticModel<'db>,
         source: &'a str,
         bound_name_changes: &'a BoundNameChanges<'db>,
@@ -1148,7 +1145,7 @@ impl EditDecision {
 
 /// Returns the module name mappings for supported renames in a batch.
 fn validate_renames<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     renames: &[FileRename],
 ) -> FxHashMap<&'db ModuleName, ModuleRename> {
     let mut module_renames = FxHashMap::default();
@@ -1203,7 +1200,7 @@ fn validate_renames<'db>(
 
 /// Maps a supported file rename to distinct old and new module names.
 fn validate_file_rename<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     file: File,
     old_path: &SystemPath,
     new_path: &SystemPath,
@@ -1251,7 +1248,7 @@ fn validate_file_rename<'db>(
 
 /// Maps a supported package rename to its preferred old and new module names.
 fn validate_package_rename<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     old_directory: &SystemPath,
     new_directory: &SystemPath,
 ) -> Option<(&'db ModuleName, PackageRename)> {
@@ -1299,7 +1296,7 @@ fn validate_package_rename<'db>(
 
 /// Derives a package name from the first applicable search path, preserving the directory's
 /// basename.
-fn package_name_for_directory(db: &QueryDb, directory: &SystemPath) -> Option<ModuleName> {
+fn package_name_for_directory(db: &Db, directory: &SystemPath) -> Option<ModuleName> {
     let basename = directory.file_name()?;
 
     for search_path in search_paths(db, resolver_environment(db), ModuleResolveMode::Typing)
@@ -1327,12 +1324,12 @@ fn package_name_for_directory(db: &QueryDb, directory: &SystemPath) -> Option<Mo
 }
 
 /// Derives a module name from the first applicable search path, without requiring the path to exist.
-fn module_name_for_path(db: &QueryDb, path: &SystemPath) -> Option<ModuleName> {
+fn module_name_for_path(db: &Db, path: &SystemPath) -> Option<ModuleName> {
     module_names_for_path(db, path).next()
 }
 
 fn module_names_for_path<'a>(
-    db: &'a QueryDb,
+    db: &'a Db,
     path: &'a SystemPath,
 ) -> impl Iterator<Item = ModuleName> + 'a {
     search_paths(db, resolver_environment(db), ModuleResolveMode::Typing)
@@ -1342,7 +1339,7 @@ fn module_names_for_path<'a>(
 
 /// Locates a renamed module, preferring its runtime implementation over its typing definition.
 fn resolve_module_for_rename<'db>(
-    db: &'db QueryDb,
+    db: &'db ty_module_resolver::Db,
     resolver_environment: ResolverEnvironment<'db>,
     module_name: &ModuleName,
 ) -> Option<RenameTarget<'db>> {
@@ -1371,12 +1368,12 @@ impl RenameTarget<'_> {
     /// Returns the package's directories using the mode that selected this rename target.
     ///
     /// Returns `None` for single-file modules.
-    fn package_directories(&self, db: &QueryDb) -> Option<Vec<SystemPathBuf>> {
+    fn package_directories(&self, db: &ty_module_resolver::Db) -> Option<Vec<SystemPathBuf>> {
         self.module.package_directories(db, self.mode)
     }
 }
 
-fn resolver_environment(db: &QueryDb) -> ResolverEnvironment<'_> {
+fn resolver_environment(db: &Db) -> ResolverEnvironment<'_> {
     db.project().program(db).resolver_environment(db)
 }
 
@@ -1395,6 +1392,7 @@ fn resolved_module_for_node<'db, T: HasType>(
 mod tests {
     use super::*;
     use insta::assert_snapshot;
+
     use ruff_db::diagnostic::{
         Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, LintName, Severity,
     };

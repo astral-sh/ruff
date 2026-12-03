@@ -17,7 +17,6 @@ libfuzzer = ["libfuzzer-sys/link_libfuzzer"]
 cargo-fuzz = true
 
 [dependencies]
-ref-cast = "1"
 ruff_db = { path = "../crates/ruff_db" }
 ruff_linter = { path = "../crates/ruff_linter" }
 ruff_python_ast = { path = "../crates/ruff_python_ast" }
@@ -32,7 +31,7 @@ ty_vendored = { path = "../crates/ty_vendored" }
 ty_python_core = { path = "../crates/ty_python_core" }
 
 libfuzzer-sys = { git = "https://github.com/rust-fuzz/libfuzzer", default-features = false }
-salsa = { git = "https://github.com/salsa-rs/salsa", rev = "b0efa5d342fa02cdc05223f9f1cebaac77040ebb", default-features = false, features = [
+salsa = { git = "https://github.com/salsa-rs/salsa", rev = "9ff2b2f288db6b520fe54bbf749bcbcd906f4b1a", default-features = false, features = [
     "compact_str",
     "macros",
     "salsa_unstable",

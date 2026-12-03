@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use lsp_types::DefinitionRequest;
 use lsp_types::{DefinitionParams, DefinitionResponse, Uri};
 use ty_ide::goto_definition;
-use ty_project::{ProjectDatabase, SemanticDb as _};
+use ty_project::ProjectDatabase;
 
 use crate::document::{PositionExt, ToLink};
 use crate::server::api::traits::{

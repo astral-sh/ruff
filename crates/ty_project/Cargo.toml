@@ -16,7 +16,6 @@ license.workspace = true
 doctest = false
 
 [dependencies]
-ref-cast = { workspace = true }
 ruff_cache = { workspace = true }
 ruff_db = { workspace = true, features = ["cache", "serde"] }
 ruff_macros = { workspace = true }

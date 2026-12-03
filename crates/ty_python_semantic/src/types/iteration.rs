@@ -1,3 +1,4 @@
+use crate::Db;
 use crate::ProgramEnvironment;
 use crate::types::{
     AwaitError, Bindings, CallArguments, CallDunderError, KnownClass, LintDiagnosticGuard,
@@ -12,7 +13,6 @@ use crate::types::{
     tuple::{TupleSpec, TupleSpecBuilder},
 };
 use compact_str::ToCompactString;
-use ruff_db::QueryDb;
 use ruff_db::diagnostic::{Annotation, Span};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
@@ -26,7 +26,7 @@ use ty_python_core::{EvaluationMode, semantic_index};
 
 /// Points to a coroutine declaration that may have been intended to describe an async generator.
 pub(super) fn add_async_generator_stub_help<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     diagnostic: &mut LintDiagnosticGuard<'_, '_>,
     definition: Definition<'db>,
 ) {
@@ -59,7 +59,7 @@ pub(super) fn add_async_generator_stub_help<'db>(
 /// implementation can intentionally return an async iterator, which its caller must await.
 #[salsa::tracked]
 fn async_generator_stub_declaration<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     definition: Definition<'db>,
 ) -> Option<(Span, Name)> {
     let DefinitionKind::Function(function) = definition.kind(db) else {
@@ -113,7 +113,7 @@ fn iterable_factory_definition<'db>(
 /// The ordinary inferred container type remains unchanged. Set construction can remove duplicates,
 /// so these elements do not describe an iteration order or an exact length.
 pub(super) fn extract_literal_container_element_types<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     expression: &ast::Expr,
     expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
@@ -134,13 +134,13 @@ pub(super) fn extract_literal_container_element_types<'db>(
 /// List and tuple literals are expanded directly so we preserve precise element types, including
 /// recursively unpacking starred elements whose iterables are also fixed-length.
 pub(crate) fn extract_fixed_length_iterable_element_types<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     iterable: &ast::Expr,
     mut expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
 ) -> Option<Box<[Type<'db>]>> {
     fn extend_fixed_length_iterable<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         iterable: &ast::Expr,
         expression_type: &mut impl FnMut(&ast::Expr) -> Type<'db>,
@@ -188,7 +188,7 @@ impl<'db> Type<'db> {
     /// coroutine functions whose results need to be awaited before iteration.
     pub(super) fn coroutine_returning_async_iterable(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         let Type::NominalInstance(instance) = self else {
@@ -213,7 +213,7 @@ impl<'db> Type<'db> {
     /// For type checking, use [`try_iterate`](Self::try_iterate) instead.
     pub(super) fn iterate(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Cow<'db, TupleSpec<'db>> {
         self.try_iterate(db, env).unwrap_or_else(|err| {
@@ -231,7 +231,7 @@ impl<'db> Type<'db> {
     /// ```
     pub(super) fn try_iterate(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Result<Cow<'db, TupleSpec<'db>>, IterationError<'db>> {
         self.try_iterate_with_mode(db, env, EvaluationMode::Sync)
@@ -239,12 +239,12 @@ impl<'db> Type<'db> {
 
     pub(super) fn try_iterate_with_mode(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         mode: EvaluationMode,
     ) -> Result<Cow<'db, TupleSpec<'db>>, IterationError<'db>> {
         fn non_async_special_case<'db>(
-            db: &'db QueryDb,
+            db: &'db Db,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
         ) -> Option<Cow<'db, TupleSpec<'db>>> {
@@ -512,7 +512,7 @@ impl<'db> Type<'db> {
             heap_size=ruff_memory_usage::heap_size
         )]
         fn iteration_element_type<'db>(
-            db: &'db QueryDb,
+            db: &'db Db,
             program: ty_python_core::Program<'db>,
             iterable: Type<'db>,
         ) -> Option<Type<'db>> {
@@ -531,7 +531,7 @@ impl<'db> Type<'db> {
     /// Resolve synchronous iteration, including the fallback to `__getitem__`.
     fn try_iteration_element_type(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Result<Type<'db>, IterationError<'db>> {
         let mode = EvaluationMode::Sync;
@@ -697,7 +697,7 @@ pub(super) enum IterationError<'db> {
 impl<'db> IterationError<'db> {
     pub(super) fn fallback_element_type(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         self.element_type(db, env).unwrap_or(Type::unknown())
@@ -706,7 +706,7 @@ impl<'db> IterationError<'db> {
     /// Returns the element type if it is known, or `None` if the type is never iterable.
     pub(super) fn element_type(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         let return_type = |result: Result<Bindings<'db>, CallDunderError<'db>>| {
@@ -815,7 +815,7 @@ impl<'db> IterationError<'db> {
         /// A little helper type for emitting a diagnostic
         /// based on the variant of iteration error.
         struct Reporter<'env, 'a> {
-            db: &'a QueryDb,
+            db: &'a Db,
             env: &'env ProgramEnvironment<'a>,
             builder: LintDiagnosticGuardBuilder<'a, 'a>,
             iterable_type: Type<'a>,

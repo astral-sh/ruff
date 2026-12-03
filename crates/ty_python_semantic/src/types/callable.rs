@@ -1,10 +1,9 @@
 use crate::ProgramEnvironment;
-use ruff_db::QueryDb;
 use rustc_hash::FxHashSet;
 use smallvec::{SmallVec, smallvec_inline};
 
 use crate::{
-    FxOrderSet,
+    Db, FxOrderSet,
     place::Place,
     types::{
         ApplyTypeMappingVisitor, BoundTypeVarInstance, ClassType, FindLegacyTypeVarsVisitor,
@@ -23,7 +22,7 @@ use crate::{
 use ty_python_core::definition::Definition;
 
 impl<'db> Type<'db> {
-    pub(super) fn function_like_kind(self, db: &'db QueryDb) -> Option<CallableTypeKind> {
+    pub(super) fn function_like_kind(self, db: &'db Db) -> Option<CallableTypeKind> {
         match self {
             Type::FunctionLiteral(function) => Some(function.callable_type_kind(db)),
             Type::Callable(callable) if callable.is_method_like(db) => Some(callable.kind(db)),
@@ -37,7 +36,7 @@ impl<'db> Type<'db> {
         }
     }
 
-    pub(super) fn is_function_like(self, db: &'db QueryDb) -> bool {
+    pub(super) fn is_function_like(self, db: &'db Db) -> bool {
         match self {
             Type::Union(union) => union.elements(db).iter().all(|ty| ty.is_function_like(db)),
             Type::TypeAlias(alias) => alias.value_type(db).is_function_like(db),
@@ -46,7 +45,7 @@ impl<'db> Type<'db> {
     }
 
     /// Returns the function exposed by descriptor access or a bound method's `__func__`.
-    pub(super) fn underlying_function(self, db: &'db QueryDb) -> Type<'db> {
+    pub(super) fn underlying_function(self, db: &'db Db) -> Type<'db> {
         match self {
             Type::FunctionLiteral(function) => {
                 Type::FunctionLiteral(function.underlying_function(db))
@@ -66,7 +65,7 @@ impl<'db> Type<'db> {
     /// `__get__` methods.
     pub(super) fn function_like_dunder_get(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         instance: Option<Type<'db>>,
         owner: Option<Type<'db>>,
@@ -125,7 +124,7 @@ impl<'db> Type<'db> {
     /// have the same attributes as function-like callables).
     pub(super) fn method_shadowing_contract(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         receiver: Type<'db>,
     ) -> Option<Type<'db>> {
@@ -151,29 +150,26 @@ impl<'db> Type<'db> {
     }
 
     /// Create a callable type with a single non-overloaded signature.
-    pub(crate) fn single_callable(db: &'db QueryDb, signature: Signature<'db>) -> Type<'db> {
+    pub(crate) fn single_callable(db: &'db Db, signature: Signature<'db>) -> Type<'db> {
         Type::Callable(CallableType::single(db, signature))
     }
 
     /// Create a non-overloaded, function-like callable type with a single signature.
     ///
     /// A function-like callable will bind `self` when accessed as an attribute on an instance.
-    pub(crate) fn function_like_callable(db: &'db QueryDb, signature: Signature<'db>) -> Type<'db> {
+    pub(crate) fn function_like_callable(db: &'db Db, signature: Signature<'db>) -> Type<'db> {
         Type::Callable(CallableType::function_like(db, signature))
     }
 
     /// Create a non-overloaded callable type which represents the value bound to a `ParamSpec`
     /// type variable.
-    pub(crate) fn paramspec_value_callable(
-        db: &'db QueryDb,
-        parameters: Parameters<'db>,
-    ) -> Type<'db> {
+    pub(crate) fn paramspec_value_callable(db: &'db Db, parameters: Parameters<'db>) -> Type<'db> {
         Type::Callable(CallableType::paramspec_value(db, parameters))
     }
 
     pub(crate) fn try_upcast_to_callable(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<CallableTypes<'db>> {
         self.try_upcast_to_callable_with_policy(db, env, UpcastPolicy::default())
@@ -181,7 +177,7 @@ impl<'db> Type<'db> {
 
     pub(crate) fn try_upcast_to_callable_with_recursive_fallback(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         recursive_definition: Option<Definition<'db>>,
     ) -> Option<CallableTypes<'db>> {
@@ -199,7 +195,7 @@ impl<'db> Type<'db> {
 
     pub(crate) fn try_upcast_to_callable_with_policy(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         policy: UpcastPolicy,
     ) -> Option<CallableTypes<'db>> {
@@ -214,7 +210,7 @@ impl<'db> Type<'db> {
 
     fn try_upcast_to_callable_with_policy_and_context(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         policy: UpcastPolicy,
         context: &CallableUpcastContext<'db>,
@@ -229,7 +225,7 @@ impl<'db> Type<'db> {
 
     fn try_upcast_to_callable_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         policy: UpcastPolicy,
         context: &CallableUpcastContext<'db>,
@@ -496,7 +492,7 @@ struct CallableUpcastContext<'db> {
 }
 
 impl<'db> CallableUpcastContext<'db> {
-    fn is_recursive_reference(&self, db: &'db QueryDb, function: FunctionType<'db>) -> bool {
+    fn is_recursive_reference(&self, db: &'db Db, function: FunctionType<'db>) -> bool {
         self.recursive_definition
             .is_some_and(|definition| function.contains_definition(db, definition))
     }
@@ -765,7 +761,7 @@ pub struct CallableType<'db> {
 }
 
 pub(super) fn walk_callable_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db QueryDb,
+    db: &'db Db,
     ty: CallableType<'db>,
     visitor: &V,
 ) {
@@ -778,7 +774,7 @@ pub(super) fn walk_callable_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
 impl get_size2::GetSize for CallableType<'_> {}
 
 impl<'db> CallableType<'db> {
-    pub(crate) fn new<S>(db: &'db QueryDb, signatures: S, kind: CallableTypeKind) -> Self
+    pub(crate) fn new<S>(db: &'db Db, signatures: S, kind: CallableTypeKind) -> Self
     where
         S: salsa::Lookup<CallableSignature<'db>> + std::hash::Hash,
         CallableSignature<'db>: salsa::HashEqLike<S>,
@@ -786,16 +782,12 @@ impl<'db> CallableType<'db> {
         Self::new_internal(db, signatures, kind, None)
     }
 
-    pub(crate) fn with_deprecated(
-        self,
-        db: &'db QueryDb,
-        deprecated: OverloadLiteral<'db>,
-    ) -> Self {
+    pub(crate) fn with_deprecated(self, db: &'db Db, deprecated: OverloadLiteral<'db>) -> Self {
         Self::new_internal(db, self.signatures(db), self.kind(db), Some(deprecated))
     }
 
     /// Replace the signatures without losing binding behavior or deprecation metadata.
-    pub(crate) fn with_signatures<S>(self, db: &'db QueryDb, signatures: S) -> Self
+    pub(crate) fn with_signatures<S>(self, db: &'db Db, signatures: S) -> Self
     where
         S: salsa::Lookup<CallableSignature<'db>> + std::hash::Hash,
         CallableSignature<'db>: salsa::HashEqLike<S>,
@@ -803,11 +795,11 @@ impl<'db> CallableType<'db> {
         Self::new_internal(db, signatures, self.kind(db), self.deprecated(db))
     }
 
-    pub(crate) fn with_kind(self, db: &'db QueryDb, kind: CallableTypeKind) -> Self {
+    pub(crate) fn with_kind(self, db: &'db Db, kind: CallableTypeKind) -> Self {
         Self::new_internal(db, self.signatures(db), kind, self.deprecated(db))
     }
 
-    pub(crate) fn single(db: &'db QueryDb, signature: Signature<'db>) -> CallableType<'db> {
+    pub(crate) fn single(db: &'db Db, signature: Signature<'db>) -> CallableType<'db> {
         CallableType::new(
             db,
             CallableSignature::single(signature),
@@ -815,7 +807,7 @@ impl<'db> CallableType<'db> {
         )
     }
 
-    pub(crate) fn function_like(db: &'db QueryDb, signature: Signature<'db>) -> CallableType<'db> {
+    pub(crate) fn function_like(db: &'db Db, signature: Signature<'db>) -> CallableType<'db> {
         CallableType::new(
             db,
             CallableSignature::single(signature),
@@ -823,7 +815,7 @@ impl<'db> CallableType<'db> {
         )
     }
 
-    fn paramspec_value(db: &'db QueryDb, parameters: Parameters<'db>) -> CallableType<'db> {
+    fn paramspec_value(db: &'db Db, parameters: Parameters<'db>) -> CallableType<'db> {
         Self::paramspec_value_from_signatures(
             db,
             CallableSignature::single(Signature::new(parameters, Type::unknown())),
@@ -831,7 +823,7 @@ impl<'db> CallableType<'db> {
     }
 
     pub(super) fn paramspec_value_from_signatures(
-        db: &'db QueryDb,
+        db: &'db Db,
         signatures: CallableSignature<'db>,
     ) -> CallableType<'db> {
         CallableType::new(
@@ -846,7 +838,7 @@ impl<'db> CallableType<'db> {
         )
     }
 
-    pub(crate) fn is_bottom_paramspec_value(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_bottom_paramspec_value(self, db: &'db Db) -> bool {
         if self.kind(db) != CallableTypeKind::ParamSpecValue {
             return false;
         }
@@ -856,7 +848,7 @@ impl<'db> CallableType<'db> {
         signature.parameters().is_bottom()
     }
 
-    pub(crate) fn is_top_paramspec_value(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_top_paramspec_value(self, db: &'db Db) -> bool {
         if self.kind(db) != CallableTypeKind::ParamSpecValue {
             return false;
         }
@@ -867,20 +859,20 @@ impl<'db> CallableType<'db> {
     }
 
     /// Create a callable type which accepts any parameters and returns an `Unknown` type.
-    pub(crate) fn unknown(db: &'db QueryDb) -> CallableType<'db> {
+    pub(crate) fn unknown(db: &'db Db) -> CallableType<'db> {
         Self::single(db, Signature::unknown())
     }
 
     /// Create the fully static `Top[Callable[..., object]]` type.
-    pub(crate) fn top(db: &'db QueryDb) -> CallableType<'db> {
+    pub(crate) fn top(db: &'db Db) -> CallableType<'db> {
         Self::single(db, Signature::new(Parameters::top(), Type::object()))
     }
 
-    pub(crate) fn is_function_like(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_function_like(self, db: &'db Db) -> bool {
         matches!(self.kind(db), CallableTypeKind::FunctionLike)
     }
 
-    pub(super) fn runtime_class(self, db: &'db QueryDb) -> Option<KnownClass> {
+    pub(super) fn runtime_class(self, db: &'db Db) -> Option<KnownClass> {
         match self.kind(db) {
             CallableTypeKind::FunctionLike => Some(KnownClass::FunctionType),
             CallableTypeKind::StaticMethodLike => Some(KnownClass::Staticmethod),
@@ -889,24 +881,24 @@ impl<'db> CallableType<'db> {
         }
     }
 
-    pub(super) fn is_dunder_paramspec(self, db: &'db QueryDb) -> bool {
+    pub(super) fn is_dunder_paramspec(self, db: &'db Db) -> bool {
         matches!(self.kind(db), CallableTypeKind::DunderParamSpec)
     }
 
-    pub(crate) fn is_regular(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_regular(self, db: &'db Db) -> bool {
         matches!(self.kind(db), CallableTypeKind::Regular)
     }
 
-    pub(crate) fn is_classmethod_like(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_classmethod_like(self, db: &'db Db) -> bool {
         matches!(self.kind(db), CallableTypeKind::ClassMethodLike)
     }
 
-    pub(crate) fn is_staticmethod_like(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_staticmethod_like(self, db: &'db Db) -> bool {
         matches!(self.kind(db), CallableTypeKind::StaticMethodLike)
     }
 
     /// Returns `true` if this callable represents a function used as a class member.
-    pub fn is_method_like(self, db: &'db QueryDb) -> bool {
+    pub fn is_method_like(self, db: &'db Db) -> bool {
         matches!(
             self.kind(db),
             CallableTypeKind::FunctionLike
@@ -915,19 +907,19 @@ impl<'db> CallableType<'db> {
         )
     }
 
-    pub(crate) fn into_regular(self, db: &'db QueryDb) -> CallableType<'db> {
+    pub(crate) fn into_regular(self, db: &'db Db) -> CallableType<'db> {
         self.with_kind(db, CallableTypeKind::Regular)
     }
 
     /// Retain every parameter signature and its generic context, but erase return types
     /// that do not participate in a `ParamSpec` specialization.
-    pub(crate) fn into_paramspec_value(self, db: &'db QueryDb) -> CallableType<'db> {
+    pub(crate) fn into_paramspec_value(self, db: &'db Db) -> CallableType<'db> {
         Self::paramspec_value_from_signatures(db, self.signatures(db).clone())
     }
 
     /// Returns the reduced callable produced by partially applying selected overloads.
     pub(crate) fn from_partial_overloads(
-        db: &'db QueryDb,
+        db: &'db Db,
         overloads: impl IntoIterator<Item = Signature<'db>>,
     ) -> Option<Self> {
         let signatures = CallableSignature::from_partial_overloads(overloads);
@@ -938,7 +930,7 @@ impl<'db> CallableType<'db> {
     /// Reifies this callable as the nominal `functools.partial[T]` instance for its return type.
     pub(crate) fn into_functools_partial_instance(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         let return_ty = self.signatures(db).overload_return_type_or_unknown(db, env);
@@ -948,7 +940,7 @@ impl<'db> CallableType<'db> {
     /// Wraps this reduced callable as a synthetic `functools.partial(...)` instance type.
     pub(crate) fn into_precise_functools_partial_instance(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         wrapped: Type<'db>,
     ) -> Type<'db> {
         Type::KnownInstance(KnownInstanceType::FunctoolsPartial(
@@ -962,7 +954,7 @@ impl<'db> CallableType<'db> {
     /// for class methods.
     pub(super) fn bind_self(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         receiver_type: Type<'db>,
         typing_self_type: Type<'db>,
@@ -976,17 +968,17 @@ impl<'db> CallableType<'db> {
         )
     }
 
-    pub(crate) fn into_function_like(self, db: &'db QueryDb) -> CallableType<'db> {
+    pub(crate) fn into_function_like(self, db: &'db Db) -> CallableType<'db> {
         self.with_kind(db, CallableTypeKind::FunctionLike)
     }
 
-    pub(crate) fn into_dunder_paramspec(self, db: &'db QueryDb) -> CallableType<'db> {
+    pub(crate) fn into_dunder_paramspec(self, db: &'db Db) -> CallableType<'db> {
         self.with_kind(db, CallableTypeKind::DunderParamSpec)
     }
 
     pub(crate) fn apply_self_with_receiver(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         receiver_type: Type<'db>,
         self_type: Type<'db>,
@@ -1002,7 +994,7 @@ impl<'db> CallableType<'db> {
     ///
     /// Specifically, this represents a callable type with a single signature:
     /// `(*args: object, **kwargs: object) -> Never`.
-    pub(crate) fn bottom(db: &'db QueryDb) -> CallableType<'db> {
+    pub(crate) fn bottom(db: &'db Db) -> CallableType<'db> {
         Self::new(db, CallableSignature::bottom(), CallableTypeKind::Regular)
     }
 
@@ -1032,7 +1024,7 @@ impl<'db> CallableType<'db> {
     /// every specialization. Inference needs the combined constraints for the whole callable.
     pub(super) fn is_assignable_to(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         target: Self,
     ) -> bool {
@@ -1054,7 +1046,7 @@ impl<'db> CallableType<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1070,7 +1062,7 @@ impl<'db> CallableType<'db> {
 
     pub(super) fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1088,7 +1080,7 @@ impl<'db> CallableType<'db> {
 
     pub(super) fn find_legacy_typevars_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -1147,13 +1139,13 @@ impl<'db> CallableTypes<'db> {
 
     /// Iterates over every signature of every callable alternative without merging the
     /// alternatives into an overloaded callable.
-    pub(crate) fn signatures(&self, db: &'db QueryDb) -> impl Iterator<Item = &'db Signature<'db>> {
+    pub(crate) fn signatures(&self, db: &'db Db) -> impl Iterator<Item = &'db Signature<'db>> {
         self.0
             .iter()
             .flat_map(move |callable| callable.signatures(db))
     }
 
-    pub(crate) fn to_type(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn to_type(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         assert!(!self.0.is_empty(), "CallableTypes should not be empty");
         UnionType::from_elements(db, env, self.0.iter().copied().map(Type::Callable))
     }
@@ -1165,7 +1157,7 @@ impl<'db> CallableTypes<'db> {
     /// Merges reduced callables into one precise `functools.partial(...)` instance type.
     pub(crate) fn into_precise_functools_partial_instance(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         wrapped: Type<'db>,
     ) -> Type<'db> {
         let signatures = CallableSignature::from_partial_overloads(self.signatures(db).cloned());
@@ -1193,7 +1185,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// See [`Type::is_subtype_of`] and [`Type::is_assignable_to`] for more details.
     pub(super) fn check_callable_pair(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: CallableType<'db>,
         target: CallableType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -1207,7 +1199,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     pub(super) fn check_callables_vs_callable(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: &CallableTypes<'db>,
         target: CallableType<'db>,
     ) -> ConstraintSet<'db, 'c> {

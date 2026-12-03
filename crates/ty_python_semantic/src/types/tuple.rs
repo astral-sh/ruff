@@ -15,7 +15,6 @@
 
 use crate::types::typevar::TypeVarSet;
 use crate::{Program, ProgramEnvironment};
-use ruff_db::QueryDb;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::hash::Hash;
@@ -24,7 +23,6 @@ use std::num::{NonZeroI32, NonZeroUsize};
 use itertools::{Either, EitherOrBoth, Itertools};
 use smallvec::SmallVec;
 
-use crate::FxOrderSet;
 use crate::subscript::{
     Nth, OutOfBoundsError, PyIndex, PySlice, StepSizeZeroError, py_slice_with_step,
 };
@@ -38,6 +36,7 @@ use crate::types::{
     ApplyTypeMappingVisitor, BoundTypeVarInstance, ErrorContext, FindLegacyTypeVarsVisitor,
     IntersectionType, RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, UnionType,
 };
+use crate::{Db, FxOrderSet};
 use ty_python_core::Truthiness;
 use ty_python_core::definition::Definition;
 
@@ -140,7 +139,7 @@ pub struct TupleType<'db> {
 }
 
 pub(super) fn walk_tuple_type<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db QueryDb,
+    db: &'db Db,
     tuple: TupleType<'db>,
     visitor: &V,
 ) {
@@ -174,11 +173,7 @@ impl get_size2::GetSize for TupleType<'_> {}
 
 #[salsa::tracked]
 impl<'db> TupleType<'db> {
-    pub(crate) fn new(
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-        spec: &TupleSpec<'db>,
-    ) -> Self {
+    pub(crate) fn new(db: &'db Db, env: &ProgramEnvironment<'db>, spec: &TupleSpec<'db>) -> Self {
         // If the variable-length portion is Never, it can only be instantiated with zero elements.
         // That means this isn't a variable-length tuple after all!
         if let TupleSpec::Variable(tuple) = spec
@@ -195,7 +190,7 @@ impl<'db> TupleType<'db> {
         TupleType::new_internal(db, env.program(db), spec)
     }
 
-    pub(crate) fn empty(db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Self {
+    pub(crate) fn empty(db: &'db Db, env: &ProgramEnvironment<'db>) -> Self {
         TupleType::new_internal(
             db,
             env.program(db),
@@ -204,7 +199,7 @@ impl<'db> TupleType<'db> {
     }
 
     pub(crate) fn heterogeneous(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         types: impl IntoIterator<Item = Type<'db>>,
     ) -> Self {
@@ -212,7 +207,7 @@ impl<'db> TupleType<'db> {
     }
 
     pub(crate) fn mixed(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         prefix: impl IntoIterator<Item = Type<'db>>,
         variable: Type<'db>,
@@ -228,7 +223,7 @@ impl<'db> TupleType<'db> {
     }
 
     pub(crate) fn mixed_with_segment(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         prefix: impl IntoIterator<Item = Type<'db>>,
         variable: VariableSegment<'db>,
@@ -242,7 +237,7 @@ impl<'db> TupleType<'db> {
     }
 
     pub(crate) fn homogeneous(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         element: Type<'db>,
     ) -> Self {
@@ -254,7 +249,7 @@ impl<'db> TupleType<'db> {
 
     /// Packs a `TypeVarTuple` into the tuple value used for generic specialization relations.
     pub(crate) fn unpacked_typevartuple(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarInstance<'db>,
     ) -> Self {
@@ -274,7 +269,7 @@ impl<'db> TupleType<'db> {
         cycle_initial=|db, id, _, input| to_class_type_cycle_initial(db, id, input),
         heap_size=ruff_memory_usage::heap_size,
     )]
-    pub(crate) fn to_class_type(self, db: &'db QueryDb) -> ClassType<'db> {
+    pub(crate) fn to_class_type(self, db: &'db Db) -> ClassType<'db> {
         let env = &ProgramEnvironment::from_program(self.program(db));
         let tuple_class = KnownClass::Tuple
             .try_to_class_literal(db, env)
@@ -292,7 +287,7 @@ impl<'db> TupleType<'db> {
 
     pub(super) fn normalize_recursive(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
@@ -314,7 +309,7 @@ impl<'db> TupleType<'db> {
 
     pub(crate) fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -338,7 +333,7 @@ impl<'db> TupleType<'db> {
 
     pub(crate) fn find_legacy_typevars_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -352,7 +347,7 @@ impl<'db> TupleType<'db> {
 impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     pub(super) fn check_tuple_type_pair(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: TupleType<'db>,
         target: TupleType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -368,7 +363,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_fixed_length_tuple_vs_tuple_spec(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source_tuple: &FixedLengthTuple<Type<'db>>,
         target_tuple: &TupleSpec<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -465,7 +460,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_variable_length_vs_tuple_spec(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: &VariableLengthTuple<Type<'db>, VariableSegment<'db>>,
         target: &TupleSpec<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -775,7 +770,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// Use raw endpoints: a symbolic pack cannot be prenormalized as a homogeneous `object` segment.
     fn check_tuple_boundaries(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: &VariableLengthTuple<Type<'db>, VariableSegment<'db>>,
         target: &VariableLengthTuple<Type<'db>, VariableSegment<'db>>,
         source_variable: Type<'db>,
@@ -809,7 +804,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
     pub(super) fn check_tuple_type_pair(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         left: TupleType<'db>,
         right: TupleType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -818,7 +813,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
 
     pub(super) fn check_tuple_spec_pair(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         left: &TupleSpec<'db>,
         right: &TupleSpec<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -893,7 +888,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
 }
 
 fn to_class_type_cycle_initial<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     id: salsa::Id,
     self_: TupleType<'db>,
 ) -> ClassType<'db> {
@@ -936,11 +931,7 @@ impl<'db> VariableSegment<'db> {
     }
 
     /// Return the homogeneous element type if this segment has gradual arity, including aliases.
-    fn gradual_element_type(
-        self,
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-    ) -> Option<Type<'db>> {
+    fn gradual_element_type(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
         let element = self.homogeneous_type()?;
         // A static constructor or an alias cycle rules out gradual arity, even if it contains Any.
         (!any_over_type_expanding_aliases(db, env, element, |ty| {
@@ -956,7 +947,7 @@ impl<'db> VariableSegment<'db> {
         }
     }
 
-    pub(crate) fn element_type(self, _db: &'db QueryDb) -> Type<'db> {
+    pub(crate) fn element_type(self, _db: &'db Db) -> Type<'db> {
         match self {
             Self::Homogeneous(element) => element,
             Self::TypeVarTuple(_) => Type::object(),
@@ -1019,7 +1010,7 @@ impl<T> FixedLengthTuple<T> {
 impl<'db> FixedLengthTuple<Type<'db>> {
     fn normalize_recursive(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Cow<'_, Self>> {
@@ -1035,7 +1026,7 @@ impl<'db> FixedLengthTuple<Type<'db>> {
 
     fn apply_type_mapping_impl<'a>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1072,7 +1063,7 @@ impl<'db> FixedLengthTuple<Type<'db>> {
 
     fn find_legacy_typevars_impl(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -1089,7 +1080,7 @@ impl<'db> PyIndex<'db> for &FixedLengthTuple<Type<'db>> {
 
     fn py_index(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         index: i32,
     ) -> Result<Self::Item, OutOfBoundsError> {
@@ -1102,7 +1093,7 @@ impl<'db> PySlice<'db> for FixedLengthTuple<Type<'db>> {
 
     fn py_slice(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         start: Option<i32>,
         stop: Option<i32>,
         step: Option<i32>,
@@ -1408,7 +1399,7 @@ impl VariableSlice {
 
     fn ty<'db>(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         tuple: &VariableLengthTuple<Type<'db>, VariableSegment<'db>>,
     ) -> Type<'db> {
@@ -1434,7 +1425,7 @@ impl VariableSlice {
 impl VariableTupleSlicePlan {
     fn into_type<'db>(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         tuple: &VariableLengthTuple<Type<'db>, VariableSegment<'db>>,
     ) -> Type<'db> {
@@ -1553,7 +1544,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
 
     fn slice_fixed_position<'a>(
         &'a self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &'a ProgramEnvironment<'db>,
         slice: FixedPositionSlice,
     ) -> impl Iterator<Item = Type<'db>> + 'a
@@ -1578,7 +1569,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
 
     fn slice_front_forward<'a>(
         &'a self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &'a ProgramEnvironment<'db>,
         start: usize,
         exclusive_stop: usize,
@@ -1602,7 +1593,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
 
     fn slice_back<'a>(
         &'a self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &'a ProgramEnvironment<'db>,
         start: usize,
         exclusive_stop: usize,
@@ -1637,7 +1628,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
         })
     }
 
-    fn reversed(&self, db: &'db QueryDb) -> Self {
+    fn reversed(&self, db: &'db Db) -> Self {
         // Reversing a `TypeVarTuple` changes its element order, so the result can no longer use
         // the original symbolic segment.
         Self::new(
@@ -1655,7 +1646,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
     /// tuple.
     fn py_slice_type(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         start: Option<i32>,
         stop: Option<i32>,
@@ -1991,7 +1982,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
 
     fn type_at_nonnegative_index(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         index: usize,
     ) -> Option<Type<'db>> {
@@ -2001,7 +1992,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
 
     fn type_at_nonnegative_index_unbounded(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         index: usize,
     ) -> Type<'db> {
@@ -2015,7 +2006,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
 
     fn type_at_negative_distance(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         distance: usize,
     ) -> Option<Type<'db>> {
@@ -2040,23 +2031,20 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
         ))
     }
 
-    fn iter_all_elements(
-        &self,
-        db: &'db QueryDb,
-    ) -> impl DoubleEndedIterator<Item = Type<'db>> + '_ {
+    fn iter_all_elements(&self, db: &'db Db) -> impl DoubleEndedIterator<Item = Type<'db>> + '_ {
         self.iter_prefix_elements()
             .chain(std::iter::once(self.variable().element_type(db)))
             .chain(self.iter_suffix_elements())
     }
 
-    fn homogeneous_type(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn homogeneous_type(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         let element = UnionType::from_elements_leave_aliases(db, env, self.iter_all_elements(db));
         Type::homogeneous_tuple(db, env, element)
     }
 
     fn variable_and_suffix_type(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         suffix_stop: Option<usize>,
     ) -> Type<'db> {
@@ -2094,7 +2082,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
     /// remaining suffix can be checked without repeating the equivalence comparisons.
     fn prenormalized_prefix_elements<'a>(
         &'a self,
-        db: &'db QueryDb,
+        db: &'db Db,
         checker: &'a TypeRelationChecker<'_, '_, 'db>,
         variable: Option<Type<'db>>,
         suffix: &'a mut &[Type<'db>],
@@ -2127,7 +2115,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
 
     fn normalize_recursive(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
@@ -2143,7 +2131,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
 
     fn apply_type_mapping_impl<'a>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -2210,7 +2198,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
 
     fn find_legacy_typevars_impl(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -2244,7 +2232,7 @@ impl<'db> PyIndex<'db> for &VariableLengthTuple<Type<'db>, VariableSegment<'db>>
 
     fn py_index(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         index: i32,
     ) -> Result<Self::Item, OutOfBoundsError> {
@@ -2498,7 +2486,7 @@ impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
 
     pub(crate) fn homogeneous_element_type(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         match self {
@@ -2511,7 +2499,7 @@ impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
         }
     }
 
-    fn tuple_class_type(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn tuple_class_type(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Tuple::Fixed(tuple) => {
                 UnionType::from_elements_leave_aliases(db, env, tuple.iter_all_elements())
@@ -2527,7 +2515,7 @@ impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
         }
     }
 
-    pub(crate) fn variable_element_type(&self, db: &'db QueryDb) -> Option<Type<'db>> {
+    pub(crate) fn variable_element_type(&self, db: &'db Db) -> Option<Type<'db>> {
         match self {
             Tuple::Fixed(_) => None,
             Tuple::Variable(tuple) => Some(tuple.variable().element_type(db)),
@@ -2536,7 +2524,7 @@ impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
 
     pub(crate) fn iter_element_types(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
     ) -> impl DoubleEndedIterator<Item = Type<'db>> + '_ {
         match self {
             Tuple::Fixed(tuple) => Either::Left(tuple.iter_all_elements()),
@@ -2550,7 +2538,7 @@ impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
     /// exact shape where it is cheap to do so, and otherwise use a sound homogeneous approximation.
     pub(crate) fn py_slice_type(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         start: Option<i32>,
         stop: Option<i32>,
@@ -2571,7 +2559,7 @@ impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
     /// [`len`][Self::len] of the resulting tuple is guaranteed to be equal to `new_length`.
     pub(crate) fn resize(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         new_length: TupleLength,
     ) -> Result<Self, ResizeTupleError> {
@@ -2592,7 +2580,7 @@ impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
 
     fn apply_type_mapping_impl<'a>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -2607,7 +2595,7 @@ impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
 
     fn find_legacy_typevars_impl(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -2632,7 +2620,7 @@ impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
     /// align with any position in the other tuple.
     pub(crate) fn try_for_each_element_pair<F, E>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         other: &Self,
         mut f: F,
     ) -> Result<(), E>
@@ -2774,10 +2762,7 @@ impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
     }
 
     /// Return the `TupleSpec` for the singleton `sys.version_info`
-    pub(crate) fn version_info_spec(
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-    ) -> TupleSpec<'db> {
+    pub(crate) fn version_info_spec(db: &'db Db, env: &ProgramEnvironment<'db>) -> TupleSpec<'db> {
         let python_version = env.python_version(db);
         let int_instance_ty = KnownClass::Int.to_instance(db, env);
 
@@ -2822,7 +2807,7 @@ impl<'db> PyIndex<'db> for &TupleSpec<'db> {
 
     fn py_index(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         index: i32,
     ) -> Result<Self::Item, OutOfBoundsError> {
@@ -2989,7 +2974,7 @@ impl<'db> TupleSpecBuilder<'db> {
     /// Concatenates an unpacked `TypeVarTuple` as the variable-length portion of this tuple.
     pub(crate) fn concat_variadic_typevar(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarInstance<'db>,
     ) -> Self {
@@ -3001,7 +2986,7 @@ impl<'db> TupleSpecBuilder<'db> {
     /// Concatenates another tuple to the end of this tuple, returning a new tuple.
     pub(crate) fn concat(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         other: &TupleSpec<'db>,
     ) -> Self {
@@ -3018,7 +3003,7 @@ impl<'db> TupleSpecBuilder<'db> {
         })
     }
 
-    fn iter_element_types(&self, db: &'db QueryDb) -> impl Iterator<Item = Type<'db>> + '_ {
+    fn iter_element_types(&self, db: &'db Db) -> impl Iterator<Item = Type<'db>> + '_ {
         match self {
             TupleSpecBuilder::Fixed(elements) => Either::Left(elements.iter().copied()),
             TupleSpecBuilder::Variable {
@@ -3046,7 +3031,7 @@ impl<'db> TupleSpecBuilder<'db> {
     /// `tuple[str, bytes]` produces `tuple[int | str | bytes, *tuple[int | str | bytes, ...]]`.
     pub(crate) fn union(
         mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         other: &TupleSpec<'db>,
     ) -> Self {
@@ -3098,7 +3083,7 @@ impl<'db> TupleSpecBuilder<'db> {
     /// `tuple[int, str]` (since `int & object` simplifies to `int`, and `str & object` to `str`).
     pub(crate) fn intersect(
         mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         other: &TupleSpec<'db>,
     ) -> Option<Self> {

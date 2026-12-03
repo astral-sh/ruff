@@ -4,7 +4,6 @@
 //! constraints and definite truthiness while remaining conservative around custom comparison
 //! methods.
 
-use ruff_db::QueryDb;
 use std::collections::hash_map::Entry;
 use std::ops::ControlFlow;
 
@@ -12,7 +11,7 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use ty_python_core::definition::Definition;
 
-use crate::{AnalysisSettings, Program, ProgramEnvironment, place::PlaceAndQualifiers};
+use crate::{AnalysisSettings, Db, Program, ProgramEnvironment, place::PlaceAndQualifiers};
 
 use super::{
     CallArguments, EnumLiteralType, IntersectionBuilder, KnownBoundMethodType, KnownClass,
@@ -135,7 +134,7 @@ impl<'db> ComparisonResult<'db> {
 /// Returns `None` when the comparison behavior of either operand is not precise enough to safely
 /// constrain `left`.
 pub(super) fn evaluate_type_equality<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -155,7 +154,7 @@ pub(super) fn evaluate_type_equality<'db>(
 
 /// Return a constraint excluding every value known to compare equal to `ty`.
 pub(super) fn equality_exclusion_constraint<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     soundness_policy: ComparisonSoundnessPolicy,
@@ -189,7 +188,7 @@ pub(super) fn equality_exclusion_constraint<'db>(
 ///         reveal_type(x)  # Never
 /// ```
 pub(super) fn evaluate_type_inequality<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -209,7 +208,7 @@ pub(super) fn evaluate_type_inequality<'db>(
 
 /// Return a constraint for `left` in the selected branch of an equality or inequality comparison.
 fn evaluate_type_comparison<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -268,7 +267,7 @@ fn evaluate_type_comparison<'db>(
 ///
 /// A result that only permits narrowing remains ambiguous because it can still evaluate either way.
 pub(crate) fn equality_truthiness<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -288,7 +287,7 @@ pub(crate) fn equality_truthiness<'db>(
 ///
 /// A result that only permits narrowing remains ambiguous because it can still evaluate either way.
 pub(super) fn inequality_truthiness<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -313,7 +312,7 @@ pub(super) struct ContainerElementEqualityEvaluator<'db> {
 
 impl<'db> ContainerElementEqualityEvaluator<'db> {
     pub(super) fn new(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         soundness_policy: ComparisonSoundnessPolicy,
     ) -> Self {
@@ -359,7 +358,7 @@ impl<'db> ContainerElementEqualityEvaluator<'db> {
 }
 
 fn comparison_truthiness<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -506,7 +505,7 @@ impl<'db> ComparisonCache<'db> {
 }
 
 struct ComparisonEvaluator<'db> {
-    db: &'db QueryDb,
+    db: &'db Db,
     env: ProgramEnvironment<'db>,
     cache: ComparisonCache<'db>,
     goal: ComparisonGoal,
@@ -515,7 +514,7 @@ struct ComparisonEvaluator<'db> {
 
 impl<'db> ComparisonEvaluator<'db> {
     fn new(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         soundness_policy: ComparisonSoundnessPolicy,
     ) -> Self {
@@ -529,7 +528,7 @@ impl<'db> ComparisonEvaluator<'db> {
     }
 
     fn for_truthiness(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         soundness_policy: ComparisonSoundnessPolicy,
     ) -> Self {
@@ -965,7 +964,7 @@ fn all_values_compare_equal<'db>(
 ///
 /// This includes `int`, `bool`, `str`, and `bytes` literals, along with `bool` itself because its
 /// only possible values are `Literal[True]` and `Literal[False]`.
-fn is_builtin_literal_type(db: &QueryDb, ty: Type) -> bool {
+fn is_builtin_literal_type(db: &Db, ty: Type) -> bool {
     match ty.resolve_type_alias(db) {
         Type::LiteralValue(literal) => matches!(
             literal.kind(),
@@ -1000,7 +999,7 @@ fn is_builtin_literal_type(db: &QueryDb, ty: Type) -> bool {
 /// The constraint also follows Python's equality between booleans and integers: `x != 0` excludes
 /// both `Literal[0]` and `Literal[False]`, while `x != 1` excludes `Literal[1]` and `Literal[True]`.
 fn builtin_literal_constraint<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -1039,7 +1038,7 @@ fn builtin_literal_constraint<'db>(
 
 /// Return the builtin literal values that compare equal to `literal_type`.
 fn builtin_literals_equal_to<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     literal_type: Type<'db>,
     literal: LiteralValueTypeKind<'db>,
@@ -1065,7 +1064,7 @@ fn builtin_literals_equal_to<'db>(
 
 /// Add finite enum members in `ty` that are known to compare equal to `right`.
 fn add_equal_enum_literals<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     right: LiteralValueTypeKind<'db>,
@@ -1116,7 +1115,7 @@ fn add_equal_enum_literals<'db>(
 /// This shortcut is disabled if the enum defines or inherits custom `__eq__` or `__ne__` methods,
 /// because those methods can change whether two members compare equal.
 fn enum_literal_constraint<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -1152,7 +1151,7 @@ fn enum_literal_constraint<'db>(
 
 /// Return whether every possible value of `ty` belongs to the same enum as `right`.
 pub(super) fn is_same_enum_domain<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     right: EnumLiteralType<'db>,
@@ -1166,7 +1165,7 @@ pub(super) fn is_same_enum_domain<'db>(
     }
 
     fn visit<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         right: EnumLiteralType<'db>,
@@ -1241,7 +1240,7 @@ fn evaluate_union_left<'db>(
 /// Alternatives that cannot satisfy the selected branch are removed. Dynamic alternatives retain
 /// negative constraints for removed arms so that the result still describes the branch predicate.
 fn evaluate_target_union<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     elements: &[Type<'db>],
     branch: ComparisonBranch,
@@ -1384,7 +1383,7 @@ fn combine_definite_truthiness<'db>(
 /// The target remains possible when any alternative can satisfy the selected branch; definite
 /// truthiness is reported only when every alternative agrees.
 fn evaluate_against_results<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     target: Type<'db>,
     branch: ComparisonBranch,
@@ -1502,7 +1501,7 @@ fn evaluate_intersection_left<'db>(
 /// Enum classes with custom comparison methods are deliberately not expanded because their members
 /// may compare equal to values outside the enum domain.
 fn finite_alternatives<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     operator: ComparisonOperator,
@@ -1567,7 +1566,7 @@ fn finite_alternatives<'db>(
 /// A concrete string or string-valued enum member can constrain a `LiteralString` operand.
 /// In the reverse direction, the unknown string value places no constraint on the concrete operand.
 fn narrow_literal_comparison<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: LiteralValueType<'db>,
     right: LiteralValueType<'db>,
@@ -1586,7 +1585,7 @@ fn narrow_literal_comparison<'db>(
 
 /// Narrow `LiteralString` against a string-valued enum member with inherited `str` semantics.
 fn narrow_literal_string_against_enum<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     enum_literal: EnumLiteralType<'db>,
     equality_is_positive: bool,
@@ -1615,7 +1614,7 @@ fn narrow_literal_string_against_enum<'db>(
 }
 
 /// Return the builtin comparison semantics assumed by unsafe equality narrowing.
-fn unsafe_narrowable_builtin_semantics(db: &QueryDb, ty: Type) -> Option<KnownComparisonSemantics> {
+fn unsafe_narrowable_builtin_semantics(db: &Db, ty: Type) -> Option<KnownComparisonSemantics> {
     let Type::NominalInstance(instance) = ty.resolve_type_alias(db) else {
         return None;
     };
@@ -1726,7 +1725,7 @@ fn compare_literal_to_other<'db>(
 /// here: hypothetical multiple-inheritance subclasses should not prevent the default equality
 /// semantics from narrowing unrelated classes.
 fn compare_different_semantics<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -1907,7 +1906,7 @@ impl KnownComparisonSemantics {
     ///
     /// Returns `None` when dunder lookup finds custom or conflicting comparison behavior.
     fn of_type<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         operator: ComparisonOperator,
@@ -1924,7 +1923,7 @@ impl KnownComparisonSemantics {
     /// Determine comparison semantics, optionally assuming that subclasses do not override the
     /// inherited comparison method.
     fn of_type_with_policy<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         operator: ComparisonOperator,
@@ -2004,7 +2003,7 @@ impl KnownComparisonSemantics {
 
     /// Return the builtin comparison implementation used by a literal value.
     fn of_literal<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         literal: LiteralValueTypeKind<'db>,
         operator: ComparisonOperator,
@@ -2025,7 +2024,7 @@ impl KnownComparisonSemantics {
     ///
     /// Returns `None` when lookup finds custom comparison behavior.
     fn of_instance<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         instance: Type<'db>,
         operator: ComparisonOperator,
@@ -2043,7 +2042,7 @@ impl KnownComparisonSemantics {
 /// Classify the implementation once per class so every enum member can reuse it.
 #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
 fn class_comparison_semantics<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     program: Program<'db>,
     class: Type<'db>,
     operator: ComparisonOperator,
@@ -2108,7 +2107,7 @@ fn has_reflexive_equality_semantics<'db>(
 
 /// Return whether `ty` is a singleton whose comparison uses object identity semantics.
 fn has_known_identity_comparison_semantics<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     operator: ComparisonOperator,
@@ -2125,7 +2124,7 @@ fn has_known_identity_comparison_semantics<'db>(
 
 /// Return whether two looked-up members originate from the same implementation.
 fn same_member_implementation(
-    db: &QueryDb,
+    db: &Db,
     left: PlaceAndQualifiers<'_>,
     right: PlaceAndQualifiers<'_>,
 ) -> bool {
@@ -2147,7 +2146,7 @@ fn same_member_implementation(
 
 /// Look up a comparison method in the class's MRO, excluding `object`'s identity fallback.
 fn lookup_dunder<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     name: &'static str,
@@ -2161,7 +2160,7 @@ fn lookup_dunder<'db>(
 /// enum comparison methods with a definite return type. `None` means comparison behavior is
 /// insufficiently known to produce a definitive result.
 fn known_literal_equality<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: LiteralValueTypeKind<'db>,
     right: LiteralValueTypeKind<'db>,
@@ -2281,7 +2280,7 @@ fn known_literal_equality<'db>(
 ///
 /// Custom enum construction can replace the declared value, so members of such enums return `None`.
 fn enum_literal_value<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     literal: EnumLiteralType<'db>,
 ) -> Option<Type<'db>> {
@@ -2293,7 +2292,7 @@ fn enum_literal_value<'db>(
 
 /// Return whether two enum literals resolve to the same member, including aliases.
 fn same_enum_member<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     left: EnumLiteralType<'db>,
     right: EnumLiteralType<'db>,
 ) -> bool {

@@ -1,4 +1,3 @@
-use ruff_db::QueryDb;
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 use ty_python_core::definition::{Definition, DefinitionState};
@@ -6,6 +5,7 @@ use ty_python_core::{
     BindingWithConstraintsIterator, ProgramFile, global_scope, place_table, use_def_map,
 };
 
+use crate::Db;
 use crate::place::{Place, loop_header_reachability};
 use crate::place_load::{
     ImplicitPlaceLoad, PlaceLoadResolver, PlaceLoadSourceKind, ResolvedPlaceLoadSource,
@@ -14,7 +14,7 @@ use crate::reachability::ReachabilityConstraintsExtension;
 
 /// Returns the definitions that may supply a module global at the end of its scope.
 pub(crate) fn definitions_for_module_global<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     file: ProgramFile<'db>,
     name: &str,
 ) -> Option<DefinitionResolution<'db>> {
@@ -48,7 +48,7 @@ impl<'db> DefinitionResolution<'db> {
         }
     }
 
-    pub(crate) fn from_resolver(db: &'db QueryDb, resolver: PlaceLoadResolver<'db, '_>) -> Self {
+    pub(crate) fn from_resolver(db: &'db Db, resolver: PlaceLoadResolver<'db, '_>) -> Self {
         let mut resolution = Self::new();
         let resolved_load = resolver.resolve(|source| resolution.add_source(db, source));
         resolution.crosses_scope_declaration = resolved_load.crosses_scope_declaration;
@@ -56,7 +56,7 @@ impl<'db> DefinitionResolution<'db> {
     }
 
     pub(crate) fn from_bindings(
-        db: &'db QueryDb,
+        db: &'db Db,
         bindings: BindingWithConstraintsIterator<'db, 'db>,
     ) -> Self {
         let mut resolution = Self::new();
@@ -65,7 +65,7 @@ impl<'db> DefinitionResolution<'db> {
         resolution
     }
 
-    fn add_source(&mut self, db: &'db QueryDb, resolved_source: &ResolvedPlaceLoadSource<'_, 'db>) {
+    fn add_source(&mut self, db: &'db Db, resolved_source: &ResolvedPlaceLoadSource<'_, 'db>) {
         let has_definitions = match resolved_source.kind() {
             PlaceLoadSourceKind::Bindings(bindings) => self.add_bindings(db, bindings.clone()),
             PlaceLoadSourceKind::DefinitionsFromOwningScope { scope, id } => {
@@ -107,7 +107,7 @@ impl<'db> DefinitionResolution<'db> {
 
     fn add_bindings(
         &mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         mut bindings: BindingWithConstraintsIterator<'db, 'db>,
     ) -> bool {
         let mut has_definitions = false;
@@ -125,7 +125,7 @@ impl<'db> DefinitionResolution<'db> {
         has_definitions
     }
 
-    fn push_definition(&mut self, db: &'db QueryDb, definition: Definition<'db>) -> bool {
+    fn push_definition(&mut self, db: &'db Db, definition: Definition<'db>) -> bool {
         let mut has_definitions = false;
         let mut pending = SmallVec::<[_; 2]>::new();
         pending.push(definition);

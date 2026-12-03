@@ -1,4 +1,3 @@
-use ruff_db::QueryDb;
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::{self as ast, AnyNodeRef, HasNodeIndex, NodeIndex, PythonVersion};
@@ -7,7 +6,6 @@ use smallvec::SmallVec;
 use strum::IntoEnumIterator;
 
 use super::{ArgumentsIter, TypeInferenceBuilder};
-use crate::TypeQualifiers;
 use crate::types::call::CallError;
 use crate::types::class::{ClassLiteral, DynamicTypedDictAnchor, DynamicTypedDictLiteral};
 use crate::types::diagnostic::{
@@ -26,12 +24,13 @@ use crate::types::{
     ClassType, DeclaredType, IntersectionType, KnownClass, Type, TypeContext, TypedDictType,
     TypingModule, any_over_type,
 };
+use crate::{Db, TypeQualifiers};
 use ty_python_core::definition::Definition;
 
 /// Skips union members whose required fields already rule out the literal, before inferring
 /// its values in each member's type context.
 pub(super) fn literal_candidates<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     dict: &ast::ExprDict,
     candidates: Vec<TypedDictType<'db>>,
 ) -> impl Iterator<Item = TypedDictType<'db>> {

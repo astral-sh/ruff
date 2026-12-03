@@ -2,9 +2,9 @@ use crate::NotebookDocument;
 use crate::session::index::Document;
 use crate::system::LSPSystem;
 use ruff_db::files::{File, FilePath};
-use ty_project::Db as ProjectDb;
+use ty_project::ProjectDatabase;
 
-pub(crate) trait Db: ProjectDb {
+pub(crate) trait Db {
     /// Returns the LSP [`Document`] corresponding to `File` or
     /// `None` if the file isn't open in the editor.
     fn document(&self, file: File) -> Option<&Document>;
@@ -16,7 +16,7 @@ pub(crate) trait Db: ProjectDb {
     }
 }
 
-impl<T: ProjectDb> Db for T {
+impl Db for ProjectDatabase {
     fn document(&self, file: File) -> Option<&Document> {
         self.system()
             .as_any()

@@ -1,8 +1,7 @@
-use ruff_db::QueryDb;
 use std::{fmt, vec};
 use ty_python_semantic::ProgramEnvironment;
 
-use crate::{FxIndexMap, HasNavigationTargets, NavigationTarget};
+use crate::{Db, FxIndexMap, HasNavigationTargets, NavigationTarget};
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::token::{Tokens, parenthesized_range};
 use ruff_python_ast::visitor::source_order::{self, SourceOrderVisitor, TraversalSignal};
@@ -362,7 +361,7 @@ pub struct InlayHintTextEdit {
 }
 
 pub fn inlay_hints(
-    db: &QueryDb,
+    db: &Db,
     file: ProgramFile<'_>,
     range: TextRange,
     settings: &InlayHintSettings,
@@ -419,13 +418,13 @@ impl Default for InlayHintSettings {
 
 #[derive(Clone, Copy)]
 struct InlayHintImportContext<'a, 'db> {
-    db: &'db QueryDb,
+    db: &'db Db,
     file: ProgramFile<'db>,
     importer: &'a Importer<'db>,
 }
 
 struct InlayHintVisitor<'a, 'db> {
-    db: &'db QueryDb,
+    db: &'db Db,
     model: SemanticModel<'db>,
     importer: Importer<'db>,
     tokens: &'db Tokens,
@@ -438,7 +437,7 @@ struct InlayHintVisitor<'a, 'db> {
 
 impl<'a, 'db> InlayHintVisitor<'a, 'db> {
     fn new(
-        db: &'db QueryDb,
+        db: &'db Db,
         file: ProgramFile<'db>,
         ast: &'db ParsedModuleRef,
         range: TextRange,
@@ -752,7 +751,7 @@ fn type_hint_is_excessive_for_expr(expr: &Expr) -> bool {
     }
 }
 
-fn should_skip_import(db: &QueryDb, module: ty_module_resolver::Module, ty: Type) -> bool {
+fn should_skip_import(db: &Db, module: ty_module_resolver::Module, ty: Type) -> bool {
     module.is_known(db, ty_module_resolver::KnownModule::Builtins) || ty.is_none(db)
 }
 
@@ -799,7 +798,7 @@ impl<'a, 'db> DynamicImporter<'a, 'db> {
     /// If the symbol in the text edit needs to be qualified, we return the qualified symbol text.
     fn import_symbol(
         &mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         ty: &Type<'db>,
         module_name: &str,
@@ -878,7 +877,6 @@ mod tests {
     use insta::{assert_snapshot, internals::SettingsBindDropGuard};
     use itertools::Itertools;
     use ruff_db::{
-        Db as _,
         diagnostic::{
             Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, LintName, Severity,
             Span, SubDiagnostic, SubDiagnosticSeverity,
@@ -893,8 +891,8 @@ mod tests {
     use ruff_db::system::{
         DbWithTestSystem, DbWithWritableSystem, SystemPathBuf, SystemVirtualPath,
     };
+    use ty_project::ProjectMetadata;
     use ty_project::metadata::options::{AnalysisOptions, Options};
-    use ty_project::{ProjectMetadata, SemanticDb as _};
     use ty_python_core::semantic_index;
     use ty_python_semantic::ReturnTypeInference;
 

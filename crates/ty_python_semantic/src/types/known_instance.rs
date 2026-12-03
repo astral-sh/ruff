@@ -1,9 +1,8 @@
 use crate::{Program, ProgramEnvironment};
-use ruff_db::QueryDb;
 use ruff_python_ast::name::Name;
 
 use crate::{
-    DisplaySettings,
+    Db, DisplaySettings,
     types::{
         ApplyTypeMappingVisitor, BoundTypeVarIdentity, BoundTypeVarInstance, CallableType,
         ClassType, GenericContext, KnownClass, PromotionKind, PromotionMode, StringLiteralType,
@@ -42,11 +41,11 @@ pub struct InternedConstraintSet<'db> {
 impl get_size2::GetSize for InternedConstraintSet<'_> {}
 
 impl<'db> InternedConstraintSet<'db> {
-    pub(super) fn new(db: &'db QueryDb, constraints: OwnedConstraintSet<'db>) -> Self {
+    pub(super) fn new(db: &'db Db, constraints: OwnedConstraintSet<'db>) -> Self {
         Self::new_internal(db, constraints, false)
     }
 
-    pub(super) fn with_detailed_display(self, db: &'db QueryDb) -> Self {
+    pub(super) fn with_detailed_display(self, db: &'db Db) -> Self {
         Self::new_internal(db, self.constraints(db), true)
     }
 }
@@ -99,7 +98,7 @@ impl<'db> MethodWrapper<'db> {
     /// already encode the matching descriptor binding. Other callables need a separate wrapper
     /// to expose the descriptor's own attributes.
     pub(super) fn wrap(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         wrapped: Type<'db>,
         kind: MethodWrapperKind,
@@ -149,24 +148,20 @@ impl<'db> MethodWrapper<'db> {
         }
     }
 
-    pub(super) fn class(self, db: &'db QueryDb) -> KnownClass {
+    pub(super) fn class(self, db: &'db Db) -> KnownClass {
         match self.kind(db) {
             MethodWrapperKind::Staticmethod => KnownClass::Staticmethod,
             MethodWrapperKind::Classmethod => KnownClass::Classmethod,
         }
     }
 
-    pub(super) fn instance_fallback(
-        self,
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-    ) -> Type<'db> {
+    pub(super) fn instance_fallback(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.class(db).to_instance(db, env)
     }
 
     pub(super) fn callables(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<CallableTypes<'db>> {
         match self.kind(db) {
@@ -177,7 +172,7 @@ impl<'db> MethodWrapper<'db> {
 
     fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -192,7 +187,7 @@ impl<'db> MethodWrapper<'db> {
 
     fn apply_type_mapping_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'_, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -307,7 +302,7 @@ pub enum KnownInstanceType<'db> {
 }
 
 pub(super) fn walk_known_instance_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db QueryDb,
+    db: &'db Db,
     known_instance: KnownInstanceType<'db>,
     visitor: &V,
 ) {
@@ -379,7 +374,7 @@ pub(super) fn walk_known_instance_type<'db, V: visitor::TypeVisitor<'db> + ?Size
 impl<'db> VarianceInferable<'db> for KnownInstanceType<'db> {
     fn variance_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -398,7 +393,7 @@ impl<'db> VarianceInferable<'db> for KnownInstanceType<'db> {
 impl<'db> KnownInstanceType<'db> {
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -469,7 +464,7 @@ impl<'db> KnownInstanceType<'db> {
         }
     }
 
-    pub(super) fn class(self, db: &'db QueryDb) -> KnownClass {
+    pub(super) fn class(self, db: &'db Db) -> KnownClass {
         match self {
             Self::SubscriptedProtocol(_) | Self::SubscriptedGeneric(_) => KnownClass::SpecialForm,
             Self::TypeVar(typevar_instance) if typevar_instance.is_paramspec(db) => {
@@ -505,7 +500,7 @@ impl<'db> KnownInstanceType<'db> {
         }
     }
 
-    pub(super) fn to_meta_type(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(super) fn to_meta_type(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.class(db).to_class_literal(db, env)
     }
 
@@ -514,11 +509,7 @@ impl<'db> KnownInstanceType<'db> {
     /// For example, an alias created using the `type` statement is an instance of
     /// `typing.TypeAliasType`, so `KnownInstanceType::TypeAliasType(_).instance_fallback(db, python_version)`
     /// returns `Type::NominalInstance(NominalInstanceType { class: <typing.TypeAliasType> })`.
-    pub(super) fn instance_fallback(
-        self,
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-    ) -> Type<'db> {
+    pub(super) fn instance_fallback(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         if let Self::MethodWrapper(wrapper) = self {
             wrapper.instance_fallback(db, env)
         } else {
@@ -532,7 +523,7 @@ impl<'db> KnownInstanceType<'db> {
     /// reaches a `TypeForm` position after it has already been inferred in value context.
     pub(crate) fn type_form_argument(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         match self {
@@ -570,7 +561,7 @@ impl<'db> KnownInstanceType<'db> {
     /// Return `true` if this symbol is an instance of `class`.
     pub(super) fn is_instance_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         class: ClassType,
     ) -> bool {
@@ -580,7 +571,7 @@ impl<'db> KnownInstanceType<'db> {
     /// Return the repr of the symbol at runtime
     pub(super) fn repr<'env>(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &'env ProgramEnvironment<'db>,
     ) -> impl std::fmt::Display + 'env {
         self.display_with(db, env, DisplaySettings::default())
@@ -588,7 +579,7 @@ impl<'db> KnownInstanceType<'db> {
 
     pub(super) fn apply_type_mapping_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'_, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -704,7 +695,7 @@ pub struct SentinelInstance<'db> {
 impl get_size2::GetSize for SentinelInstance<'_> {}
 
 impl<'db> SentinelInstance<'db> {
-    pub(crate) fn is_same_sentinel(self, db: &'db QueryDb, other: Self) -> bool {
+    pub(crate) fn is_same_sentinel(self, db: &'db Db, other: Self) -> bool {
         let self_definition = self.definition(db);
         let other_definition = other.definition(db);
 
@@ -777,13 +768,13 @@ pub struct FieldInstance<'db> {
 impl get_size2::GetSize for FieldInstance<'_> {}
 
 impl<'db> FieldInstance<'db> {
-    pub(super) fn with_default_type(self, db: &'db QueryDb, default_type: Type<'db>) -> Self {
+    pub(super) fn with_default_type(self, db: &'db Db, default_type: Type<'db>) -> Self {
         self.with_default_and_converter(db, Some(default_type), self.converter(db))
     }
 
     fn with_default_and_converter(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         default_type: Option<Type<'db>>,
         converter: Option<(Type<'db>, Type<'db>)>,
     ) -> Self {
@@ -802,7 +793,7 @@ impl<'db> FieldInstance<'db> {
 
     fn apply_type_mapping_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'_, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -822,7 +813,7 @@ impl<'db> FieldInstance<'db> {
 
     fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -864,7 +855,7 @@ impl<'db> FunctoolsPartialInstance<'db> {
     #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
     fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         program: Program<'db>,
         div: Type<'db>,
         nested: bool,
@@ -908,7 +899,7 @@ impl<'db> FunctoolsPartialInstance<'db> {
     /// Applies a type mapping to both the wrapped callable and the exposed reduced callable.
     fn apply_type_mapping_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'_, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -939,7 +930,7 @@ impl get_size2::GetSize for InternedType<'_> {}
 impl<'db> InternedType<'db> {
     fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,

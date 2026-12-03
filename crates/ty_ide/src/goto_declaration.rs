@@ -1,6 +1,5 @@
 use crate::goto::find_goto_target;
-use crate::{NavigationTargets, RangedValue};
-use ruff_db::QueryDb;
+use crate::{Db, NavigationTargets, RangedValue};
 use ruff_db::files::FileRange;
 use ruff_db::parsed::parsed_module;
 use ruff_text_size::{Ranged, TextSize};
@@ -13,7 +12,7 @@ use ty_python_semantic::{ImportAliasResolution, SemanticModel};
 /// and variable annotations) but also variable assignments. This expansive definition
 /// is needed because Python doesn't require formal declarations of variables like most languages do.
 pub fn goto_declaration(
-    db: &QueryDb,
+    db: &Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<RangedValue<NavigationTargets>> {
@@ -2766,13 +2765,11 @@ def ab(a: int, *, c: int): ...
 
     impl CursorTest {
         fn goto_declaration(&self) -> String {
-            let Some(targets) = salsa::attach(&self.db, || {
-                goto_declaration(
-                    &self.db,
-                    self.program_file(self.cursor.file),
-                    self.cursor.offset,
-                )
-            }) else {
+            let Some(targets) = goto_declaration(
+                &self.db,
+                self.program_file(self.cursor.file),
+                self.cursor.offset,
+            ) else {
                 return "No goto target found".to_string();
             };
 

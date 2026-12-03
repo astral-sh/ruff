@@ -7,7 +7,7 @@
 //! diagnostics, while protocol checking can evaluate the same lookup result using its active type
 //! relation and constraint set.
 
-use ruff_db::QueryDb;
+use crate::Db;
 use ty_module_resolver::KnownModule;
 use ty_python_core::{definition::Definition, use_def_map};
 
@@ -84,7 +84,7 @@ impl<'db> AttributeWriteRequirement<'db> {
     /// Callers must first check that the write actually fails, since a custom setter can accept it.
     pub(super) fn failure_reason(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         attribute: &str,
     ) -> Option<AttributeWriteFailure<'db>> {
@@ -181,7 +181,7 @@ pub(super) enum InstanceAttributeWriteMember<'db> {
 
 /// Resolve attribute-specific dispatch through inherited frozen-dataclass setters.
 pub(super) fn instance_setattr_dispatch<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     attribute: &str,
@@ -197,7 +197,7 @@ pub(super) fn instance_setattr_dispatch<'db>(
 /// Resolve `__setattr__` on the selected lookup alternative, preserving the original receiver
 /// for `Self` while checking the method's receiver parameter against that alternative.
 pub(super) fn attribute_setattr_member<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     receiver: Option<Type<'db>>,
@@ -238,7 +238,7 @@ pub(super) fn attribute_setattr_member<'db>(
 
 /// Whether or not an attribute write is blocked by the receiver's `__setattr__` method.
 pub(super) fn instance_attribute_write_is_blocked<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     member: &InstanceAttributeWriteMember<'_>,
@@ -391,7 +391,7 @@ impl<'db> AssignmentAttributeMembers<'db> {
 /// When expanding a type variable's bounds or constraints, `receiver` retains the original type
 /// variable for `Self` binding while `object_ty` selects the lookup alternative.
 pub(super) fn attribute_write_requirement<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     attribute: &str,
@@ -563,7 +563,7 @@ pub(super) fn attribute_write_requirement<'db>(
 }
 
 fn member_attribute_write_requirement<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     attribute: &str,
@@ -617,7 +617,7 @@ fn member_attribute_write_requirement<'db>(
 /// A nearer nested class definition restores the read-only contract, including when the receiver
 /// annotation and nested class definition belong to the same class.
 pub(super) fn nested_class_instance_override<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     attribute: &str,
@@ -667,7 +667,7 @@ pub(super) fn nested_class_instance_override<'db>(
 /// because both runtime paths must accept the write. If neither exists, the caller must evaluate
 /// `__setattr__`.
 fn instance_attribute_write_requirement<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     attribute: &str,
@@ -770,7 +770,7 @@ fn instance_attribute_write_requirement<'db>(
 /// The receiver must be convertible to an instance type so that `Self` in class-attribute
 /// declarations can be bound consistently with normal class-object member lookup.
 fn class_attribute_write_requirement<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     attribute: &str,
@@ -898,7 +898,7 @@ fn class_attribute_write_requirement<'db>(
 ///     attribute: type[object] = Descriptor
 /// ```
 fn possible_class_attribute_descriptor<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     member: DefinedPlace<'db>,
 ) -> Option<Type<'db>> {
@@ -932,7 +932,7 @@ fn possible_class_attribute_descriptor<'db>(
 /// [`MemberLookupPolicy::REQUIRE_CONCRETE`]. An `Any` or `Unknown` base therefore does not cause an
 /// ordinary attribute to be treated as a data descriptor.
 fn explicit_attribute_write_requirement<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     attribute: &str,
@@ -987,7 +987,7 @@ fn explicit_attribute_write_requirement<'db>(
 /// descriptor in the owner's namespace instead goes through the receiver fallback and retains
 /// the descriptor type.
 fn shadowed_descriptor_write_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     attr_ty: Type<'db>,
 ) -> Type<'db> {
@@ -1012,7 +1012,7 @@ fn shadowed_descriptor_write_type<'db>(
 /// This also applies dataclass converter semantics and preserves possible undefinedness for the
 /// assignment diagnostic layer.
 fn instance_fallback_write_requirement<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     attribute: &str,
@@ -1046,7 +1046,7 @@ fn instance_fallback_write_requirement<'db>(
 /// A constrained type variable has no single nominal class. The concrete lookup alternative
 /// identifies which `Self` variables belong to this receiver without widening them to its bound.
 fn bind_attribute_self_typevars<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     object_ty: Type<'db>,
@@ -1065,7 +1065,7 @@ fn bind_attribute_self_typevars<'db>(
 
 /// Convert a class-attribute fallback into a write type, binding `Self` to the class instance.
 fn class_fallback_write_requirement<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     class_attr_self_ty: Type<'db>,
@@ -1105,7 +1105,7 @@ fn class_fallback_write_requirement<'db>(
 /// the field's post-conversion type. For example, a field declared as `int` with a
 /// `(str) -> int` converter is read as `int` but accepts `str` assignments.
 fn converter_write_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     attribute: &str,
@@ -1135,7 +1135,7 @@ fn converter_write_type<'db>(
 ///     def value(self, value: int) -> Never: ...
 /// ```
 pub(super) fn property_setter_returns_never<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     property_ty: Type<'db>,
     object_ty: Type<'db>,
@@ -1166,7 +1166,7 @@ pub(super) fn property_setter_returns_never<'db>(
 /// C.attribute = 1
 /// ```
 fn class_object_assignment_members<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     attribute: &str,
@@ -1213,7 +1213,7 @@ fn class_object_assignment_members<'db>(
 /// This helper deliberately does not bind `Self` or interpret descriptors so that assignment,
 /// protocol compatibility, and `Final` validation share exactly the same lookup precedence.
 pub(super) fn assignment_attribute_members<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     attribute: &str,
@@ -1296,7 +1296,7 @@ pub(super) fn assignment_attribute_members<'db>(
 }
 
 fn descriptor_setter<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     descriptor_ty: Type<'db>,
 ) -> Place<'db> {
@@ -1316,7 +1316,7 @@ fn descriptor_setter<'db>(
 /// successful; the outer protocol check still validates the member's read and write types.
 #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| true, heap_size=ruff_memory_usage::heap_size)]
 fn descriptor_setter_accepts_receiver<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     program: Program<'db>,
     descriptor_ty: Type<'db>,
     receiver_ty: Type<'db>,
@@ -1344,7 +1344,7 @@ pub(super) enum DescriptorSetterDomain<'db> {
 
 /// Derive the values accepted by every possible descriptor setter when they fit in [`Type`].
 pub(super) fn descriptor_setter_domain<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     descriptor_ty: Type<'db>,
     receiver_ty: Type<'db>,
@@ -1371,7 +1371,7 @@ pub(super) fn descriptor_setter_domain<'db>(
 
 /// Derive the values accepted by one possible runtime descriptor.
 fn single_descriptor_setter_domain<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     descriptor_ty: Type<'db>,
     receiver_ty: Type<'db>,
@@ -1426,7 +1426,7 @@ enum DescriptorSetterSignatureDomain<'db> {
 
 /// Derive the values accepted by one setter overload when they fit in [`Type`].
 fn descriptor_setter_signature_domain<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     signature: &Signature<'db>,
     self_ty: Type<'db>,
@@ -1498,7 +1498,7 @@ fn descriptor_setter_signature_domain<'db>(
 }
 
 fn may_contain_signature_typevar<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     signature: &Signature<'db>,
     ty: Type<'db>,
@@ -1529,7 +1529,7 @@ fn may_contain_signature_typevar<'db>(
 ///
 /// This returns the unbound `Self` and the setter definition; callers choose its receiver.
 pub(super) fn property_setter_value_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     setter: Type<'db>,
 ) -> Option<(Type<'db>, Option<Definition<'db>>)> {
@@ -1548,7 +1548,7 @@ pub(super) fn property_setter_value_type<'db>(
 /// The setter definition retained by [`property_setter_value_type`] identifies which
 /// `Self` variables belong to the property, including when the property is inherited.
 fn property_set_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     property: PropertyInstanceType<'db>,
     receiver_ty: Type<'db>,
@@ -1585,7 +1585,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// assignment diagnostic.
     pub(super) fn check_attribute_write(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         ty: Type<'db>,
         member_name: &str,
         value_ty: Type<'db>,
@@ -1597,7 +1597,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_attribute_write_requirement(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         requirement: &AttributeWriteRequirement<'db>,
         member_name: &str,
         value_ty: Type<'db>,
@@ -1684,7 +1684,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_instance_attribute_write(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         object_ty: Type<'db>,
         receiver: Option<Type<'db>>,
         member: &InstanceAttributeWriteMember<'db>,
@@ -1756,7 +1756,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_class_attribute_write(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         member: &ClassAttributeWriteMember<'db>,
         value_ty: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -1780,7 +1780,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_explicit_attribute_write(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         requirement: &ExplicitAttributeWriteRequirement<'db>,
         value_ty: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -1808,7 +1808,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_descriptor_attribute_write(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         descriptor_ty: Type<'db>,
         object_ty: Type<'db>,
         value_ty: Type<'db>,
@@ -1837,7 +1837,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_setattr_attribute_write(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         object_ty: Type<'db>,
         setattr_member: PlaceAndQualifiers<'db>,
         value_ty: Type<'db>,
@@ -1851,7 +1851,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_callable_write_parameter(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         callable_ty: Type<'db>,
         parameter_index: usize,
         self_ty: Type<'db>,
@@ -1905,7 +1905,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_fallback_attribute_write(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         requirement: &FallbackAttributeWriteRequirement<'db>,
         value_ty: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {

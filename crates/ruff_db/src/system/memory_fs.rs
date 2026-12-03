@@ -620,39 +620,13 @@ impl DirectoryWalker for MemoryWalker {
         builder: &mut dyn WalkDirectoryVisitorBuilder,
         configuration: WalkDirectoryConfiguration,
     ) {
-        let visitor = builder.build();
-        // Like the OS walker, run on a worker when the caller has a Salsa
-        // database attached. The visitor can then attach its own snapshot.
-        if salsa::with_attached_database(|_| ()).is_some() {
-            std::thread::scope(|scope| {
-                scope.spawn(move || self.walk_entries(visitor, configuration));
-            });
-        } else {
-            self.walk_entries(visitor, configuration);
-        }
-    }
-
-    fn incremental_matcher(
-        &self,
-        configuration: WalkDirectoryConfiguration,
-    ) -> Box<dyn IgnoreIncremental> {
-        let WalkDirectoryConfiguration { ignore_hidden, .. } = configuration;
-        Box::new(MemoryIgnoreIncremental { ignore_hidden })
-    }
-}
-
-impl MemoryWalker {
-    fn walk_entries(
-        &self,
-        mut visitor: Box<dyn WalkDirectoryVisitor + '_>,
-        configuration: WalkDirectoryConfiguration,
-    ) {
         let WalkDirectoryConfiguration {
             paths,
             ignore_hidden,
             standard_filters: _,
         } = configuration;
 
+        let mut visitor = builder.build();
         let mut queue: Vec<_> = paths
             .into_iter()
             .map(|path| WalkerState::Start { path })
@@ -736,6 +710,14 @@ impl MemoryWalker {
                 }
             }
         }
+    }
+
+    fn incremental_matcher(
+        &self,
+        configuration: WalkDirectoryConfiguration,
+    ) -> Box<dyn IgnoreIncremental> {
+        let WalkDirectoryConfiguration { ignore_hidden, .. } = configuration;
+        Box::new(MemoryIgnoreIncremental { ignore_hidden })
     }
 }
 

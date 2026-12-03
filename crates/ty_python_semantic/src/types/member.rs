@@ -1,3 +1,4 @@
+use crate::Db;
 use crate::place::{
     ConsideredDefinitions, DefinedPlace, Place, PlaceAndQualifiers, RequiresExplicitReExport,
     TypeOrigin, place_by_id, place_from_bindings, place_from_declarations,
@@ -5,7 +6,6 @@ use crate::place::{
 use crate::types::{
     ProgramEnvironment, StaticClassLiteral, Type, class::MroLookup, infer::nearest_enclosing_class,
 };
-use ruff_db::QueryDb;
 use ty_python_core::{
     place_table, scope::ScopeId, semantic_index, symbol::ScopedSymbolId, use_def_map,
 };
@@ -67,12 +67,12 @@ pub(super) struct ClassBodyDeclaration<'db> {
 
 /// Infer the public type of a class member/symbol (its type as seen from outside its scope) in the given
 /// `scope`.
-pub(super) fn class_member<'db>(db: &'db QueryDb, scope: ScopeId<'db>, name: &str) -> Member<'db> {
+pub(super) fn class_member<'db>(db: &'db Db, scope: ScopeId<'db>, name: &str) -> Member<'db> {
     class_member_with_symbol(db, scope, place_table(db, scope).symbol_id(name))
 }
 
 pub(super) fn class_member_with_symbol<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     scope: ScopeId<'db>,
     symbol: Option<ScopedSymbolId>,
 ) -> Member<'db> {
@@ -155,7 +155,7 @@ pub(super) fn class_member_with_symbol<'db>(
 /// the common case of a new attribute with no inherited declaration small.
 #[salsa::tracked(returns(as_deref), cycle_initial=|_, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
 pub(super) fn inherited_class_body_declaration<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     scope: ScopeId<'db>,
     symbol: ScopedSymbolId,
 ) -> Option<Box<ClassBodyDeclaration<'db>>> {
@@ -186,7 +186,7 @@ pub(super) fn inherited_class_body_declaration<'db>(
 }
 
 pub(super) fn class_body_declaration_from_bases<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     class: StaticClassLiteral<'db>,
     name: &str,

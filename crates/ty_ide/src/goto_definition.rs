@@ -1,6 +1,5 @@
 use crate::goto::find_goto_target;
-use crate::{NavigationTargets, RangedValue};
-use ruff_db::QueryDb;
+use crate::{Db, NavigationTargets, RangedValue};
 use ruff_db::files::FileRange;
 use ruff_db::parsed::parsed_module;
 use ruff_text_size::{Ranged, TextSize};
@@ -14,7 +13,7 @@ use ty_python_semantic::{ImportAliasResolution, SemanticModel};
 /// When possible, this function will map from stub file declarations to their corresponding
 /// source file implementations using the `StubMapper`.
 pub fn goto_definition(
-    db: &QueryDb,
+    db: &Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<RangedValue<NavigationTargets>> {
@@ -2835,13 +2834,11 @@ class GenericFoo[T](Base):
 
     impl CursorTest {
         fn goto_definition(&self) -> String {
-            let Some(targets) = salsa::attach(&self.db, || {
-                goto_definition(
-                    &self.db,
-                    self.program_file(self.cursor.file),
-                    self.cursor.offset,
-                )
-            }) else {
+            let Some(targets) = goto_definition(
+                &self.db,
+                self.program_file(self.cursor.file),
+                self.cursor.offset,
+            ) else {
                 return "No goto target found".to_string();
             };
 

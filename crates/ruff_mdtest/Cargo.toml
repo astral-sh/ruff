@@ -15,7 +15,6 @@ doctest = false
 test = false
 
 [dependencies]
-ref-cast = { workspace = true }
 mdtest = { workspace = true }
 ruff_db = { workspace = true, features = ["os", "testing"] }
 ruff_linter = { workspace = true, features = ["testing"] }

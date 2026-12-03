@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use lsp_types::DocumentSymbolRequest;
 use lsp_types::{DocumentSymbol, DocumentSymbolParams, Uri};
 use ty_ide::{HierarchicalSymbols, SymbolId, SymbolInfo, document_symbols};
-use ty_project::{ProjectDatabase, SemanticDb as _};
+use ty_project::ProjectDatabase;
 
 use crate::document::{RangeConverter, cell_content_range};
 use crate::server::api::symbols::{convert_symbol_kind, convert_to_lsp_symbol_information};

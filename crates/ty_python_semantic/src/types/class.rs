@@ -1,5 +1,4 @@
 use crate::ProgramEnvironment;
-use ruff_db::QueryDb;
 use std::fmt::Write;
 
 pub(crate) use self::dynamic_literal::{
@@ -59,7 +58,7 @@ use crate::types::{
     TypeContext, TypeMapping, TypingModule, UnionBuilder, VarianceInferable, VarianceTerm,
 };
 use crate::{
-    FxIndexMap, FxIndexSet, FxOrderSet,
+    Db, FxIndexMap, FxIndexSet, FxOrderSet,
     place::{Definedness, LookupError, LookupResult, Place, PlaceAndQualifiers, PublicTypePolicy},
     types::{MetaclassCandidate, TypeDefinition, UnionType},
 };
@@ -112,7 +111,7 @@ pub enum DynamicClassScopeOffset {
 /// #       ^^^^^^^^^^^^^^^^^^^^^^^^^^
 /// ```
 fn dynamic_class_header_range<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     scope: ScopeId<'db>,
     anchor: DynamicClassHeaderAnchor<'db>,
 ) -> TextRange {
@@ -190,7 +189,7 @@ impl<'db> CodeGeneratorKind<'db> {
     /// This is invariant across generic specializations. Type arguments affect the types of
     /// synthesized members, but not whether the class is dataclass-like, a Pydantic model, a
     /// `NamedTuple`, or a `TypedDict`.
-    pub(crate) fn from_class(db: &'db QueryDb, class: ClassLiteral<'db>) -> Option<Self> {
+    pub(crate) fn from_class(db: &'db Db, class: ClassLiteral<'db>) -> Option<Self> {
         match class {
             ClassLiteral::Static(static_class) => Self::from_static_class(db, static_class),
             ClassLiteral::Dynamic(dynamic_class) => Self::from_dynamic_class(db, dynamic_class),
@@ -200,7 +199,7 @@ impl<'db> CodeGeneratorKind<'db> {
         }
     }
 
-    fn from_static_class(db: &'db QueryDb, class: StaticClassLiteral<'db>) -> Option<Self> {
+    fn from_static_class(db: &'db Db, class: StaticClassLiteral<'db>) -> Option<Self> {
         let header = class.header(db);
         if header.dataclass_params.is_none()
             && header.known.is_none()
@@ -216,7 +215,7 @@ impl<'db> CodeGeneratorKind<'db> {
             heap_size=ruff_memory_usage::heap_size
         )]
         fn code_generator_of_static_class<'db>(
-            db: &'db QueryDb,
+            db: &'db Db,
             class: StaticClassLiteral<'db>,
         ) -> Option<CodeGeneratorKind<'db>> {
             // If a class is directly decorated as a dataclass, it's a dataclass.
@@ -256,7 +255,7 @@ impl<'db> CodeGeneratorKind<'db> {
     }
 
     fn from_dataclass_transformer(
-        db: &'db QueryDb,
+        db: &'db Db,
         class: StaticClassLiteral<'db>,
         transformer_params: DataclassTransformerParams<'db>,
     ) -> Self {
@@ -271,14 +270,14 @@ impl<'db> CodeGeneratorKind<'db> {
         }
     }
 
-    fn from_dynamic_class(db: &'db QueryDb, class: DynamicClassLiteral<'db>) -> Option<Self> {
+    fn from_dynamic_class(db: &'db Db, class: DynamicClassLiteral<'db>) -> Option<Self> {
         #[salsa::tracked(
             returns(copy),
             cycle_initial=|_, _, _, _| None,
             heap_size=ruff_memory_usage::heap_size
         )]
         fn code_generator_of_dynamic_class<'db>(
-            db: &'db QueryDb,
+            db: &'db Db,
             class: DynamicClassLiteral<'db>,
         ) -> Option<CodeGeneratorKind<'db>> {
             // Check if the dynamic class was passed to `dataclass()` as a function.
@@ -300,7 +299,7 @@ impl<'db> CodeGeneratorKind<'db> {
         code_generator_of_dynamic_class(db, class)
     }
 
-    pub(super) fn matches(self, db: &'db QueryDb, class: ClassLiteral<'db>) -> bool {
+    pub(super) fn matches(self, db: &'db Db, class: ClassLiteral<'db>) -> bool {
         matches!(
             (CodeGeneratorKind::from_class(db, class), self),
             (Some(Self::DataclassLike(_)), Self::DataclassLike(_))
@@ -317,7 +316,7 @@ impl<'db> CodeGeneratorKind<'db> {
         }
     }
 
-    pub(super) fn field_specifiers(self, db: &'db QueryDb) -> Option<&'db [Type<'db>]> {
+    pub(super) fn field_specifiers(self, db: &'db Db) -> Option<&'db [Type<'db>]> {
         match self {
             Self::DataclassLike(params) => Some(params?.field_specifiers(db)),
             Self::Pydantic(metadata) => Some(metadata.field_specifiers(db)),
@@ -345,7 +344,7 @@ impl<'db> CodeGeneratorKind<'db> {
     /// Whether the class's frozen setting is enforced for ordinary attribute writes.
     fn is_frozen(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         class: StaticClassLiteral<'db>,
     ) -> bool {
@@ -389,7 +388,7 @@ impl<'db> CodeGeneratorKind<'db> {
     /// ```
     pub(super) fn synthesizes_constructor_signature_from_fields(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         class: StaticClassLiteral<'db>,
     ) -> bool {
         match self {
@@ -417,7 +416,7 @@ pub struct GenericAlias<'db> {
 }
 
 pub(super) fn walk_generic_alias<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db QueryDb,
+    db: &'db Db,
     alias: GenericAlias<'db>,
     visitor: &V,
 ) {
@@ -432,7 +431,7 @@ impl<'db> GenericAlias<'db> {
     ///
     /// A semantic union of these class objects is not a valid class base. Keep the shared class
     /// identity and merge the approximations inside its specialization instead.
-    pub(super) fn merge_cycle_recovery(self, db: &'db QueryDb, previous: Self) -> Option<Self> {
+    pub(super) fn merge_cycle_recovery(self, db: &'db Db, previous: Self) -> Option<Self> {
         let origin = self.origin(db);
         if origin != previous.origin(db) {
             return None;
@@ -448,7 +447,7 @@ impl<'db> GenericAlias<'db> {
 
     pub(super) fn normalize_recursive(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
@@ -461,13 +460,13 @@ impl<'db> GenericAlias<'db> {
         }
     }
 
-    pub(crate) fn definition(self, db: &'db QueryDb) -> Definition<'db> {
+    pub(crate) fn definition(self, db: &'db Db) -> Definition<'db> {
         self.origin(db).definition(db)
     }
 
     pub(super) fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -493,7 +492,7 @@ impl<'db> GenericAlias<'db> {
 
     pub(super) fn find_legacy_typevars_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -508,7 +507,7 @@ impl<'db> GenericAlias<'db> {
         );
     }
 
-    pub(crate) fn is_typed_dict(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_typed_dict(self, db: &'db Db) -> bool {
         self.origin(db).is_typed_dict(db)
     }
 }
@@ -522,7 +521,7 @@ impl<'db> From<GenericAlias<'db>> for Type<'db> {
 impl<'db> VarianceInferable<'db> for GenericAlias<'db> {
     fn variance_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -549,7 +548,7 @@ impl<'db> GenericAlias<'db> {
     /// Resolve this alias's ancestors in MRO order with its type arguments applied.
     #[salsa::tracked(
         returns(as_ref),
-        cycle_initial=|db, _, _, alias: GenericAlias<'db>| {
+        cycle_initial=|db: &'db Db, _, _, alias: GenericAlias<'db>| {
             let origin = alias.origin(db);
             let env = ProgramEnvironment::from_scope(origin.body_scope(db));
             Err(Box::new(StaticMroError::cycle(
@@ -562,7 +561,7 @@ impl<'db> GenericAlias<'db> {
     )]
     pub(in crate::types) fn try_mro_ancestors(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
     ) -> Result<Box<[ClassBase<'db>]>, Box<StaticMroError<'db>>> {
         let origin = self.origin(db);
         tracing::trace!("GenericAlias::try_mro_ancestors: {}", origin.name(db));
@@ -584,7 +583,7 @@ impl<'db> GenericAlias<'db> {
     /// `MutableSequence[str]` while `Container[Any]` stays unchanged.
     ///
     /// Returns `None` if the class or specialization requires a fresh C3 merge.
-    fn try_specialize_origin_mro(self, db: &'db QueryDb) -> Option<Box<[ClassBase<'db>]>> {
+    fn try_specialize_origin_mro(self, db: &'db Db) -> Option<Box<[ClassBase<'db>]>> {
         let origin = self.origin(db);
         let specialization = self.specialization(db);
         if origin.known(db).is_none()
@@ -627,7 +626,7 @@ impl<'db> GenericAlias<'db> {
     ///
     /// We only forward ordinary type variables without bounds, constraints, or
     /// defaults. A fixed `Any` also works when the base's parameter has a default.
-    fn has_prefix_or_any_arguments(self, db: &'db QueryDb, subclass: GenericContext<'db>) -> bool {
+    fn has_prefix_or_any_arguments(self, db: &'db Db, subclass: GenericContext<'db>) -> bool {
         let specialization = self.specialization(db);
         let context = specialization.generic_context(db);
         let arguments = specialization.types(db);
@@ -664,7 +663,7 @@ impl<'db> GenericAlias<'db> {
     )]
     pub(in crate::types) fn variance_equation(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
         let origin = self.origin(db);
@@ -723,7 +722,7 @@ pub enum ClassLiteral<'db> {
 #[salsa::tracked]
 impl<'db> ClassLiteral<'db> {
     /// Return a `ClassLiteral` representing the class `builtins.object`
-    pub(super) fn object(db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Self {
+    pub(super) fn object(db: &'db Db, env: &ProgramEnvironment<'db>) -> Self {
         KnownClass::Object
             .to_class_literal(db, env)
             .as_class_literal()
@@ -732,7 +731,7 @@ impl<'db> ClassLiteral<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -755,7 +754,7 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns the name of the class.
-    pub(crate) fn name(self, db: &'db QueryDb) -> &'db ast::name::Name {
+    pub(crate) fn name(self, db: &'db Db) -> &'db ast::name::Name {
         match self {
             Self::Static(class) => class.name(db),
             Self::Dynamic(class) => class.name(db),
@@ -766,23 +765,23 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns the known class, if any.
-    pub(crate) fn known(self, db: &'db QueryDb) -> Option<KnownClass> {
+    pub(crate) fn known(self, db: &'db Db) -> Option<KnownClass> {
         self.as_static()?.known(db)
     }
 
     /// Returns whether this class has PEP 695 type parameters.
-    fn has_pep_695_type_params(self, db: &'db QueryDb) -> bool {
+    fn has_pep_695_type_params(self, db: &'db Db) -> bool {
         self.as_static()
             .is_some_and(|class| class.has_pep_695_type_params(db))
     }
 
     /// Returns an iterator over the MRO.
-    pub(crate) fn iter_mro(self, db: &'db QueryDb) -> MroIterator<'db> {
+    pub(crate) fn iter_mro(self, db: &'db Db) -> MroIterator<'db> {
         MroIterator::new(db, self, None)
     }
 
     /// Return the properties shared by all instances of this class.
-    pub(super) fn instance_flags(self, db: &'db QueryDb) -> ClassInstanceFlags {
+    pub(super) fn instance_flags(self, db: &'db Db) -> ClassInstanceFlags {
         match self {
             Self::Static(literal) => literal.instance_flags(db),
             Self::DynamicTypedDict(_) => ClassInstanceFlags::TYPED_DICT,
@@ -804,7 +803,7 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns the metaclass of this class.
-    pub(crate) fn metaclass(self, db: &'db QueryDb) -> Type<'db> {
+    pub(crate) fn metaclass(self, db: &'db Db) -> Type<'db> {
         match self {
             Self::Static(class) => class.metaclass(db),
             Self::Dynamic(class) => class.metaclass(db),
@@ -814,7 +813,7 @@ impl<'db> ClassLiteral<'db> {
         }
     }
 
-    pub(super) fn inferred_metaclass(self, db: &'db QueryDb) -> ClassMetaclass<'db> {
+    pub(super) fn inferred_metaclass(self, db: &'db Db) -> ClassMetaclass<'db> {
         match self {
             Self::Static(class) => class.inferred_metaclass(db),
             Self::Dynamic(class) => class.inferred_metaclass(db),
@@ -827,7 +826,7 @@ impl<'db> ClassLiteral<'db> {
     /// Look up a class-level member by iterating through the MRO.
     pub(crate) fn class_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -846,7 +845,7 @@ impl<'db> ClassLiteral<'db> {
     /// This is used by `super()` to start the MRO lookup after the pivot class.
     pub(super) fn class_member_from_mro(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -872,7 +871,7 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns whether this is a known class.
-    pub(crate) fn is_known(self, db: &'db QueryDb, known: KnownClass) -> bool {
+    pub(crate) fn is_known(self, db: &'db Db, known: KnownClass) -> bool {
         self.known(db) == Some(known)
     }
 
@@ -880,7 +879,7 @@ impl<'db> ClassLiteral<'db> {
     ///
     /// For static classes, this applies default type arguments.
     /// For dynamic classes, this returns a non-generic class type.
-    pub(crate) fn default_specialization(self, db: &'db QueryDb) -> ClassType<'db> {
+    pub(crate) fn default_specialization(self, db: &'db Db) -> ClassType<'db> {
         self.as_static().map_or_else(
             || ClassType::NonGeneric(self),
             |class| class.default_specialization(db),
@@ -892,7 +891,7 @@ impl<'db> ClassLiteral<'db> {
     /// For non-generic classes, the class is returned unchanged.
     /// For a non-specialized generic class, we return a generic alias that maps each of the class's
     /// typevars to `Unknown`.
-    pub(crate) fn unknown_specialization(self, db: &'db QueryDb) -> ClassType<'db> {
+    pub(crate) fn unknown_specialization(self, db: &'db Db) -> ClassType<'db> {
         self.as_static().map_or_else(
             || ClassType::NonGeneric(self),
             |class| class.unknown_specialization(db),
@@ -900,7 +899,7 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns the identity specialization for this class (same as default for non-generic).
-    pub(crate) fn identity_specialization(self, db: &'db QueryDb) -> ClassType<'db> {
+    pub(crate) fn identity_specialization(self, db: &'db Db) -> ClassType<'db> {
         self.as_static().map_or_else(
             || ClassType::NonGeneric(self),
             |class| class.identity_specialization(db),
@@ -908,17 +907,17 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns the generic context if this is a generic class.
-    pub(crate) fn generic_context(self, db: &'db QueryDb) -> Option<GenericContext<'db>> {
+    pub(crate) fn generic_context(self, db: &'db Db) -> Option<GenericContext<'db>> {
         self.as_static().and_then(|class| class.generic_context(db))
     }
 
     /// Returns whether this class is a protocol.
-    pub(crate) fn is_protocol(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_protocol(self, db: &'db Db) -> bool {
         self.as_static().is_some_and(|class| class.is_protocol(db))
     }
 
     /// Returns whether this class is a `TypedDict`.
-    pub fn is_typed_dict(self, db: &'db QueryDb) -> bool {
+    pub fn is_typed_dict(self, db: &'db Db) -> bool {
         match self {
             Self::Static(class) => class.is_typed_dict(db),
             Self::DynamicTypedDict(_) => true,
@@ -927,27 +926,27 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns whether this class is `builtins.tuple` exactly
-    pub(crate) fn is_tuple(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_tuple(self, db: &'db Db) -> bool {
         self.as_static().is_some_and(|class| class.is_tuple(db))
     }
 
     /// Return a type representing "the set of all instances of the metaclass of this class".
     pub(crate) fn metaclass_instance_type(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         metaclass_instance_type(db, env, self.metaclass(db))
     }
 
     /// Returns whether this class is type-check only.
-    pub(crate) fn type_check_only(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn type_check_only(self, db: &'db Db) -> bool {
         self.as_static()
             .is_some_and(|class| class.type_check_only(db))
     }
 
     /// Returns the file containing the class definition.
-    pub(crate) fn file(self, db: &QueryDb) -> File {
+    pub(crate) fn file(self, db: &Db) -> File {
         match self {
             Self::Static(class) => class.file(db),
             Self::Dynamic(class) => class.scope(db).file(db),
@@ -957,7 +956,7 @@ impl<'db> ClassLiteral<'db> {
         }
     }
 
-    pub(crate) fn program_file(self, db: &'db QueryDb) -> ProgramFile<'db> {
+    pub(crate) fn program_file(self, db: &'db Db) -> ProgramFile<'db> {
         match self {
             Self::Static(class) => class.program_file(db),
             Self::Dynamic(class) => class.scope(db).program_file(db),
@@ -971,7 +970,7 @@ impl<'db> ClassLiteral<'db> {
     ///
     /// For static classes, this is the class name and any arguments passed to the `class` statement.
     /// For dynamic classes, this is the entire `type()` call expression.
-    pub(crate) fn header_range(self, db: &'db QueryDb) -> TextRange {
+    pub(crate) fn header_range(self, db: &'db Db) -> TextRange {
         match self {
             Self::Static(class) => class.header_range(db),
             Self::Dynamic(class) => class.header_range(db),
@@ -982,12 +981,12 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns the deprecated info if this class is deprecated.
-    pub(crate) fn deprecated(self, db: &'db QueryDb) -> Option<DeprecatedInstance<'db>> {
+    pub(crate) fn deprecated(self, db: &'db Db) -> Option<DeprecatedInstance<'db>> {
         self.as_static().and_then(|class| class.deprecated(db))
     }
 
     /// Returns whether this class is final.
-    pub(crate) fn is_final(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_final(self, db: &'db Db) -> bool {
         match self {
             Self::Static(class) => class.is_final(db),
             Self::DynamicEnum(enum_lit) => {
@@ -1009,7 +1008,7 @@ impl<'db> ClassLiteral<'db> {
     /// ```python
     /// X = type("X", (), {"__lt__": lambda self, other: True})
     /// ```
-    fn has_own_ordering_method(self, db: &'db QueryDb) -> bool {
+    fn has_own_ordering_method(self, db: &'db Db) -> bool {
         match self {
             Self::Static(class) => class.has_own_ordering_method(db),
             Self::Dynamic(class) => class.has_own_ordering_method(db),
@@ -1029,7 +1028,7 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns the definition of this class, if available.
-    pub(crate) fn definition(self, db: &'db QueryDb) -> Option<Definition<'db>> {
+    pub(crate) fn definition(self, db: &'db Db) -> Option<Definition<'db>> {
         match self {
             Self::Static(class) => Some(class.definition(db)),
             Self::Dynamic(class) => class.definition(db),
@@ -1043,7 +1042,7 @@ impl<'db> ClassLiteral<'db> {
     ///
     /// For static classes, returns `TypeDefinition::StaticClass`.
     /// For dynamic classes, returns `TypeDefinition::DynamicClass` if a definition is available.
-    pub(crate) fn type_definition(self, db: &'db QueryDb) -> Option<TypeDefinition<'db>> {
+    pub(crate) fn type_definition(self, db: &'db Db) -> Option<TypeDefinition<'db>> {
         match self {
             Self::Static(class) => Some(TypeDefinition::StaticClass(class.definition(db))),
             Self::Dynamic(class) => class.definition(db).map(TypeDefinition::DynamicClass),
@@ -1060,7 +1059,7 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns the qualified name of this class.
-    pub(super) fn qualified_name(self, db: &'db QueryDb) -> QualifiedClassName<'db> {
+    pub(super) fn qualified_name(self, db: &'db Db) -> QualifiedClassName<'db> {
         QualifiedClassName::from_class_literal(db, self)
     }
 
@@ -1068,7 +1067,7 @@ impl<'db> ClassLiteral<'db> {
     ///
     /// For static classes, this is the class header (name and arguments).
     /// For dynamic classes, this is the `type()` call expression.
-    pub(super) fn header_span(self, db: &'db QueryDb) -> Span {
+    pub(super) fn header_span(self, db: &'db Db) -> Span {
         match self {
             Self::Static(class) => class.header_span(db),
             Self::Dynamic(class) => class.header_span(db),
@@ -1095,7 +1094,7 @@ impl<'db> ClassLiteral<'db> {
     ///     class Foo(int, X): ...
     /// TypeError: multiple bases have instance lay-out conflict
     /// ```
-    fn as_disjoint_base(self, db: &'db QueryDb) -> Option<DisjointBase<'db>> {
+    fn as_disjoint_base(self, db: &'db Db) -> Option<DisjointBase<'db>> {
         match self {
             Self::Static(class) => class.as_disjoint_base(db),
             Self::Dynamic(class) => class.as_disjoint_base(db),
@@ -1109,7 +1108,7 @@ impl<'db> ClassLiteral<'db> {
     /// Returns a non-generic instance of this class.
     pub(crate) fn to_non_generic_instance(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         match self {
@@ -1124,7 +1123,7 @@ impl<'db> ClassLiteral<'db> {
     /// Returns the protocol class if this is a protocol.
     pub(super) fn into_protocol_class(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
     ) -> Option<super::protocol_class::ProtocolClass<'db>> {
         self.as_static()
             .and_then(|class| class.into_protocol_class(db))
@@ -1133,7 +1132,7 @@ impl<'db> ClassLiteral<'db> {
     /// Apply a specialization to this class.
     pub(crate) fn apply_specialization(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         f: impl FnOnce(GenericContext<'db>) -> Specialization<'db>,
     ) -> ClassType<'db> {
         match self {
@@ -1148,7 +1147,7 @@ impl<'db> ClassLiteral<'db> {
     /// Returns the instance member lookup.
     pub(crate) fn instance_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         specialization: Option<Specialization<'db>>,
         name: &str,
@@ -1163,7 +1162,7 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns the top materialization for this class.
-    pub(crate) fn top_materialization(self, db: &'db QueryDb) -> ClassType<'db> {
+    pub(crate) fn top_materialization(self, db: &'db Db) -> ClassType<'db> {
         match self {
             Self::Static(class) => class.top_materialization(db),
             Self::Dynamic(_)
@@ -1176,7 +1175,7 @@ impl<'db> ClassLiteral<'db> {
     /// Returns the `TypedDict` member lookup.
     pub(crate) fn typed_dict_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         specialization: Option<Specialization<'db>>,
         name: &str,
@@ -1194,7 +1193,7 @@ impl<'db> ClassLiteral<'db> {
     /// Returns a new `ClassLiteral` with the given dataclass params, preserving all other fields.
     pub(crate) fn with_dataclass_params(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         dataclass_params: Option<DataclassParams<'db>>,
     ) -> Self {
         match self {
@@ -1210,7 +1209,7 @@ impl<'db> ClassLiteral<'db> {
     ///
     /// Note that when this is a namedtuple this always returns a sequence
     /// of length one corresponding to `tuple`.
-    pub(crate) fn explicit_bases(self, db: &'db QueryDb) -> Box<[Type<'db>]> {
+    pub(crate) fn explicit_bases(self, db: &'db Db) -> Box<[Type<'db>]> {
         match self {
             Self::Static(static_class) => static_class.explicit_bases(db).into(),
             Self::Dynamic(dynamic_class) => dynamic_class.explicit_bases(db).into(),
@@ -1275,7 +1274,7 @@ pub enum ClassType<'db> {
 #[salsa::tracked]
 impl<'db> ClassType<'db> {
     /// Return a `ClassType` representing the class `builtins.object`
-    pub(super) fn object(db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Self {
+    pub(super) fn object(db: &'db Db, env: &ProgramEnvironment<'db>) -> Self {
         ClassType::NonGeneric(ClassLiteral::object(db, env))
     }
 
@@ -1292,7 +1291,7 @@ impl<'db> ClassType<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1302,7 +1301,7 @@ impl<'db> ClassType<'db> {
 
     pub(super) fn normalize_recursive(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
@@ -1316,7 +1315,7 @@ impl<'db> ClassType<'db> {
         }
     }
 
-    pub(super) fn has_pep_695_type_params(self, db: &'db QueryDb) -> bool {
+    pub(super) fn has_pep_695_type_params(self, db: &'db Db) -> bool {
         self.class_literal(db).has_pep_695_type_params(db)
     }
 
@@ -1324,7 +1323,7 @@ impl<'db> ClassType<'db> {
     ///
     /// For a non-generic class, this returns the class literal directly.
     /// For a generic alias, this returns the alias's origin.
-    pub(crate) fn class_literal(self, db: &'db QueryDb) -> ClassLiteral<'db> {
+    pub(crate) fn class_literal(self, db: &'db Db) -> ClassLiteral<'db> {
         match self {
             Self::NonGeneric(literal) => literal,
             Self::Generic(generic) => ClassLiteral::Static(generic.origin(db)),
@@ -1337,7 +1336,7 @@ impl<'db> ClassType<'db> {
     /// For a generic alias, this returns the alias's origin.
     pub(crate) fn class_literal_and_specialization(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
     ) -> (ClassLiteral<'db>, Option<Specialization<'db>>) {
         match self {
             Self::NonGeneric(literal) => (literal, None),
@@ -1352,7 +1351,7 @@ impl<'db> ClassType<'db> {
     /// For a non-generic class, this is the class itself. For a generic alias, this is the alias's origin.
     pub(crate) fn static_class_literal(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
     ) -> Option<(StaticClassLiteral<'db>, Option<Specialization<'db>>)> {
         match self {
             Self::NonGeneric(ClassLiteral::Static(class)) => Some((class, None)),
@@ -1370,7 +1369,7 @@ impl<'db> ClassType<'db> {
     /// specialization applied if the class is generic.
     pub(crate) fn static_class_literal_specialized(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         additional_specialization: Option<Specialization<'db>>,
     ) -> Option<(StaticClassLiteral<'db>, Option<Specialization<'db>>)> {
         match self {
@@ -1395,52 +1394,52 @@ impl<'db> ClassType<'db> {
         }
     }
 
-    pub(crate) fn name(self, db: &'db QueryDb) -> &'db Name {
+    pub(crate) fn name(self, db: &'db Db) -> &'db Name {
         self.class_literal(db).name(db)
     }
 
-    pub(super) fn qualified_name(self, db: &'db QueryDb) -> QualifiedClassName<'db> {
+    pub(super) fn qualified_name(self, db: &'db Db) -> QualifiedClassName<'db> {
         self.class_literal(db).qualified_name(db)
     }
 
-    pub(crate) fn known(self, db: &'db QueryDb) -> Option<KnownClass> {
+    pub(crate) fn known(self, db: &'db Db) -> Option<KnownClass> {
         self.class_literal(db).known(db)
     }
 
     /// Returns the definition for this class, if available.
-    pub(crate) fn definition(self, db: &'db QueryDb) -> Option<Definition<'db>> {
+    pub(crate) fn definition(self, db: &'db Db) -> Option<Definition<'db>> {
         self.class_literal(db).definition(db)
     }
 
     /// Returns the type definition for this class.
-    pub(crate) fn type_definition(self, db: &'db QueryDb) -> Option<TypeDefinition<'db>> {
+    pub(crate) fn type_definition(self, db: &'db Db) -> Option<TypeDefinition<'db>> {
         self.class_literal(db).type_definition(db)
     }
 
     /// Return `Some` if this class is known to be a [`DisjointBase`], or `None` if it is not.
-    fn as_disjoint_base(self, db: &'db QueryDb) -> Option<DisjointBase<'db>> {
+    fn as_disjoint_base(self, db: &'db Db) -> Option<DisjointBase<'db>> {
         self.class_literal(db).as_disjoint_base(db)
     }
 
     /// Return `true` if this class represents `known_class`
-    pub(crate) fn is_known(self, db: &'db QueryDb, known_class: KnownClass) -> bool {
+    pub(crate) fn is_known(self, db: &'db Db, known_class: KnownClass) -> bool {
         self.known(db) == Some(known_class)
     }
 
     /// Return `true` if this class represents the builtin class `object`
-    pub(crate) fn is_object(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_object(self, db: &'db Db) -> bool {
         self.is_known(db, KnownClass::Object)
     }
 
     /// Return `true` if this class is a `TypedDict`.
-    pub(crate) fn is_typed_dict(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_typed_dict(self, db: &'db Db) -> bool {
         self.class_literal(db).is_typed_dict(db)
     }
 
     /// Return `true` if this class is a subtype of (any specialization of) `class_literal`.
     pub(crate) fn is_subtype_of_class_literal(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         class_literal: ClassLiteral<'db>,
     ) -> bool {
         self.iter_mro(db)
@@ -1450,7 +1449,7 @@ impl<'db> ClassType<'db> {
 
     pub(super) fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1465,7 +1464,7 @@ impl<'db> ClassType<'db> {
 
     pub(super) fn find_legacy_typevars_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -1487,7 +1486,7 @@ impl<'db> ClassType<'db> {
     /// cases rather than simply iterating over the inferred resolution order for the class.
     ///
     /// [method resolution order]: https://docs.python.org/3/glossary.html#term-method-resolution-order
-    pub(super) fn iter_mro(self, db: &'db QueryDb) -> MroIterator<'db> {
+    pub(super) fn iter_mro(self, db: &'db Db) -> MroIterator<'db> {
         match self {
             Self::NonGeneric(class) => class.iter_mro(db),
             Self::Generic(generic) => MroIterator::new(
@@ -1502,7 +1501,7 @@ impl<'db> ClassType<'db> {
     /// additional specialization to it if the class is generic.
     pub(super) fn iter_mro_specialized(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         additional_specialization: Option<Specialization<'db>>,
     ) -> MroIterator<'db> {
         match self {
@@ -1542,7 +1541,7 @@ impl<'db> ClassType<'db> {
     /// which specialization to use.
     pub(super) fn iter_explicit_ancestors(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> impl Iterator<Item = Self> {
         let mut pending = vec![self];
@@ -1565,13 +1564,13 @@ impl<'db> ClassType<'db> {
     }
 
     /// Is this class final?
-    pub(super) fn is_final(self, db: &'db QueryDb) -> bool {
+    pub(super) fn is_final(self, db: &'db Db) -> bool {
         self.class_literal(db).is_final(db)
     }
 
     /// Returns `true` if any class in this class's MRO (excluding `object`) defines an ordering
     /// method (`__lt__`, `__le__`, `__gt__`, `__ge__`). Used by `@total_ordering` validation.
-    pub(super) fn has_ordering_method_in_mro(self, db: &'db QueryDb) -> bool {
+    pub(super) fn has_ordering_method_in_mro(self, db: &'db Db) -> bool {
         self.iter_mro(db)
             .filter_map(ClassBase::into_class)
             .filter(|class| !class.is_object(db))
@@ -1581,7 +1580,7 @@ impl<'db> ClassType<'db> {
     /// Return `true` if `other` is present in this class's MRO.
     pub(super) fn is_subclass_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         target: ClassType<'db>,
     ) -> bool {
@@ -1594,7 +1593,7 @@ impl<'db> ClassType<'db> {
     /// cannot establish.
     fn has_relation_to(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         target: Self,
         relation: TypeRelation,
@@ -1629,7 +1628,7 @@ impl<'db> ClassType<'db> {
     /// not preserve constraints on the unknown bases for later metaclass selection.
     fn most_derived_metaclass(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         other: Self,
     ) -> Option<Type<'db>> {
@@ -1666,12 +1665,7 @@ impl<'db> ClassType<'db> {
     ///
     /// Making `Root` inherit `Right` would create a cycle. An unknown base introduced outside
     /// their shared ancestry can still make `Left` inherit `Right`.
-    fn could_inherit_from(
-        self,
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-        target: Self,
-    ) -> bool {
+    fn could_inherit_from(self, db: &'db Db, env: &ProgramEnvironment<'db>, target: Self) -> bool {
         if target.is_final(db)
             || !self.has_relation_to(db, env, target, TypeRelation::Assignability)
         {
@@ -1705,12 +1699,12 @@ impl<'db> ClassType<'db> {
     }
 
     /// Return the metaclass of this class, or `type[Unknown]` if the metaclass cannot be inferred.
-    pub(super) fn metaclass(self, db: &'db QueryDb) -> Type<'db> {
+    pub(super) fn metaclass(self, db: &'db Db) -> Type<'db> {
         let env = ProgramEnvironment::from_file(self.class_literal(db).program_file(db));
         self.inferred_metaclass(db).to_type(db, &env)
     }
 
-    pub(super) fn inferred_metaclass(self, db: &'db QueryDb) -> ClassMetaclass<'db> {
+    pub(super) fn inferred_metaclass(self, db: &'db Db) -> ClassMetaclass<'db> {
         let (class, specialization) = self.class_literal_and_specialization(db);
         match class.inferred_metaclass(db) {
             ClassMetaclass::Selected(metaclass) => ClassMetaclass::Selected(
@@ -1728,7 +1722,7 @@ impl<'db> ClassType<'db> {
         cycle_initial=|_, _, _, _| None,
         heap_size=ruff_memory_usage::heap_size
     )]
-    pub(super) fn nearest_disjoint_base(self, db: &'db QueryDb) -> Option<DisjointBase<'db>> {
+    pub(super) fn nearest_disjoint_base(self, db: &'db Db) -> Option<DisjointBase<'db>> {
         self.iter_mro(db)
             .filter_map(ClassBase::into_class)
             .find_map(|base| base.as_disjoint_base(db))
@@ -1738,7 +1732,7 @@ impl<'db> ClassType<'db> {
     /// Nested specialization checks reuse the active disjointness checker's cycle guard.
     pub(super) fn could_exist_in_mro_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         other: Self,
         checker: &DisjointnessChecker<'_, '_, 'db>,
     ) -> Result<bool, ProjectionError> {
@@ -1767,7 +1761,7 @@ impl<'db> ClassType<'db> {
 
     fn has_incompatible_generic_base(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         other: Self,
         checker: &DisjointnessChecker<'_, '_, 'db>,
     ) -> Result<bool, ProjectionError> {
@@ -1804,7 +1798,7 @@ impl<'db> ClassType<'db> {
     /// In these situations, this method returns `false`; in all others, it returns `true`.
     pub(super) fn could_coexist_in_mro_with(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         other: Self,
         constraints: &ConstraintSetBuilder<'db>,
@@ -1828,7 +1822,7 @@ impl<'db> ClassType<'db> {
     /// Reuse the active cycle guard for nested specialization and metaclass checks.
     pub(super) fn try_could_coexist_in_mro_with(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         other: Self,
         checker: &DisjointnessChecker<'_, '_, 'db>,
     ) -> Result<bool, ProjectionError> {
@@ -1911,7 +1905,7 @@ impl<'db> ClassType<'db> {
     /// Return a type representing "the set of all instances of the metaclass of this class".
     pub(super) fn metaclass_instance_type(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         metaclass_instance_type(db, env, self.metaclass(db))
@@ -1924,7 +1918,7 @@ impl<'db> ClassType<'db> {
     /// TODO: Should this be made private...?
     pub(super) fn class_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -1954,7 +1948,7 @@ impl<'db> ClassType<'db> {
     /// traverse through the MRO until it finds the member.
     pub(super) fn own_class_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         inherited_generic_context: Option<GenericContext<'db>>,
         name: &str,
@@ -2233,7 +2227,7 @@ impl<'db> ClassType<'db> {
     /// See [`Type::instance_member`] for more details.
     pub(super) fn instance_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
@@ -2265,7 +2259,7 @@ impl<'db> ClassType<'db> {
     /// Returns the converter input type for a dataclass field, if the field has a `converter`.
     pub(super) fn converter_input_type_for_field(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         name: &str,
     ) -> Option<Type<'db>> {
         match self {
@@ -2286,7 +2280,7 @@ impl<'db> ClassType<'db> {
     }
 
     /// Names assigned through a method receiver in this class, excluding inherited names.
-    pub(super) fn own_instance_attribute_names(self, db: &'db QueryDb) -> &'db [Name] {
+    pub(super) fn own_instance_attribute_names(self, db: &'db Db) -> &'db [Name] {
         self.static_class_literal(db).map_or(&[], |(literal, _)| {
             implicit_attributes::implicit_attribute_names(db, literal.body_scope(db))
         })
@@ -2296,7 +2290,7 @@ impl<'db> ClassType<'db> {
     /// this class, not on its superclasses.
     pub(super) fn own_instance_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> Member<'db> {
@@ -2346,7 +2340,7 @@ impl<'db> ClassType<'db> {
     /// must remain suppressed too.
     fn member_with_augmented_bindings(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         member: Member<'db>,
         name: &str,
         target_method_decorator: MethodDecorator,
@@ -2365,7 +2359,7 @@ impl<'db> ClassType<'db> {
 
     /// Return a callable type (or union of callable types) that represents the callable
     /// constructor signature of this class.
-    pub(super) fn into_callable(self, db: &'db QueryDb) -> CallableTypes<'db> {
+    pub(super) fn into_callable(self, db: &'db Db) -> CallableTypes<'db> {
         self.into_callable_with_receiver(db, Type::from(self))
     }
 
@@ -2381,7 +2375,7 @@ impl<'db> ClassType<'db> {
     )]
     pub(super) fn into_callable_with_receiver(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         receiver: Type<'db>,
     ) -> CallableTypes<'db> {
         let env = &ProgramEnvironment::from_file(self.class_literal(db).program_file(db));
@@ -2585,7 +2579,7 @@ impl<'db> ClassType<'db> {
         }
     }
 
-    pub(super) fn is_protocol(self, db: &'db QueryDb) -> bool {
+    pub(super) fn is_protocol(self, db: &'db Db) -> bool {
         self.static_class_literal(db)
             .is_some_and(|(class, _)| class.is_protocol(db))
     }
@@ -2594,7 +2588,7 @@ impl<'db> ClassType<'db> {
     ///
     /// For static classes, this is the class header (name and arguments).
     /// For dynamic classes, this is the `type()` call expression.
-    pub(super) fn definition_span(self, db: &'db QueryDb) -> Span {
+    pub(super) fn definition_span(self, db: &'db Db) -> Span {
         self.class_literal(db).header_span(db)
     }
 }
@@ -2635,7 +2629,7 @@ impl<'db> From<ClassType<'db>> for Type<'db> {
 impl<'db> VarianceInferable<'db> for ClassType<'db> {
     fn variance_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -2655,7 +2649,7 @@ impl<'db> VarianceInferable<'db> for ClassType<'db> {
 impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     pub(super) fn check_class_pair(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: ClassType<'db>,
         target: ClassType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -2748,7 +2742,7 @@ pub enum MethodDecorator {
 
 impl MethodDecorator {
     /// Returns the decorator category for a function type.
-    pub fn try_from_fn_type(db: &QueryDb, fn_type: FunctionType) -> Option<Self> {
+    pub fn try_from_fn_type(db: &Db, fn_type: FunctionType) -> Option<Self> {
         match (fn_type.is_classmethod(db), fn_type.is_staticmethod(db)) {
             (true, true) => None, // A method can't be static and class method at the same time.
             (true, false) => Some(Self::ClassMethod),
@@ -2849,7 +2843,7 @@ impl Field<'_> {
 impl<'db> Field<'db> {
     /// Returns true if this field is a `dataclasses.KW_ONLY` sentinel.
     /// <https://docs.python.org/3/library/dataclasses.html#dataclasses.KW_ONLY>
-    pub(crate) fn is_kw_only_sentinel(&self, db: &'db QueryDb) -> bool {
+    pub(crate) fn is_kw_only_sentinel(&self, db: &'db Db) -> bool {
         self.declared_ty.is_instance_of(db, KnownClass::KwOnly)
     }
 }
@@ -2857,7 +2851,7 @@ impl<'db> Field<'db> {
 impl<'db> VarianceInferable<'db> for ClassLiteral<'db> {
     fn variance_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -2877,14 +2871,14 @@ impl<'db> VarianceInferable<'db> for ClassLiteral<'db> {
 /// members by iterating through an MRO. Both `StaticClassLiteral` and `DynamicClassLiteral`
 /// use this to avoid duplicating the MRO traversal logic.
 pub(super) struct MroLookup<'db, I> {
-    db: &'db QueryDb,
+    db: &'db Db,
     env: ProgramEnvironment<'db>,
     mro_iter: I,
 }
 
 impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
     /// Create a new MRO lookup from a database and an MRO iterator.
-    pub(super) fn new(db: &'db QueryDb, env: &ProgramEnvironment<'db>, mro_iter: I) -> Self {
+    pub(super) fn new(db: &'db Db, env: &ProgramEnvironment<'db>, mro_iter: I) -> Self {
         Self {
             db,
             env: env.clone(),
@@ -2997,7 +2991,7 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
     /// represent additional runtime values. Other inferred alternatives remain intact, as do
     /// nested placeholders in genuinely expanding recursive types such as the tuple above.
     fn infer_augmented_bindings(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         bindings: &[(ClassType<'db>, AugmentedBindings<'db>)],
     ) -> (Type<'db>, Provenance<'db>) {
@@ -3359,7 +3353,7 @@ pub(super) struct CompletedMemberLookup<'db> {
 
 impl<'db> CompletedMemberLookup<'db> {
     /// Finalize the lookup result by handling dynamic type intersection.
-    fn finalize(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> PlaceAndQualifiers<'db> {
+    fn finalize(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> PlaceAndQualifiers<'db> {
         match (
             PlaceAndQualifiers::from(self.lookup_result),
             self.dynamic_type,
@@ -3402,12 +3396,12 @@ pub(super) enum InstanceMemberResult<'db> {
 // unequal if `PartialEq`/`Eq` were naively derived.
 #[derive(Clone, Copy)]
 pub(super) struct QualifiedClassName<'db> {
-    db: &'db QueryDb,
+    db: &'db Db,
     class: ClassLiteral<'db>,
 }
 
 impl<'db> QualifiedClassName<'db> {
-    fn from_class_literal(db: &'db QueryDb, class: ClassLiteral<'db>) -> Self {
+    fn from_class_literal(db: &'db Db, class: ClassLiteral<'db>) -> Self {
         Self { db, class }
     }
 
@@ -3483,7 +3477,7 @@ impl<'db> DisjointBase<'db> {
     }
 
     /// Two disjoint bases can only coexist in a class's MRO if one is a subclass of the other
-    fn could_coexist_in_mro_with(&self, db: &'db QueryDb, other: &Self) -> bool {
+    fn could_coexist_in_mro_with(&self, db: &'db Db, other: &Self) -> bool {
         // CPython's layout check operates on runtime classes. Type arguments are irrelevant here:
         // a generic disjoint base and any specialization of that base share the same layout.
         self == other
@@ -3513,7 +3507,7 @@ pub(super) enum DisjointBaseKind {
 /// and make a class object assignable to `None`. Use `type[Unknown]` for its instances instead:
 /// their metaclass is unknown, but they are still class objects.
 pub(super) fn metaclass_instance_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     metaclass: Type<'db>,
 ) -> Type<'db> {
@@ -3546,7 +3540,7 @@ pub(super) enum ClassMetaclass<'db> {
 
 impl<'db> ClassMetaclass<'db> {
     fn with_protocol_fallback(
-        db: &'db QueryDb,
+        db: &'db Db,
         selected: Type<'db>,
         has_protocol_fallback: bool,
     ) -> Self {
@@ -3561,7 +3555,7 @@ impl<'db> ClassMetaclass<'db> {
         }
     }
 
-    fn to_type(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn to_type(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Self::Selected(metaclass) => metaclass,
             Self::ProtocolFallback => KnownClass::ABCMeta.to_class_literal(db, env),
@@ -3569,11 +3563,7 @@ impl<'db> ClassMetaclass<'db> {
     }
 
     /// Return the metaclass guaranteed by class declarations, without the typeshed fallback.
-    pub(super) fn for_inheritance(
-        self,
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-    ) -> Type<'db> {
+    pub(super) fn for_inheritance(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Self::Selected(metaclass) => metaclass,
             Self::ProtocolFallback => KnownClass::Type.to_class_literal(db, env),

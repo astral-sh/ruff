@@ -1,7 +1,5 @@
 use compact_str::CompactString;
 use configuration_file::{ConfigurationFile, ConfigurationFileError};
-use ruff_db::Db as _;
-use ruff_db::QueryDb;
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::files::FileRootKind;
 use ruff_db::files::system_path_to_file;
@@ -14,6 +12,7 @@ use ty_combine::Combine;
 use ty_python_core::program::{FallibleStrategy, MisconfigurationStrategy, ProgramSettings};
 use ty_python_semantic::PythonEnvironment;
 
+use crate::Db;
 use crate::metadata::options::{
     EnvironmentOptions, OptionDiagnostic, OptionsContext, ProgramSettingsDiagnostic,
     ProjectManager, ToProgramSettingsError, ToSettingsError,
@@ -422,7 +421,7 @@ impl ProjectMetadata {
         )
     }
 
-    pub(crate) fn try_add_project_root(&self, db: &QueryDb) {
+    pub(crate) fn try_add_project_root(&self, db: &Db) {
         // This adds a file root for the project itself. This enables
         // tracking of when changes are made to the files in a project
         // at the directory level. At time of writing (2025-07-17),
@@ -449,7 +448,7 @@ impl ProjectMetadata {
         &self.uv_workspace
     }
 
-    pub(crate) fn uv_diagnostic(&self, db: &QueryDb) -> Option<Diagnostic> {
+    pub(crate) fn uv_diagnostic(&self, db: &Db) -> Option<Diagnostic> {
         let mut diagnostic = self.uv_workspace.error.clone()?;
         let path = self
             .uv_workspace
@@ -532,7 +531,7 @@ impl ProjectMetadata {
         Ok(())
     }
 
-    fn lint_options(&self, db: &QueryDb) -> Vec<OptionDiagnostic> {
+    fn lint_options(&self, db: &Db) -> Vec<OptionDiagnostic> {
         self.options_in_precedence_order(&self.options, self.uv_workspace_options.as_deref())
             .flat_map(|options| options.lint_unmerged(db))
             .collect()
@@ -610,7 +609,7 @@ impl MergedOptions<'_> {
 
     pub fn to_settings<Strategy: MisconfigurationStrategy>(
         &self,
-        db: &QueryDb,
+        db: &Db,
         strategy: &Strategy,
     ) -> Result<(Settings, Vec<OptionDiagnostic>), Strategy::Error<ToSettingsError>> {
         let lint_diagnostics = self.metadata.lint_options(db);
@@ -676,7 +675,6 @@ mod tests {
 
     use anyhow::{Context, anyhow};
     use insta::assert_ron_snapshot;
-    use ruff_db::Db as _;
     use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity, SubDiagnosticSeverity};
     use ruff_db::files::File;
     #[cfg(unix)]
@@ -695,7 +693,7 @@ mod tests {
     use crate::uv::{DependencyMetadataError, UvWorkspace};
     #[cfg(unix)]
     use crate::watch::{ChangeEvent, CreatedKind, DeletedKind};
-    use crate::{Db as _, ProjectMetadata, ProjectMetadataError};
+    use crate::{ProjectMetadata, ProjectMetadataError};
 
     /// Without a `pyproject.toml` or `ty.toml`, the selected directory is the project root.
     /// The project uses default options.

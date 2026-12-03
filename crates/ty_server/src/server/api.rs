@@ -367,9 +367,7 @@ where
             }
 
             if let Err(error) = ruff_db::panic::catch_unwind(|| {
-                salsa::attach(&db, || {
-                    R::handle_request(&id, &db, snapshot, client, params);
-                });
+                R::handle_request(&id, &db, snapshot, client, params);
             }) {
                 panic_response::<R>(&id, client, &error, retry, log_guidance);
             }

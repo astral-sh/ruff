@@ -1,4 +1,3 @@
-use crate::Db as _;
 use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
 use ty_module_resolver::{

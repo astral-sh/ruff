@@ -1,4 +1,3 @@
-use crate::Db as _;
 use std::assert_matches;
 use std::fmt::Write;
 
@@ -9,7 +8,6 @@ use crate::place::symbol;
 use crate::place::{ConsideredDefinitions, Place, PlaceAndQualifiers};
 use crate::types::{KnownClass, KnownInstanceType, TypeAndQualifiers, check_types};
 use crate::{FixAllResult, fix_all_diagnostics};
-use ruff_db::Db as _;
 use ruff_db::cancellation::CancellationTokenSource;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity};
 use ruff_db::files::{File, system_path_to_file};
@@ -21,14 +19,11 @@ use ruff_db::testing::{
 };
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::PythonVersion;
-use salsa::Database as _;
 use salsa::plumbing::AsId;
 use ty_python_core::definition::Definition;
 use ty_python_core::program::Program;
 use ty_python_core::scope::FileScopeId;
-use ty_python_core::{
-    ProgramFile, TestProgramDb as _, global_scope, place_table, semantic_index, use_def_map,
-};
+use ty_python_core::{ProgramFile, global_scope, place_table, semantic_index, use_def_map};
 
 use super::*;
 
@@ -390,6 +385,7 @@ fn fix_mismatched_typevar_name_above_literal_size_limit() -> anyhow::Result<()> 
 
     let result = fix_all_diagnostics(
         &mut db,
+        |db, file| db.check_file(file),
         diagnostics,
         Applicability::Safe,
         &CancellationTokenSource::new().token(),

@@ -7,7 +7,6 @@ use mdtest::parser::{self};
 use mdtest::{
     Failures, FileFailures, MarkdownEdit, OutputFormat, TestFile, TestOutcome, attempt_test,
 };
-use ruff_db::Db;
 use ruff_db::cancellation::CancellationTokenSource;
 use ruff_db::diagnostic::DiagnosticId;
 use ruff_db::files::{FileRootKind, system_path_to_file};
@@ -21,13 +20,12 @@ use std::fmt::Write;
 use ty_module_resolver::{
     Module, SearchPath, SearchPathSettings, list_modules, resolve_module_confident,
 };
-use ty_python_core::TestProgramDb as _;
 use ty_python_core::platform::PythonPlatform;
 use ty_python_core::program::{FallibleStrategy, ProgramSettings};
 use ty_python_semantic::pull_types::pull_types;
 use ty_python_semantic::types::UNDEFINED_REVEAL;
 use ty_python_semantic::{
-    Db as _, FixAllResult, PythonEnvironment, PythonVersionSource, PythonVersionWithSource,
+    FixAllResult, PythonEnvironment, PythonVersionSource, PythonVersionWithSource,
     SysPrefixPathOrigin, fix_all_diagnostics,
 };
 
@@ -424,6 +422,7 @@ fn run_test(
         let token_source = CancellationTokenSource::new();
         let result = fix_all_diagnostics(
             db,
+            |db, file| db.check_file(file),
             all_diagnostics,
             Applicability::Unsafe,
             &token_source.token(),

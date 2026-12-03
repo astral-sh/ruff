@@ -1,4 +1,3 @@
-use ruff_db::QueryDb;
 use std::fmt::{Formatter, Write};
 use std::hash::Hasher;
 
@@ -255,7 +254,7 @@ impl WatchPaths {
 /// We accept these gaps to avoid retaining additional dependency paths, repeating uv's discovery
 /// after errors, or refreshing metadata for every directory change under the workspace root.
 #[salsa::tracked(returns(ref))]
-pub fn watch_paths(db: &QueryDb, project: Project) -> WatchPaths {
+pub fn watch_paths(db: &Db, project: Project) -> WatchPaths {
     let project_path = project.root(db);
     let workspace_root = project
         .metadata(db)

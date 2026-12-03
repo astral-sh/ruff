@@ -1,9 +1,8 @@
 //! Helpers for parallel operations that need an independent Salsa database on each Rayon job.
 
 use rayon::iter::ParallelIterator;
-use ruff_db::QueryDb;
 
-use crate::ProjectDatabase;
+use crate::{Db, ProjectDatabase};
 
 /// Chooses a minimum Rayon job length without starving the worker pool on smaller inputs.
 ///
@@ -32,14 +31,14 @@ pub trait ParallelIteratorExt: ParallelIterator + Sized {
     /// query stack.
     fn map_with_db<Output>(
         self,
-        db: &QueryDb,
-        map: impl Fn(&QueryDb, Self::Item) -> Output + Send + Sync,
+        db: &Db,
+        map: impl Fn(&Db, Self::Item) -> Output + Send + Sync,
     ) -> impl ParallelIterator<Item = Output>
     where
         Output: Send,
     {
-        self.map_with(Box::new(db.clone()), move |db, item| {
-            salsa::attach(&**db, || map(&**db, item))
+        self.map_with(db.clone(), move |db, item| {
+            salsa::attach(db, || map(db, item))
         })
     }
 

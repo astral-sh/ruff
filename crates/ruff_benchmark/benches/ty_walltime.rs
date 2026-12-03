@@ -12,7 +12,7 @@ use ruff_ranged_value::RangedValue;
 use ty_project::metadata::options::{EnvironmentOptions, Options};
 use ty_project::metadata::python_version::SupportedPythonVersion;
 use ty_project::metadata::value::RelativePathBuf;
-use ty_project::{Db, ProjectDatabase, ProjectMetadata};
+use ty_project::{ProjectDatabase, ProjectMetadata};
 
 struct Benchmark<'a> {
     project: RealWorldProject<'a>,

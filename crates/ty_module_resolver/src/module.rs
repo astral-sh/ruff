@@ -1,4 +1,3 @@
-use ruff_db::QueryDb;
 use std::borrow::Cow;
 use std::fmt::Formatter;
 use std::str::FromStr;
@@ -6,13 +5,12 @@ use std::str::FromStr;
 use ruff_db::files::File;
 use ruff_db::system::SystemPathBuf;
 use ruff_python_ast::PythonVersion;
-use salsa::Database;
 use salsa::plumbing::AsId;
 
 use crate::module_name::ModuleName;
 use crate::path::SearchPath;
 use crate::resolve;
-use crate::{ModuleResolveMode, ResolverEnvironment};
+use crate::{Db, ModuleResolveMode, ResolverEnvironment};
 
 /// Representation of a Python module.
 #[derive(Clone, Copy, Eq, Hash, PartialEq, salsa::Supertype, salsa::SalsaValue)]
@@ -27,7 +25,7 @@ impl get_size2::GetSize for Module<'_> {}
 #[salsa::tracked]
 impl<'db> Module<'db> {
     pub(crate) fn file_module(
-        db: &'db QueryDb,
+        db: &'db Db,
         file: File,
         resolver_environment: ResolverEnvironment<'db>,
         name: Cow<'_, ModuleName>,
@@ -48,7 +46,7 @@ impl<'db> Module<'db> {
     }
 
     pub(crate) fn namespace_package(
-        db: &'db QueryDb,
+        db: &'db Db,
         resolver_environment: ResolverEnvironment<'db>,
         name: Cow<'_, ModuleName>,
     ) -> Self {
@@ -56,7 +54,7 @@ impl<'db> Module<'db> {
     }
 
     /// The resolver environment used to resolve this module.
-    pub(crate) fn resolver_environment(self, db: &'db dyn Database) -> ResolverEnvironment<'db> {
+    pub(crate) fn resolver_environment(self, db: &'db salsa::Storage) -> ResolverEnvironment<'db> {
         match self {
             Module::File(module) => module.resolver_environment(db),
             Module::Namespace(module) => module.resolver_environment(db),
@@ -64,7 +62,7 @@ impl<'db> Module<'db> {
     }
 
     /// The absolute name of the module (e.g. `foo.bar`)
-    pub fn name(self, db: &'db dyn Database) -> &'db ModuleName {
+    pub fn name(self, db: &'db salsa::Storage) -> &'db ModuleName {
         match self {
             Module::File(module) => module.name(db),
             Module::Namespace(ref package) => package.name(db),
@@ -74,7 +72,7 @@ impl<'db> Module<'db> {
     /// The file to the source code that defines this module
     ///
     /// This is `None` for namespace packages.
-    pub fn file(self, db: &'db dyn Database) -> Option<File> {
+    pub fn file(self, db: &'db salsa::Storage) -> Option<File> {
         match self {
             Module::File(module) => Some(module.file(db)),
             Module::Namespace(_) => None,
@@ -82,12 +80,12 @@ impl<'db> Module<'db> {
     }
 
     /// The Python version used to resolve this module.
-    pub fn python_version(self, db: &'db dyn Database) -> PythonVersion {
+    pub fn python_version(self, db: &'db salsa::Storage) -> PythonVersion {
         self.resolver_environment(db).python_version(db)
     }
 
     /// Is this a module that we special-case somehow? If so, which one?
-    pub fn known(self, db: &'db dyn Database) -> Option<KnownModule> {
+    pub fn known(self, db: &'db salsa::Storage) -> Option<KnownModule> {
         match self {
             Module::File(module) => module.known(db),
             Module::Namespace(_) => None,
@@ -95,7 +93,7 @@ impl<'db> Module<'db> {
     }
 
     /// Does this module represent the given known module?
-    pub fn is_known(self, db: &'db dyn Database, known_module: KnownModule) -> bool {
+    pub fn is_known(self, db: &'db salsa::Storage, known_module: KnownModule) -> bool {
         self.known(db) == Some(known_module)
     }
 
@@ -103,7 +101,7 @@ impl<'db> Module<'db> {
     ///
     /// It is guaranteed that if `None` is returned, then this is a namespace
     /// package. Otherwise, this is a regular package or file module.
-    pub fn search_path(self, db: &'db dyn Database) -> Option<&'db SearchPath> {
+    pub fn search_path(self, db: &'db salsa::Storage) -> Option<&'db SearchPath> {
         match self {
             Module::File(module) => Some(module.search_path(db)),
             Module::Namespace(_) => None,
@@ -114,7 +112,7 @@ impl<'db> Module<'db> {
     ///
     /// A project or installed module with the same name may still exist on a
     /// lower-priority search path and be available at runtime.
-    pub fn is_bundled_typing_stub(self, db: &'db dyn Database) -> bool {
+    pub fn is_bundled_typing_stub(self, db: &'db salsa::Storage) -> bool {
         self.search_path(db)
             .is_some_and(SearchPath::is_standard_library)
             && matches!(
@@ -124,7 +122,7 @@ impl<'db> Module<'db> {
     }
 
     /// Returns whether this module is a known typing helper with no runtime implementation.
-    pub fn is_known_stub_only(self, db: &'db dyn Database) -> bool {
+    pub fn is_known_stub_only(self, db: &'db salsa::Storage) -> bool {
         self.search_path(db)
             .is_some_and(SearchPath::is_standard_library)
             && matches!(
@@ -134,7 +132,7 @@ impl<'db> Module<'db> {
     }
 
     /// Determine whether this module is a single-file module or a package
-    pub fn kind(self, db: &'db dyn Database) -> ModuleKind {
+    pub fn kind(self, db: &'db salsa::Storage) -> ModuleKind {
         match self {
             Module::File(module) => module.kind(db),
             Module::Namespace(_) => ModuleKind::Package,
@@ -148,7 +146,7 @@ impl<'db> Module<'db> {
     /// module in this mode.
     pub fn package_directories(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         mode: ModuleResolveMode,
     ) -> Option<Vec<SystemPathBuf>> {
         resolve::package_directories(db, self, mode)
@@ -160,7 +158,7 @@ impl<'db> Module<'db> {
     /// directory symlinks. Directory aliases can be returned as submodules, but their contents are
     /// not enumerated through those paths. Other directories may still supply their descendants.
     /// Search roots, module files, and package initializers may themselves be symlinks.
-    pub fn all_submodules(self, db: &'db QueryDb) -> &'db [Module<'db>] {
+    pub fn all_submodules(self, db: &'db Db) -> &'db [Module<'db>] {
         &resolve::list_submodules(db, self).modules
     }
 }

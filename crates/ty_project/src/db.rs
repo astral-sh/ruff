@@ -1,6 +1,5 @@
 use std::fmt::Formatter;
 use std::panic::RefUnwindSafe;
-use std::sync::Arc;
 use std::{cmp, fmt};
 
 pub use self::changes::ChangeResult;
@@ -12,33 +11,62 @@ use crate::{ProgressReporter, Project, ProjectMetadata};
 use get_size2::StandardTracker;
 use ruff_db::Db as SourceDb;
 use ruff_db::diagnostic::Diagnostic;
-use ruff_db::files::{File, Files};
-use ruff_db::system::{DbWithWritableSystem, System, SystemPath, WritableSystem};
-use ruff_db::vendored::VendoredFileSystem;
-use salsa::{Database, Event, Setter};
+use ruff_db::files::File;
+use ruff_db::system::{System, SystemPath};
+use salsa::{Event, Setter};
 use ty_module_resolver::system_module_search_paths;
 use ty_python_core::ProgramFile;
 use ty_python_core::program::{
     FallibleStrategy, MisconfigurationStrategy, Program, UseDefaultStrategy,
 };
 use ty_python_semantic::dependency::DependencyMetadata;
-use ty_python_semantic::lint::{LintRegistry, RuleSelection};
+use ty_python_semantic::lint::RuleSelection;
 use ty_python_semantic::{AnalysisSettings, Db as SemanticDb, PythonVersionWithSource};
 
 mod changes;
 
-pub trait Db: SemanticDb {
-    fn project(&self) -> Project;
+pub use ProjectDatabase as Db;
 
-    fn uv_environments(&self) -> &UvEnvironments;
-}
-
-impl Db for ruff_db::QueryDb {
-    fn project(&self) -> Project {
-        self.view::<dyn Db>(|v| v.project).project()
+struct ProjectConfiguration;
+impl ty_python_semantic::FileConfiguration for ProjectConfiguration {
+    fn program_file<'db>(&self, db: &'db SemanticDb, file: File) -> ProgramFile<'db> {
+        program_file(db, file)
     }
-    fn uv_environments(&self) -> &UvEnvironments {
-        self.view::<dyn Db>(|v| v.project).uv_environments()
+
+    fn python_version_with_source<'db>(
+        &self,
+        db: &'db SemanticDb,
+        file: File,
+    ) -> &'db PythonVersionWithSource {
+        match Script::for_file(db, file) {
+            None => &Project::get(db).program_settings(db).python_version,
+            Some(script) => script.python_version_with_source(db),
+        }
+    }
+
+    fn dependency_metadata<'db>(
+        &self,
+        db: &'db SemanticDb,
+        file: File,
+    ) -> Option<&'db DependencyMetadata> {
+        if let Some(script) = Script::for_file(db, file) {
+            return script.dependency_metadata(db).as_ref().ok()?.as_deref();
+        }
+
+        Project::get(db)
+            .dependency_metadata(db)
+            .as_ref()
+            .ok()?
+            .as_deref()
+    }
+
+    fn analysis_options<'db>(
+        &self,
+        db: &'db SemanticDb,
+        file: File,
+    ) -> (&'db RuleSelection, &'db AnalysisSettings) {
+        let settings = file_settings(db, file);
+        (settings.rules(db), settings.analysis(db))
     }
 }
 
@@ -46,12 +74,12 @@ impl Db for ruff_db::QueryDb {
 ///
 /// Scripts use their own program, and project files use the project program. For third-party files,
 /// this chooses the most likely program.
-fn program_file(db: &ruff_db::QueryDb, file: File) -> ProgramFile<'_> {
+fn program_file(db: &SemanticDb, file: File) -> ProgramFile<'_> {
     if let Some(script) = Script::for_file(db, file) {
         return script.program(db).program_file(db, file);
     }
 
-    let project = db.project();
+    let project = Project::get(db);
     let project_program = project.program(db);
     let Some(path) = file.path(db).as_system_path() else {
         return project_program.program_file(db, file);
@@ -73,11 +101,8 @@ fn program_file(db: &ruff_db::QueryDb, file: File) -> ProgramFile<'_> {
         .program_file(db, file)
 }
 
-fn program_for_dependency<'db>(
-    db: &'db ruff_db::QueryDb,
-    path: &SystemPath,
-) -> Option<Program<'db>> {
-    let project = db.project();
+fn program_for_dependency<'db>(db: &'db SemanticDb, path: &SystemPath) -> Option<Program<'db>> {
+    let project = Project::get(db);
     let project_program = project.program(db);
     if system_module_search_paths(db, project_program.resolver_environment(db))
         .any(|search_path| path.starts_with(search_path))
@@ -96,20 +121,11 @@ fn program_for_dependency<'db>(
         })
 }
 
-/// Tracked so that a change to the open-file set only invalidates queries
-/// for files whose open state actually changed.
-#[salsa::tracked(heap_size=ruff_memory_usage::heap_size, returns(copy))]
-fn is_open_file_impl(db: &ruff_db::QueryDb, file: File) -> bool {
-    db.project().open_files(db).contains(&file)
-}
-
 #[salsa::db]
-#[derive(Clone, ref_cast::RefCast)]
-pub struct ProjectDatabase {
-    db: ruff_db::QueryDb,
-}
 #[derive(Clone)]
-struct ProjectDatabaseState {
+pub struct ProjectDatabase {
+    semantic: SemanticDb,
+
     // This handle must remain stable for the lifetime of the database.
     //
     // Many tracked queries branch on the untracked `db.project()` read before
@@ -120,22 +136,36 @@ struct ProjectDatabaseState {
     // Structural reloads must update the existing `Project` in place via salsa
     // setters instead of swapping in a freshly constructed handle.
     project: Option<Project>,
-    files: Files,
     uv_environments: UvEnvironments,
-
-    // IMPORTANT: Never return clones of `system` outside `ProjectDatabase` (only return references)
-    // or the "trick" to get a mutable `Arc` in `Self::system_mut` is no longer guaranteed to work.
-    system: Arc<dyn System + Send + Sync + RefUnwindSafe>,
 }
-ruff_db::query_database!(
-    ProjectDatabase,
-    ProjectDatabaseState,
-    core = ty_python_core::Db,
-    semantic = ty_python_semantic::Db,
-    project = crate::Db
-);
 
 impl ProjectDatabase {
+    fn from_source(source: SourceDb) -> Self {
+        let core = ty_python_core::Db::new(source, |db, file| {
+            Project::try_get(db).is_some() && crate::should_check_file(db, file)
+        });
+        let semantic = SemanticDb::new(
+            core,
+            &ProjectConfiguration,
+            ty_python_semantic::default_lint_registry(),
+        );
+        let uv_environments = UvEnvironments::default();
+        uv_environments.register(&semantic);
+        Self {
+            semantic,
+            uv_environments,
+            project: None,
+        }
+    }
+
+    pub fn project(&self) -> Project {
+        self.project.unwrap()
+    }
+
+    pub fn uv_environments(&self) -> &UvEnvironments {
+        &self.uv_environments
+    }
+
     /// Creates a new database, returning an error if the project metadata is misconfigured.
     pub fn fallible<S>(project_metadata: ProjectMetadata, system: S) -> anyhow::Result<Self>
     where
@@ -163,19 +193,18 @@ impl ProjectDatabase {
     /// Initial script synchronization only updates `ScriptEnvironment` inputs, which remain mutable.
     pub fn freeze(&mut self) {
         self.project().freeze(self);
-        self.data_mut().files.freeze();
+        self.freeze_files();
     }
 
     /// Permanently marks the project as never having open files.
     pub fn freeze_open_files(&mut self) {
-        let project = self.project();
-        project.freeze_open_files(self);
+        self.semantic.freeze_open_files();
     }
 
     /// Skips dropping cached Salsa data when the CLI is about to exit. The remaining fields
     /// drop normally so the uv worker pool receives its shutdown signal.
     pub fn forget_storage_on_exit(self) {
-        self.db.forget_storage_on_exit();
+        self.semantic.forget_storage_on_exit();
     }
 
     fn new<S, Strategy: MisconfigurationStrategy>(
@@ -186,7 +215,7 @@ impl ProjectDatabase {
     where
         S: System + 'static + Send + Sync + RefUnwindSafe,
     {
-        let mut db = Self::from_state(
+        let mut db = Self::from_source(ruff_db::Db::new(
             salsa::Storage::new(if tracing::enabled!(tracing::Level::TRACE) {
                 Some(Box::new({
                     move |event: Event| {
@@ -200,14 +229,9 @@ impl ProjectDatabase {
             } else {
                 None
             }),
-            ProjectDatabaseState {
-                project: None,
-
-                files: Files::default(),
-                uv_environments: UvEnvironments::default(),
-                system: Arc::new(system),
-            },
-        );
+            system,
+            ty_vendored::file_system().clone(),
+        ));
 
         // TODO: Use the `program_settings` to compute the key for the database's persistent
         //   cache and load the cache if it exists.
@@ -236,7 +260,7 @@ impl ProjectDatabase {
                 .map(|diagnostic| diagnostic.into_diagnostic(&db)),
         );
 
-        db.data_mut().project = Some(Project::from_metadata(
+        db.project = Some(Project::from_metadata(
             &db,
             project_metadata,
             settings,
@@ -297,17 +321,6 @@ impl ProjectDatabase {
         }
     }
 
-    /// Returns a mutable reference to the system.
-    ///
-    /// WARNING: Triggers a new revision, canceling other database handles. This can lead to deadlock.
-    pub fn system_mut(&mut self) -> &mut dyn System {
-        self.trigger_cancellation();
-
-        Arc::get_mut(&mut self.data_mut().system).expect(
-            "ref count should be 1 because `trigger_cancellation` drops all other DB references.",
-        )
-    }
-
     /// Returns a [`SalsaMemoryDump`] that can be used to dump Salsa memory usage information
     /// to the CLI after a typechecker run.
     ///
@@ -315,7 +328,7 @@ impl ProjectDatabase {
     /// This can deadlock if the current thread owns another handle.
     pub fn salsa_memory_dump(&mut self) -> SalsaMemoryDump {
         let memory_usage = ruff_memory_usage::attach_tracker(StandardTracker::new(), || {
-            <dyn salsa::Database>::memory_usage(self)
+            <salsa::Storage>::memory_usage(self)
         });
 
         let mut ingredients = memory_usage
@@ -385,9 +398,9 @@ impl ProjectDatabase {
 impl std::fmt::Debug for ProjectDatabase {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProjectDatabase")
-            .field("project", &self.data().project)
-            .field("files", &self.data().files)
-            .field("system", &self.data().system)
+            .field("project", &self.project)
+            .field("files", self.files())
+            .field("system", &self.system())
             .finish_non_exhaustive()
     }
 }
@@ -623,108 +636,11 @@ impl SalsaMemoryDump {
     }
 }
 
-impl ty_module_resolver::Db for ProjectDatabase {}
-
-impl SemanticDb for ProjectDatabase {
-    fn check_file(&self, file: File) -> Vec<Diagnostic> {
-        ProjectDatabase::check_file(self, file)
-    }
-
-    fn program_file(&self, file: File) -> ProgramFile<'_> {
-        program_file(self, file)
-    }
-
-    fn python_version_with_source(&self, file: File) -> &PythonVersionWithSource {
-        match Script::for_file(self, file) {
-            None => &self.project().program_settings(self).python_version,
-            Some(script) => script.python_version_with_source(self),
-        }
-    }
-
-    fn rule_selection(&self, file: File) -> &RuleSelection {
-        let settings = file_settings(self, file);
-        settings.rules(self)
-    }
-
-    fn lint_registry(&self) -> &LintRegistry {
-        ty_python_semantic::default_lint_registry()
-    }
-
-    fn analysis_settings(&self, file: File) -> &AnalysisSettings {
-        let settings = file_settings(self, file);
-        settings.analysis(self)
-    }
-
-    fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata> {
-        if let Some(script) = Script::for_file(self, file) {
-            return script.dependency_metadata(self).as_ref().ok()?.as_deref();
-        }
-
-        self.project()
-            .dependency_metadata(self)
-            .as_ref()
-            .ok()?
-            .as_deref()
-    }
-
-    fn verbose(&self) -> bool {
-        self.project().verbose(self)
-    }
-
-    fn is_open_file(&self, file: File) -> bool {
-        is_open_file_impl(self, file)
-    }
-}
-
-impl ty_python_core::Db for ProjectDatabase {
-    fn should_check_file(&self, file: File) -> bool {
-        self.data()
-            .project
-            .is_some_and(|_| crate::should_check_file(self, file))
-    }
-}
-
-impl SourceDb for ProjectDatabase {
-    fn vendored(&self) -> &VendoredFileSystem {
-        ty_vendored::file_system()
-    }
-
-    fn system(&self) -> &dyn System {
-        &*self.data().system
-    }
-
-    fn files(&self) -> &Files {
-        &self.data().files
-    }
-}
-
-impl DbWithWritableSystem for ProjectDatabase {
-    fn writable_system(&self) -> ruff_db::system::Result<&dyn WritableSystem> {
-        self.system().as_writable().ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "The system does not support writing files",
-            )
-        })
-    }
-}
-
-impl Db for ProjectDatabase {
-    fn project(&self) -> Project {
-        self.data().project.unwrap()
-    }
-
-    fn uv_environments(&self) -> &UvEnvironments {
-        &self.data().uv_environments
-    }
-}
-
 #[cfg(feature = "format")]
 mod format {
     use crate::ProjectDatabase;
     use ruff_db::files::File;
     use ruff_python_formatter::{Db as FormatDb, PyFormatOptions};
-    use ty_python_semantic::Db as _;
 
     impl FormatDb for ProjectDatabase {
         fn format_options(&self, file: File) -> PyFormatOptions {
@@ -740,80 +656,53 @@ mod format {
 pub(crate) mod testing {
     use std::sync::{Arc, Mutex};
 
-    use ruff_db::Db as SourceDb;
-    use ruff_db::diagnostic::Diagnostic;
-    use ruff_db::files::{File, FileRootKind, Files};
-    use ruff_db::system::{DbWithTestSystem, System, TestSystem};
-    use ruff_db::vendored::VendoredFileSystem;
+    use ruff_db::files::FileRootKind;
+    use ruff_db::system::{DbWithTestSystem, TestSystem};
+
     #[cfg(feature = "testing")]
     use ruff_python_ast::PythonVersion;
     use ty_module_resolver::SearchPathSettings;
-    use ty_python_core::ProgramFile;
+
     use ty_python_core::program::{FallibleStrategy, ProgramSettings};
     #[cfg(feature = "testing")]
     use ty_python_semantic::ProgramEnvironment;
-    use ty_python_semantic::dependency::DependencyMetadata;
-    use ty_python_semantic::lint::{LintRegistry, RuleSelection};
-    use ty_python_semantic::{AnalysisSettings, PythonVersionWithSource};
+    use ty_python_semantic::PythonVersionWithSource;
 
-    use crate::db::Db;
-    use crate::metadata::settings::file_settings;
-    use crate::script::Script;
-    use crate::uv::UvEnvironments;
     use crate::{Project, ProjectMetadata};
 
     type Events = Arc<Mutex<Vec<salsa::Event>>>;
 
     #[salsa::db]
-    #[derive(Clone, ref_cast::RefCast)]
-    pub struct TestDb {
-        db: ruff_db::QueryDb,
-    }
     #[derive(Clone)]
-    struct TestDbState {
+    pub struct TestDb {
+        base: super::ProjectDatabase,
         events: Events,
-        files: Files,
-        uv_environments: UvEnvironments,
-        system: TestSystem,
-        vendored: VendoredFileSystem,
-        project: Option<Project>,
     }
-    ruff_db::query_database!(
-        TestDb,
-        TestDbState,
-        core = ty_python_core::Db,
-        semantic = ty_python_semantic::Db,
-        project = crate::Db
-    );
 
     impl TestDb {
         pub fn new(project: ProjectMetadata) -> Self {
             let events = Events::default();
-            let mut db = Self::from_state(
-                salsa::Storage::new(Some(Box::new({
-                    let events = events.clone();
-                    move |event| {
-                        let mut events = events.lock().unwrap();
-                        events.push(event);
-                    }
-                }))),
-                TestDbState {
-                    system: TestSystem::default(),
-                    vendored: ty_vendored::file_system().clone(),
-                    files: Files::default(),
-                    uv_environments: UvEnvironments::default(),
-                    events,
-                    project: None,
-                },
-            );
+            let mut db = Self {
+                base: super::ProjectDatabase::from_source(ruff_db::Db::new(
+                    salsa::Storage::new(Some(Box::new({
+                        let events = events.clone();
+                        move |event| {
+                            let mut events = events.lock().unwrap();
+                            events.push(event);
+                        }
+                    }))),
+                    TestSystem::default(),
+                    ty_vendored::file_system().clone(),
+                )),
+                events,
+            };
 
             let (settings, settings_diagnostics) = project
                 .to_merged_options()
                 .to_settings(&db, &FallibleStrategy)
                 .unwrap();
             let root = project.root().to_path_buf();
-            db.data()
-                .system
+            db.test_system()
                 .memory_file_system()
                 .create_directory_all(&root)
                 .expect("create project root");
@@ -832,7 +721,7 @@ pub(crate) mod testing {
                 program_settings,
                 settings_diagnostics,
             );
-            db.data_mut().project = Some(project);
+            db.project = Some(project);
             db
         }
 
@@ -856,119 +745,27 @@ pub(crate) mod testing {
 
         /// Takes the salsa events.
         pub fn take_salsa_events(&mut self) -> Vec<salsa::Event> {
-            let mut events = self.data().events.lock().unwrap();
+            let mut events = self.events.lock().unwrap();
 
             std::mem::take(&mut *events)
         }
     }
 
-    impl DbWithTestSystem for TestDb {
-        fn test_system(&self) -> &TestSystem {
-            &self.data().system
-        }
-
-        fn test_system_mut(&mut self) -> &mut TestSystem {
-            &mut self.data_mut().system
-        }
-    }
-
-    impl SourceDb for TestDb {
-        fn vendored(&self) -> &VendoredFileSystem {
-            &self.data().vendored
-        }
-
-        fn system(&self) -> &dyn System {
-            &self.data().system
-        }
-
-        fn files(&self) -> &Files {
-            &self.data().files
-        }
-    }
-
-    impl ty_module_resolver::Db for TestDb {}
-
-    impl ty_python_core::Db for TestDb {
-        fn should_check_file(&self, file: ruff_db::files::File) -> bool {
-            crate::should_check_file(self, file)
-        }
-    }
-
-    impl ty_python_semantic::Db for TestDb {
-        fn program_file(&self, file: File) -> ProgramFile<'_> {
-            super::program_file(self, file)
-        }
-
-        fn python_version_with_source(&self, file: File) -> &PythonVersionWithSource {
-            match Script::for_file(self, file) {
-                None => &self.project().program_settings(self).python_version,
-                Some(script) => script.python_version_with_source(self),
-            }
-        }
-
-        #[inline]
-        fn check_file(&self, file: File) -> Vec<Diagnostic> {
-            crate::check_file(self, file)
-        }
-
-        fn rule_selection(&self, file: ruff_db::files::File) -> &RuleSelection {
-            file_settings(self, file).rules(self)
-        }
-
-        fn lint_registry(&self) -> &LintRegistry {
-            ty_python_semantic::default_lint_registry()
-        }
-
-        fn analysis_settings(&self, file: ruff_db::files::File) -> &AnalysisSettings {
-            file_settings(self, file).analysis(self)
-        }
-
-        fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata> {
-            if let Some(script) = Script::for_file(self, file) {
-                return script.dependency_metadata(self).as_ref().ok()?.as_deref();
-            }
-
-            self.project()
-                .dependency_metadata(self)
-                .as_ref()
-                .ok()?
-                .as_deref()
-        }
-
-        fn verbose(&self) -> bool {
-            false
-        }
-
-        fn is_open_file(&self, file: File) -> bool {
-            super::is_open_file_impl(self, file)
-        }
-    }
-
-    impl Db for TestDb {
-        fn project(&self) -> Project {
-            self.data().project.unwrap()
-        }
-
-        fn uv_environments(&self) -> &UvEnvironments {
-            &self.data().uv_environments
-        }
-    }
+    impl DbWithTestSystem for TestDb {}
 }
 
 #[cfg(test)]
 mod tests {
-    use ruff_db::Db as _;
     use ruff_db::files::{FileRootKind, system_path_to_file};
     use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
     use ruff_python_trivia::textwrap::dedent;
-    use salsa::plumbing::current_revision;
+
     use ty_module_resolver::list_modules;
-    use ty_python_semantic::Db as _;
 
     use crate::db::testing::TestDb;
     use crate::watch::ChangeEvent;
-    use crate::{Db, ProjectDatabase, ProjectMetadata};
+    use crate::{ProjectDatabase, ProjectMetadata};
 
     #[test]
     fn checks_use_available_script_environment_without_running_uv() -> anyhow::Result<()> {
@@ -1017,14 +814,14 @@ mod tests {
         let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/project"));
         let mut db = ProjectDatabase::fallible(metadata, system)?;
         db.project().files(&db);
-        let revision = current_revision(&db);
+        let revision = db.current_revision();
 
         fs.write_file_all("/project/unrelated.log", "after")?;
         db.apply_changes(&[ChangeEvent::file_content_changed(SystemPathBuf::from(
             "/project/unrelated.log",
         ))]);
 
-        assert_eq!(current_revision(&db), revision);
+        assert_eq!(db.current_revision(), revision);
 
         Ok(())
     }

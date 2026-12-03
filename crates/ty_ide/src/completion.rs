@@ -1,4 +1,3 @@
-use ruff_db::QueryDb;
 use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, binary_heap};
@@ -32,10 +31,10 @@ use crate::annotation_expression::is_in_annotation_expression;
 use crate::docstring::Docstring;
 use crate::goto::Definitions;
 use crate::symbols::QueryPattern;
-use crate::{all_symbols, signature_help};
+use crate::{Db, all_symbols, signature_help};
 
 pub fn completion<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     settings: &CompletionSettings,
     capabilities: CompletionCapabilities,
     file: ProgramFile<'db>,
@@ -150,7 +149,7 @@ impl CompletionCapabilities {
 
 /// A collection of completions built up from various sources.
 struct Completions<'db> {
-    db: &'db QueryDb,
+    db: &'db Db,
     program_file: ProgramFile<'db>,
     context: CollectionContext<'db>,
     items: BinaryHeap<CompletionRanker<'db>>,
@@ -176,7 +175,7 @@ impl<'db> Completions<'db> {
     /// This collection will treat it as a query when present, and only
     /// add completions that match it.
     fn new(
-        db: &'db QueryDb,
+        db: &'db Db,
         program_file: ProgramFile<'db>,
         context: CollectionContext<'db>,
         query: UserQuery,
@@ -255,7 +254,7 @@ impl<'db> Completions<'db> {
     /// When added, `true` is returned.
     fn add_semantic(
         &mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         completion: SemanticCompletion<'db>,
     ) -> bool {
@@ -453,7 +452,7 @@ impl<'db> CompletionBuilder<'db> {
     }
 
     fn from_semantic_completion(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         semantic: SemanticCompletion<'db>,
     ) -> CompletionBuilder<'db> {
@@ -496,7 +495,7 @@ impl<'db> CompletionBuilder<'db> {
     /// order to be suggested as a candidate.
     fn build(
         mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         program_file: ProgramFile<'db>,
         collection_context: &CollectionContext<'db>,
         query: &UserQuery,
@@ -647,7 +646,7 @@ impl<'db> CompletionBuilder<'db> {
 
     /// Returns true when this completion refers to the
     /// `NotImplemented` builtin.
-    fn is_notimplemented(&self, db: &QueryDb) -> bool {
+    fn is_notimplemented(&self, db: &Db) -> bool {
         let Some(ty) = self.ty else { return false };
         ty.is_notimplemented(db)
     }
@@ -802,7 +801,7 @@ struct ContextNonImport<'m> {
 impl<'m> Context<'m> {
     /// Create a new context for finding completions.
     fn new(
-        db: &'_ QueryDb,
+        db: &'_ Db,
         file: ProgramFile<'_>,
         parsed: &'m ParsedModuleRef,
         source: &'m SourceText,
@@ -835,7 +834,7 @@ impl<'m> Context<'m> {
     /// Returns a filtering context for use with a completion collector.
     fn collection_context<'db>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         model: &SemanticModel<'db>,
         settings: &CompletionSettings,
         capabilities: CompletionCapabilities,
@@ -1409,11 +1408,7 @@ impl<'m> ContextCursor<'m> {
     ///
     /// The return value is always `None` if the cursor is not
     /// inside a `raise` or `except` context.
-    fn exception_ty<'db>(
-        &self,
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-    ) -> Option<Type<'db>> {
+    fn exception_ty<'db>(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
         let base_exception_ty = KnownClass::BaseException.to_subclass_of(db, env);
         let base_exception_instance = KnownClass::BaseException.to_instance(db, env);
         let raise_ty =
@@ -1676,7 +1671,7 @@ impl TypeCheckingBlock {
         }
     }
 
-    fn is_inside<'db>(&self, db: &'db QueryDb, file: ProgramFile<'db>) -> bool {
+    fn is_inside<'db>(&self, db: &'db Db, file: ProgramFile<'db>) -> bool {
         // Most completions are ranked independently of `TYPE_CHECKING`, so only query the
         // semantic index when a typing-only completion needs to know the cursor's context.
         *self.is_inside.get_or_init(|| {
@@ -1744,7 +1739,7 @@ impl<'db> CollectionContext<'db> {
     ///
     /// This only returns `true` when it is definitively known that the
     /// completion would never be valid for this context.
-    fn exclude(&self, db: &QueryDb, builder: &CompletionBuilder<'_>) -> bool {
+    fn exclude(&self, db: &Db, builder: &CompletionBuilder<'_>) -> bool {
         if self.is_raising_exception && builder.is_notimplemented(db) {
             return true;
         }
@@ -1864,7 +1859,7 @@ impl Relevance {
     /// A smaller rank means the completion should appear higher in the
     /// results shown to end users.
     fn new<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         program_file: ProgramFile<'db>,
         ctx: &CollectionContext,
         query: &UserQuery,
@@ -2016,7 +2011,7 @@ impl ModuleDependencyKind {
     ///
     /// Note that this can never return `ModuleDependencyKind::Current`.
     /// Callers are expected to handle that case themselves.
-    fn from_module(db: &QueryDb, module: Module<'_>) -> ModuleDependencyKind {
+    fn from_module(db: &Db, module: Module<'_>) -> ModuleDependencyKind {
         if module.is_known(db, KnownModule::Builtins) {
             return ModuleDependencyKind::Builtin;
         }
@@ -2044,7 +2039,7 @@ impl ModuleDependencyKind {
 
 /// Returns whether importing this module would require a typing-only runtime context.
 fn is_type_check_only_module<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     importing_from: ProgramFile<'db>,
     module: Module<'db>,
 ) -> bool {
@@ -2085,7 +2080,7 @@ enum Sort {
 
 /// Detect and add completions for unset arguments.
 fn add_argument_completions<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     file: ProgramFile<'db>,
     model: &SemanticModel<'db>,
     cursor: &ContextCursor<'_>,
@@ -2173,7 +2168,7 @@ fn add_class_arg_completions<'db>(
 /// function call and the function arguments have not 1) already been
 /// set and 2) been defined as positional-only.
 fn add_function_arg_completions<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     file: ProgramFile<'db>,
     cursor: &ContextCursor<'_>,
     completions: &mut Completions<'db>,
@@ -2253,7 +2248,7 @@ pub(crate) struct ImportEdit {
 
 /// Get fixes that would resolve an unresolved reference
 pub(crate) fn unresolved_fixes<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     file: ProgramFile<'db>,
     parsed: &ParsedModuleRef,
     symbol: &str,
@@ -2301,7 +2296,7 @@ pub(crate) fn unresolved_fixes<'db>(
 /// This will include keywords corresponding to Python values (like `None`)
 /// and general language keywords (like `raise`).
 fn add_keyword_completions<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     completions: &mut Completions<'db>,
 ) {
@@ -2400,7 +2395,7 @@ fn add_string_literal_completions<'db>(
 /// The completions returned will auto-insert import statements
 /// when selected into `File`.
 fn add_unimported_completions<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     file: ProgramFile<'db>,
     parsed: &ParsedModuleRef,
     scoped: ScopedTarget<'_>,
@@ -2700,7 +2695,7 @@ impl<'a> ImportStatement<'a> {
     /// but not always, the text corresponding to the last token in
     /// `tokens`.
     fn detect(
-        db: &'_ QueryDb,
+        db: &'_ Db,
         file: ImportingFile<'_>,
         cursor: &ContextCursor<'a>,
     ) -> Option<ImportStatement<'a>> {
@@ -3104,7 +3099,7 @@ impl<'a> ImportStatement<'a> {
     /// import statement.
     fn add_completions<'db>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         file: ProgramFile<'db>,
         completions: &mut Completions<'db>,
     ) {
@@ -3169,7 +3164,7 @@ impl<'a> ImportStatement<'a> {
 }
 
 fn add_import_completions_with_module_dependency_kind<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     completions: &mut Completions<'db>,
     semantic_completions: impl IntoIterator<Item = SemanticCompletion<'db>>,
     module_dependency_kind: Option<ModuleDependencyKind>,
@@ -3180,7 +3175,7 @@ fn add_import_completions_with_module_dependency_kind<'db>(
 }
 
 fn add_import_completions<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     completions: &mut Completions<'db>,
     semantic_completions: impl IntoIterator<Item = SemanticCompletion<'db>>,
 ) {
@@ -3197,7 +3192,7 @@ fn add_import_completions<'db>(
 }
 
 fn add_import_completions_impl<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     completions: &mut Completions<'db>,
     semantic_completions: impl IntoIterator<Item = SemanticCompletion<'db>>,
     module_dependency_kind: impl Fn(&SemanticCompletion<'db>) -> Option<ModuleDependencyKind>,
@@ -3316,12 +3311,12 @@ fn is_name_like_token(token: &Token) -> bool {
 /// general, if callers have more specific knowledge about the kind of
 /// a completion, then they should use that to explicitly set its kind
 /// on `CompletionBuilder`.
-fn completion_kind_from_type<'db>(db: &'db QueryDb, ty: Type<'db>) -> Option<CompletionKind> {
+fn completion_kind_from_type<'db>(db: &'db Db, ty: Type<'db>) -> Option<CompletionKind> {
     type CompletionKindVisitor<'db> =
         CycleDetector<'db, CompletionKind, Type<'db>, Option<CompletionKind>, 3>;
 
     fn imp<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         ty: Type<'db>,
         visitor: &CompletionKindVisitor<'db>,
     ) -> Option<CompletionKind> {

@@ -1,4 +1,5 @@
 use crate::{
+    Db,
     diagnostic::format_enumeration,
     types::{
         BoundTypeVarIdentity, KnownInstanceType, Signature, StaticClassLiteral, Type, TypeVarKind,
@@ -20,7 +21,6 @@ use crate::{
     },
 };
 use itertools::Itertools;
-use ruff_db::QueryDb;
 use ruff_db::{
     diagnostic::{Annotation, Span},
     parsed::parsed_module,
@@ -159,7 +159,7 @@ pub(super) fn check_class_method_typevar_variance<'db>(
 }
 
 /// Whether a source method is exempt from declared-variance validation.
-fn exclude_from_variance<'db>(db: &'db QueryDb, function: FunctionType<'db>) -> bool {
+fn exclude_from_variance<'db>(db: &'db Db, function: FunctionType<'db>) -> bool {
     let last_definition = function.literal(db).last_definition;
     // Variance depends on the complete overload set: a broader overload can cover an otherwise
     // incompatible signature.

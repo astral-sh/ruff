@@ -1,22 +1,11 @@
-use ruff_db::QueryDb;
-use std::sync::Arc;
-
 use anyhow::{Context, anyhow};
-use ruff_db::files::{File, Files, system_path_to_file};
-use ruff_db::system::{DbWithTestSystem, System, SystemPath, SystemPathBuf, TestSystem};
-use ruff_db::vendored::VendoredFileSystem;
+use ruff_db::files::{File, system_path_to_file};
+use ruff_db::system::{DbWithTestSystem, SystemPath, SystemPathBuf, TestSystem};
 
 use ty_python_core::program::ProgramSettings;
-use ty_python_semantic::dependency::DependencyMetadata;
-use ty_python_semantic::lint::{LintRegistry, RuleSelection};
 use ty_python_semantic::pull_types::pull_types;
-use ty_python_semantic::{
-    AnalysisSettings, Db as _, PythonVersionWithSource, check_file_unwrap, default_lint_registry,
-};
 
-use ruff_db::diagnostic::Diagnostic;
 use test_case::test_case;
-use ty_python_core::{Db as _, ProgramFile, TestProgramDb};
 
 fn get_cargo_workspace_root() -> anyhow::Result<&'static SystemPath> {
     SystemPath::new(env!("CARGO_MANIFEST_DIR"))
@@ -140,122 +129,23 @@ fn run_corpus_tests(pattern: &str) -> anyhow::Result<()> {
 }
 
 #[salsa::db]
-#[derive(Clone, ref_cast::RefCast)]
-pub struct CorpusDb {
-    db: QueryDb,
-}
 #[derive(Clone)]
-struct CorpusDbState {
-    files: Files,
-    rule_selection: RuleSelection,
-    system: TestSystem,
-    vendored: VendoredFileSystem,
-    analysis_settings: Arc<AnalysisSettings>,
-    program_settings: ProgramSettings,
+pub struct CorpusDb {
+    base: ty_python_semantic::Db,
 }
-ruff_db::query_database!(
-    CorpusDb,
-    CorpusDbState,
-    core = ty_python_core::Db,
-    semantic = ty_python_semantic::Db,
-    test_program = TestProgramDb
-);
 
 impl CorpusDb {
     #[expect(clippy::new_without_default)]
     pub fn new() -> Self {
         let vendored = ty_vendored::file_system().clone();
         let program_settings = ProgramSettings::empty(&vendored);
-        Self::from_state(
-            salsa::Storage::new(None),
-            CorpusDbState {
-                system: TestSystem::default(),
-                vendored,
-                rule_selection: RuleSelection::from_registry(default_lint_registry()),
-                files: Files::default(),
-                analysis_settings: Arc::new(AnalysisSettings::default()),
+        Self {
+            base: ty_python_semantic::Db::for_tests(
+                ruff_db::Db::new(salsa::Storage::new(None), TestSystem::default(), vendored),
                 program_settings,
-            },
-        )
-    }
-}
-
-impl DbWithTestSystem for CorpusDb {
-    fn test_system(&self) -> &TestSystem {
-        &self.data().system
-    }
-
-    fn test_system_mut(&mut self) -> &mut TestSystem {
-        &mut self.data_mut().system
-    }
-}
-
-impl ruff_db::Db for CorpusDb {
-    fn vendored(&self) -> &VendoredFileSystem {
-        &self.data().vendored
-    }
-
-    fn system(&self) -> &dyn System {
-        &self.data().system
-    }
-
-    fn files(&self) -> &Files {
-        &self.data().files
-    }
-}
-
-impl ty_module_resolver::Db for CorpusDb {}
-
-impl ty_python_core::Db for CorpusDb {
-    fn should_check_file(&self, file: File) -> bool {
-        !file.path(self).is_vendored_path()
-    }
-}
-
-impl TestProgramDb for CorpusDb {
-    fn program_settings(&self) -> &ProgramSettings {
-        &self.data().program_settings
-    }
-}
-
-impl ty_python_semantic::Db for CorpusDb {
-    fn check_file(&self, file: File) -> Vec<Diagnostic> {
-        if self.should_check_file(file) {
-            check_file_unwrap(self, self.program_file(file))
-        } else {
-            Vec::new()
+            ),
         }
     }
-
-    fn program_file(&self, file: File) -> ProgramFile<'_> {
-        self.program().program_file(self, file)
-    }
-
-    fn python_version_with_source(&self, _file: File) -> &PythonVersionWithSource {
-        &self.data().program_settings.python_version
-    }
-
-    fn rule_selection(&self, _file: File) -> &RuleSelection {
-        &self.data().rule_selection
-    }
-
-    fn lint_registry(&self) -> &LintRegistry {
-        default_lint_registry()
-    }
-
-    fn verbose(&self) -> bool {
-        false
-    }
-
-    fn is_open_file(&self, _file: File) -> bool {
-        false
-    }
-
-    fn analysis_settings(&self, _file: File) -> &AnalysisSettings {
-        &self.data().analysis_settings
-    }
-
-    fn dependency_metadata(&self, _file: File) -> Option<&DependencyMetadata> {
-        None
-    }
 }
+
+impl DbWithTestSystem for CorpusDb {}

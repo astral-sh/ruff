@@ -194,7 +194,6 @@
 //! [bdd]: https://en.wikipedia.org/wiki/Binary_decision_diagram
 
 use crate::ProgramEnvironment;
-use ruff_db::QueryDb;
 use std::cell::RefCell;
 
 use crate::{
@@ -255,7 +254,7 @@ pub(crate) enum PatternSubjectExpansion {
 /// instead of rebuilding it from the union of all preceding patterns, which can repeatedly
 /// distribute the same intersections.
 pub(crate) fn type_narrowed_by_previous_patterns<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     predicate: PatternPredicate<'db>,
     expansion: PatternSubjectExpansion,
 ) -> Type<'db> {
@@ -286,14 +285,14 @@ pub(crate) fn type_narrowed_by_previous_patterns<'db>(
 #[salsa::tracked(
     returns(copy),
     cycle_initial = |_, id, _, _, _| Type::divergent(id),
-    cycle_fn = |db: &'db QueryDb, cycle, previous: &Type<'db>, result: Type<'db>, predicate: PatternPredicate<'db>, _| {
+    cycle_fn = |db: &'db Db, cycle, previous: &Type<'db>, result: Type<'db>, predicate: PatternPredicate<'db>, _| {
         let env = ProgramEnvironment::from_scope(predicate.subject(db).scope(db));
         result.cycle_normalized(db, &env, *previous, cycle)
     },
     heap_size = ruff_memory_usage::heap_size
 )]
 fn type_narrowed_after_pattern<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     predicate: PatternPredicate<'db>,
     expansion: PatternSubjectExpansion,
 ) -> Type<'db> {
@@ -314,7 +313,7 @@ fn type_narrowed_after_pattern<'db>(
 }
 
 /// Whether the guard cannot reject a value matched by the pattern.
-fn pattern_guard_allows_all_matches(db: &QueryDb, predicate: PatternPredicate<'_>) -> bool {
+fn pattern_guard_allows_all_matches(db: &Db, predicate: PatternPredicate<'_>) -> bool {
     // Condition analysis recovers cycles as ambiguous, so an unresolved guard cannot exclude values.
     predicate
         .guard(db)
@@ -330,7 +329,7 @@ fn pattern_guard_allows_all_matches(db: &QueryDb, predicate: PatternPredicate<'_
 /// function separately might seem useful for caching, it can create a new query whenever a cyclic
 /// subject type changes, introducing fresh recursive markers on every iteration.
 fn type_narrowed_by_pattern<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     predicate: PatternPredicate<'db>,
     subject_ty: Type<'db>,
 ) -> Type<'db> {
@@ -344,11 +343,11 @@ fn type_narrowed_by_pattern<'db>(
 /// same enum class, or an alias to either form. Enum aliases are normalized to the canonical member
 /// name so previous `match` cases can be compared by member identity.
 fn enum_literal_subject_names<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     subject_ty: Type<'db>,
 ) -> Option<(EnumClassLiteral<'db>, FxHashSet<Name>)> {
     fn add_enum_literal<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         enum_class: &mut Option<EnumClassLiteral<'db>>,
         names: &mut FxHashSet<Name>,
         ty: Type<'db>,
@@ -397,7 +396,7 @@ fn enum_literal_subject_names<'db>(
 /// an enum member belonging to the expected enum class. Enum aliases are resolved to their
 /// canonical member names before returning.
 fn enum_member_pattern_name<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     enum_class: EnumClassLiteral<'db>,
     kind: &PatternPredicateKind<'db>,
@@ -427,7 +426,7 @@ struct EnumMemberPatternCoverage {
 /// before returning. A pattern with additional alternatives such as `Color.GREEN | Color()`
 /// produces only a lower bound: it definitely matches `Color.GREEN`, but can match other members.
 fn enum_member_pattern_coverage<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     enum_class: EnumClassLiteral<'db>,
     kind: &PatternPredicateKind<'db>,
@@ -467,7 +466,7 @@ fn enum_member_pattern_coverage<'db>(
 /// If any members remain and the current case has a guard, a pattern covering all of them is
 /// conservatively treated as ambiguous.
 fn analyze_enum_literal_union_pattern_predicate<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     predicate: PatternPredicate<'db>,
     subject_ty: Type<'db>,
@@ -530,10 +529,7 @@ fn analyze_enum_literal_union_pattern_predicate<'db>(
     cycle_initial = |_, _, _, _| Truthiness::Ambiguous,
     heap_size = get_size2::GetSize::get_heap_size
 )]
-fn analyze_pattern_predicate<'db>(
-    db: &'db QueryDb,
-    predicate: PatternPredicate<'db>,
-) -> Truthiness {
+fn analyze_pattern_predicate<'db>(db: &'db Db, predicate: PatternPredicate<'db>) -> Truthiness {
     let env = ProgramEnvironment::from_scope(predicate.subject(db).scope(db));
     let subject_ty =
         infer_same_file_expression_type(db, predicate.subject(db), TypeContext::default());
@@ -603,7 +599,7 @@ const INITIAL_CHECKPOINT_MASK: u32 = !(REACHABILITY_CHECKPOINT_INTERVAL - 1);
 const CHECKPOINT_MASK_SHIFT: u32 = 3;
 const NARROWING_EVALUATION_CHECKPOINT_INTERVAL: usize = 8;
 
-fn predicate_scope<'db>(db: &'db QueryDb, predicate: &Predicate<'db>) -> ScopeId<'db> {
+fn predicate_scope<'db>(db: &'db Db, predicate: &Predicate<'db>) -> ScopeId<'db> {
     match predicate.node {
         PredicateNode::Expression(expression)
         | PredicateNode::ContextManagerSuppresses { expression, .. } => expression.scope(db),
@@ -640,7 +636,7 @@ fn predicate_scope<'db>(db: &'db QueryDb, predicate: &Predicate<'db>) -> ScopeId
 /// are all terminals has no call prefix to warm unless it is itself a statement call. Small
 /// scopes evaluate calls on demand because their reverse call chains are already bounded.
 fn analyze_non_terminal_calls_up_to_predicate<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     scope: ScopeId<'db>,
     predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
     root: InteriorNode,
@@ -687,10 +683,7 @@ fn analyze_non_terminal_calls_up_to_predicate<'db>(
 /// This tracked index is used only once a scope has more than [`NON_TERMINAL_CALL_CHUNK_SIZE`]
 /// predicates. Smaller scopes never need to warm a call prefix.
 #[salsa::tracked(returns(deref), heap_size = get_size2::GetSize::get_heap_size)]
-fn non_terminal_call_predicates<'db>(
-    db: &'db QueryDb,
-    scope: ScopeId<'db>,
-) -> Box<[ScopedPredicateId]> {
+fn non_terminal_call_predicates<'db>(db: &'db Db, scope: ScopeId<'db>) -> Box<[ScopedPredicateId]> {
     use_def_map(db, scope)
         .predicates()
         .iter_enumerated()
@@ -701,7 +694,7 @@ fn non_terminal_call_predicates<'db>(
 }
 
 fn analyze_non_terminal_calls<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
     call_predicates: &[ScopedPredicateId],
@@ -727,7 +720,7 @@ fn analyze_non_terminal_calls<'db>(
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn analyze_non_terminal_call_range<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     scope: ScopeId<'db>,
     level: u32,
     index: usize,
@@ -753,7 +746,7 @@ fn analyze_non_terminal_call_range<'db>(
 /// Large scopes reuse canonical call ranges and sparse decision-diagram checkpoints; small scopes
 /// retain the direct evaluation path without creating either cached index.
 fn evaluate_reachability_constraint<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     constraints: &ReachabilityConstraints,
     predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
     id: ScopedReachabilityConstraintId,
@@ -809,7 +802,7 @@ fn evaluate_reachability_constraint<'db>(
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn evaluate_finally_continuation<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     scope: ScopeId<'db>,
     continuation: ScopedReachabilityConstraintId,
 ) -> Truthiness {
@@ -860,7 +853,7 @@ enum ReachabilitySegment {
 }
 
 impl ReachabilitySegment {
-    fn resolve<'db>(mut self, db: &'db QueryDb, scope: ScopeId<'db>) -> Truthiness {
+    fn resolve<'db>(mut self, db: &'db Db, scope: ScopeId<'db>) -> Truthiness {
         loop {
             match self {
                 Self::Complete(result) => return result,
@@ -890,7 +883,7 @@ impl<'a, 'db> PredicateEvaluator<'a, 'db> {
 
     fn evaluate(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         id: ScopedPredicateId,
     ) -> Truthiness {
@@ -909,7 +902,7 @@ impl<'a, 'db> PredicateEvaluator<'a, 'db> {
 /// reachability. A stack holds pending branches, and a set avoids evaluating shared suffixes twice.
 /// Stop as soon as any required branch is unreachable.
 fn evaluate_reachability_path<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     scope: ScopeId<'db>,
     constraints: &ReachabilityConstraints,
     predicates: PredicateEvaluator<'_, 'db>,
@@ -980,7 +973,7 @@ fn evaluate_reachability_path<'db>(
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn evaluate_reachability_checkpoint<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     scope: ScopeId<'db>,
     id: ScopedReachabilityConstraintId,
     mask: u32,
@@ -1001,7 +994,7 @@ pub(crate) trait ReachabilityConstraintsExtension<'db> {
     /// Analyze the statically known reachability for a given constraint.
     fn evaluate(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
         id: ScopedReachabilityConstraintId,
     ) -> Truthiness;
@@ -1011,7 +1004,7 @@ impl<'db> ReachabilityConstraintsExtension<'db> for ReachabilityConstraints {
     /// Analyze the statically known reachability for a given constraint.
     fn evaluate(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
         id: ScopedReachabilityConstraintId,
     ) -> Truthiness {
@@ -1020,7 +1013,7 @@ impl<'db> ReachabilityConstraintsExtension<'db> for ReachabilityConstraints {
 }
 
 pub(crate) fn narrow_type_by_constraint<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     evaluator: &NarrowingEvaluator<'_, 'db>,
     base_ty: Type<'db>,
@@ -1046,7 +1039,7 @@ pub(crate) fn narrow_type_by_constraint<'db>(
 }
 
 fn apply_accumulated_narrowing<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     base_ty: Type<'db>,
     accumulated: Option<NarrowingConstraint<'db>>,
@@ -1155,7 +1148,7 @@ impl<'db> ProjectedNarrowingCheckpoint<'db> {
 #[salsa::tracked(
     returns(copy),
     cycle_initial = |_, id, _, _, _, _, _| ProjectedNarrowingCheckpoint::Narrowed(Type::divergent(id)),
-    cycle_fn = |db: &'db QueryDb, cycle, previous: &ProjectedNarrowingCheckpoint<'db>, result: ProjectedNarrowingCheckpoint<'db>, scope: ScopeId<'db>, _, _, base_ty| {
+    cycle_fn = |db: &'db Db, cycle, previous: &ProjectedNarrowingCheckpoint<'db>, result: ProjectedNarrowingCheckpoint<'db>, scope: ScopeId<'db>, _, _, base_ty| {
         match result {
             ProjectedNarrowingCheckpoint::Narrowed(ty) => ProjectedNarrowingCheckpoint::Narrowed(
                 ty.cycle_normalized(db, &ProgramEnvironment::from_scope(scope), previous.ty(base_ty), cycle)
@@ -1166,7 +1159,7 @@ impl<'db> ProjectedNarrowingCheckpoint<'db> {
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn evaluate_projected_narrowing_checkpoint<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     scope: ScopeId<'db>,
     place: ScopedPlaceId,
     constraint: ScopedNarrowingConstraint,
@@ -1196,7 +1189,7 @@ type ProjectionCache = FxHashMap<ScopedNarrowingConstraint, ProjectedNarrowingNo
 
 /// Narrows bindings of one place while reusing their shared constraint suffixes.
 pub(crate) struct NarrowingProjector<'a, 'db> {
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &'a ProgramEnvironment<'db>,
     constraints: &'a NarrowingConstraints,
     predicates: PredicateEvaluator<'a, 'db>,
@@ -1213,7 +1206,7 @@ pub(crate) struct NarrowingProjector<'a, 'db> {
 impl<'a, 'db> NarrowingProjector<'a, 'db> {
     /// Creates a projector for narrowing `place`.
     pub(crate) fn new(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &'a ProgramEnvironment<'db>,
         constraints: &'a NarrowingConstraints,
         predicates: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
@@ -1672,7 +1665,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
 
 /// Evaluates narrowed types over a projected narrowing graph.
 struct ProjectedNarrowingContext<'a, 'db> {
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &'a ProgramEnvironment<'db>,
     base_ty: Type<'db>,
     graph: &'a ProjectedNarrowingGraph<'db>,
@@ -1765,7 +1758,7 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
 }
 
 fn analyze_single_pattern_predicate_kind<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     predicate_kind: &PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
@@ -1948,7 +1941,7 @@ fn analyze_single_pattern_predicate_kind<'db>(
     },
     heap_size = get_size2::GetSize::get_heap_size
 )]
-fn analyze_non_terminal_call<'db>(db: &'db QueryDb, call: CallableAndCallExpr<'db>) -> Truthiness {
+fn analyze_non_terminal_call<'db>(db: &'db Db, call: CallableAndCallExpr<'db>) -> Truthiness {
     let callable = call.callable(db);
     let env = ProgramEnvironment::from_scope(callable.scope(db));
     // We first infer just the type of the callable. In the most likely case that the function is
@@ -1967,7 +1960,7 @@ fn analyze_non_terminal_call<'db>(db: &'db QueryDb, call: CallableAndCallExpr<'d
 /// Shares terminal-call classification between scope reachability and defensive-check exemptions.
 /// The result type is only needed when overload selection, generics, or awaiting can affect it.
 pub(crate) fn is_non_terminal_call<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     is_await: bool,
@@ -2006,7 +1999,7 @@ pub(crate) fn is_non_terminal_call<'db>(
     }
 }
 
-fn analyze_non_empty_iterable(db: &QueryDb, iterable: Expression) -> Truthiness {
+fn analyze_non_empty_iterable(db: &Db, iterable: Expression) -> Truthiness {
     match infer_same_file_expression_type(db, iterable, TypeContext::default()) {
         Type::KnownInstance(KnownInstanceType::Range { is_non_empty }) => {
             Truthiness::from(is_non_empty)
@@ -2023,7 +2016,7 @@ fn analyze_non_empty_iterable(db: &QueryDb, iterable: Expression) -> Truthiness 
     cycle_initial = |_, _, _, _| false,
     heap_size = get_size2::GetSize::get_heap_size
 )]
-fn sync_context_manager_suppresses<'db>(db: &'db QueryDb, expression: Expression<'db>) -> bool {
+fn sync_context_manager_suppresses<'db>(db: &'db Db, expression: Expression<'db>) -> bool {
     context_manager_suppresses(db, expression, EvaluationMode::Sync)
 }
 
@@ -2032,12 +2025,12 @@ fn sync_context_manager_suppresses<'db>(db: &'db QueryDb, expression: Expression
     cycle_initial = |_, _, _, _| false,
     heap_size = get_size2::GetSize::get_heap_size
 )]
-fn async_context_manager_suppresses<'db>(db: &'db QueryDb, expression: Expression<'db>) -> bool {
+fn async_context_manager_suppresses<'db>(db: &'db Db, expression: Expression<'db>) -> bool {
     context_manager_suppresses(db, expression, EvaluationMode::Async)
 }
 
 fn context_manager_suppresses<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     expression: Expression<'db>,
     evaluation_mode: EvaluationMode,
 ) -> bool {
@@ -2054,7 +2047,7 @@ fn context_manager_suppresses<'db>(
 /// Unlike ambiguous truthiness, an uninhabited condition does not make either branch reachable.
 /// In particular, treating `Never` as ambiguous can introduce loop bindings that then exclude each
 /// other, causing inference to settle on different types depending on file-checking order.
-fn analyze_single(db: &QueryDb, env: &ProgramEnvironment<'_>, predicate: &Predicate) -> Truthiness {
+fn analyze_single(db: &Db, env: &ProgramEnvironment<'_>, predicate: &Predicate) -> Truthiness {
     let _span = tracing::trace_span!("analyze_single", ?predicate).entered();
 
     match predicate.node {
@@ -2134,7 +2127,7 @@ fn analyze_single(db: &QueryDb, env: &ProgramEnvironment<'_>, predicate: &Predic
 /// Check whether a diagnostic emitted at `range` is in reachable code, considering both
 /// scope reachability and statement-level reachability within the scope.
 pub(crate) fn is_range_reachable<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     index: &SemanticIndex<'db>,
     scope_id: FileScopeId,
     range: TextRange,
@@ -2150,13 +2143,13 @@ pub(crate) fn is_range_reachable<'db>(
 /// Returns whether control flow can reach the end of `scope`.
 ///
 /// This can be used to check if a function can implicitly return `None`.
-pub(crate) fn is_end_of_scope_reachable<'db>(db: &'db QueryDb, scope: ScopeId<'db>) -> bool {
+pub(crate) fn is_end_of_scope_reachable<'db>(db: &'db Db, scope: ScopeId<'db>) -> bool {
     let use_def = use_def_map(db, scope);
     is_reachable(db, use_def, use_def.end_of_scope_reachability())
 }
 
 pub(crate) fn is_reachable<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     use_def: &UseDefMap<'db>,
     reachability: ScopedReachabilityConstraintId,
 ) -> bool {
@@ -2164,7 +2157,7 @@ pub(crate) fn is_reachable<'db>(
 }
 
 pub(crate) fn binding_reachability<'db, 'map>(
-    db: &'db QueryDb,
+    db: &'db Db,
     use_def: &'map UseDefMap<'db>,
     binding: &BindingWithConstraints<'map, 'db>,
 ) -> Truthiness {
@@ -2172,7 +2165,7 @@ pub(crate) fn binding_reachability<'db, 'map>(
 }
 
 pub(crate) fn evaluate_reachability(
-    db: &QueryDb,
+    db: &Db,
     use_def: &UseDefMap,
     reachability: ScopedReachabilityConstraintId,
 ) -> Truthiness {
@@ -2239,7 +2232,7 @@ impl<'db> ReachabilityEvaluationCache<'db> {
     /// Trivial constraint IDs return immediately and are not stored.
     fn evaluate(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         constraints: &ReachabilityConstraints,
         predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
         id: ScopedReachabilityConstraintId,
@@ -2265,7 +2258,7 @@ impl<'db> ReachabilityEvaluationCache<'db> {
 
 /// Evaluates a reachability constraint, optionally using an inference-local cache.
 pub(crate) fn evaluate_reachability_with_cache<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     cache: Option<&ReachabilityEvaluationCache<'db>>,
     constraints: &ReachabilityConstraints,
     predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
@@ -2283,24 +2276,24 @@ pub(crate) trait DeclarationsIteratorExtension<'db> {
     ///
     /// Unbound entries and unreachable definitions do not affect the result. This distinguishes
     /// attribute annotations from other declarations, such as methods, imports, and nested classes.
-    fn contains_only_annotated_assignments(self, db: &'db QueryDb) -> bool;
+    fn contains_only_annotated_assignments(self, db: &'db Db) -> bool;
 
     fn any_reachable(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         predicate: impl FnMut(DefinitionState<'db>) -> bool,
     ) -> bool;
 
     /// Return the first reachable declaration that matches the passed in predicate function.
     fn first_reachable_declaration_order(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         predicate: impl FnMut(DefinitionState<'db>) -> bool,
     ) -> Option<ScopedDefinitionId>;
 }
 
 impl<'db> DeclarationsIteratorExtension<'db> for DeclarationsIterator<'_, 'db> {
-    fn contains_only_annotated_assignments(self, db: &'db QueryDb) -> bool {
+    fn contains_only_annotated_assignments(self, db: &'db Db) -> bool {
         !self.any_reachable(db, |declaration| {
             declaration.is_defined_and(|definition| {
                 !matches!(definition.kind(db), DefinitionKind::AnnotatedAssignment(_))
@@ -2310,7 +2303,7 @@ impl<'db> DeclarationsIteratorExtension<'db> for DeclarationsIterator<'_, 'db> {
 
     fn any_reachable(
         mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         mut predicate: impl FnMut(DefinitionState<'db>) -> bool,
     ) -> bool {
         let predicates = self.predicates();
@@ -2332,7 +2325,7 @@ impl<'db> DeclarationsIteratorExtension<'db> for DeclarationsIterator<'_, 'db> {
 
     fn first_reachable_declaration_order(
         mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         mut predicate: impl FnMut(DefinitionState<'db>) -> bool,
     ) -> Option<ScopedDefinitionId> {
         let reachability_predicates = self.predicates();
@@ -2452,7 +2445,7 @@ class TargetB:
 
     #[test]
     fn non_terminal_call_range_invalidates_when_callable_changes() -> anyhow::Result<()> {
-        fn end_reachability<'db>(db: &'db ruff_db::QueryDb, scope: ScopeId<'db>) -> Truthiness {
+        fn end_reachability<'db>(db: &'db Db, scope: ScopeId<'db>) -> Truthiness {
             let use_def = use_def_map(db, scope);
             let constraints = use_def.reachability_constraints();
             let predicates = use_def.predicates();

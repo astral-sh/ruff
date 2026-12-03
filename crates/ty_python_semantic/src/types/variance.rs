@@ -1,12 +1,11 @@
 use crate::{
-    ProgramEnvironment,
+    Db, ProgramEnvironment,
     types::{
         BindingContext, BoundTypeVarIdentity, BoundTypeVarInstance, SelfTypeVarOrigin,
         StaticClassLiteral, Type,
         attribute_write::{DescriptorSetterDomain, descriptor_setter_domain},
     },
 };
-use ruff_db::QueryDb;
 
 mod equations;
 
@@ -15,11 +14,7 @@ pub(super) use equations::{VarianceOrigin, VarianceTerm, infer_protocol_variance
 impl<'db> StaticClassLiteral<'db> {
     /// Keeps `Self` symbolic while inspecting a class's interface. Substituting `C[T]` would
     /// incorrectly make a parameter annotated as `Self` consume the class's `T`.
-    pub(super) fn variance_receiver(
-        self,
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-    ) -> Type<'db> {
+    pub(super) fn variance_receiver(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         Type::TypeVar(BoundTypeVarInstance::synthetic_self(
             db,
             SelfTypeVarOrigin::Class(self.into()),
@@ -40,7 +35,7 @@ pub(super) struct MemberVariance<'db> {
 impl<'db> MemberVariance<'db> {
     /// Resolves the instance read and descriptor write types of a class member.
     pub(super) fn of(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         receiver: Type<'db>,
@@ -61,7 +56,7 @@ impl<'db> MemberVariance<'db> {
 
     /// An accessor contributes its bound callable signature, including a setter's input.
     pub(super) fn accessor(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         receiver: Type<'db>,
@@ -73,7 +68,7 @@ impl<'db> MemberVariance<'db> {
     }
 
     fn bind(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         receiver: Type<'db>,
@@ -87,7 +82,7 @@ impl<'db> MemberVariance<'db> {
 impl<'db> VarianceInferable<'db> for MemberVariance<'db> {
     fn variance_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -236,7 +231,7 @@ pub(crate) trait VarianceInferable<'db>: Sized {
     /// the same member-selection and variance-composition rules.
     fn variance_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db>;
@@ -273,7 +268,7 @@ where
 {
     fn variance_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {

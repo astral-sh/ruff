@@ -176,7 +176,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use salsa::{Database, Durability};
+    use salsa::Durability;
 
     #[test]
     #[ignore = "super::catch_unwind installs a custom panic handler, which could effect test isolation"]

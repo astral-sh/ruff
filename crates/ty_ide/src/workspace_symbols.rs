@@ -1,13 +1,11 @@
 use crate::symbols::{QueryPattern, SymbolInfo, symbols_for_file};
 use rayon::prelude::*;
-use ruff_db::QueryDb;
 use ruff_db::files::File;
 use ty_project::{Db, parallel::ParallelIteratorExt};
-use ty_python_semantic::Db as _;
 
 /// Get all workspace symbols matching the query string.
 /// Returns symbols from all files in the workspace, filtered by the query.
-pub fn workspace_symbols(db: &QueryDb, query: &str) -> Vec<WorkspaceSymbolInfo> {
+pub fn workspace_symbols(db: &Db, query: &str) -> Vec<WorkspaceSymbolInfo> {
     // If the query is empty, return immediately to avoid expensive file scanning
     if query.is_empty() {
         return Vec::new();

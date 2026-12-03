@@ -1,17 +1,17 @@
-use ruff_db::QueryDb;
 use std::sync::Arc;
 
 use ruff_db::files::File;
 use ruff_db::system::{SystemPath, SystemPathBuf};
 use ty_combine::Combine;
 use ty_python_semantic::AnalysisSettings;
+use ty_python_semantic::Db as SemanticDb;
 use ty_python_semantic::lint::RuleSelection;
 
+use crate::glob::IncludeExcludeFilter;
 use crate::metadata::options::{
     AnalysisOptionsContext, InnerOverrideOptions, Options, OutputFormat,
 };
 use crate::script::inline_script_options;
-use crate::{Db, glob::IncludeExcludeFilter};
 
 /// The resolved [`super::Options`] for the project.
 ///
@@ -133,14 +133,14 @@ impl Override {
 
 /// Resolves the settings for a given file.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-pub(crate) fn file_settings(db: &QueryDb, file: File) -> FileSettings {
+pub(crate) fn file_settings(db: &SemanticDb, file: File) -> FileSettings {
     if let Some(options) = inline_script_options(db, file)
         && crate::is_project_file(db, file)
     {
         return FileSettings::File(Arc::new(OverrideSettings::from_script_options(db, options)));
     }
 
-    let project = db.project();
+    let project = crate::Project::get(db);
 
     let settings = project.settings(db);
 
@@ -200,7 +200,11 @@ pub(crate) fn file_settings(db: &QueryDb, file: File) -> FileSettings {
 /// take a salsa-struct as argument, which isn't the case here. The `()` enables salsa's
 /// automatic interning for the arguments.
 #[salsa::tracked(returns(clone), heap_size=ruff_memory_usage::heap_size)]
-fn merge_overrides(db: &QueryDb, overrides: Vec<Arc<InnerOverrideOptions>>, _: ()) -> FileSettings {
+fn merge_overrides(
+    db: &SemanticDb,
+    overrides: Vec<Arc<InnerOverrideOptions>>,
+    _: (),
+) -> FileSettings {
     let mut overrides = overrides.into_iter().rev();
     let mut merged = (*overrides.next().unwrap()).clone();
 
@@ -208,7 +212,7 @@ fn merge_overrides(db: &QueryDb, overrides: Vec<Arc<InnerOverrideOptions>>, _: (
         merged.combine_with((*option).clone());
     }
 
-    let metadata = db.project().metadata(db);
+    let metadata = crate::Project::get(db).metadata(db);
 
     // Merge with the project level options by replaying the individual options
     // in the correct precedence order.
@@ -244,16 +248,16 @@ pub(crate) enum FileSettings {
 }
 
 impl FileSettings {
-    pub(crate) fn rules<'a>(&'a self, db: &'a QueryDb) -> &'a RuleSelection {
+    pub(crate) fn rules<'a>(&'a self, db: &'a SemanticDb) -> &'a RuleSelection {
         match self {
-            FileSettings::Global => db.project().settings(db).rules(),
+            FileSettings::Global => crate::Project::get(db).settings(db).rules(),
             FileSettings::File(override_settings) => &override_settings.rules,
         }
     }
 
-    pub(crate) fn analysis<'a>(&'a self, db: &'a QueryDb) -> &'a AnalysisSettings {
+    pub(crate) fn analysis<'a>(&'a self, db: &'a SemanticDb) -> &'a AnalysisSettings {
         match self {
-            FileSettings::Global => db.project().settings(db).analysis(),
+            FileSettings::Global => crate::Project::get(db).settings(db).analysis(),
             FileSettings::File(override_settings) => &override_settings.analysis,
         }
     }
@@ -269,11 +273,10 @@ impl OverrideSettings {
     /// Resolves rules and analysis settings using the script's inline `[tool.ty]` table
     /// in place of the project configuration. In descending order of precedence, the layers
     /// are CLI or LSP options, the inline table, user configuration, and fallback options.
-    fn from_script_options(db: &QueryDb, options: &Options) -> Self {
+    fn from_script_options(db: &SemanticDb, options: &Options) -> Self {
         let mut rules = None;
         let mut analysis = None;
-        for layer in db
-            .project()
+        for layer in crate::Project::get(db)
             .metadata(db)
             .options_in_precedence_order(options, None)
         {

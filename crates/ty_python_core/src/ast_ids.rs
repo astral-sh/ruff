@@ -1,9 +1,9 @@
-use ruff_db::QueryDb;
 use ruff_index::{IndexVec, newtype_index};
 use ruff_python_ast as ast;
 use ruff_python_ast::ExprRef;
 use rustc_hash::FxHashMap;
 
+use crate::Db;
 use crate::HasTrackedScope;
 use crate::ProgramFile;
 use crate::definition::{Definition, DefinitionNodeKey};
@@ -354,7 +354,7 @@ impl<'db> AstIds<'db> {
     }
 }
 
-fn ast_ids<'db>(db: &'db QueryDb, file: ProgramFile<'db>) -> &'db AstIds<'db> {
+fn ast_ids<'db>(db: &'db Db, file: ProgramFile<'db>) -> &'db AstIds<'db> {
     semantic_index(db, file).ast_ids()
 }
 
@@ -365,46 +365,46 @@ pub struct ScopedUseId;
 
 pub trait HasScopedUseId {
     /// Returns the ID that uniquely identifies the use in its scope.
-    fn scoped_use_id(&self, db: &QueryDb, file: ProgramFile<'_>) -> ScopedUseId;
+    fn scoped_use_id(&self, db: &Db, file: ProgramFile<'_>) -> ScopedUseId;
 }
 
 impl HasScopedUseId for ast::Identifier {
-    fn scoped_use_id(&self, db: &QueryDb, file: ProgramFile<'_>) -> ScopedUseId {
+    fn scoped_use_id(&self, db: &Db, file: ProgramFile<'_>) -> ScopedUseId {
         let ast_ids = ast_ids(db, file);
         ast_ids.use_id(self)
     }
 }
 
 impl HasScopedUseId for ast::ExprName {
-    fn scoped_use_id(&self, db: &QueryDb, file: ProgramFile<'_>) -> ScopedUseId {
+    fn scoped_use_id(&self, db: &Db, file: ProgramFile<'_>) -> ScopedUseId {
         let expression_ref = ExprRef::from(self);
         expression_ref.scoped_use_id(db, file)
     }
 }
 
 impl HasScopedUseId for ast::ExprAttribute {
-    fn scoped_use_id(&self, db: &QueryDb, file: ProgramFile<'_>) -> ScopedUseId {
+    fn scoped_use_id(&self, db: &Db, file: ProgramFile<'_>) -> ScopedUseId {
         let expression_ref = ExprRef::from(self);
         expression_ref.scoped_use_id(db, file)
     }
 }
 
 impl HasScopedUseId for ast::ExprSubscript {
-    fn scoped_use_id(&self, db: &QueryDb, file: ProgramFile<'_>) -> ScopedUseId {
+    fn scoped_use_id(&self, db: &Db, file: ProgramFile<'_>) -> ScopedUseId {
         let expression_ref = ExprRef::from(self);
         expression_ref.scoped_use_id(db, file)
     }
 }
 
 impl HasScopedUseId for ast::Keyword {
-    fn scoped_use_id(&self, db: &QueryDb, file: ProgramFile<'_>) -> ScopedUseId {
+    fn scoped_use_id(&self, db: &Db, file: ProgramFile<'_>) -> ScopedUseId {
         let ast_ids = ast_ids(db, file);
         ast_ids.use_id(self)
     }
 }
 
 impl HasScopedUseId for ast::ExprRef<'_> {
-    fn scoped_use_id(&self, db: &QueryDb, file: ProgramFile<'_>) -> ScopedUseId {
+    fn scoped_use_id(&self, db: &Db, file: ProgramFile<'_>) -> ScopedUseId {
         let ast_ids = ast_ids(db, file);
         ast_ids.use_id(*self)
     }

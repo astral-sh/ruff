@@ -2,7 +2,6 @@ mod add_ignore;
 mod parser;
 mod unused;
 
-use ruff_db::QueryDb;
 use smallvec::{SmallVec, smallvec};
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -87,7 +86,7 @@ pub(crate) fn is_unused_ignore_comment_lint(name: LintName) -> bool {
 }
 
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-pub(crate) fn suppressions(db: &QueryDb, file: PythonFile<'_>) -> Suppressions {
+pub(crate) fn suppressions(db: &Db, file: PythonFile<'_>) -> Suppressions {
     let source_file = file.file(db);
     let parsed = parsed_module(db, file).load(db);
     let source = source_text(db, source_file);
@@ -150,7 +149,7 @@ pub(crate) fn suppressions(db: &QueryDb, file: PythonFile<'_>) -> Suppressions {
 }
 
 pub(crate) fn check_suppressions(
-    db: &QueryDb,
+    db: &Db,
     file: PythonFile<'_>,
     diagnostics: TypeCheckDiagnostics,
 ) -> Vec<Diagnostic> {
@@ -261,18 +260,14 @@ fn check_invalid_suppression(context: &mut CheckSuppressionsContext) {
 }
 
 struct CheckSuppressionsContext<'a> {
-    db: &'a QueryDb,
+    db: &'a Db,
     python_file: PythonFile<'a>,
     suppressions: &'a Suppressions,
     diagnostics: std::cell::RefCell<TypeCheckDiagnostics>,
 }
 
 impl<'a> CheckSuppressionsContext<'a> {
-    fn new(
-        db: &'a QueryDb,
-        python_file: PythonFile<'a>,
-        diagnostics: TypeCheckDiagnostics,
-    ) -> Self {
+    fn new(db: &'a Db, python_file: PythonFile<'a>, diagnostics: TypeCheckDiagnostics) -> Self {
         Self {
             db,
             python_file,
@@ -980,7 +975,6 @@ mod tests {
     use ruff_text_size::{TextLen as _, TextRange};
 
     use super::suppressions;
-    use crate::Db as _;
     use crate::db::tests::TestDbBuilder;
 
     #[test]

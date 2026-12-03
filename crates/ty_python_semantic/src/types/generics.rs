@@ -1,5 +1,4 @@
 use crate::{Program, ProgramEnvironment};
-use ruff_db::QueryDb;
 use std::borrow::Cow;
 use std::cell::{Cell, LazyCell, RefCell};
 use std::collections::hash_map::Entry;
@@ -47,7 +46,7 @@ use crate::types::{
     TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, UnionAccumulator, UnionType,
     binding_type, infer_definition_types, inferred_declaration,
 };
-use crate::{FxIndexMap, FxOrderMap, FxOrderSet};
+use crate::{Db, FxIndexMap, FxOrderMap, FxOrderSet};
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::scope::{FileScopeId, NodeWithScopeKey, NodeWithScopeKind, ScopeId};
 use ty_python_core::{SemanticIndex, semantic_index};
@@ -55,7 +54,7 @@ use ty_python_core::{SemanticIndex, semantic_index};
 /// Returns an iterator of any generic context introduced by the given scope or any enclosing
 /// scope.
 pub(crate) fn enclosing_generic_contexts<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     index: &SemanticIndex<'db>,
     scope: FileScopeId,
 ) -> impl Iterator<Item = GenericContext<'db>> {
@@ -94,7 +93,7 @@ pub(crate) fn enclosing_binding_contexts<'a, 'db>(
 /// is about to bind it (indicated by a non-`None` `typevar_binding_context`), in which case we
 /// bind the typevar with that new binding context.
 pub(crate) fn bind_typevar<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     index: &SemanticIndex<'db>,
     containing_scope: FileScopeId,
     typevar_binding_context: Option<Definition<'db>>,
@@ -122,7 +121,7 @@ pub(crate) fn bind_typevar<'db>(
 /// lets `P.args` and `P.kwargs` validation establish that an enclosing `ParamSpec` is in scope
 /// without changing the binding selected for the current function's signature.
 pub(crate) fn resolve_typevar_reference<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     index: &SemanticIndex<'db>,
     containing_scope: FileScopeId,
     typevar: TypeVarInstance<'db>,
@@ -144,7 +143,7 @@ pub(crate) fn resolve_typevar_reference<'db>(
 /// by a class is hidden after the search crosses a nested class boundary. PEP 695 type parameters
 /// remain visible in inner scopes.
 fn find_typevar_binding<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     index: &SemanticIndex<'db>,
     containing_scope: FileScopeId,
     typevar: TypeVarInstance<'db>,
@@ -155,7 +154,7 @@ fn find_typevar_binding<'db>(
     /// Class-owned bindings are hidden by the inner class; function-owned and synthetic bindings
     /// remain visible.
     fn is_visible_across_class_boundary<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         bound: BoundTypeVarInstance<'db>,
         crossed_class_scope: bool,
     ) -> bool {
@@ -258,7 +257,7 @@ fn find_typevar_binding<'db>(
 
 /// Create a `typing.Self` type variable for a given class.
 pub(crate) fn typing_self<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     scope_id: ScopeId<'db>,
     typevar_binding_context: Option<Definition<'db>>,
     class: ClassLiteral<'db>,
@@ -366,7 +365,7 @@ pub struct GenericParameter<'db> {
 }
 
 pub(super) fn walk_generic_context<'db, V: TypeVisitor<'db> + ?Sized>(
-    db: &'db QueryDb,
+    db: &'db Db,
     context: GenericContext<'db>,
     visitor: &V,
 ) {
@@ -382,7 +381,7 @@ impl get_size2::GetSize for GenericContext<'_> {}
 impl<'db> GenericContext<'db> {
     /// Creates a generic context from a list of PEP-695 type parameters.
     pub(crate) fn from_type_params(
-        db: &'db QueryDb,
+        db: &'db Db,
         index: &SemanticIndex<'db>,
         binding_context: Definition<'db>,
         type_params_node: &ast::TypeParams,
@@ -395,7 +394,7 @@ impl<'db> GenericContext<'db> {
     }
 
     pub(crate) fn of_node(
-        db: &'db QueryDb,
+        db: &'db Db,
         node: &NodeWithScopeKind,
         index: &SemanticIndex<'db>,
     ) -> Option<Self> {
@@ -427,7 +426,7 @@ impl<'db> GenericContext<'db> {
     /// For functions, this retains type variables that are moved to a returned callable in the
     /// externally visible signature. Other scope kinds have identical lexical and public contexts.
     fn lexical_of_node(
-        db: &'db QueryDb,
+        db: &'db Db,
         node: &NodeWithScopeKind,
         index: &SemanticIndex<'db>,
     ) -> Option<Self> {
@@ -449,7 +448,7 @@ impl<'db> GenericContext<'db> {
     /// Panics if `type_params` is empty. Use [`Self::try_from_typevar_instances`] to return `None`
     /// instead of panicking on empty input.
     pub(crate) fn from_typevar_instances(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         type_params: impl IntoIterator<Item = BoundTypeVarInstance<'db>>,
     ) -> Self {
@@ -458,7 +457,7 @@ impl<'db> GenericContext<'db> {
 
     /// Creates a generic context, returning `None` if there are no type variables.
     pub(crate) fn try_from_typevar_instances(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         type_params: impl IntoIterator<Item = BoundTypeVarInstance<'db>>,
     ) -> Option<Self> {
@@ -466,7 +465,7 @@ impl<'db> GenericContext<'db> {
     }
 
     fn try_from_typevar_instances_in_program(
-        db: &'db QueryDb,
+        db: &'db Db,
         program: Program<'db>,
         type_params: impl IntoIterator<Item = BoundTypeVarInstance<'db>>,
     ) -> Option<Self> {
@@ -480,7 +479,7 @@ impl<'db> GenericContext<'db> {
     }
 
     fn from_typevar_instances_in_program(
-        db: &'db QueryDb,
+        db: &'db Db,
         program: Program<'db>,
         type_params: impl IntoIterator<Item = BoundTypeVarInstance<'db>>,
     ) -> Self {
@@ -501,7 +500,7 @@ impl<'db> GenericContext<'db> {
 
     /// Merge this generic context with another, returning a new generic context that
     /// contains type variables from both contexts.
-    pub(crate) fn merge(self, db: &'db QueryDb, other: Self) -> Self {
+    pub(crate) fn merge(self, db: &'db Db, other: Self) -> Self {
         let program = self.program(db);
         debug_assert_eq!(program, other.program(db));
         Self::from_typevar_instances_in_program(
@@ -512,7 +511,7 @@ impl<'db> GenericContext<'db> {
     }
 
     pub(crate) fn merge_optional(
-        db: &'db QueryDb,
+        db: &'db Db,
         left: Option<Self>,
         right: Option<Self>,
     ) -> Option<Self> {
@@ -525,12 +524,12 @@ impl<'db> GenericContext<'db> {
 
     pub(crate) fn remove_self(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         binding_context: Option<BindingContext<'db>>,
     ) -> Option<Self> {
         #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
         fn remove_self_inner<'db>(
-            db: &'db QueryDb,
+            db: &'db Db,
             generic_context: GenericContext<'db>,
             binding_context: Option<BindingContext<'db>>,
         ) -> Option<GenericContext<'db>> {
@@ -553,13 +552,13 @@ impl<'db> GenericContext<'db> {
     ///
     /// Argument inference reuses this set for each parameter of each candidate overload.
     #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-    pub(crate) fn inferable_typevars(self, db: &'db QueryDb) -> TypeVarSet<'db> {
+    pub(crate) fn inferable_typevars(self, db: &'db Db) -> TypeVarSet<'db> {
         TypeVarSet::from_typevars(db, self.variables(db))
     }
 
     pub(crate) fn variables(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
     ) -> impl ExactSizeIterator<Item = BoundTypeVarInstance<'db>> + Clone {
         self.variables_inner(db)
             .values()
@@ -568,17 +567,13 @@ impl<'db> GenericContext<'db> {
 
     pub(super) fn variable_index(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> Option<usize> {
         self.variables_inner(db).get_index_of(&typevar)
     }
 
-    pub(crate) fn contains(
-        self,
-        db: &'db QueryDb,
-        bound_typevar: BoundTypeVarIdentity<'db>,
-    ) -> bool {
+    pub(crate) fn contains(self, db: &'db Db, bound_typevar: BoundTypeVarIdentity<'db>) -> bool {
         self.variables_inner(db)
             .contains_key(&bound_typevar.binder())
     }
@@ -591,14 +586,14 @@ impl<'db> GenericContext<'db> {
     /// class Bar[T, **P]: ...  # false
     /// class Baz[T]: ...  # false
     /// ```
-    pub(crate) fn exactly_one_paramspec(self, db: &'db QueryDb) -> bool {
+    pub(crate) fn exactly_one_paramspec(self, db: &'db Db) -> bool {
         self.variables(db)
             .exactly_one()
             .is_ok_and(|bound_typevar| bound_typevar.is_paramspec(db))
     }
 
     fn variable_from_type_param(
-        db: &'db QueryDb,
+        db: &'db Db,
         index: &SemanticIndex<'db>,
         binding_context: Definition<'db>,
         type_param_node: &ast::TypeParam,
@@ -619,7 +614,7 @@ impl<'db> GenericContext<'db> {
     /// Creates a generic context from the legacy `TypeVar`s that appear in a function parameter
     /// list.
     pub(crate) fn from_function_params(
-        db: &'db QueryDb,
+        db: &'db Db,
         definition: Definition<'db>,
         parameters: &Parameters<'db>,
         return_type: Type<'db>,
@@ -644,7 +639,7 @@ impl<'db> GenericContext<'db> {
     }
 
     pub(crate) fn merge_pep695_and_legacy(
-        db: &'db QueryDb,
+        db: &'db Db,
         pep695_generic_context: Option<Self>,
         legacy_generic_context: Option<Self>,
     ) -> Option<Self> {
@@ -669,7 +664,7 @@ impl<'db> GenericContext<'db> {
     /// Creates a generic context from the legacy `TypeVar`s that appear in class's base class
     /// list.
     pub(crate) fn from_base_classes(
-        db: &'db QueryDb,
+        db: &'db Db,
         definition: Definition<'db>,
         bases: impl Iterator<Item = Type<'db>>,
     ) -> Option<Self> {
@@ -685,7 +680,7 @@ impl<'db> GenericContext<'db> {
     }
 
     pub(crate) fn remove_callable_only_typevars(
-        db: &'db QueryDb,
+        db: &'db Db,
         generic_context: Option<Self>,
         parameters: &Parameters<'db>,
         return_type: Type<'db>,
@@ -711,7 +706,7 @@ impl<'db> GenericContext<'db> {
             /// generic context.)
             fn finalize(
                 self,
-                db: &'db QueryDb,
+                db: &'db Db,
                 function_definition: Definition<'db>,
             ) -> (
                 FxHashSet<BoundTypeVarInstance<'db>>,
@@ -796,7 +791,7 @@ impl<'db> GenericContext<'db> {
 
             fn visit_bound_type_var_type(
                 &self,
-                db: &'db QueryDb,
+                db: &'db Db,
                 bound_typevar: BoundTypeVarInstance<'db>,
             ) {
                 let bound_typevar = if bound_typevar.is_paramspec(db) {
@@ -821,7 +816,7 @@ impl<'db> GenericContext<'db> {
                 }
             }
 
-            fn visit_callable_type(&self, db: &'db QueryDb, callable: CallableType<'db>) {
+            fn visit_callable_type(&self, db: &'db Db, callable: CallableType<'db>) {
                 // Note: We only consider the outermost Callables in the return type.
                 if self.in_return_type && self.in_callable_type.get().is_none() {
                     self.in_callable_type.set(Some(callable));
@@ -832,11 +827,11 @@ impl<'db> GenericContext<'db> {
                 }
             }
 
-            fn visit_type_alias_object(&self, db: &'db QueryDb, alias: TypeAliasType<'db>) {
+            fn visit_type_alias_object(&self, db: &'db Db, alias: TypeAliasType<'db>) {
                 walk_type_alias_arguments(db, alias, self);
             }
 
-            fn visit_type_alias_type(&self, db: &'db QueryDb, type_alias: TypeAliasType<'db>) {
+            fn visit_type_alias_type(&self, db: &'db Db, type_alias: TypeAliasType<'db>) {
                 // The default implementation would do this for us if we returned `true` from
                 // `should_visit_lazy_type_attributes`. However, this is the _only_ lazy type
                 // attribute that we want to recurse into, so we do it by hand.
@@ -847,7 +842,7 @@ impl<'db> GenericContext<'db> {
                 );
             }
 
-            fn visit_recursive_type(&self, db: &'db QueryDb, recursive: RecursiveType<'db>) {
+            fn visit_recursive_type(&self, db: &'db Db, recursive: RecursiveType<'db>) {
                 self.active_aliases.visit(
                     &Type::Recursive(recursive).to_type_identity(db),
                     || (),
@@ -855,7 +850,7 @@ impl<'db> GenericContext<'db> {
                 );
             }
 
-            fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
+            fn visit_type(&self, db: &'db Db, ty: Type<'db>) {
                 walk_type_with_recursion_guard(db, ty, self, &self.recursion_guard);
             }
         }
@@ -901,13 +896,13 @@ impl<'db> GenericContext<'db> {
         (generic_context, return_type)
     }
 
-    pub(crate) fn len(self, db: &'db QueryDb) -> usize {
+    pub(crate) fn len(self, db: &'db Db) -> usize {
         self.variables_inner(db).len()
     }
 
     pub(crate) fn default_specialization(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         known_class: Option<KnownClass>,
     ) -> Specialization<'db> {
         let partial = self.specialize_partial(db, std::iter::repeat_n(None, self.len(db)));
@@ -926,17 +921,13 @@ impl<'db> GenericContext<'db> {
     }
 
     /// Returns a specialization of this generic context where each typevar is mapped to itself.
-    pub(crate) fn identity_specialization(self, db: &'db QueryDb) -> Specialization<'db> {
+    pub(crate) fn identity_specialization(self, db: &'db Db) -> Specialization<'db> {
         let types: Vec<Type> = self.variables(db).map(Type::TypeVar).collect();
         self.specialize(db, types)
     }
 
     /// Returns a specialization of this generic context where each typevar is mapped to the same type.
-    pub(crate) fn repeat_specialization(
-        self,
-        db: &'db QueryDb,
-        ty: Type<'db>,
-    ) -> Specialization<'db> {
+    pub(crate) fn repeat_specialization(self, db: &'db Db, ty: Type<'db>) -> Specialization<'db> {
         let types: Vec<Type> = self.variables(db).map(|_| ty).collect();
         self.specialize(db, types)
     }
@@ -947,7 +938,7 @@ impl<'db> GenericContext<'db> {
     /// materialization can preserve its element type.
     pub(crate) fn unknown_specialization(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         known_class: Option<KnownClass>,
     ) -> Specialization<'db> {
         let env = ProgramEnvironment::from_program(self.program(db));
@@ -963,7 +954,7 @@ impl<'db> GenericContext<'db> {
         )
     }
 
-    pub(crate) fn is_subset_of(self, db: &'db QueryDb, other: GenericContext<'db>) -> bool {
+    pub(crate) fn is_subset_of(self, db: &'db Db, other: GenericContext<'db>) -> bool {
         let other_variables = other.variables_inner(db);
         self.variables(db)
             .all(|bound_typevar| other_variables.contains_key(&bound_typevar.identity(db)))
@@ -971,7 +962,7 @@ impl<'db> GenericContext<'db> {
 
     pub(crate) fn binds_named_typevar(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         name: &'db ast::name::Name,
     ) -> Option<BoundTypeVarInstance<'db>> {
         self.variables(db)
@@ -980,7 +971,7 @@ impl<'db> GenericContext<'db> {
 
     pub(crate) fn binds_typevar(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         typevar: TypeVarInstance<'db>,
     ) -> Option<BoundTypeVarInstance<'db>> {
         self.variables(db).find(|self_bound_typevar| {
@@ -999,7 +990,7 @@ impl<'db> GenericContext<'db> {
     /// otherwise, you will be left with a partial specialization. (Use
     /// [`specialize_recursive`](Self::specialize_recursive) if your types might mention typevars
     /// in this generic context.)
-    pub(crate) fn specialize<'t, T>(self, db: &'db QueryDb, types: T) -> Specialization<'db>
+    pub(crate) fn specialize<'t, T>(self, db: &'db Db, types: T) -> Specialization<'db>
     where
         T: Into<Cow<'t, [Type<'db>]>>,
         'db: 't,
@@ -1015,7 +1006,7 @@ impl<'db> GenericContext<'db> {
     ///
     /// If any provided type is `None`, we will use the corresponding typevar's default type. You
     /// are allowed to provide types that mention the typevars in this generic context.
-    pub(crate) fn specialize_recursive<I>(self, db: &'db QueryDb, types: I) -> Specialization<'db>
+    pub(crate) fn specialize_recursive<I>(self, db: &'db Db, types: I) -> Specialization<'db>
     where
         I: IntoIterator<Item = Option<Type<'db>>>,
         I::IntoIter: ExactSizeIterator,
@@ -1105,7 +1096,7 @@ impl<'db> GenericContext<'db> {
     /// and `T` is unbounded, only `S` preserves what we know about both slots.
     fn alias_cycle_representative(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         last: BoundTypeVarInstance<'db>,
         types: &[Type<'db>],
@@ -1126,14 +1117,14 @@ impl<'db> GenericContext<'db> {
     /// Creates a specialization of this generic context for the `tuple` class.
     pub(crate) fn specialize_tuple(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         element_type: Type<'db>,
         tuple: TupleType<'db>,
     ) -> Specialization<'db> {
         Specialization::new(db, self, [element_type].as_slice(), None, Some(tuple))
     }
 
-    fn fill_in_defaults<I>(self, db: &'db QueryDb, types: I) -> Box<[Type<'db>]>
+    fn fill_in_defaults<I>(self, db: &'db Db, types: I) -> Box<[Type<'db>]>
     where
         I: IntoIterator<Item = Option<Type<'db>>>,
         I::IntoIter: ExactSizeIterator,
@@ -1181,7 +1172,7 @@ impl<'db> GenericContext<'db> {
     /// Creates a specialization of this generic context. Panics if the length of `types` does not
     /// match the number of typevars in the generic context. If any provided type is `None`, we
     /// will use the corresponding typevar's default type.
-    pub(crate) fn specialize_partial<I>(self, db: &'db QueryDb, types: I) -> Specialization<'db>
+    pub(crate) fn specialize_partial<I>(self, db: &'db Db, types: I) -> Specialization<'db>
     where
         I: IntoIterator<Item = Option<Type<'db>>>,
         I::IntoIter: ExactSizeIterator,
@@ -1221,7 +1212,7 @@ impl get_size2::GetSize for Specialization<'_> {}
 
 /// Visit specialization arguments and the generic declaration.
 pub(super) fn walk_specialization<'db, V: TypeVisitor<'db> + ?Sized>(
-    db: &'db QueryDb,
+    db: &'db Db,
     specialization: Specialization<'db>,
     visitor: &V,
 ) {
@@ -1231,7 +1222,7 @@ pub(super) fn walk_specialization<'db, V: TypeVisitor<'db> + ?Sized>(
 
 /// Visit specialization arguments without walking the generic declaration.
 pub(super) fn walk_specialization_types<'db, V: TypeVisitor<'db> + ?Sized>(
-    db: &'db QueryDb,
+    db: &'db Db,
     specialization: Specialization<'db>,
     visitor: &V,
 ) {
@@ -1248,7 +1239,7 @@ impl<'db> Specialization<'db> {
     ///
     /// Known argument mismatches are not merged because doing so would be unsound for invariant
     /// type variables; the caller must retain the outer semantic union in that case.
-    pub(super) fn merge_cycle_recovery(self, db: &'db QueryDb, previous: Self) -> Option<Self> {
+    pub(super) fn merge_cycle_recovery(self, db: &'db Db, previous: Self) -> Option<Self> {
         if self.generic_context(db) != previous.generic_context(db)
             || self.materialization_kind(db) != previous.materialization_kind(db)
             || self.tuple_inner(db) != previous.tuple_inner(db)
@@ -1284,7 +1275,7 @@ impl<'db> Specialization<'db> {
     /// type is unchanged and [`Cow::Owned`] otherwise.
     fn map_types(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         mut map: impl FnMut(usize, GenericParameter<'db>, Type<'db>) -> Type<'db>,
     ) -> Cow<'db, [Type<'db>]> {
         let types = self.types(db);
@@ -1316,7 +1307,7 @@ impl<'db> Specialization<'db> {
     /// For example, in a protocol `P[T: str]`, a member typed as `T` remains bounded by
     /// `str` when the argument is `Any`. Using `Any & str` lets structural comparisons
     /// materialize the member in either direction without losing that bound.
-    pub(super) fn with_typevar_bounds(self, db: &'db QueryDb) -> Self {
+    pub(super) fn with_typevar_bounds(self, db: &'db Db) -> Self {
         let env = ProgramEnvironment::from_program(self.generic_context(db).program(db));
         let types = self.map_types(db, |_, parameter, ty| {
             if !any_over_type_expanding_aliases(db, &env, ty, |ty| ty.is_dynamic()) {
@@ -1343,7 +1334,7 @@ impl<'db> Specialization<'db> {
     /// specialization does not include all of those typevars, returns `None`.
     pub(crate) fn restrict(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         generic_context: GenericContext<'db>,
     ) -> Option<Self> {
         let self_variables = self.generic_context(db).variables_inner(db);
@@ -1365,7 +1356,7 @@ impl<'db> Specialization<'db> {
     }
 
     /// Returns the tuple spec for a specialization of the `tuple` class.
-    pub(crate) fn tuple(self, db: &'db QueryDb) -> Option<&'db TupleSpec<'db>> {
+    pub(crate) fn tuple(self, db: &'db Db) -> Option<&'db TupleSpec<'db>> {
         self.tuple_inner(db).map(|tuple_type| tuple_type.tuple(db))
     }
 
@@ -1376,7 +1367,7 @@ impl<'db> Specialization<'db> {
     /// access. An unpacked `TypeVarTuple` describes those elements collectively, so project it to
     /// `object` for tuple members and base classes while retaining the symbolic pack in the tuple's
     /// own specialization.
-    pub(crate) fn tuple_runtime_element_specialization(self, db: &'db QueryDb) -> Self {
+    pub(crate) fn tuple_runtime_element_specialization(self, db: &'db Db) -> Self {
         let Some(tuple) = self.tuple_inner(db) else {
             return self;
         };
@@ -1405,7 +1396,7 @@ impl<'db> Specialization<'db> {
     /// mapping.
     pub(crate) fn get(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         bound_typevar: BoundTypeVarInstance<'db>,
     ) -> Option<Type<'db>> {
         let index = self
@@ -1427,7 +1418,7 @@ impl<'db> Specialization<'db> {
     /// `{U: int}`, we can apply the second specialization to the first, resulting in `T: int`.
     /// That lets us produce the generic alias `A[int]`, which is the corresponding entry in the
     /// MRO of `B[int]`.
-    fn apply_specialization(self, db: &'db QueryDb, other: Specialization<'db>) -> Self {
+    fn apply_specialization(self, db: &'db Db, other: Specialization<'db>) -> Self {
         let env = &ProgramEnvironment::from_program(other.generic_context(db).program(db));
         self.apply_specialization_impl(db, other, false, &ApplyTypeMappingVisitor::new(env))
     }
@@ -1435,7 +1426,7 @@ impl<'db> Specialization<'db> {
     /// Compose specializations while preserving the enclosing transformation's recursion guard.
     pub(super) fn apply_specialization_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         other: Specialization<'db>,
         specialize_self_domain: bool,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1457,7 +1448,7 @@ impl<'db> Specialization<'db> {
 
     pub(crate) fn with_materialization_kind(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         materialization_kind: Option<MaterializationKind>,
     ) -> Self {
         Specialization::new(
@@ -1471,7 +1462,7 @@ impl<'db> Specialization<'db> {
 
     pub(crate) fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: &[Type<'db>],
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1554,7 +1545,7 @@ impl<'db> Specialization<'db> {
     /// Applies an optional specialization to this specialization.
     pub(crate) fn apply_optional_specialization(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         other: Option<Specialization<'db>>,
     ) -> Self {
         if let Some(other) = other {
@@ -1566,7 +1557,7 @@ impl<'db> Specialization<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1576,7 +1567,7 @@ impl<'db> Specialization<'db> {
 
     pub(super) fn normalize_recursive(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
@@ -1607,7 +1598,7 @@ impl<'db> Specialization<'db> {
 
     pub(super) fn materialize_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         materialization_kind: MaterializationKind,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Self {
@@ -1705,7 +1696,7 @@ impl<'db> Specialization<'db> {
 
     pub(super) fn is_disjoint_from(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         other: Self,
         checker: &DisjointnessChecker<'_, '_, 'db>,
     ) -> Result<bool, ProjectionError> {
@@ -1721,7 +1712,7 @@ impl<'db> Specialization<'db> {
 
     pub(crate) fn find_legacy_typevars_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -1740,7 +1731,7 @@ impl<'db> Specialization<'db> {
 impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     pub(super) fn check_specialization_pair(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: Specialization<'db>,
         target: Specialization<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -1884,7 +1875,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// without constructing `C[int | str]`.
     fn materialize_constrained_type_argument(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         bound_typevar: BoundTypeVarInstance<'db>,
         ty: Type<'db>,
         materialization: Option<MaterializationKind>,
@@ -1963,7 +1954,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// that the two types may come from a top or bottom materialization.
     pub(super) fn check_relation_in_invariant_position(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source_type: Type<'db>,
         source_materialization: Option<MaterializationKind>,
         target_type: Type<'db>,
@@ -2084,7 +2075,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     pub(super) fn check_subtyping_in_invariant_position(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source_type: Type<'db>,
         source_materialization: MaterializationKind,
         target_type: Type<'db>,
@@ -2192,7 +2183,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 }
 
 pub(super) fn specialization_variance<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     bound_typevar: BoundTypeVarInstance<'db>,
 ) -> TypeVarVariance {
     let variance = bound_typevar.variance(db);
@@ -2209,7 +2200,7 @@ pub(super) fn specialization_variance<'db>(
 impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
     pub(super) fn check_specialization_pair(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         left: Specialization<'db>,
         right: Specialization<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -2425,7 +2416,7 @@ impl<'db> ApplySpecialization<'_, 'db> {
     /// of `P` to `(int, /)` would incorrectly reject the second call.
     pub(super) fn get_parameter_list(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         paramspec: BoundTypeVarInstance<'db>,
     ) -> Option<Type<'db>> {
         debug_assert!(
@@ -2448,7 +2439,7 @@ impl<'db> ApplySpecialization<'_, 'db> {
     /// mapping.
     pub(crate) fn get(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         bound_typevar: BoundTypeVarInstance<'db>,
     ) -> Option<Type<'db>> {
         match self {
@@ -2494,7 +2485,7 @@ impl<'db> ApplySpecialization<'_, 'db> {
     }
 
     /// Convert this specialization mapping to a concrete specialization over its own generic context.
-    pub(crate) fn as_specialization(self, db: &'db QueryDb) -> Option<Specialization<'db>> {
+    pub(crate) fn as_specialization(self, db: &'db Db) -> Option<Specialization<'db>> {
         match self {
             ApplySpecialization::Specialization { specialization, .. }
             | ApplySpecialization::TypeAlias(specialization) => Some(specialization),
@@ -2522,7 +2513,7 @@ impl<'db> ApplySpecialization<'_, 'db> {
 impl<'db> Type<'db> {
     pub(crate) fn substitute_one_typevar(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         bound_typevar: BoundTypeVarInstance<'db>,
         replacement: Type<'db>,
@@ -2564,7 +2555,7 @@ impl<'db> InferSpecialization<'db> {
     /// Each position has only four variances, so this still gives a finite recursion guard.
     fn type_identity(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         ty: Type<'db>,
     ) -> (TypeIdentity<'db>, Box<[TypeVarVariance]>) {
         let identity = ty.to_type_identity(db);
@@ -2601,13 +2592,13 @@ impl<'db> HasIdentity<'db> for InferSpecialization<'db> {
         (TypeIdentity<'db>, Box<[TypeVarVariance]>),
     );
 
-    fn may_share_identity(&self, db: &'db QueryDb, other: &Self) -> bool {
+    fn may_share_identity(&self, db: &'db Db, other: &Self) -> bool {
         self.polarity == other.polarity
             && self.formal.may_share_type_identity(db, other.formal)
             && self.actual.may_share_type_identity(db, other.actual)
     }
 
-    fn to_identity(&self, db: &'db QueryDb) -> Self::Id {
+    fn to_identity(&self, db: &'db Db) -> Self::Id {
         (
             self.type_identity(db, self.formal),
             self.polarity,
@@ -2626,7 +2617,7 @@ enum UnionInference<'db> {
 /// Overloads can share this decision even when they accumulate different constraints.
 #[expect(clippy::unnecessary_wraps, reason = "Salsa returns None during cycles")]
 fn union_inference<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     generic_context: GenericContext<'db>,
     formal: Type<'db>,
@@ -2634,7 +2625,7 @@ fn union_inference<'db>(
 ) -> UnionInference<'db> {
     #[salsa::tracked(returns(copy), cycle_result=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
     fn cached_union_inference<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         program: Program<'db>,
         generic_context: GenericContext<'db>,
         formal: Type<'db>,
@@ -2645,7 +2636,7 @@ fn union_inference<'db>(
     }
 
     fn compute<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         generic_context: GenericContext<'db>,
         formal: Type<'db>,
@@ -2713,7 +2704,7 @@ fn union_inference<'db>(
 /// Performs type inference between parameter annotations and argument types, producing a
 /// specialization of a generic function.
 pub(crate) struct SpecializationBuilder<'db, 'c> {
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &'c ProgramEnvironment<'db>,
     constraints: &'c ConstraintSetBuilder<'db>,
     generic_context: GenericContext<'db>,
@@ -2754,11 +2745,7 @@ impl get_size2::GetSize for TypeVarInference<'_> {}
 
 impl<'db> TypeVarInference<'db> {
     /// Whether inference supplied a type for this variable, before applying defaults.
-    pub(super) fn has_inferred_type(
-        self,
-        db: &'db QueryDb,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> bool {
+    pub(super) fn has_inferred_type(self, db: &'db Db, typevar: BoundTypeVarIdentity<'db>) -> bool {
         self.generic_context(db)
             .variable_index(db, typevar)
             .is_some_and(|index| self.merged_types(db)[index].is_some())
@@ -2766,10 +2753,10 @@ impl<'db> TypeVarInference<'db> {
 
     /// Merge the alternatives into one closed specialization, discarding their correlations and
     /// completeness. Compatibility and diagnostic results use their recovery mapping.
-    pub(crate) fn merged_specialization(self, db: &'db QueryDb) -> Specialization<'db> {
+    pub(crate) fn merged_specialization(self, db: &'db Db) -> Specialization<'db> {
         #[salsa::tracked(
             returns(copy),
-            cycle_initial=|db, _, _, inference: TypeVarInference<'db>| {
+            cycle_initial=|db: &'db Db, _, _, inference: TypeVarInference<'db>| {
                 inference.generic_context(db).unknown_specialization(db, None)
             },
             cycle_fn=|db, cycle: &salsa::Cycle, previous: &Specialization<'db>, current: Specialization<'db>, inference: TypeVarInference<'db>| {
@@ -2783,7 +2770,7 @@ impl<'db> TypeVarInference<'db> {
             }
         )]
         fn merged_specialization_inner<'db>(
-            db: &'db QueryDb,
+            db: &'db Db,
             inference: TypeVarInference<'db>,
         ) -> Specialization<'db> {
             inference.merged_specialization_with(db, |_, _| None)
@@ -2800,7 +2787,7 @@ impl<'db> TypeVarInference<'db> {
     /// otherwise the type variable's default.
     pub(crate) fn merged_specialization_with(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         mut choose: impl FnMut(BoundTypeVarInstance<'db>, Option<Type<'db>>) -> Option<Type<'db>>,
     ) -> Specialization<'db> {
         let types = self
@@ -2897,7 +2884,7 @@ impl<'db> ConstraintSetAnalysis<'db> {
     /// also report only the first failure.
     fn specialization_error(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<SpecializationError<'db>> {
         let Self::Unsatisfiable(failures) = self else {
@@ -2963,7 +2950,7 @@ fn relation_directions<T: Copy>(
 
 impl<'db, 'c> SpecializationBuilder<'db, 'c> {
     pub(crate) fn new(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &'c ProgramEnvironment<'db>,
         constraints: &'c ConstraintSetBuilder<'db>,
         generic_context: GenericContext<'db>,
@@ -3979,7 +3966,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         actual: UnionType<'db>,
     ) -> Option<ConstraintSet<'db, 'c>> {
         fn is_string_keyed_mapping<'db>(
-            db: &'db QueryDb,
+            db: &'db Db,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
         ) -> bool {
@@ -4009,7 +3996,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         }
 
         fn collect_typed_dicts<'db>(
-            db: &'db QueryDb,
+            db: &'db Db,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             resolving: &mut FxHashSet<Type<'db>>,
@@ -4274,7 +4261,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
     /// The formal type limits which gradual types we look for in the actual type; we do not
     /// match corresponding positions to determine whether that evidence reaches a type variable.
     fn requires_memberwise_union_inference(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         formal: Type<'db>,
         actual: Type<'db>,
@@ -4359,7 +4346,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
     }
 
     fn has_nested_gradual_evidence(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         instances: &FxOrderSet<Type<'db>>,
         actual: Type<'db>,

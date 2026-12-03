@@ -10,14 +10,13 @@ The main differences here are:
 3. It doesn't have as many facilities as `ruff_linter`'s importer.
 */
 
-use ruff_db::QueryDb;
 use rustc_hash::FxHashMap;
 
 use ruff_db::PythonFile;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 
 use crate::types::Type;
-use crate::{SemanticModel, stylist};
+use crate::{Db, SemanticModel, stylist};
 use ruff_db::source::{SourceText, source_text};
 use ruff_diagnostics::Edit;
 use ruff_python_ast as ast;
@@ -34,7 +33,7 @@ use ty_python_core::{ProgramFile, semantic_index};
 
 pub struct Importer<'a> {
     /// The ty Salsa database.
-    db: &'a QueryDb,
+    db: &'a Db,
     /// The file corresponding to the module that
     /// we want to insert an import statement into.
     file: ProgramFile<'a>,
@@ -58,7 +57,7 @@ impl<'a> Importer<'a> {
     ///
     /// Source style and top-level imports are cached per file, so callers
     /// can construct an importer without rescanning the source or AST.
-    pub fn new(db: &'a QueryDb, file: ProgramFile<'a>, parsed: &'a ParsedModuleRef) -> Self {
+    pub fn new(db: &'a Db, file: ProgramFile<'a>, parsed: &'a ParsedModuleRef) -> Self {
         let imports = top_level_imports(db, file.python_file(db));
 
         Self {
@@ -505,7 +504,7 @@ impl<'a> Importer<'a> {
 }
 
 #[salsa::tracked(returns(ref), no_eq, heap_size=ruff_memory_usage::heap_size)]
-fn top_level_imports(db: &QueryDb, file: PythonFile<'_>) -> Box<[AstNodeRef<ast::Stmt>]> {
+fn top_level_imports(db: &Db, file: PythonFile<'_>) -> Box<[AstNodeRef<ast::Stmt>]> {
     let parsed = parsed_module(db, file).load(db);
     // Imports inside an `if` or `try` suite may never execute.
     parsed
@@ -545,7 +544,7 @@ impl<'ast> MembersInScope<'ast> {
     }
 
     fn new(
-        db: &'ast QueryDb,
+        db: &'ast Db,
         file: ProgramFile<'ast>,
         parsed: &'ast ParsedModuleRef,
         node: ast::AnyNodeRef<'_>,
@@ -587,7 +586,7 @@ impl<'ast> MembersInScope<'ast> {
 
     pub fn satisfies(
         &self,
-        db: &QueryDb,
+        db: &Db,
         importing_file: ImportingFile<'_>,
         request: &ImportRequest<'_>,
     ) -> bool {
@@ -613,7 +612,7 @@ impl MemberInScope<'_> {
     /// attempts to take the definition site of the symbol into account.
     fn satisfies_anywhere(
         &self,
-        db: &QueryDb,
+        db: &Db,
         importing_file: ImportingFile<'_>,
         request: &ImportRequest<'_>,
     ) -> bool {
@@ -685,7 +684,7 @@ impl<'ast> AstImport<'ast> {
     /// the request.
     fn satisfies(
         self,
-        db: &'_ QueryDb,
+        db: &'_ Db,
         importing_file: ImportingFile<'_>,
         request: &ImportRequest<'_>,
     ) -> Option<ImportResponse<'ast>> {
@@ -716,7 +715,7 @@ impl<'ast> AstImportKind<'ast> {
     /// the request.
     fn satisfies<'importer>(
         &'importer self,
-        db: &'_ QueryDb,
+        db: &'_ Db,
         importing_file: ImportingFile<'_>,
         request: &ImportRequest<'_>,
     ) -> Option<ImportResponseKind<'ast>> {
@@ -844,7 +843,7 @@ impl<'a> ImportRequest<'a> {
     /// to zero).
     fn avoid_conflicts(
         self,
-        db: &QueryDb,
+        db: &Db,
         importing_file: ImportingFile<'_>,
         members: &MembersInScope,
     ) -> Self {

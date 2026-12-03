@@ -1,6 +1,5 @@
 //! Diagnostic messages and fixes for conditions selected by the redundant-condition checker.
 
-use ruff_db::Db as _;
 use std::borrow::Cow;
 
 use ruff_db::{

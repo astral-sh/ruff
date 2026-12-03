@@ -1,8 +1,8 @@
 use crate::ast_node_ref::AstNodeRef;
+use crate::db::Db;
 use crate::scope::ScopeId;
 use crate::{Program, ProgramFile};
 use ruff_db::PythonFile;
-use ruff_db::QueryDb;
 use ruff_db::files::File;
 use ruff_python_ast as ast;
 use salsa;
@@ -159,8 +159,8 @@ pub struct ExpressionAstNodes {
 impl get_size2::GetSize for Expression<'_> {}
 
 impl<'db> Expression<'db> {
-    pub fn new<D: salsa::Database>(
-        db: &'db D,
+    pub fn new(
+        db: &'db salsa::Storage,
         scope_id: ScopeId<'db>,
         node_ref: AstNodeRef<ast::Expr>,
         assigned_to: Option<AstNodeRef<ast::StmtAssign>>,
@@ -178,7 +178,7 @@ impl<'db> Expression<'db> {
     }
 
     /// The expression node.
-    pub fn node_ref<D: salsa::Database + ?Sized>(self, db: &'db D) -> &'db AstNodeRef<ast::Expr> {
+    pub fn node_ref(self, db: &'db salsa::Storage) -> &'db AstNodeRef<ast::Expr> {
         &self.nodes(db).node_ref
     }
 
@@ -189,30 +189,27 @@ impl<'db> Expression<'db> {
     /// assigned to some target, only the outermost expression node has this set. The inner
     /// expressions are used to build up the assignment result, and are not "immediately assigned"
     /// to the target, and so have `None` for this field.)
-    pub fn assigned_to<D: salsa::Database + ?Sized>(
-        self,
-        db: &'db D,
-    ) -> Option<AstNodeRef<ast::StmtAssign>> {
+    pub fn assigned_to(self, db: &'db salsa::Storage) -> Option<AstNodeRef<ast::StmtAssign>> {
         self.nodes(db).assigned_to.clone()
     }
 
-    pub fn scope(self, db: &'db QueryDb) -> ScopeId<'db> {
+    pub fn scope(self, db: &'db Db) -> ScopeId<'db> {
         self.scope_id(db)
     }
 
-    pub fn file(self, db: &'db QueryDb) -> File {
+    pub fn file(self, db: &'db Db) -> File {
         self.scope_id(db).file(db)
     }
 
-    pub fn python_file(self, db: &'db QueryDb) -> PythonFile<'db> {
+    pub fn python_file(self, db: &'db Db) -> PythonFile<'db> {
         self.scope_id(db).python_file(db)
     }
 
-    pub fn program_file(self, db: &'db QueryDb) -> ProgramFile<'db> {
+    pub fn program_file(self, db: &'db Db) -> ProgramFile<'db> {
         self.scope_id(db).program_file(db)
     }
 
-    pub fn program(self, db: &'db QueryDb) -> Program<'db> {
+    pub fn program(self, db: &'db Db) -> Program<'db> {
         self.scope_id(db).program(db)
     }
 }

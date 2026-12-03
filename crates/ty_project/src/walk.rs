@@ -1,27 +1,26 @@
 use crate::files::IndexedFile;
 use crate::glob::IncludeExcludeFilter;
 use crate::script::script_tag;
-use crate::{Db, GlobFilterCheckMode, IncludeResult, Project};
-use ruff_db::Db as _;
-use ruff_db::QueryDb;
+use crate::{GlobFilterCheckMode, IncludeResult, Project};
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity};
 use ruff_db::files::system_path_to_file;
 use ruff_db::system::walk_directory::{
     self, DirectoryEntry, ErrorKind, WalkDirectoryBuilder, WalkState,
 };
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
-use salsa::Database as _;
 use std::collections::BTreeSet;
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use thiserror::Error;
+use ty_python_core::Db as CoreDb;
 
 /// Filter that decides which files are included in the project.
 ///
 /// In the future, this will hold a reference to the `include` and `exclude` pattern.
 ///
-/// The walker shares this filter across workers because `QueryDb` is not `Sync`.
+/// This struct mainly exists because `Db` isn't `Send` or `Sync`, making it impossible
+/// to access fields from within the walker.
 #[derive(Debug)]
 pub(crate) struct ProjectFilesFilter<'a> {
     /// The same as [`Project::included_paths_or_root`].
@@ -34,7 +33,7 @@ pub(crate) struct ProjectFilesFilter<'a> {
 }
 
 impl<'a> ProjectFilesFilter<'a> {
-    pub(crate) fn from_project(db: &'a QueryDb, project: Project) -> Self {
+    pub(crate) fn from_project(db: &'a CoreDb, project: Project) -> Self {
         Self {
             included_paths: project.included_paths_or_root(db),
             src_filter: &project.settings(db).src().files,
@@ -153,14 +152,14 @@ impl ProjectFilesWalker {
     /// Walks the project paths and collects the paths of all files that
     /// are included in the project.
     ///
-    /// The file-walk callback uses a cloned database. Salsa queries called inside it do not
+    /// Parallel file-walk callbacks use cloned databases. Salsa queries called inside them do not
     /// record dependencies for the query that started the walk.
     ///
     /// [`Project::files`] instead depends on the project's `file_set` input, which
     /// [`crate::ProjectDatabase::apply_changes`] updates when file or script membership changes.
     /// Queries that read the collected files' contents record those dependencies themselves.
-    pub(crate) fn collect_vec(self, db: &QueryDb) -> (Vec<IndexedFile>, Vec<Diagnostic>) {
-        let project = db.project();
+    pub(crate) fn collect_vec(self, db: &CoreDb) -> (Vec<IndexedFile>, Vec<Diagnostic>) {
+        let project = crate::Project::get(db);
         let root_paths = project.included_paths_or_root(db);
 
         let walker = if let Some(incremental_paths) = &self.incremental_paths {
@@ -188,17 +187,38 @@ impl ProjectFilesWalker {
         let diagnostics = std::sync::Mutex::new(Vec::new());
         let cancellation = OnceLock::new();
 
+        let index = |db: &ruff_db::Db, path: &SystemPath, implicit: bool| {
+            // If this returns `Err`, then the file was deleted between now and when the walk callback was called.
+            // We can ignore this.
+            if let Ok(file) = system_path_to_file(db, path) {
+                let is_script = script_tag(db, file).is_some();
+                if implicit && exclude_scripts && is_script {
+                    tracing::debug!(
+                        "Ignoring implicitly discovered PEP 723 script `{path}` \
+                                            because `exclude-scripts` is enabled.",
+                        path = path
+                    );
+                    return;
+                }
+
+                files.lock().unwrap().push(IndexedFile { file, is_script });
+            }
+        };
+        // An inline walker can run inside a query. Resolve its files with the
+        // caller's handle after traversal. Worker threads use their own handles.
+        let pending = std::sync::Mutex::new(Vec::new());
+        let db: &ruff_db::Db = db;
         walker.run(|| {
-            let db = Box::new(db.clone());
+            let db = db.clone();
             let filter = &filter;
             let incremental_paths = &self.incremental_paths;
-            let files = &files;
+            let pending = &pending;
             let diagnostics = &diagnostics;
             let cancellation = &cancellation;
             let force_exclude = filter.force_exclude();
 
             let visit = move |entry: Result<DirectoryEntry, walk_directory::Error>| {
-                salsa::attach(&*db, || {
+                let inline = salsa::with_attached_database(|_| ()).is_some();
                     db.unwind_if_revision_cancelled();
 
                     match entry {
@@ -274,20 +294,10 @@ impl ProjectFilesWalker {
                                     }
                                 }
 
-                                // If this returns `Err`, then the file was deleted between now and when the walk callback was called.
-                                // We can ignore this.
-                                if let Ok(file) = system_path_to_file(&*db, entry.path()) {
-                                    let is_script = script_tag(&*db, file).is_some();
-                                    if entry.depth() > 0 && exclude_scripts && is_script {
-                                        tracing::debug!(
-                                            "Ignoring implicitly discovered PEP 723 script `{path}` \
-                                            because `exclude-scripts` is enabled.",
-                                            path = entry.path()
-                                        );
-                                        return WalkState::Skip;
-                                    }
-
-                                    files.lock().unwrap().push(IndexedFile { file, is_script });
+                                if inline {
+                                    pending.lock().unwrap().push((entry.path().to_path_buf(), entry.depth() > 0));
+                                } else {
+                                    index(&db, entry.path(), entry.depth() > 0);
                                 }
                             }
                         }
@@ -320,7 +330,6 @@ impl ProjectFilesWalker {
                     }
 
                     WalkState::Continue
-                })
             };
             // The OS walker joins its workers with unwrap(), losing the Salsa cancellation
             // payload if it unwinds across a worker thread. Propagate it on the caller instead.
@@ -336,6 +345,9 @@ impl ProjectFilesWalker {
         if let Some(reason) = cancellation.into_inner() {
             std::panic::resume_unwind(Box::new(reason));
         }
+        for (path, implicit) in pending.into_inner().unwrap() {
+            index(db, &path, implicit);
+        }
         (
             files.into_inner().unwrap(),
             diagnostics.into_inner().unwrap(),
@@ -343,7 +355,7 @@ impl ProjectFilesWalker {
     }
 }
 
-pub(crate) fn create_walker_builder<I, T>(db: &QueryDb, paths: I) -> Option<WalkDirectoryBuilder>
+pub(crate) fn create_walker_builder<I, T>(db: &CoreDb, paths: I) -> Option<WalkDirectoryBuilder>
 where
     I: IntoIterator<Item = T>,
     T: AsRef<SystemPath>,
@@ -353,7 +365,12 @@ where
     let mut builder = db
         .system()
         .walk_directory(paths.next()?.as_ref())
-        .standard_filters(db.project().settings(db).src().respect_ignore_files)
+        .standard_filters(
+            crate::Project::get(db)
+                .settings(db)
+                .src()
+                .respect_ignore_files,
+        )
         .ignore_hidden(false);
 
     for path in paths {

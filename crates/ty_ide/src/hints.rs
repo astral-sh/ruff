@@ -1,12 +1,12 @@
-use ruff_db::QueryDb;
 use ruff_db::files::File;
 use ruff_db::source::source_text;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
-use ty_python_semantic::Db as _;
 use ty_python_semantic::types::ide_support::{
     UnreachableKind, unreachable_ranges, unused_bindings,
 };
+
+use crate::Db;
 
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub struct Hint {
@@ -41,7 +41,7 @@ impl HintKind {
     }
 }
 
-pub fn hints(db: &QueryDb, file: File) -> Vec<Hint> {
+pub fn hints(db: &Db, file: File) -> Vec<Hint> {
     if !ty_project::should_check_semantics(db, file) {
         return Vec::new();
     }

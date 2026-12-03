@@ -1,6 +1,5 @@
-use crate::{Program, ProgramEnvironment};
+use crate::{Db, Program, ProgramEnvironment};
 use compact_str::CompactString;
-use ruff_db::QueryDb;
 use ruff_python_ast::{self as ast, AnyNodeRef};
 
 use super::TypeInferenceBuilder;
@@ -55,7 +54,7 @@ fn is_union_type_operand(ty: Type<'_>) -> bool {
 /// it to each literal separately.
 #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| true, heap_size=ruff_memory_usage::heap_size)]
 pub(super) fn has_in_place_operator<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     program: Program<'db>,
     class: KnownClass,
     op: ast::Operator,
@@ -86,7 +85,7 @@ pub(super) struct BinaryInferenceState<'db> {
 }
 
 impl<'db> BinaryInferenceState<'db> {
-    fn tuple_alternative_count(db: &'db QueryDb, ty: Type<'db>) -> usize {
+    fn tuple_alternative_count(db: &'db Db, ty: Type<'db>) -> usize {
         match ty {
             Type::Union(union) => union
                 .elements(db)
@@ -103,7 +102,7 @@ impl<'db> BinaryInferenceState<'db> {
     /// have been expanded can first construct an exponentially large union of tuples.
     pub(super) fn try_map_union<E>(
         &mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         union: UnionType<'db>,
         mut transform: impl FnMut(Type<'db>, &mut Self) -> Result<Type<'db>, E>,
@@ -130,7 +129,7 @@ impl<'db> BinaryInferenceState<'db> {
     /// Bound tuple alternatives produced by addition while preserving other operator results.
     fn limit_tuple_addition_result(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> Type<'db> {
@@ -424,7 +423,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// Returns the original `TypeVar` if each result is equivalent to its input constraint;
     /// otherwise returns the union of all results.
     pub(super) fn map_constrained_typevar_constraints(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: Type<'db>,
         constraints: TypeVarConstraints<'db>,

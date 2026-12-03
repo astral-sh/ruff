@@ -1,4 +1,3 @@
-use ruff_db::QueryDb;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::ops::Deref;
@@ -9,6 +8,7 @@ use ruff_db::files::File;
 use ruff_python_ast::{self as ast, PythonVersion};
 use ruff_python_stdlib::identifiers::is_identifier;
 
+use crate::db::Db;
 use crate::resolve::file_to_module;
 use crate::{ResolverEnvironment, ResolverFile};
 
@@ -317,7 +317,7 @@ impl ModuleName {
     ///
     /// This handles relative import statements.
     pub fn from_import_statement<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         importing_file: ImportingFile<'db>,
         node: &ast::StmtImportFrom,
     ) -> Result<Self, ModuleNameResolutionError> {
@@ -334,7 +334,7 @@ impl ModuleName {
 
     /// Computes the absolute module name from the LHS components of `from LHS import RHS`
     pub fn from_identifier_parts<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         importing_file: ImportingFile<'db>,
         module: Option<&str>,
         level: u32,
@@ -352,7 +352,7 @@ impl ModuleName {
     ///
     /// i.e. this resolves `.`
     pub fn package_for_file<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         importing_file: ImportingFile<'db>,
     ) -> Result<Self, ModuleNameResolutionError> {
         Self::from_identifier_parts(db, importing_file, None, 1)
@@ -507,26 +507,26 @@ pub enum ImportingFile<'db> {
 }
 
 impl<'db> ImportingFile<'db> {
-    pub fn file(self, db: &QueryDb) -> File {
+    pub fn file(self, db: &Db) -> File {
         match self {
             Self::ResolverFile(file) => file.file(db),
             Self::File(file, _) => file,
         }
     }
 
-    pub(crate) fn resolver_environment(self, db: &'db QueryDb) -> ResolverEnvironment<'db> {
+    pub(crate) fn resolver_environment(self, db: &'db Db) -> ResolverEnvironment<'db> {
         match self {
             Self::ResolverFile(file) => file.environment(db),
             Self::File(_, resolver_environment) => resolver_environment,
         }
     }
 
-    pub fn python_version(self, db: &'db QueryDb) -> PythonVersion {
+    pub fn python_version(self, db: &'db Db) -> PythonVersion {
         self.resolver_environment(db).python_version(db)
     }
 
     /// Returns the existing resolver key or materializes one when required.
-    pub fn resolver_file(self, db: &'db QueryDb) -> ResolverFile<'db> {
+    pub fn resolver_file(self, db: &'db Db) -> ResolverFile<'db> {
         match self {
             Self::ResolverFile(file) => file,
             Self::File(file, resolver_environment) => {
@@ -547,7 +547,7 @@ impl<'db> ImportingFile<'db> {
 ///   - `from .foo import bar` => `tail == "foo"`
 ///   - `from ..foo.bar import baz` => `tail == "foo.bar"`
 fn relative_module_name<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     importing_file: ResolverFile<'db>,
     tail: Option<&str>,
     level: NonZeroU32,

@@ -1,4 +1,3 @@
-use ruff_db::QueryDb;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::fmt;
@@ -9,6 +8,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Deserializer};
 use toml::Spanned;
 
+use ruff_db::Db;
 use ruff_db::files::{File, system_path_to_file};
 use ruff_db::system::SystemPathBuf;
 use ruff_python_ast::script::ScriptSourceMap;
@@ -45,7 +45,7 @@ pub enum ValueSource {
 
 impl ValueSource {
     /// Resolves the file containing this setting, if its source is file-backed.
-    pub fn file(&self, db: &QueryDb) -> Option<File> {
+    pub fn file(&self, db: &Db) -> Option<File> {
         match self {
             ValueSource::File(path) => system_path_to_file(db, &**path).ok(),
             ValueSource::ScriptMetadata(file) => Some(*file),

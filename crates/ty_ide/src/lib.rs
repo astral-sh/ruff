@@ -71,8 +71,6 @@ pub use type_hierarchy::{
 pub use will_rename::{FileRename, FileRenameEdit, will_rename_files};
 pub use workspace_symbols::{WorkspaceSymbolInfo, workspace_symbols};
 
-use ruff_db::Db as _;
-use ruff_db::QueryDb;
 use ruff_db::{
     files::{File, FileRange},
     system::{SystemPath, SystemPathBuf},
@@ -289,11 +287,11 @@ impl FromIterator<NavigationTarget> for NavigationTargets {
 }
 
 pub trait HasNavigationTargets {
-    fn navigation_targets(&self, db: &QueryDb, env: &ProgramEnvironment<'_>) -> NavigationTargets;
+    fn navigation_targets(&self, db: &Db, env: &ProgramEnvironment<'_>) -> NavigationTargets;
 }
 
 impl HasNavigationTargets for Type<'_> {
-    fn navigation_targets(&self, db: &QueryDb, env: &ProgramEnvironment<'_>) -> NavigationTargets {
+    fn navigation_targets(&self, db: &Db, env: &ProgramEnvironment<'_>) -> NavigationTargets {
         match self {
             Type::Union(union) => union
                 .elements(db)
@@ -341,7 +339,7 @@ impl HasNavigationTargets for Type<'_> {
 }
 
 impl HasNavigationTargets for TypeDefinition<'_> {
-    fn navigation_targets(&self, db: &QueryDb, _: &ProgramEnvironment<'_>) -> NavigationTargets {
+    fn navigation_targets(&self, db: &Db, _: &ProgramEnvironment<'_>) -> NavigationTargets {
         let Some(full_range) = self.full_range(db) else {
             return NavigationTargets::empty();
         };
@@ -361,7 +359,10 @@ fn relative_cached_vendored_root() -> SystemPathBuf {
 }
 
 /// Get the cached version of a vendored path in the cache, ensuring the file is written to disk.
-pub fn cached_vendored_path(db: &QueryDb, path: &VendoredPath) -> Option<SystemPathBuf> {
+pub fn cached_vendored_path(
+    db: &ty_python_semantic::Db,
+    path: &VendoredPath,
+) -> Option<SystemPathBuf> {
     let writable = db.system().as_writable()?;
     let mut relative_path = relative_cached_vendored_root();
     relative_path.push(path.as_str());
@@ -377,7 +378,7 @@ pub fn cached_vendored_path(db: &QueryDb, path: &VendoredPath) -> Option<SystemP
 ///
 /// This does not ensure that this path exists (this is only used for mapping cached paths
 /// back to vendored ones, so this only matters if we've already been handed a path inside here).
-pub fn cached_vendored_root(db: &QueryDb) -> Option<SystemPathBuf> {
+pub fn cached_vendored_root(db: &ty_python_semantic::Db) -> Option<SystemPathBuf> {
     let writable = db.system().as_writable()?;
     let relative_root = relative_cached_vendored_root();
     Some(writable.cache_dir()?.join(relative_root))
@@ -417,7 +418,7 @@ mod tests {
     use ruff_python_trivia::textwrap::dedent;
     use ruff_text_size::TextSize;
     use ty_module_resolver::SearchPathSettings;
-    use ty_project::{Db as _, ProjectMetadata, SemanticDb as _};
+    use ty_project::ProjectMetadata;
     use ty_python_core::ProgramFile;
     use ty_python_core::program::FallibleStrategy;
 
@@ -474,11 +475,8 @@ mod tests {
         }
     }
 
-    pub(super) fn diagnostic_touches_vendored_file(
-        db: &ruff_db::QueryDb,
-        diagnostic: &Diagnostic,
-    ) -> bool {
-        fn annotation_is_vendored(db: &ruff_db::QueryDb, annotation: &Annotation) -> bool {
+    pub(super) fn diagnostic_touches_vendored_file(db: &Db, diagnostic: &Diagnostic) -> bool {
+        fn annotation_is_vendored(db: &Db, annotation: &Annotation) -> bool {
             matches!(
                 annotation.get_span().file(),
                 UnifiedFile::Ty(file) if file.path(db).is_vendored_path()

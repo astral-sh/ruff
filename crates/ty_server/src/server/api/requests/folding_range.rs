@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use lsp_types::FoldingRangeRequest;
 use lsp_types::{FoldingRange, FoldingRangeKind, FoldingRangeParams, Uri};
 use ty_ide::folding_ranges;
-use ty_project::{ProjectDatabase, SemanticDb as _};
+use ty_project::ProjectDatabase;
 
 use crate::document::{RangeConverter, cell_content_range};
 use crate::server::api::traits::{

@@ -1,10 +1,11 @@
-use ruff_db::QueryDb;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::{self as ast, name::Name};
 use tracing::trace;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::scope::NodeWithScopeKind;
 use ty_python_core::semantic_index;
+
+use crate::Db;
 
 /// Returns the module-relative lexical name path to `definition`.
 ///
@@ -14,7 +15,7 @@ use ty_python_core::semantic_index;
 ///     def method(): ...
 /// ```
 pub(crate) fn lexical_name_path_for_definition(
-    db: &QueryDb,
+    db: &Db,
     definition: Definition,
 ) -> Option<Vec<Name>> {
     let parsed = parsed_module(db, definition.python_file(db));
@@ -78,7 +79,7 @@ pub(crate) fn lexical_name_path_component_for_node(
 ///
 /// See [`lexical_name_path_for_definition`][] for details.
 fn lexical_name_path_component_for_leaf(
-    db: &QueryDb,
+    db: &Db,
     parsed: &ParsedModuleRef,
     definition: Definition,
 ) -> Result<Name, ()> {

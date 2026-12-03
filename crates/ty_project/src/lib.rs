@@ -11,7 +11,7 @@ use crate::walk::{ProjectFilesFilter, ProjectFilesWalker};
 pub use db::testing::TestDb;
 pub use db::{ChangeResult, CheckMode, Db, ProjectDatabase, SalsaMemoryDump};
 use files::{Index, Indexed, IndexedFiles};
-use ruff_db::Db as _;
+use ty_python_core::Db as CoreDb;
 
 use metadata::settings::Settings;
 pub use metadata::{ProjectMetadata, ProjectMetadataError};
@@ -23,7 +23,7 @@ use ruff_db::files::{File, FilePath, system_path_to_directory, system_path_to_fi
 use ruff_db::parsed::parsed_module;
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
 use rustc_hash::FxHashSet;
-use salsa::{Database, Durability, Setter};
+use salsa::{Durability, Setter};
 pub use script::script_tag;
 use std::backtrace::BacktraceStatus;
 use std::collections::{BTreeSet, hash_set};
@@ -63,14 +63,9 @@ pub mod watch;
 /// 2. Running `ruff check` with different target versions results in different programs (settings) but
 ///    it remains the same project. That's why program is a narrowed view of the project only
 ///    holding on to the most fundamental settings required for checking.
-#[salsa::input(heap_size=ruff_memory_usage::heap_size)]
+#[salsa::input(singleton, heap_size=ruff_memory_usage::heap_size)]
 #[derive(Debug)]
 pub struct Project {
-    /// The files that are open in the project.
-    #[returns(ref)]
-    #[default]
-    open_fileset: FxHashSet<File>,
-
     /// The first-party files of this project.
     #[default]
     #[returns(ref)]
@@ -132,10 +127,6 @@ pub struct Project {
     #[returns(copy)]
     check_mode: CheckMode,
 
-    #[default]
-    #[returns(copy)]
-    verbose_flag: bool,
-
     /// Whether to enforce exclusion rules even to files explicitly passed to ty on the command line.
     #[default]
     #[returns(copy)]
@@ -178,15 +169,15 @@ pub trait UvSyncProgress: Send {
 
 /// Creates progress reporting when a project metadata refresh is scheduled.
 pub type ProjectSyncProgressFactory<'a> =
-    dyn Fn(&ruff_db::QueryDb, Project) -> Option<Box<dyn UvSyncProgress>> + 'a;
+    dyn Fn(&Db, Project) -> Option<Box<dyn UvSyncProgress>> + 'a;
 
 /// Reporter that collects all diagnostics into a `Vec`.
 #[derive(Default)]
 pub struct CollectReporter(std::sync::Mutex<Vec<Diagnostic>>);
 
 impl CollectReporter {
-    pub fn into_sorted(self, db: &ruff_db::QueryDb) -> Vec<Diagnostic> {
-        let resolver: &ruff_db::QueryDb = db;
+    pub fn into_sorted(self, db: &Db) -> Vec<Diagnostic> {
+        let resolver: &ruff_db::Db = db;
         ruff_db::diagnostic::sort_project_diagnostics(self.0.into_inner().unwrap(), &resolver)
     }
 }
@@ -213,7 +204,7 @@ impl ProgressReporter for CollectReporter {
 impl Project {
     /// Create a project from resolved metadata and settings.
     fn from_metadata(
-        db: &ruff_db::QueryDb,
+        db: &Db,
         metadata: ProjectMetadata,
         settings: Settings,
         program_settings: ProgramSettings,
@@ -228,7 +219,6 @@ impl Project {
             settings_diagnostics,
         )
         .durability(Durability::MEDIUM)
-        .open_fileset_durability(Durability::LOW)
         .file_set_durability(Durability::LOW)
         .new(db)
     }
@@ -236,14 +226,14 @@ impl Project {
     /// Permanently freezes the most heavily read immutable project and program inputs.
     ///
     /// This is intentionally not exhaustive.
-    fn freeze(self, db: &mut ruff_db::QueryDb) {
+    fn freeze(self, db: &mut Db) {
         let durability = Durability::NEVER_CHANGE;
         let program_settings = self.program_settings(db).clone();
         let metadata = Box::new(self.metadata(db).clone());
         let settings = Box::new(self.settings(db).clone());
         let included_paths = self.included_paths_list(db).to_vec();
         let check_mode = self.check_mode(db);
-        let verbose = self.verbose_flag(db);
+
         let force_exclude = self.force_exclude_flag(db);
 
         self.set_metadata(db)
@@ -261,9 +251,7 @@ impl Project {
         self.set_check_mode(db)
             .with_durability(durability)
             .to(check_mode);
-        self.set_verbose_flag(db)
-            .with_durability(durability)
-            .to(verbose);
+        db.freeze_verbosity();
         self.set_force_exclude_flag(db)
             .with_durability(durability)
             .to(force_exclude);
@@ -272,7 +260,7 @@ impl Project {
     }
 
     #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-    pub fn program(self, db: &ruff_db::QueryDb) -> Program<'_> {
+    pub fn program(self, db: &CoreDb) -> Program<'_> {
         Program::from_settings(db, self.program_settings(db))
     }
 
@@ -281,7 +269,7 @@ impl Project {
     #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
     pub(crate) fn dependency_metadata(
         self,
-        db: &ruff_db::QueryDb,
+        db: &CoreDb,
     ) -> Result<Option<Box<DependencyMetadata>>, DependencyMetadataError> {
         let metadata = self.metadata(db);
         let Some(workspace) = metadata.uv_workspace_metadata() else {
@@ -337,7 +325,7 @@ impl Project {
             .map(|metadata| Some(Box::new(metadata)))
     }
 
-    pub fn update_program(self, db: &mut ruff_db::QueryDb, settings: ProgramSettings) {
+    pub fn update_program(self, db: &mut Db, settings: ProgramSettings) {
         if self.program_settings(db) != &settings {
             settings.search_paths.try_register_static_roots(db);
             self.set_program_settings(db).to(settings);
@@ -345,7 +333,7 @@ impl Project {
     }
 
     /// Update or clear the environment error while retaining the last working search paths.
-    fn update_environment_error(self, db: &mut ruff_db::QueryDb, error: &ToProgramSettingsError) {
+    fn update_environment_error(self, db: &mut Db, error: &ToProgramSettingsError) {
         let mut settings = self.program_settings(db).clone();
         let last_usable = match settings.python_environment {
             Ok(environment) => environment,
@@ -361,11 +349,11 @@ impl Project {
         self.update_program(db, settings);
     }
 
-    pub fn root(self, db: &ruff_db::QueryDb) -> &SystemPath {
+    pub fn root(self, db: &CoreDb) -> &SystemPath {
         self.metadata(db).root()
     }
 
-    pub fn name(self, db: &ruff_db::QueryDb) -> &str {
+    pub fn name(self, db: &CoreDb) -> &str {
         self.metadata(db).name()
     }
 
@@ -375,7 +363,7 @@ impl Project {
     /// settings change. For example, we don't want that changing the terminal settings
     /// invalidates any type checking queries.
     #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
-    pub fn rules(self, db: &ruff_db::QueryDb) -> Arc<RuleSelection> {
+    pub fn rules(self, db: &Db) -> Arc<RuleSelection> {
         self.settings(db).to_rules()
     }
 
@@ -385,12 +373,12 @@ impl Project {
     /// the project's include and exclude settings as well as the paths that were passed to `ty check <paths>`.
     /// This means, that this method is an over-approximation of `Self::files` and may return `true` for paths
     /// that won't be included when checking the project because they're ignored in a `.gitignore` file.
-    pub fn is_file_included(self, db: &ruff_db::QueryDb, path: &SystemPath) -> IncludeResult {
+    pub fn is_file_included(self, db: &CoreDb, path: &SystemPath) -> IncludeResult {
         ProjectFilesFilter::from_project(db, self)
             .is_file_included(path, GlobFilterCheckMode::Adhoc)
     }
 
-    fn is_directory_included(self, db: &ruff_db::QueryDb, path: &SystemPath) -> bool {
+    fn is_directory_included(self, db: &Db, path: &SystemPath) -> bool {
         matches!(
             ProjectFilesFilter::from_project(db, self)
                 .is_directory_included(path, GlobFilterCheckMode::Adhoc),
@@ -402,7 +390,7 @@ impl Project {
     /// If discovery fails, the project is left unchanged.
     fn rediscover(
         self,
-        db: &mut ruff_db::QueryDb,
+        db: &mut Db,
         path: &SystemPath,
         workspace: uv::UvWorkspace,
     ) -> Result<ProjectReloadResult, ProjectMetadataError> {
@@ -412,7 +400,7 @@ impl Project {
 
     fn apply_rediscovered_metadata(
         self,
-        db: &mut ruff_db::QueryDb,
+        db: &mut Db,
         metadata: ProjectMetadata,
     ) -> ProjectReloadResult {
         metadata.try_add_project_root(db);
@@ -459,7 +447,7 @@ impl Project {
     /// Reload the project after its metadata or settings have changed.
     pub fn reload(
         self,
-        db: &mut ruff_db::QueryDb,
+        db: &mut Db,
         metadata: ProjectMetadata,
         settings: Option<Settings>,
         settings_diagnostics: Vec<OptionDiagnostic>,
@@ -504,11 +492,7 @@ impl Project {
     ///
     /// This is used when a change affects [`ty_python_core::program::ProgramSettings`] without
     /// reloading the full project.
-    fn update_settings_diagnostics(
-        self,
-        db: &mut ruff_db::QueryDb,
-        settings_diagnostics: Vec<OptionDiagnostic>,
-    ) {
+    fn update_settings_diagnostics(self, db: &mut Db, settings_diagnostics: Vec<OptionDiagnostic>) {
         if self.settings_diagnostics(db) != settings_diagnostics {
             self.set_settings_diagnostics(db).to(settings_diagnostics);
         }
@@ -535,7 +519,7 @@ impl Project {
         reporter.report_diagnostics(db, diagnostics);
 
         let reporter: &dyn ProgressReporter = reporter;
-        let open_files = self.open_files(db);
+        let open_files = db.open_files();
         let check_start = ruff_db::Instant::now();
 
         files
@@ -593,49 +577,43 @@ impl Project {
     }
 
     /// Opens a file in the project.
-    pub fn open_file(self, db: &mut ruff_db::QueryDb, file: File) {
+    pub fn open_file(self, db: &mut Db, file: File) {
         tracing::debug!("Opening file `{}`", file.path(db));
 
-        let mut open_files = self.take_open_files(db);
+        let mut open_files = db.replace_open_files(FxHashSet::default());
         open_files.insert(file);
         self.set_open_files(db, open_files);
     }
 
     /// Closes a file in the project.
-    pub fn close_file(self, db: &mut ruff_db::QueryDb, file: File) -> bool {
+    pub fn close_file(self, db: &mut Db, file: File) -> bool {
         tracing::debug!("Closing file `{}`", file.path(db));
 
-        let mut open_files = self.take_open_files(db);
+        let mut open_files = db.replace_open_files(FxHashSet::default());
         let removed = open_files.remove(&file);
         self.set_open_files(db, open_files);
 
         removed
     }
 
-    pub fn set_included_paths(self, db: &mut ruff_db::QueryDb, paths: Vec<SystemPathBuf>) {
+    pub fn set_included_paths(self, db: &mut Db, paths: Vec<SystemPathBuf>) {
         tracing::debug!("Setting included paths: {paths}", paths = paths.len());
 
         self.set_included_paths_list(db).to(paths);
         self.reload_files(db);
     }
 
-    pub fn set_verbose(self, db: &mut ruff_db::QueryDb, verbose: bool) {
-        if self.verbose_flag(db) != verbose {
-            self.set_verbose_flag(db).to(verbose);
-        }
+    pub fn set_verbose(self, db: &mut Db, verbose: bool) {
+        db.set_verbose(verbose);
     }
 
-    fn verbose(self, db: &ruff_db::QueryDb) -> bool {
-        self.verbose_flag(db)
-    }
-
-    pub fn set_force_exclude(self, db: &mut ruff_db::QueryDb, force: bool) {
+    pub fn set_force_exclude(self, db: &mut Db, force: bool) {
         if self.force_exclude_flag(db) != force {
             self.set_force_exclude_flag(db).to(force);
         }
     }
 
-    fn force_exclude(self, db: &ruff_db::QueryDb) -> bool {
+    fn force_exclude(self, db: &CoreDb) -> bool {
         self.force_exclude_flag(db)
     }
 
@@ -649,45 +627,23 @@ impl Project {
     /// Note: The CLI doesn't prohibit users from specifying paths outside the project root.
     /// This can be useful to check arbitrary files, but it isn't something we recommend.
     /// We should try to support this use case but it's okay if there are some limitations around it.
-    fn included_paths_or_root(self, db: &ruff_db::QueryDb) -> &[SystemPathBuf] {
+    fn included_paths_or_root(self, db: &CoreDb) -> &[SystemPathBuf] {
         match self.included_paths_list(db) {
             [] => std::slice::from_ref(&self.metadata(db).root),
             paths => paths,
         }
     }
 
-    /// Returns the open files in the project.
-    fn open_files(self, db: &ruff_db::QueryDb) -> &FxHashSet<File> {
-        self.open_fileset(db)
-    }
-
     /// Sets the open files in the project.
     #[tracing::instrument(level = "debug", skip(self, db))]
-    pub fn set_open_files(self, db: &mut ruff_db::QueryDb, open_files: FxHashSet<File>) {
+    pub fn set_open_files(self, db: &mut Db, open_files: FxHashSet<File>) {
         tracing::debug!("Set open project files (count: {})", open_files.len());
 
-        self.set_open_fileset(db).to(open_files);
-    }
-
-    /// Permanently marks the project as never having open files, so reads of the
-    /// open-file state record no salsa dependency. Any later write panics.
-    fn freeze_open_files(self, db: &mut ruff_db::QueryDb) {
-        self.set_open_fileset(db)
-            .with_durability(Durability::NEVER_CHANGE)
-            .to(FxHashSet::default());
-    }
-
-    /// This takes the open files from the project and returns them.
-    fn take_open_files(self, db: &mut ruff_db::QueryDb) -> FxHashSet<File> {
-        tracing::debug!("Take open project files");
-
-        // Salsa will cancel any pending queries and remove its own reference to `open_files`
-        // so that the reference counter to `open_files` now drops to 1.
-        self.set_open_fileset(db).to(FxHashSet::default())
+        db.replace_open_files(open_files);
     }
 
     #[tracing::instrument(level = "debug", skip(self, db))]
-    pub fn remove_file(self, db: &mut ruff_db::QueryDb, file: File) {
+    pub fn remove_file(self, db: &mut Db, file: File) {
         tracing::debug!(
             "Removing file `{}` from project `{}`",
             file.path(db),
@@ -705,7 +661,7 @@ impl Project {
     ///
     /// This is a no-op if the project files are still lazily indexed.
     #[tracing::instrument(level = "debug", skip(self, db, paths))]
-    fn remove_files_under<P, I>(self, db: &mut ruff_db::QueryDb, paths: I)
+    fn remove_files_under<P, I>(self, db: &mut Db, paths: I)
     where
         I: IntoIterator<Item = P>,
         P: AsRef<SystemPath>,
@@ -753,7 +709,7 @@ impl Project {
         }
     }
 
-    fn add_file(self, db: &mut ruff_db::QueryDb, file: File, is_script: bool) {
+    fn add_file(self, db: &mut Db, file: File, is_script: bool) {
         tracing::debug!(
             "Adding file `{}` to project `{}`",
             file.path(db),
@@ -770,7 +726,7 @@ impl Project {
     /// Replaces the diagnostics from indexing the project files with `diagnostics`.
     ///
     /// This is a no-op if the project files haven't been indexed yet.
-    fn replace_index_diagnostics(self, db: &mut ruff_db::QueryDb, diagnostics: Vec<Diagnostic>) {
+    fn replace_index_diagnostics(self, db: &mut Db, diagnostics: Vec<Diagnostic>) {
         // Check before acquiring a mutable index, which cancels pending queries.
         match self.file_set(db).get() {
             Index::Lazy(_) => return,
@@ -788,14 +744,14 @@ impl Project {
     /// Returns whether `file` itself is an explicit check path.
     ///
     /// Including a parent directory does not count as explicitly including the file.
-    fn is_file_explicitly_included(self, db: &ruff_db::QueryDb, file: File) -> bool {
+    fn is_file_explicitly_included(self, db: &CoreDb, file: File) -> bool {
         self.included_paths_or_root(db)
             .iter()
             .any(|path| file.path(db) == path)
     }
 
     /// Returns the files belonging to this project.
-    pub fn files(self, db: &ruff_db::QueryDb) -> Indexed<'_> {
+    pub fn files(self, db: &CoreDb) -> Indexed<'_> {
         let files = self.file_set(db);
 
         match files.get() {
@@ -823,16 +779,16 @@ impl Project {
     ///
     /// Scripts are identified solely by the presence of a PEP 723 script metadata block.
     /// For open files, this includes unsaved changes.
-    pub fn script_files(self, db: &ruff_db::QueryDb) -> ScriptFiles<'_> {
+    pub fn script_files(self, db: &CoreDb) -> ScriptFiles<'_> {
         ScriptFiles {
             db,
             indexed: self.files(db),
-            open_files: self.open_files(db),
+            open_files: db.open_files(),
         }
     }
 
     /// Returns the scripts whose uv environments need preparing at startup or after a reload.
-    pub fn scripts_to_synchronize(self, db: &ruff_db::QueryDb) -> Vec<File> {
+    pub fn scripts_to_synchronize(self, db: &Db) -> Vec<File> {
         // Discovering scripts reads every project file. Keep the index lazy when
         // no environment synchronization will be requested.
         if self.metadata(db).script_uv_override() == Some(false) {
@@ -841,7 +797,7 @@ impl Project {
         self.script_files(db).iter().collect()
     }
 
-    fn reload_files(self, db: &mut ruff_db::QueryDb) {
+    fn reload_files(self, db: &mut Db) {
         tracing::debug!("Reloading files for project `{}`", self.name(db));
 
         if !self.file_set(db).is_lazy() {
@@ -851,7 +807,7 @@ impl Project {
     }
 
     /// Check if the project's settings have any issues
-    pub fn check_settings(&self, db: &ruff_db::QueryDb) -> Vec<Diagnostic> {
+    pub fn check_settings(&self, db: &Db) -> Vec<Diagnostic> {
         let metadata = self.metadata(db);
         let uv_diagnostic = metadata.uv_diagnostic(db).or_else(|| {
             let workspace = metadata.uv_workspace_metadata()?;
@@ -878,7 +834,7 @@ impl Project {
 
 /// An iterable view of a project's scripts.
 pub struct ScriptFiles<'db> {
-    db: &'db ruff_db::QueryDb,
+    db: &'db CoreDb,
     indexed: Indexed<'db>,
     open_files: &'db FxHashSet<File>,
 }
@@ -895,7 +851,7 @@ impl ScriptFiles<'_> {
     }
 }
 
-fn check_file(db: &ruff_db::QueryDb, file: File) -> Vec<Diagnostic> {
+fn check_file(db: &Db, file: File) -> Vec<Diagnostic> {
     if !should_report_diagnostics(db, file) {
         return Vec::new();
     }
@@ -910,7 +866,7 @@ fn check_file(db: &ruff_db::QueryDb, file: File) -> Vec<Diagnostic> {
 /// Scripts with invalid configuration still produce configuration diagnostics and retain a program
 /// for editor operations, but their semantic diagnostics must not be reported.
 /// Call this outside Salsa queries because uv initialization progress is untracked.
-pub fn should_check_semantics(db: &ruff_db::QueryDb, file: File) -> bool {
+pub fn should_check_semantics(db: &Db, file: File) -> bool {
     if !should_report_diagnostics(db, file) {
         return false;
     }
@@ -924,23 +880,23 @@ pub fn should_check_semantics(db: &ruff_db::QueryDb, file: File) -> bool {
 
 /// Whether this is a first-party file, independently of which files receive diagnostics.
 #[salsa::tracked(returns(copy))]
-pub(crate) fn is_project_file(db: &ruff_db::QueryDb, file: File) -> bool {
+pub(crate) fn is_project_file(db: &CoreDb, file: File) -> bool {
     if file.path(db).is_vendored_path() {
         return false;
     }
 
-    let project = db.project();
+    let project = Project::get(db);
     // Indexed files should not depend on changes to the open-file set.
-    project.files(db).contains(file) || project.open_files(db).contains(&file)
+    project.files(db).contains(file) || db.open_files().contains(&file)
 }
 
 /// In open-files mode, only report diagnostics while the file is open, even if
 /// we already collected them while resolving an import.
 ///
 /// Call this outside Salsa queries because uv initialization progress is untracked.
-fn should_report_diagnostics(db: &ruff_db::QueryDb, file: File) -> bool {
+fn should_report_diagnostics(db: &Db, file: File) -> bool {
     let project = db.project();
-    if project.check_mode(db) == CheckMode::OpenFiles && !project.open_files(db).contains(&file) {
+    if project.check_mode(db) == CheckMode::OpenFiles && !db.open_files().contains(&file) {
         tracing::trace!(
             "Not reporting diagnostics for {} because it is not open",
             file.path(db)
@@ -951,7 +907,7 @@ fn should_report_diagnostics(db: &ruff_db::QueryDb, file: File) -> bool {
     should_check_file(db, file) && !db.uv_environments().is_initialization_pending(db, file)
 }
 
-fn should_check_file(db: &ruff_db::QueryDb, file: File) -> bool {
+fn should_check_file(db: &CoreDb, file: File) -> bool {
     match file.path(db) {
         FilePath::System(_) => should_check_system_file(db, file),
         FilePath::SystemVirtual(_) => true,
@@ -971,8 +927,8 @@ fn should_check_file(db: &ruff_db::QueryDb, file: File) -> bool {
 /// either set can revalidate this query, but Salsa can backdate unchanged results before invalidation
 /// reaches semantic-index and type-inference queries.
 #[salsa::tracked(returns(copy))]
-fn should_check_system_file(db: &ruff_db::QueryDb, file: File) -> bool {
-    let project = db.project();
+fn should_check_system_file(db: &CoreDb, file: File) -> bool {
+    let project = Project::get(db);
     let path = file
         .path(db)
         .as_system_path()
@@ -988,8 +944,8 @@ fn should_check_system_file(db: &ruff_db::QueryDb, file: File) -> bool {
         CheckMode::OpenFiles => {
             // Check the path first so we don't walk the project or depend on the open file set
             // for included files. Opening or closing one can then reuse its index and inferred types.
-            let should_check = project.is_file_included(db, path).is_included()
-                || project.open_files(db).contains(&file);
+            let should_check =
+                project.is_file_included(db, path).is_included() || db.open_files().contains(&file);
             if !should_check {
                 tracing::trace!(
                     "Not checking {path} because check mode is `OpenFiles` \
@@ -1006,8 +962,7 @@ fn should_check_system_file(db: &ruff_db::QueryDb, file: File) -> bool {
             // that a `file://...` scheme corresponds to a saved file on disk, and anything else is
             // "virtual." For example, neovim uses `file://...` even for an open buffer that does not
             // correspond to a file saved to disk yet.
-            let should_check =
-                project.files(db).contains(file) || project.open_files(db).contains(&file);
+            let should_check = project.files(db).contains(file) || db.open_files().contains(&file);
             if !should_check {
                 tracing::trace!(
                     "Not checking {path} because check mode is `AllFiles` \
@@ -1033,13 +988,13 @@ pub enum ProjectReloadResult {
 
 #[salsa::tracked(returns(as_deref), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn check_file_impl(
-    db: &ruff_db::QueryDb,
+    db: &Db,
     file: ProgramFile<'_>,
 ) -> Result<Box<[Diagnostic]>, Diagnostic> {
     let source_file = file.file(db);
     {
         let db = AssertUnwindSafe(db);
-        match catch(&**db, source_file, || {
+        match catch(&db, source_file, || {
             let script = Script::for_file(*db, source_file);
             if let Some(script) = script
                 && !script.has_valid_settings(*db)
@@ -1086,23 +1041,23 @@ enum ProjectFiles<'a> {
 }
 
 impl<'a> ProjectFiles<'a> {
-    fn new(db: &'a ruff_db::QueryDb, project: Project) -> Self {
+    fn new(db: &'a Db, project: Project) -> Self {
         match project.check_mode(db) {
-            CheckMode::OpenFiles => ProjectFiles::OpenFiles(project.open_files(db)),
+            CheckMode::OpenFiles => ProjectFiles::OpenFiles(db.open_files()),
             CheckMode::AllFiles => ProjectFiles::Indexed(project.files(db)),
         }
     }
 
     /// Only parallel, one-shot project checks can benefit from a size-ordered queue
     /// without reading sources for open files or incremental checks.
-    fn use_size_ordered_queue(&self, db: &ruff_db::QueryDb) -> bool {
+    fn use_size_ordered_queue(&self, db: &Db) -> bool {
         matches!(self, Self::Indexed(_))
             && db.files().is_frozen()
             && rayon::current_num_threads() > 1
     }
 
     /// Schedule one check per file, starting larger files first in parallel one-shot checks.
-    fn parallel_checks(&self, db: &ruff_db::QueryDb) -> impl ParallelIterator<Item = File> + use<> {
+    fn parallel_checks(&self, db: &Db) -> impl ParallelIterator<Item = File> + use<> {
         let mut files: Vec<_> = self.into_iter().collect();
         if !self.use_size_ordered_queue(db) {
             return rayon::iter::Either::Left(files.into_par_iter());
@@ -1176,7 +1131,7 @@ impl Iterator for ProjectFilesIter<'_> {
 
 impl FusedIterator for ProjectFilesIter<'_> {}
 
-fn catch<F, R>(db: &ruff_db::QueryDb, file: File, f: F) -> Result<R, Diagnostic>
+fn catch<F, R>(db: &Db, file: File, f: F) -> Result<R, Diagnostic>
 where
     F: FnOnce() -> R + UnwindSafe,
 {
@@ -1250,7 +1205,6 @@ where
 #[cfg(test)]
 mod tests {
     use crate::check_file_impl;
-    use crate::db::Db as _;
     use crate::db::testing::TestDb;
     use crate::{IncludeResult, ProjectMetadata};
     use ruff_db::files::system_path_to_file;
@@ -1259,7 +1213,6 @@ mod tests {
     use ruff_db::system::{DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf};
     use ruff_db::testing::assert_function_query_was_not_run;
     use ty_python_core::semantic_index;
-    use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
 
     #[test]

@@ -58,7 +58,6 @@
 use crate::goto::{Definitions, GotoTarget, find_goto_target};
 use crate::{Db, NavigationTarget, NavigationTargets, RangedValue};
 use rayon::prelude::*;
-use ruff_db::QueryDb;
 use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::parsed_module;
 use ruff_text_size::{Ranged, TextSize};
@@ -73,7 +72,7 @@ use ty_python_semantic::{
 /// Returns `None` when the cursor is not on a supported target or no implementation can be
 /// identified.
 pub fn goto_implementation(
-    db: &QueryDb,
+    db: &Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<RangedValue<NavigationTargets>> {
@@ -169,7 +168,7 @@ fn prepare_implementations_finder_for_goto_target<'a>(
 }
 
 fn definitions_to_implementation_targets(
-    db: &QueryDb,
+    db: &Db,
     definitions: Vec<ResolvedDefinition>,
 ) -> Vec<NavigationTarget> {
     Definitions::new(definitions)
@@ -188,7 +187,6 @@ mod tests {
     use crate::tests::{CursorTest, cursor_test};
     use insta::assert_snapshot;
     use ruff_db::system::SystemPathBuf;
-    use ty_project::Db as _;
 
     #[test]
     fn implementation_method_family_from_attribute() {
@@ -841,14 +839,12 @@ mod tests {
             )
             .build();
 
-        let targets = salsa::attach(&test.db, || {
-            goto_implementation(
-                &test.db,
-                test.program_file(test.cursor.file),
-                test.cursor.offset,
-            )
-            .expect("implementation targets")
-        });
+        let targets = goto_implementation(
+            &test.db,
+            test.program_file(test.cursor.file),
+            test.cursor.offset,
+        )
+        .expect("implementation targets");
         let paths = targets
             .into_iter()
             .map(|target| target.file().path(&test.db).to_string())
@@ -2147,13 +2143,11 @@ class MyClass:
 
     impl CursorTest {
         fn goto_implementation(&self) -> String {
-            let Some(targets) = salsa::attach(&self.db, || {
-                goto_implementation(
-                    &self.db,
-                    self.program_file(self.cursor.file),
-                    self.cursor.offset,
-                )
-            }) else {
+            let Some(targets) = goto_implementation(
+                &self.db,
+                self.program_file(self.cursor.file),
+                self.cursor.offset,
+            ) else {
                 return "No goto target found".to_string();
             };
 

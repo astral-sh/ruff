@@ -10,7 +10,7 @@ use ruff_ranged_value::RangedValue;
 use ty_project::metadata::options::{EnvironmentOptions, Options};
 use ty_project::metadata::python_version::SupportedPythonVersion;
 use ty_project::metadata::value::RelativePathBuf;
-use ty_project::{CheckMode, Db, ProjectDatabase, ProjectMetadata};
+use ty_project::{CheckMode, ProjectDatabase, ProjectMetadata};
 
 pub(super) struct Case {
     pub(super) db: ProjectDatabase,

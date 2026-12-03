@@ -1,8 +1,6 @@
 use crate::{SuppressFix, is_unused_ignore_comment_lint, suppress_all};
 use rayon::prelude::*;
-use ruff_db::Db as _;
 use ruff_db::PythonFile;
-use ruff_db::QueryDb;
 use ruff_db::cancellation::{Canceled, CancellationToken};
 use ruff_db::diagnostic::DisplayDiagnosticConfig;
 use ruff_db::diagnostic::render::{FullRenderer, Renderer};
@@ -52,8 +50,9 @@ pub enum FixAllResult {
 ///
 /// ## Panics
 /// If the `db`'s system isn't [writable](WritableSystem).
-pub fn suppress_all_diagnostics(
-    db: &mut QueryDb,
+pub fn suppress_all_diagnostics<D: salsa::InheritsDb<Db> + Clone + Send>(
+    db: &mut D,
+    check_file: impl Fn(&D, File) -> Vec<Diagnostic> + Sync,
     diagnostics: Vec<Diagnostic>,
     cancellation_token: &CancellationToken,
     progress: Option<&dyn FixProgress>,
@@ -64,7 +63,7 @@ pub fn suppress_all_diagnostics(
         FixMode::Suppress,
         cancellation_token,
         progress,
-        Db::check_file,
+        check_file,
     )
 }
 
@@ -72,8 +71,9 @@ pub fn suppress_all_diagnostics(
 ///
 /// ## Panics
 /// If the `db`'s system isn't [writable](WritableSystem).
-pub fn fix_all_diagnostics(
-    db: &mut QueryDb,
+pub fn fix_all_diagnostics<D: salsa::InheritsDb<Db> + Clone + Send>(
+    db: &mut D,
+    check_file: impl Fn(&D, File) -> Vec<Diagnostic> + Sync,
     diagnostics: Vec<Diagnostic>,
     applicability: Applicability,
     cancellation_token: &CancellationToken,
@@ -85,7 +85,7 @@ pub fn fix_all_diagnostics(
         FixMode::ApplyFixes(applicability),
         cancellation_token,
         progress,
-        Db::check_file,
+        check_file,
     )
 }
 
@@ -100,8 +100,8 @@ const MAX_ITERATIONS: usize = 10;
 /// the error in `b.py` but does not restore the ignore.
 ///
 /// `check_file` is a separate parameter so that tests can easily mock out a file's diagnostics.
-fn fix_all<F>(
-    db: &mut QueryDb,
+fn fix_all<D: salsa::InheritsDb<Db> + Clone + Send, F>(
+    db: &mut D,
     diagnostics: Vec<Diagnostic>,
     fix_mode: FixMode,
     cancellation_token: &CancellationToken,
@@ -109,10 +109,11 @@ fn fix_all<F>(
     check_file: F,
 ) -> Result<FixAllResult, Canceled>
 where
-    F: Fn(&QueryDb, File) -> Vec<Diagnostic> + Sync,
+    F: Fn(&D, File) -> Vec<Diagnostic> + Sync,
 {
     let system = WritableSystem::dyn_clone(
-        db.system()
+        db.parent()
+            .system()
             .as_writable()
             .expect("System should be writable"),
     );
@@ -126,7 +127,7 @@ where
     }
 
     // Identify all files with fixes and queue them for fixing.
-    let mut queue = prepare_fixes(db, by_file, fix_mode, cancellation_token)?;
+    let mut queue = prepare_fixes(db.parent(), by_file, fix_mode, cancellation_token)?;
 
     // Avoid rechecking the project if there are no applicable fixes.
     if queue.is_empty() {
@@ -149,11 +150,11 @@ where
 
         for (file, fixes) in queue.drain(..) {
             if cancellation_token.is_cancelled() {
-                source_texts.revert_all(db);
+                source_texts.revert_all(db.parent_mut());
                 return Err(Canceled);
             }
 
-            let staged_source = source_texts.staged(db, file.file);
+            let staged_source = source_texts.staged(db.parent(), file.file);
 
             let FixedCode {
                 source,
@@ -162,7 +163,7 @@ where
             } = apply_fixes(&staged_source, fixes);
 
             let fixed_source = staged_source.with_text(source, &source_map);
-            source_texts.set_unstaged(db, file.file, fixed_source);
+            source_texts.set_unstaged(db.parent_mut(), file.file, fixed_source);
 
             unstaged_fixes.push((file, applied_fixes));
         }
@@ -180,13 +181,13 @@ where
         );
 
         if cancellation_token.is_cancelled() {
-            source_texts.revert_all(db);
+            source_texts.revert_all(db.parent_mut());
             return Err(Canceled);
         }
 
         for (file, result) in check_results {
             if cancellation_token.is_cancelled() {
-                source_texts.revert_all(db);
+                source_texts.revert_all(db.parent_mut());
                 return Err(Canceled);
             }
 
@@ -201,13 +202,13 @@ where
                 }
                 CheckResult::DidNotConverge(diagnostic) => {
                     // Writing these edits in watch mode could trigger the same fixes indefinitely.
-                    source_texts.revert(db, file.file);
+                    source_texts.revert(db.parent_mut(), file.file);
                     errors.push(diagnostic);
                     continue;
                 }
                 CheckResult::SyntaxError(diagnostic) => {
                     // Reset the file's state to the last staged changes (or the original source text if this is the first iteration)
-                    source_texts.reset_unstaged(db, file.file);
+                    source_texts.reset_unstaged(db.parent_mut(), file.file);
                     errors.push(diagnostic);
                 }
             }
@@ -235,14 +236,16 @@ where
 
     for file in completed {
         if cancellation_token.is_cancelled() {
-            source_texts.revert_all(db);
+            source_texts.revert_all(db.parent_mut());
             return Err(Canceled);
         }
 
         if let Some(fixed) = source_texts.uncommitted(file.file) {
-            if let Err(error) = write_changes(db, &*system, file.file, &file.path, fixed) {
+            if let Err(error) =
+                write_changes(db.parent_mut(), &*system, file.file, &file.path, fixed)
+            {
                 // Writing failed, revert the source text override back to the file's original source.
-                source_texts.revert(db, file.file);
+                source_texts.revert(db.parent_mut(), file.file);
 
                 let mut diag = Diagnostic::new(
                     DiagnosticId::Io,
@@ -267,7 +270,7 @@ where
 }
 
 fn create_fix_introduced_syntax_error_diagnostic(
-    db: &QueryDb,
+    db: &Db,
     file: File,
     parsed: &ParsedModuleRef,
 ) -> Diagnostic {
@@ -289,7 +292,7 @@ fn create_fix_introduced_syntax_error_diagnostic(
 
     diag.add_bug_sub_diagnostics("%5BFix%20error%5D");
 
-    let file_db: &QueryDb = db;
+    let file_db: &ruff_db::Db = db;
 
     diag.info(format_args!(
         "Introduced syntax errors:\n\n{}",
@@ -359,7 +362,7 @@ impl FixMode {
 
     fn fixes<'a>(
         self,
-        db: &QueryDb,
+        db: &Db,
         file: PythonFile<'_>,
         fixable_diagnostics: impl Iterator<Item = &'a Diagnostic>,
     ) -> Vec<ApplicableFix> {
@@ -430,7 +433,7 @@ struct ApplicableFix {
 }
 
 fn write_changes(
-    db: &QueryDb,
+    db: &Db,
     system: &dyn WritableSystem,
     file: File,
     path: &SystemPath,
@@ -553,7 +556,7 @@ struct SourceTexts {
 
 impl SourceTexts {
     /// Returns the staged source text of `file`, ignoring any unstaged changes.
-    fn staged(&self, db: &QueryDb, file: File) -> SourceText {
+    fn staged(&self, db: &Db, file: File) -> SourceText {
         if let Some(staged) = self.staged_changes.get(&file) {
             staged.clone()
         } else {
@@ -582,7 +585,7 @@ impl SourceTexts {
     }
 
     /// Sets unstaged changes for `file`.
-    fn set_unstaged(&mut self, db: &mut QueryDb, file: File, new_text: SourceText) {
+    fn set_unstaged(&mut self, db: &mut Db, file: File, new_text: SourceText) {
         self.originals
             .entry(file)
             .or_insert_with(|| source_text(db, file));
@@ -593,7 +596,7 @@ impl SourceTexts {
 
     /// Reverts any unstaged changes and reverts the source text of `file` to
     /// the last staged changed or its original content.
-    fn reset_unstaged(&mut self, db: &mut QueryDb, file: File) {
+    fn reset_unstaged(&mut self, db: &mut Db, file: File) {
         if self.unstaged_changes.remove(&file).is_none() {
             return;
         }
@@ -612,7 +615,7 @@ impl SourceTexts {
     }
 
     /// Revert all files with a tracked override back to their original source text.
-    fn revert_all(self, db: &mut QueryDb) {
+    fn revert_all(self, db: &mut Db) {
         #[expect(
             clippy::iter_over_hash_type,
             reason = "source text overrides for distinct files are independent"
@@ -623,7 +626,7 @@ impl SourceTexts {
     }
 
     /// Discard all edits to `file` and restore its original source text.
-    fn revert(&mut self, db: &mut QueryDb, file: File) {
+    fn revert(&mut self, db: &mut Db, file: File) {
         let Some(original) = self.originals.remove(&file) else {
             return;
         };
@@ -661,7 +664,7 @@ impl QueuedFile {
 }
 
 fn prepare_fixes(
-    db: &QueryDb,
+    db: &Db,
     by_file: BTreeMap<File, Vec<&Diagnostic>>,
     fix_mode: FixMode,
     cancellation_token: &CancellationToken,
@@ -685,12 +688,12 @@ fn prepare_fixes(
     // parallel, keeping the queue and syntax warnings in file order.
     files
         .par_iter_mut()
-        .for_each_with(Box::new(db.clone()), |db, (file, fixable, fixes)| {
+        .for_each_with(db.clone(), |db, (file, fixable, fixes)| {
             if cancellation_token.is_cancelled() {
                 return;
             }
 
-            let db = db.as_ref();
+            let db = &*db;
             let python_file = db.program_file(file.file).python_file(db);
             let parsed = parsed_module(db, python_file);
 
@@ -734,8 +737,8 @@ enum CheckResult {
     SyntaxError(Diagnostic),
 }
 
-fn recheck_files<F>(
-    db: &QueryDb,
+fn recheck_files<D: salsa::InheritsDb<Db> + Clone + Send, F>(
+    db: &D,
     changes: Vec<(QueuedFile, usize)>,
     fix_mode: FixMode,
     iteration: usize,
@@ -744,13 +747,13 @@ fn recheck_files<F>(
     check_file: &F,
 ) -> Vec<(QueuedFile, CheckResult)>
 where
-    F: Fn(&QueryDb, File) -> Vec<Diagnostic> + Sync,
+    F: Fn(&D, File) -> Vec<Diagnostic> + Sync,
 {
     let results = Mutex::new(Vec::with_capacity(changes.len()));
 
     {
         let outcomes = &results;
-        let db = Box::new(db.clone());
+        let db = db.clone();
 
         rayon::scope(move |scope| {
             for (mut file, applied_fixes) in changes {
@@ -761,7 +764,8 @@ where
                         return;
                     }
 
-                    let db = &*db;
+                    let snapshot = &db;
+                    let db = snapshot.parent();
 
                     let python_file = db.program_file(file.file).python_file(db);
                     let parsed = parsed_module(db, python_file);
@@ -773,7 +777,7 @@ where
 
                         CheckResult::SyntaxError(diagnostic)
                     } else {
-                        let diagnostics = check_file(db, file.file);
+                        let diagnostics = check_file(snapshot, file.file);
                         let fixable = diagnostics.iter().filter(|d| fix_mode.is_fixable(d));
                         let fixes = fix_mode.fixes(db, python_file, fixable.clone());
 
@@ -809,7 +813,7 @@ where
 #[cfg(test)]
 mod tests {
     use insta::assert_snapshot;
-    use ruff_db::Db as _;
+
     use ruff_db::cancellation::CancellationTokenSource;
     use ruff_db::diagnostic::render::{FullRenderer, Renderer};
     use ruff_db::diagnostic::{
@@ -1692,7 +1696,7 @@ class B(A):
 
         // Both files rename `c` to `a`. Only cycling.py keeps alternating between
         // `a` and `b`, so no iteration can restore its original contents.
-        let check_file = |db: &ruff_db::QueryDb, file: File| {
+        let check_file = |db: &Db, file: File| {
             let text = source_text(db, file);
             if file == fixed && text.starts_with('a') {
                 return Vec::new();
@@ -1718,7 +1722,7 @@ class B(A):
         let cancellation_token_source = CancellationTokenSource::new();
 
         let fixes = fix_all(
-            &mut db,
+            &mut *db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
@@ -1757,7 +1761,7 @@ class B(A):
         let file = system_path_to_file(&db, "test.py").unwrap();
 
         // The first rename succeeds. The second introduces a syntax error.
-        let check_file = |db: &ruff_db::QueryDb, file: File| {
+        let check_file = |db: &Db, file: File| {
             let text = source_text(db, file);
 
             let message = if text.contains('a') {
@@ -1791,7 +1795,7 @@ class B(A):
         let cancellation_token_source = CancellationTokenSource::new();
 
         let fixes = fix_all(
-            &mut db,
+            &mut *db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
@@ -1842,7 +1846,7 @@ class B(A):
 
         let initial_diagnostics = create_diagnostics(file);
 
-        let check_file = |_: &ruff_db::QueryDb, file: File| {
+        let check_file = |_: &Db, file: File| {
             // Normally, this would happen on another thread but we do it here for simplicity.
             cancellation_token_source.cancel();
 
@@ -1850,7 +1854,7 @@ class B(A):
         };
 
         let result = fix_all(
-            &mut db,
+            &mut *db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
@@ -1883,7 +1887,7 @@ class B(A):
         // the other rewrites the nested `List[int]` to `list[int]` and, on the next pass,
         // removes the now-unused `List` import. Because `List[int]` is nested inside
         // `Optional[List[int]]`, only the outer rewrite can apply in the first iteration.
-        let check_file = |db: &ruff_db::QueryDb, file: File| {
+        let check_file = |db: &Db, file: File| {
             let text = source_text(db, file);
 
             let range_of = |needle: &str| {
@@ -1954,7 +1958,7 @@ class B(A):
         let cancellation_token_source = CancellationTokenSource::new();
 
         let fixes = fix_all(
-            &mut db,
+            &mut *db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
@@ -2016,7 +2020,8 @@ class B(A):
 
         let cancellation_token_source = CancellationTokenSource::new();
         let fixes = suppress_all_diagnostics(
-            &mut db,
+            &mut *db,
+            Db::check_file,
             diagnostics,
             &cancellation_token_source.token(),
             None,

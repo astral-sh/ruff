@@ -34,8 +34,6 @@ specifies ty's implementation of Python's import resolution algorithm.
 
 mod search;
 
-use ruff_db::Db as _;
-use ruff_db::QueryDb;
 use std::borrow::Cow;
 use std::fmt;
 use std::iter::FusedIterator;
@@ -52,6 +50,7 @@ use ruff_db::system::{System, SystemPath, SystemPathBuf};
 use ruff_db::vendored::VendoredFileSystem;
 use ruff_python_ast::{self as ast, PySourceType};
 
+use crate::db::Db;
 use crate::module::{Module, ModuleKind};
 use crate::module_name::{ImportingFile, ModuleName};
 use crate::path::{ModuleDirectory, ModulePath, SearchPath, SystemOrVendoredPathRef};
@@ -64,7 +63,7 @@ pub(crate) use self::search::{list_all_modules, list_root_modules, list_submodul
 
 /// Resolves a module name to a module.
 pub fn resolve_module<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     importing_file: ImportingFile<'db>,
     module_name: &ModuleName,
 ) -> Option<Module<'db>> {
@@ -84,7 +83,7 @@ pub fn resolve_module<'db>(
 ///
 /// Returns `None` if the statement does not name a valid module or the module cannot be resolved.
 pub fn resolve_module_for_import_from<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     importing_file: ImportingFile<'db>,
     import: &ast::StmtImportFrom,
 ) -> Option<Module<'db>> {
@@ -97,7 +96,7 @@ pub fn resolve_module_for_import_from<'db>(
 /// This is appropriate for resolving a `KnownModule`, or cases where for whatever reason
 /// we don't have a well-defined importing file.
 pub fn resolve_module_confident<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     resolver_environment: ResolverEnvironment<'db>,
     module_name: &ModuleName,
 ) -> Option<Module<'db>> {
@@ -113,7 +112,7 @@ pub fn resolve_module_confident<'db>(
 
 /// Finds the local directories supplying a package through configured search paths.
 pub(crate) fn package_directories<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     module: Module<'db>,
     mode: ModuleResolveMode,
 ) -> Option<Vec<SystemPathBuf>> {
@@ -158,7 +157,7 @@ pub(crate) fn package_directories<'db>(
 
 /// Resolves a module name to a module (stubs not allowed).
 pub fn resolve_real_module<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     importing_file: ImportingFile<'db>,
     module_name: &ModuleName,
 ) -> Option<Module<'db>> {
@@ -179,7 +178,7 @@ pub fn resolve_real_module<'db>(
 /// This is appropriate for resolving a `KnownModule`, or cases where for whatever reason
 /// we don't have a well-defined importing file.
 pub fn resolve_real_module_confident<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     resolver_environment: ResolverEnvironment<'db>,
     module_name: &ModuleName,
 ) -> Option<Module<'db>> {
@@ -205,7 +204,7 @@ pub fn resolve_real_module_confident<'db>(
 /// within ty proper risks being unable to resolve builtin modules since they
 /// are involved in an import cycle with `builtins`.
 pub fn resolve_real_shadowable_module<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     importing_file: ImportingFile<'db>,
     module_name: &ModuleName,
 ) -> Option<Module<'db>> {
@@ -300,7 +299,7 @@ impl ModuleResolveMode {
 /// because Salsa requires the module name to be an ingredient.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn resolve_module_query<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     module_name: ModuleNameIngredient<'db>,
 ) -> Option<Module<'db>> {
     let name = module_name.name(db);
@@ -333,7 +332,7 @@ fn resolve_module_query<'db>(
 /// re-walk the same importing-file-relative search paths many times.
 #[salsa::tracked(returns(copy))]
 fn desperately_resolve_module<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     importing_file: File,
     module_name: ModuleNameIngredient<'db>,
 ) -> Option<Module<'db>> {
@@ -367,7 +366,7 @@ fn desperately_resolve_module<'db>(
 /// Returns `None` if the path is not a module locatable via any of the known search paths.
 #[allow(unused)]
 pub(crate) fn path_to_module<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     resolver_environment: ResolverEnvironment<'db>,
     path: &FilePath,
 ) -> Option<Module<'db>> {
@@ -392,10 +391,7 @@ pub(crate) fn path_to_module<'db>(
 /// This intuition is particularly useful for understanding why it's correct that we pass
 /// the file itself as `importing_file` to various subroutines.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-pub fn file_to_module<'db>(
-    db: &'db QueryDb,
-    resolver_file: ResolverFile<'db>,
-) -> Option<Module<'db>> {
+pub fn file_to_module<'db>(db: &'db Db, resolver_file: ResolverFile<'db>) -> Option<Module<'db>> {
     let resolver_environment = resolver_file.environment(db);
     let file = resolver_file.file(db);
     let _span = tracing::trace_span!("file_to_module", ?file).entered();
@@ -422,7 +418,7 @@ pub fn file_to_module<'db>(
 ///
 /// Modules that are only available as stubs, including built-in modules, return `None`.
 pub fn stub_file_to_real_module<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     resolver_file: ResolverFile<'db>,
 ) -> Option<Module<'db>> {
     debug_assert!(resolver_file.file(db).is_stub(db));
@@ -444,7 +440,7 @@ pub fn stub_file_to_real_module<'db>(
 }
 
 fn file_to_module_impl<'db, 'a>(
-    db: &'db QueryDb,
+    db: &'db Db,
     resolver_file: ResolverFile<'db>,
     path: SystemOrVendoredPathRef<'a>,
     mut search_paths: impl Iterator<Item = &'a SearchPath>,
@@ -492,7 +488,7 @@ fn file_to_module_impl<'db, 'a>(
 }
 
 pub fn search_paths<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     resolver_environment: ResolverEnvironment<'db>,
     resolve_mode: ModuleResolveMode,
 ) -> SearchPathIterator<'db> {
@@ -528,10 +524,7 @@ struct StubPackageIndex {
 impl StubPackageIndex {
     /// Indexes search paths that may contain a stub package, preserving their position relative to
     /// the standard library.
-    fn from_search_paths<'a>(
-        db: &QueryDb,
-        search_paths: impl Iterator<Item = &'a SearchPath>,
-    ) -> Self {
+    fn from_search_paths<'a>(db: &Db, search_paths: impl Iterator<Item = &'a SearchPath>) -> Self {
         let mut paths = Vec::new();
         let mut stdlib_offset = None;
 
@@ -595,17 +588,14 @@ impl StubPackageIndex {
 /// Returns an index of search paths that may contain a top-level stub package, preserving their
 /// resolution order relative to stdlib.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-fn stub_package_index(
-    db: &QueryDb,
-    resolver_environment: ResolverEnvironment<'_>,
-) -> StubPackageIndex {
+fn stub_package_index(db: &Db, resolver_environment: ResolverEnvironment<'_>) -> StubPackageIndex {
     StubPackageIndex::from_search_paths(
         db,
         search_paths(db, resolver_environment, ModuleResolveMode::Typing),
     )
 }
 
-fn search_path_may_contain_stub_package(db: &QueryDb, search_path: &SearchPath) -> bool {
+fn search_path_may_contain_stub_package(db: &Db, search_path: &SearchPath) -> bool {
     let Some(path) = search_path.as_system_path() else {
         return false;
     };
@@ -625,7 +615,7 @@ fn search_path_may_contain_stub_package(db: &QueryDb, search_path: &SearchPath) 
 /// We exclude `__init__.py(i)` dirs to avoid truncating packages.
 #[salsa::tracked(returns(as_deref), heap_size=ruff_memory_usage::heap_size)]
 fn absolute_desperate_search_paths(
-    db: &QueryDb,
+    db: &Db,
     importing_file: ResolverFile<'_>,
 ) -> Option<Box<[SearchPath]>> {
     let resolver_environment = importing_file.environment(db);
@@ -694,7 +684,7 @@ fn absolute_desperate_search_paths(
 /// agree on this being their desperate search-path, which is really nice.
 #[salsa::tracked(returns(clone), heap_size=ruff_memory_usage::heap_size)]
 fn relative_desperate_search_paths(
-    db: &QueryDb,
+    db: &Db,
     importing_file: ResolverFile<'_>,
 ) -> Option<SearchPath> {
     let resolver_environment = importing_file.environment(db);
@@ -971,7 +961,7 @@ impl SearchPaths {
     }
 
     /// Registers file roots for all non-dynamically discovered search paths.
-    pub fn try_register_static_roots(&self, db: &QueryDb) {
+    pub fn try_register_static_roots(&self, db: &Db) {
         let files = db.files();
         for path in self
             .static_paths
@@ -1015,7 +1005,7 @@ impl SearchPaths {
 /// Those `.pth` entries still identify installed source trees, even though adding their paths to
 /// module resolution a second time would be redundant.
 pub fn editable_search_paths<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     environment: ResolverEnvironment<'db>,
 ) -> impl Iterator<Item = &'db SystemPath> {
     site_packages_editables(db, environment)
@@ -1033,7 +1023,7 @@ struct SitePackagesEditables {
 /// Discover editable roots without discarding entries that overlap static search paths.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 fn site_packages_editables<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     environment: ResolverEnvironment<'db>,
 ) -> Box<[SitePackagesEditables]> {
     let mut paths = Vec::new();
@@ -1133,7 +1123,7 @@ fn site_packages_editables<'db>(
 /// module-resolution priority.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn dynamic_resolution_paths<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     mode: ModuleResolveModeIngredient<'db>,
 ) -> Box<[SearchPath]> {
     tracing::debug!("Resolving dynamic module resolution paths");
@@ -1203,7 +1193,7 @@ pub(crate) fn dynamic_resolution_paths<'db>(
 ///
 /// [`sys.path` at runtime]: https://docs.python.org/3/library/site.html#module-site
 pub struct SearchPathIterator<'db> {
-    db: &'db QueryDb,
+    db: &'db Db,
     static_paths: std::slice::Iter<'db, SearchPath>,
     stdlib_path: Option<&'db SearchPath>,
     dynamic_paths: Option<std::slice::Iter<'db, SearchPath>>,
@@ -1227,7 +1217,7 @@ impl<'db> Iterator for SearchPathIterator<'db> {
             .or_else(|| stdlib_path.take())
             .or_else(|| {
                 dynamic_paths
-                    .get_or_insert_with(|| dynamic_resolution_paths(*db, *mode).iter())
+                    .get_or_insert_with(|| dynamic_resolution_paths(db, *mode).iter())
                     .next()
             })
     }
@@ -1252,7 +1242,7 @@ struct ModuleNameIngredient<'db> {
 /// Given a module name and a list of search paths in which to lookup modules,
 /// attempt to resolve the module name
 fn resolve_name<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     resolver_environment: ResolverEnvironment<'db>,
     name: &ModuleName,
     mode: ModuleResolveMode,
@@ -1266,7 +1256,7 @@ fn resolve_name<'db>(
 /// the `importing_file` as potential temporary search paths that are private
 /// to this import.
 fn desperately_resolve_name<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     importing_file: File,
     resolver_environment: ResolverEnvironment<'db>,
     name: &ModuleName,
@@ -1370,7 +1360,7 @@ impl<'db> ModuleResolutionCandidate<'db> {
     // This is the module we were actually interested in resolving, complete the resolution
     fn into_module(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         resolver_environment: ResolverEnvironment<'db>,
         name: &ModuleName,
     ) -> Module<'db> {
@@ -1420,7 +1410,7 @@ impl<'db> ModuleResolutionCandidate<'db> {
         !self.is_any_namespace_package(context)
     }
 
-    fn to_str<'a>(&self, db: &'a QueryDb) -> Cow<'a, str> {
+    fn to_str<'a>(&self, db: &'a Db) -> Cow<'a, str> {
         match self.module {
             ResolvedModule::NamespacePackage => Cow::Owned(
                 self.directory
@@ -1701,7 +1691,7 @@ fn is_legacy_namespace_package(
 /// __import__('pkg_resources').declare_namespace(__name__)
 /// ```
 #[salsa::tracked(returns(copy))]
-fn has_legacy_namespace_declaration(db: &QueryDb, init: PythonFile<'_>) -> bool {
+fn has_legacy_namespace_declaration(db: &Db, init: PythonFile<'_>) -> bool {
     static PKG_FINDER: LazyLock<Finder<'static>> = LazyLock::new(|| Finder::new("pkg"));
 
     // Both namespace idioms reference `pkgutil` or `pkg_resources`. Keep non-ASCII
@@ -1941,14 +1931,14 @@ impl PyTyped {
 }
 
 pub(super) struct ResolverContext<'db> {
-    pub(super) db: &'db QueryDb,
+    pub(super) db: &'db Db,
     pub(super) resolver_environment: ResolverEnvironment<'db>,
     pub(super) mode: ModuleResolveMode,
 }
 
 impl<'db> ResolverContext<'db> {
     pub(super) fn new(
-        db: &'db QueryDb,
+        db: &'db Db,
         resolver_environment: ResolverEnvironment<'db>,
         mode: ModuleResolveMode,
     ) -> Self {
@@ -1972,7 +1962,6 @@ mod tests {
     )]
     use std::assert_matches;
 
-    use ruff_db::Db;
     use ruff_db::files::{File, FilePath, system_path_to_file};
     use ruff_db::system::{DbWithTestSystem as _, DbWithWritableSystem as _};
     use ruff_db::testing::assert_function_query_was_not_run;

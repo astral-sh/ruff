@@ -1,7 +1,6 @@
-use crate::ReferenceTarget;
 use crate::goto::find_goto_target;
 use crate::references::{ReferencesMode, references};
-use ruff_db::QueryDb;
+use crate::{Db, ReferenceTarget};
 use ruff_text_size::TextSize;
 use ty_python_core::ProgramFile;
 use ty_python_semantic::SemanticModel;
@@ -9,7 +8,7 @@ use ty_python_semantic::SemanticModel;
 /// Find all document highlights for a symbol at the given position.
 /// Document highlights are limited to the current file only.
 pub fn document_highlights(
-    db: &QueryDb,
+    db: &Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<Vec<ReferenceTarget>> {

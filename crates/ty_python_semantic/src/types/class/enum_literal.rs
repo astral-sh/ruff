@@ -1,9 +1,9 @@
 use crate::ProgramEnvironment;
-use ruff_db::QueryDb;
 use ruff_db::diagnostic::Span;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 
+use crate::Db;
 use crate::place::{Place, PlaceAndQualifiers};
 use crate::types::class::known::KnownClass;
 use crate::types::class::{
@@ -32,7 +32,7 @@ pub struct EnumSpec<'db> {
 impl<'db> EnumSpec<'db> {
     fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -80,7 +80,7 @@ pub enum DynamicEnumAnchor<'db> {
 impl<'db> DynamicEnumAnchor<'db> {
     fn recursive_type_normalized_impl(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -121,7 +121,7 @@ impl get_size2::GetSize for DynamicEnumLiteral<'_> {}
 impl<'db> DynamicEnumLiteral<'db> {
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -147,28 +147,28 @@ impl<'db> DynamicEnumLiteral<'db> {
 
 #[salsa::tracked]
 impl<'db> DynamicEnumLiteral<'db> {
-    pub(crate) fn definition(self, db: &'db QueryDb) -> Option<Definition<'db>> {
+    pub(crate) fn definition(self, db: &'db Db) -> Option<Definition<'db>> {
         match self.anchor(db) {
             DynamicEnumAnchor::Definition { definition, .. } => Some(*definition),
             DynamicEnumAnchor::ScopeOffset { .. } => None,
         }
     }
 
-    pub(crate) fn scope(self, db: &'db QueryDb) -> ScopeId<'db> {
+    pub(crate) fn scope(self, db: &'db Db) -> ScopeId<'db> {
         match self.anchor(db) {
             DynamicEnumAnchor::Definition { definition, .. } => definition.scope(db),
             DynamicEnumAnchor::ScopeOffset { scope, .. } => *scope,
         }
     }
 
-    pub(crate) fn spec(self, db: &'db QueryDb) -> EnumSpec<'db> {
+    pub(crate) fn spec(self, db: &'db Db) -> EnumSpec<'db> {
         match self.anchor(db) {
             DynamicEnumAnchor::Definition { spec, .. }
             | DynamicEnumAnchor::ScopeOffset { spec, .. } => *spec,
         }
     }
 
-    pub(crate) fn explicit_bases(self, db: &'db QueryDb) -> Box<[Type<'db>]> {
+    pub(crate) fn explicit_bases(self, db: &'db Db) -> Box<[Type<'db>]> {
         let mut bases = Vec::with_capacity(2);
         if let Some(mixin) = self.mixin_type(db) {
             bases.push(mixin);
@@ -178,7 +178,7 @@ impl<'db> DynamicEnumLiteral<'db> {
         bases.into_boxed_slice()
     }
 
-    pub(crate) fn header_range(self, db: &'db QueryDb) -> TextRange {
+    pub(crate) fn header_range(self, db: &'db Db) -> TextRange {
         let anchor = match self.anchor(db) {
             DynamicEnumAnchor::Definition { definition, .. } => {
                 DynamicClassHeaderAnchor::Definition(*definition)
@@ -190,11 +190,11 @@ impl<'db> DynamicEnumLiteral<'db> {
         dynamic_class_header_range(db, self.scope(db), anchor)
     }
 
-    pub(super) fn header_span(self, db: &'db QueryDb) -> Span {
+    pub(super) fn header_span(self, db: &'db Db) -> Span {
         Span::from(self.scope(db).file(db)).with_range(self.header_range(db))
     }
 
-    pub(crate) fn metaclass(self, db: &'db QueryDb) -> Type<'db> {
+    pub(crate) fn metaclass(self, db: &'db Db) -> Type<'db> {
         let env = ProgramEnvironment::from_scope(self.scope(db));
         KnownClass::EnumType.to_class_literal(db, &env)
     }
@@ -209,19 +209,15 @@ impl<'db> DynamicEnumLiteral<'db> {
             ]))
         }
     )]
-    pub(crate) fn try_mro(self, db: &'db QueryDb) -> Result<Mro<'db>, DynamicMroError<'db>> {
+    pub(crate) fn try_mro(self, db: &'db Db) -> Result<Mro<'db>, DynamicMroError<'db>> {
         Mro::of_dynamic_enum(db, self)
     }
 
-    fn has_known_members(self, db: &'db QueryDb) -> bool {
+    fn has_known_members(self, db: &'db Db) -> bool {
         self.spec(db).has_known_members(db)
     }
 
-    fn mixin_class(
-        self,
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-    ) -> Option<ClassType<'db>> {
+    fn mixin_class(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Option<ClassType<'db>> {
         let mixin = self.mixin_type(db)?;
         let ClassBase::Class(class) = ClassBase::try_from_type(db, env, mixin, None)? else {
             return None;
@@ -231,7 +227,7 @@ impl<'db> DynamicEnumLiteral<'db> {
 
     fn with_unknown_member_fallback(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         result: PlaceAndQualifiers<'db>,
     ) -> PlaceAndQualifiers<'db> {
         if !self.has_known_members(db) && result.place.is_undefined() {
@@ -241,7 +237,7 @@ impl<'db> DynamicEnumLiteral<'db> {
         }
     }
 
-    pub(in crate::types) fn nonmember(self, db: &'db QueryDb, name: &str) -> Option<Type<'db>> {
+    pub(in crate::types) fn nonmember(self, db: &'db Db, name: &str) -> Option<Type<'db>> {
         self.spec(db)
             .nonmembers(db)
             .iter()
@@ -254,7 +250,7 @@ impl<'db> DynamicEnumLiteral<'db> {
     /// For unknown members, returns `Member::unbound()` — the unknown-member
     /// fallback is handled in `class_member` as a last resort after checking
     /// the full MRO (matching the `NamedTuple` pattern).
-    pub(super) fn own_class_member(self, db: &'db QueryDb, name: &str) -> Member<'db> {
+    pub(super) fn own_class_member(self, db: &'db Db, name: &str) -> Member<'db> {
         if let Some(ty) = self.nonmember(db, name) {
             return Member::definitely_declared(ty);
         }
@@ -288,7 +284,7 @@ impl<'db> DynamicEnumLiteral<'db> {
     /// property of the enum rather than of the lookup being performed.
     pub(crate) fn class_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -323,7 +319,7 @@ impl<'db> DynamicEnumLiteral<'db> {
     /// as a last resort.
     pub(crate) fn instance_member(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
@@ -343,7 +339,7 @@ impl<'db> DynamicEnumLiteral<'db> {
 
     /// The functional enum namespace contains only class attributes.
     #[expect(clippy::unused_self)]
-    pub(super) fn own_instance_member(self, _db: &'db QueryDb, _name: &str) -> Member<'db> {
+    pub(super) fn own_instance_member(self, _db: &'db Db, _name: &str) -> Member<'db> {
         Member::unbound()
     }
 }

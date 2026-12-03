@@ -1,6 +1,5 @@
 //! Bounded projections of correlated constraint solutions.
 
-use ruff_db::QueryDb;
 use rustc_hash::FxHashSet;
 
 use super::{
@@ -10,7 +9,7 @@ use super::{
 };
 use crate::types::typevar::TypeVarSet;
 use crate::types::{Type, TypeVarVariance};
-use crate::{Program, ProgramEnvironment};
+use crate::{Db, Program, ProgramEnvironment};
 
 /// Identifies a bounded projection within a single constraint set builder.
 ///
@@ -89,7 +88,7 @@ impl ProjectionTypeBudget {
     /// are included so a large union cannot evade the limit by being hidden behind a name.
     pub(crate) fn charge_type<'db>(
         &mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         ty: Type<'db>,
     ) -> Result<(), ProjectionError> {
         self.charge_type_inner(db, ty, &mut FxHashSet::default())
@@ -97,7 +96,7 @@ impl ProjectionTypeBudget {
 
     fn charge_type_inner<'db>(
         &mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         ty: Type<'db>,
         seen_aliases: &mut FxHashSet<Type<'db>>,
     ) -> Result<(), ProjectionError> {
@@ -131,7 +130,7 @@ impl ProjectionTypeBudget {
 impl<'db> CandidateSolutions<'db> {
     pub(super) fn solve_with_budget(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         budget: SolutionBudget,
         choose: impl FnMut(
             TypeVarVariance,
@@ -158,7 +157,7 @@ impl<'db> ConstraintSet<'db, '_> {
     /// Constraints on non-inferable typevars are not necessarily retained in the solutions.
     pub(crate) fn solutions(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
     ) -> Result<Solutions<'db>, ProjectionError> {
@@ -167,7 +166,7 @@ impl<'db> ConstraintSet<'db, '_> {
 
     pub(in crate::types) fn solutions_during_construction(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
         construction: &ConstructionBudget,
@@ -201,7 +200,7 @@ impl<'db> ConstraintSet<'db, '_> {
     /// partial path family.
     pub(crate) fn solutions_with(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
         budget: SolutionBudget,
@@ -225,7 +224,7 @@ impl<'db> ConstraintSet<'db, '_> {
     #[expect(clippy::too_many_arguments)]
     fn try_solutions_with(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
         budget: SolutionBudget,
@@ -290,7 +289,7 @@ impl<'db> ConstraintSet<'db, '_> {
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn try_fold_solutions<T>(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
         budget: SolutionBudget,

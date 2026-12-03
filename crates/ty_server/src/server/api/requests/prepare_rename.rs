@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use lsp_types::{PrepareRenameParams, PrepareRenameRequest, PrepareRenameResult, Uri};
 use ty_ide::can_rename;
-use ty_project::{ProjectDatabase, SemanticDb as _};
+use ty_project::ProjectDatabase;
 
 use crate::document::{PositionExt, ToRangeExt};
 use crate::server::api::traits::{

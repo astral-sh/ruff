@@ -1,7 +1,6 @@
-use crate::ReferenceTarget;
 use crate::goto::find_goto_target;
 use crate::references::{FixtureReferenceTarget, ReferencesMode, references};
-use ruff_db::QueryDb;
+use crate::{Db, ReferenceTarget};
 use ruff_db::parsed::ParsedModuleRef;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::find_node::covering_node;
@@ -13,7 +12,7 @@ use ty_python_semantic::{FixtureNameSource, SemanticModel, fixture_exposures_for
 /// Find all references to a symbol at the given position.
 /// Search for references across all files in the project.
 pub fn find_references(
-    db: &QueryDb,
+    db: &Db,
     file: ProgramFile<'_>,
     offset: TextSize,
     include_declaration: bool,

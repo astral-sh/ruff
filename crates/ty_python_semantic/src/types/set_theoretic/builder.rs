@@ -39,7 +39,6 @@
 //! subtype of `str`, so checking one member suffices to remove the entire group. When a type can
 //! distinguish individual literals, we check each member of the group.
 
-use ruff_db::QueryDb;
 use std::convert::Infallible;
 use std::hint::cold_path;
 use std::ops::ControlFlow;
@@ -55,14 +54,14 @@ use crate::types::{
     NegativeIntersectionElements, StringLiteralType, SubclassOfInner, SubclassOfType, Type,
     TypePair, TypeVarBoundOrConstraints, UnionType,
 };
-use crate::{FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
+use crate::{Db, FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
 use itertools::Itertools;
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
 /// The truthiness excluded by a single guard, e.g. `AlwaysFalsy` in `A & ~AlwaysFalsy`.
 /// Intersections that exclude both truthy and falsy values have no single guard.
-fn excluded_truthiness<'db>(db: &'db QueryDb, ty: Type<'db>) -> Option<Type<'db>> {
+fn excluded_truthiness<'db>(db: &'db Db, ty: Type<'db>) -> Option<Type<'db>> {
     let Type::Intersection(intersection) = ty else {
         return None;
     };
@@ -92,7 +91,7 @@ fn excluded_truthiness<'db>(db: &'db QueryDb, ty: Type<'db>) -> Option<Type<'db>
 /// It would be nice to generalize this in the future.
 /// Discussion: <https://github.com/astral-sh/ty/issues/224>
 fn merge_truthiness_guarded_pair<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -126,7 +125,7 @@ fn merge_truthiness_guarded_pair<'db>(
 /// When all the positives are nominal, at least one source class must supply each
 /// target bound. Look at just one target bound to keep this check linear.
 fn has_unrelated_nominal_bound<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     source: IntersectionType<'db>,
     target: IntersectionType<'db>,
 ) -> bool {
@@ -146,7 +145,7 @@ fn has_unrelated_nominal_bound<'db>(
 /// `A` and `B` can each be unions: all exclusions unique to one side must be disjoint
 /// from every exclusion unique to the other side.
 fn merge_disjoint_exclusions<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -202,7 +201,7 @@ fn merge_disjoint_exclusions<'db>(
 /// Prove coverage without circular inference. Unlike intersection simplification, coverage
 /// only needs subtyping; checking disjointness after a failed subtype check adds unnecessary work.
 #[salsa::tracked(returns(copy), cycle_result=|_, _, _| false, heap_size=ruff_memory_usage::heap_size)]
-fn exclusion_is_covered<'db>(db: &'db QueryDb, types: TypePair<'db>) -> bool {
+fn exclusion_is_covered<'db>(db: &'db Db, types: TypePair<'db>) -> bool {
     let env = ProgramEnvironment::from_program(types.program(db));
     types.first(db).is_subtype_of(db, &env, types.second(db))
 }
@@ -211,7 +210,7 @@ fn exclusion_is_covered<'db>(db: &'db QueryDb, types: TypePair<'db>) -> bool {
 ///
 /// The coverage predicate must account for every materialization of a gradual exclusion.
 fn remove_covered_exclusions<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     mut is_covered: impl FnMut(Type<'db>) -> bool,
@@ -241,7 +240,7 @@ fn remove_covered_exclusions<'db>(
 /// Literal groups bypass pairwise union simplification. Match their exclusions in one pass so
 /// that restoring many excluded literals does not require comparing every pair of literals.
 fn normalize_covered_literal_exclusions<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     types: &mut [Type<'db>],
     unpack_aliases: bool,
@@ -282,7 +281,7 @@ fn normalize_covered_literal_exclusions<'db>(
 /// Hashability does not obey normal inheritance rules: subclasses of hashable classes can be
 /// unhashable. Keeping the non-final type allows downstream checks to consider it independently.
 fn should_preserve_hashable_union(
-    db: &QueryDb,
+    db: &Db,
     env: &ProgramEnvironment<'_>,
     left: Type,
     right: Type,
@@ -312,7 +311,7 @@ fn should_preserve_hashable_union(
 /// # (Color excluding RED) | Literal[Color.RED] simplifies to Color.
 /// ```
 fn normalize_enum_complement_unions<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     types: &mut Vec<Type<'db>>,
 ) -> bool {
@@ -411,7 +410,7 @@ impl<'db> Type<'db> {
     /// `None` leaves the decision to the individual literal comparisons.
     fn builtin_literal_reduction(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         literal: Type<'db>,
     ) -> Option<bool> {
@@ -440,7 +439,7 @@ impl<'db> Type<'db> {
     }
 
     /// Return `true` if this type can be a supertype of some literals of `kind` and not others.
-    fn splits_literals(self, db: &'db QueryDb, kind: LiteralKind) -> bool {
+    fn splits_literals(self, db: &'db Db, kind: LiteralKind) -> bool {
         match (self, kind) {
             // Note that as of 2026-01-04, `AlwaysFalsy` and `AlwaysTruthy` never split
             // enum literals, but that could change in the future. `Literal[Foo.X]` could
@@ -526,7 +525,7 @@ impl<'db> UnionElement<'db> {
     /// Reduce a literal group against an incoming ordinary union member.
     fn reduce_group(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         other_type: Type<'db>,
         cycle_recovery: bool,
@@ -590,7 +589,7 @@ impl<'db> UnionElement<'db> {
 
     /// Decide which literals to keep if we add `other_type`, without modifying the group.
     fn reduce_literals<L: Copy + Into<LiteralValueTypeKind<'db>>>(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         other_type: Type<'db>,
         kind: LiteralKind<'db>,
@@ -729,7 +728,7 @@ struct LiteralChecks<'db> {
 pub(crate) struct UnionBuilder<'db> {
     elements: Vec<UnionElement<'db>>,
     literal_checks: Option<Box<LiteralChecks<'db>>>,
-    db: &'db QueryDb,
+    db: &'db Db,
     env: ProgramEnvironment<'db>,
     unpack_aliases: bool,
     /// This is enabled when joining types in a `cycle_recovery` function. Because recovery cannot
@@ -753,7 +752,7 @@ impl<'db> UnionAccumulator<'db> {
         UnionAccumulator::One(ty)
     }
 
-    pub(crate) fn add(&mut self, db: &'db QueryDb, env: &ProgramEnvironment<'db>, ty: Type<'db>) {
+    pub(crate) fn add(&mut self, db: &'db Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) {
         match self {
             UnionAccumulator::One(existing) => {
                 *self = UnionAccumulator::Two(*existing, ty);
@@ -769,11 +768,7 @@ impl<'db> UnionAccumulator<'db> {
         }
     }
 
-    pub(crate) fn get_or_build(
-        &mut self,
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-    ) -> Type<'db> {
+    pub(crate) fn get_or_build(&mut self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             UnionAccumulator::One(ty) => *ty,
             UnionAccumulator::Two(first, second) => {
@@ -790,7 +785,7 @@ impl<'db> UnionAccumulator<'db> {
         }
     }
 
-    pub(crate) fn into_type(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn into_type(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             UnionAccumulator::One(ty) => ty,
             UnionAccumulator::Two(first, second) => {
@@ -802,7 +797,7 @@ impl<'db> UnionAccumulator<'db> {
 }
 
 impl<'db> UnionBuilder<'db> {
-    pub(crate) fn new(db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Self {
+    pub(crate) fn new(db: &'db Db, env: &ProgramEnvironment<'db>) -> Self {
         Self {
             db,
             env: env.clone(),
@@ -1691,7 +1686,7 @@ pub(crate) struct IntersectionBuilder<'db> {
     // but if a union is added to the intersection, we'll distribute ourselves over that union and
     // create a union of intersections.
     intersections: Vec<InnerIntersectionBuilder<'db>>,
-    db: &'db QueryDb,
+    db: &'db Db,
     env: ProgramEnvironment<'db>,
     // One disjunction does not multiply alternatives. Only subsequent distributions consume
     // the bounded constructor's budget, after impossible and redundant branches are removed.
@@ -1700,7 +1695,7 @@ pub(crate) struct IntersectionBuilder<'db> {
 }
 
 impl<'db> IntersectionBuilder<'db> {
-    pub(crate) fn new(db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Self {
+    pub(crate) fn new(db: &'db Db, env: &ProgramEnvironment<'db>) -> Self {
         Self {
             db,
             env: env.clone(),
@@ -1771,7 +1766,7 @@ impl<'db> IntersectionBuilder<'db> {
     }
 
     pub(super) fn bounded_from_elements<I, T>(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         elements: I,
     ) -> Option<Type<'db>>
@@ -1809,7 +1804,7 @@ impl<'db> IntersectionBuilder<'db> {
     }
 
     /// Whether expanding a factor can introduce alternatives, including through De Morgan's law.
-    fn is_disjunctive(db: &'db QueryDb, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> bool {
+    fn is_disjunctive(db: &'db Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> bool {
         let mut pending = SmallVec::<[_; 4]>::from_slice(&[(ty, false)]);
         let mut seen_aliases = FxHashSet::default();
         while let Some((ty, negated)) = pending.pop() {
@@ -2101,7 +2096,7 @@ enum IntersectionSimplification {
 }
 
 fn simplify_intersection_pair<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     first: Type<'db>,
     second: Type<'db>,
@@ -2163,7 +2158,7 @@ fn simplify_intersection_pair<'db>(
     heap_size=ruff_memory_usage::heap_size,
 )]
 fn simplify_intersection_pair_impl<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     types: TypePair<'db>,
     polarity: IntersectionPolarity,
 ) -> IntersectionSimplification {
@@ -2236,7 +2231,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
     }
 
     /// Test the underlying value without discarding an unchanged alias from the intersection.
-    fn contains_positive(&self, db: &'db QueryDb, ty: Type<'db>) -> bool {
+    fn contains_positive(&self, db: &'db Db, ty: Type<'db>) -> bool {
         self.positive.contains(&ty)
             || self
                 .positive
@@ -2245,7 +2240,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
     }
 
     /// Remove the actual stored element when its resolved value satisfies a simplification rule.
-    fn remove_positive(&mut self, db: &'db QueryDb, ty: Type<'db>) -> bool {
+    fn remove_positive(&mut self, db: &'db Db, ty: Type<'db>) -> bool {
         if self.positive.swap_remove(&ty) {
             return true;
         }
@@ -2256,7 +2251,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
         index.is_some_and(|index| self.positive.swap_remove_index(index).is_some())
     }
 
-    fn remove_negative(&mut self, db: &'db QueryDb, ty: Type<'db>) -> bool {
+    fn remove_negative(&mut self, db: &'db Db, ty: Type<'db>) -> bool {
         if self.negative.swap_remove(&ty) {
             return true;
         }
@@ -2283,7 +2278,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
     ///     if color is not Color.RED and color is not Color.BLUE:
     ///         reveal_type(color)  # Never
     /// ```
-    fn has_empty_enum_complement(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
+    fn has_empty_enum_complement(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> bool {
         for positive in &self.positive {
             let Type::NominalInstance(instance) = positive.resolve_type_alias(db) else {
                 continue;
@@ -2332,7 +2327,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
     /// Adds a positive type to this intersection.
     fn add_positive(
         &mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         mut new_positive: Type<'db>,
     ) {
@@ -2592,7 +2587,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
     /// Excluding a boolean from `bool` can also narrow it to the opposite literal.
     fn can_copy_literal_exclusions(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         exclusions: &NegativeIntersectionElements<'db>,
     ) -> bool {
@@ -2626,7 +2621,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
     /// Adds a negative type to this intersection.
     fn add_negative(
         &mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         new_negative: Type<'db>,
     ) {
@@ -2635,7 +2630,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
 
     fn add_negative_impl(
         &mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         new_negative: Type<'db>,
         comparison: ExclusionComparison,
@@ -2825,7 +2820,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
     ///
     /// - If the intersection contains negative entries for all of the constraints, the overall
     ///   intersection is `Never`.
-    fn simplify_constrained_typevars(&mut self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) {
+    fn simplify_constrained_typevars(&mut self, db: &'db Db, env: &ProgramEnvironment<'db>) {
         let mut to_add = SmallVec::<[Type<'db>; 1]>::new();
 
         for ty in &self.positive {
@@ -2879,7 +2874,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
         }
     }
 
-    fn build(mut self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn build(mut self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         if self.has_empty_enum_complement(db, env) {
             return Type::Never;
         }

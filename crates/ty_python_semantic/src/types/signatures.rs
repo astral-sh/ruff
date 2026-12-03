@@ -11,7 +11,6 @@
 //! arguments must match _at least one_ overload.
 
 use crate::ProgramEnvironment;
-use ruff_db::QueryDb;
 use std::cell::LazyCell;
 use std::fmt;
 use std::num::NonZeroU32;
@@ -23,7 +22,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{SmallVec, smallvec_inline};
 
 use super::{DynamicType, Type, TypeVarVariance, UnionType, any_over_type, semantic_index};
-use crate::FxOrderSet;
 use crate::types::constraints::{
     CandidateSolutions, ConstraintProvenance, ConstraintSet, ConstraintSetBuilder, Construction,
     ConstructionBudget, IteratorConstraintsExtension,
@@ -50,6 +48,7 @@ use crate::types::{
     SelfTypeVarOrigin, TypeContext, TypeMapping, TypeVarBoundOrConstraints, TypedDictType,
     UnionBuilder, VarianceInferable, VarianceTerm, infer_complete_scope_types, todo_type,
 };
+use crate::{Db, FxOrderSet};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::{self as ast, name::Name};
 use ty_python_core::SemanticIndex;
@@ -75,7 +74,7 @@ pub(super) enum ReturnCallableTypeVarScope {
 /// while in the middle of inferring its definition scope — for instance, when applying
 /// decorators.)
 pub(super) fn function_signature_expression_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     definition: Definition<'db>,
     expression: &ast::Expr,
 ) -> Type<'db> {
@@ -95,7 +94,7 @@ pub(super) fn function_signature_expression_type<'db>(
 /// The return annotation in the function's lexical scope, before callable type variables
 /// are rescoped or the return type of an async function is wrapped.
 pub(super) fn lexical_return_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     definition: Definition<'db>,
     function: &ast::StmtFunctionDef,
 ) -> Option<Type<'db>> {
@@ -145,11 +144,7 @@ impl<'db> CallableSignature<'db> {
         Self::single(Signature::bottom())
     }
 
-    pub(crate) fn cycle_initial(
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-        id: salsa::Id,
-    ) -> Self {
+    pub(crate) fn cycle_initial(db: &'db Db, env: &ProgramEnvironment<'db>, id: salsa::Id) -> Self {
         Self::single(Signature::new(
             Parameters::bottom(),
             Type::divergent(id).bottom_materialization(db, env),
@@ -215,7 +210,7 @@ impl<'db> CallableSignature<'db> {
     /// Returns the union of all overload return types, or `Unknown` if there are no overloads.
     pub(crate) fn overload_return_type_or_unknown(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         match self.overloads.as_slice() {
@@ -229,7 +224,7 @@ impl<'db> CallableSignature<'db> {
 
     pub(crate) fn with_inherited_generic_context(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         inherited_generic_context: GenericContext<'db>,
     ) -> Self {
         Self::from_overloads(self.overloads.iter().map(|signature| {
@@ -241,7 +236,7 @@ impl<'db> CallableSignature<'db> {
 
     pub(super) fn freshen_for_owner_specialization(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         specialization: Specialization<'db>,
     ) -> Self {
@@ -269,7 +264,7 @@ impl<'db> CallableSignature<'db> {
 
     pub(crate) fn cycle_normalized(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         previous: &Self,
         cycle: &salsa::Cycle,
@@ -297,7 +292,7 @@ impl<'db> CallableSignature<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -313,13 +308,13 @@ impl<'db> CallableSignature<'db> {
 
     pub(crate) fn apply_type_mapping_impl<'a>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Self {
         fn try_apply_type_mapping_for_paramspec<'db>(
-            db: &'db QueryDb,
+            db: &'db Db,
             self_signature: &Signature<'db>,
             prefix_parameters: &[Parameter<'db>],
             paramspec_value: ParamSpecValue<'db>,
@@ -469,7 +464,7 @@ impl<'db> CallableSignature<'db> {
 
     pub(crate) fn find_legacy_typevars_impl(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -490,7 +485,7 @@ impl<'db> CallableSignature<'db> {
     /// type variables determined by the receiver and filters incompatible overloads.
     pub(crate) fn bind_self_with_receiver(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         receiver_type: Option<Type<'db>>,
         typing_self_type: Option<Type<'db>>,
@@ -510,7 +505,7 @@ impl<'db> CallableSignature<'db> {
     /// overloads whose explicit receiver annotations are incompatible with it.
     pub(super) fn bind_method_receiver(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         receiver_type: Type<'db>,
         typing_self_type: Type<'db>,
@@ -567,7 +562,7 @@ impl<'db> CallableSignature<'db> {
     /// explicit receiver annotation. This does not bind a visible receiver parameter.
     pub(crate) fn apply_self_with_receiver(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         receiver_type: Type<'db>,
         self_type: Type<'db>,
@@ -611,7 +606,7 @@ impl<'db> CallableSignature<'db> {
     /// The checker suppresses notes while trying individual source overloads. For a target such
     /// as `Callable[[int | bytes], str]`, the aggregate check can still explain which member of
     /// the overloads' combined return type is incompatible with `str`.
-    pub(super) fn may_explain_relation_to(&self, db: &'db QueryDb, target: &Self) -> bool {
+    pub(super) fn may_explain_relation_to(&self, db: &'db Db, target: &Self) -> bool {
         if self.overloads.len() <= 1 {
             return true;
         }
@@ -628,7 +623,7 @@ impl<'db> CallableSignature<'db> {
 
     pub(super) fn when_constraint_set_assignable_from<'c>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         source: &[Signature<'db>],
         constraints: Construction<'_, 'c, 'db>,
@@ -664,7 +659,7 @@ impl<'db> VarianceInferable<'db> for &CallableSignature<'db> {
     // TODO: possibly need to replace self
     fn variance_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -780,7 +775,7 @@ impl<'db> ReceiverConstraints<'db> {
 
     fn apply_type_mapping(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'_, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -796,7 +791,7 @@ impl<'db> ReceiverConstraints<'db> {
 
     fn requires_lazy_evaluation(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         checker: &TypeRelationChecker<'_, '_, 'db>,
     ) -> bool {
         self.types().any(|ty| {
@@ -815,7 +810,7 @@ impl<'db> ReceiverConstraints<'db> {
 
     fn when_assignable<'c>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         constraints: Construction<'_, 'c, 'db>,
         compare: impl Fn(Type<'db>, Type<'db>) -> ConstraintSet<'db, 'c>,
@@ -894,7 +889,7 @@ impl<'db> SignatureRelationKey<'db> {
 pub(crate) type SignatureRelationVisitor<'db> = ActiveRecursionDetector<SignatureRelationKey<'db>>;
 
 pub(super) fn walk_signature<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db QueryDb,
+    db: &'db Db,
     signature: &Signature<'db>,
     visitor: &V,
 ) {
@@ -995,7 +990,7 @@ impl<'db> Signature<'db> {
     /// Registers a generated method's `Self` and connects class-scoped field annotations to it.
     pub(super) fn with_inferable_self(
         mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         self_typevar: BoundTypeVarInstance<'db>,
     ) -> Self {
@@ -1053,7 +1048,7 @@ impl<'db> Signature<'db> {
 
     /// Return a typed signature from a function definition.
     pub(super) fn from_function(
-        db: &'db QueryDb,
+        db: &'db Db,
         pep695_generic_context: Option<GenericContext<'db>>,
         definition: Definition<'db>,
         function_node: &ast::StmtFunctionDef,
@@ -1137,7 +1132,7 @@ impl<'db> Signature<'db> {
     /// generic context.
     pub(super) fn paramspec_component_binding(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         typevar: TypeVarInstance<'db>,
     ) -> Option<BoundTypeVarInstance<'db>> {
         self.parameters
@@ -1178,7 +1173,7 @@ impl<'db> Signature<'db> {
     /// 2. Any explicitly annotated parameter (not inferred)
     pub(crate) fn should_hide_self_from_display(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
         !self.return_ty.contains_self(db, env)
@@ -1189,7 +1184,7 @@ impl<'db> Signature<'db> {
 
     fn with_inherited_generic_context(
         mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         inherited_generic_context: GenericContext<'db>,
     ) -> Self {
         match self.generic_context.as_mut() {
@@ -1205,7 +1200,7 @@ impl<'db> Signature<'db> {
 
     fn cycle_normalized(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         previous: &Self,
         cycle: &salsa::Cycle,
@@ -1239,7 +1234,7 @@ impl<'db> Signature<'db> {
 
     fn recursive_type_normalized_impl(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1270,7 +1265,7 @@ impl<'db> Signature<'db> {
 
     pub(super) fn apply_type_mapping_impl<'a>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1299,7 +1294,7 @@ impl<'db> Signature<'db> {
 
     pub(crate) fn freshen_bound_typevars(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         delta: u32,
     ) -> Self {
@@ -1311,7 +1306,7 @@ impl<'db> Signature<'db> {
 
     fn freshen_context(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         generic_context: GenericContext<'db>,
         freshening: TypeVarFreshening<'db>,
@@ -1330,7 +1325,7 @@ impl<'db> Signature<'db> {
     /// Keep incoming class arguments separate from this method's own type parameters.
     fn freshen_for_owner_specialization(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         specialization: Specialization<'db>,
     ) -> Self {
@@ -1360,7 +1355,7 @@ impl<'db> Signature<'db> {
         }
     }
 
-    fn types_for_freshening(&self, db: &'db QueryDb) -> impl Iterator<Item = Type<'db>> {
+    fn types_for_freshening(&self, db: &'db Db) -> impl Iterator<Item = Type<'db>> {
         let typevars = self
             .generic_context
             .into_iter()
@@ -1377,7 +1372,7 @@ impl<'db> Signature<'db> {
 
     pub(crate) fn find_legacy_typevars_impl(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -1419,7 +1414,7 @@ impl<'db> Signature<'db> {
     /// Aggregation checks only parameter and return types. A receiver check must hold
     /// unconditionally and contribute no inference bounds. A `ParamSpec` value has no
     /// meaningful return type.
-    fn supports_overload_aggregation(&self, db: &'db QueryDb, inferable: TypeVarSet<'db>) -> bool {
+    fn supports_overload_aggregation(&self, db: &'db Db, inferable: TypeVarSet<'db>) -> bool {
         !self.is_paramspec_value()
             && self.receiver_constraints().is_none_or(|constraints| {
                 !constraints.impossible
@@ -1473,7 +1468,7 @@ impl<'db> Signature<'db> {
 
     pub(super) fn with_nominal_protocol_receiver(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         origin: ClassLiteral<'db>,
         self_type: Type<'db>,
@@ -1523,7 +1518,7 @@ impl<'db> Signature<'db> {
     /// annotation.
     pub(crate) fn add_implicit_self_annotation(
         &mut self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         self_type: impl FnOnce() -> Option<Type<'db>>,
     ) {
@@ -1579,7 +1574,7 @@ impl<'db> Signature<'db> {
 
     pub(crate) fn bind_self(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         self_type: Option<Type<'db>>,
     ) -> Self {
@@ -1592,7 +1587,7 @@ impl<'db> Signature<'db> {
     /// `receiver_type` for class methods.
     pub(crate) fn bind_self_with_receiver(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         receiver_type: Option<Type<'db>>,
         typing_self_type: Option<Type<'db>>,
@@ -1719,7 +1714,7 @@ impl<'db> Signature<'db> {
     ///     def method[T: int](self: T) -> None: ...
     /// ```
     fn receiver_violates_typevar_domain(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         receiver: Type<'db>,
         typevar: BoundTypeVarInstance<'db>,
@@ -1752,7 +1747,7 @@ impl<'db> Signature<'db> {
     /// bound-method calls can still check it and report receiver-related diagnostics.
     pub(crate) fn specialize_for_bound_receiver(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         receiver_type: Type<'db>,
         typing_self_type: Type<'db>,
@@ -1855,7 +1850,7 @@ impl<'db> Signature<'db> {
     /// If a signature has no positional first parameter, we conservatively keep it.
     fn can_bind_self_to(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         self_type: Type<'db>,
     ) -> bool {
@@ -1933,7 +1928,7 @@ impl<'db> Signature<'db> {
     /// handled by class or constructor inference, and `typing.Self` is handled by receiver binding.
     pub(crate) fn has_receiver_determined_method_typevar(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
         let Some(receiver) = self
@@ -1986,7 +1981,7 @@ impl<'db> Signature<'db> {
     /// Returns the receiver's `Self` type variable if it is unused in the rest of the signature.
     fn unused_self_typevar(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<BoundTypeVarInstance<'db>> {
         let (receiver, parameters) = self.parameters.as_slice().split_first()?;
@@ -2004,7 +1999,7 @@ impl<'db> Signature<'db> {
     /// Replaces an unused implicit `Self` receiver with its upper bound.
     pub(super) fn with_unused_self_upper_bound(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Self> {
         let context = self.generic_context?;
@@ -2035,7 +2030,7 @@ impl<'db> Signature<'db> {
     /// unnecessary work from being performed by the constraint solver.
     pub(super) fn bind_unused_self(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         self_type: Type<'db>,
     ) -> Option<Self> {
@@ -2092,7 +2087,7 @@ impl<'db> Signature<'db> {
 
     fn apply_self_with_receiver(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         receiver_type: Type<'db>,
         self_type: Type<'db>,
@@ -2161,7 +2156,7 @@ impl<'db> Signature<'db> {
 
     fn receiver_constraints_when_satisfied<'c>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         checker: &TypeRelationChecker<'_, 'c, 'db>,
     ) -> ConstraintSet<'db, 'c> {
         let Some(constraints) = self.receiver_constraints() else {
@@ -2211,7 +2206,7 @@ impl<'db> Signature<'db> {
 
     fn map_receiver_constraints(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'_, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -2227,7 +2222,7 @@ impl<'db> Signature<'db> {
     }
 
     /// Returns this signature with the given specialization applied to parameters and return type.
-    fn apply_specialization(&self, db: &'db QueryDb, specialization: Specialization<'db>) -> Self {
+    fn apply_specialization(&self, db: &'db Db, specialization: Specialization<'db>) -> Self {
         let env = &ProgramEnvironment::from_program(specialization.generic_context(db).program(db));
         let type_mapping =
             TypeMapping::ApplySpecialization(ApplySpecialization::specialization(specialization));
@@ -2242,7 +2237,7 @@ impl<'db> Signature<'db> {
     /// Specializes a partial's full signature before matching its bound arguments again.
     pub(crate) fn specialize_for_partial_application(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         partial_application: &PartialApplication<'db>,
         inference: Option<TypeVarInference<'db>>,
@@ -2266,7 +2261,7 @@ impl<'db> Signature<'db> {
     /// Reduces a specialized signature using bindings matched against that same signature.
     pub(crate) fn partially_apply(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         partial_application: &PartialApplication<'db>,
     ) -> Self {
         let parameters = self.parameters().as_slice();
@@ -2366,7 +2361,7 @@ impl<'db> Signature<'db> {
     /// specific specialization than the plain return-type view.
     fn partial_application_specialization(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         partial_application: &PartialApplication<'db>,
         inference: Option<TypeVarInference<'db>>,
@@ -2409,7 +2404,7 @@ impl<'db> Signature<'db> {
 
     fn needs_self_mapping(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         parameters: &[Parameter<'db>],
     ) -> bool {
@@ -2419,7 +2414,7 @@ impl<'db> Signature<'db> {
                 .any(|parameter| parameter.annotated_type().contains_self(db, env))
     }
 
-    fn inferable_typevars(&self, db: &'db QueryDb) -> TypeVarSet<'db> {
+    fn inferable_typevars(&self, db: &'db Db) -> TypeVarSet<'db> {
         match self.generic_context {
             Some(generic_context) => generic_context.inferable_typevars(db),
             None => TypeVarSet::None,
@@ -2438,7 +2433,7 @@ impl<'db> Signature<'db> {
     /// implementation.
     pub(crate) fn non_generic_implementation_parameters_consistency_with(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         overload: &Self,
     ) -> ParameterConsistency<'db> {
@@ -2477,7 +2472,7 @@ impl<'db> Signature<'db> {
     /// implementation return type, and the relation error context if it is not.
     pub(crate) fn non_generic_implementation_return_type_consistency_with(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         overload: &Self,
     ) -> ReturnTypeConsistency<'db> {
@@ -2570,7 +2565,7 @@ impl<'db> Signature<'db> {
 impl<'db> VarianceInferable<'db> for &Signature<'db> {
     fn variance_of(
         self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -2621,7 +2616,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// `None` and callers should fall back to legacy per-overload relation checks.
     fn try_unary_overload_aggregate_relation(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source_signatures: &[Signature<'db>],
         target_signature: &Signature<'db>,
     ) -> Option<ConstraintSet<'db, 'c>> {
@@ -2699,7 +2694,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     pub(super) fn check_callable_signature_pair(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: &CallableSignature<'db>,
         target: &CallableSignature<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -2711,7 +2706,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// identity when the solver re-derives the capture after a return type substitution.
     fn paramspec_capture(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         signatures: &[Signature<'db>],
         other: &[Signature<'db>],
     ) -> Option<TypeVarFreshening<'db>> {
@@ -2733,7 +2728,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// fresh identities so a same-source variable in the caller remains fixed.
     fn freshen_for_paramspec_match(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         overloads: &[Signature<'db>],
         other: &[Signature<'db>],
         inferable: &mut TypeVarSet<'db>,
@@ -2791,7 +2786,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// types.
     fn check_callable_signature_pair_inner(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source_overloads: &[Signature<'db>],
         target_overloads: &[Signature<'db>],
     ) -> ConstraintSet<'db, 'c> {
@@ -2860,7 +2855,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_callable_overloads(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source_overloads: &[Signature<'db>],
         target_overloads: &[Signature<'db>],
         match_paramspecs: bool,
@@ -3022,7 +3017,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// Implementation of subtyping and assignability for signature.
     fn check_signature_pair(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: &Signature<'db>,
         target: &Signature<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -3201,7 +3196,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_paramspec_equivalence(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: BoundTypeVarInstance<'db>,
         target: BoundTypeVarInstance<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -3225,7 +3220,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_signature_return_pair(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: &Signature<'db>,
         target: &Signature<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -3242,7 +3237,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// avoids choosing between `S` and `T` independently for every member of `L`.
     fn simplify_invariant_return(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: &Signature<'db>,
         target: &Signature<'db>,
     ) -> Option<(Type<'db>, Type<'db>)> {
@@ -3278,7 +3273,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_paramspec_return_pair(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: &Signature<'db>,
         target: &Signature<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -3312,7 +3307,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_signature_pair_inner(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         source: &Signature<'db>,
         target: &Signature<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -5079,7 +5074,7 @@ impl<'db> Parameters<'db> {
     /// synthesizing keyword-only parameters for the unpacked keys and a possible trailing
     /// `**kwargs` parameter for explicit extra items or an open `TypedDict`.
     pub(crate) fn from_annotation(
-        db: &'db QueryDb,
+        db: &'db Db,
         parameters: impl IntoIterator<Item = Parameter<'db>>,
     ) -> Self {
         let parameters = parameters.into_iter();
@@ -5097,7 +5092,7 @@ impl<'db> Parameters<'db> {
     }
 
     fn push_unpacked_typed_dict(
-        db: &'db QueryDb,
+        db: &'db Db,
         value: &mut Vec<Parameter<'db>>,
         parameter: &Parameter<'db>,
         unpacked_typed_dict: TypedDictType<'db>,
@@ -5136,7 +5131,7 @@ impl<'db> Parameters<'db> {
         }
     }
 
-    fn from_normalized(db: &'db QueryDb, value: Vec<Parameter<'db>>) -> Self {
+    fn from_normalized(db: &'db Db, value: Vec<Parameter<'db>>) -> Self {
         let mut kind = ParametersKind::Standard;
 
         let variadic_param = value
@@ -5386,7 +5381,7 @@ impl<'db> Parameters<'db> {
         }))
     }
 
-    fn has_unrestricted_variadics(&self, db: &'db QueryDb) -> bool {
+    fn has_unrestricted_variadics(&self, db: &'db Db) -> bool {
         let is_object = |(_, parameter): (usize, &Parameter<'db>)| {
             parameter
                 .annotated_type()
@@ -5484,7 +5479,7 @@ impl<'db> Parameters<'db> {
         )
     }
 
-    pub(crate) fn paramspec(db: &'db QueryDb, typevar: BoundTypeVarInstance<'db>) -> Self {
+    pub(crate) fn paramspec(db: &'db Db, typevar: BoundTypeVarInstance<'db>) -> Self {
         Self::new(
             [
                 Parameter::variadic(Name::new_static("args")).with_annotated_type(Type::TypeVar(
@@ -5505,7 +5500,7 @@ impl<'db> Parameters<'db> {
     /// - `(<prefix_params>, /, *args: Any, **kwargs: Any)` for the gradual form, or
     /// - `(<prefix_params>, /, *args: P.args, **kwargs: P.kwargs)` for the `ParamSpec` form.
     pub(crate) fn concatenate(
-        db: &'db QueryDb,
+        db: &'db Db,
         mut prefix_params: Vec<Parameter<'db>>,
         concatenate_tail: ConcatenateTail<'db>,
     ) -> Self {
@@ -5575,7 +5570,7 @@ impl<'db> Parameters<'db> {
     }
 
     fn from_parameters(
-        db: &'db QueryDb,
+        db: &'db Db,
         index: &SemanticIndex<'db>,
         parameters: &ast::Parameters,
         has_implicitly_positional_first_parameter: bool,
@@ -5695,7 +5690,7 @@ impl<'db> Parameters<'db> {
 
     fn apply_type_mapping_impl<'a>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -5787,7 +5782,7 @@ impl<'db> Parameters<'db> {
     /// The returned bindings represent `P` itself, with the `args` or `kwargs` component removed.
     fn paramspec_component_bindings(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
     ) -> impl Iterator<Item = BoundTypeVarInstance<'db>> + '_ {
         self.iter()
             .filter(|parameter| parameter.is_variadic() || parameter.is_keyword_variadic())
@@ -5861,7 +5856,7 @@ impl<'db> Parameters<'db> {
     }
 
     /// Moves required suffix elements that match a homogeneous variadic into its prefix.
-    fn with_homogeneous_variadic_suffix_in_prefix(self, db: &'db QueryDb) -> Self {
+    fn with_homogeneous_variadic_suffix_in_prefix(self, db: &'db Db) -> Self {
         let Some((variadic_index, variadic)) = self.variadic() else {
             return self;
         };
@@ -5903,7 +5898,7 @@ impl<'db> Parameters<'db> {
     ///
     /// def callback(*args: Unpack[tuple[int, str]]) -> None: ...
     /// ```
-    fn expand_starred_variadic_annotations(&self, db: &'db QueryDb) -> Self {
+    fn expand_starred_variadic_annotations(&self, db: &'db Db) -> Self {
         if !self
             .data
             .value
@@ -5969,7 +5964,7 @@ impl<'db> Parameters<'db> {
     }
 
     /// Expands adjacent `P.args`/`P.kwargs` placeholders into their mapped parameters.
-    fn expand_paramspec_variadics(&self, db: &'db QueryDb) -> Self {
+    fn expand_paramspec_variadics(&self, db: &'db Db) -> Self {
         let mut variadic_index = None;
         let mut paramspec_callable = None;
 
@@ -6265,7 +6260,7 @@ impl<'db> Parameter<'db> {
 
     fn apply_type_mapping_impl<'a>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -6289,7 +6284,7 @@ impl<'db> Parameter<'db> {
 
     fn cycle_normalized(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         previous: &Self,
         cycle: &salsa::Cycle,
@@ -6312,7 +6307,7 @@ impl<'db> Parameter<'db> {
 
     fn recursive_type_normalized_impl(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -6359,7 +6354,7 @@ impl<'db> Parameter<'db> {
     }
 
     fn from_node_and_kind(
-        db: &'db QueryDb,
+        db: &'db Db,
         index: &SemanticIndex<'db>,
         infer_annotation: &impl Fn(&ast::Expr) -> (Type<'db>, TypeExpressionFlags),
         parameter: &ast::Parameter,
@@ -6446,7 +6441,7 @@ impl<'db> Parameter<'db> {
         }
     }
 
-    fn unpacked_typed_dict(&self, db: &'db QueryDb) -> Option<TypedDictType<'db>> {
+    fn unpacked_typed_dict(&self, db: &'db Db) -> Option<TypedDictType<'db>> {
         (self.is_keyword_variadic()
             && matches!(
                 self.annotation_kind,
@@ -6530,7 +6525,7 @@ impl<'db> Parameter<'db> {
 
     /// Infer the default-value type only when its value is needed, such as for display or a
     /// dataclass field specifier. Callable compatibility only needs [`Self::has_default`].
-    pub(crate) fn default_type(&self, db: &'db QueryDb) -> Option<Type<'db>> {
+    pub(crate) fn default_type(&self, db: &'db Db) -> Option<Type<'db>> {
         self.default().map(|default| default.ty(db))
     }
 
@@ -6567,7 +6562,7 @@ pub enum ParameterDefault<'db> {
 }
 
 impl<'db> ParameterDefault<'db> {
-    fn ty(self, db: &'db QueryDb) -> Type<'db> {
+    fn ty(self, db: &'db Db) -> Type<'db> {
         match self {
             Self::Inferred(ty) => ty,
             Self::Deferred(parameter) => parameter_default_type(db, parameter),
@@ -6599,7 +6594,7 @@ impl<'db> ParameterDefault<'db> {
     },
     heap_size=ruff_memory_usage::heap_size
 )]
-fn parameter_default_type<'db>(db: &'db QueryDb, parameter: Definition<'db>) -> Type<'db> {
+fn parameter_default_type<'db>(db: &'db Db, parameter: Definition<'db>) -> Type<'db> {
     let DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(node)) =
         parameter.kind(db)
     else {
@@ -6663,7 +6658,7 @@ pub enum ParameterKind<'db> {
 impl<'db> ParameterKind<'db> {
     #[expect(clippy::ref_option)]
     fn cycle_normalized_default(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         current: &Option<ParameterDefault<'db>>,
         previous: &Option<ParameterDefault<'db>>,
@@ -6679,7 +6674,7 @@ impl<'db> ParameterKind<'db> {
 
     fn cycle_normalized(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         previous: &Self,
         cycle: &salsa::Cycle,
@@ -6742,7 +6737,7 @@ impl<'db> ParameterKind<'db> {
 
     fn apply_type_mapping_impl<'a>(
         &self,
-        db: &'db QueryDb,
+        db: &'db Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -6798,11 +6793,7 @@ mod tests {
     }
 
     #[track_caller]
-    fn assert_params<'db>(
-        db: &'db ruff_db::QueryDb,
-        signature: &Signature<'db>,
-        expected: &[Parameter<'db>],
-    ) {
+    fn assert_params<'db>(db: &'db Db, signature: &Signature<'db>, expected: &[Parameter<'db>]) {
         let without_definition = |parameter: &Parameter<'db>| {
             parameter
                 .clone()

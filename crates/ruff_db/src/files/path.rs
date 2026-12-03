@@ -1,3 +1,4 @@
+use crate::Db;
 use crate::files::{File, system_path_to_file, vendored_path_to_file};
 use crate::system::{SystemPath, SystemPathBuf, SystemVirtualPath, SystemVirtualPathBuf};
 use crate::vendored::{VendoredPath, VendoredPathBuf};
@@ -83,7 +84,7 @@ impl FilePath {
     /// See [`system_path_to_file`] or [`vendored_path_to_file`] if you always have either a file
     /// system or vendored path.
     #[inline]
-    pub fn to_file(&self, db: &crate::QueryDb) -> Option<File> {
+    pub fn to_file(&self, db: &Db) -> Option<File> {
         match self {
             FilePath::System(path) => system_path_to_file(db, path).ok(),
             FilePath::Vendored(path) => vendored_path_to_file(db, path).ok(),

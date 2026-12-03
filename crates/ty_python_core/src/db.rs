@@ -1,146 +1,150 @@
 use ruff_db::files::File;
+use rustc_hash::FxHashSet;
+use salsa::Setter;
 use ty_module_resolver::Db as ModuleResolverDb;
 
 #[cfg(any(test, feature = "testing"))]
 use crate::program::{Program, ProgramSettings};
 
 /// Database giving access to semantic information about a Python program.
-pub trait Db: ModuleResolverDb {
-    /// Whether indexing and type inference should collect diagnostics for this file.
-    /// An editor can collect diagnostics for closed files and report them when opened.
-    fn should_check_file(&self, file: File) -> bool;
+#[salsa::db]
+#[derive(Clone)]
+pub struct Db {
+    source: ModuleResolverDb,
+    should_check_file: fn(&Db, File) -> bool,
+    open_files: OpenFiles,
 }
 
-impl Db for ruff_db::QueryDb {
-    fn should_check_file(&self, file: File) -> bool {
-        self.view::<dyn Db>(|v| v.core).should_check_file(file)
+#[salsa::input(heap_size=ruff_memory_usage::heap_size)]
+struct OpenFiles {
+    #[returns(ref)]
+    files: FxHashSet<File>,
+}
+
+impl Db {
+    pub fn new(source: ModuleResolverDb, should_check_file: fn(&Db, File) -> bool) -> Self {
+        let open_files = OpenFiles::new(&source, FxHashSet::default());
+        Self {
+            source,
+            should_check_file,
+            open_files,
+        }
+    }
+
+    pub fn open_files(&self) -> &FxHashSet<File> {
+        self.open_files.files(self)
+    }
+
+    pub fn replace_open_files(&mut self, files: FxHashSet<File>) -> FxHashSet<File> {
+        self.open_files.set_files(self).to(files)
+    }
+
+    pub fn freeze_open_files(&mut self) {
+        self.open_files
+            .set_files(self)
+            .with_durability(salsa::Durability::NEVER_CHANGE)
+            .to(FxHashSet::default());
+    }
+
+    pub fn is_open_file(&self, file: File) -> bool {
+        // Backdate files whose open state didn't change.
+        #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
+        fn is_open_file(db: &Db, file: File) -> bool {
+            db.open_files().contains(&file)
+        }
+        is_open_file(self, file)
+    }
+
+    /// Whether indexing and type inference should collect diagnostics for this file.
+    pub fn should_check_file(&self, file: File) -> bool {
+        (self.should_check_file)(self, file)
+    }
+
+    pub fn forget_storage_on_exit(self) {
+        self.source.forget_storage_on_exit();
     }
 }
 
 #[cfg(any(test, feature = "testing"))]
-pub trait TestProgramDb: Db {
-    fn program_settings(&self) -> &ProgramSettings;
+#[salsa::input(singleton, heap_size=ruff_memory_usage::heap_size)]
+struct TestProgram {
+    #[returns(ref)]
+    pub settings: ProgramSettings,
+}
 
-    // Salsa-cached because interning a program requires hashing all search paths.
-    fn program(&self) -> Program<'_>
-    where
-        Self: Sized + std::ops::Deref<Target = ruff_db::QueryDb>,
-    {
+#[cfg(any(test, feature = "testing"))]
+impl Db {
+    pub fn for_tests(source: ModuleResolverDb, settings: ProgramSettings) -> Self {
+        TestProgram::new(&source, settings);
+        Self::new(source, |db, file| !file.path(db).is_vendored_path())
+    }
+
+    pub fn set_program_settings(&mut self, settings: ProgramSettings) {
+        TestProgram::get(self).set_settings(self).to(settings);
+    }
+
+    pub fn program_settings(&self) -> &ProgramSettings {
+        TestProgram::get(self).settings(self)
+    }
+
+    pub fn program(&self) -> Program<'_> {
         #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-        fn program_inner(db: &ruff_db::QueryDb) -> Program<'_> {
-            Program::from_settings(
-                db,
-                db.view::<dyn TestProgramDb>(|v| v.test_program)
-                    .program_settings(),
-            )
+        fn program_inner(db: &Db) -> Program<'_> {
+            Program::from_settings(db, db.program_settings())
         }
-
         program_inner(self)
     }
 }
-
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
     use anyhow::Context;
 
-    use ruff_db::Db as SourceDb;
-    use ruff_db::files::{File, Files};
     use ruff_db::system::{
-        DbWithTestSystem, DbWithWritableSystem as _, System, SystemPath, SystemPathBuf, TestSystem,
+        DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf, TestSystem,
     };
-    use ruff_db::vendored::VendoredFileSystem;
+
     use ruff_python_ast::PythonVersion;
-    use ty_module_resolver::{Db as ModuleResolverDb, FallibleStrategy, SearchPathSettings};
+    use ty_module_resolver::{FallibleStrategy, SearchPathSettings};
     use ty_site_packages::{PythonVersionSource, PythonVersionWithSource};
 
     use crate::platform::PythonPlatform;
     use crate::program::ProgramSettings;
 
-    use super::{Db, TestProgramDb};
-
     type Events = Arc<Mutex<Vec<salsa::Event>>>;
 
     #[salsa::db]
-    #[derive(Clone, ref_cast::RefCast)]
-    pub(crate) struct TestDb {
-        db: ruff_db::QueryDb,
-    }
     #[derive(Clone)]
-    struct TestDbState {
-        files: Files,
-        system: TestSystem,
-        vendored: VendoredFileSystem,
-        program_settings: ProgramSettings,
+    pub(crate) struct TestDb {
+        base: crate::Db,
     }
-    ruff_db::query_database!(
-        TestDb,
-        TestDbState,
-        core = crate::Db,
-        test_program = TestProgramDb
-    );
 
     impl TestDb {
         fn new() -> Self {
             let events = Events::default();
             let vendored = ty_vendored::file_system().clone();
             let program_settings = ProgramSettings::empty(&vendored);
-            Self::from_state(
-                salsa::Storage::new(Some(Box::new({
-                    move |event| {
-                        tracing::trace!("event: {event:?}");
-                        let mut events = events.lock().unwrap();
-                        events.push(event);
-                    }
-                }))),
-                TestDbState {
-                    system: TestSystem::default(),
-                    vendored,
-                    files: Files::default(),
+            Self {
+                base: crate::Db::for_tests(
+                    ruff_db::Db::new(
+                        salsa::Storage::new(Some(Box::new({
+                            move |event| {
+                                tracing::trace!("event: {event:?}");
+                                let mut events = events.lock().unwrap();
+                                events.push(event);
+                            }
+                        }))),
+                        TestSystem::default(),
+                        vendored,
+                    ),
                     program_settings,
-                },
-            )
+                ),
+            }
         }
     }
 
-    impl DbWithTestSystem for TestDb {
-        fn test_system(&self) -> &TestSystem {
-            &self.data().system
-        }
-
-        fn test_system_mut(&mut self) -> &mut TestSystem {
-            &mut self.data_mut().system
-        }
-    }
-
-    impl SourceDb for TestDb {
-        fn vendored(&self) -> &VendoredFileSystem {
-            &self.data().vendored
-        }
-
-        fn system(&self) -> &dyn System {
-            &self.data().system
-        }
-
-        fn files(&self) -> &Files {
-            &self.data().files
-        }
-    }
-
-    impl Db for TestDb {
-        fn should_check_file(&self, file: File) -> bool {
-            !file.path(self).is_vendored_path()
-        }
-    }
-
-    impl ModuleResolverDb for TestDb {}
-
-    impl TestProgramDb for TestDb {
-        fn program_settings(&self) -> &ProgramSettings {
-            &self.data().program_settings
-        }
-    }
+    impl DbWithTestSystem for TestDb {}
 
     pub(crate) struct TestDbBuilder<'a> {
         /// Target Python version
@@ -190,7 +194,7 @@ pub(crate) mod tests {
                     .context("Invalid search path settings")?,
             };
             program_settings.search_paths.try_register_static_roots(&db);
-            db.data_mut().program_settings = program_settings;
+            db.set_program_settings(program_settings);
 
             Ok(db)
         }

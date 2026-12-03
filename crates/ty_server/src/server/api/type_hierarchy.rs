@@ -1,5 +1,5 @@
 use lsp_types::{SymbolKind, TypeHierarchyItem};
-use ty_project::{ProjectDatabase, SemanticDb as _};
+use ty_project::ProjectDatabase;
 
 use crate::PositionEncoding;
 use crate::document::{ToRangeExt, resolve_file_uri_range};

@@ -40,10 +40,9 @@ use crate::types::{
 };
 use crate::types::{KnownInstanceType, MemberLookupPolicy, TypeVarKind, TypedDictType, UnionType};
 use crate::{
-    DisplaySettings, FxIndexMap, ProgramEnvironment, SemanticModel, declare_lint, stylist,
+    Db, DisplaySettings, FxIndexMap, ProgramEnvironment, SemanticModel, declare_lint, stylist,
 };
 use itertools::Itertools;
-use ruff_db::QueryDb;
 use ruff_db::source::source_text;
 use ruff_db::{
     diagnostic::{Annotation, Diagnostic, LintName, Span, SubDiagnostic, SubDiagnosticSeverity},
@@ -2048,7 +2047,7 @@ pub(super) fn report_slice_step_size_zero(context: &InferContext, node: AnyNodeR
 // We avoid emitting invalid assignment diagnostic for literal assignments to a `TypedDict`, as
 // they can only occur if we already failed to validate the dict (and emitted some diagnostic).
 pub(crate) fn is_invalid_typed_dict_literal<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     target_ty: Type<'db>,
     source: AnyNodeRef<'_>,
@@ -2061,7 +2060,7 @@ pub(crate) fn is_invalid_typed_dict_literal<'db>(
 }
 
 pub(super) fn note_numbers_module_not_supported<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     diag: &mut Diagnostic,
     target_ty: Type<'db>,
@@ -2100,7 +2099,7 @@ pub(super) fn note_numbers_module_not_supported<'db>(
 
 fn covariant_supertype_hint<'db>(
     class: StaticClassLiteral<'db>,
-    db: &'db QueryDb,
+    db: &'db Db,
     mismatched_invariant_parameters: &[usize],
 ) -> Option<&'static str> {
     match (class.known(db), mismatched_invariant_parameters) {
@@ -2129,7 +2128,7 @@ fn covariant_supertype_hint<'db>(
 /// Add a diagnostic hint for cases like an invalid `list[bool]` to `list[int]` assignment,
 /// that fails due to invariance.
 pub(super) fn add_invariant_generic_hints<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     diag: &mut Diagnostic,
     expected_ty: Type<'db>,
@@ -3924,7 +3923,7 @@ impl<'db> IncompatibleBases<'db> {
     }
 
     /// List the problematic class bases in a human-readable format.
-    fn describe_problematic_class_bases(&self, db: &QueryDb) -> String {
+    fn describe_problematic_class_bases(&self, db: &Db) -> String {
         let bad_base_names = self.0.values().map(|info| info.originating_base.name(db));
 
         format_enumeration(bad_base_names)
@@ -3938,7 +3937,7 @@ impl<'db> IncompatibleBases<'db> {
     /// This method therefore removes any entry in `self` that is a superclass of one or more
     /// other entries also contained in `self`, keeping only the most-derived entries. If more
     /// than one entry remains, no remaining entry is a subclass of another, so they conflict.
-    pub(super) fn remove_redundant_entries(&mut self, db: &'db QueryDb) {
+    pub(super) fn remove_redundant_entries(&mut self, db: &'db Db) {
         self.0 = self
             .0
             .iter()
@@ -4328,7 +4327,7 @@ pub(crate) fn report_match_pattern_against_typed_dict<T: Ranged>(
 }
 
 fn add_non_runtime_checkable_protocol_context<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     diagnostic: &mut LintDiagnosticGuard<'db, '_>,
     protocol: ProtocolClass,
 ) {
@@ -4438,7 +4437,7 @@ pub(crate) fn report_attempted_instantiation_of_abstract_class<'db>(
 }
 
 pub(super) fn abstract_method_span<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     function: FunctionType<'db>,
     policy: AbstractMethodAnnotationPolicy,
 ) -> Span {
@@ -4483,11 +4482,7 @@ pub(crate) fn report_undeclared_protocol_member(
     /// We want to avoid suggesting an annotation for e.g. `x = None`,
     /// because the user almost certainly doesn't want to write `x: None = None`.
     /// We also want to avoid suggesting invalid syntax such as `x: <class 'int'> = int`.
-    fn should_give_hint<'db>(
-        db: &'db QueryDb,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-    ) -> bool {
+    fn should_give_hint<'db>(db: &'db Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> bool {
         let class = match ty {
             Type::ProtocolInstance(protocol) if protocol.class_origin(db).is_some() => return true,
             Type::SubclassOf(subclass_of) => match subclass_of.subclass_of() {
@@ -4588,7 +4583,7 @@ pub(crate) fn report_undeclared_protocol_attribute(
 
 fn add_undeclared_protocol_member_context(
     diagnostic: &mut Diagnostic,
-    db: &QueryDb,
+    db: &Db,
     protocol_class: ProtocolClass,
     symbol_name: &str,
     ambiguity_message: &'static str,
@@ -6376,7 +6371,7 @@ pub(super) fn report_invalid_total_ordering_call(
 ///
 /// The function returns `true` if a hint was added, `false` otherwise.
 pub(super) fn hint_if_stdlib_submodule_exists_on_other_versions(
-    db: &QueryDb,
+    db: &Db,
     file: File,
     env: &ProgramEnvironment<'_>,
     diagnostic: &mut Diagnostic,
@@ -6425,7 +6420,7 @@ pub(super) fn hint_if_stdlib_submodule_exists_on_other_versions(
 /// Python versions, we add a hint to the diagnostic that the user may have
 /// misconfigured their Python version.
 pub(super) fn hint_if_stdlib_attribute_exists_on_other_versions(
-    db: &QueryDb,
+    db: &Db,
     source_file: ProgramFile<'_>,
     mut diagnostic: LintDiagnosticGuard,
     value_type: Type,

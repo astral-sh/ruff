@@ -68,19 +68,68 @@ pub fn set_program_version(version: String) -> Result<(), String> {
 ///
 /// This is useful for short-lived database users that don't need to evict query results across
 /// revisions.
-pub fn disable_eviction(db: &mut crate::QueryDb) {
+pub fn disable_eviction(db: &mut Db) {
     parsed::disable_eviction(db);
 }
 
 /// Most basic database that gives access to files, the host system, source code, and parsed AST.
-pub trait Db: salsa::Database + salsa::InheritsDb<QueryDb> {
-    fn vendored(&self) -> &VendoredFileSystem;
-    fn system(&self) -> &dyn System;
-    fn files(&self) -> &Files;
+#[salsa::db]
+#[derive(Clone)]
+pub struct Db {
+    storage: salsa::Storage,
+    files: Files,
+    vendored: VendoredFileSystem,
+    system: Option<std::sync::Arc<dyn System + std::panic::RefUnwindSafe>>,
 }
 
-mod query_db;
-pub use query_db::{QueryDb, Views};
+impl Db {
+    pub fn new(
+        storage: salsa::Storage,
+        system: impl System + std::panic::RefUnwindSafe + 'static,
+        vendored: VendoredFileSystem,
+    ) -> Self {
+        Self {
+            storage,
+            files: Files::default(),
+            vendored,
+            system: Some(std::sync::Arc::new(system)),
+        }
+    }
+
+    pub fn files(&self) -> &Files {
+        &self.files
+    }
+
+    pub fn vendored(&self) -> &VendoredFileSystem {
+        &self.vendored
+    }
+
+    pub fn system(&self) -> &dyn System {
+        self.system.as_deref().unwrap()
+    }
+
+    /// Cancels outstanding queries and waits for all other handles to be dropped.
+    pub fn system_mut(&mut self) -> &mut dyn System {
+        self.storage.trigger_cancellation();
+        std::sync::Arc::get_mut(self.system.as_mut().unwrap())
+            .expect("all other handles were dropped")
+    }
+
+    pub fn freeze_files(&mut self) {
+        self.files.freeze();
+    }
+
+    pub fn forget_storage_on_exit(mut self) {
+        std::mem::forget(std::mem::take(&mut self.storage));
+    }
+}
+
+impl Drop for Db {
+    fn drop(&mut self) {
+        // Release the system before dropping storage wakes a writer in system_mut.
+        self.system.take();
+    }
+}
 
 static MAX_PARALLELISM: OnceLock<NonZeroUsize> = OnceLock::new();
 
@@ -131,10 +180,8 @@ pub trait RustDoc {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use crate::Db;
-    use crate::files::Files;
+    use crate::system::DbWithTestSystem;
     use crate::system::TestSystem;
-    use crate::system::{DbWithTestSystem, System};
     use crate::vendored::VendoredFileSystem;
 
     type Events = Arc<Mutex<Vec<salsa::Event>>>;
@@ -143,49 +190,48 @@ mod tests {
     ///
     /// Uses an in memory filesystem and it stubs out the vendored files by default.
     #[salsa::db]
-    #[derive(Clone, ref_cast::RefCast)]
+    #[derive(Clone)]
     pub(crate) struct TestDb {
-        db: crate::QueryDb,
-    }
-    #[derive(Default, Clone)]
-    struct TestDbState {
-        files: Files,
-        system: TestSystem,
-        vendored: VendoredFileSystem,
+        base: crate::Db,
         events: Events,
     }
-    crate::query_database!(TestDb, TestDbState);
     impl Default for TestDb {
         fn default() -> Self {
-            Self::from_state(Default::default(), Default::default())
+            Self {
+                events: Default::default(),
+                base: crate::Db::new(
+                    salsa::Storage::default(),
+                    TestSystem::default(),
+                    VendoredFileSystem::default(),
+                ),
+            }
         }
     }
 
     impl TestDb {
         pub(crate) fn new() -> Self {
             let events = Events::default();
-            Self::from_state(
-                salsa::Storage::new(Some(Box::new({
-                    let events = events.clone();
-                    move |event| {
-                        tracing::trace!("event: {:?}", event);
-                        let mut events = events.lock().unwrap();
-                        events.push(event);
-                    }
-                }))),
-                TestDbState {
-                    system: TestSystem::default(),
-                    vendored: VendoredFileSystem::default(),
-                    events,
-                    files: Files::default(),
-                },
-            )
+            Self {
+                base: crate::Db::new(
+                    salsa::Storage::new(Some(Box::new({
+                        let events = events.clone();
+                        move |event| {
+                            tracing::trace!("event: {:?}", event);
+                            let mut events = events.lock().unwrap();
+                            events.push(event);
+                        }
+                    }))),
+                    TestSystem::default(),
+                    VendoredFileSystem::default(),
+                ),
+                events,
+            }
         }
 
         /// Empties the internal store of salsa events that have been emitted,
         /// and returns them as a `Vec` (equivalent to [`std::mem::take`]).
         pub(crate) fn take_salsa_events(&mut self) -> Vec<salsa::Event> {
-            let mut events = self.data().events.lock().unwrap();
+            let mut events = self.events.lock().unwrap();
 
             std::mem::take(&mut *events)
         }
@@ -196,31 +242,9 @@ mod tests {
         }
 
         pub(crate) fn with_vendored(&mut self, vendored_file_system: VendoredFileSystem) {
-            self.data_mut().vendored = vendored_file_system;
+            self.vendored = vendored_file_system;
         }
     }
 
-    impl Db for TestDb {
-        fn vendored(&self) -> &VendoredFileSystem {
-            &self.data().vendored
-        }
-
-        fn system(&self) -> &dyn System {
-            &self.data().system
-        }
-
-        fn files(&self) -> &Files {
-            &self.data().files
-        }
-    }
-
-    impl DbWithTestSystem for TestDb {
-        fn test_system(&self) -> &TestSystem {
-            &self.data().system
-        }
-
-        fn test_system_mut(&mut self) -> &mut TestSystem {
-            &mut self.data_mut().system
-        }
-    }
+    impl DbWithTestSystem for TestDb {}
 }

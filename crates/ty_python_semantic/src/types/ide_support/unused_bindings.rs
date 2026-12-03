@@ -1,8 +1,8 @@
+use crate::Db;
 use crate::reachability::is_reachable;
 use crate::types::function::FunctionDecorators;
 use crate::types::infer::function_known_decorator_flags;
 use get_size2::GetSize;
-use ruff_db::QueryDb;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
@@ -75,7 +75,7 @@ fn comprehension_named_expression_is_local(
 }
 
 fn function_scope_is_overload_declaration(
-    db: &QueryDb,
+    db: &Db,
     index: &SemanticIndex<'_>,
     file_scope_id: FileScopeId,
 ) -> bool {
@@ -102,7 +102,7 @@ pub struct UnusedBinding {
 /// without broader reference analysis. Bare local annotations (`x: int`) are also
 /// reported, but only if the symbol is neither bound nor used elsewhere in the scope.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
-pub fn unused_bindings(db: &QueryDb, file: ProgramFile<'_>) -> Box<[UnusedBinding]> {
+pub fn unused_bindings(db: &Db, file: ProgramFile<'_>) -> Box<[UnusedBinding]> {
     let source_file = file.file(db);
     let parsed = parsed_module(db, file.python_file(db)).load(db);
     let is_stub_file = source_file.is_stub(db);

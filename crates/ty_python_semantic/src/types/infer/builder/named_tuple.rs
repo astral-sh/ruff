@@ -1,18 +1,22 @@
-use crate::types::{
-    ClassLiteral, IntersectionType, KnownClass, KnownInstanceType, SpecialFormType, Type,
-    TypeContext, UnionType,
-    class::{DynamicNamedTupleAnchor, DynamicNamedTupleLiteral, NamedTupleField, NamedTupleSpec},
-    diagnostic::{
-        INVALID_ARGUMENT_TYPE, INVALID_NAMED_TUPLE, MISMATCHED_NAMEDTUPLE_NAME, MISSING_ARGUMENT,
-        PARAMETER_ALREADY_ASSIGNED, TOO_MANY_POSITIONAL_ARGUMENTS, UNKNOWN_ARGUMENT,
-        report_mismatched_type_name,
+use crate::{
+    Db,
+    types::{
+        ClassLiteral, IntersectionType, KnownClass, KnownInstanceType, SpecialFormType, Type,
+        TypeContext, UnionType,
+        class::{
+            DynamicNamedTupleAnchor, DynamicNamedTupleLiteral, NamedTupleField, NamedTupleSpec,
+        },
+        diagnostic::{
+            INVALID_ARGUMENT_TYPE, INVALID_NAMED_TUPLE, MISMATCHED_NAMEDTUPLE_NAME,
+            MISSING_ARGUMENT, PARAMETER_ALREADY_ASSIGNED, TOO_MANY_POSITIONAL_ARGUMENTS,
+            UNKNOWN_ARGUMENT, report_mismatched_type_name,
+        },
+        extract_fixed_length_iterable_element_types,
+        function::KnownFunction,
+        infer::TypeInferenceBuilder,
     },
-    extract_fixed_length_iterable_element_types,
-    function::KnownFunction,
-    infer::TypeInferenceBuilder,
 };
 use char_str::format_char;
-use ruff_db::QueryDb;
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::{self as ast, name::Name};
 use ruff_python_stdlib::{identifiers::is_identifier, keyword::is_keyword};
@@ -780,7 +784,7 @@ impl NamedTupleKind {
         matches!(self, Self::Typing)
     }
 
-    pub(super) fn from_type<'db>(db: &'db QueryDb, ty: Type<'db>) -> Option<Self> {
+    pub(super) fn from_type<'db>(db: &'db Db, ty: Type<'db>) -> Option<Self> {
         match ty {
             Type::SpecialForm(SpecialFormType::NamedTuple) => Some(NamedTupleKind::Typing),
             Type::FunctionLiteral(function) => function

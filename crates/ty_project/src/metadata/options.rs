@@ -1,11 +1,9 @@
-use crate::UseUv;
 use crate::glob::{ExcludeFilter, IncludeExcludeFilter, IncludeFilter, PortableGlobKind};
 use crate::metadata::pyproject::{ResolveRequiresPythonError, resolve_requires_python_lower_bound};
 use crate::metadata::python_version::SupportedPythonVersion;
 use crate::metadata::settings::{OverrideSettings, SrcSettings};
-use ruff_db::Db as _;
-use ruff_db::QueryDb;
-use ty_python_semantic::Db as _;
+use crate::{Db, UseUv};
+use ty_python_semantic::Db as SemanticDb;
 
 use super::settings::{Override, Settings, TerminalSettings};
 use crate::metadata::value::{RelativeGlobPattern, RelativePathBuf};
@@ -565,7 +563,7 @@ impl Options {
 
     pub(crate) fn to_settings<Strategy: MisconfigurationStrategy>(
         &self,
-        db: &QueryDb,
+        db: &SemanticDb,
         context: OptionsContext<'_>,
         strategy: &Strategy,
     ) -> Result<(Settings, Vec<OptionDiagnostic>), Strategy::Error<ToSettingsError>> {
@@ -643,7 +641,7 @@ impl Options {
     /// only its inline options need linting because the project already checked the shared sources.
     ///
     /// Checks that depend on the merged settings belong in [`Self::to_settings`].
-    pub(crate) fn lint_unmerged(&self, db: &QueryDb) -> Vec<OptionDiagnostic> {
+    pub(crate) fn lint_unmerged(&self, db: &SemanticDb) -> Vec<OptionDiagnostic> {
         let mut diagnostics = Vec::new();
         if let Some(rules) = &self.rules {
             rules.lint(db, &mut diagnostics);
@@ -662,7 +660,7 @@ impl Options {
 
     fn to_overrides_settings(
         &self,
-        db: &QueryDb,
+        db: &SemanticDb,
         project_root: &SystemPath,
         diagnostics: &mut Vec<OptionDiagnostic>,
     ) -> Result<Vec<Override>, Box<OptionDiagnostic>> {
@@ -777,7 +775,7 @@ pub enum ProgramSettingsDiagnostic {
 
 impl ProgramSettingsDiagnostic {
     /// Convert this program-settings diagnostic into a diagnostic that can be stored on a project.
-    pub fn into_diagnostic(self, db: &QueryDb) -> OptionDiagnostic {
+    pub fn into_diagnostic(self, db: &SemanticDb) -> OptionDiagnostic {
         match self {
             Self::UnsupportedInferredPythonVersion(python_version) => {
                 unsupported_inferred_python_version_diagnostic(db, &python_version)
@@ -788,7 +786,7 @@ impl ProgramSettingsDiagnostic {
 
 /// Construct an [`OptionDiagnostic`] to indicate that the inferred Python version is unsupported.
 fn unsupported_inferred_python_version_diagnostic(
-    db: &QueryDb,
+    db: &SemanticDb,
     python_version: &PythonVersionWithSource,
 ) -> OptionDiagnostic {
     let expected = SupportedPythonVersion::iter()
@@ -1307,7 +1305,7 @@ pub struct SrcOptions {
 impl SrcOptions {
     fn to_settings(
         &self,
-        db: &QueryDb,
+        db: &SemanticDb,
         project_root: &SystemPath,
         diagnostics: &mut Vec<OptionDiagnostic>,
     ) -> Result<SrcSettings, Box<OptionDiagnostic>> {
@@ -1362,7 +1360,7 @@ impl FromIterator<(RangedValue<String>, RangedValue<Level>)> for Rules {
 }
 
 impl Rules {
-    fn lint(&self, db: &QueryDb, diagnostics: &mut Vec<OptionDiagnostic>) {
+    fn lint(&self, db: &SemanticDb, diagnostics: &mut Vec<OptionDiagnostic>) {
         let registry = db.lint_registry();
         for name in self.inner.keys() {
             if name.as_str() == "all" {
@@ -1393,7 +1391,7 @@ impl Rules {
         }
     }
 
-    pub(crate) fn to_rule_selection(&self, db: &QueryDb) -> RuleSelection {
+    pub(crate) fn to_rule_selection(&self, db: &SemanticDb) -> RuleSelection {
         let registry = db.lint_registry();
 
         // Initialize the selection with the defaults
@@ -1461,7 +1459,7 @@ pub(crate) const DEFAULT_SRC_EXCLUDES: &[&str] = &[
 
 /// Helper function to build an include filter from patterns with proper error handling.
 fn build_include_filter(
-    db: &QueryDb,
+    db: &SemanticDb,
     project_root: &SystemPath,
     include_patterns: Option<&RangedValue<Vec<RelativeGlobPattern>>>,
     context: GlobFilterContext,
@@ -1547,7 +1545,7 @@ fn build_include_filter(
 
 /// Helper function to build an exclude filter from patterns with proper error handling.
 fn build_exclude_filter(
-    db: &QueryDb,
+    db: &SemanticDb,
     project_root: &SystemPath,
     exclude_patterns: Option<&RangedValue<Vec<RelativeGlobPattern>>>,
     default_patterns: &[&str],
@@ -1688,11 +1686,11 @@ impl OutputFormat {
     /// Display diagnostics in this output format.
     pub fn display<'a>(
         self,
-        db: &'a QueryDb,
+        db: &'a Db,
         config: &'a DisplayDiagnosticConfig,
         diagnostics: &'a [Diagnostic],
     ) -> impl Display + use<'a> {
-        let resolver: &QueryDb = db;
+        let resolver: &ruff_db::Db = db;
         fmt::from_fn(move |f| match self {
             Self::Full => FullRenderer::new(&resolver, config).render(f, diagnostics),
             Self::Concise => ConciseRenderer::new(&resolver, config).render(f, diagnostics),
@@ -1992,7 +1990,7 @@ pub struct AnalysisOptions {
 }
 
 impl AnalysisOptions {
-    fn lint_override(&self, db: &QueryDb, diagnostics: &mut Vec<OptionDiagnostic>) {
+    fn lint_override(&self, db: &SemanticDb, diagnostics: &mut Vec<OptionDiagnostic>) {
         let mut lint_patterns = |patterns: &[RangedValue<String>], name| {
             let mut builder = ModuleGlobSetBuilder::new();
             for pattern in patterns {
@@ -2017,7 +2015,7 @@ impl AnalysisOptions {
 
     pub(crate) fn to_settings(
         &self,
-        db: &QueryDb,
+        db: &SemanticDb,
         context: AnalysisOptionsContext,
         diagnostics: &mut Vec<OptionDiagnostic>,
     ) -> AnalysisSettings {
@@ -2092,7 +2090,7 @@ pub(crate) enum AnalysisOptionsContext {
 }
 
 fn build_module_glob_set(
-    db: &QueryDb,
+    db: &SemanticDb,
     patterns: &[RangedValue<String>],
     option_name: &str,
     context: AnalysisOptionsContext,
@@ -2280,7 +2278,7 @@ pub struct OverrideOptions {
 }
 
 impl OverrideOptions {
-    fn lint(db: &QueryDb, section: &RangedValue<Self>, diagnostics: &mut Vec<OptionDiagnostic>) {
+    fn lint(db: &SemanticDb, section: &RangedValue<Self>, diagnostics: &mut Vec<OptionDiagnostic>) {
         if let Some(rules) = &section.rules {
             rules.lint(db, diagnostics);
         }
@@ -2394,7 +2392,7 @@ impl OverrideOptions {
 
     fn to_override(
         &self,
-        db: &QueryDb,
+        db: &SemanticDb,
         project_root: &SystemPath,
         global_rules: Option<&Rules>,
         global_analysis: Option<&AnalysisOptions>,
@@ -2536,7 +2534,7 @@ pub struct ToSettingsError {
 }
 
 impl ToSettingsError {
-    pub(crate) fn pretty<'a>(&'a self, db: &'a QueryDb) -> impl fmt::Display + use<'a> {
+    pub(crate) fn pretty<'a>(&'a self, db: &'a Db) -> impl fmt::Display + use<'a> {
         fmt::from_fn(move |f| {
             let display_config = DisplayDiagnosticConfig::new("ty").color(self.color);
 
@@ -2667,7 +2665,7 @@ impl OptionDiagnostic {
     }
 
     fn invalid_module_glob(
-        db: &QueryDb,
+        db: &SemanticDb,
         glob: &RangedValue<String>,
         option_name: &str,
         error: ModuleGlobError,
@@ -2702,7 +2700,7 @@ impl OptionDiagnostic {
         OptionDiagnostic { annotation, ..self }
     }
 
-    fn at<T>(self, db: &QueryDb, value: &RangedValue<T>, label: Option<&'static str>) -> Self {
+    fn at<T>(self, db: &SemanticDb, value: &RangedValue<T>, label: Option<&'static str>) -> Self {
         let annotation = value.source().file(db).map(|file| {
             let annotation =
                 Annotation::primary(Span::from(file).with_optional_range(value.range()));
@@ -2717,7 +2715,7 @@ impl OptionDiagnostic {
 
     fn with_source_sub<T>(
         mut self,
-        db: &QueryDb,
+        db: &SemanticDb,
         value: &RangedValue<T>,
         value_label: &str,
         option_name: &str,

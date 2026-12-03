@@ -1,5 +1,4 @@
 use crate::ProgramEnvironment;
-use ruff_db::QueryDb;
 use ruff_db::{
     diagnostic::{Annotation, Diagnostic, Span, SubDiagnostic, SubDiagnosticSeverity},
     parsed::parsed_module,
@@ -8,14 +7,17 @@ use ruff_python_ast::{self as ast};
 use ruff_text_size::Ranged;
 use rustc_hash::FxHashSet;
 
-use crate::types::{
-    ClassType, StaticClassLiteral, Type, TypedDictType,
-    class::CodeGeneratorKind,
-    context::InferContext,
-    diagnostic::{
-        INVALID_TYPED_DICT_FIELD, INVALID_TYPED_DICT_HEADER, INVALID_TYPED_DICT_STATEMENT,
+use crate::{
+    Db,
+    types::{
+        ClassType, StaticClassLiteral, Type, TypedDictType,
+        class::CodeGeneratorKind,
+        context::InferContext,
+        diagnostic::{
+            INVALID_TYPED_DICT_FIELD, INVALID_TYPED_DICT_HEADER, INVALID_TYPED_DICT_STATEMENT,
+        },
+        typed_dict::{TypedDictField, TypedDictOpenness},
     },
-    typed_dict::{TypedDictField, TypedDictOpenness},
 };
 use ty_python_core::definition::Definition;
 
@@ -357,14 +359,14 @@ enum TypedDictFieldOverrideReason<'db> {
     MutableNotRequiredFieldMadeRequired,
     /// A read-only inherited field's new type is not assignable to the base type.
     ReadOnlyTypeNotAssignable {
-        db: &'db QueryDb,
+        db: &'db Db,
         env: ProgramEnvironment<'db>,
         child_ty: Type<'db>,
         base_ty: Type<'db>,
     },
     /// A mutable inherited field's new type is not mutually assignable with the base type.
     MutableTypeIncompatible {
-        db: &'db QueryDb,
+        db: &'db Db,
         env: ProgramEnvironment<'db>,
         child_ty: Type<'db>,
         base_ty: Type<'db>,
@@ -400,8 +402,8 @@ impl std::fmt::Display for TypedDictFieldOverrideReason<'_> {
             } => write!(
                 f,
                 "Inherited read-only field type `{}` is not assignable from `{}`",
-                base_ty.display(*db, env),
-                child_ty.display(*db, env),
+                base_ty.display(db, env),
+                child_ty.display(db, env),
             ),
             Self::MutableTypeIncompatible {
                 db,
@@ -411,8 +413,8 @@ impl std::fmt::Display for TypedDictFieldOverrideReason<'_> {
             } => write!(
                 f,
                 "Inherited mutable field type `{}` is incompatible with `{}`",
-                base_ty.display(*db, env),
-                child_ty.display(*db, env),
+                base_ty.display(db, env),
+                child_ty.display(db, env),
             ),
         }
     }
@@ -420,7 +422,7 @@ impl std::fmt::Display for TypedDictFieldOverrideReason<'_> {
 
 impl<'db> TypedDictFieldOverrideReason<'db> {
     fn from_fields(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         child_field: &TypedDictField<'db>,
         base_field: &TypedDictField<'db>,
@@ -528,7 +530,7 @@ fn report_typed_dict_field_override<'db>(
 }
 
 fn add_definition_subdiagnostic<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     diagnostic: &mut Diagnostic,
     definition: Option<Definition<'db>>,
     message: impl std::fmt::Display,

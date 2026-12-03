@@ -1,5 +1,5 @@
+use crate::Db;
 use crate::ProgramEnvironment;
-use ruff_db::QueryDb;
 use std::cell::{Cell, RefCell};
 use std::hash::Hash;
 
@@ -49,105 +49,97 @@ pub(crate) trait TypeVisitor<'db> {
     /// Notify the visitor that lazily-inferred type attributes were not visited.
     fn notify_skipped_lazy_type_attributes(&self) {}
 
-    fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>);
+    fn visit_type(&self, db: &'db Db, ty: Type<'db>);
 
-    fn visit_union_type(&self, db: &'db QueryDb, union: UnionType<'db>) {
+    fn visit_union_type(&self, db: &'db Db, union: UnionType<'db>) {
         walk_union(db, union, self);
     }
 
-    fn visit_intersection_type(&self, db: &'db QueryDb, intersection: IntersectionType<'db>) {
+    fn visit_intersection_type(&self, db: &'db Db, intersection: IntersectionType<'db>) {
         walk_intersection_type(db, intersection, self);
     }
 
-    fn visit_enum_complement_type(&self, db: &'db QueryDb, complement: EnumComplementType<'db>) {
+    fn visit_enum_complement_type(&self, db: &'db Db, complement: EnumComplementType<'db>) {
         for rest in complement.rest(db) {
             self.visit_type(db, *rest);
         }
     }
 
-    fn visit_callable_type(&self, db: &'db QueryDb, callable: CallableType<'db>) {
+    fn visit_callable_type(&self, db: &'db Db, callable: CallableType<'db>) {
         walk_callable_type(db, callable, self);
     }
 
-    fn visit_signature(&self, db: &'db QueryDb, signature: &super::Signature<'db>) {
+    fn visit_signature(&self, db: &'db Db, signature: &super::Signature<'db>) {
         super::walk_signature(db, signature, self);
     }
 
-    fn visit_property_instance_type(&self, db: &'db QueryDb, property: PropertyInstanceType<'db>) {
+    fn visit_property_instance_type(&self, db: &'db Db, property: PropertyInstanceType<'db>) {
         walk_property_instance_type(db, property, self);
     }
 
-    fn visit_slot_descriptor_type(&self, db: &'db QueryDb, descriptor: SlotDescriptorType<'db>) {
+    fn visit_slot_descriptor_type(&self, db: &'db Db, descriptor: SlotDescriptorType<'db>) {
         self.visit_type(db, descriptor.value_type(db));
     }
 
-    fn visit_typeis_type(&self, db: &'db QueryDb, type_is: TypeIsType<'db>) {
+    fn visit_typeis_type(&self, db: &'db Db, type_is: TypeIsType<'db>) {
         walk_typeis_type(db, type_is, self);
     }
 
-    fn visit_typeguard_type(&self, db: &'db QueryDb, type_is: TypeGuardType<'db>) {
+    fn visit_typeguard_type(&self, db: &'db Db, type_is: TypeGuardType<'db>) {
         walk_typeguard_type(db, type_is, self);
     }
 
-    fn visit_typeform_type(&self, db: &'db QueryDb, typeform: TypeFormType<'db>) {
+    fn visit_typeform_type(&self, db: &'db Db, typeform: TypeFormType<'db>) {
         walk_typeform_type(db, typeform, self);
     }
 
-    fn visit_subclass_of_type(&self, db: &'db QueryDb, subclass_of: SubclassOfType<'db>) {
+    fn visit_subclass_of_type(&self, db: &'db Db, subclass_of: SubclassOfType<'db>) {
         walk_subclass_of_type(db, subclass_of, self);
     }
 
-    fn visit_generic_alias_type(&self, db: &'db QueryDb, alias: GenericAlias<'db>) {
+    fn visit_generic_alias_type(&self, db: &'db Db, alias: GenericAlias<'db>) {
         walk_generic_alias(db, alias, self);
     }
 
-    fn visit_function_type(&self, db: &'db QueryDb, function: FunctionType<'db>) {
+    fn visit_function_type(&self, db: &'db Db, function: FunctionType<'db>) {
         walk_function_type(db, function, self);
     }
 
-    fn visit_bound_method_type(&self, db: &'db QueryDb, method: BoundMethodType<'db>) {
+    fn visit_bound_method_type(&self, db: &'db Db, method: BoundMethodType<'db>) {
         walk_bound_method_type(db, method, self);
     }
 
-    fn visit_bound_super_type(&self, db: &'db QueryDb, bound_super: BoundSuperType<'db>) {
+    fn visit_bound_super_type(&self, db: &'db Db, bound_super: BoundSuperType<'db>) {
         walk_bound_super_type(db, bound_super, self);
     }
 
-    fn visit_nominal_instance_type(&self, db: &'db QueryDb, nominal: NominalInstanceType<'db>) {
+    fn visit_nominal_instance_type(&self, db: &'db Db, nominal: NominalInstanceType<'db>) {
         walk_nominal_instance_type(db, nominal, self);
     }
 
-    fn visit_bound_type_var_type(
-        &self,
-        db: &'db QueryDb,
-        bound_typevar: BoundTypeVarInstance<'db>,
-    ) {
+    fn visit_bound_type_var_type(&self, db: &'db Db, bound_typevar: BoundTypeVarInstance<'db>) {
         walk_bound_type_var_type(db, bound_typevar, self);
     }
 
-    fn visit_type_var_type(&self, db: &'db QueryDb, typevar: TypeVarInstance<'db>) {
+    fn visit_type_var_type(&self, db: &'db Db, typevar: TypeVarInstance<'db>) {
         walk_type_var_type(db, typevar, self);
     }
 
-    fn visit_protocol_instance_type(&self, db: &'db QueryDb, protocol: ProtocolInstanceType<'db>) {
+    fn visit_protocol_instance_type(&self, db: &'db Db, protocol: ProtocolInstanceType<'db>) {
         walk_protocol_instance_type(db, protocol, self);
     }
 
-    fn visit_method_wrapper_type(
-        &self,
-        db: &'db QueryDb,
-        method_wrapper: KnownBoundMethodType<'db>,
-    ) {
+    fn visit_method_wrapper_type(&self, db: &'db Db, method_wrapper: KnownBoundMethodType<'db>) {
         walk_method_wrapper_type(db, method_wrapper, self);
     }
 
-    fn visit_known_instance_type(&self, db: &'db QueryDb, known_instance: KnownInstanceType<'db>) {
+    fn visit_known_instance_type(&self, db: &'db Db, known_instance: KnownInstanceType<'db>) {
         walk_known_instance_type(db, known_instance, self);
     }
 
     /// Visit an alias used as a value, such as `Box[T]` in `values = [Box[T]]`.
     /// Its specialization arguments are available without evaluating its lazy `__value__`.
-    fn visit_type_alias_object(&self, db: &'db QueryDb, alias: TypeAliasType<'db>) {
+    fn visit_type_alias_object(&self, db: &'db Db, alias: TypeAliasType<'db>) {
         if self.should_visit_lazy_type_attributes() {
             self.visit_type_alias_type(db, alias);
         } else {
@@ -155,19 +147,19 @@ pub(crate) trait TypeVisitor<'db> {
         }
     }
 
-    fn visit_type_alias_type(&self, db: &'db QueryDb, type_alias: TypeAliasType<'db>) {
+    fn visit_type_alias_type(&self, db: &'db Db, type_alias: TypeAliasType<'db>) {
         walk_type_alias_type(db, type_alias, self);
     }
 
-    fn visit_typed_dict_type(&self, db: &'db QueryDb, typed_dict: TypedDictType<'db>) {
+    fn visit_typed_dict_type(&self, db: &'db Db, typed_dict: TypedDictType<'db>) {
         walk_typed_dict_type(db, typed_dict, self);
     }
 
-    fn visit_newtype_instance_type(&self, db: &'db QueryDb, newtype: NewType<'db>) {
+    fn visit_newtype_instance_type(&self, db: &'db Db, newtype: NewType<'db>) {
         walk_newtype_instance_type(db, newtype, self);
     }
 
-    fn visit_recursive_type(&self, db: &'db QueryDb, recursive: RecursiveType<'db>) {
+    fn visit_recursive_type(&self, db: &'db Db, recursive: RecursiveType<'db>) {
         if self.should_visit_lazy_type_attributes() {
             self.visit_type(
                 db,
@@ -290,7 +282,7 @@ impl<'db> From<Type<'db>> for TypeKind<'db> {
 }
 
 pub(super) fn walk_non_atomic_type<'db, V: TypeVisitor<'db> + ?Sized>(
-    db: &'db QueryDb,
+    db: &'db Db,
     non_atomic_type: NonAtomicType<'db>,
     visitor: &V,
 ) {
@@ -364,7 +356,7 @@ pub(super) fn walk_non_atomic_type<'db, V: TypeVisitor<'db> + ?Sized>(
 }
 
 pub(crate) fn walk_type_with_recursion_guard<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     ty: Type<'db>,
     visitor: &impl TypeVisitor<'db>,
     recursion_guard: &TypeCollector<'db>,
@@ -485,7 +477,7 @@ pub(super) enum DynamicContentMode {
 
 /// Determine whether `ty` contains any dynamic type.
 pub(super) fn dynamic_content<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> DynamicContent {
@@ -509,7 +501,7 @@ pub(super) fn dynamic_content<'db>(
 /// Walking `Exact[int]` can skip its exact back-edge. Walking `Growing[int]` is indeterminate
 /// because each recursive edge creates a new specialization.
 pub(super) fn non_any_dynamic_content<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> DynamicContent {
@@ -517,7 +509,7 @@ pub(super) fn non_any_dynamic_content<'db>(
 }
 
 pub(super) fn dynamic_content_impl<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     mode: DynamicContentMode,
@@ -550,7 +542,7 @@ pub(super) fn dynamic_content_impl<'db>(
             true
         }
 
-        fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
+        fn visit_type(&self, db: &'db Db, ty: Type<'db>) {
             if !self.content.get().is_absent() {
                 return;
             }
@@ -571,7 +563,7 @@ pub(super) fn dynamic_content_impl<'db>(
             walk_type_with_recursion_guard(db, ty, self, &self.recursion_guard);
         }
 
-        fn visit_function_type(&self, db: &'db QueryDb, function: FunctionType<'db>) {
+        fn visit_function_type(&self, db: &'db Db, function: FunctionType<'db>) {
             if !self.content.get().is_absent() {
                 return;
             }
@@ -586,7 +578,7 @@ pub(super) fn dynamic_content_impl<'db>(
             }
         }
 
-        fn visit_known_instance_type(&self, db: &'db QueryDb, known: KnownInstanceType<'db>) {
+        fn visit_known_instance_type(&self, db: &'db Db, known: KnownInstanceType<'db>) {
             if matches!(self.mode, DynamicContentMode::Materialization)
                 && let KnownInstanceType::FunctoolsPartial(partial)
                 | KnownInstanceType::FunctoolsPartialCall(partial) = known
@@ -599,7 +591,7 @@ pub(super) fn dynamic_content_impl<'db>(
             }
         }
 
-        fn visit_generic_alias_type(&self, db: &'db QueryDb, alias: GenericAlias<'db>) {
+        fn visit_generic_alias_type(&self, db: &'db Db, alias: GenericAlias<'db>) {
             // Use `walk_specialization_types` rather than `walk_specialization` to avoid walking
             // the bounds/constraints/defaults of the generic context.
             // Only the types the class was actually specialized with are relevant to whether
@@ -607,13 +599,13 @@ pub(super) fn dynamic_content_impl<'db>(
             walk_specialization_types(db, alias.specialization(db), self);
         }
 
-        fn visit_typeis_type(&self, db: &'db QueryDb, type_is: TypeIsType<'db>) {
+        fn visit_typeis_type(&self, db: &'db Db, type_is: TypeIsType<'db>) {
             if type_is.materialization_kind(db).is_none() {
                 walk_typeis_type(db, type_is, self);
             }
         }
 
-        fn visit_type_alias_type(&self, db: &'db QueryDb, alias: TypeAliasType<'db>) {
+        fn visit_type_alias_type(&self, db: &'db Db, alias: TypeAliasType<'db>) {
             self.active_type_aliases.visit(
                 &alias.definition(db),
                 || self.record(DynamicContent::Indeterminate),
@@ -621,7 +613,7 @@ pub(super) fn dynamic_content_impl<'db>(
             );
         }
 
-        fn visit_recursive_type(&self, db: &'db QueryDb, recursive: RecursiveType<'db>) {
+        fn visit_recursive_type(&self, db: &'db Db, recursive: RecursiveType<'db>) {
             self.active_recursive_types.visit(
                 &recursive.constructor(db),
                 || self.record(DynamicContent::Indeterminate),
@@ -629,11 +621,7 @@ pub(super) fn dynamic_content_impl<'db>(
             );
         }
 
-        fn visit_protocol_instance_type(
-            &self,
-            db: &'db QueryDb,
-            protocol: ProtocolInstanceType<'db>,
-        ) {
+        fn visit_protocol_instance_type(&self, db: &'db Db, protocol: ProtocolInstanceType<'db>) {
             let protocol_ty = Type::ProtocolInstance(protocol);
             let Some((origin, specialization)) = protocol
                 .class_origin(db)
@@ -665,7 +653,7 @@ pub(super) fn dynamic_content_impl<'db>(
             );
         }
 
-        fn visit_typed_dict_type(&self, db: &'db QueryDb, typed_dict: TypedDictType<'db>) {
+        fn visit_typed_dict_type(&self, db: &'db Db, typed_dict: TypedDictType<'db>) {
             let Some((origin, _)) = typed_dict
                 .defining_class()
                 .and_then(|class| class.static_class_literal(db))
@@ -705,7 +693,7 @@ pub(super) fn dynamic_content_impl<'db>(
 /// recursive reference instead of expanding the body again. This can overestimate dependencies
 /// carried in unused recursive arguments, but a recursion cutoff alone is not a dependency.
 pub(super) fn may_contain_typevar_matching<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     matches: impl Fn(BoundTypeVarInstance<'db>) -> bool,
@@ -722,7 +710,7 @@ pub(super) fn may_contain_typevar_matching<'db>(
     impl<'db> TypeVarOccurrenceVisitor<'_, 'db> {
         fn visit_guarded(
             &self,
-            db: &'db QueryDb,
+            db: &'db Db,
             ty: Type<'db>,
             visit_arguments: impl FnOnce(),
             visit: impl FnOnce(),
@@ -751,7 +739,7 @@ pub(super) fn may_contain_typevar_matching<'db>(
             self.env
         }
 
-        fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
+        fn visit_type(&self, db: &'db Db, ty: Type<'db>) {
             if self.found.get() {
                 return;
             }
@@ -764,11 +752,11 @@ pub(super) fn may_contain_typevar_matching<'db>(
             walk_type_with_recursion_guard(db, ty, self, &self.visited_types);
         }
 
-        fn visit_type_alias_object(&self, db: &'db QueryDb, alias: TypeAliasType<'db>) {
+        fn visit_type_alias_object(&self, db: &'db Db, alias: TypeAliasType<'db>) {
             walk_type_alias_arguments(db, alias, self);
         }
 
-        fn visit_type_alias_type(&self, db: &'db QueryDb, alias: TypeAliasType<'db>) {
+        fn visit_type_alias_type(&self, db: &'db Db, alias: TypeAliasType<'db>) {
             self.visit_guarded(
                 db,
                 Type::TypeAlias(alias),
@@ -777,7 +765,7 @@ pub(super) fn may_contain_typevar_matching<'db>(
             );
         }
 
-        fn visit_recursive_type(&self, db: &'db QueryDb, recursive: RecursiveType<'db>) {
+        fn visit_recursive_type(&self, db: &'db Db, recursive: RecursiveType<'db>) {
             self.visit_guarded(
                 db,
                 Type::Recursive(recursive),
@@ -790,11 +778,7 @@ pub(super) fn may_contain_typevar_matching<'db>(
             );
         }
 
-        fn visit_protocol_instance_type(
-            &self,
-            db: &'db QueryDb,
-            protocol: ProtocolInstanceType<'db>,
-        ) {
+        fn visit_protocol_instance_type(&self, db: &'db Db, protocol: ProtocolInstanceType<'db>) {
             let ty = Type::ProtocolInstance(protocol);
             let visit_members = || {
                 walk_protocol_instance_interface(db, protocol.interface(db), ty, self);
@@ -824,7 +808,7 @@ pub(super) fn may_contain_typevar_matching<'db>(
             );
         }
 
-        fn visit_typed_dict_type(&self, db: &'db QueryDb, typed_dict: TypedDictType<'db>) {
+        fn visit_typed_dict_type(&self, db: &'db Db, typed_dict: TypedDictType<'db>) {
             if let Some(class) = typed_dict.defining_class() {
                 self.visit_type(db, class.into());
             }
@@ -838,7 +822,7 @@ pub(super) fn may_contain_typevar_matching<'db>(
             );
         }
 
-        fn visit_newtype_instance_type(&self, db: &'db QueryDb, newtype: NewType<'db>) {
+        fn visit_newtype_instance_type(&self, db: &'db Db, newtype: NewType<'db>) {
             self.visit_guarded(
                 db,
                 Type::NewTypeInstance(newtype),
@@ -849,7 +833,7 @@ pub(super) fn may_contain_typevar_matching<'db>(
             );
         }
 
-        fn visit_type_var_type(&self, db: &'db QueryDb, typevar: TypeVarInstance<'db>) {
+        fn visit_type_var_type(&self, db: &'db Db, typevar: TypeVarInstance<'db>) {
             self.visit_guarded(
                 db,
                 Type::KnownInstance(KnownInstanceType::TypeVar(typevar)),
@@ -877,7 +861,7 @@ pub(super) fn may_contain_typevar_matching<'db>(
 /// a new specialization of an active protocol definition as potentially growing: their signatures
 /// are not included in the specialization-flow analysis used by [`TypeIdentity`].
 pub(super) fn contains_growing_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> bool {
@@ -897,7 +881,7 @@ pub(super) fn contains_growing_type<'db>(
             true
         }
 
-        fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
+        fn visit_type(&self, db: &'db Db, ty: Type<'db>) {
             if self.found.get() {
                 return;
             }
@@ -931,11 +915,7 @@ pub(super) fn contains_growing_type<'db>(
             walk_type_with_recursion_guard(db, ty, self, &self.recursion_guard);
         }
 
-        fn visit_protocol_instance_type(
-            &self,
-            db: &'db QueryDb,
-            protocol: ProtocolInstanceType<'db>,
-        ) {
+        fn visit_protocol_instance_type(&self, db: &'db Db, protocol: ProtocolInstanceType<'db>) {
             let protocol_ty = Type::ProtocolInstance(protocol);
             let Some((origin, specialization)) = protocol
                 .class_origin(db)
@@ -996,7 +976,7 @@ impl TypeSearchMode {
 
 /// Shared implementation for type searches.
 fn any_over_type_impl<'db, F, T>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     mode: TypeSearchMode,
@@ -1026,7 +1006,7 @@ where
             self.mode.should_visit_lazy_type_attributes()
         }
 
-        fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
+        fn visit_type(&self, db: &'db Db, ty: Type<'db>) {
             let default_value = U::default();
             let pre_existing = self.found_matching_type.get();
             if pre_existing != default_value {
@@ -1076,7 +1056,7 @@ where
 /// (value of a type alias, attributes of a class-based protocol, bounds/constraints of a typevar)
 /// are visited or not.
 pub(super) fn any_over_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     should_visit_lazy_type_attributes: bool,
@@ -1095,7 +1075,7 @@ pub(super) fn any_over_type<'db>(
 /// This also visits arguments that the alias's value does not use.
 /// Shared arguments use the same recursion guard, so their descendants are not visited repeatedly.
 pub(super) fn any_over_type_including_alias_arguments<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     query: impl Fn(Type<'db>) -> bool,
@@ -1109,13 +1089,13 @@ pub(super) fn any_over_type_including_alias_arguments<'db>(
 /// visit. Distinct specializations of a nonrecursive alias remain separate, so nested uses such as
 /// `Identity[Identity[int]]` are still considered finite.
 pub(super) fn any_over_type_expanding_aliases<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     query: impl Fn(Type<'db>) -> bool,
 ) -> bool {
     fn search<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         query: &impl Fn(Type<'db>) -> bool,
@@ -1164,7 +1144,7 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
 /// (value of a type alias, attributes of a class-based protocol, bounds/constraints of a typevar)
 /// are visited or not.
 pub(super) fn find_over_type<'db, T>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     should_visit_lazy_type_attributes: bool,

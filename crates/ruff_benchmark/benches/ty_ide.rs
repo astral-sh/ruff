@@ -11,7 +11,7 @@ use ty_ide::{Completion, CompletionCapabilities, CompletionSettings};
 use ty_project::metadata::options::{EnvironmentOptions, Options};
 use ty_project::metadata::python_version::SupportedPythonVersion;
 use ty_project::metadata::value::RelativePathBuf;
-use ty_project::{ProjectDatabase, ProjectMetadata, SemanticDb as _};
+use ty_project::{ProjectDatabase, ProjectMetadata};
 
 mod auto_import {
     //! Auto-import benchmarks using `ty_ide::completion`.

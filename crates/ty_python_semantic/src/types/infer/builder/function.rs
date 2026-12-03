@@ -1,8 +1,7 @@
-use ruff_db::QueryDb;
 use std::cell::LazyCell;
 
 use crate::{
-    DisplaySettings, FxIndexMap, ProgramEnvironment,
+    Db, DisplaySettings, FxIndexMap, ProgramEnvironment,
     reachability::is_end_of_scope_reachable,
     types::{
         Binding, Bindings, CallableBinding, CallableType, ClassBase, ClassLiteral, ClassType,
@@ -107,7 +106,7 @@ impl MethodReceiverKind {
     ///     def static_method(): ...
     /// ```
     fn from_function<'db>(
-        db: &'db QueryDb,
+        db: &'db Db,
         definition: Definition<'db>,
         function: &ast::StmtFunctionDef,
     ) -> Option<Self> {
@@ -135,7 +134,7 @@ impl MethodReceiverKind {
     }
 
     /// Accepts only `Self` for an instance receiver and `type[Self]` for a class receiver.
-    fn accepts_annotation(self, db: &QueryDb, annotation: Type<'_>) -> bool {
+    fn accepts_annotation(self, db: &Db, annotation: Type<'_>) -> bool {
         match (self, annotation) {
             (Self::Instance, Type::TypeVar(typevar)) => typevar.typevar(db).is_self(db),
             (Self::Class, Type::SubclassOf(subclass)) => {
@@ -151,7 +150,7 @@ impl MethodReceiverKind {
 
 /// The type that a return expression must produce for a given annotation.
 fn expected_return_type<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     annotation: Type<'db>,
 ) -> Type<'db> {
@@ -2191,7 +2190,7 @@ fn call_argument_node<'a>(
 /// rather than the whole tuple). It may be `None` when the tuple is not a literal in the AST
 /// (e.g., when it's stored in a variable).
 fn check_classinfo_in_isinstance<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     context: &InferContext<'db, '_>,
     call_expression: &ast::ExprCall,
     function: KnownFunction,
@@ -2277,7 +2276,7 @@ fn check_classinfo_in_isinstance<'db>(
 ///         return True
 /// ```
 fn is_instance_tuple_exhaustive<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     classinfo: Type<'db>,
@@ -2293,7 +2292,7 @@ fn is_instance_tuple_exhaustive<'db>(
 }
 
 fn is_instance_tuple_covers<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     tuple: &TupleSpec<'db>,
     ty: Type<'db>,
@@ -2337,7 +2336,7 @@ fn is_instance_tuple_covers<'db>(
 /// that this will return `False` at runtime, or `Truthiness::Ambiguous` if we should infer `bool`
 /// instead.
 fn is_instance_truthiness<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     class: ClassLiteral<'db>,
@@ -2490,7 +2489,7 @@ fn is_instance_truthiness<'db>(
 /// Report an error if a `types.UnionType` instance passed to `isinstance()`/`issubclass()`
 /// contains elements that are not class objects.
 fn report_invalid_union_type_elements<'db>(
-    db: &'db QueryDb,
+    db: &'db Db,
     context: &InferContext<'db, '_>,
     call_expression: &ast::ExprCall,
     function: KnownFunction,
