@@ -4,6 +4,7 @@ use lsp_types::{
     TextDocumentIdentifier,
 };
 use ruff_db::system::SystemPath;
+use serde_json::json;
 use ty_server::ClientOptions;
 
 use crate::{TestServer, TestServerBuilder};
@@ -60,16 +61,70 @@ type Style = Literal["italic", "bold", "underline"]"#,
 }
 
 #[test]
+fn ipython_command_in_an_untitled_notebook() -> anyhow::Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .enable_diagnostic_related_information(true)
+        .with_full_diagnostic_output()
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    // Replay VS Code creating an untitled Jupyter notebook and editing its first cell.
+    // Using the full URI as a path gives the extension `ipynb?jupyter-notebook`.
+    let notebook = "untitled:Untitled-1.ipynb?jupyter-notebook";
+    let cell: lsp_types::Uri =
+        "vscode-notebook-cell:Untitled-1.ipynb?jupyter-notebook#W0sdW50aXRsZWQ%3D".parse()?;
+    server.send_notification::<lsp_types::DidOpenNotebookDocumentNotification>(
+        serde_json::from_value(json!({
+            "notebookDocument": {
+                "uri": notebook,
+                "notebookType": "jupyter-notebook",
+                "version": 2,
+                "cells": [{
+                    "kind": 2,
+                    "document": cell,
+                    "metadata": { "execution_count": null, "id": "092055d1", "metadata": {} }
+                }],
+                "metadata": {
+                    "cells": [], "metadata": {}, "indentAmount": " ", "nbformat": 4, "nbformat_minor": 5
+                }
+            },
+            "cellTextDocuments": [{ "uri": cell, "languageId": "python", "version": 1, "text": "" }]
+        }))?,
+    );
+    let opened = server.collect_publish_diagnostic_notifications(1);
+    assert_eq!(opened[&cell], []);
+
+    // In this edit VS Code increments the cell version and reuses the notebook version.
+    let start = Position::new(0, 0);
+    server.send_notification::<lsp_types::DidChangeNotebookDocumentNotification>(
+        serde_json::from_value(json!({
+            "notebookDocument": { "uri": notebook, "version": 2 },
+            "change": {
+                "cells": {
+                    "textContent": [{
+                        "document": { "uri": cell, "version": 2 },
+                        "changes": [{ "range": Range::new(start, start), "rangeLength": 0, "text": "%pwd" }]
+                    }]
+                }
+            }
+        }))?,
+    );
+    let edited = server.collect_publish_diagnostic_notifications(1);
+    assert_eq!(edited[&cell], []);
+    Ok(())
+}
+
+#[test]
 fn pull_diagnostics_for_notebook_cells() -> anyhow::Result<()> {
     let mut server = TestServerBuilder::new()?
         .enable_pull_diagnostics(true)
         .build()
         .wait_until_workspaces_are_initialized();
 
-    let mut builder = NotebookBuilder::virtual_file("Untitled-1");
+    let mut builder = NotebookBuilder::virtual_file("test.ipynb");
     let first_cell = builder.add_python_cell("value: str = 1\n");
     let second_cell = builder.add_python_cell("def example():\n    unused = 1\n    return 0\n");
-    let third_cell = builder.add_python_cell("value.upper()\n%pwd\n");
+    let third_cell = builder.add_python_cell("value.upper()\n");
 
     builder.open(&mut server);
     server.collect_publish_diagnostic_notifications(3);

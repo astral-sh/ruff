@@ -8,7 +8,8 @@ use ruff_python_ast::PySourceType;
 use ruff_source_file::LineIndex;
 
 use crate::Db;
-use crate::files::File;
+use crate::files::{File, FilePath};
+use crate::system::System;
 
 /// Reads the source text of a python text file (must be valid UTF8) or notebook.
 #[salsa::tracked(returns(clone), heap_size=ruff_memory_usage::heap_size)]
@@ -25,7 +26,7 @@ pub(crate) fn read_source_text(db: &dyn Db, file: File) -> SourceText {
         return source.clone();
     }
 
-    let kind = if is_notebook_file(db, file) {
+    let kind = if is_notebook_path(db.system(), path) {
         file.read_to_notebook(db)
             .unwrap_or_else(|error| {
                 tracing::debug!("Failed to read notebook '{path}': {error}");
@@ -56,15 +57,23 @@ pub fn is_notebook(db: &dyn Db, file: File) -> bool {
         return source.is_notebook();
     }
 
-    is_notebook_file(db, file)
+    // The editor can change a file's source type without changing its path.
+    let _ = file.revision(db);
+
+    is_notebook_path(db.system(), file.path(db))
 }
 
-fn is_notebook_file(db: &dyn Db, file: File) -> bool {
-    // A virtual .ipynb can contain raw Python text. Only the editor knows
-    // whether to read it as a notebook.
-    file.source_type_override(db)
-        .or_else(|| PySourceType::try_from_path(file.path(db).as_system_path()?))
-        == Some(PySourceType::Ipynb)
+fn is_notebook_path(system: &dyn System, path: &FilePath) -> bool {
+    let source_type = match path {
+        FilePath::System(path) => system.source_type(path),
+        FilePath::SystemVirtual(system_virtual) => system.virtual_path_source_type(system_virtual),
+        FilePath::Vendored(_) => return false,
+    };
+
+    let with_extension_fallback =
+        source_type.or_else(|| PySourceType::try_from_extension(path.extension()?));
+
+    with_extension_fallback == Some(PySourceType::Ipynb)
 }
 
 /// The source text of a file containing python code.
