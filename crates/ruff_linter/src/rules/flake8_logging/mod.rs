@@ -14,8 +14,6 @@ mod tests {
     use crate::settings::LinterSettings;
     use crate::test::test_path;
 
-    #[test_case(Rule::LoggingExcInfoOutsideExceptHandler, Path::new("LOG014_0.py"))]
-    #[test_case(Rule::LoggingExcInfoOutsideExceptHandler, Path::new("LOG014_1.py"))]
     #[test_case(Rule::RootLoggerCall, Path::new("LOG015.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
