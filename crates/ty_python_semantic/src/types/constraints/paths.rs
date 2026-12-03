@@ -14,14 +14,12 @@ use ruff_index::{IndexVec, newtype_index};
 
 use crate::types::Type;
 use crate::types::constraints::sequents::{
-    CachedSequent, GroupedSequents, Sequent, SequentGroup, SequentMap,
+    CachedDiagram, CachedSequent, GroupedSequents, Sequent, SequentGroup, SequentMap,
 };
 use crate::types::constraints::variables::AtomicConstraint::{
     ConcreteEquivalence, ConcreteLower, ConcreteUpper, TypeVarEquivalence, TypeVarRange,
 };
-use crate::types::constraints::variables::{
-    AtomicConstraint, ConstraintProvenance, UnspecializedTypeVarPolicy,
-};
+use crate::types::constraints::variables::{AtomicConstraint, UnspecializedTypeVarPolicy};
 use crate::types::constraints::{
     ALWAYS_FALSE, Assignment, AtomicConstraintId, ConstraintSetStorage, ConstructionBudget, Node,
     NodeId, PathVisitor, ProjectionError, SourceOrderId, TypeVarId,
@@ -35,13 +33,12 @@ struct AssignmentIndex;
 
 type LocalSequent = Sequent<AtomicConstraintId, usize, u16>;
 
+// TODO(#29027): Only projection needs to combine the conclusion with another diagram
+// in the same builder. Solution walking can use the original variable order throughout.
 #[derive(Debug)]
-struct DiagramConclusion {
+struct ProjectedDiagram {
     node: NodeId,
-    // TODO(#29027): Remove this field along with the projection walk in `PathAssignments::visit`.
-    is_conjunction: bool,
     atoms: Box<[AtomicConstraintId]>,
-    fuel_cost: u16,
 }
 
 /// The collection of constraints that we know to be true or false at a certain point when
@@ -71,11 +68,13 @@ struct DiagramConclusion {
 /// actually appears in the BDD. If either of those limits are exceeded, we ignore the derived
 /// constraint that we are currently considering.
 #[derive(Debug)]
-pub(crate) struct PathAssignments {
+pub(crate) struct PathAssignments<'db> {
     /// All of the rules that we know for inferring derived constraints on the current path.
     sequents: Vec<LocalSequent>,
     /// Indexed by the conclusion of a diagram implication.
-    diagrams: Vec<DiagramConclusion>,
+    diagrams: Vec<&'db CachedDiagram<'db>>,
+    /// During projection, each entry in `diagrams` also has a builder-local copy at the same index.
+    projected_diagrams: Option<Vec<ProjectedDiagram>>,
     /// Implications triggered on this path, in order, with their remaining derivation fuel.
     active_diagrams: Vec<(usize, u16)>,
     /// The sequents to check when an assignment is added to the path, keyed by the assignment
@@ -220,11 +219,12 @@ impl Ord for AssignmentFuel {
     }
 }
 
-impl Default for PathAssignments {
+impl Default for PathAssignments<'_> {
     fn default() -> Self {
         Self {
             sequents: Vec::default(),
             diagrams: Vec::new(),
+            projected_diagrams: None,
             active_diagrams: Vec::new(),
             sequent_antecedents: FxHashMap::default(),
             assignments: FxIndexMap::default(),
@@ -244,7 +244,12 @@ impl Default for PathAssignments {
     }
 }
 
-impl PathAssignments {
+impl<'db> PathAssignments<'db> {
+    pub(super) fn for_projection(mut self) -> Self {
+        self.projected_diagrams = Some(Vec::new());
+        self
+    }
+
     /// Orders projected facts by replaying the rules already discovered during this walk.
     ///
     /// Projection emits derived facts in TDD branch order. Retaining that order can prevent
@@ -308,7 +313,7 @@ impl PathAssignments {
     }
 
     /// Seeds the path with each reachable atomic constraint in source order.
-    pub(super) fn new<'db>(
+    pub(super) fn new(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
@@ -369,31 +374,37 @@ impl PathAssignments {
             Sequent::SingleImplication { post, .. } | Sequent::PairImplication { post, .. } => {
                 std::slice::from_ref(post)
             }
-            Sequent::DiagramImplication { post, .. } => &self.diagrams[*post].atoms,
+            Sequent::DiagramImplication { post, .. } => self
+                .projected_diagrams
+                .as_ref()
+                .map_or(&[], |diagrams| &diagrams[*post].atoms),
             Sequent::SingleTautology { .. } | Sequent::PairImpossibility { .. } => &[],
         }
     }
 
-    pub(super) fn implied_diagram(&self, index: usize) -> (NodeId, u16, &[AtomicConstraintId]) {
+    pub(super) fn implied_diagram(&self, index: usize) -> (&'db CachedDiagram<'db>, u16) {
         let (id, fuel) = self.active_diagrams[index];
-        let diagram = &self.diagrams[id];
-        (diagram.node, fuel, &diagram.atoms)
+        (self.diagrams[id], fuel)
+    }
+
+    pub(super) fn projected_diagram(&self, index: usize) -> (NodeId, &[AtomicConstraintId]) {
+        let (id, _) = self.active_diagrams[index];
+        let diagram = &self
+            .projected_diagrams
+            .as_ref()
+            .expect("projecting this path")[id];
+        (diagram.node, &diagram.atoms)
     }
 
     /// Seed discovery in source order before traversal chooses which alternative to visit first.
-    /// Wait until we need to visit the diagram. Otherwise even a conclusion that already holds
-    /// can cause every subsequent assignment to be paired with all of its atoms.
-    pub(super) fn seed_implied_diagram(&mut self, index: usize) {
-        let (id, _) = self.active_diagrams[index];
-        for &atom in &self.diagrams[id].atoms {
-            self.discovered.entry(atom).or_insert(false);
-        }
+    pub(super) fn seed_implied_atom(&mut self, atom: AtomicConstraintId) {
+        self.discovered.entry(atom).or_insert(false);
     }
 
     // TODO(#29027): Scoped existentials keep the body intact until solution walking.
     // We can then remove this traversal and its only visitor, `AbstractVisitor`.
     #[expect(clippy::too_many_arguments)]
-    pub(super) fn visit<'db, V: PathVisitor<Break = ProjectionError>>(
+    pub(super) fn visit<V: PathVisitor<Break = ProjectionError>>(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -449,10 +460,13 @@ impl PathAssignments {
                             if child != ALWAYS_FALSE {
                                 for index in diagrams {
                                     let (id, fuel) = path.active_diagrams[index];
-                                    let diagram = &path.diagrams[id];
+                                    let diagram = &path
+                                        .projected_diagrams
+                                        .as_ref()
+                                        .expect("projecting this path")[id];
                                     if visitor.retain_diagram(storage, diagram.node) {
                                         retained.push(index);
-                                    } else if diagram.is_conjunction {
+                                    } else if path.diagrams[id].is_conjunction {
                                         pending.push((diagram.node, Some(fuel)));
                                     } else {
                                         // Projecting a disjunction can enumerate exponentially many
@@ -460,7 +474,9 @@ impl PathAssignments {
                                         // quantified variables in the diagram.
                                         continue;
                                     }
-                                    path.seed_implied_diagram(index);
+                                    for &atom in &diagram.atoms {
+                                        path.discovered.entry(atom).or_insert(false);
+                                    }
                                 }
                             }
                             // Each satisfying alternative resumes the remaining diagrams and
@@ -516,7 +532,7 @@ impl PathAssignments {
     /// Add an assignment and propagate its consequences. On conflict, the caller
     /// must discard the path or roll back the edge before adding another assignment.
     #[expect(clippy::too_many_arguments)]
-    pub(super) fn assume<'db>(
+    pub(super) fn assume(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -584,7 +600,7 @@ impl PathAssignments {
     /// Assume an edge for the duration of the callback. A contradiction yields `None`.
     /// Otherwise, the caller must satisfy all newly implied diagrams on this same path.
     #[expect(clippy::too_many_arguments)]
-    pub(super) fn walk_edge<'db, B: From<ProjectionError>, R>(
+    pub(super) fn walk_edge<B: From<ProjectionError>, R>(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -667,6 +683,21 @@ impl PathAssignments {
         self.substituted_constraints.contains(&constraint)
     }
 
+    pub(super) fn assigned_value(
+        &self,
+        storage: &mut ConstraintSetStorage<'db>,
+        atom: AtomicConstraint<'db>,
+    ) -> Option<bool> {
+        let id = storage.lookup_atomic_constraint(atom)?;
+        if self.assignments.contains_key(&id.when_true()) {
+            Some(true)
+        } else if self.assignments.contains_key(&id.when_false()) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
     fn assignment_holds(
         &self,
         storage: &mut ConstraintSetStorage<'_>,
@@ -695,20 +726,20 @@ impl PathAssignments {
         Some(self.assignments[index.as_usize()].1)
     }
 
-    fn add_sequents<'db>(
+    fn add_sequents(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        map: &SequentMap<'db>,
+        map: &'db SequentMap<'db>,
         construction: &ConstructionBudget,
     ) -> Result<Range<usize>, ProjectionError> {
         fn intern_sequents<'db>(
             db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             storage: &mut ConstraintSetStorage<'db>,
-            sequents: &[CachedSequent<'db>],
-            path: &mut PathAssignments,
+            sequents: &'db [CachedSequent<'db>],
+            path: &mut PathAssignments<'db>,
             construction: &ConstructionBudget,
         ) -> Result<(), ProjectionError> {
             for sequent in sequents {
@@ -736,38 +767,23 @@ impl PathAssignments {
                         Sequent::PairImpossibility { ante1, ante2 }
                     }
                     Sequent::DiagramImplication { ante1, ante2, post } => {
-                        let provenance = ConstraintProvenance::derived(
-                            ante1.constraint(db).provenance(),
-                            ante2.constraint(db).provenance(),
-                        );
                         let ante1 = storage.intern_atomic_constraint(db, env, ante1.constraint(db));
                         let ante2 = storage.intern_atomic_constraint(db, env, ante2.constraint(db));
                         add_antecedent(storage, ante1.when_true());
                         add_antecedent(storage, ante2.when_true());
-                        let (node, order) = storage.load_with_provenance(
-                            db,
-                            env,
-                            &post.constraints,
-                            Some(provenance),
-                            construction,
-                        )?;
-                        let order = storage.calculate_source_orders(order);
-                        let atoms: Box<[_]> = node.atoms_by_source_order(storage, &order).collect();
-                        let (left, _) = storage.cached_constraint_bound_depth(db, env, ante1);
-                        let (right, _) = storage.cached_constraint_bound_depth(db, env, ante2);
-                        // The whole conclusion is one derivation. Charge for its deepest
-                        // atom so branching cannot restart a derivation with fresh fuel.
-                        let fuel_cost = atoms
-                            .iter()
-                            .map(|&atom| storage.sequent_fuel_cost(db, env, atom, left.max(right)))
-                            .max()
-                            .unwrap_or(1);
-                        path.diagrams.push(DiagramConclusion {
-                            node,
-                            is_conjunction: post.is_conjunction,
-                            atoms,
-                            fuel_cost,
-                        });
+                        if let Some(projected) = &mut path.projected_diagrams {
+                            let (node, order) = storage.load_with_provenance(
+                                db,
+                                env,
+                                &post.constraints,
+                                Some(post.provenance),
+                                construction,
+                            )?;
+                            let order = storage.calculate_source_orders(order);
+                            let atoms = node.atoms_by_source_order(storage, &order).collect();
+                            projected.push(ProjectedDiagram { node, atoms });
+                        }
+                        path.diagrams.push(post);
                         let post = path.diagrams.len() - 1;
                         Sequent::DiagramImplication { ante1, ante2, post }
                     }
@@ -848,7 +864,7 @@ impl PathAssignments {
     /// [`SequentMap::for_constraint`] and [`for_constraint_pair`][SequentMap::for_constraint_pair]
     /// to calculate _and cache_ the constraints, so that if we walk another constraint set
     /// containing this constraint, we reuse the work to calculate its sequents.
-    fn discover_constraint<'db>(
+    fn discover_constraint(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -952,7 +968,7 @@ impl PathAssignments {
     }
 
     #[expect(clippy::too_many_arguments)]
-    fn drain_assignment_queue<'db>(
+    fn drain_assignment_queue(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -1004,7 +1020,7 @@ impl PathAssignments {
     /// assignment combined with the assignments we've already seen. If any of this causes the path
     /// to become invalid, due to a contradiction, returns a [`PathError::Conflict`] error.
     #[expect(clippy::too_many_arguments)]
-    fn add_assignment<'db>(
+    fn add_assignment(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -1161,7 +1177,7 @@ impl PathAssignments {
             .or_insert(new_fuel);
     }
 
-    fn check_sequent<'db>(
+    fn check_sequent(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -1219,7 +1235,7 @@ impl PathAssignments {
         }
     }
 
-    fn check_single_tautology<'db>(
+    fn check_single_tautology(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -1246,7 +1262,7 @@ impl PathAssignments {
         Ok(())
     }
 
-    fn check_pair_impossibility<'db>(
+    fn check_pair_impossibility(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -1278,7 +1294,7 @@ impl PathAssignments {
     }
 
     #[expect(clippy::too_many_arguments)]
-    fn check_pair_implication<'db>(
+    fn check_pair_implication(
         &mut self,
         db: &'db dyn Db,
         storage: &ConstraintSetStorage<'db>,
@@ -1310,7 +1326,7 @@ impl PathAssignments {
         }
     }
 
-    fn check_single_implication<'db>(
+    fn check_single_implication(
         &mut self,
         db: &'db dyn Db,
         storage: &ConstraintSetStorage<'db>,
@@ -1497,8 +1513,9 @@ mod tests {
                 .with_provenance(ConstraintProvenance::VALIDITY);
             storage.intern_atomic_constraint(db, &env, bound)
         });
-        let mut assume = |path: &mut PathAssignments, id: AtomicConstraintId| {
-            path.assume(
+        let mut assume = |path: &mut _, id: AtomicConstraintId| {
+            PathAssignments::assume(
+                path,
                 db,
                 &env,
                 &mut storage,

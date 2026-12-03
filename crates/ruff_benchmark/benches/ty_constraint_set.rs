@@ -357,6 +357,40 @@ fn benchmark_constructor_literal_alias(criterion: &mut Criterion) {
     }
 }
 
+/// Bokeh's getter and setter infer overlapping bounds for the same marker literals.
+/// Reordering one sequent conclusion to match another can separate the two alternatives
+/// for each literal, growing a linear diagram exponentially.
+fn benchmark_overlapping_constructor_bounds(criterion: &mut Criterion) {
+    setup_rayon();
+
+    let markers = (0..28).map(|i| format!("'marker{i}'")).join(", ");
+    let code = format!(
+        r#"
+        from typing import Literal, assert_type
+
+        type Marker = Literal[{markers}]
+
+        class Either[G, S]:
+            get: G
+            set: S
+
+            def __init__[G1, S1, G2, S2](
+                self: "Either[G1 | G2, S1 | S2]", x: "type[Either[G1, S1]]", y: "Either[G2, S2]"
+            ) -> None: ...
+
+        def check(markers: type[Either[Marker, Marker]], strings: Either[str, str]):
+            assert_type(Either(markers, strings), Either[Marker | str, str])
+        "#
+    );
+    criterion.bench_function("ty_micro[constructor_literal_alias/overlapping_28]", |b| {
+        b.iter_batched_ref(
+            || setup_micro_case(&code),
+            |Case { db }| assert_eq!(db.check().len(), 0),
+            BatchSize::SmallInput,
+        );
+    });
+}
+
 /// Bokeh calls `super().__init__()` on a receiver with a large union of literals (ty#5063).
 /// We specialize the overloads before filtering by arity. Two ways to partition the literals
 /// between `A` and `B` already rule out a unique receiver specialization.
@@ -1302,6 +1336,7 @@ criterion_group!(
     benchmark_overlapping_upper_bounds,
     benchmark_project_callback_union,
     benchmark_constructor_literal_alias,
+    benchmark_overlapping_constructor_bounds,
     benchmark_overloaded_constructor_receiver,
     benchmark_constructor_union_specialization,
     benchmark_counterexample_behind_implied_bound,

@@ -345,6 +345,21 @@ impl Default for OwnedConstraintSet<'_> {
 }
 
 impl<'db> OwnedConstraintSet<'db> {
+    fn nonterminal(&self) -> &OwnedConstraintSetInner<'db> {
+        self.inner.as_deref().expect("nonterminal diagram")
+    }
+
+    fn interior(&self, node: NodeId) -> InteriorNodeData {
+        let inner = self.nonterminal();
+        inner.nodes[inner.retained_node_index(node)]
+    }
+
+    fn atom(&self, id: ConstraintId) -> AtomicConstraint<'db> {
+        let inner = self.nonterminal();
+        let Constraint::Atomic(atom) = inner.constraints[inner.retained_constraint_index(id)];
+        atom
+    }
+
     pub(crate) fn always() -> Self {
         Self {
             node: ALWAYS_TRUE,
@@ -1763,6 +1778,16 @@ impl<'db> ConstraintSetStorage<'db> {
         let support_id = self.intern_support(support);
         self.constraint_supports.push(support_id);
         self.constraints.insert(data)
+    }
+
+    fn lookup_atomic_constraint(
+        &mut self,
+        atom: AtomicConstraint<'db>,
+    ) -> Option<AtomicConstraintId> {
+        self.ensure_overlay_identity_caches();
+        self.constraints
+            .lookup(&Constraint::Atomic(atom))
+            .map(AtomicConstraintId)
     }
 
     fn intern_atomic_constraint(
@@ -3630,7 +3655,7 @@ impl NodeId {
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         source_orders: &FxIndexSet<AtomicConstraintId>,
-    ) -> PathAssignments {
+    ) -> PathAssignments<'db> {
         match self.node() {
             Node::AlwaysFalse | Node::AlwaysTrue => PathAssignments::default(),
             Node::Interior(interior) => interior.path_assignments(db, env, storage, source_orders),
@@ -5399,7 +5424,7 @@ impl InteriorNode {
                 &mut self,
                 _db: &'db dyn Db,
                 _storage: &mut ConstraintSetStorage<'db>,
-                _path: &PathAssignments,
+                _path: &PathAssignments<'_>,
             ) -> ControlFlow<Self::Break, Self::Result> {
                 ControlFlow::Continue((ALWAYS_TRUE, None))
             }
@@ -5408,7 +5433,7 @@ impl InteriorNode {
                 &mut self,
                 _db: &'db dyn Db,
                 _storage: &mut ConstraintSetStorage<'db>,
-                _path: &PathAssignments,
+                _path: &PathAssignments<'_>,
             ) -> ControlFlow<Self::Break, Self::Result> {
                 ControlFlow::Continue((ALWAYS_FALSE, None))
             }
@@ -5417,7 +5442,7 @@ impl InteriorNode {
                 &mut self,
                 _db: &'db dyn Db,
                 _storage: &mut ConstraintSetStorage<'db>,
-                _path: &PathAssignments,
+                _path: &PathAssignments<'_>,
             ) -> ControlFlow<Self::Break, Self::Result> {
                 ControlFlow::Continue((ALWAYS_FALSE, None))
             }
@@ -5451,7 +5476,7 @@ impl InteriorNode {
                 storage: &mut ConstraintSetStorage<'_>,
                 interior: &Self::Interior,
                 subtree: Self::Result,
-                path: &PathAssignments,
+                path: &PathAssignments<'_>,
                 new_range: Range<usize>,
                 retained: &[usize],
             ) -> ControlFlow<Self::Break, Self::Result> {
@@ -5459,7 +5484,7 @@ impl InteriorNode {
                 // Either premise could be projected away, even when we keep this edge's
                 // constraint. Attach the conclusion where both premises hold.
                 for &index in retained {
-                    let (diagram, _, atoms) = path.implied_diagram(index);
+                    let (diagram, atoms) = path.projected_diagram(index);
                     result = continue_if_ok(result.and(storage, diagram, self.construction))?;
                     for &atom in atoms {
                         let order = storage.atomic_constraint_source_order(atom);
@@ -5556,7 +5581,9 @@ impl InteriorNode {
         }
 
         let source_orders = storage.calculate_source_orders(source_order);
-        let mut path = self.path_assignments(db, env, storage, &source_orders);
+        let mut path = self
+            .path_assignments(db, env, storage, &source_orders)
+            .for_projection();
         let mut visitor = AbstractVisitor {
             should_remove,
             construction,
@@ -5615,7 +5642,7 @@ impl InteriorNode {
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         source_orders: &FxIndexSet<AtomicConstraintId>,
-    ) -> PathAssignments {
+    ) -> PathAssignments<'db> {
         let constraints = self.node().atoms_by_source_order(storage, source_orders);
         PathAssignments::new(db, env, storage, constraints)
     }
@@ -5858,7 +5885,7 @@ trait PathVisitor {
         &mut self,
         db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &PathAssignments,
+        path: &PathAssignments<'_>,
     ) -> ControlFlow<Self::Break, Self::Result>;
 
     /// Called when we reach the end of an unsatisfied path. `path` will contain all of the
@@ -5868,7 +5895,7 @@ trait PathVisitor {
         &mut self,
         db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &PathAssignments,
+        path: &PathAssignments<'_>,
     ) -> ControlFlow<Self::Break, Self::Result>;
 
     /// Called when we determine that a path is impossible, either because its assignments
@@ -5879,7 +5906,7 @@ trait PathVisitor {
         &mut self,
         db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &PathAssignments,
+        path: &PathAssignments<'_>,
     ) -> ControlFlow<Self::Break, Self::Result>;
 
     /// Called on the way down as we enter each interior node. You can create a
@@ -5904,7 +5931,7 @@ trait PathVisitor {
         storage: &mut ConstraintSetStorage<'_>,
         interior_value: &Self::Interior,
         subtree: Self::Result,
-        path: &PathAssignments,
+        path: &PathAssignments<'_>,
         new_range: Range<usize>,
         retained: &[usize],
     ) -> ControlFlow<Self::Break, Self::Result>;
