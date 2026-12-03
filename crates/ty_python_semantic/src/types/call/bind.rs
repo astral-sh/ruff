@@ -4652,13 +4652,10 @@ impl<'db> CallableBinding<'db> {
                             // `typing.Self` / `type[typing.Self]`
                             let parameter =
                                 &overload.signature.parameters()[matched_parameter.index];
-                            // A variable-length unpack can match several tuple positions at once.
-                            // Keep the tuple annotation so overloads that differ in length or
-                            // element order remain distinguishable.
-                            let declared_type = if parameter.has_starred_annotation()
-                                && let CallArgument::Variadic(variadic) = argument
-                                && !variadic.is_fixed_sequence(db, env)
-                            {
+                            let uses_tuple_shape = parameter.has_starred_annotation()
+                                && matches!(argument, CallArgument::Variadic(variadic)
+                                    if !variadic.is_fixed_sequence(db, env));
+                            let declared_type = if uses_tuple_shape {
                                 parameter.annotated_type()
                             } else {
                                 matched_parameter.declared_type(parameter)
@@ -4667,13 +4664,14 @@ impl<'db> CallableBinding<'db> {
                                 db,
                                 overload.merged_specialization(db),
                             );
-                            OverloadFilterSlot {
+                            let slot = OverloadFilterSlot {
                                 parameter: parameter_type,
                                 // Argument types are cached by the raw parameter type, even when
                                 // they were inferred using a return-context specialization.
                                 argument: argument.source_types().get_for_parameter(parameter),
                                 variadic_argument: matched_parameter.argument_type,
-                            }
+                            };
+                            (uses_tuple_shape, slot)
                         })
                     })
                     .collect::<Vec<_>>();
@@ -4689,25 +4687,19 @@ impl<'db> CallableBinding<'db> {
 
         let mut participating_slot_indices = Vec::new();
         for slot_index in 0..max_slot_count {
-            let mut first_parameter_type: Option<Type<'db>> = None;
-            for (_, overload_slots) in &matching_overload_slots {
-                let current_parameter_type =
-                    overload_slots.get(slot_index).map(|slot| slot.parameter);
-                match (first_parameter_type, current_parameter_type) {
-                    (Some(first_parameter_type), Some(current_parameter_type)) => {
-                        if !equivalent(first_parameter_type, current_parameter_type) {
-                            participating_slot_indices.push(slot_index);
-                            break;
-                        }
-                    }
-                    (Some(_), None) => {
+            let mut first_parameter = None;
+            for (_, slots) in &matching_overload_slots {
+                let current = slots
+                    .get(slot_index)
+                    .map(|(is_tuple, slot)| (*is_tuple, slot.parameter));
+                match (first_parameter, current) {
+                    (Some((first_is_tuple, first)), Some((is_tuple, ty)))
+                        if first_is_tuple == is_tuple && equivalent(first, ty) => {}
+                    (Some(_), _) => {
                         participating_slot_indices.push(slot_index);
                         break;
                     }
-                    (None, Some(current_parameter_type)) => {
-                        first_parameter_type = Some(current_parameter_type);
-                    }
-                    (None, None) => {}
+                    (None, current) => first_parameter = current,
                 }
             }
         }
@@ -4721,6 +4713,15 @@ impl<'db> CallableBinding<'db> {
                 slots: participating_slot_indices
                     .iter()
                     .filter_map(|&index| slots.get(index).copied())
+                    .map(|(uses_tuple_shape, mut slot)| {
+                        // The tuple shape distinguishes overloads above, but a single element
+                        // cannot prove that the entire unpack matches. Contribute nothing to
+                        // the union of parameter types that cover this position.
+                        if uses_tuple_shape {
+                            slot.parameter = Type::Never;
+                        }
+                        slot
+                    })
                     .collect(),
             })
             .collect::<Box<[_]>>();

@@ -2492,22 +2492,35 @@ python-version = "3.11"
 from typing import overload
 
 @overload
-def by_length(*args: *tuple[int]) -> int: ...
+def by_length(*args: *tuple[object, object]) -> int: ...
 @overload
-def by_length(*args: *tuple[int, int]) -> str: ...
+def by_length(*args: *tuple[object, object, object]) -> str: ...
 @overload
 def by_order(*args: *tuple[int, str]) -> int: ...
 @overload
 def by_order(*args: *tuple[str, int]) -> str: ...
+@overload
+def two_or_pairs(*args: *tuple[object, object]) -> int: ...
+@overload
+def two_or_pairs(*args: tuple[object, object]) -> object: ...
 ```
 
 ```py
 from typing import Any
-from overloaded import by_length, by_order
+from overloaded import by_length, by_order, two_or_pairs
 
 def _(ints: tuple[int, ...], values: tuple[Any, ...]) -> None:
     reveal_type(by_length(*ints))  # revealed: Unknown
     reveal_type(by_order(*values))  # revealed: Unknown
+
+def _(pairs: tuple[tuple[int, int], ...]) -> None:
+    # Each pair counts as one argument, even though it also matches the entire first annotation.
+    reveal_type(by_length(0, *pairs))  # revealed: Unknown
+    reveal_type(by_length(0, (1, 2)))  # revealed: int
+    reveal_type(by_length(0, (1, 2), (3, 4)))  # revealed: str
+
+    # The same tuple type can describe all arguments in one overload and each argument in another.
+    reveal_type(two_or_pairs(*pairs))  # revealed: Unknown
 ```
 
 ### Variable-length arguments matched to different arities
