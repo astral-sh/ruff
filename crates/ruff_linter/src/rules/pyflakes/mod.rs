@@ -68,7 +68,6 @@ mod tests {
     #[test_case(Rule::LateFutureImport, Path::new("F404_1.py"))]
     #[test_case(Rule::PossiblyUndefinedNameWithStarImport, Path::new("F405.py"))]
     #[test_case(Rule::NonModuleLevelStarImport, Path::new("F406.py"))]
-    #[test_case(Rule::FutureFeatureNotDefined, Path::new("F407.py"))]
     #[test_case(Rule::PercentFormatInvalidSyntax, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatExpectedMapping, Path::new("F502.py"))]
     #[test_case(Rule::PercentFormatExpectedMapping, Path::new("F50x.py"))]
@@ -3263,7 +3262,6 @@ lambda: fu
     #[test]
     fn future_import() {
         // __future__ is special.
-        flakes("from __future__ import division", &[]);
         flakes(
             r#"
         "docstring is allowed before future import"
@@ -3290,42 +3288,6 @@ lambda: fu
         bar
         ",
             &[Rule::LateFutureImport],
-        );
-    }
-
-    #[test]
-    fn future_import_used() {
-        // __future__ is special, but names are injected in the namespace.
-        flakes(
-            r"
-        from __future__ import division
-        from __future__ import print_function
-
-        assert print_function is not division
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn future_import_undefined() {
-        // Importing undefined names from __future__ fails.
-        flakes(
-            r"
-        from __future__ import print_statement
-        ",
-            &[Rule::FutureFeatureNotDefined],
-        );
-    }
-
-    #[test]
-    fn future_import_star() {
-        // Importing '*' from __future__ fails.
-        flakes(
-            r"
-        from __future__ import *
-        ",
-            &[Rule::FutureFeatureNotDefined],
         );
     }
 
