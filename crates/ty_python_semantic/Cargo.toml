@@ -54,6 +54,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+mdtest = { workspace = true }
 ruff_db = { workspace = true, features = ["testing"] }
 test-case = { workspace = true }
 ty_test = { workspace = true }
@@ -68,6 +69,7 @@ insta = { workspace = true }
 pretty_assertions = { workspace = true }
 quickcheck = { workspace = true }
 quickcheck_macros = { workspace = true }
+toml = { workspace = true }
 
 [features]
 schemars = ["dep:schemars"]
