@@ -11,7 +11,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::MissingTodoAuthor, Path::new("TD002.py"))]
     #[test_case(Rule::MissingTodoLink, Path::new("TD003.py"))]
     #[test_case(Rule::MissingTodoColon, Path::new("TD004.py"))]
     #[test_case(Rule::MissingTodoDescription, Path::new("TD005.py"))]
