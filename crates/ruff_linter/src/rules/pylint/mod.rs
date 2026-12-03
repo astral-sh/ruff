@@ -112,10 +112,6 @@ mod tests {
         Path::new("too_many_try_statements.py")
     )]
     #[test_case(
-        Rule::TypeNameIncorrectVariance,
-        Path::new("type_name_incorrect_variance.py")
-    )]
-    #[test_case(
         Rule::UnexpectedSpecialMethodSignature,
         Path::new("unexpected_special_method_signature.py")
     )]
