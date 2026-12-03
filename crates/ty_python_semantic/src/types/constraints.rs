@@ -3963,7 +3963,7 @@ impl<'db> CandidateTypeVarSolver<'db> {
             upper,
             has_declared_evidence,
             has_only_non_concrete_evidence,
-            selected_declared_constraint: None,
+            declared_constraint: DeclaredConstraintSolution::Unrestricted,
         }
     }
 }
@@ -4030,6 +4030,25 @@ impl EvidenceSource {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+enum DeclaredConstraintSolution<'db> {
+    /// Choose a specialization from the evidence on this path.
+    Unrestricted,
+    /// Validation selected one of the declared choices.
+    Individual(Type<'db>),
+    /// A captured signature still binds this variable. Keep references to it symbolic.
+    Preserve,
+}
+
+impl<'db> DeclaredConstraintSolution<'db> {
+    fn individual(self) -> Option<Type<'db>> {
+        match self {
+            Self::Individual(ty) => Some(ty),
+            Self::Unrestricted | Self::Preserve => None,
+        }
+    }
+}
+
 /// The range of possible solutions for one of the typevars in a [`CandidateSolution`].
 #[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct CandidateTypeVarSolution<'db> {
@@ -4044,8 +4063,8 @@ pub(crate) struct CandidateTypeVarSolution<'db> {
     has_declared_evidence: bool,
     /// Whether all evidence is gradual or from type variables eligible for a family solution.
     has_only_non_concrete_evidence: Option<bool>,
-    /// The declared constraint selected for this range, if the typevar is constrained.
-    selected_declared_constraint: Option<Type<'db>>,
+    /// How validation handled the declared choices for this typevar.
+    declared_constraint: DeclaredConstraintSolution<'db>,
 }
 
 impl<'db> CandidateTypeVarSolution<'db> {
@@ -4064,7 +4083,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
             upper: UpperBound::from_clause(ty),
             has_declared_evidence: false,
             has_only_non_concrete_evidence: None,
-            selected_declared_constraint: None,
+            declared_constraint: DeclaredConstraintSolution::Unrestricted,
         }
     }
 
@@ -4078,7 +4097,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
             && let Some(upper) = self.as_single_upper_bound(db, env)
             && lower.is_equivalent_to(db, env, upper)
         {
-            Some(self.selected_declared_constraint.unwrap_or(lower))
+            Some(self.declared_constraint.individual().unwrap_or(lower))
         } else {
             None
         }
@@ -4129,7 +4148,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
         };
 
         // Static candidates are promoted to the selected type variable constraint.
-        if self.selected_declared_constraint.is_some() && candidate.is_fully_static(db, env) {
+        if self.declared_constraint.individual().is_some() && candidate.is_fully_static(db, env) {
             return PathBoundSolution::Unsolved;
         }
 
@@ -4248,7 +4267,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
         source: EvidenceSource,
         solution: Type<'db>,
     ) -> Option<Type<'db>> {
-        if self.selected_declared_constraint.is_some()
+        if self.declared_constraint.individual().is_some()
             || self.lower_bound(source).is_none()
             || !self.upper.has_evidence_without_validity(source)
             || solution.bottom_materialization(db, env) == solution.top_materialization(db, env)
@@ -4459,7 +4478,7 @@ impl<'db> CandidateSolution<'db> {
             solver.add_upper(provenance, ty);
         }
         let mut bounds = solver.into_range(db, env, original.bound_typevar, original.inferable);
-        bounds.selected_declared_constraint = original.selected_declared_constraint;
+        bounds.declared_constraint = original.declared_constraint;
         Cow::Owned(bounds)
     }
 
@@ -5096,6 +5115,9 @@ impl<'db> CandidateSolutions<'db> {
         }
         // Return bindings in source order, even when we chose them in dependency order.
         for (index, original) in candidate.typevars.iter().enumerate() {
+            if original.declared_constraint == DeclaredConstraintSolution::Preserve {
+                continue;
+            }
             let choice = if let Some(&outcome) = selected.get(&original.bound_typevar) {
                 outcome
             } else {
@@ -5256,7 +5278,7 @@ impl<'db> CandidateSolutions<'db> {
     ) -> Result<PathBoundSolution<'db>, ProjectionError> {
         // If this BDD path matches a single declared constraint, that declared constraint is our
         // solution.
-        if let Some(selected) = path_bound.selected_declared_constraint {
+        if let Some(selected) = path_bound.declared_constraint.individual() {
             return Ok(PathBoundSolution::Solved(selected));
         }
 
@@ -6984,7 +7006,7 @@ mod tests {
             upper: UpperBound::unconstrained(),
             has_declared_evidence: false,
             has_only_non_concrete_evidence: None,
-            selected_declared_constraint: None,
+            declared_constraint: DeclaredConstraintSolution::Unrestricted,
         };
 
         assert_eq!(

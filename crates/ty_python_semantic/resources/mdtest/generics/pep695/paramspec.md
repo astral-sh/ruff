@@ -3337,6 +3337,45 @@ reveal_type(pair(1, "a"))  # revealed: tuple[Literal[1], Literal["a"]]
 reveal_type(pair("x", 2.5))  # revealed: tuple[Literal["x"], float*]
 ```
 
+### Preserving a constrained type variable
+
+The decorator adds `None` to the return type. Passing an `int` to the decorated function should
+therefore give `int | None`.
+
+```py
+from typing import Callable
+
+def decorate[**P, R](fn: Callable[P, R]) -> Callable[P, R | None]:
+    return fn
+
+@decorate
+def identity[T: (int, str)](value: T) -> T:
+    return value
+
+# revealed: [T](value: T) -> T | None
+reveal_type(identity)
+# revealed: int | None
+reveal_type(identity(1))
+```
+
+### Only some choices of a captured type variable are valid
+
+The callback returned by `make` must accept `True`. Both `int` and `float` work, but `str` does not.
+We choose `int`, the narrower of the two remaining choices.
+
+```py
+from typing import Callable
+
+def make[T: (int, float, str)](default: T | None = None) -> Callable[[T], T]:
+    return lambda value: value if default is None else default
+
+def invoke[**P, R](factory: Callable[P, Callable[[bool], R]], *args: P.args, **kwargs: P.kwargs) -> R:
+    return factory(*args, **kwargs)(True)
+
+# revealed: int
+reveal_type(invoke(make))
+```
+
 ### Chained decorators with generic functions
 
 ```py
