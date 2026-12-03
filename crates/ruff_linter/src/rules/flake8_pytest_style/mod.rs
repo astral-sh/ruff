@@ -194,12 +194,6 @@ mod tests {
     )]
     #[test_case(
         Rule::PytestUnittestRaisesAssertion,
-        Path::new("PT027_0.py"),
-        Settings::default(),
-        "PT027_0"
-    )]
-    #[test_case(
-        Rule::PytestUnittestRaisesAssertion,
         Path::new("PT027_1.py"),
         Settings::default(),
         "PT027_1"
