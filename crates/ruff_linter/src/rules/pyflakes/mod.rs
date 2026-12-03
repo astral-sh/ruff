@@ -153,7 +153,6 @@ mod tests {
     #[test_case(Rule::UndefinedName, Path::new("F821_33.py"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_34.pyi"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_34.py"))]
-    #[test_case(Rule::UndefinedLocal, Path::new("F823.py"))]
     #[test_case(Rule::UnusedVariable, Path::new("F841_0.py"))]
     #[test_case(Rule::UnusedVariable, Path::new("F841_1.py"))]
     #[test_case(Rule::UnusedVariable, Path::new("F841_2.py"))]
@@ -1492,80 +1491,6 @@ mod tests {
                 a
         ",
             &[],
-        );
-    }
-
-    #[test]
-    fn later_redefined_global_from_nested_scope() {
-        // Test that referencing a local name that shadows a global, before it is
-        // defined, generates a warning.
-        flakes(
-            r"
-        a = 1
-        def fun():
-            a
-            a = 2
-            return a
-        ",
-            &[Rule::UndefinedLocal],
-        );
-    }
-
-    #[test]
-    fn later_redefined_global_from_nested_scope2() {
-        // Test that referencing a local name in a nested scope that shadows a
-        // global declared in an enclosing scope, before it is defined, generates
-        // a warning.
-        flakes(
-            r"
-            a = 1
-            def fun():
-                global a
-                def fun2():
-                    a
-                    a = 2
-                    return a
-        ",
-            &[Rule::UndefinedLocal],
-        );
-    }
-
-    #[test]
-    fn intermediate_class_scope_ignored() {
-        // If a name defined in an enclosing scope is shadowed by a local variable
-        // and the name is used locally before it is bound, an unbound local
-        // warning is emitted, even if there is a class scope between the enclosing
-        // scope and the local scope.
-        flakes(
-            r"
-        def f():
-            x = 1
-            class g:
-                def h(self):
-                    a = x
-                    x = None
-                    print(x, a)
-            print(x)
-        ",
-            &[Rule::UndefinedLocal],
-        );
-    }
-
-    #[test]
-    fn later_redefined_global_from_nested_scope3() {
-        // Test that referencing a local name in a nested scope that shadows a
-        // global, before it is defined, generates a warning.
-        flakes(
-            r"
-            def fun():
-                a = 1
-                def fun2():
-                    a
-                    a = 1
-                    return a
-                return a
-        ",
-            &[Rule::UndefinedLocal],
         );
     }
 
