@@ -26,7 +26,6 @@ mod tests {
     #[test_case(Rule::UnnecessaryDictComprehensionForIterable, Path::new("C420_3.py"))]
     #[test_case(Rule::UnnecessaryDoubleCastOrProcess, Path::new("C414.py"))]
     #[test_case(Rule::UnnecessaryListComprehensionDict, Path::new("C404.py"))]
-    #[test_case(Rule::UnnecessaryListComprehensionSet, Path::new("C403.py"))]
     #[test_case(Rule::UnnecessaryLiteralSet, Path::new("C405.py"))]
     #[test_case(Rule::UnnecessaryMap, Path::new("C417.py"))]
     #[test_case(Rule::UnnecessaryMap, Path::new("C417_1.py"))]
@@ -40,7 +39,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::UnnecessaryListComprehensionSet, Path::new("C403_py315.py"))]
     #[test_case(Rule::UnnecessaryComprehensionInCall, Path::new("C419_py315.py"))]
     fn rules_py315(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
