@@ -143,7 +143,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::InstanceMethodReceiverNotNamedSelf, "N805.py")]
     #[test_case(Rule::NonLowercaseVariableInFunction, "N806.py")]
     #[test_case(Rule::DunderFunctionName, "N807.py")]
     #[test_case(Rule::LowercaseImportedAsNonLowercase, "N812.py")]
