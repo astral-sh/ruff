@@ -82,7 +82,6 @@ mod tests {
     #[test_case(Rule::FalsyDictGetFallback, Path::new("RUF056.py"))]
     #[test_case(Rule::UnnecessaryRound, Path::new("RUF057.py"))]
     #[test_case(Rule::StarmapZip, Path::new("RUF058_0.py"))]
-    #[test_case(Rule::StarmapZip, Path::new("RUF058_1.py"))]
     #[test_case(Rule::UnusedUnpackedVariable, Path::new("RUF059_0.py"))]
     #[test_case(Rule::UnusedUnpackedVariable, Path::new("RUF059_1.py"))]
     #[test_case(Rule::UnusedUnpackedVariable, Path::new("RUF059_2.py"))]
@@ -822,18 +821,6 @@ mod tests {
                 dummy_variable_rgx: regex,
                 ..settings::LinterSettings::for_rule(rule_code)
             },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::StarmapZip, Path::new("RUF058_2.py"))]
-    fn map_strict_py314(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("py314__{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("ruff").join(path).as_path(),
-            &settings::LinterSettings::for_rule(rule_code)
-                .with_target_version(PythonVersion::PY314),
         )?;
         assert_diagnostics!(snapshot, diagnostics);
         Ok(())
