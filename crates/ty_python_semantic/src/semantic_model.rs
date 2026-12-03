@@ -173,10 +173,7 @@ impl<'db> SemanticModel<'db> {
 
     /// Resolve the given import made in this file to a Module
     pub fn resolve_module(&self, module: Option<&str>, level: u32) -> Option<Module<'db>> {
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(self.db),
-        );
+        let importing_file = self.file.as_importing_file(self.db);
         let module_name =
             ModuleName::from_identifier_parts(self.db, importing_file, module, level).ok()?;
         resolve_module(self.db, importing_file, &module_name)
@@ -205,10 +202,7 @@ impl<'db> SemanticModel<'db> {
     pub fn from_import_completions(&self, import: &ast::StmtImportFrom) -> Vec<Completion<'db>> {
         let module_name = match ModuleName::from_import_statement(
             self.db,
-            ImportingFile::File(
-                self.file(),
-                self.program_environment().resolver_environment(self.db),
-            ),
+            self.file.as_importing_file(self.db),
             import,
         ) {
             Ok(module_name) => module_name,
@@ -229,14 +223,9 @@ impl<'db> SemanticModel<'db> {
         &self,
         module_name: &ModuleName,
     ) -> Vec<Completion<'db>> {
-        let Some(module) = resolve_module(
-            self.db,
-            ImportingFile::File(
-                self.file(),
-                self.program_environment().resolver_environment(self.db),
-            ),
-            module_name,
-        ) else {
+        let Some(module) =
+            resolve_module(self.db, self.file.as_importing_file(self.db), module_name)
+        else {
             tracing::debug!("Could not resolve module from `{module_name:?}`");
             return vec![];
         };
@@ -247,14 +236,9 @@ impl<'db> SemanticModel<'db> {
     /// it were imported by this model's `File`.
     fn module_completions(&self, module_name: &ModuleName) -> Vec<Completion<'db>> {
         let db = self.db;
-        let Some(module) = resolve_module(
-            self.db,
-            ImportingFile::File(
-                self.file(),
-                self.program_environment().resolver_environment(self.db),
-            ),
-            module_name,
-        ) else {
+        let Some(module) =
+            resolve_module(self.db, self.file.as_importing_file(self.db), module_name)
+        else {
             tracing::debug!("Could not resolve module from `{module_name:?}`");
             return vec![];
         };
@@ -355,8 +339,7 @@ impl<'db> SemanticModel<'db> {
 
         // Project-level builtins take precedence over the standard builtins.
         let project_builtins = ModuleName::new_static("__builtins__").unwrap();
-        let importing_file =
-            ImportingFile::File(self.file(), self.file.resolver_environment(self.db));
+        let importing_file = self.file.as_importing_file(self.db);
         if resolve_module(self.db, importing_file, &project_builtins).is_some() {
             completions.extend(
                 self.module_completions(&project_builtins)

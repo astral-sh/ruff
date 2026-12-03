@@ -52,8 +52,8 @@ use ruff_python_ast::{self as ast, name::Name};
 use ruff_text_size::TextRange;
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{
-    ImportingFile, KnownModule, ModuleName, file_to_module, resolve_module_for_import_from,
-    resolve_real_module, resolve_real_module_confident, stub_file_to_real_module,
+    KnownModule, ModuleName, file_to_module, resolve_module_for_import_from, resolve_real_module,
+    resolve_real_module_confident, stub_file_to_real_module,
 };
 use ty_python_core::ast_node_ref::AstNodeRef;
 use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
@@ -441,8 +441,7 @@ impl<'db> PytestPluginRegistry<'db> {
         // Resolve the plugin like an import in the registering module. For conftests and test
         // modules, the fallback search of the importing file's ancestor directories approximates
         // the directories that pytest adds to `sys.path`.
-        let importing_file = ImportingFile::File(module.file(db), module.resolver_environment(db));
-        let Some(plugin) = resolve_real_module(db, importing_file, &module_name)
+        let Some(plugin) = resolve_real_module(db, module.as_importing_file(db), &module_name)
             .and_then(|plugin| plugin.file(db))
         else {
             return;
@@ -1555,9 +1554,9 @@ fn fixture_exposures_from_import<'db>(
     local_name: &Name,
 ) -> Vec<FixtureExposure<'db>> {
     let program_file = importing_definition.program_file(db);
-    let importing_file =
-        ImportingFile::File(program_file.file(db), program_file.resolver_environment(db));
-    let Some(imported_module) = resolve_module_for_import_from(db, importing_file, import) else {
+    let Some(imported_module) =
+        resolve_module_for_import_from(db, program_file.as_importing_file(db), import)
+    else {
         return Vec::new();
     };
 

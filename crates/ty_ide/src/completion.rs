@@ -816,11 +816,9 @@ impl<'m> Context<'m> {
             ContextKind::Keywords(keywords)
         } else if cursor.is_in_definition_place() {
             return None;
-        } else if let Some(import) = ImportStatement::detect(
-            db,
-            ImportingFile::File(file.file(db), file.resolver_environment(db)),
-            &cursor,
-        ) {
+        } else if let Some(import) =
+            ImportStatement::detect(db, file.as_importing_file(db), &cursor)
+        {
             ContextKind::Import(import)
         } else {
             let target_token = CompletionTargetTokens::find(&cursor)?;
@@ -2059,12 +2057,12 @@ fn is_type_check_only_module<'db>(
     // though the actual module is a third-party package. Since the bundled stub
     // takes precedence during module resolution, look past it to check whether a
     // corresponding runtime module is also available from the project or site-packages.
-    let importing_file = ImportingFile::File(
-        importing_from.file(db),
-        importing_from.resolver_environment(db),
-    );
-    resolve_real_shadowable_module(db, importing_file, &KnownModule::TypingExtensions.name())
-        .is_none()
+    resolve_real_shadowable_module(
+        db,
+        importing_from.as_importing_file(db),
+        &KnownModule::TypingExtensions.name(),
+    )
+    .is_none()
 }
 
 /// An instruction to indicate an ordering preference.

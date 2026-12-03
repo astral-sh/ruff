@@ -21,9 +21,7 @@ use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use smallvec::smallvec_inline;
-use ty_module_resolver::{
-    ImportingFile, KnownModule, Module, ModuleName, file_to_module, resolve_module,
-};
+use ty_module_resolver::{KnownModule, Module, ModuleName, file_to_module, resolve_module};
 
 pub use self::annotation_target::is_valid_annotation_target;
 use self::callable::CallableTypeKind;
@@ -13067,10 +13065,7 @@ impl<'db> ModuleMemberLookup<'db> {
         }
         let submodule = resolve_module(
             db,
-            ImportingFile::File(
-                importing_file.file(db),
-                importing_file.resolver_environment(db),
-            ),
+            importing_file.as_importing_file(db),
             &absolute_submodule_name,
         )?;
         Some(Type::module_literal(db, importing_file, submodule))
