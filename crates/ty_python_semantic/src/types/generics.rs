@@ -1299,9 +1299,6 @@ impl<'db> SpecializationFields<'db> {
         }
     }
 
-    // Only changed specializations need an interner key. Keep those temporaries off
-    // the stack during recursive mapping of deeply nested type arguments.
-    #[inline(never)]
     fn intern_mapped(
         &self,
         db: &'db dyn Db,
