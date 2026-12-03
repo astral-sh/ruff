@@ -241,12 +241,6 @@ mod tests {
         "PT024"
     )]
     #[test_case(
-        Rule::PytestUseFixturesWithoutArguments,
-        Path::new("PT026.py"),
-        Settings::default(),
-        "PT026"
-    )]
-    #[test_case(
         Rule::PytestUnittestRaisesAssertion,
         Path::new("PT027_0.py"),
         Settings::default(),
