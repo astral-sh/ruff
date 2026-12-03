@@ -29,8 +29,7 @@ use ty_python_core::{
     scope::ScopeId, semantic_index, use_def_map,
 };
 
-/// Iterate over all declarations and bindings that exist at the end
-/// of the given scope.
+/// Iterate over the local declarations and bindings that exist at the end of the given scope.
 pub(crate) fn all_end_of_scope_members<'db>(
     db: &'db dyn Db,
     scope_id: ScopeId<'db>,
@@ -41,16 +40,16 @@ pub(crate) fn all_end_of_scope_members<'db>(
     let table = place_table(db, scope_id);
     let bindings_ctx = env.clone();
 
-    use_def_map
-        .all_end_of_scope_symbol_declarations()
-        .filter_map(move |(symbol_id, declarations)| {
+    table
+        .local_symbols()
+        .filter_map(move |(symbol_id, symbol)| {
+            let declarations = use_def_map.end_of_scope_symbol_declarations(symbol_id);
             let place_result = place_from_declarations(db, &env, declarations);
             let first_reachable_definition = place_result.first_declaration?;
             let ty = place_result
                 .ignore_conflicting_declarations()
                 .place
                 .ignore_possibly_undefined()?;
-            let symbol = table.symbol(symbol_id);
             let member = Member {
                 name: symbol.name().clone(),
                 ty,
@@ -61,28 +60,30 @@ pub(crate) fn all_end_of_scope_members<'db>(
                 first_reachable_definition,
             })
         })
-        .chain(use_def_map.all_end_of_scope_symbol_bindings().filter_map(
-            move |(symbol_id, bindings)| {
-                let PlaceWithDefinition {
-                    place,
-                    first_definition,
-                } = place_from_bindings(db, &bindings_ctx, bindings);
+        .chain(
+            table
+                .local_symbols()
+                .filter_map(move |(symbol_id, symbol)| {
+                    let bindings = use_def_map.end_of_scope_symbol_bindings(symbol_id);
+                    let PlaceWithDefinition {
+                        place,
+                        first_definition,
+                    } = place_from_bindings(db, &bindings_ctx, bindings);
 
-                let first_reachable_definition = first_definition?;
-                let ty = place.ignore_possibly_undefined()?;
+                    let first_reachable_definition = first_definition?;
+                    let ty = place.ignore_possibly_undefined()?;
 
-                let symbol = table.symbol(symbol_id);
-                let member = Member {
-                    name: symbol.name().clone(),
-                    ty,
-                    is_type_check_only: false,
-                };
-                Some(MemberWithDefinition {
-                    member,
-                    first_reachable_definition,
-                })
-            },
-        ))
+                    let member = Member {
+                        name: symbol.name().clone(),
+                        ty,
+                        is_type_check_only: false,
+                    };
+                    Some(MemberWithDefinition {
+                        member,
+                        first_reachable_definition,
+                    })
+                }),
+        )
 }
 
 /// Iterate over all declarations and bindings that are reachable anywhere

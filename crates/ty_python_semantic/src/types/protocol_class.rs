@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, ops::Deref};
 use itertools::Itertools;
 
 use ruff_python_ast::name::Name;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use crate::types::attribute_write::{
     DescriptorSetterDomain, ProtocolMemberWriteRequirement, descriptor_setter_domain,
@@ -39,7 +39,7 @@ use crate::{
         variance::infer_protocol_variance,
     },
 };
-use ty_python_core::{definition::Definition, place::ScopedPlaceId, place_table, use_def_map};
+use ty_python_core::{definition::Definition, place_table, use_def_map};
 
 impl<'db> StaticClassLiteral<'db> {
     /// Returns `Some` if this is a protocol class, `None` otherwise.
@@ -165,15 +165,19 @@ impl<'db> ProtocolClass<'db> {
             let class_binding_context = BindingContext::Definition(parent.definition(db));
             let use_def_map = use_def_map(db, parent_scope);
             let place_table = place_table(db, parent_scope);
-            let mut direct_members = FxHashMap::default();
 
             // Bindings that are not declared in the class body are invalid protocol members, but
             // runtime-checkable protocols still consider them members for `isinstance()` and
             // `issubclass()`.
-            for (symbol_id, _) in use_def_map.all_end_of_scope_symbol_bindings() {
+            for (symbol_id, symbol) in place_table.local_symbols() {
+                let name = symbol.name();
+                if excluded_from_proto_members(name) {
+                    continue;
+                }
+
                 // Defaults retain inherited annotations, just as they do for ordinary classes.
                 let member = class_member_with_symbol(db, parent_scope, Some(symbol_id)).inner;
-                if let Place::Defined(place) = member.place {
+                let bound = if let Place::Defined(place) = member.place {
                     let ty = if member.is_class_var() {
                         place.public_type(db, env)
                     } else {
@@ -185,20 +189,18 @@ impl<'db> ProtocolClass<'db> {
                             .map_or(parent, |inherited| inherited.class);
                         BindingContext::Definition(class.definition(db))
                     });
-                    direct_members.insert(
-                        symbol_id,
-                        ProtocolMemberCandidate {
-                            ty,
-                            qualifiers: member.qualifiers,
-                            definition: place.provenance.definition(),
-                            self_binding_context,
-                            bound_on_class: BoundOnClass::Yes,
-                        },
-                    );
-                }
-            }
+                    Some(ProtocolMemberCandidate {
+                        ty,
+                        qualifiers: member.qualifiers,
+                        definition: place.provenance.definition(),
+                        self_binding_context,
+                        bound_on_class: BoundOnClass::Yes,
+                    })
+                } else {
+                    None
+                };
 
-            for (symbol_id, declarations) in use_def_map.all_end_of_scope_symbol_declarations() {
+                let declarations = use_def_map.end_of_scope_symbol_declarations(symbol_id);
                 let place_result = place_from_declarations(db, env, declarations)
                     .with_imported_final(
                         db,
@@ -209,13 +211,10 @@ impl<'db> ProtocolClass<'db> {
                 let place = place_result.ignore_conflicting_declarations();
                 // Class member lookup includes the defaults of bare qualifiers, even when
                 // another branch supplies a type. It also includes unannotated ClassVar defaults.
-                if (place_result.has_qualifier_only_declaration
-                    || (place.is_class_var() && !place.place.is_definitely_bound()))
-                    && direct_members.contains_key(&symbol_id)
-                {
-                    continue;
-                }
-                if let Some(ty) = place.place.ignore_possibly_undefined() {
+                let keep_default = bound.is_some()
+                    && (place_result.has_qualifier_only_declaration
+                        || (place.is_class_var() && !place.place.is_definitely_bound()));
+                if !keep_default && let Some(ty) = place.place.ignore_possibly_undefined() {
                     let self_binding_context = ty.contains_self(db, env).then(|| {
                         if let Some(definition) = first_declaration
                             && definition.kind(db).is_function_def()
@@ -225,34 +224,21 @@ impl<'db> ProtocolClass<'db> {
                             class_binding_context
                         }
                     });
-                    direct_members
-                        .entry(symbol_id)
-                        .and_modify(|candidate| {
-                            candidate.ty = ty;
-                            candidate.qualifiers = place.qualifiers;
-                            candidate.self_binding_context = self_binding_context;
-                        })
-                        .or_insert(ProtocolMemberCandidate {
-                            ty,
-                            qualifiers: place.qualifiers,
-                            definition: first_declaration,
-                            self_binding_context,
-                            bound_on_class: BoundOnClass::No,
-                        });
+                    let candidate = ProtocolMemberCandidate {
+                        ty,
+                        qualifiers: place.qualifiers,
+                        definition: bound.map_or(first_declaration, |member| member.definition),
+                        self_binding_context,
+                        bound_on_class: if bound.is_some() {
+                            BoundOnClass::Yes
+                        } else {
+                            BoundOnClass::No
+                        },
+                    };
+                    visit(name, candidate, specialization);
+                } else if let Some(candidate) = bound {
+                    visit(name, candidate, specialization);
                 }
-            }
-
-            #[expect(
-                clippy::iter_over_hash_type,
-                reason = "member names are unique within each class and both consumers are order-independent"
-            )]
-            for (symbol_id, candidate) in direct_members {
-                let name = place_table.symbol(symbol_id).name();
-                if excluded_from_proto_members(name) {
-                    continue;
-                }
-
-                visit(name, candidate, specialization);
             }
 
             // A synthesized class variable has no declaration in the protocol's class body.
@@ -302,7 +288,8 @@ impl<'db> ProtocolClass<'db> {
                     return false;
                 };
                 let superclass_scope = superclass_literal.body_scope(db);
-                let Some(scoped_symbol_id) = place_table(db, superclass_scope).symbol_id(name)
+                let Some(scoped_symbol_id) =
+                    place_table(db, superclass_scope).local_symbol_id(name)
                 else {
                     return false;
                 };
@@ -310,7 +297,7 @@ impl<'db> ProtocolClass<'db> {
                     db,
                     &env,
                     use_def_map(db, superclass_scope)
-                        .end_of_scope_declarations(ScopedPlaceId::Symbol(scoped_symbol_id)),
+                        .end_of_scope_symbol_declarations(scoped_symbol_id),
                 )
                 .ignore_conflicting_declarations()
                 .place
@@ -330,10 +317,9 @@ impl<'db> ProtocolClass<'db> {
         let body_scope = class_literal.body_scope(db);
         let class_place_table = place_table(db, body_scope);
 
-        for (symbol_id, mut bindings_iterator) in
-            use_def_map(db, body_scope).all_end_of_scope_symbol_bindings()
-        {
-            let symbol_name = class_place_table.symbol(symbol_id).name();
+        let use_def = use_def_map(db, body_scope);
+        for (symbol_id, symbol) in class_place_table.local_symbols() {
+            let symbol_name = symbol.name();
 
             if !interface.includes_member(db, symbol_name) {
                 continue;
@@ -343,8 +329,9 @@ impl<'db> ProtocolClass<'db> {
                 continue;
             }
 
-            let Some(first_definition) =
-                bindings_iterator.find_map(|binding| binding.binding.definition())
+            let Some(first_definition) = use_def
+                .end_of_scope_symbol_bindings(symbol_id)
+                .find_map(|binding| binding.binding.definition())
             else {
                 continue;
             };

@@ -1607,6 +1607,31 @@ class Child(Intermediate):
         return 42
 ```
 
+## Global writes in an earlier base
+
+`Mixin` assigns to the module variable `read`. The override in `Child` therefore targets
+`Base.read`, which is final.
+
+```py
+from typing_extensions import final, override
+
+read = None
+
+class Mixin:
+    global read
+    read = 1
+
+class Base:
+    @final
+    def read(self) -> int:
+        return 1
+
+class Child(Mixin, Base):
+    @override
+    def read(self) -> int:  # error: [override-of-final-method]
+        return 2
+```
+
 ## Overloaded methods with explicit receiver annotations
 
 When checking an override, overloads with explicit receiver annotations only need to be considered

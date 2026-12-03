@@ -646,8 +646,7 @@ impl<'db> OverloadLiteral<'db> {
             db: &'db dyn Db,
             literal: OverloadLiteral<'db>,
             node: &ast::StmtFunctionDef,
-            scope: FileScopeId,
-            index: &SemanticIndex,
+            class_definition: Option<Definition<'db>>,
         ) -> bool {
             let parameters = &node.parameters;
 
@@ -667,7 +666,7 @@ impl<'db> OverloadLiteral<'db> {
                 return false;
             }
 
-            let Some(class_definition) = index.class_definition_of_method(db, scope) else {
+            let Some(class_definition) = class_definition else {
                 return false;
             };
 
@@ -706,12 +705,12 @@ impl<'db> OverloadLiteral<'db> {
                 GenericContext::from_type_params(db, index, definition, type_params)
             });
 
+        let class_definition = index.class_definition_of_member(db, definition);
         let has_implicitly_positional_first_parameter = has_implicitly_positional_only_first_param(
             db,
             self,
             function_stmt_node,
-            file_scope_id,
-            index,
+            class_definition,
         );
 
         let mut raw_signature = Signature::from_function(
@@ -737,11 +736,7 @@ impl<'db> OverloadLiteral<'db> {
             let method_has_explicit_self = generic_context
                 .is_some_and(|context| context.variables(db).any(|v| v.typevar(db).is_self(db)));
 
-            let class_scope_id = definition.scope(db);
-            let class_scope = index.scope(class_scope_id.file_scope_id(db));
-            let class_node = class_scope.node().as_class()?;
-            let class_def = index.expect_single_definition(db, class_node);
-            let class_literal = original_class_type(db, class_def)?;
+            let class_literal = original_class_type(db, class_definition?)?;
             let class_is_generic = class_literal.generic_context(db).is_some();
             let class_is_fallback = class_literal
                 .known(db)

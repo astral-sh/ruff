@@ -1182,7 +1182,7 @@ pub(super) fn check_inherited_conflict<'db>(
                 continue;
             };
             let definition = place_table(db, literal.body_scope(db))
-                .symbol_id(name)
+                .local_symbol_id(name)
                 .and_then(|id| super::symbol_definition(db, literal.body_scope(db), id))
                 .or_else(
                     || match owner.own_instance_member(db, env, name).inner.place {

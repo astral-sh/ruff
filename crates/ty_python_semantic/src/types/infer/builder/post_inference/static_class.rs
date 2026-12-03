@@ -1303,12 +1303,9 @@ fn metaclass_namespace_members<'db>(
         let metaclass_index = semantic_index(db, body_scope.program_file(db));
         let body_scope_id = body_scope.file_scope_id(db);
         let metaclass_table = metaclass_index.place_table(body_scope_id);
-        let metaclass_use_def = metaclass_index.use_def_map(db, body_scope_id);
 
-        for (symbol_id, _) in metaclass_use_def.all_end_of_scope_symbol_declarations() {
-            members
-                .entry(metaclass_table.symbol(symbol_id).name().clone())
-                .or_insert(false);
+        for (_, symbol) in metaclass_table.local_symbols() {
+            members.entry(symbol.name().clone()).or_insert(false);
         }
 
         for function_scope in attribute_scopes(db, body_scope) {
@@ -1368,7 +1365,7 @@ fn check_class_namespace_against_metaclass_members<'db>(
     };
 
     for (name, is_assigned) in metaclass_namespace_members(db, metaclass) {
-        let Some(symbol_id) = table.symbol_id(name.as_str()) else {
+        let Some(symbol_id) = table.local_symbol_id(name.as_str()) else {
             continue;
         };
         let Place::Defined(DefinedPlace {

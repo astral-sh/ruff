@@ -95,7 +95,7 @@ enum MethodReceiverKind {
 impl MethodReceiverKind {
     /// Classifies methods by their decorators and implicit class-receiver rules.
     ///
-    /// Free functions and ordinary static methods have no receiver; `__new__` receives the class.
+    /// Ordinary static methods have no receiver. `__new__` receives the class.
     ///
     /// ```python
     /// class Example:
@@ -105,15 +105,11 @@ impl MethodReceiverKind {
     ///     @staticmethod
     ///     def static_method(): ...
     /// ```
-    fn from_function<'db>(
+    fn from_method<'db>(
         db: &'db dyn Db,
         definition: Definition<'db>,
         function: &ast::StmtFunctionDef,
     ) -> Option<Self> {
-        if !definition.scope(db).scope(db).kind().is_class() {
-            return None;
-        }
-
         let decorators = if function.decorator_list.is_empty() {
             FunctionDecorators::empty()
         } else {
@@ -907,7 +903,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             .first()
             .or_else(|| function.parameters.args.first())?;
         let annotation = receiver.parameter.annotation.as_deref()?;
-        let receiver_kind = MethodReceiverKind::from_function(self.db(), definition, function)?;
+        self.index
+            .class_definition_of_member(self.db(), definition)?;
+        let receiver_kind = MethodReceiverKind::from_method(self.db(), definition, function)?;
 
         let previously_in_parameter_annotation = self
             .context
@@ -1326,10 +1324,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return None;
         }
 
-        let class_definition = self.index.class_definition_of_method(db, scope)?;
         let method_definition = self.index.expect_single_definition(db, function);
-        let receiver_kind =
-            MethodReceiverKind::from_function(db, method_definition, function_node)?;
+        let class_definition = self
+            .index
+            .class_definition_of_member(db, method_definition)?;
+        let receiver_kind = MethodReceiverKind::from_method(db, method_definition, function_node)?;
         let class_literal = original_class_type(db, class_definition)?;
         let typing_self = typing_self(db, self.scope(), Some(method_definition), class_literal);
         match receiver_kind {

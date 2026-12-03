@@ -447,7 +447,7 @@ fn check_inherited_method_conflict<'db>(
             continue;
         };
         let contract_scope = contract_literal.body_scope(db);
-        let Some(contract_symbol) = place_table(db, contract_scope).symbol_id(name) else {
+        let Some(contract_symbol) = place_table(db, contract_scope).local_symbol_id(name) else {
             continue;
         };
         let Some(contract_definition) = symbol_definition(db, contract_scope, contract_symbol)
@@ -832,11 +832,7 @@ fn find_override_target<'db>(
         }
     });
 
-    if let Some(id) = sources.table.symbol_id(name) {
-        let symbol = sources.table.symbol(id);
-        if !(symbol.is_bound() || symbol.is_declared()) {
-            return None;
-        }
+    if let Some(id) = sources.table.local_symbol_id(name) {
         return Some(OverrideTarget {
             symbol: Some((sources.scope, id)),
             method_kind: MethodKind::NotSynthesized,
@@ -1814,17 +1810,12 @@ pub(super) fn effective_superclass_variable_kind<'db>(
 
     let (superclass_literal, superclass_specialization) = superclass.static_class_literal(db)?;
     let superclass_scope = superclass_literal.body_scope(db);
-    let superclass_symbol_table = place_table(db, superclass_scope);
-    let superclass_symbol_id = superclass_symbol_table.symbol_id(&name);
+    let superclass_symbol_id = place_table(db, superclass_scope).local_symbol_id(&name);
 
-    let has_own_member = if let Some(id) = superclass_symbol_id {
-        let superclass_symbol = superclass_symbol_table.symbol(id);
-        superclass_symbol.is_bound() || superclass_symbol.is_declared()
-    } else {
-        superclass_literal
+    let has_own_member = superclass_symbol_id.is_some()
+        || superclass_literal
             .own_synthesized_member(db, env, superclass_specialization, None, &name)
-            .is_some()
-    };
+            .is_some();
 
     if has_own_member {
         // Method definitions and properties are not instance-variable declarations. Check the symbol

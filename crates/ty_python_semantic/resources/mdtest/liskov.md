@@ -1808,6 +1808,33 @@ class Child(Inherited, Override):
     def method(self, value: str): ...
 ```
 
+## Nonlocal definitions in an earlier base
+
+The function defined in `Mixin` binds `read` in the enclosing function. The first inherited method
+is `Integer.read`, whose return type conflicts with `String.read`.
+
+```py
+def example():
+    read = None
+
+    class Mixin:
+        nonlocal read
+
+        def read(self) -> int:
+            return 1
+
+    class Integer:
+        def read(self) -> int:
+            return 1
+
+    class String:
+        def read(self) -> str:
+            return "text"
+
+    # error: [incompatible-method-override] "`Integer.read` is incompatible with `String.read`"
+    class Child(Mixin, Integer, String): ...
+```
+
 ## Inherited conflicts bind `Self` to the parent
 
 An inherited method's `Self` annotation refers to the parent whose hierarchy is being checked.

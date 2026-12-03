@@ -258,7 +258,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     current_statements: Vec<CurrentStatement<'ast, 'db>>,
     /// The match case we're currently visiting.
     current_match_case: Option<CurrentMatchCase<'ast, 'db>>,
-    /// The name of the first function parameter of the innermost function that we're currently visiting.
+    /// The first parameter of the innermost locally bound function, if it can be a receiver.
     current_first_parameter_name: Option<&'ast str>,
 
     /// The scope of a boolean test whose subexpressions we are currently visiting.
@@ -3944,6 +3944,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     self.visit_expr(default);
                 }
 
+                // A function bound outside the class by `global` or `nonlocal` has no
+                // implicit receiver. Check the binding scope before entering any type parameters.
+                let binds_locally = !self
+                    .current_scope_info()
+                    .this_scope_global_or_nonlocal_declarations
+                    .contains_key(&name.id);
                 let nested_bindings = self.with_type_params(
                     NodeWithScopeRef::FunctionTypeParameters(function_def),
                     type_params.as_deref(),
@@ -3965,6 +3971,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         let mut first_parameter_name = parameters
                             .iter_non_variadic_params()
                             .next()
+                            .filter(|_| binds_locally)
                             .map(|first_param| first_param.parameter.name.id().as_str());
                         std::mem::swap(
                             &mut builder.current_first_parameter_name,

@@ -2188,6 +2188,52 @@ class OptionallyInstalledClassAttribute(InstalledClassAttributeBase, metaclass=I
 reveal_type(OptionallyInstalledClassAttribute.installed)  # revealed: int
 ```
 
+## Global names in a class and its metaclass
+
+Both class bodies write to the module variable `value`. Those writes leave the class namespaces
+unchanged, so only the assignment in `Meta.__init__` determines the type of `C.value`.
+
+```py
+value = None
+
+class Meta(type):
+    global value
+    def value(self) -> None: ...
+    def __init__(cls, *args):
+        cls.value: int = 42
+
+class C(metaclass=Meta):
+    global value
+    value = "module"
+
+reveal_type(C.value)  # revealed: int
+```
+
+## Functions bound outside a class
+
+The function `initialize` binds in the enclosing function's scope. It can still refer to
+`__class__`, but its first parameter has no implicit receiver type.
+
+```py
+def outer():
+    initialize = None
+
+    class C:
+        nonlocal initialize
+
+        def initialize(obj):
+            reveal_type(__class__)  # revealed: <class 'C'>
+            reveal_type(obj)  # revealed: Unknown
+            obj.value = 1
+
+    class Other: ...
+
+    if initialize is not None:
+        initialize(Other())
+
+    C().value  # error: [missing-attribute]
+```
+
 ## Attributes stored on classes by metaclasses
 
 An attribute declared in a metaclass with an annotation but no value describes an attribute of every

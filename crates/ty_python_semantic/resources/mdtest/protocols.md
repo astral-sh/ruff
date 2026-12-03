@@ -759,6 +759,30 @@ class Baz2(Bar, Foo, Protocol): ...
 reveal_type(get_protocol_members(Baz2))
 ```
 
+## Global names in a protocol body
+
+Both classes below define `helper` in the module namespace. Only `value` is required to satisfy the
+protocol.
+
+```py
+from typing_extensions import Protocol, get_protocol_members
+
+helper = None
+
+class P(Protocol):
+    value: int
+    global helper
+    def helper(self) -> None: ...
+
+class C:
+    value: int = 1
+    global helper
+    def helper(self) -> None: ...
+
+reveal_type(get_protocol_members(P))  # revealed: frozenset[Literal["value"]]
+p: P = C()
+```
+
 ## Protocol members in statically known branches
 
 <!-- snapshot-diagnostics -->

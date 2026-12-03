@@ -1352,21 +1352,20 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
 
     fn dunder_class_cell_definition(self) -> Option<Definition<'db>> {
         let current_scope = self.scope;
-        if let Some(definition) = self
-            .index
-            .class_definition_of_method(self.db, current_scope)
-        {
-            return Some(definition);
-        }
-
-        let scope = self.index.scope(current_scope);
-        if !matches!(
-            scope.node(),
-            NodeWithScopeKind::Lambda(_) | NodeWithScopeKind::GeneratorExpression(_)
-        ) {
-            return None;
-        }
-        let class = self.index.parent_scope(current_scope)?.node().as_class()?;
+        let parent = match self.index.scope(current_scope).node() {
+            // Even a function bound elsewhere by `global` or `nonlocal` can capture
+            // the class in which it was defined.
+            NodeWithScopeKind::Function(function) => self
+                .index
+                .expect_single_definition(self.db, function)
+                .scope(self.db)
+                .file_scope_id(self.db),
+            NodeWithScopeKind::Lambda(_) | NodeWithScopeKind::GeneratorExpression(_) => {
+                self.index.parent_scope_id(current_scope)?
+            }
+            _ => return None,
+        };
+        let class = self.index.scope(parent).node().as_class()?;
         Some(self.index.expect_single_definition(self.db, class))
     }
 }
