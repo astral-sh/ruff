@@ -54,16 +54,26 @@ import time
 from collections.abc import Collection, Sequence
 from dataclasses import KW_ONLY, dataclass
 from pathlib import Path
-from typing import Final, NamedTuple, NewType, NoReturn, assert_never
+from typing import Final, NamedTuple, NewType, NoReturn, assert_never, final
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pysource_codegen import generate as generate_random_code
 from pysource_minimize import CouldNotMinimize, minimize as minimize_repro
 from rich_argparse import RawDescriptionRichHelpFormatter
 from termcolor import colored
+from typing_extensions import sentinel
 
 Seed = NewType("Seed", int)
 ExitCode = NewType("ExitCode", int)
+
+ERROR = sentinel("ERROR")
+"""The checker exited with an unexpected status code."""
+
+CHECKER_INVOCATION_TIMEOUT = sentinel("CHECKER_INVOCATION_TIMEOUT")
+"""A single invocation of the test or baseline build exceeded its time limit."""
+
+TIMEOUT_WITHOUT_BASELINE = sentinel("TIMEOUT_WITHOUT_BASELINE")
+"""The test build timed out and no baseline was configured."""
 
 TY_TARGET_PLATFORM: Final = "linux"
 CHECK_TIMEOUT_SECONDS: Final = 5
@@ -92,14 +102,13 @@ class MinimizationTimedOut(Exception):
     """The fuzzing deadline was reached or the run was cancelled during minimization."""
 
 
+@final
 @dataclass(slots=True, kw_only=True, frozen=True)
 class Success:
     elapsed_seconds: float
 
 
-class Failure(enum.StrEnum):
-    ERROR = "error"
-    TIMEOUT = "timeout"
+type CheckResult = Success | ERROR | CHECKER_INVOCATION_TIMEOUT
 
 
 def run_executable(
@@ -108,13 +117,13 @@ def run_executable(
     successful_exit_codes: Collection[int],
     timeout_seconds: float,
     input: str | None = None,
-) -> Success | Failure:
+) -> CheckResult:
     """Run a command with the given timeout and classify its outcome.
 
     Return `Success` with the elapsed time for exit codes in
-    `successful_exit_codes`, `Failure.ERROR` for other exit codes, and
-    `Failure.TIMEOUT` if the command times out. The elapsed time excludes
-    process startup.
+    `successful_exit_codes`, `ERROR` for other exit codes, and
+    `CHECKER_INVOCATION_TIMEOUT` if the command times out. The elapsed
+    time excludes process startup.
 
     Send `input` to standard input if provided; otherwise, inherit standard
     input from the caller. Standard output and standard error are discarded.
@@ -163,16 +172,14 @@ def run_executable(
                     process.kill()
                 process.wait()
             if timed_out:
-                return Failure.TIMEOUT
+                return CHECKER_INVOCATION_TIMEOUT
             raise
         if process.returncode in successful_exit_codes:
             return Success(elapsed_seconds=time.monotonic() - started)
-        return Failure.ERROR
+        return ERROR
 
 
-def check_ty(
-    code: str, *, ty_executable: Path, timeout_seconds: float
-) -> Success | Failure:
+def check_ty(code: str, *, ty_executable: Path, timeout_seconds: float) -> CheckResult:
     """Type-check the input with ty and return its outcome.
 
     A completed check can report diagnostics and still count as successful.
@@ -196,7 +203,7 @@ def check_ty(
 
 def check_ruff(
     code: str, *, ruff_executable: Path, timeout_seconds: float
-) -> Success | Failure:
+) -> CheckResult:
     """Run Ruff on the input with lint rules disabled and return its outcome."""
     command: list[str | Path] = [
         ruff_executable,
@@ -222,7 +229,7 @@ def check_code(
     executable: Executable,
     executable_path: Path,
     timeout_seconds: float = CHECK_TIMEOUT_SECONDS,
-) -> Success | Failure:
+) -> CheckResult:
     """Return the outcome of checking the input with Ruff or ty."""
     match executable:
         case Executable.RUFF:
@@ -252,61 +259,115 @@ class ReportKind(enum.Enum):
                 assert_never(unreachable)
 
 
+@final
 @dataclass(slots=True, kw_only=True, frozen=True)
-class TimeoutInfo:
-    """The baseline runtime and, if the test build was retried, its retry cutoff."""
+class InitialTimeoutWithBaseline:
+    """The test build timed out on an input the baseline passed.
+
+    The initial cutoff already allowed at least 1.5 times the baseline runtime,
+    so no retry was needed.
+    """
 
     baseline_seconds: float
-    retry_seconds: float | None
 
 
+@final
 @dataclass(slots=True, kw_only=True, frozen=True)
-class DetectedFailure:
-    """A failure on the test build with any recorded baseline runtime and retry cutoff."""
+class RetriedTimeoutWithBaseline:
+    """The test build timed out twice on an input the baseline passed.
 
-    kind: Failure
-    timeout_info: TimeoutInfo | None
+    The retry allowed 1.5 times the baseline runtime.
+    """
 
-    @classmethod
-    def read(cls, path: Path) -> DetectedFailure:
-        """Read the original failure from the JSON file written by `--save-failures`."""
-        data = json.loads(path.read_text(encoding="utf-8"))
-        timeout_info = data["timeout_info"]
-        return cls(
-            kind=Failure(data["kind"]),
-            timeout_info=None if timeout_info is None else TimeoutInfo(**timeout_info),
-        )
+    baseline_seconds: float
+    retry_seconds: float
 
-    def write(self, path: Path) -> None:
-        """Save the failure record as JSON for a later minimization run."""
-        path.write_text(json.dumps(dataclasses.asdict(self)), encoding="utf-8")
 
-    def describe(self, executable: Executable) -> str:
-        """Format the recorded failure as Markdown.
+type DetectedFailure = (
+    ERROR
+    | TIMEOUT_WITHOUT_BASELINE
+    | InitialTimeoutWithBaseline
+    | RetriedTimeoutWithBaseline
+)
 
-        For a timeout, include the cutoff and any recorded baseline duration.
-        """
-        if self.kind is Failure.TIMEOUT:
-            tool_name = "Ruff" if executable is Executable.RUFF else "ty"
-            # Runs that check a single build, such as the daily Ruff job,
-            # have no baseline duration to report.
-            if self.timeout_info is None:
-                return f"{tool_name} **timed out** on this seed ({CHECK_TIMEOUT_SECONDS} s cutoff)."
-            cutoff = (
-                f"{self.timeout_info.retry_seconds:.3f} s ({TIMEOUT_RETRY_FACTOR} times the baseline runtime)"
-                if self.timeout_info.retry_seconds is not None
-                else f"{CHECK_TIMEOUT_SECONDS} s"
-            )
-            return (
-                f"{tool_name} **timed out** on the original input. "
-                f"The baseline build completed in {self.timeout_info.baseline_seconds:.3f} s. "
-                f"The test build failed to finish within {cutoff}."
-            )
+
+class DetectedFailureKind(enum.Enum):
+    ERROR = "error"
+    TIMEOUT_WITHOUT_BASELINE = "timeout-without-baseline"
+    INITIAL_TIMEOUT_WITH_BASELINE = "initial-timeout"
+    RETRIED_TIMEOUT_WITH_BASELINE = "retried-timeout"
+
+
+def read_failure(path: Path) -> DetectedFailure:
+    """Read the original failure from the JSON file written by `--save-failures`."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    kind = DetectedFailureKind(data.pop("kind"))
+    match kind:
+        case DetectedFailureKind.ERROR:
+            return ERROR
+        case DetectedFailureKind.TIMEOUT_WITHOUT_BASELINE:
+            return TIMEOUT_WITHOUT_BASELINE
+        case DetectedFailureKind.INITIAL_TIMEOUT_WITH_BASELINE:
+            return InitialTimeoutWithBaseline(**data)
+        case DetectedFailureKind.RETRIED_TIMEOUT_WITH_BASELINE:
+            return RetriedTimeoutWithBaseline(**data)
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def write_failure(failure: DetectedFailure, path: Path) -> None:
+    """Save the failure record as JSON for a later minimization run."""
+    match failure:
+        case _ if failure is ERROR:
+            data = {"kind": DetectedFailureKind.ERROR.value}
+        case _ if failure is TIMEOUT_WITHOUT_BASELINE:
+            data = {"kind": DetectedFailureKind.TIMEOUT_WITHOUT_BASELINE.value}
+        case InitialTimeoutWithBaseline():
+            data = {
+                "kind": DetectedFailureKind.INITIAL_TIMEOUT_WITH_BASELINE.value,
+                **dataclasses.asdict(failure),
+            }
+        case RetriedTimeoutWithBaseline():
+            data = {
+                "kind": DetectedFailureKind.RETRIED_TIMEOUT_WITH_BASELINE.value,
+                **dataclasses.asdict(failure),
+            }
+        case _:
+            assert_never(failure)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def describe_failure(failure: DetectedFailure, executable: Executable) -> str:
+    """Format the recorded failure as Markdown.
+
+    For a timeout, include the cutoff and any recorded baseline duration.
+    """
+    if failure is ERROR:
         if executable is Executable.TY:
             return "ty **panicked or overflowed** on this seed."
         return "Ruff reported a **parser error** on this seed."
 
+    tool_name = "Ruff" if executable is Executable.RUFF else "ty"
+    if failure is TIMEOUT_WITHOUT_BASELINE:
+        # Runs that check a single build, such as the daily Ruff job,
+        # have no baseline duration to report.
+        return f"{tool_name} **timed out** on this seed ({CHECK_TIMEOUT_SECONDS} s cutoff)."
 
+    match failure:
+        case InitialTimeoutWithBaseline():
+            cutoff = f"{CHECK_TIMEOUT_SECONDS} s"
+        case RetriedTimeoutWithBaseline():
+            cutoff = f"{failure.retry_seconds:.3f} s ({TIMEOUT_RETRY_FACTOR} times the baseline runtime)"
+        case _ as unreachable:
+            assert_never(unreachable)
+    return (
+        f"{tool_name} **timed out** on the original input. "
+        f"The baseline build completed in {failure.baseline_seconds:.3f} s. "
+        f"The test build failed to finish within {cutoff}."
+    )
+
+
+@final
 @dataclass(slots=True, kw_only=True, frozen=True)
 class Bug:
     """A bug reproducer, its minimization status, and the original input's failure."""
@@ -316,6 +377,7 @@ class Bug:
     failure: DetectedFailure
 
 
+@final
 @dataclass(slots=True, frozen=True)
 class FuzzResult:
     # The seed used to generate the random Python file.
@@ -382,38 +444,33 @@ def find_reportable_failure(code: str, args: ResolvedCliArgs) -> DetectedFailure
         return None
 
     if args.baseline_executable_path is None:
-        return DetectedFailure(kind=test, timeout_info=None)
+        return TIMEOUT_WITHOUT_BASELINE if test is CHECKER_INVOCATION_TIMEOUT else test
 
     baseline = check_code(
         code, executable=args.executable, executable_path=args.baseline_executable_path
     )
-    if isinstance(baseline, Failure):
+    if not isinstance(baseline, Success):
         return None
 
-    if test is Failure.ERROR:
-        return DetectedFailure(kind=test, timeout_info=None)
+    if test is ERROR:
+        return ERROR
 
-    retry_seconds: float | None
     retry_seconds = baseline.elapsed_seconds * TIMEOUT_RETRY_FACTOR
-    if retry_seconds > CHECK_TIMEOUT_SECONDS:
-        retry = check_code(
-            code,
-            executable=args.executable,
-            executable_path=args.test_executable_path,
-            timeout_seconds=retry_seconds,
-        )
-        if isinstance(retry, Success):
-            return None
-        if retry is Failure.ERROR:
-            return DetectedFailure(kind=retry, timeout_info=None)
-    else:
-        retry_seconds = None
+    if retry_seconds <= CHECK_TIMEOUT_SECONDS:
+        return InitialTimeoutWithBaseline(baseline_seconds=baseline.elapsed_seconds)
 
-    return DetectedFailure(
-        kind=Failure.TIMEOUT,
-        timeout_info=TimeoutInfo(
-            baseline_seconds=baseline.elapsed_seconds, retry_seconds=retry_seconds
-        ),
+    retry = check_code(
+        code,
+        executable=args.executable,
+        executable_path=args.test_executable_path,
+        timeout_seconds=retry_seconds,
+    )
+    if isinstance(retry, Success):
+        return None
+    if retry is ERROR:
+        return ERROR
+    return RetriedTimeoutWithBaseline(
+        baseline_seconds=baseline.elapsed_seconds, retry_seconds=retry_seconds
     )
 
 
@@ -434,7 +491,7 @@ def fuzz_code(
         input_path = args.corpus_dir / f"{seed}.py"
         code = input_path.read_text(encoding="utf-8")
         if args.minimize_failures:
-            failure = DetectedFailure.read(input_path.with_suffix(".json"))
+            failure = read_failure(input_path.with_suffix(".json"))
 
     if cancelled.is_set() or (deadline is not None and time.monotonic() >= deadline):
         return None
@@ -453,7 +510,7 @@ def fuzz_code(
         bug = Bug(source=code, minimization_succeeded=False, failure=failure)
         if args.save_failures is None:
             return minimize_failure(seed, bug, args, deadline, cancelled)
-        failure.write(args.save_failures / f"{seed}.json")
+        write_failure(failure, args.save_failures / f"{seed}.json")
         (args.save_failures / f"{seed}.py").write_text(code, encoding="utf-8")
 
     return FuzzResult(
@@ -591,6 +648,7 @@ def run_fuzzer_sequentially(
     return FuzzRunResult(bugs=bugs, unchecked_seeds=[])
 
 
+@final
 @dataclass(slots=True, kw_only=True, frozen=True)
 class RenderableReproducer:
     """A bug and its seed, paired with a Markdown fence for its source."""
@@ -694,7 +752,9 @@ def render_github_report(
             seed=result.seed,
             bug=result.maybe_bug,
             fence="`" * max(3, longest_fence + 1),
-            failure_description=result.maybe_bug.failure.describe(result.executable),
+            failure_description=describe_failure(
+                result.maybe_bug.failure, result.executable
+            ),
         )
         candidate = render([*reproducers, renderable], omitted=True)
         if len(candidate.encode("utf-8")) <= MAX_GITHUB_ISSUE_BODY_BYTES:
@@ -882,6 +942,7 @@ class OutputFormat(enum.StrEnum):
     TEXT = "text"
 
 
+@final
 @dataclass(slots=True, frozen=True, kw_only=True)
 class ResolvedCliArgs:
     seeds: list[Seed]
