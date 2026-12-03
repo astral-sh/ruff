@@ -148,9 +148,14 @@ from django.db import models
 class Book(models.Model):
     title = models.CharField()
 
+reveal_type(Book.pk)  # revealed: property
+
 def _(book: Book):
     reveal_type(book.id)  # revealed: int
     reveal_type(book.pk)  # revealed: int
+
+    book.pk = models.F("id")
+    book.pk = "invalid"  # error: [invalid-assignment]
 ```
 
 A subclass inherits the primary key behavior of its parent.
@@ -214,8 +219,8 @@ def _(book: Book, ebook: Ebook):
 ### ForeignKey and OneToOneField as primary keys
 
 When a `OneToOneField` or `ForeignKey` is the primary key, `pk` has the value type of the related
-model's primary key. In the following example, `Book.id` is a UUID field, so `Ebook.pk` and
-`Review.pk` have type `UUID`, while their `book` attributes have type `Book`.
+model's primary key. In the following example, `Book.id` is a UUID field, so `ebook.pk` and
+`review.pk` have type `UUID`, while their `book` attributes have type `Book`.
 
 ```py
 from django.db import models
@@ -234,6 +239,8 @@ def _(ebook: Ebook, review: Review):
     reveal_type(ebook.book)  # revealed: Book
     reveal_type(ebook.book_id)  # revealed: UUID
     reveal_type(ebook.pk)  # revealed: UUID
+    ebook.pk = ebook.book_id
+    ebook.pk = ebook.book  # error: [invalid-assignment]
     ebook.id  # error: [missing-attribute]
 
     reveal_type(review.book)  # revealed: Book
@@ -242,9 +249,16 @@ def _(ebook: Ebook, review: Review):
     review.id  # error: [missing-attribute]
 ```
 
+On the model class, `pk` is a property.
+
+```py
+reveal_type(Ebook.pk)  # revealed: property
+Ebook.pk.hex  # error: [missing-attribute]
+```
+
 With `to_field`, both `pk` and `<field>_id` have the referenced field's value type, even when it
 differs from the related model's primary key. Here, `to_field="isbn"` makes `pk` and `book_id` have
-type `str`, while `Book.pk` still has type `UUID`.
+type `str`, while `book.pk` still has type `UUID`.
 
 ```py
 class EbookByIsbn(models.Model):
