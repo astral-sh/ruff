@@ -1,8 +1,8 @@
 use std::cell::LazyCell;
 
 use itertools::{Either, Itertools};
-use ruff_db::diagnostic::{Annotation, Diagnostic, SubDiagnostic, SubDiagnosticSeverity};
-use ruff_db::parsed::parsed_string_annotation;
+use ruff_db::diagnostic::{Annotation, Diagnostic, Span, SubDiagnostic, SubDiagnosticSeverity};
+use ruff_db::parsed::{parsed_module, parsed_string_annotation};
 use ruff_db::source::source_text;
 use ruff_diagnostics::{Edit, Fix};
 use ruff_python_ast::find_node::covering_node;
@@ -56,6 +56,8 @@ use crate::{
 struct InferredUnionOperand<'db> {
     annotation: Type<'db>,
     runtime_value: Option<Type<'db>>,
+    /// The original legacy alias definition, following imports and assignments like `B = A`.
+    alias_definition: Option<Definition<'db>>,
 }
 
 /// Whether to infer the union's runtime value for an enclosing `|` to reuse.
@@ -65,12 +67,12 @@ enum UnionInference {
     AnnotationAndRuntimeValue,
 }
 
-/// An unsupported `|` operation and the runtime types of its operands.
+/// An unsupported `|` operation, with each operand's runtime type and alias definition, if any.
 #[derive(Debug)]
 struct UnsupportedUnionOperation<'db, 'expr> {
     binary: &'expr ast::ExprBinOp,
-    left: Type<'db>,
-    right: Type<'db>,
+    left: (Type<'db>, Option<Definition<'db>>),
+    right: (Type<'db>, Option<Definition<'db>>),
 }
 
 enum LegacyTypeAliasReference<'db> {
@@ -317,10 +319,21 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         definition: Option<Definition<'db>>,
         annotation: &ast::Expr,
     ) -> Type<'db> {
+        let assignment =
+            definition.and_then(|definition| type_expression_assignment(self.db(), definition));
+        self.infer_reference_type(ty, assignment, annotation)
+    }
+
+    /// Interpret a name or attribute as a type using its runtime value and the assignment
+    /// resolved by the caller, if any.
+    fn infer_reference_type(
+        &mut self,
+        ty: Type<'db>,
+        assignment: Option<TypeExpressionAssignment<'db>>,
+        annotation: &ast::Expr,
+    ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
-        let assignment =
-            definition.and_then(|definition| type_expression_assignment(db, definition));
         match self.legacy_type_alias_reference(ty, assignment, annotation) {
             LegacyTypeAliasReference::Alias(alias, parameters) => {
                 let specialization =
@@ -1299,6 +1312,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         errors: &mut Vec<UnsupportedUnionOperation<'db, 'expr>>,
     ) -> InferredUnionOperand<'db> {
         // Overload resolution can share expression inference that also needs diagnostics.
+        // With a shared cache or during cycle recovery, let the enclosing union infer
+        // the runtime value separately.
         let can_reuse_value = self.expression_cache.is_none() && self.cycle_recovery.is_none();
 
         let parent_flags = self.inference_flags();
@@ -1312,13 +1327,20 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 };
                 builder.infer_eager_union_type_expression(binary, mode, errors)
             }
-            ast::Expr::Name(name) if can_reuse_value && name.ctx.is_load() => {
-                // A bare name has the same runtime value under either set of flags.
+            ast::Expr::Name(ast::ExprName { ctx, .. })
+            | ast::Expr::Attribute(ast::ExprAttribute { ctx, .. })
+                if ctx.is_load() && is_dotted_name(expr) =>
+            {
                 let (value, definition) = builder.infer_type_expression_reference(expr);
+                let assignment = definition
+                    .and_then(|definition| type_expression_assignment(builder.db(), definition));
                 InferredUnionOperand {
-                    annotation: builder
-                        .infer_name_or_attribute_type_expression(value, definition, expr),
-                    runtime_value: Some(value),
+                    annotation: builder.infer_reference_type(value, assignment, expr),
+                    // A bare name has the same runtime value under either set of flags.
+                    runtime_value: (can_reuse_value && expr.is_name_expr()).then_some(value),
+                    alias_definition: assignment
+                        .and_then(|assignment| assignment.alias)
+                        .map(|alias| alias.definition),
                 }
             }
             _ => {
@@ -1327,6 +1349,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     annotation,
                     runtime_value: (can_reuse_value && expr.is_none_literal_expr())
                         .then_some(annotation),
+                    alias_definition: None,
                 }
             }
         });
@@ -1355,8 +1378,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         if self.is_unsupported_union_operation(left_value, right_value) {
             errors.push(UnsupportedUnionOperation {
                 binary,
-                left: left_value,
-                right: right_value,
+                left: (left_value, left.alias_definition),
+                right: (right_value, right.alias_definition),
             });
         }
 
@@ -1381,6 +1404,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 right.annotation,
             ),
             runtime_value,
+            alias_definition: None,
         }
     }
 
@@ -1483,9 +1507,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         for (index, error) in errors.iter().enumerate() {
             let UnsupportedUnionOperation {
                 binary,
-                left: left_type_value,
-                right: right_type_value,
+                left,
+                right,
             } = *error;
+            let (left_type_value, _) = left;
+            let (right_type_value, _) = right;
             let Some(builder) = self.context.report_lint(&UNSUPPORTED_OPERATOR, binary) else {
                 continue;
             };
@@ -1520,6 +1546,27 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 ));
             }
 
+            let is_stringized_alias = |ty| {
+                matches!(
+                    ty,
+                    Type::KnownInstance(KnownInstanceType::LiteralStringAlias(_))
+                )
+            };
+            let stringized_aliases = [left, right]
+                .into_iter()
+                .filter(|(ty, _)| is_stringized_alias(*ty))
+                .filter_map(|(_, definition)| definition)
+                .dedup();
+            for definition in stringized_aliases {
+                let module = parsed_module(db, definition.python_file(db)).load(db);
+                let focus = definition.focus_range(db, &module);
+                let name = &source_text(db, focus.file())[focus.range()];
+                diagnostic.annotate(
+                    Annotation::secondary(Span::from(focus))
+                        .message(format_args!("Definition of `{name}`")),
+                );
+            }
+
             match self.scope.scope(self.db()).kind() {
                 ScopeKind::TypeAlias => diagnostic.info(
                     "A type alias scope is lazy but will be \
@@ -1547,11 +1594,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         );
                     }
                     let is_likely_stringized_annotation = |expr: &ast::Expr, ty: Type<'db>| {
-                        expr.is_string_literal_expr()
-                            || matches!(
-                                ty,
-                                Type::KnownInstance(KnownInstanceType::LiteralStringAlias(_))
-                            )
+                        expr.is_string_literal_expr() || is_stringized_alias(ty)
                     };
                     if is_likely_stringized_annotation(&binary.left, left_type_value)
                         || is_likely_stringized_annotation(&binary.right, right_type_value)

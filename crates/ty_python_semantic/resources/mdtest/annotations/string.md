@@ -195,6 +195,10 @@ def g(x: "int | Alias"):  # ok
 error[unsupported-operator]: Unsupported `|` operation
   --> src/mdtest_snippet.py:24:10
    |
+21 | Alias: TypeAlias = "Foo"
+   | ----- Definition of `Alias`
+22 |
+23 | # snapshot: unsupported-operator
 24 | def f(x: int | Alias):
    |          ---^^^-----
    |          |     |
@@ -231,6 +235,11 @@ error[unsupported-operator]: Unsupported `|` operation
    |          |       |
    |          |       Has type `None`
    |          Has type `str`
+   |
+  ::: src/mdtest_snippet.py:21:1
+   |
+21 | Alias: TypeAlias = "Foo"
+   | ----- Definition of `Alias`
 info: All parameter annotations are evaluated at runtime by default on Python <3.14
 info: Python 3.13 was assumed when inferring types because it was specified on the command line
 help: Put quotes around the whole union rather than just certain elements
@@ -355,6 +364,84 @@ if TYPE_CHECKING:
 
     class Bar:
         def f(x: "int" | "None"): ...
+```
+
+### Imported aliases bound to strings
+
+The `unsupported-operator` diagnostic points to the original `TypeAlias` declaration even through a
+renamed import or an assignment like `Forwarded = Renamed`. An explicit declaration like
+`Second: TypeAlias = First` defines a separate alias. We show each distinct declaration once.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+`aliases.py`:
+
+```py
+from typing import TypeAlias
+
+First: TypeAlias = "int"
+Second: TypeAlias = First
+```
+
+`main.py`:
+
+```py
+import aliases
+from aliases import First as Renamed
+
+Forwarded = Renamed
+
+def f(x: Forwarded | aliases.Second): ...  # snapshot: unsupported-operator
+def g(x: Renamed | aliases.First): ...  # snapshot: unsupported-operator
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/main.py:6:10
+  |
+6 | def f(x: Forwarded | aliases.Second): ...  # snapshot: unsupported-operator
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^ Both operands have type `str`
+  |
+ ::: src/aliases.py:3:1
+  |
+3 | First: TypeAlias = "int"
+  | ----- Definition of `First`
+4 | Second: TypeAlias = First
+  | ------ Definition of `Second`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+  |
+5 |
+  - def f(x: Forwarded | aliases.Second): ...  # snapshot: unsupported-operator
+6 + def f(x: "Forwarded | aliases.Second"): ...  # snapshot: unsupported-operator
+7 | def g(x: Renamed | aliases.First): ...  # snapshot: unsupported-operator
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/main.py:7:10
+  |
+7 | def g(x: Renamed | aliases.First): ...  # snapshot: unsupported-operator
+  |          ^^^^^^^^^^^^^^^^^^^^^^^ Both operands have type `str`
+  |
+ ::: src/aliases.py:3:1
+  |
+3 | First: TypeAlias = "int"
+  | ----- Definition of `First`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+  |
+6 | def f(x: Forwarded | aliases.Second): ...  # snapshot: unsupported-operator
+  - def g(x: Renamed | aliases.First): ...  # snapshot: unsupported-operator
+7 + def g(x: "Renamed | aliases.First"): ...  # snapshot: unsupported-operator
+  |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 ### Union operands on Python 3.13
