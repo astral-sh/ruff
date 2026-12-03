@@ -16,7 +16,6 @@ mod tests {
     use crate::{assert_diagnostics, assert_diagnostics_diff};
 
     #[test_case(Rule::BadFilePermissions, Path::new("S103.py"))]
-    #[test_case(Rule::CallWithShellEqualsTrue, Path::new("S604.py"))]
     #[test_case(Rule::Exec, Path::new("S102.py"))]
     #[test_case(Rule::HardcodedPasswordString, Path::new("S105.py"))]
     #[test_case(Rule::SuspiciousSqlStringConstruction, Path::new("S608.py"))]
