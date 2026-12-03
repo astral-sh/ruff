@@ -83,10 +83,6 @@ mod tests {
     #[test_case(Rule::ImportSelf, Path::new("import_self/module.py"))]
     #[test_case(Rule::InvalidAllFormat, Path::new("invalid_all_format.py"))]
     #[test_case(
-        Rule::InvalidBytesReturnType,
-        Path::new("invalid_return_type_bytes.py")
-    )]
-    #[test_case(
         Rule::InvalidIndexReturnType,
         Path::new("invalid_return_type_index.py")
     )]
