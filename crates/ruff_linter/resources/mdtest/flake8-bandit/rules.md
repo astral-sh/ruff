@@ -284,3 +284,126 @@ Popen([sys.executable, "-m", "pip"])
 run(sys.executable)
 check_output((sys.executable, "-m", "pip"))
 ```
+
+## Partial executable paths
+
+```toml
+target-version = "py315"
+lint.select = ["S607"]
+```
+
+Only resolved process-launch functions are checked; these `subprocess` names have not been imported
+yet.
+
+```py
+import os
+
+# Check all functions.
+subprocess.Popen("true")
+subprocess.call("true")
+subprocess.check_call("true")
+subprocess.check_output("true")
+subprocess.run("true")
+```
+
+A bare executable name passed to `os` shell-launch functions is reported. Unresolved `popen2`
+and `commands` references are accepted.
+
+```py
+# snapshot: start-process-with-partial-path
+os.system("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.popen("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.popen2("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.popen3("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.popen4("true")
+popen2.popen2("true")
+popen2.popen3("true")
+popen2.popen4("true")
+popen2.Popen3("true")
+popen2.Popen4("true")
+commands.getoutput("true")
+commands.getstatusoutput("true")
+```
+
+```snapshot
+error[S607]: Starting a process with a partial executable path
+  --> src/mdtest_snippet.py:10:11
+   |
+10 | os.system("true")
+   |           ^^^^^^
+```
+
+The same check applies to `os.exec` functions.
+
+```py
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.execl("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.execle("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.execlp("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.execlpe("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.execv("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.execve("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.execvp("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.execvpe("true")
+```
+
+It also applies to `os.spawn` and `os.startfile`.
+
+```py
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.spawnl("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.spawnle("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.spawnlp("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.spawnlpe("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.spawnv("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.spawnve("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.spawnvp("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.spawnvpe("true")
+# error: [start-process-with-partial-path] "Starting a process with a partial executable path"
+os.startfile("true")
+```
+
+Absolute and explicitly relative paths are accepted, including a Windows path.
+
+```py
+os.system("/bin/ls")
+os.system("./bin/ls")
+os.system(["/bin/ls"])
+os.system(["/bin/ls", "/tmp"])
+os.system(r"C:\\bin\ls")
+```
+
+The executable in a tuple command is checked once `subprocess` is imported.
+
+```py
+import subprocess
+
+# snapshot: start-process-with-partial-path
+subprocess.run(("echo", "foo"))
+```
+
+```snapshot
+error[S607]: Starting a process with a partial executable path
+  --> src/mdtest_snippet.py:68:16
+   |
+68 | subprocess.run(("echo", "foo"))
+   |                ^^^^^^^^^^^^^^^
+```
