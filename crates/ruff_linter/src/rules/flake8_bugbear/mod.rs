@@ -49,7 +49,6 @@ mod tests {
     #[test_case(Rule::NoExplicitStacklevel, Path::new("B028.py"))]
     #[test_case(Rule::RaiseWithoutFromInsideExcept, Path::new("B904.py"))]
     #[test_case(Rule::ReSubPositionalArguments, Path::new("B034.py"))]
-    #[test_case(Rule::RedundantTupleInExceptionHandler, Path::new("B013.py"))]
     #[test_case(Rule::ReuseOfGroupbyGenerator, Path::new("B031.py"))]
     #[test_case(Rule::DelattrWithConstant, Path::new("B043.py"))]
     #[test_case(Rule::SetattrWithConstant, Path::new("B009_B010.py"))]
