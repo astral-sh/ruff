@@ -114,6 +114,94 @@ fn config_override_python_platform() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A misspelled well-known platform in the configuration file is reported.
+#[test]
+fn config_file_misspelled_python_platform() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        (
+            "pyproject.toml",
+            r#"
+            [tool.ty.environment]
+            python-platform = "windows"
+            "#,
+        ),
+        ("test.py", ""),
+    ])?;
+
+    assert_cmd_snapshot!(case.command(), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    warning[invalid-python-platform]: Unrecognized Python platform `windows`; did you mean `win32`?
+     --> pyproject.toml:3:19
+      |
+    3 | python-platform = "windows"
+      |                   ^^^^^^^^^
+    info: ty will check `sys.platform` against `windows`, which is unlikely to match any platform.
+
+    Found 1 diagnostic
+
+    ----- stderr -----
+    "#);
+
+    Ok(())
+}
+
+/// A platform with the wrong casing on the CLI is reported.
+#[test]
+fn cli_misspelled_python_platform() -> anyhow::Result<()> {
+    let case = CliTest::with_file("test.py", "")?;
+
+    assert_cmd_snapshot!(case.command().arg("--python-platform").arg("Linux"), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    warning[invalid-python-platform]: Unrecognized Python platform `Linux`; did you mean `linux`?
+    info: ty will check `sys.platform` against `Linux`, which is unlikely to match any platform.
+
+    Found 1 diagnostic
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
+/// Well-known and unknown platforms are not reported.
+#[test]
+fn python_platform_without_suggestion() -> anyhow::Result<()> {
+    let case = CliTest::with_file("test.py", "")?;
+
+    assert_cmd_snapshot!(case.command().arg("--python-platform").arg("linux"), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    All checks passed!
+
+    ----- stderr -----
+    ");
+
+    assert_cmd_snapshot!(case.command().arg("--python-platform").arg("all"), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    All checks passed!
+
+    ----- stderr -----
+    ");
+
+    assert_cmd_snapshot!(case.command().arg("--python-platform").arg("freebsd14"), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    All checks passed!
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn config_file_annotation_showing_where_python_version_set_typing_error() -> anyhow::Result<()> {
     let case = CliTest::with_files([

@@ -1082,6 +1082,9 @@ pub enum DiagnosticId {
     /// Use of a Python version that ty doesn't support.
     UnsupportedPythonVersion,
 
+    /// A Python platform that is very likely a misspelling of a well-known platform.
+    InvalidPythonPlatform,
+
     /// The code needs to be formatted.
     Unformatted,
 
@@ -1148,6 +1151,7 @@ impl DiagnosticId {
             DiagnosticId::UselessOverridesSection => "useless-overrides-section",
             DiagnosticId::DeprecatedSetting => "deprecated-setting",
             DiagnosticId::UnsupportedPythonVersion => "unsupported-python-version",
+            DiagnosticId::InvalidPythonPlatform => "invalid-python-platform",
             DiagnosticId::Unformatted => "unformatted",
             DiagnosticId::InvalidCliOption => "invalid-cli-option",
             DiagnosticId::InvalidBaseline => "invalid-baseline",
