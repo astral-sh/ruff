@@ -1470,7 +1470,7 @@ mod tests {
             &env,
             set,
             inferable,
-            SolutionLimits::unbounded(build.budget),
+            SolutionContext::unbounded(build.budget, &SolutionCache::default()),
             UnspecializedTypeVarPolicy::Ignore,
             CandidateSearch::All(ReportDiagnostics::Yes),
         )
@@ -1483,13 +1483,15 @@ mod tests {
             (1, usize::MAX, ProjectionError::PathBudgetExceeded),
         ] {
             let mut storage = builder.storage.borrow_mut();
-            let limits = SolutionLimits::bounded(
+            let cache = SolutionCache::default();
+            let context = SolutionContext::bounded(
                 SolutionBudget {
                     paths: remaining_paths,
                     visits: remaining_visits,
                     ..SolutionBudget::default()
                 },
                 build.budget,
+                &cache,
             );
             let (mut walker, mut path) = SolutionWalker::for_node(
                 db,
@@ -1497,7 +1499,7 @@ mod tests {
                 &mut storage,
                 source_orders.clone(),
                 inferable,
-                limits,
+                context,
                 diagram.node,
             );
             assert_eq!(
@@ -1514,14 +1516,14 @@ mod tests {
             );
             drop(walker);
 
-            let limits = SolutionLimits::unbounded(build.budget);
+            let context = SolutionContext::unbounded(build.budget, &cache);
             let (mut walker, _) = SolutionWalker::for_node(
                 db,
                 &env,
                 &mut storage,
                 source_orders.clone(),
                 inferable,
-                limits,
+                context,
                 diagram.node,
             );
             walker
