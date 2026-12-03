@@ -1,10 +1,11 @@
 //! Implicit instance and class attributes inferred from method assignments.
 
+use ruff_db::QueryDb;
 use std::{convert::Infallible, ops::ControlFlow, sync::Arc};
 
 use super::{MethodDecorator, static_literal::StaticClassLiteral};
 use crate::{
-    Db, ProgramEnvironment, TypeQualifiers, attribute_assignments, attribute_declarations,
+    ProgramEnvironment, TypeQualifiers, attribute_assignments, attribute_declarations,
     place::{Place, Provenance},
     reachability::binding_reachability,
     types::{
@@ -41,7 +42,7 @@ impl<'db> StaticClassLiteral<'db> {
     /// attribute. The same rule applies to `cls.value` in a classmethod.
     pub(super) fn implicit_attribute_bindings(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         name: &str,
         target_method_decorator: MethodDecorator,
     ) -> ImplicitAttribute<'db> {
@@ -59,14 +60,14 @@ impl<'db> StaticClassLiteral<'db> {
     /// Names assigned to a method's receiver, in sorted order.
     pub(in crate::types) fn implicit_attribute_definition_names(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> &'db [Name] {
         &self.member_sources(db).implicit_names
     }
 
     /// The class-body table and receiver assignments used by lookups on this class.
     #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-    pub(super) fn member_sources(self, db: &'db dyn Db) -> ClassMemberSources<'db> {
+    pub(super) fn member_sources(self, db: &'db QueryDb) -> ClassMemberSources<'db> {
         let scope = self.body_scope(db);
         let index = semantic_index(db, scope.program_file(db));
         ClassMemberSources {
@@ -88,7 +89,7 @@ impl<'db> StaticClassLiteral<'db> {
         heap_size=ruff_memory_usage::heap_size,
     )]
     fn implicit_attribute_inner(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         attribute: ImplicitAttributeName<'db>,
     ) -> ImplicitAttribute<'db> {
         let ControlFlow::Continue(result) =
@@ -100,7 +101,7 @@ impl<'db> StaticClassLiteral<'db> {
 
     #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| true, heap_size=ruff_memory_usage::heap_size)]
     fn has_implicit_attribute_inner(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         attribute: ImplicitAttributeName<'db>,
     ) -> bool {
         match Self::implicit_attribute_impl(db, attribute, |_| ControlFlow::Break(())) {
@@ -112,7 +113,7 @@ impl<'db> StaticClassLiteral<'db> {
     /// An ordinary reachable assignment establishes the attribute even when its value's type
     /// is unknown. Callers that only need presence can stop before inferring that value.
     fn implicit_attribute_impl<B>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         attribute: ImplicitAttributeName<'db>,
         mut binding_type: impl FnMut(Definition<'db>) -> ControlFlow<B, Option<Type<'db>>>,
     ) -> ControlFlow<B, ImplicitAttribute<'db>> {
@@ -363,7 +364,7 @@ impl get_size2::GetSize for ImplicitAttributeName<'_> {}
 
 /// Infer the value written by an attribute definition, including unpacked and iteration targets.
 fn implicit_attribute_binding_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> Option<Type<'db>> {
     let program_file = definition.program_file(db);
@@ -460,7 +461,7 @@ fn implicit_attribute_binding_type<'db>(
 
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 pub(super) fn implicit_attribute_names<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class_body_scope: ScopeId<'db>,
 ) -> Box<[Name]> {
     collect_implicit_attribute_names(db, class_body_scope, false)
@@ -477,7 +478,7 @@ pub(super) struct ClassMemberSources<'db> {
 impl<'db> ClassMemberSources<'db> {
     fn implicit_attribute_name(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         name: &str,
         decorator: MethodDecorator,
         initializer_only: bool,
@@ -496,7 +497,7 @@ impl<'db> ClassMemberSources<'db> {
     }
 
     /// Does a method establish instance storage for an attribute already typed by the class?
-    pub(super) fn has_implicit_instance_attribute(&self, db: &'db dyn Db, name: &str) -> bool {
+    pub(super) fn has_implicit_instance_attribute(&self, db: &'db QueryDb, name: &str) -> bool {
         self.implicit_attribute_name(db, name, MethodDecorator::None, false)
             .is_some_and(|attribute| {
                 StaticClassLiteral::has_implicit_attribute_inner(db, attribute)
@@ -509,7 +510,7 @@ impl<'db> ClassMemberSources<'db> {
     /// expected decorator.
     pub(super) fn implicit_attribute(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         name: &str,
         decorator: MethodDecorator,
     ) -> Member<'db> {
@@ -520,7 +521,7 @@ impl<'db> ClassMemberSources<'db> {
     }
 
     /// Writes outside the initializer cannot establish the type of a class-body `Final`.
-    pub(super) fn final_initializer(&self, db: &'db dyn Db, name: &str) -> Member<'db> {
+    pub(super) fn final_initializer(&self, db: &'db QueryDb, name: &str) -> Member<'db> {
         self.implicit_attribute_name(db, name, MethodDecorator::None, true)
             .map_or_else(Member::unbound, |attribute| {
                 StaticClassLiteral::implicit_attribute_inner(db, attribute).member
@@ -529,7 +530,7 @@ impl<'db> ClassMemberSources<'db> {
 }
 
 fn collect_implicit_attribute_names<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class_body_scope: ScopeId<'db>,
     defined_only: bool,
 ) -> Box<[Name]> {
@@ -555,7 +556,7 @@ fn collect_implicit_attribute_names<'db>(
 }
 
 fn implicit_attribute_cycle_recover<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     cycle: &salsa::Cycle,
     previous: &ImplicitAttribute<'db>,
     attribute_member: ImplicitAttribute<'db>,

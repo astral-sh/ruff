@@ -1,4 +1,5 @@
 use ruff_db::PythonFile;
+use ruff_db::QueryDb;
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
 use ruff_python_ast::token::{TokenKind, Tokens, parenthesized_range};
@@ -11,8 +12,6 @@ use ruff_python_ast::{
 use ruff_python_trivia::{CommentLinePosition, PythonWhitespace, is_python_whitespace};
 use ruff_source_file::{LineRanges, UniversalNewlines};
 use ruff_text_size::{Ranged, TextRange, TextSize};
-
-use crate::Db;
 
 const PARENTHESES: (TokenKind, TokenKind) = (TokenKind::Lpar, TokenKind::Rpar);
 const BRACKETS: (TokenKind, TokenKind) = (TokenKind::Lsqb, TokenKind::Rsqb);
@@ -55,7 +54,7 @@ impl From<TextRange> for FoldingRange {
 
 /// Returns a list of folding ranges for the given file.
 pub fn folding_ranges(
-    db: &dyn Db,
+    db: &QueryDb,
     file: PythonFile<'_>,
     range_filter: Option<TextRange>,
 ) -> Vec<FoldingRange> {

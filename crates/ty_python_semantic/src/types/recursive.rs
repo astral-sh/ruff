@@ -62,6 +62,7 @@
 //!
 //! Tuple subscripting then selects the element at index 1: `x[1]: Tree[list[int]] | None`.
 
+use ruff_db::QueryDb;
 use std::cell::{Cell, RefCell};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -78,7 +79,7 @@ use super::{
     ApplyTypeMappingVisitor, BoundTypeVarIdentity, GenericContext, MaterializationKind, Type,
     TypeContext, TypeMapping, VarianceTerm,
 };
-use crate::{Db, ProgramEnvironment};
+use crate::ProgramEnvironment;
 
 /// A reference to a constructor in the enclosing recursive graph.
 /// An escaping reference has no type semantics; in particular, it is neither a
@@ -105,7 +106,7 @@ impl<'db> RecursiveVar<'db> {
     /// Resolve or remap graph references while preserving their arguments.
     pub(super) fn apply_type_mapping_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         mapping: &TypeMapping<'_, 'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
@@ -179,7 +180,7 @@ impl get_size2::GetSize for RecursiveTypeGraph<'_> {}
 
 impl<'db> RecursiveTypeGraph<'db> {
     /// Compare the ordered bodies without the iteration metadata used to select them.
-    fn has_same_bodies(self, db: &'db dyn Db, other: Self) -> bool {
+    fn has_same_bodies(self, db: &'db QueryDb, other: Self) -> bool {
         let nodes = self.nodes(db);
         let other_nodes = other.nodes(db);
         nodes.len() == other_nodes.len()
@@ -206,7 +207,7 @@ impl get_size2::GetSize for RecursiveTypeGraphBuilder<'_> {}
 impl<'db> RecursiveTypeGraphBuilder<'db> {
     fn reference(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         graph: RecursiveTypeGraph<'db>,
         index: usize,
@@ -230,7 +231,7 @@ impl<'db> RecursiveTypeGraphBuilder<'db> {
 
     fn import(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         graph: RecursiveTypeGraph<'db>,
         index: usize,
@@ -293,12 +294,12 @@ impl get_size2::GetSize for RecursiveType<'_> {}
 #[salsa::tracked]
 impl<'db> RecursiveType<'db> {
     /// The defining symbol of this constructor, including for qualified references.
-    pub(super) fn definition(self, db: &'db dyn Db) -> Definition<'db> {
+    pub(super) fn definition(self, db: &'db QueryDb) -> Definition<'db> {
         self.graph(db).nodes(db)[self.index(db)].definition
     }
 
     /// Resolve a variable in this graph without expanding or specializing its body.
-    pub(super) fn reference(self, db: &'db dyn Db, variable: RecursiveVar<'db>) -> Self {
+    pub(super) fn reference(self, db: &'db QueryDb, variable: RecursiveVar<'db>) -> Self {
         Self::new_internal(
             db,
             self.graph(db),
@@ -308,15 +309,15 @@ impl<'db> RecursiveType<'db> {
         )
     }
 
-    fn cycle(self, db: &'db dyn Db) -> RecursiveCycle {
+    fn cycle(self, db: &'db QueryDb) -> RecursiveCycle {
         self.graph(db).nodes(db)[self.index(db)].cycle
     }
 
-    fn body(self, db: &'db dyn Db) -> Type<'db> {
+    fn body(self, db: &'db QueryDb) -> Type<'db> {
         self.graph(db).nodes(db)[self.index(db)].body
     }
 
-    fn closed_body(self, db: &'db dyn Db) -> Type<'db> {
+    fn closed_body(self, db: &'db QueryDb) -> Type<'db> {
         self.body(db).apply_type_mapping_impl(
             db,
             &TypeMapping::ApplyRecursiveSubstitution(RecursiveMapping(
@@ -328,14 +329,14 @@ impl<'db> RecursiveType<'db> {
     }
 
     /// Summarize the open constructor body without applying semantic substitutions.
-    pub(super) fn cycle_summary(self, db: &'db dyn Db) -> &'db AliasCycleSummary<'db> {
+    pub(super) fn cycle_summary(self, db: &'db QueryDb) -> &'db AliasCycleSummary<'db> {
         #[salsa::tracked(
             returns(ref),
             cycle_initial=|db, _, _, recursive: RecursiveType<'db>, ()| AliasCycleSummary::from_type(db, Type::divergent_alias(recursive.cycle(db).0), None),
             heap_size=ruff_memory_usage::heap_size
         )]
         fn cycle_summary_impl<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             recursive: RecursiveType<'db>,
             (): (),
         ) -> AliasCycleSummary<'db> {
@@ -347,7 +348,7 @@ impl<'db> RecursiveType<'db> {
 
     /// Seed a query cycle with a one-node graph representing `μa. a`.
     pub(super) fn initial(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         definition: Definition<'db>,
         cycle: salsa::Id,
         parameters: Option<GenericContext<'db>>,
@@ -369,7 +370,7 @@ impl<'db> RecursiveType<'db> {
 
     /// Close recursive occurrences after inferring an alias's constructor expression.
     pub(super) fn recover(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         definition: Definition<'db>,
         cycle: &salsa::Cycle<'_>,
         parameters: Option<GenericContext<'db>>,
@@ -401,7 +402,7 @@ impl<'db> RecursiveType<'db> {
     /// Each bound occurrence retains its arguments and refers to the graph's root node.
     fn bind(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         original: Type<'db>,
         iteration: u32,
@@ -458,7 +459,7 @@ impl<'db> RecursiveType<'db> {
         }
     }
 
-    fn with_arguments(self, db: &'db dyn Db, arguments: Option<Specialization<'db>>) -> Self {
+    fn with_arguments(self, db: &'db QueryDb, arguments: Option<Specialization<'db>>) -> Self {
         Self::new_internal(
             db,
             self.graph(db),
@@ -470,7 +471,7 @@ impl<'db> RecursiveType<'db> {
 
     fn with_materialization(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         materialization: Option<MaterializationKind>,
     ) -> Self {
         Self::new_internal(
@@ -483,13 +484,13 @@ impl<'db> RecursiveType<'db> {
     }
 
     /// Parameters bound by this recursive type constructor.
-    pub(super) fn parameters(self, db: &'db dyn Db) -> Option<GenericContext<'db>> {
+    pub(super) fn parameters(self, db: &'db QueryDb) -> Option<GenericContext<'db>> {
         self.arguments(db)
             .map(|arguments| arguments.generic_context(db))
     }
 
     /// The declared alias name, shared by all specializations of this constructor.
-    pub(super) fn name(self, db: &'db dyn Db) -> &'db str {
+    pub(super) fn name(self, db: &'db QueryDb) -> &'db str {
         let definition = self.definition(db);
         // Qualified uses retain the original declaration's symbol, not the access expression.
         place_table(db, definition.scope(db))
@@ -502,13 +503,13 @@ impl<'db> RecursiveType<'db> {
         clippy::unnecessary_wraps,
         reason = "Keep alias metadata optional for inferred recursive types"
     )]
-    pub(super) fn alias(self, db: &'db dyn Db) -> Option<(Definition<'db>, &'db str)> {
+    pub(super) fn alias(self, db: &'db QueryDb) -> Option<(Definition<'db>, &'db str)> {
         // Only legacy type alias inference constructs recursive types at present.
         Some((self.definition(db), self.name(db)))
     }
 
     /// Restore the formal arguments and remove materialization for constructor analysis.
-    pub(super) fn constructor(self, db: &'db dyn Db) -> Self {
+    pub(super) fn constructor(self, db: &'db QueryDb) -> Self {
         // Like an unspecialized PEP 695 alias, parameter-flow analysis must not
         // re-enter materialization while deriving the constructor's identity.
         self.with_materialization(db, None).with_arguments(
@@ -519,7 +520,7 @@ impl<'db> RecursiveType<'db> {
     }
 
     /// The program in which the recursive type's body was constructed.
-    pub fn environment(self, db: &'db dyn Db) -> ProgramEnvironment<'db> {
+    pub fn environment(self, db: &'db QueryDb) -> ProgramEnvironment<'db> {
         ProgramEnvironment::from_definition(self.definition(db))
     }
 
@@ -527,7 +528,7 @@ impl<'db> RecursiveType<'db> {
     ///
     /// Report whether unfolding returns exactly `Type::Recursive(self)`. An unfolded
     /// type can still contain recursive references, so callers must retain their recursion guards.
-    pub fn unfold(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> UnfoldResult<'db> {
+    pub fn unfold(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> UnfoldResult<'db> {
         // A growing specialization cannot converge by repeating the same query key. Materialize
         // its closed unfolding directly, under the caller's recursion guard, instead.
         let unfolded = if self.materialization_kind(db).is_some()
@@ -559,7 +560,7 @@ impl<'db> RecursiveType<'db> {
         cycle_initial=|_, _, _, recursive: RecursiveType<'db>| Type::Recursive(recursive),
         heap_size=ruff_memory_usage::heap_size
     )]
-    fn unfolded_body(self, db: &'db dyn Db) -> Type<'db> {
+    fn unfolded_body(self, db: &'db QueryDb) -> Type<'db> {
         let env = self.environment(db);
         let unfolded = self.closed_body(db);
         match self.arguments(db) {
@@ -576,7 +577,7 @@ impl<'db> RecursiveType<'db> {
     /// Substitute graph references or transform this application's arguments.
     pub(super) fn apply_type_mapping_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         mapping: &TypeMapping<'_, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -675,7 +676,7 @@ impl<'db> RecursiveType<'db> {
 
     pub(in crate::types) fn variance_equation(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
         let env = self.environment(db);
@@ -792,7 +793,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// establish the relation, the caller can still unfold and compare the bodies.
     pub(super) fn when_recursive_types_relate_by_arguments(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         source: RecursiveType<'db>,
         target: RecursiveType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -877,7 +878,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     cycle_initial=|_, _, _, recursive: RecursiveType<'db>| Type::Recursive(recursive),
     heap_size=ruff_memory_usage::heap_size
 )]
-fn materialized_unfold<'db>(db: &'db dyn Db, recursive: RecursiveType<'db>) -> Type<'db> {
+fn materialized_unfold<'db>(db: &'db QueryDb, recursive: RecursiveType<'db>) -> Type<'db> {
     let Some(kind) = recursive.materialization_kind(db) else {
         debug_assert!(
             false,
@@ -901,7 +902,7 @@ fn materialized_unfold<'db>(db: &'db dyn Db, recursive: RecursiveType<'db>) -> T
 impl<'db> VarianceInferable<'db> for RecursiveType<'db> {
     fn variance_of(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         _env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {

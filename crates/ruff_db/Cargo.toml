@@ -60,6 +60,7 @@ etcetera = { workspace = true, optional = true }
 web-time = { workspace = true, default-features = false }
 
 [dev-dependencies]
+ref-cast = { workspace = true }
 insta = { workspace = true, features = ["filters", "json", "redactions"] }
 tempfile = { workspace = true }
 

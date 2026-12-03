@@ -1982,6 +1982,7 @@ dependencies = [
  "insta",
  "memchr",
  "path-slash",
+ "ref-cast",
  "regex",
  "ruff_db",
  "ruff_diagnostics",
@@ -3117,6 +3118,7 @@ dependencies = [
  "path-slash",
  "pathdiff",
  "quick-xml",
+ "ref-cast",
  "ruff_annotate_snippets",
  "ruff_cache",
  "ruff_diagnostics",
@@ -3226,6 +3228,7 @@ dependencies = [
  "anyhow",
  "clap",
  "memchr",
+ "ref-cast",
  "ruff_cache",
  "ruff_db",
  "ruff_linter",
@@ -3348,6 +3351,7 @@ dependencies = [
  "camino",
  "datatest-stable",
  "mdtest",
+ "ref-cast",
  "ruff_db",
  "ruff_linter",
  "ruff_python_ast",
@@ -3815,7 +3819,7 @@ checksum = "28d3b2b1366ec20994f1fd18c3c594f05c5dd4bc44d8bb0c1c632c8d6829481f"
 [[package]]
 name = "salsa"
 version = "0.28.7"
-source = "git+https://github.com/salsa-rs/salsa?rev=c2b9fe8f4599a7c212347d73e63fcc1a2249afc8#c2b9fe8f4599a7c212347d73e63fcc1a2249afc8"
+source = "git+https://github.com/salsa-rs/salsa?rev=b0efa5d342fa02cdc05223f9f1cebaac77040ebb#b0efa5d342fa02cdc05223f9f1cebaac77040ebb"
 dependencies = [
  "boxcar",
  "compact_str",
@@ -3840,12 +3844,12 @@ dependencies = [
 [[package]]
 name = "salsa-macro-rules"
 version = "0.28.7"
-source = "git+https://github.com/salsa-rs/salsa?rev=c2b9fe8f4599a7c212347d73e63fcc1a2249afc8#c2b9fe8f4599a7c212347d73e63fcc1a2249afc8"
+source = "git+https://github.com/salsa-rs/salsa?rev=b0efa5d342fa02cdc05223f9f1cebaac77040ebb#b0efa5d342fa02cdc05223f9f1cebaac77040ebb"
 
 [[package]]
 name = "salsa-macros"
 version = "0.28.7"
-source = "git+https://github.com/salsa-rs/salsa?rev=c2b9fe8f4599a7c212347d73e63fcc1a2249afc8#c2b9fe8f4599a7c212347d73e63fcc1a2249afc8"
+source = "git+https://github.com/salsa-rs/salsa?rev=b0efa5d342fa02cdc05223f9f1cebaac77040ebb#b0efa5d342fa02cdc05223f9f1cebaac77040ebb"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4706,6 +4710,7 @@ dependencies = [
  "itertools 0.15.0",
  "memchr",
  "ordermap",
+ "ref-cast",
  "regex",
  "regex-syntax",
  "ruff_db",
@@ -4741,6 +4746,7 @@ dependencies = [
  "parking_lot",
  "pep440_rs",
  "rayon",
+ "ref-cast",
  "regex",
  "regex-automata",
  "ruff_cache",
@@ -4786,6 +4792,7 @@ dependencies = [
  "get-size2",
  "hashbrown 0.17.1",
  "itertools 0.15.0",
+ "ref-cast",
  "ruff_db",
  "ruff_index",
  "ruff_macros",
@@ -4833,6 +4840,7 @@ dependencies = [
  "quickcheck",
  "quickcheck_macros",
  "rayon",
+ "ref-cast",
  "ruff_db",
  "ruff_diagnostics",
  "ruff_index",
@@ -4949,6 +4957,7 @@ dependencies = [
  "char_str",
  "dunce",
  "mdtest",
+ "ref-cast",
  "ruff_db",
  "ruff_diagnostics",
  "ruff_macros",

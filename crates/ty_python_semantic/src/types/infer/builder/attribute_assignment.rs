@@ -1,8 +1,10 @@
+use ruff_db::QueryDb;
 use ruff_python_ast as ast;
 use ruff_text_size::Ranged;
 use smallvec::{SmallVec, smallvec};
 
 use super::{ArgumentsIter, MultiInferenceGuard, TypeInferenceBuilder};
+use crate::ProgramEnvironment;
 use crate::place::{DefinedPlace, Definedness, Place, PlaceAndQualifiers, TypeOrigin};
 use crate::types::attribute_write::{
     AttributeWriteRequirement, ClassAttributeWriteMember, DescriptorSetterDomain,
@@ -23,7 +25,6 @@ use crate::types::{
     CallDunderError, DisplaySettings, MemberLookupPolicy, PropertyDeprecations, Type, TypeContext,
     TypeQualifiers,
 };
-use crate::{Db, ProgramEnvironment};
 
 impl<'db> TypeInferenceBuilder<'db, '_> {
     /// Make sure that the attribute assignment `obj.attribute = value` is valid.
@@ -109,7 +110,7 @@ impl<'db> AttributeDeprecation<'db> {
     /// Inspect a resolved requirement without inferring or validating the assigned value.
     /// Composite requirements need further attribute lookups.
     fn from_requirement(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         requirement: &AttributeWriteRequirement<'db>,
         attribute: &str,
@@ -176,7 +177,7 @@ impl<'db> AttributeDeprecation<'db> {
     }
 
     /// A union can invoke either target, so either target can contribute a deprecation.
-    fn union(self, db: &'db dyn Db, other: Self) -> Self {
+    fn union(self, db: &'db QueryDb, other: Self) -> Self {
         match (self, other) {
             (Self::Deprecated(left), Self::Deprecated(right)) => {
                 Self::Deprecated(left.union(db, right))
@@ -191,7 +192,7 @@ impl<'db> AttributeDeprecation<'db> {
 
     /// An intersection can use a non-deprecated member instead, but an absent member cannot
     /// provide an alternative implementation.
-    fn intersection(self, db: &'db dyn Db, other: Self) -> Self {
+    fn intersection(self, db: &'db QueryDb, other: Self) -> Self {
         match (self, other) {
             (Self::NotDeprecated, _) | (_, Self::NotDeprecated) => Self::NotDeprecated,
             (Self::Deprecated(left), Self::Deprecated(right)) => {

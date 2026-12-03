@@ -777,8 +777,8 @@ where
 
     fn input(&self, file: File) -> Input {
         Input {
-            text: source_text(self, file),
-            line_index: line_index(self, file),
+            text: source_text(self.parent(), file),
+            line_index: line_index(self.parent(), file),
         }
     }
 
@@ -806,7 +806,7 @@ where
     }
 }
 
-impl FileResolver for &dyn Db {
+impl FileResolver for &crate::QueryDb {
     fn path(&self, file: File) -> &str {
         file.path(*self).as_str()
     }

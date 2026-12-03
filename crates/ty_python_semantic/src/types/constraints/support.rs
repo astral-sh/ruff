@@ -5,9 +5,9 @@
 //! The support of a node is the union of the supports of every constraint reachable from that
 //! node.
 
+use ruff_db::QueryDb;
 use std::ops::{BitOrAssign, Sub};
 
-use crate::Db;
 use crate::types::constraints::{ConstraintSetStorage, TypeVarId};
 use crate::types::typevar::TypeVarSet;
 
@@ -28,7 +28,7 @@ const CHUNK_SIZE: usize = usize::BITS as usize;
 
 impl Support {
     pub(super) fn from_typevar_set<'db>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         storage: &mut ConstraintSetStorage<'db>,
         typevars: TypeVarSet<'db>,
     ) -> Self {

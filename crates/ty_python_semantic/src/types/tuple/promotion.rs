@@ -1,5 +1,5 @@
-use crate::Db;
 use crate::ProgramEnvironment;
+use ruff_db::QueryDb;
 use rustc_hash::FxHashSet;
 use std::cell::Cell;
 
@@ -16,7 +16,7 @@ use crate::types::{
 
 /// Return whether the outer type may be a tuple, without searching nested arguments or members.
 /// A recursion cutoff conservatively counts as a possible tuple.
-fn may_be_tuple<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> bool {
+fn may_be_tuple<'db>(db: &'db QueryDb, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> bool {
     struct TupleShapeVisitor<'a, 'db> {
         env: &'a ProgramEnvironment<'db>,
         recursion_guard: TypeCollector<'db>,
@@ -25,7 +25,7 @@ fn may_be_tuple<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'d
     }
 
     impl<'db> TupleShapeVisitor<'_, 'db> {
-        fn visit_guarded(&self, db: &'db dyn Db, ty: Type<'db>, visit: impl FnOnce()) {
+        fn visit_guarded(&self, db: &'db QueryDb, ty: Type<'db>, visit: impl FnOnce()) {
             self.active_types.visit(
                 &ty.to_type_identity(db),
                 || self.may_be_tuple.set(true),
@@ -43,7 +43,7 @@ fn may_be_tuple<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'d
             false
         }
 
-        fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+        fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
             if self.may_be_tuple.get() {
                 return;
             }
@@ -66,31 +66,31 @@ fn may_be_tuple<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'d
             }
         }
 
-        fn visit_intersection_type(&self, db: &'db dyn Db, intersection: IntersectionType<'db>) {
+        fn visit_intersection_type(&self, db: &'db QueryDb, intersection: IntersectionType<'db>) {
             for element in intersection.iter_positive(db) {
                 self.visit_type(db, element);
             }
         }
 
-        fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+        fn visit_type_alias_type(&self, db: &'db QueryDb, alias: TypeAliasType<'db>) {
             self.visit_guarded(db, Type::TypeAlias(alias), || {
                 self.visit_type(db, alias.value_type(db));
             });
         }
 
-        fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
+        fn visit_recursive_type(&self, db: &'db QueryDb, recursive: RecursiveType<'db>) {
             self.visit_guarded(db, Type::Recursive(recursive), || {
                 self.visit_type(db, recursive.unfold(db, self.env).into_type());
             });
         }
 
-        fn visit_newtype_instance_type(&self, db: &'db dyn Db, newtype: NewType<'db>) {
+        fn visit_newtype_instance_type(&self, db: &'db QueryDb, newtype: NewType<'db>) {
             self.visit_guarded(db, Type::NewTypeInstance(newtype), || {
                 walk_newtype_base(db, newtype, self);
             });
         }
 
-        fn visit_type_var_type(&self, db: &'db dyn Db, typevar: TypeVarInstance<'db>) {
+        fn visit_type_var_type(&self, db: &'db QueryDb, typevar: TypeVarInstance<'db>) {
             self.visit_guarded(
                 db,
                 Type::KnownInstance(KnownInstanceType::TypeVar(typevar)),
@@ -128,7 +128,7 @@ impl<'db> TupleSizePromotionConstraints<'db> {
     /// Records whether an inferred collection element blocks tuple size promotion for the typevar.
     pub(crate) fn record_inferred_expression_type(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         typevar_identity: BoundTypeVarIdentity<'db>,
         expression: &ast::Expr,
@@ -142,7 +142,7 @@ impl<'db> TupleSizePromotionConstraints<'db> {
     /// Block tuple size promotion if this type variable is assigned a possible tuple type.
     pub(crate) fn record_unpromotable_type(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         typevar_identity: BoundTypeVarIdentity<'db>,
         ty: Type<'db>,
@@ -169,7 +169,7 @@ impl<'db> TupleSizePromotionConstraints<'db> {
     /// homogeneous type `tuple[int, int]` when checking its eligibility.
     /// If no source expression is available, any tuple type blocks tuple-size promotion.
     pub(crate) fn allows_expression(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         expression: Option<&ast::Expr>,
         ty: Type<'db>,
@@ -182,7 +182,7 @@ impl<'db> TupleSizePromotionConstraints<'db> {
     /// Returns true if the given expression is either a non-starred homogeneous tuple literal or the
     /// empty tuple (and hence is eligible for tuple size promotion).
     fn is_promotable_tuple_literal(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         expression: &ast::Expr,
         ty: Type<'db>,
@@ -204,7 +204,7 @@ enum TupleSizePromotionCandidate<'db> {
 impl<'db> TupleSizePromotionCandidate<'db> {
     /// Returns an eligible candidate if the given type represents one (i.e., it is a
     /// fixed-length homogeneous tuple or the empty tuple).
-    fn from_type(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> Option<Self> {
+    fn from_type(db: &'db QueryDb, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> Option<Self> {
         let tuple_spec = ty.exact_tuple_instance_spec(db)?;
         let TupleSpec::Fixed(tuple) = tuple_spec.as_ref() else {
             return None;
@@ -253,7 +253,7 @@ impl<'db> HomogeneousTupleUnionGroup<'db> {
 /// Partitions a union into two sets prior to rebuilding it: one for elements that are not
 /// candidates for tuple size promotion, and another for groups of homogeneous tuple elements that are.
 fn partition_tuple_union_elements<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     elements: impl IntoIterator<Item = Type<'db>>,
 ) -> (Vec<Type<'db>>, Vec<HomogeneousTupleUnionGroup<'db>>) {
@@ -310,7 +310,7 @@ impl<'db> Type<'db> {
     ///
     pub(crate) fn promote_tuple_size_in_union(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         let Type::Union(union) = self else {

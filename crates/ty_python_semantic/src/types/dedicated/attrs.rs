@@ -1,4 +1,5 @@
 use itertools::Itertools;
+use ruff_db::QueryDb;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::name::Name;
 use ruff_python_stdlib::identifiers::is_mangled_private;
@@ -12,17 +13,17 @@ use ty_python_core::{
     use_def_map,
 };
 
+use crate::ProgramEnvironment;
 use crate::place::known_module_symbol;
 use crate::types::known_instance::FieldInstanceKind;
 use crate::types::{
     BoundTypeVarInstance, DataclassFlags, FunctionType, GenericContext, KnownFunction, Parameter,
     Parameters, Signature, StaticClassLiteral, Type, TypeVarVariance, binding_type,
 };
-use crate::{Db, ProgramEnvironment};
 
 /// Returns whether `class` is directly decorated with an `attrs` class decorator.
 pub(in crate::types) fn is_attrs_class<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: StaticClassLiteral<'db>,
 ) -> bool {
     class
@@ -38,7 +39,7 @@ pub(in crate::types) fn is_attrs_class<'db>(
 ///
 /// [omits]: https://github.com/python-attrs/attrs/blob/4a8098356659f37a5832be17aa1d8a40be7d7cec/src/attr/_typing_compat.pyi#L6-L15
 pub(in crate::types) fn protocol_metadata_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: StaticClassLiteral<'db>,
 ) -> Option<Type<'db>> {
     if class.name(db) != "AttrsInstance"
@@ -53,7 +54,7 @@ pub(in crate::types) fn protocol_metadata_type<'db>(
 
 /// The type of the synthesized `__attrs_attrs__` class variable.
 pub(in crate::types) fn field_metadata_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     class: StaticClassLiteral<'db>,
 ) -> Option<Type<'db>> {
@@ -72,7 +73,7 @@ pub(in crate::types) fn field_metadata_type<'db>(
 
 /// Returns whether `decorator` resolves to `attr.attrs`, `attrs.define`, or `attrs.frozen`.
 pub(in crate::types) fn is_known_decorator<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     decorator: FunctionType<'db>,
 ) -> bool {
     matches!(
@@ -107,7 +108,7 @@ pub(in crate::types) fn effective_field_alias(
 
 /// Recognizes attrs field specifiers like `attr.ib` and `attrs.field`.
 pub(in crate::types) fn field_instance_kind<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     specifier: FunctionType<'db>,
 ) -> FieldInstanceKind {
     match specifier.known(db) {
@@ -122,7 +123,7 @@ pub(in crate::types) fn field_instance_kind<'db>(
 /// which simply return the original method unchanged.
 /// <https://github.com/python-attrs/attrs/blob/4a8098356659f37a5832be17aa1d8a40be7d7cec/src/attr/_make.py#L2846-L2896>
 pub(in crate::types) fn generic_identity_function<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
 ) -> Type<'db> {
     let f =
@@ -168,7 +169,7 @@ impl<'db> FieldDecorators<'db> {
 
     pub(in crate::types) fn converter_input_type(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         place: ScopedPlaceId,
     ) -> Option<Type<'db>> {
         let (_, definition) = self.converters.get(&place)?;
@@ -184,7 +185,7 @@ impl<'db> FieldDecorators<'db> {
     /// For `@<field>.converter`, it records the method so we can look up its input type.
     pub(in crate::types) fn collect(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         declarations: DeclarationsIterator<'_, 'db>,
     ) {
         let Ok(declaration) = declarations.exactly_one() else {

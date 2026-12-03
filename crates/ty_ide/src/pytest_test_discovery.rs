@@ -1,5 +1,6 @@
 //! Presents collected pytest tests as editor items.
 
+use ruff_db::QueryDb;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::identifier::Identifier;
 use ruff_text_size::{Ranged, TextRange};
@@ -7,7 +8,7 @@ use ty_python_core::definition::DefinitionKind;
 use ty_python_core::{ProgramFile, semantic_index};
 use ty_python_semantic::pytest_tests_in_file;
 
-use crate::{Db, FxIndexMap};
+use crate::FxIndexMap;
 
 /// Returns collected pytest test functions and their containing classes in source order.
 ///
@@ -18,7 +19,7 @@ use crate::{Db, FxIndexMap};
 /// Multiple possible definitions of the same target produce one item, using the first definition's
 /// source location. Methods from alternative class definitions are combined under that class item.
 fn discover_pytest_tests<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
 ) -> Vec<DiscoveredPytestTest> {
     let tests = pytest_tests_in_file(db, file);

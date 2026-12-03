@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::any::Any;
 
 use js_sys::{Error, JsString};
@@ -826,7 +827,7 @@ pub(crate) fn into_error<E: std::fmt::Display>(err: E) -> Error {
 }
 
 fn map_targets_to_links(
-    db: &dyn Db,
+    db: &QueryDb,
     targets: RangedValue<NavigationTargets>,
     source: &SourceText,
     index: &LineIndex,
@@ -881,7 +882,7 @@ pub struct Hint {
 
 impl Hint {
     fn from_ide_hint(
-        db: &dyn Db,
+        db: &QueryDb,
         file: File,
         position_encoding: PositionEncoding,
         hint: &IdeHint,
@@ -1104,7 +1105,7 @@ impl Range {
 
 impl Range {
     fn from_file_range(
-        db: &dyn Db,
+        db: &QueryDb,
         file_range: FileRange,
         position_encoding: PositionEncoding,
     ) -> Self {
@@ -1318,7 +1319,7 @@ pub struct LocationLink {
 
 fn location_link_from_navigation_target(
     target: &NavigationTarget,
-    db: &dyn Db,
+    db: &QueryDb,
     position_encoding: PositionEncoding,
     source_range: Option<Range>,
 ) -> LocationLink {

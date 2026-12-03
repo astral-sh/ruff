@@ -1,7 +1,6 @@
 use super::{
     Binding, Bindings, CallableBinding, CallableItem, CheckTypesMode, generic_context_has_paramspec,
 };
-use crate::Db;
 use crate::ProgramEnvironment;
 use crate::types::call::arguments::CallArguments;
 use crate::types::constraints::ConstraintSetBuilder;
@@ -12,9 +11,10 @@ use crate::types::{
     ApplyTypeMappingVisitor, BoundTypeVarInstance, ClassLiteral, DynamicType, Type, TypeContext,
     TypeMapping, UnionType,
 };
+use ruff_db::QueryDb;
 
 impl<'db> CallableBinding<'db> {
-    pub(crate) fn typing_self_type(&self, db: &'db dyn Db) -> Option<Type<'db>> {
+    pub(crate) fn typing_self_type(&self, db: &'db QueryDb) -> Option<Type<'db>> {
         self.bound_type.map(|bound_type| match self.signature_type {
             Type::BoundMethod(method) => method.typing_self_type(db),
             _ => bound_type,
@@ -23,7 +23,7 @@ impl<'db> CallableBinding<'db> {
 
     pub(crate) fn bind_unused_self(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         self_type: Type<'db>,
     ) {
@@ -96,7 +96,7 @@ impl<'db> ConstructorBinding<'db> {
 
     pub(super) fn freshen_generic_contexts_in_place(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         nonce_generator: &TypeVarNonceGenerator<'db>,
     ) {
@@ -136,7 +136,7 @@ impl<'db> ConstructorBinding<'db> {
 
     fn freshen_class_typevars(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         generic_context: GenericContext<'db>,
         delta: u32,
@@ -202,7 +202,7 @@ impl<'db> ConstructorBinding<'db> {
     /// Match parameters for this constructor method and downstream constructors.
     pub(super) fn match_parameters(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         arguments: &CallArguments<'_, 'db>,
     ) {
@@ -221,7 +221,7 @@ impl<'db> ConstructorBinding<'db> {
     /// Provisional checks preserve downstream constructors. Final checks discard inactive ones.
     pub(super) fn check_types(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraints: &ConstraintSetBuilder<'db>,
         argument_types: &CallArguments<'_, 'db>,
@@ -264,7 +264,7 @@ impl<'db> ConstructorBinding<'db> {
     /// the overall callable, because in multiple-matching-overload cases where the overload
     /// resolution algorithm might just collapse to `Unknown`, we want to make a more informed
     /// decision based on whether all overloads return instance types, or not.
-    fn should_check_downstream(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn should_check_downstream(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         let constructor_kind = self.constructor_kind();
         if constructor_kind.is_init() || self.downstream_constructor().is_none() {
             return false;
@@ -291,7 +291,7 @@ impl<'db> ConstructorBinding<'db> {
     /// Discards an inactive downstream constructor.
     pub(super) fn discard_downstream_constructor(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
         if self.should_check_downstream(db, env) {
@@ -335,7 +335,7 @@ impl<'db> ConstructorBinding<'db> {
     }
 
     /// Compute the overall effective return type of this `ConstructorBinding`.
-    pub(super) fn return_type(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(super) fn return_type(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         let constructed_instance_type = self.constructed_instance_type();
 
         // If we are checking downstream constructors, and the downstream constructor resolves to a
@@ -381,7 +381,7 @@ impl<'db> ConstructorBinding<'db> {
     /// type or a subclass.
     fn instance_return_specialization(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         explicit_return: Option<&Binding<'db>>,
     ) -> Option<Specialization<'db>> {
@@ -548,7 +548,7 @@ impl<'db> ConstructorBinding<'db> {
     /// because instance-returning constructor paths may incorporate downstream specializations.
     fn explicit_return_type(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         if self.constructor_kind().is_init() || self.constructed_class_literal(db, env).is_none() {
@@ -574,7 +574,7 @@ impl<'db> ConstructorBinding<'db> {
     /// return type of the constructor call. See `explicit_return_type` for details.
     fn analyze_overload_returns<'a>(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         overloads: impl IntoIterator<Item = &'a Binding<'db>>,
     ) -> Option<Type<'db>>
@@ -626,7 +626,7 @@ impl<'db> ConstructorBinding<'db> {
     /// Return a tuple of `(return_type, is_instance_return)`.
     fn single_overload_return(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         overload: &Binding<'db>,
     ) -> (Type<'db>, bool) {
@@ -670,7 +670,7 @@ impl<'db> ConstructorBinding<'db> {
     /// TODO: This could be made simpler if we more clearly marked unsolved typevars in a
     /// specialization; we could probably avoid this entirely and just combine the specializations.
     fn unspecialize_class_type_variables(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         overload: &Binding<'db>,
         specialization: Specialization<'db>,
@@ -711,7 +711,7 @@ impl<'db> ConstructorBinding<'db> {
 
     fn constructed_class_literal(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<ClassLiteral<'db>> {
         let instance_type = self.constructed_instance_type();
@@ -781,7 +781,7 @@ impl ConstructorCallableKind {
 /// some are judgment calls (and we follow the judgment of the typing spec). For example, an
 /// explicit `Any` is considered "not an instance", but an `Unknown` is considered "an instance".
 fn constructor_returns_instance<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     class_literal: ClassLiteral<'db>,
     return_ty: Type<'db>,
@@ -822,7 +822,7 @@ impl<'db> Binding<'db> {
     /// type[T]`.
     fn is_self_like_constructor_return_typevar(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         return_typevar: BoundTypeVarInstance<'db>,
     ) -> bool {
         if return_typevar.typevar(db).is_self(db) {
@@ -850,20 +850,20 @@ impl<'db> Binding<'db> {
 
     pub(super) fn set_constructor_context(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         constructor_context: ConstructorContext<'db>,
     ) {
         self.constructor_context = Some(constructor_context);
         self.return_ty = self.initial_return_type(db);
     }
 
-    pub(super) fn initial_return_type(&self, db: &'db dyn Db) -> Type<'db> {
+    pub(super) fn initial_return_type(&self, db: &'db QueryDb) -> Type<'db> {
         self.unspecialized_return_type(db)
     }
 
     /// Return the declared return type after constructor normalization, but before applying any
     /// specialization inferred for this overload.
-    pub(super) fn unspecialized_return_type(&self, db: &'db dyn Db) -> Type<'db> {
+    pub(super) fn unspecialized_return_type(&self, db: &'db QueryDb) -> Type<'db> {
         self.normalized_constructor_return(db)
             .unwrap_or(self.signature.return_ty)
     }
@@ -887,7 +887,7 @@ impl<'db> Binding<'db> {
     /// instance type.
     ///
     /// Return `None` if this is not a constructor call.
-    fn normalized_constructor_return(&self, db: &'db dyn Db) -> Option<Type<'db>> {
+    fn normalized_constructor_return(&self, db: &'db QueryDb) -> Option<Type<'db>> {
         let constructor_context = self.constructor_context?;
         let instance_type = constructor_context.instance_type();
 

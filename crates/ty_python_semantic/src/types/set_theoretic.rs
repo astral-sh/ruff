@@ -1,5 +1,6 @@
 use crate::ProgramEnvironment;
 use itertools::{Either, Itertools};
+use ruff_db::QueryDb;
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
@@ -15,7 +16,7 @@ use crate::types::{
     RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, TypePair, TypeQualifiers,
 };
 use crate::types::{TypeVarBoundOrConstraints, visitor};
-use crate::{Db, FxOrderSet, Program};
+use crate::{FxOrderSet, Program};
 
 pub(crate) mod builder;
 mod generic_gradual_intersections;
@@ -54,8 +55,8 @@ impl<'db> OrderedUnionInput<'db> {
         clippy::unnecessary_wraps,
         reason = "Salsa supplies None while the normalization query is resolving a cycle"
     )]
-    fn normalize(self, db: &'db dyn Db) -> Type<'db> {
-        fn build<'db>(db: &'db dyn Db, input: OrderedUnionInput<'db>) -> Type<'db> {
+    fn normalize(self, db: &'db QueryDb) -> Type<'db> {
+        fn build<'db>(db: &'db QueryDb, input: OrderedUnionInput<'db>) -> Type<'db> {
             let env = ProgramEnvironment::from_program(input.program(db));
             let mut builder = UnionBuilder::new(db, &env).unpack_aliases(input.unpack_aliases(db));
             for &ty in input.elements(db) {
@@ -69,7 +70,7 @@ impl<'db> OrderedUnionInput<'db> {
         // A provisional redundancy check can drop a union member on one iteration and retain it
         // on the next. Build the union in the caller when normalization participates in a cycle.
         #[salsa::tracked(returns(copy), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-        fn normalized<'db>(db: &'db dyn Db, input: OrderedUnionInput<'db>) -> Option<Type<'db>> {
+        fn normalized<'db>(db: &'db QueryDb, input: OrderedUnionInput<'db>) -> Option<Type<'db>> {
             Some(build(db, input))
         }
 
@@ -78,7 +79,7 @@ impl<'db> OrderedUnionInput<'db> {
 }
 
 pub(crate) fn walk_union<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     union: UnionType<'db>,
     visitor: &V,
 ) {
@@ -98,7 +99,7 @@ impl<'db> UnionType<'db> {
     /// For performance reasons, consider using [`UnionType::from_two_elements`] if
     /// the union is constructed from exactly two elements.
     pub fn from_elements<I, T>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         elements: I,
     ) -> Type<'db>
@@ -138,7 +139,7 @@ impl<'db> UnionType<'db> {
 
     /// Normalize the types of a place across bindings, declarations, or narrowing alternatives.
     pub(crate) fn normalize_place_types(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         types: &[Type<'db>],
     ) -> Type<'db> {
@@ -181,7 +182,7 @@ impl<'db> UnionType<'db> {
 
     /// Create a union type `A | B` from two elements `A` and `B`.
     pub fn from_two_elements(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         a: Type<'db>,
         b: Type<'db>,
@@ -194,7 +195,7 @@ impl<'db> UnionType<'db> {
             },
             heap_size=ruff_memory_usage::heap_size
         )]
-        fn union_from_two_elements<'db>(db: &'db dyn Db, types: TypePair<'db>) -> Type<'db> {
+        fn union_from_two_elements<'db>(db: &'db QueryDb, types: TypePair<'db>) -> Type<'db> {
             let env = ProgramEnvironment::from_program(types.program(db));
             UnionBuilder::new(db, &env)
                 .add(types.first(db))
@@ -208,7 +209,7 @@ impl<'db> UnionType<'db> {
     /// Normalize a pair without unpacking aliases. Repeated annotations often share the
     /// same operand types even when their enclosing function signatures differ.
     pub(crate) fn from_two_elements_leave_aliases(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         left: Type<'db>,
         right: Type<'db>,
@@ -225,7 +226,7 @@ impl<'db> UnionType<'db> {
 
     /// Create a union from a list of elements without unpacking type aliases.
     pub(crate) fn from_elements_leave_aliases<I, T>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         elements: I,
     ) -> Type<'db>
@@ -262,9 +263,9 @@ impl<'db> UnionType<'db> {
     ///
     /// Note that this method constructs and Salsa-memoizes an index for large unions to avoid
     /// repeated linear scans.
-    pub(super) fn contains_member(self, db: &'db dyn Db, ty: Type<'db>) -> bool {
+    pub(super) fn contains_member(self, db: &'db QueryDb, ty: Type<'db>) -> bool {
         #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-        fn element_set<'db>(db: &'db dyn Db, union: UnionType<'db>) -> FxHashSet<Type<'db>> {
+        fn element_set<'db>(db: &'db QueryDb, union: UnionType<'db>) -> FxHashSet<Type<'db>> {
             union.elements(db).iter().copied().collect()
         }
 
@@ -277,7 +278,7 @@ impl<'db> UnionType<'db> {
     }
 
     /// Returns `true` if any direct element of this union is a type alias.
-    pub(crate) fn has_aliases(self, db: &'db dyn Db) -> bool {
+    pub(crate) fn has_aliases(self, db: &'db QueryDb) -> bool {
         self.elements(db).iter().copied().any(Type::is_alias_like)
     }
 
@@ -286,7 +287,7 @@ impl<'db> UnionType<'db> {
     /// Aliases nested inside non-union elements remain part of those elements.
     pub(crate) fn expand_aliases(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         // Relation checks expand the same target union for many different source types.
@@ -301,7 +302,7 @@ impl<'db> UnionType<'db> {
         },
         heap_size=ruff_memory_usage::heap_size
     )]
-    fn cached_expand_aliases(self, db: &'db dyn Db, program: Program<'db>) -> Type<'db> {
+    fn cached_expand_aliases(self, db: &'db QueryDb, program: Program<'db>) -> Type<'db> {
         let env = &ProgramEnvironment::from_program(program);
         // Expose both alias forms without expanding aliases inside containers during reduction.
         let mut builder = UnionBuilder::new(db, env).unpack_aliases(false);
@@ -314,7 +315,7 @@ impl<'db> UnionType<'db> {
     /// the alternatives for redundancy and interning a new union.
     pub(super) fn for_each_expanded_element(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         mut visit: impl FnMut(Type<'db>),
     ) {
         let mut pending = vec![Type::Union(self)];
@@ -331,7 +332,7 @@ impl<'db> UnionType<'db> {
     }
 
     pub(crate) fn from_elements_cycle_recovery<I, T>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         elements: I,
     ) -> Type<'db>
@@ -352,7 +353,7 @@ impl<'db> UnionType<'db> {
     /// are growing. Compare the results of successive iterations so stable, finite unions keep
     /// their shapes, including unions nested in a collection's type arguments.
     pub(crate) fn widen_growing_tuples(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: Type<'db>,
         current: Type<'db>,
@@ -424,7 +425,7 @@ impl<'db> UnionType<'db> {
     /// As soon as a `None` element in the iterable is encountered,
     /// the function short-circuits and returns `None`.
     pub(crate) fn try_from_elements<I, T>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         elements: I,
     ) -> Option<Type<'db>>
@@ -442,7 +443,7 @@ impl<'db> UnionType<'db> {
     /// Map the union's elements, preserving open bodies during structural substitutions.
     pub(super) fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -467,7 +468,7 @@ impl<'db> UnionType<'db> {
     /// and create a new union from the resulting set of types.
     pub(crate) fn map(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut transform_fn: impl FnMut(&Type<'db>) -> Type<'db>,
     ) -> Type<'db> {
@@ -480,7 +481,7 @@ impl<'db> UnionType<'db> {
     /// A version of [`UnionType::map`] that does not unpack type aliases.
     pub(super) fn map_leave_aliases(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut transform_fn: impl FnMut(&Type<'db>) -> Type<'db>,
     ) -> Type<'db> {
@@ -531,7 +532,7 @@ impl<'db> UnionType<'db> {
     /// the function short-circuits and returns `None`.
     pub(crate) fn try_map(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut transform_fn: impl FnMut(&Type<'db>) -> Option<Type<'db>>,
     ) -> Option<Type<'db>> {
@@ -541,7 +542,7 @@ impl<'db> UnionType<'db> {
 
     fn try_map_impl<E>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut transform_fn: impl FnMut(&Type<'db>) -> Result<Type<'db>, E>,
     ) -> Result<Type<'db>, E> {
@@ -570,7 +571,7 @@ impl<'db> UnionType<'db> {
 
     pub(crate) fn to_instance(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<InstanceProjection<Type<'db>>> {
         let mut is_exact = true;
@@ -588,7 +589,7 @@ impl<'db> UnionType<'db> {
     /// supertype for `Literal["a"] | Literal["b"]` is `LiteralString`.
     pub(crate) fn common_literal_supertype(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         // Do not use `Type::literal_fallback_instance` here: it also falls back from function
@@ -610,7 +611,7 @@ impl<'db> UnionType<'db> {
         })
     }
 
-    pub(crate) fn filter(self, db: &'db dyn Db, f: impl FnMut(&Type<'db>) -> bool) -> Type<'db> {
+    pub(crate) fn filter(self, db: &'db QueryDb, f: impl FnMut(&Type<'db>) -> bool) -> Type<'db> {
         let current = self.elements(db);
         let new: Box<[Type<'db>]> = current.iter().copied().filter(f).collect();
         match &*new {
@@ -623,7 +624,7 @@ impl<'db> UnionType<'db> {
 
     pub(crate) fn map_with_boundness(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut transform_fn: impl FnMut(&Type<'db>) -> Place<'db>,
     ) -> Place<'db> {
@@ -633,7 +634,7 @@ impl<'db> UnionType<'db> {
 
     pub(crate) fn map_with_boundness_and_qualifiers(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut transform_fn: impl FnMut(&Type<'db>) -> PlaceAndQualifiers<'db>,
     ) -> PlaceAndQualifiers<'db> {
@@ -696,7 +697,7 @@ impl<'db> UnionType<'db> {
 
     pub(super) fn normalize_recursive(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Type<'db>> {
@@ -757,7 +758,7 @@ impl<'db> UnionType<'db> {
 
     /// Identify some specific unions of known classes, currently the ones that `float` and
     /// `complex` expand into in type position.
-    pub(crate) fn known(self, db: &'db dyn Db) -> Option<KnownUnion> {
+    pub(crate) fn known(self, db: &'db QueryDb) -> Option<KnownUnion> {
         let mut has_int = false;
         let mut has_float = false;
         let mut has_complex = false;
@@ -808,12 +809,12 @@ impl KnownUnion {
         clippy::unnecessary_wraps,
         reason = "Salsa supplies None when the union participates in a cycle"
     )]
-    pub(crate) fn to_type<'db>(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn to_type<'db>(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         // Promotion can request the same union for every element of a collection. As with other
         // unions, normalize in the caller if a built-in class is still being resolved in a cycle.
         #[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn numeric_union<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             program: Program<'db>,
             union: KnownUnion,
         ) -> Option<Type<'db>> {
@@ -823,7 +824,7 @@ impl KnownUnion {
         numeric_union(db, env.program(db), self).unwrap_or_else(|| self.build(db, env))
     }
 
-    fn build<'db>(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn build<'db>(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             KnownUnion::Float => UnionType::from_two_elements(
                 db,
@@ -1076,7 +1077,7 @@ impl std::iter::FusedIterator for NegativeIntersectionElementsIterator<'_, '_> {
 impl get_size2::GetSize for IntersectionType<'_> {}
 
 pub(crate) fn walk_intersection_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     intersection: IntersectionType<'db>,
     visitor: &V,
 ) {
@@ -1091,7 +1092,7 @@ pub(crate) fn walk_intersection_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 #[salsa::tracked]
 impl<'db> IntersectionType<'db> {
     /// Returns whether a direct positive or negative element is a type alias.
-    pub(crate) fn has_aliases(self, db: &'db dyn Db) -> bool {
+    pub(crate) fn has_aliases(self, db: &'db QueryDb) -> bool {
         self.positive(db)
             .iter()
             .chain(self.negative(db))
@@ -1102,7 +1103,7 @@ impl<'db> IntersectionType<'db> {
     /// Normalize direct aliases without expanding aliases nested inside containers.
     pub(crate) fn expand_aliases(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         let mut builder = IntersectionBuilder::new(db, env);
@@ -1117,7 +1118,7 @@ impl<'db> IntersectionType<'db> {
 
     /// Return the literal if this intersection consists of a dynamic type and a literal,
     /// as in `Any & Literal["a"]`.
-    fn gradual_literal(self, db: &'db dyn Db) -> Option<LiteralValueType<'db>> {
+    fn gradual_literal(self, db: &'db QueryDb) -> Option<LiteralValueType<'db>> {
         match self.iter_positive(db).collect_tuple()? {
             (Type::Dynamic(_), Type::LiteralValue(literal))
             | (Type::LiteralValue(literal), Type::Dynamic(_))
@@ -1132,7 +1133,7 @@ impl<'db> IntersectionType<'db> {
     /// Return the compact enum-complement view of this intersection, if it has one.
     pub(crate) fn enum_complement(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<EnumComplement<'db>> {
         EnumComplement::from_intersection_parts(db, env, self.positive(db), self.negative(db))
@@ -1141,7 +1142,7 @@ impl<'db> IntersectionType<'db> {
     /// Return the exact finite alternatives represented by this intersection, if available.
     pub fn finite_alternatives(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Vec<Type<'db>>> {
         self.enum_complement(db, env)
@@ -1151,7 +1152,7 @@ impl<'db> IntersectionType<'db> {
     /// Return the exact finite alternative union represented by this intersection, if available.
     pub(crate) fn finite_alternative_union(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         Some(
@@ -1163,7 +1164,7 @@ impl<'db> IntersectionType<'db> {
     /// Return the finite alternatives only if they remain concise enough for display.
     pub(crate) fn finite_alternatives_for_display(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         max_literals: usize,
     ) -> Option<Vec<Type<'db>>> {
@@ -1176,7 +1177,7 @@ impl<'db> IntersectionType<'db> {
     /// For performance reasons, consider using [`IntersectionType::from_two_elements`] if
     /// the intersection is constructed from exactly two elements.
     pub(crate) fn from_elements<I, T>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         elements: I,
     ) -> Type<'db>
@@ -1212,7 +1213,7 @@ impl<'db> IntersectionType<'db> {
     ///
     /// Like [`from_elements`][Self::from_elements], a successful result is exact.
     pub(crate) fn bounded_from_elements<I, T>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         elements: I,
     ) -> Option<Type<'db>>
@@ -1226,7 +1227,7 @@ impl<'db> IntersectionType<'db> {
 
     /// Create an intersection type `A & B` from two elements `A` and `B`.
     pub(crate) fn from_two_elements(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         a: Type<'db>,
         b: Type<'db>,
@@ -1239,7 +1240,10 @@ impl<'db> IntersectionType<'db> {
             },
             heap_size=ruff_memory_usage::heap_size
         )]
-        fn intersection_from_two_elements<'db>(db: &'db dyn Db, types: TypePair<'db>) -> Type<'db> {
+        fn intersection_from_two_elements<'db>(
+            db: &'db QueryDb,
+            types: TypePair<'db>,
+        ) -> Type<'db> {
             let env = ProgramEnvironment::from_program(types.program(db));
             IntersectionBuilder::new(db, &env)
                 .positive_elements([types.first(db), types.second(db)])
@@ -1252,7 +1256,7 @@ impl<'db> IntersectionType<'db> {
     /// Create `positive & ~negative` directly so the positive operand can prune branches
     /// while distributing the complement.
     pub(crate) fn from_positive_and_negative(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         positive: Type<'db>,
         negative: Type<'db>,
@@ -1265,7 +1269,7 @@ impl<'db> IntersectionType<'db> {
             },
             heap_size=ruff_memory_usage::heap_size
         )]
-        fn difference<'db>(db: &'db dyn Db, types: TypePair<'db>) -> Type<'db> {
+        fn difference<'db>(db: &'db QueryDb, types: TypePair<'db>) -> Type<'db> {
             let env = ProgramEnvironment::from_program(types.program(db));
             IntersectionBuilder::new(db, &env)
                 .add_positive(types.first(db))
@@ -1278,7 +1282,7 @@ impl<'db> IntersectionType<'db> {
 
     pub(crate) fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1315,7 +1319,7 @@ impl<'db> IntersectionType<'db> {
     /// there are no positive elements, returns a single `object` type.
     pub(crate) fn positive_elements_or_object(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> impl Iterator<Item = Type<'db>> {
         let positive = self.positive(db);
         if positive.is_empty() {
@@ -1328,7 +1332,7 @@ impl<'db> IntersectionType<'db> {
     /// Map both signs of the intersection, preserving open bodies during structural substitutions.
     pub(super) fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1383,7 +1387,7 @@ impl<'db> IntersectionType<'db> {
     /// negative elements unchanged.
     pub(crate) fn map_positive(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut transform_fn: impl FnMut(&Type<'db>) -> Type<'db>,
     ) -> Type<'db> {
@@ -1401,7 +1405,7 @@ impl<'db> IntersectionType<'db> {
     /// map successfully or the intersection exceeds the expansion budget.
     pub(crate) fn bounded_filter_map_positive(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         transform_fn: impl FnMut(Type<'db>) -> Option<Type<'db>>,
     ) -> Option<Type<'db>> {
@@ -1419,7 +1423,7 @@ impl<'db> IntersectionType<'db> {
     /// imply that other instances of its class cannot satisfy `P`.
     pub(crate) fn try_dunder_class(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         if !self.iter_positive(db).any(|positive| {
@@ -1440,7 +1444,7 @@ impl<'db> IntersectionType<'db> {
 
     pub(crate) fn map_with_boundness(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut transform_fn: impl FnMut(&Type<'db>) -> Place<'db>,
     ) -> Place<'db> {
@@ -1450,7 +1454,7 @@ impl<'db> IntersectionType<'db> {
 
     pub(crate) fn map_with_boundness_and_qualifiers(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut transform_fn: impl FnMut(&Type<'db>) -> PlaceAndQualifiers<'db>,
     ) -> PlaceAndQualifiers<'db> {
@@ -1513,17 +1517,17 @@ impl<'db> IntersectionType<'db> {
     /// have been replaced by their concrete base types.
     pub(crate) fn with_expanded_typevars_and_newtypes(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         expand_intersection_typevars_and_newtypes(db, env, self.positive(db), self.negative(db))
     }
 
-    pub fn iter_positive(self, db: &'db dyn Db) -> impl Iterator<Item = Type<'db>> {
+    pub fn iter_positive(self, db: &'db QueryDb) -> impl Iterator<Item = Type<'db>> {
         self.positive(db).iter().copied()
     }
 
-    pub(crate) fn iter_negative(self, db: &'db dyn Db) -> impl Iterator<Item = Type<'db>> {
+    pub(crate) fn iter_negative(self, db: &'db QueryDb) -> impl Iterator<Item = Type<'db>> {
         self.negative(db).iter().copied()
     }
 
@@ -1555,7 +1559,7 @@ impl<'db> IntersectionType<'db> {
     /// `~TypeOf[Base]` to `~Base` would incorrectly exclude `Child` instances too.
     pub(crate) fn to_instance(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<InstanceProjection<Type<'db>>> {
         let mut builder = IntersectionBuilder::new(db, env);
@@ -1577,17 +1581,17 @@ impl<'db> IntersectionType<'db> {
         Some(InstanceProjection::new(builder.build(), is_exact))
     }
 
-    pub(crate) fn has_one_element(self, db: &'db dyn Db) -> bool {
+    pub(crate) fn has_one_element(self, db: &'db QueryDb) -> bool {
         (self.positive(db).len() + self.negative(db).len()) == 1
     }
 
-    pub(crate) fn is_simple_negation(self, db: &'db dyn Db) -> bool {
+    pub(crate) fn is_simple_negation(self, db: &'db QueryDb) -> bool {
         self.positive(db).is_empty() && self.negative(db).len() == 1
     }
 }
 
 fn expand_intersection_typevars_and_newtypes<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     positive: &FxOrderSet<Type<'db>>,
     negative: &NegativeIntersectionElements<'db>,

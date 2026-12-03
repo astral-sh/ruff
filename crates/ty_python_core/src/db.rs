@@ -5,26 +5,34 @@ use ty_module_resolver::Db as ModuleResolverDb;
 use crate::program::{Program, ProgramSettings};
 
 /// Database giving access to semantic information about a Python program.
-#[salsa::db]
 pub trait Db: ModuleResolverDb {
     /// Whether indexing and type inference should collect diagnostics for this file.
     /// An editor can collect diagnostics for closed files and report them when opened.
     fn should_check_file(&self, file: File) -> bool;
 }
 
+impl Db for ruff_db::QueryDb {
+    fn should_check_file(&self, file: File) -> bool {
+        self.view::<dyn Db>(|v| v.core).should_check_file(file)
+    }
+}
+
 #[cfg(any(test, feature = "testing"))]
-#[salsa::db]
 pub trait TestProgramDb: Db {
     fn program_settings(&self) -> &ProgramSettings;
 
     // Salsa-cached because interning a program requires hashing all search paths.
     fn program(&self) -> Program<'_>
     where
-        Self: Sized,
+        Self: Sized + std::ops::Deref<Target = ruff_db::QueryDb>,
     {
         #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-        fn program_inner(db: &dyn TestProgramDb) -> Program<'_> {
-            Program::from_settings(db, db.program_settings())
+        fn program_inner(db: &ruff_db::QueryDb) -> Program<'_> {
+            Program::from_settings(
+                db,
+                db.view::<dyn TestProgramDb>(|v| v.test_program)
+                    .program_settings(),
+            )
         }
 
         program_inner(self)
@@ -55,80 +63,84 @@ pub(crate) mod tests {
     type Events = Arc<Mutex<Vec<salsa::Event>>>;
 
     #[salsa::db]
-    #[derive(Clone)]
+    #[derive(Clone, ref_cast::RefCast)]
     pub(crate) struct TestDb {
-        storage: salsa::Storage<Self>,
+        db: ruff_db::QueryDb,
+    }
+    #[derive(Clone)]
+    struct TestDbState {
         files: Files,
         system: TestSystem,
         vendored: VendoredFileSystem,
         program_settings: ProgramSettings,
     }
+    ruff_db::query_database!(
+        TestDb,
+        TestDbState,
+        core = crate::Db,
+        test_program = TestProgramDb
+    );
 
     impl TestDb {
         fn new() -> Self {
             let events = Events::default();
             let vendored = ty_vendored::file_system().clone();
             let program_settings = ProgramSettings::empty(&vendored);
-            Self {
-                storage: salsa::Storage::new(Some(Box::new({
+            Self::from_state(
+                salsa::Storage::new(Some(Box::new({
                     move |event| {
                         tracing::trace!("event: {event:?}");
                         let mut events = events.lock().unwrap();
                         events.push(event);
                     }
                 }))),
-                system: TestSystem::default(),
-                vendored,
-                files: Files::default(),
-                program_settings,
-            }
+                TestDbState {
+                    system: TestSystem::default(),
+                    vendored,
+                    files: Files::default(),
+                    program_settings,
+                },
+            )
         }
     }
 
     impl DbWithTestSystem for TestDb {
         fn test_system(&self) -> &TestSystem {
-            &self.system
+            &self.data().system
         }
 
         fn test_system_mut(&mut self) -> &mut TestSystem {
-            &mut self.system
+            &mut self.data_mut().system
         }
     }
 
-    #[salsa::db]
     impl SourceDb for TestDb {
         fn vendored(&self) -> &VendoredFileSystem {
-            &self.vendored
+            &self.data().vendored
         }
 
         fn system(&self) -> &dyn System {
-            &self.system
+            &self.data().system
         }
 
         fn files(&self) -> &Files {
-            &self.files
+            &self.data().files
         }
     }
 
-    #[salsa::db]
     impl Db for TestDb {
         fn should_check_file(&self, file: File) -> bool {
             !file.path(self).is_vendored_path()
         }
     }
 
-    #[salsa::db]
     impl ModuleResolverDb for TestDb {}
 
-    #[salsa::db]
     impl TestProgramDb for TestDb {
         fn program_settings(&self) -> &ProgramSettings {
-            &self.program_settings
+            &self.data().program_settings
         }
     }
-
-    #[salsa::db]
-    impl salsa::Database for TestDb {}
 
     pub(crate) struct TestDbBuilder<'a> {
         /// Target Python version
@@ -178,7 +190,7 @@ pub(crate) mod tests {
                     .context("Invalid search path settings")?,
             };
             program_settings.search_paths.try_register_static_roots(&db);
-            db.program_settings = program_settings;
+            db.data_mut().program_settings = program_settings;
 
             Ok(db)
         }

@@ -2,10 +2,10 @@ use crate::ProgramEnvironment;
 use bitflags::bitflags;
 use compact_str::CompactString;
 use itertools::Itertools;
+use ruff_db::QueryDb;
 use ruff_python_ast::name::Name;
 use rustc_hash::FxHashSet;
 
-use crate::Db;
 use crate::types::enums::EnumClassLiteral;
 use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::{ClassLiteral, KnownClass, Truthiness, Type, UnionType};
@@ -204,7 +204,7 @@ impl<'db> LiteralValueType<'db> {
     }
 
     /// Returns whether these literal types are known to have no value in common.
-    pub(super) fn is_disjoint_from(self, db: &'db dyn Db, other: Self) -> bool {
+    pub(super) fn is_disjoint_from(self, db: &'db QueryDb, other: Self) -> bool {
         match (self.kind(), other.kind()) {
             (LiteralValueTypeKind::String(_), LiteralValueTypeKind::LiteralString)
             | (LiteralValueTypeKind::LiteralString, LiteralValueTypeKind::String(_)) => false,
@@ -295,7 +295,7 @@ impl<'db> LiteralValueType<'db> {
 
     pub(crate) fn fallback_instance(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         match self.kind() {
@@ -405,7 +405,7 @@ impl get_size2::GetSize for StringLiteralType<'_> {}
 
 impl<'db> StringLiteralType<'db> {
     /// The length of the string, as would be returned by Python's `len()`.
-    pub(crate) fn python_len(self, db: &'db dyn Db) -> usize {
+    pub(crate) fn python_len(self, db: &'db QueryDb) -> usize {
         self.value(db).chars().count()
     }
 }
@@ -420,7 +420,7 @@ pub struct BytesLiteralType<'db> {
 impl get_size2::GetSize for BytesLiteralType<'_> {}
 
 impl<'db> BytesLiteralType<'db> {
-    pub(crate) fn python_len(self, db: &'db dyn Db) -> usize {
+    pub(crate) fn python_len(self, db: &'db QueryDb) -> usize {
         self.value(db).len()
     }
 }
@@ -448,19 +448,19 @@ pub struct EnumLiteralType<'db> {
 impl get_size2::GetSize for EnumLiteralType<'_> {}
 
 impl<'db> EnumLiteralType<'db> {
-    pub(crate) fn enum_class(self, db: &'db dyn Db) -> ClassLiteral<'db> {
+    pub(crate) fn enum_class(self, db: &'db QueryDb) -> ClassLiteral<'db> {
         self.enum_class_literal(db).class_literal(db)
     }
 
     pub(crate) fn enum_class_instance(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         self.enum_class(db).to_non_generic_instance(db, env)
     }
 
-    pub(crate) fn definition(self, db: &'db dyn Db) -> Option<Definition<'db>> {
+    pub(crate) fn definition(self, db: &'db QueryDb) -> Option<Definition<'db>> {
         let ClassLiteral::Static(class) = self.enum_class(db) else {
             return None;
         };
@@ -491,7 +491,7 @@ impl<'db> WideLiteralComparison<'db> {
     const MAX_PAIRS: usize = 4096;
 
     pub(super) fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         left: Type<'db>,
         right: Type<'db>,
@@ -523,7 +523,7 @@ impl<'db> WideLiteralComparison<'db> {
     /// A lexicographic tuple comparison reaches later elements only if the preceding ones
     /// can compare equal. Preserving disjointness here avoids checking an unreachable
     /// comparison between later elements.
-    pub(super) fn truthiness(self, db: &'db dyn Db, kind: LiteralComparisonKind) -> Truthiness {
+    pub(super) fn truthiness(self, db: &'db QueryDb, kind: LiteralComparisonKind) -> Truthiness {
         if self.matching_literals(db, kind).next().is_some() {
             // Even when some values match, the wide union also contains other values.
             Truthiness::Ambiguous
@@ -534,7 +534,7 @@ impl<'db> WideLiteralComparison<'db> {
 
     fn matching_literals(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         kind: LiteralComparisonKind,
     ) -> impl Iterator<Item = Type<'db>> {
         let bool_key = move |value| match kind {
@@ -574,7 +574,7 @@ impl<'db> WideLiteralComparison<'db> {
         })
     }
 
-    fn comparison_class(db: &'db dyn Db, ty: Type<'db>) -> Option<KnownClass> {
+    fn comparison_class(db: &'db QueryDb, ty: Type<'db>) -> Option<KnownClass> {
         match ty.as_literal_value_kind() {
             Some(LiteralValueTypeKind::LiteralString) => None,
             Some(literal) => literal.known_class(),
@@ -589,7 +589,7 @@ impl<'db> WideLiteralComparison<'db> {
     /// operand types for every literal value, even when the result depends on those values.
     pub(super) fn widened_operands(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> (Type<'db>, Type<'db>) {
         (
@@ -598,7 +598,7 @@ impl<'db> WideLiteralComparison<'db> {
         )
     }
 
-    fn widen(db: &'db dyn Db, env: &ProgramEnvironment<'db>, elements: &[Type<'db>]) -> Type<'db> {
+    fn widen(db: &'db QueryDb, env: &ProgramEnvironment<'db>, elements: &[Type<'db>]) -> Type<'db> {
         UnionType::from_elements(
             db,
             env,
@@ -615,7 +615,7 @@ impl<'db> WideLiteralComparison<'db> {
     /// large product, narrow to their builtin classes.
     pub(super) fn positive_constraint(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         kind: LiteralComparisonKind,
     ) -> Option<Type<'db>> {

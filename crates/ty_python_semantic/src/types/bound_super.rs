@@ -2,11 +2,12 @@
 
 use crate::ProgramEnvironment;
 use itertools::{Either, Itertools};
+use ruff_db::QueryDb;
 use ruff_db::diagnostic::Diagnostic;
 use ruff_python_ast::{AnyNodeRef, name::Name};
 
 use crate::{
-    Db, DisplaySettings,
+    DisplaySettings,
     place::{Place, PlaceAndQualifiers},
     types::{
         BoundTypeVarInstance, ClassBase, ClassType, DivergentType, DynamicType,
@@ -38,11 +39,11 @@ impl<'db> TypeVarOwnerContext<'db> {
         }
     }
 
-    fn typevar(self, db: &'db dyn Db) -> TypeVarInstance<'db> {
+    fn typevar(self, db: &'db QueryDb) -> TypeVarInstance<'db> {
         self.bound_typevar().typevar(db)
     }
 
-    fn has_implicit_upper_bound(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn has_implicit_upper_bound(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         self.typevar(db).bound_or_constraints(db, env).is_none()
     }
 
@@ -51,7 +52,7 @@ impl<'db> TypeVarOwnerContext<'db> {
     /// Used for error messages.
     fn bound_or_constraints_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         match self {
@@ -202,7 +203,7 @@ impl<'db> BoundSuperError<'db> {
     /// Add an `info`-level diagnostic describing the bounds or constraints,
     /// and return the type variable's upper bound or the union of its constraints.
     fn describe_typevar(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         diagnostic: &mut Diagnostic,
         type_var_context: TypeVarOwnerContext<'db>,
@@ -281,7 +282,7 @@ impl<'db> ResolvedSuperOwner<'db> {
 
     fn recursive_type_normalized_impl(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -299,7 +300,7 @@ impl<'db> ResolvedSuperOwner<'db> {
 
     fn descriptor_binding(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> (Option<Type<'db>>, Type<'db>) {
         match self.receiver {
@@ -321,7 +322,7 @@ pub enum SuperOwnerKind<'db> {
 impl<'db> SuperOwnerKind<'db> {
     fn recursive_type_normalized_impl(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -339,7 +340,7 @@ impl<'db> SuperOwnerKind<'db> {
 
     fn iter_mro(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> impl Iterator<Item = ClassBase<'db>> + Clone {
         match self {
@@ -366,7 +367,7 @@ impl<'db> SuperOwnerKind<'db> {
 
     fn descriptor_binding(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<(Option<Type<'db>>, Type<'db>)> {
         match self {
@@ -391,7 +392,7 @@ pub struct BoundSuperType<'db> {
 impl get_size2::GetSize for BoundSuperType<'_> {}
 
 pub(super) fn walk_bound_super_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     bound_super: BoundSuperType<'db>,
     visitor: &V,
 ) {
@@ -412,7 +413,7 @@ pub(super) fn walk_bound_super_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
 
 impl<'db> BoundSuperType<'db> {
     fn mro_contains_pivot(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         class: ClassType<'db>,
         pivot_class: ClassBase<'db>,
     ) -> bool {
@@ -438,7 +439,7 @@ impl<'db> BoundSuperType<'db> {
     }
 
     fn validate_resolved_super_owner(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         pivot_class: ClassBase<'db>,
         pivot_class_type: Type<'db>,
         owner_for_error: Type<'db>,
@@ -458,7 +459,7 @@ impl<'db> BoundSuperType<'db> {
     }
 
     fn resolve_class_super_owner(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         pivot_class: ClassBase<'db>,
         pivot_class_type: Type<'db>,
         owner_for_error: Type<'db>,
@@ -491,7 +492,7 @@ impl<'db> BoundSuperType<'db> {
     }
 
     fn resolve_instance_super_owner(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         pivot_class: ClassBase<'db>,
         pivot_class_type: Type<'db>,
         owner_type: Type<'db>,
@@ -510,7 +511,7 @@ impl<'db> BoundSuperType<'db> {
     }
 
     fn build_from_owner(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         pivot_class: ClassBase<'db>,
         owner: SuperOwnerKind<'db>,
     ) -> Type<'db> {
@@ -525,7 +526,7 @@ impl<'db> BoundSuperType<'db> {
     ///
     /// However, the checking is skipped when any of the arguments is a dynamic type.
     pub(super) fn build(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         pivot_class_type: Type<'db>,
         owner_type: Type<'db>,
@@ -906,7 +907,7 @@ impl<'db> BoundSuperType<'db> {
     /// so we fall back to using the MRO of `DynamicType::Unknown`.
     fn skip_until_after_pivot(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mro_iter: impl Iterator<Item = ClassBase<'db>> + Clone,
     ) -> impl Iterator<Item = ClassBase<'db>> + Clone {
@@ -936,7 +937,7 @@ impl<'db> BoundSuperType<'db> {
     /// <https://github.com/python/cpython/blob/3b3720f1a26ab34377542b48eb6a6565f78ff892/Objects/typeobject.c#L11690-L11693>
     pub(super) fn try_call_dunder_get_on_attribute(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         attribute: PlaceAndQualifiers<'db>,
     ) -> Option<MemberLookupResult<'db>> {
@@ -959,7 +960,7 @@ impl<'db> BoundSuperType<'db> {
     /// pivot class in the MRO, based on the `owner` type instead of the `super` type.
     pub(super) fn find_name_in_mro_after_pivot(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         mut policy: MemberLookupPolicy,
@@ -1016,7 +1017,7 @@ impl<'db> BoundSuperType<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1044,7 +1045,7 @@ impl<'c, 'db> EquivalenceChecker<'_, 'c, 'db> {
     /// `TypeRelationChecker::check_type_pair`, which would cause an infinite loop.
     pub(super) fn check_bound_super_pair(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         left: BoundSuperType<'db>,
         right: BoundSuperType<'db>,
     ) -> ConstraintSet<'db, 'c> {

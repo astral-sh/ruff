@@ -1,4 +1,5 @@
 use itertools::{Either, EitherOrBoth, Itertools};
+use ruff_db::QueryDb;
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::helpers::is_dotted_name;
@@ -37,7 +38,7 @@ use crate::types::{
     StaticClassLiteral, Type, TypeAliasType, TypeContext, TypeMapping, TypeVarBoundOrConstraints,
     UnionType, UnionTypeInstance,
 };
-use crate::{Db, FxOrderSet, ProgramEnvironment};
+use crate::{FxOrderSet, ProgramEnvironment};
 use ty_python_core::definition::Definition;
 use ty_python_core::scope::FileScopeId;
 use ty_python_core::{SemanticIndex, place_table};
@@ -45,7 +46,7 @@ use ty_python_core::{SemanticIndex, place_table};
 /// Given a string literal or a union of string literals, return an iterator over the contained
 /// strings, or `None` if the type is neither.
 fn string_literal_values<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     ty: Type<'db>,
 ) -> Option<impl Iterator<Item = &'db str> + 'db> {
     if let Some(literal) = ty.as_string_literal() {
@@ -72,7 +73,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             CycleDetector<'db, TypedDictKeyExpectedType, Type<'db>, Option<Type<'db>>, 3>;
 
         fn imp<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             visitor: &TypedDictKeyExpectedTypeVisitor<'db>,
@@ -645,7 +646,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         fn add_typevar_definition<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             diagnostic: &mut Diagnostic,
             typevar: BoundTypeVarInstance<'db>,
         ) {
@@ -2582,7 +2583,7 @@ enum LegacyGenericContextError<'db> {
 /// either the resulting [`GenericContext`] or a [`SubscriptError`].
 #[expect(clippy::too_many_arguments)]
 fn infer_legacy_generic_subscript<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     index: &'db SemanticIndex<'db>,
     file_scope_id: FileScopeId,
@@ -2629,7 +2630,7 @@ fn infer_legacy_generic_subscript<'db>(
 /// Parse the type arguments to `Generic[...]` or `Protocol[...]` and validate
 /// that each argument is a type variable.
 fn legacy_generic_class_context<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     index: &'db SemanticIndex<'db>,
     file_scope_id: FileScopeId,

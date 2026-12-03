@@ -1,8 +1,8 @@
 use crate::ast_node_ref::AstNodeRef;
-use crate::db::Db;
 use crate::scope::ScopeId;
 use crate::{Program, ProgramFile};
 use ruff_db::PythonFile;
+use ruff_db::QueryDb;
 use ruff_db::files::File;
 use ruff_python_ast as ast;
 use salsa;
@@ -159,7 +159,7 @@ pub struct ExpressionAstNodes {
 impl get_size2::GetSize for Expression<'_> {}
 
 impl<'db> Expression<'db> {
-    pub fn new<D: salsa::Database + ?Sized>(
+    pub fn new<D: salsa::Database>(
         db: &'db D,
         scope_id: ScopeId<'db>,
         node_ref: AstNodeRef<ast::Expr>,
@@ -196,23 +196,23 @@ impl<'db> Expression<'db> {
         self.nodes(db).assigned_to.clone()
     }
 
-    pub fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
+    pub fn scope(self, db: &'db QueryDb) -> ScopeId<'db> {
         self.scope_id(db)
     }
 
-    pub fn file(self, db: &'db dyn Db) -> File {
+    pub fn file(self, db: &'db QueryDb) -> File {
         self.scope_id(db).file(db)
     }
 
-    pub fn python_file(self, db: &'db dyn Db) -> PythonFile<'db> {
+    pub fn python_file(self, db: &'db QueryDb) -> PythonFile<'db> {
         self.scope_id(db).python_file(db)
     }
 
-    pub fn program_file(self, db: &'db dyn Db) -> ProgramFile<'db> {
+    pub fn program_file(self, db: &'db QueryDb) -> ProgramFile<'db> {
         self.scope_id(db).program_file(db)
     }
 
-    pub fn program(self, db: &'db dyn Db) -> Program<'db> {
+    pub fn program(self, db: &'db QueryDb) -> Program<'db> {
         self.scope_id(db).program(db)
     }
 }

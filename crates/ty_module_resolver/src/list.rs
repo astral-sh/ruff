@@ -1,11 +1,11 @@
 use crate::ResolverEnvironment;
-use crate::db::Db;
 use crate::module::Module;
 use crate::resolve;
+use ruff_db::QueryDb;
 
 /// List all available modules, including all sub-modules, sorted in lexicographic order.
 pub fn all_modules<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     resolver_environment: ResolverEnvironment<'db>,
 ) -> Vec<Module<'db>> {
     resolve::list_all_modules(db, resolver_environment).to_vec()
@@ -13,7 +13,7 @@ pub fn all_modules<'db>(
 
 /// List all available top-level modules.
 pub fn list_modules<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     resolver_environment: ResolverEnvironment<'db>,
 ) -> &'db [Module<'db>] {
     &resolve::list_root_modules(db, resolver_environment).modules

@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -14,7 +15,7 @@ use crate::types::{
     CallDunderError, ClassBase, ClassLiteral, KnownClass, KnownFunction, KnownUnion,
     PropertyAccessorRole, Type, TypeContext, TypeVarBoundOrConstraints, binding_type,
 };
-use crate::{Db, HasDefinition, HasType, ProgramEnvironment, SemanticModel};
+use crate::{HasDefinition, HasType, ProgramEnvironment, SemanticModel};
 use ruff_db::files::FileRange;
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
@@ -184,7 +185,7 @@ enum ImplementationsFinderKind<'a> {
 
 impl<'a> ImplementationsFinder<'a> {
     /// Creates a class-family finder from resolved class roots.
-    fn for_class_roots(db: &'a dyn Db, roots: Vec<ClassLiteral<'a>>) -> Self {
+    fn for_class_roots(db: &'a QueryDb, roots: Vec<ClassLiteral<'a>>) -> Self {
         let mut initial_definitions = Vec::new();
         for root in &roots {
             if let Some(definition) = root.definition(db) {
@@ -204,7 +205,7 @@ impl<'a> ImplementationsFinder<'a> {
 
     /// Creates a member-family finder for roots that resolve the member through their MRO.
     fn for_member_roots(
-        db: &'a dyn Db,
+        db: &'a QueryDb,
         roots: Vec<ClassLiteral<'a>>,
         member_name: &'a str,
         accessor_role: Option<PropertyAccessorRole>,
@@ -250,7 +251,7 @@ impl<'a> ImplementationsFinder<'a> {
     /// Otherwise, returns the definitions, which may be empty.
     pub fn implementations_for_file<'scan>(
         &'scan self,
-        db: &'scan dyn Db,
+        db: &'scan QueryDb,
         file: ProgramFile<'scan>,
     ) -> Option<Vec<ResolvedDefinition<'scan>>> {
         let source = source_text(db, file.file(db));
@@ -414,7 +415,7 @@ impl<'a> ImplementationsFinder<'a> {
     /// object (for example an instance variable or method), so callers can fall back to member
     /// handling.
     pub fn for_class_reference(
-        db: &'a dyn Db,
+        db: &'a QueryDb,
         env: &ProgramEnvironment<'a>,
         resolved_definitions: &[ResolvedDefinition<'a>],
     ) -> Option<Self> {
@@ -465,7 +466,7 @@ impl<'a> ImplementationsFinder<'a> {
 
 /// Finds subclasses of `roots` defined in `file`.
 fn class_implementations_for_file<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
     roots: &FxHashSet<ClassLiteral<'db>>,
 ) -> Vec<ResolvedDefinition<'db>> {
@@ -501,7 +502,7 @@ pub fn static_member_type_for_attribute<'db>(
 
 /// Finds member implementations contributed by subclasses of `roots` defined in `file`.
 fn member_implementations_for_file<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
     roots: &FxHashSet<ClassLiteral<'db>>,
     member_name: &str,
@@ -533,7 +534,7 @@ fn member_implementations_for_file<'db>(
 
 /// Returns whether any class in `class`'s MRO is one of `roots`.
 fn class_mro_intersects<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: ClassLiteral<'db>,
     roots: &FxHashSet<ClassLiteral<'db>>,
 ) -> bool {
@@ -550,7 +551,7 @@ fn class_mro_intersects<'db>(
 /// The returned vector can be empty when the selected member has no implementation definition,
 /// such as an overload-only method.
 fn mro_member_definitions<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: ClassLiteral<'db>,
     member_name: &str,
     accessor_role: Option<PropertyAccessorRole>,
@@ -592,7 +593,7 @@ fn mro_member_definitions<'db>(
 /// `Some` with an empty vector if the class defines the symbol but none of its reachable definitions
 /// produce a navigable implementation matching `accessor_role`.
 fn own_member_definitions<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: ClassLiteral<'db>,
     member_name: &str,
     accessor_role: Option<PropertyAccessorRole>,
@@ -664,7 +665,7 @@ fn own_member_definitions<'db>(
 
 /// Returns whether `definition` is either not a property accessor or has the requested role.
 fn property_accessor_role_matches<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
     requested_role: Option<PropertyAccessorRole>,
 ) -> bool {
@@ -682,7 +683,7 @@ fn property_accessor_role_matches<'db>(
 
 /// Normalize a member definition to the implementation target that should be navigated to.
 fn member_implementation_definition<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> Option<ResolvedDefinition<'db>> {
     match definition.kind(db) {
@@ -721,7 +722,7 @@ fn member_implementation_definition<'db>(
 
 /// Normalizes a receiver type into the class roots used for implementation lookup.
 fn collect_implementation_root_classes<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     seen: &mut FxHashSet<ClassLiteral<'db>>,
@@ -796,7 +797,7 @@ fn collect_implementation_root_classes<'db>(
 }
 
 fn reachable_implementation_definitions<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definitions: impl IntoIterator<Item = Definition<'db>>,
 ) -> FxIndexSet<Definition<'db>> {
     definitions
@@ -807,7 +808,7 @@ fn reachable_implementation_definitions<'db>(
 }
 
 fn is_reachable_implementation_definition<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> bool {
     let file = definition.program_file(db);
@@ -1001,7 +1002,7 @@ pub struct CallSignatureParameter<'db> {
 
 impl<'db> CallSignatureDetails<'db> {
     fn from_binding(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         binding: &crate::types::call::Binding<'db>,
     ) -> Self {
@@ -1042,7 +1043,7 @@ impl<'db> CallSignatureDetails<'db> {
 /// `ParamSpec` signatures, and applies any inferred specialization to the
 /// displayed parameter types.
 fn displayed_parameters_for_signature<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     signature: &Signature<'db>,
     display_details: &crate::types::display::SignatureDisplayDetails,
     specialization: Option<crate::types::generics::Specialization<'db>>,
@@ -1271,7 +1272,7 @@ fn full_type_bindings_for_call<'db>(
 // Inspecting only the declared annotation is insufficient because `type[T]` values may remain
 // values, while aliases, unions, intersections, and specialized generics require more context.
 // `TypeForm(...)` also bypasses callable bindings and needs separate handling.
-fn known_type_form_parameter_index(db: &dyn Db, callable_type: Type<'_>) -> Option<usize> {
+fn known_type_form_parameter_index(db: &QueryDb, callable_type: Type<'_>) -> Option<usize> {
     match callable_type {
         Type::FunctionLiteral(function) => match function.known(db) {
             Some(KnownFunction::Cast) => Some(0),
@@ -1292,7 +1293,7 @@ fn known_type_form_parameter_index(db: &dyn Db, callable_type: Type<'_>) -> Opti
 
 /// Returns the form for a single argument from a binding.
 fn argument_form_from_binding<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     callable_binding: &crate::types::call::CallableBinding<'db>,
     binding: &crate::types::call::Binding<'db>,
     argument_index: usize,
@@ -1511,7 +1512,7 @@ pub fn definitions_for_unary_op<'db>(
 ///
 /// This is so that we show e.g. `int.__add__` instead of `Literal[4].__add__`.
 fn promote_for_self<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Type<'db> {
@@ -1635,7 +1636,7 @@ pub struct InlayHintCallArgumentDetails {
 }
 
 pub fn inlay_hint_call_argument_details<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     model: &SemanticModel<'db>,
     call_expr: &ast::ExprCall,
 ) -> Option<InlayHintCallArgumentDetails> {
@@ -1686,13 +1687,13 @@ pub fn inlay_hint_call_argument_details<'db>(
 }
 
 mod stub_mapping {
+    use crate::ProgramEnvironment;
     use crate::lexical_name_path::{
         lexical_name_path_component_for_node, lexical_name_path_for_definition,
     };
     use crate::types::definition_resolution::{
         ImportAliasResolution, ResolvedDefinition, find_symbol_in_scope, resolve_definition,
     };
-    use crate::{Db, ProgramEnvironment};
     use ruff_db::files::vendored_path_to_file;
     use ruff_db::parsed::parsed_module;
     use ruff_db::system::SystemPath;
@@ -1704,7 +1705,7 @@ mod stub_mapping {
     /// Given a definition that may be in a stub file, find the "real" definition in a non-stub.
     #[tracing::instrument(skip_all)]
     pub fn map_stub_definition<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         def: &ResolvedDefinition<'db>,
         cached_vendored_typeshed: Option<&SystemPath>,
     ) -> Option<Vec<ResolvedDefinition<'db>>> {
@@ -1871,7 +1872,7 @@ pub struct TypeHierarchyClass<'db> {
 /// That is, this effectively validates whether the given type can be used in
 /// subsequent requests for supertypes or subtypes.
 pub fn type_hierarchy_prepare<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<TypeHierarchyClass<'db>> {
@@ -1886,7 +1887,7 @@ pub fn type_hierarchy_prepare<'db>(
 ///
 /// This includes `object` when the given class has no direct base classes.
 pub fn type_hierarchy_supertypes<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Vec<TypeHierarchyClass<'db>> {
@@ -1919,7 +1920,7 @@ pub fn type_hierarchy_supertypes<'db>(
 /// When the type given doesn't correspond to a class literal, then this always
 /// returns an empty sequence.
 pub fn type_hierarchy_subtypes<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     modules: &[Module<'db>],
@@ -1940,7 +1941,7 @@ pub fn type_hierarchy_subtypes<'db>(
 ///
 /// For `Animal`, this returns `Dog`, but not `LoudDog`.
 fn direct_subtypes<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     target_class: ClassLiteral<'db>,
     modules: &[Module<'db>],
@@ -2010,7 +2011,7 @@ fn direct_subtypes<'db>(
 
 /// Enumerates the reachable class definitions in `file`.
 fn reachable_class_literals_in_file<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
 ) -> Vec<ClassLiteral<'db>> {
     let env = ProgramEnvironment::from_file(file);
@@ -2047,7 +2048,7 @@ fn reachable_class_literals_in_file<'db>(
 
 /// Extract a `ClassLiteral` from a `Type`, handling various type forms.
 fn extract_class_literal<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<ClassLiteral<'db>> {
@@ -2080,7 +2081,7 @@ fn extract_class_literal<'db>(
 /// For the most part, this is about extracting the right
 /// text ranges.
 fn class_literal_to_hierarchy_info<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class_literal: ClassLiteral<'db>,
 ) -> TypeHierarchyClass<'db> {
     let name = class_literal.name(db).clone();

@@ -1,7 +1,8 @@
+use ruff_db::QueryDb;
 use std::{fmt, vec};
 use ty_python_semantic::ProgramEnvironment;
 
-use crate::{Db, FxIndexMap, HasNavigationTargets, NavigationTarget};
+use crate::{FxIndexMap, HasNavigationTargets, NavigationTarget};
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::token::{Tokens, parenthesized_range};
 use ruff_python_ast::visitor::source_order::{self, SourceOrderVisitor, TraversalSignal};
@@ -361,7 +362,7 @@ pub struct InlayHintTextEdit {
 }
 
 pub fn inlay_hints(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     range: TextRange,
     settings: &InlayHintSettings,
@@ -418,13 +419,13 @@ impl Default for InlayHintSettings {
 
 #[derive(Clone, Copy)]
 struct InlayHintImportContext<'a, 'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
     importer: &'a Importer<'db>,
 }
 
 struct InlayHintVisitor<'a, 'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     model: SemanticModel<'db>,
     importer: Importer<'db>,
     tokens: &'db Tokens,
@@ -437,7 +438,7 @@ struct InlayHintVisitor<'a, 'db> {
 
 impl<'a, 'db> InlayHintVisitor<'a, 'db> {
     fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         file: ProgramFile<'db>,
         ast: &'db ParsedModuleRef,
         range: TextRange,
@@ -751,7 +752,7 @@ fn type_hint_is_excessive_for_expr(expr: &Expr) -> bool {
     }
 }
 
-fn should_skip_import(db: &dyn Db, module: ty_module_resolver::Module, ty: Type) -> bool {
+fn should_skip_import(db: &QueryDb, module: ty_module_resolver::Module, ty: Type) -> bool {
     module.is_known(db, ty_module_resolver::KnownModule::Builtins) || ty.is_none(db)
 }
 
@@ -798,7 +799,7 @@ impl<'a, 'db> DynamicImporter<'a, 'db> {
     /// If the symbol in the text edit needs to be qualified, we return the qualified symbol text.
     fn import_symbol(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: &Type<'db>,
         module_name: &str,

@@ -4,7 +4,8 @@ use crate::goto::{
     Definitions, GotoTarget, docstring_for_call_definition, docstring_for_parameter_field,
     find_goto_target, find_goto_target_impl,
 };
-use crate::{Db, MarkupKind, RangedValue};
+use crate::{MarkupKind, RangedValue};
+use ruff_db::QueryDb;
 use ruff_db::files::FileRange;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
@@ -19,7 +20,7 @@ use ty_python_semantic::types::{KnownInstanceType, SpecialFormType, Type, TypeVa
 use ty_python_semantic::{SemanticModel, TypeQualifiers};
 
 pub fn hover<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
     offset: TextSize,
 ) -> Option<RangedValue<Hover<'db>>> {
@@ -250,7 +251,7 @@ fn annotation_operator(
 }
 
 fn keyword_argument_hover_contents<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     model: &SemanticModel<'db>,
     goto_target: &GotoTarget<'_>,
 ) -> Option<Vec<HoverContent<'db>>> {
@@ -333,7 +334,7 @@ pub struct Hover<'db> {
 
 impl<'db> Hover<'db> {
     /// Renders the hover to a string using the specified markup kind.
-    pub const fn display<'a>(&'a self, db: &'db dyn Db, kind: MarkupKind) -> impl Display {
+    pub const fn display<'a>(&'a self, db: &'db QueryDb, kind: MarkupKind) -> impl Display {
         std::fmt::from_fn(move |f| {
             let mut first = true;
             let env = ProgramEnvironment::from_file(self.program_file);
@@ -403,7 +404,7 @@ pub enum HoverContent<'db> {
 impl<'db> HoverContent<'db> {
     fn display<'a>(
         &'a self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         kind: MarkupKind,
     ) -> DisplayHoverContent<'a, 'db> {
@@ -417,7 +418,7 @@ impl<'db> HoverContent<'db> {
 }
 
 pub(crate) struct DisplayHoverContent<'a, 'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &'a ProgramEnvironment<'db>,
     content: &'a HoverContent<'db>,
     kind: MarkupKind,

@@ -176,7 +176,7 @@ impl ty_combine::Combine for ReturnTypeInference {
 /// Only call this when doing type inference on the same file as `class_body_scope`, otherwise it
 /// introduces a direct dependency on that file's AST.
 pub(crate) fn attribute_assignments<'db, 's>(
-    db: &'db dyn Db,
+    db: &'db ruff_db::QueryDb,
     class_body_scope: ScopeId<'db>,
     name: &'s str,
 ) -> impl Iterator<
@@ -206,7 +206,7 @@ pub(crate) fn attribute_assignments<'db, 's>(
 /// Only call this when doing type inference on the same file as `class_body_scope`, otherwise it
 /// introduces a direct dependency on that file's AST.
 pub(crate) fn attribute_declarations<'db, 's>(
-    db: &'db dyn Db,
+    db: &'db ruff_db::QueryDb,
     class_body_scope: ScopeId<'db>,
     name: &'s str,
 ) -> impl Iterator<Item = (DeclarationsIterator<'db, 'db>, FileScopeId)> + use<'s, 'db> {
@@ -222,7 +222,7 @@ pub(crate) fn attribute_declarations<'db, 's>(
 }
 
 /// Get the module-level docstring for the given file.
-pub(crate) fn module_docstring(db: &dyn Db, file: PythonFile<'_>) -> Option<String> {
+pub(crate) fn module_docstring(db: &ruff_db::QueryDb, file: PythonFile<'_>) -> Option<String> {
     let module = parsed_module(db, file).load(db);
     docstring_from_body(module.suite())
         .map(|docstring_expr| docstring_expr.value.to_str().to_owned())
@@ -230,19 +230,22 @@ pub(crate) fn module_docstring(db: &dyn Db, file: PythonFile<'_>) -> Option<Stri
 
 /// Detects source style once per file revision, shared by diagnostics and IDE features.
 #[salsa::tracked(returns(ref))]
-pub(crate) fn stylist(db: &dyn Db, file: PythonFile<'_>) -> Stylist<'static> {
+pub(crate) fn stylist(db: &ruff_db::QueryDb, file: PythonFile<'_>) -> Stylist<'static> {
     let parsed = parsed_module(db, file).load(db);
     let source = source_text(db, file.file(db));
     Stylist::from_tokens(parsed.tokens(), &source).into_owned()
 }
 
-pub fn check_file_unwrap(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
+pub fn check_file_unwrap(db: &ruff_db::QueryDb, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     check_file(db, file)
         .map(<[ruff_db::diagnostic::Diagnostic]>::into_vec)
         .unwrap_or_else(|error| vec![error])
 }
 
-pub fn check_file(db: &dyn Db, file: ProgramFile<'_>) -> Result<Box<[Diagnostic]>, Diagnostic> {
+pub fn check_file(
+    db: &ruff_db::QueryDb,
+    file: ProgramFile<'_>,
+) -> Result<Box<[Diagnostic]>, Diagnostic> {
     let source_file = file.file(db);
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
 
@@ -280,7 +283,7 @@ pub fn check_file(db: &dyn Db, file: ProgramFile<'_>) -> Result<Box<[Diagnostic]
 
     diagnostics.extend(check_types(db, file));
 
-    let resolver: &dyn ruff_db::Db = db;
+    let resolver: &ruff_db::QueryDb = db;
     diagnostics.sort_unstable_by(|a, b| {
         a.rendering_sort_key(&resolver)
             .cmp(&b.rendering_sort_key(&resolver))

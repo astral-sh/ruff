@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::sync::Arc;
 
 use ruff_db::files::File;
@@ -132,7 +133,7 @@ impl Override {
 
 /// Resolves the settings for a given file.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-pub(crate) fn file_settings(db: &dyn Db, file: File) -> FileSettings {
+pub(crate) fn file_settings(db: &QueryDb, file: File) -> FileSettings {
     if let Some(options) = inline_script_options(db, file)
         && crate::is_project_file(db, file)
     {
@@ -199,7 +200,7 @@ pub(crate) fn file_settings(db: &dyn Db, file: File) -> FileSettings {
 /// take a salsa-struct as argument, which isn't the case here. The `()` enables salsa's
 /// automatic interning for the arguments.
 #[salsa::tracked(returns(clone), heap_size=ruff_memory_usage::heap_size)]
-fn merge_overrides(db: &dyn Db, overrides: Vec<Arc<InnerOverrideOptions>>, _: ()) -> FileSettings {
+fn merge_overrides(db: &QueryDb, overrides: Vec<Arc<InnerOverrideOptions>>, _: ()) -> FileSettings {
     let mut overrides = overrides.into_iter().rev();
     let mut merged = (*overrides.next().unwrap()).clone();
 
@@ -243,14 +244,14 @@ pub(crate) enum FileSettings {
 }
 
 impl FileSettings {
-    pub(crate) fn rules<'a>(&'a self, db: &'a dyn Db) -> &'a RuleSelection {
+    pub(crate) fn rules<'a>(&'a self, db: &'a QueryDb) -> &'a RuleSelection {
         match self {
             FileSettings::Global => db.project().settings(db).rules(),
             FileSettings::File(override_settings) => &override_settings.rules,
         }
     }
 
-    pub(crate) fn analysis<'a>(&'a self, db: &'a dyn Db) -> &'a AnalysisSettings {
+    pub(crate) fn analysis<'a>(&'a self, db: &'a QueryDb) -> &'a AnalysisSettings {
         match self {
             FileSettings::Global => db.project().settings(db).analysis(),
             FileSettings::File(override_settings) => &override_settings.analysis,
@@ -268,7 +269,7 @@ impl OverrideSettings {
     /// Resolves rules and analysis settings using the script's inline `[tool.ty]` table
     /// in place of the project configuration. In descending order of precedence, the layers
     /// are CLI or LSP options, the inline table, user configuration, and fallback options.
-    fn from_script_options(db: &dyn Db, options: &Options) -> Self {
+    fn from_script_options(db: &QueryDb, options: &Options) -> Self {
         let mut rules = None;
         let mut analysis = None;
         for layer in db

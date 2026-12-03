@@ -1,5 +1,7 @@
+use ruff_db::QueryDb;
 use std::borrow::Cow;
 
+use crate::ProgramEnvironment;
 use crate::types::cyclic::{CycleDetector, HasIdentity, TypeIdentity};
 use crate::types::generics::Specialization;
 use crate::types::known_instance::KnownInstanceType;
@@ -8,7 +10,6 @@ use crate::types::visitor::any_over_type;
 use crate::types::{
     ClassType, DynamicType, GenericAlias, KnownClass, SubclassOfInner, SubclassOfType, Type,
 };
-use crate::{Db, ProgramEnvironment};
 
 /// Retains the shared structure of ambiguous overload return types.
 ///
@@ -16,7 +17,7 @@ use crate::{Db, ProgramEnvironment};
 /// `dict[str, list[Unknown]]`. Shared structure in generic classes, tuples, and `type[...]` can be
 /// preserved. Differing unions, intersections, and callable signatures fall back to `Unknown`.
 pub(super) fn merge_ambiguous_returns<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     types: &[Type<'db>],
 ) -> Type<'db> {
@@ -36,7 +37,7 @@ struct ReturnTypes<'db>(Box<[Type<'db>]>);
 impl<'db> HasIdentity<'db> for ReturnTypes<'db> {
     type Id = Box<[TypeIdentity<'db>]>;
 
-    fn may_share_identity(&self, db: &'db dyn Db, other: &Self) -> bool {
+    fn may_share_identity(&self, db: &'db QueryDb, other: &Self) -> bool {
         self.0.len() == other.0.len()
             && self
                 .0
@@ -45,13 +46,13 @@ impl<'db> HasIdentity<'db> for ReturnTypes<'db> {
                 .all(|(left, right)| left.may_share_type_identity(db, *right))
     }
 
-    fn to_identity(&self, db: &'db dyn Db) -> Self::Id {
+    fn to_identity(&self, db: &'db QueryDb) -> Self::Id {
         self.0.iter().map(|ty| ty.to_type_identity(db)).collect()
     }
 }
 
 struct AmbiguousReturnMerger<'env, 'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &'env ProgramEnvironment<'db>,
     visitor: CycleDetector<'db, MergeAmbiguousReturns, ReturnTypes<'db>, Type<'db>, 1>,
 }

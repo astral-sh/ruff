@@ -1,4 +1,5 @@
 use crate::ProgramEnvironment;
+use ruff_db::QueryDb;
 use std::borrow::Cow;
 
 use itertools::Either;
@@ -8,6 +9,7 @@ use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_text_size::TextRange;
 use ty_module_resolver::KnownModule;
 
+use crate::FxIndexMap;
 use crate::place::PlaceAndQualifiers;
 use crate::place::known_module_symbol;
 use crate::types::callable::CallableTypeKind;
@@ -29,12 +31,11 @@ use crate::types::{
     Type, TypeContext, TypeMapping, TypeVarVariance, TypedDictType, TypingModule, UnionType,
     determine_self_class,
 };
-use crate::{Db, FxIndexMap};
 use ty_python_core::definition::Definition;
 use ty_python_core::scope::ScopeId;
 
 pub(super) fn synthesize_typed_dict_method<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     method_name: &str,
@@ -143,7 +144,7 @@ impl<'db> TypedDictFields<'db> {
 /// 2. `__init__(self, *, field1: T1, field2: T2 = ...) -> None`
 ///    Keyword-only. Fields that are not valid Python identifiers are collapsed into `**kwargs`.
 fn synthesize_typed_dict_init<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     fields: TypedDictFields<'db>,
@@ -227,7 +228,7 @@ fn synthesize_typed_dict_init<'db>(
 
 /// Synthesize the `__getitem__` method for a `TypedDict`.
 fn synthesize_typed_dict_getitem<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     fields: TypedDictFields<'db>,
@@ -268,7 +269,7 @@ fn synthesize_typed_dict_getitem<'db>(
 
 /// Synthesize the `__setitem__` method for a `TypedDict`.
 fn synthesize_typed_dict_setitem<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     fields: TypedDictFields<'db>,
@@ -327,7 +328,7 @@ fn synthesize_typed_dict_setitem<'db>(
 
 /// Synthesize the `__delitem__` method for a `TypedDict`.
 fn synthesize_typed_dict_delitem<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     fields: TypedDictFields<'db>,
@@ -390,7 +391,7 @@ pub(in crate::types) enum TypedDictGetOverloads<'db> {
 impl<'db> TypedDictGetOverloads<'db> {
     /// An attribute named `get` can hold another method, such as `row.pop`.
     pub(in crate::types) fn applies_to(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         method: BoundMethodType<'db>,
     ) -> bool {
@@ -418,7 +419,7 @@ impl<'db> TypedDictGetOverloads<'db> {
 
 /// Synthesize the `get` method for a `TypedDict`.
 fn synthesize_typed_dict_get<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     fields: TypedDictFields<'db>,
@@ -573,7 +574,7 @@ fn synthesize_typed_dict_get<'db>(
 
 /// Synthesize the `update` method for a `TypedDict`.
 fn synthesize_typed_dict_update<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     fields: TypedDictFields<'db>,
@@ -644,7 +645,7 @@ fn synthesize_typed_dict_update<'db>(
 
 /// Synthesize the `pop` method for a `TypedDict`.
 fn synthesize_typed_dict_pop<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     fields: TypedDictFields<'db>,
@@ -722,7 +723,7 @@ fn synthesize_typed_dict_pop<'db>(
 
 /// Synthesize the `setdefault` method for a `TypedDict`.
 fn synthesize_typed_dict_setdefault<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     fields: TypedDictFields<'db>,
@@ -771,7 +772,7 @@ fn synthesize_typed_dict_setdefault<'db>(
 }
 
 fn synthesize_typed_dict_no_argument_method<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     typed_dict: TypedDictType<'db>,
     return_ty: Type<'db>,
 ) -> Type<'db> {
@@ -787,7 +788,7 @@ fn synthesize_typed_dict_no_argument_method<'db>(
 
 /// Synthesize `items`, `keys`, or `values` for a closed or extra-items `TypedDict`.
 fn synthesize_typed_dict_view_method<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     view_name: &str,
@@ -812,7 +813,7 @@ fn synthesize_typed_dict_view_method<'db>(
 
 /// Synthesize a merge operator (`__or__`, `__ror__`, or `__ior__`) for a `TypedDict`.
 fn synthesize_typed_dict_merge<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     instance_ty: Type<'db>,
     name: &str,
@@ -923,7 +924,7 @@ pub enum DynamicTypedDictAnchor<'db> {
 impl<'db> DynamicTypedDictAnchor<'db> {
     fn recursive_type_normalized_impl(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -969,7 +970,7 @@ impl get_size2::GetSize for DynamicTypedDictLiteral<'_> {}
 impl<'db> DynamicTypedDictLiteral<'db> {
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -987,7 +988,7 @@ impl<'db> DynamicTypedDictLiteral<'db> {
 #[salsa::tracked]
 impl<'db> DynamicTypedDictLiteral<'db> {
     /// Returns the definition where this `TypedDict` is created, if it was assigned to a variable.
-    pub(crate) fn definition(self, db: &'db dyn Db) -> Option<Definition<'db>> {
+    pub(crate) fn definition(self, db: &'db QueryDb) -> Option<Definition<'db>> {
         match self.anchor(db) {
             DynamicTypedDictAnchor::Definition(definition) => Some(*definition),
             DynamicTypedDictAnchor::ScopeOffset { .. } => None,
@@ -995,7 +996,7 @@ impl<'db> DynamicTypedDictLiteral<'db> {
     }
 
     /// Returns the scope in which this dynamic `TypedDict` was created.
-    pub(crate) fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
+    pub(crate) fn scope(self, db: &'db QueryDb) -> ScopeId<'db> {
         match self.anchor(db) {
             DynamicTypedDictAnchor::Definition(definition) => definition.scope(db),
             DynamicTypedDictAnchor::ScopeOffset { scope, .. } => *scope,
@@ -1003,7 +1004,7 @@ impl<'db> DynamicTypedDictLiteral<'db> {
     }
 
     /// Returns the range of the `TypedDict` call expression.
-    pub(crate) fn header_range(self, db: &'db dyn Db) -> TextRange {
+    pub(crate) fn header_range(self, db: &'db QueryDb) -> TextRange {
         let anchor = match self.anchor(db) {
             DynamicTypedDictAnchor::Definition(definition) => {
                 DynamicClassHeaderAnchor::Definition(*definition)
@@ -1016,11 +1017,11 @@ impl<'db> DynamicTypedDictLiteral<'db> {
     }
 
     /// Returns a [`Span`] pointing to the `TypedDict` call expression.
-    pub(super) fn header_span(self, db: &'db dyn Db) -> Span {
+    pub(super) fn header_span(self, db: &'db QueryDb) -> Span {
         Span::from(self.scope(db).file(db)).with_range(self.header_range(db))
     }
 
-    pub(crate) fn items(self, db: &'db dyn Db) -> &'db TypedDictSchema<'db> {
+    pub(crate) fn items(self, db: &'db QueryDb) -> &'db TypedDictSchema<'db> {
         match self.anchor(db) {
             DynamicTypedDictAnchor::Definition(_) => {
                 deferred_functional_typed_dict_schema(db, self)
@@ -1029,7 +1030,7 @@ impl<'db> DynamicTypedDictLiteral<'db> {
         }
     }
 
-    pub(crate) fn openness(self, db: &'db dyn Db) -> TypedDictOpenness<'db> {
+    pub(crate) fn openness(self, db: &'db QueryDb) -> TypedDictOpenness<'db> {
         match self.anchor(db) {
             DynamicTypedDictAnchor::Definition(_) => {
                 deferred_functional_typed_dict_openness(db, self)
@@ -1043,7 +1044,7 @@ impl<'db> DynamicTypedDictLiteral<'db> {
     /// Functional `TypedDict` classes have the same MRO as class-based ones:
     /// [self, `TypedDict`, object]
     #[salsa::tracked(returns(ref), heap_size = ruff_memory_usage::heap_size)]
-    pub(crate) fn mro(self, db: &'db dyn Db) -> Mro<'db> {
+    pub(crate) fn mro(self, db: &'db QueryDb) -> Mro<'db> {
         let self_base = ClassBase::Class(ClassType::NonGeneric(self.into()));
         let env = ProgramEnvironment::from_scope(self.scope(db));
         let object_class = ClassType::object(db, &env);
@@ -1057,13 +1058,13 @@ impl<'db> DynamicTypedDictLiteral<'db> {
     /// Returns the metaclass of this `TypedDict`.
     ///
     /// `TypedDict`s use `type` as their metaclass.
-    pub(crate) fn metaclass(self, db: &'db dyn Db) -> Type<'db> {
+    pub(crate) fn metaclass(self, db: &'db QueryDb) -> Type<'db> {
         let env = ProgramEnvironment::from_scope(self.scope(db));
         KnownClass::Type.to_class_literal(db, &env)
     }
 
     /// Look up a class-level member defined directly on this `TypedDict` (not inherited).
-    pub(super) fn own_class_member(self, db: &'db dyn Db, name: &str) -> Member<'db> {
+    pub(super) fn own_class_member(self, db: &'db QueryDb, name: &str) -> Member<'db> {
         let env = ProgramEnvironment::from_scope(self.scope(db));
         let typed_dict =
             TypedDictType::new(ClassType::NonGeneric(ClassLiteral::DynamicTypedDict(self)));
@@ -1076,7 +1077,7 @@ impl<'db> DynamicTypedDictLiteral<'db> {
     /// Look up a class-level member by name (including superclasses).
     pub(crate) fn class_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -1102,7 +1103,7 @@ impl<'db> DynamicTypedDictLiteral<'db> {
 
 /// Resolves members of a schema that has no defining `TypedDict` class.
 pub(in crate::types) fn synthesized_typed_dict_class_member<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     synthesized: SynthesizedTypedDictType<'db>,
     lookup_policy: MemberLookupPolicy,
@@ -1133,7 +1134,7 @@ pub(in crate::types) fn synthesized_typed_dict_class_member<'db>(
 }
 
 pub(super) fn typed_dict_fallback_class_member<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     module: TypingModule,
     lookup_policy: MemberLookupPolicy,
@@ -1151,7 +1152,7 @@ pub(super) fn typed_dict_fallback_class_member<'db>(
 }
 
 pub(super) fn typed_dict_class_member<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     class: ClassType<'db>,
     module: TypingModule,
@@ -1176,7 +1177,7 @@ pub(super) fn typed_dict_class_member<'db>(
 }
 
 fn typed_dict_inherited_class_member<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     module: TypingModule,

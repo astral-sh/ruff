@@ -3,6 +3,7 @@
 
 #![no_main]
 
+use ruff_db::QueryDb;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use libfuzzer_sys::{Corpus, fuzz_target};
@@ -30,9 +31,12 @@ use ty_python_semantic::{
 ///
 /// Uses an in memory filesystem and it stubs out the vendored files by default.
 #[salsa::db]
-#[derive(Clone)]
+#[derive(Clone, ref_cast::RefCast)]
 struct TestDb {
-    storage: salsa::Storage<Self>,
+    db: QueryDb,
+}
+#[derive(Clone)]
+struct TestDbState {
     files: Files,
     system: TestSystem,
     vendored: VendoredFileSystem,
@@ -40,24 +44,33 @@ struct TestDb {
     analysis_settings: Arc<AnalysisSettings>,
     program_settings: ProgramSettings,
 }
+ruff_db::query_database!(
+    TestDb,
+    TestDbState,
+    core = ty_python_core::Db,
+    semantic = ty_python_semantic::Db,
+    test_program = TestProgramDb
+);
 
 impl TestDb {
     fn new() -> Self {
         let vendored = ty_vendored::file_system().clone();
         let program_settings = ProgramSettings::empty(&vendored);
-        let mut db = Self {
-            storage: salsa::Storage::new(Some(Box::new({
+        let mut db = Self::from_state(
+            salsa::Storage::new(Some(Box::new({
                 move |event| {
                     tracing::trace!("event: {:?}", event);
                 }
             }))),
-            system: TestSystem::default(),
-            vendored,
-            files: Files::default(),
-            rule_selection: RuleSelection::from_registry(default_lint_registry()).into(),
-            analysis_settings: AnalysisSettings::default().into(),
-            program_settings,
-        };
+            TestDbState {
+                system: TestSystem::default(),
+                vendored,
+                files: Files::default(),
+                rule_selection: RuleSelection::from_registry(default_lint_registry()).into(),
+                analysis_settings: AnalysisSettings::default().into(),
+                program_settings,
+            },
+        );
 
         let src_root = SystemPathBuf::from("/src");
         db.memory_file_system()
@@ -68,48 +81,44 @@ impl TestDb {
             .to_search_paths(db.system(), db.vendored(), &FallibleStrategy)
             .expect("Valid search path settings");
         search_paths.try_register_static_roots(&db);
-        db.program_settings.search_paths = search_paths;
+        db.data_mut().program_settings.search_paths = search_paths;
 
         db
     }
 }
 
-#[salsa::db]
 impl SourceDb for TestDb {
     fn vendored(&self) -> &VendoredFileSystem {
-        &self.vendored
+        &self.data().vendored
     }
 
     fn system(&self) -> &dyn System {
-        &self.system
+        &self.data().system
     }
 
     fn files(&self) -> &Files {
-        &self.files
+        &self.data().files
     }
 }
 
 impl DbWithTestSystem for TestDb {
     fn test_system(&self) -> &TestSystem {
-        &self.system
+        &self.data().system
     }
 
     fn test_system_mut(&mut self) -> &mut TestSystem {
-        &mut self.system
+        &mut self.data_mut().system
     }
 }
 
-#[salsa::db]
 impl ModuleResolverDb for TestDb {}
 
-#[salsa::db]
 impl ty_python_core::Db for TestDb {
     fn should_check_file(&self, file: File) -> bool {
         !file.path(self).is_vendored_path()
     }
 }
 
-#[salsa::db]
 impl SemanticDb for TestDb {
     fn check_file(&self, file: File) -> Vec<Diagnostic> {
         if self.should_check_file(file) {
@@ -124,15 +133,15 @@ impl SemanticDb for TestDb {
     }
 
     fn python_version_with_source(&self, _file: File) -> &PythonVersionWithSource {
-        &self.program_settings.python_version
+        &self.data().program_settings.python_version
     }
 
     fn rule_selection(&self, _file: File) -> &RuleSelection {
-        &self.rule_selection
+        &self.data().rule_selection
     }
 
     fn analysis_settings(&self, _file: File) -> &AnalysisSettings {
-        &self.analysis_settings
+        &self.data().analysis_settings
     }
 
     fn dependency_metadata(&self, _file: File) -> Option<&DependencyMetadata> {
@@ -150,21 +159,13 @@ impl SemanticDb for TestDb {
     fn is_open_file(&self, _file: File) -> bool {
         false
     }
-
-    fn dyn_clone(&self) -> Box<dyn ty_python_semantic::Db> {
-        Box::new(self.clone())
-    }
 }
 
-#[salsa::db]
 impl TestProgramDb for TestDb {
     fn program_settings(&self) -> &ProgramSettings {
-        &self.program_settings
+        &self.data().program_settings
     }
 }
-
-#[salsa::db]
-impl salsa::Database for TestDb {}
 
 static TEST_DB: OnceLock<Mutex<TestDb>> = OnceLock::new();
 

@@ -1,7 +1,7 @@
+use ruff_db::QueryDb;
 use ty_python_core::definition::Definition;
 use ty_python_core::use_def_map;
 
-use crate::Db;
 use crate::place::definitions::DefinitionResolution;
 use crate::types::may_exist_at_runtime;
 
@@ -15,7 +15,7 @@ pub use fixtures::{
 };
 
 /// Returns whether `definition` remains bound in its defining scope and may exist at runtime.
-fn is_available_definition<'db>(db: &'db dyn Db, definition: Definition<'db>) -> bool {
+fn is_available_definition<'db>(db: &'db QueryDb, definition: Definition<'db>) -> bool {
     let resolution = DefinitionResolution::from_bindings(
         db,
         use_def_map(db, definition.scope(db)).end_of_scope_bindings(definition.place(db)),

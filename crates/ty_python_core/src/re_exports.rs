@@ -20,6 +20,7 @@
 //! to handle cycles. We do this using fixpoint iteration; adding fixpoint iteration to the
 //! whole [`super::semantic_index()`] query would probably be prohibitively expensive.
 
+use ruff_db::QueryDb;
 use ruff_db::parsed::parsed_module;
 
 use ruff_python_ast::{
@@ -30,15 +31,15 @@ use ruff_python_ast::{
 use rustc_hash::FxHashMap;
 use ty_module_resolver::{ImportingFile, resolve_module_for_import_from};
 
+use crate::ProgramFile;
 use crate::static_dunder_all::static_dunder_all;
-use crate::{Db, ProgramFile};
 
 #[salsa::tracked(
     returns(deref),
     cycle_initial=|_, _, _, _| Box::default(),
     heap_size=ruff_memory_usage::heap_size)
 ]
-pub(super) fn exported_names(db: &dyn Db, file: ProgramFile<'_>) -> Box<[Name]> {
+pub(super) fn exported_names(db: &QueryDb, file: ProgramFile<'_>) -> Box<[Name]> {
     if let Some(names) = static_dunder_all(db, file) {
         return names.into();
     }
@@ -56,7 +57,7 @@ pub(super) fn exported_names(db: &dyn Db, file: ProgramFile<'_>) -> Box<[Name]> 
 }
 
 struct ExportFinder<'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     program_file: ProgramFile<'db>,
     visiting_stub_file: bool,
     exports: FxHashMap<&'db Name, PossibleExportKind>,
@@ -64,7 +65,7 @@ struct ExportFinder<'db> {
 }
 
 impl<'db> ExportFinder<'db> {
-    fn new(db: &'db dyn Db, file: ProgramFile<'db>) -> Self {
+    fn new(db: &'db QueryDb, file: ProgramFile<'db>) -> Self {
         Self {
             db,
             program_file: file,

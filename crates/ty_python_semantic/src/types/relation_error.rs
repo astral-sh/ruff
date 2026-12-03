@@ -1,5 +1,5 @@
-use crate::Db;
 use crate::types::relation::TypeRelation;
+use ruff_db::QueryDb;
 /// This module defines a tree structure for collecting contextual information about type relation errors
 /// (for example, why two types are not assignable or cannot overlap).
 use std::cell::{Cell, RefCell};
@@ -250,7 +250,7 @@ pub(crate) enum ErrorContext<'db> {
 impl<'db> ErrorContext<'db> {
     fn render(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         relation: ErrorRelation,
         help_messages: &mut FxOrderSet<HelpMessages<'db>>,
@@ -738,7 +738,7 @@ enum HelpMessages<'db> {
 impl<'db> HelpMessages<'db> {
     fn attach_to(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment,
         relation: ErrorRelation,
         diag: &mut LintDiagnosticGuard<'_, '_>,
@@ -849,7 +849,7 @@ impl<'db> ErrorContextNode<'db> {
 
     fn render_tree(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         output_lines: &mut Vec<String>,
         help_messages: &mut FxOrderSet<(ErrorRelation, HelpMessages<'db>)>,
@@ -1023,7 +1023,7 @@ impl<'db> ErrorContextTree<'db> {
     /// Render the error context tree as info sub-diagnostics on `diag`.
     pub(in crate::types) fn attach_to(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         diag: &mut LintDiagnosticGuard<'_, '_>,
     ) {

@@ -8,7 +8,8 @@
 
 use crate::docstring::Docstring;
 use crate::goto::{docstring_for_call_definition, docstring_for_parameter_field};
-use crate::{Db, FxIndexMap, MarkupKind};
+use crate::{FxIndexMap, MarkupKind};
+use ruff_db::QueryDb;
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
 use ruff_python_ast::find_node::covering_node;
@@ -77,7 +78,7 @@ pub struct SignatureHelpInfo<'db> {
 
 /// Signature help information for function calls at the given position
 pub fn signature_help<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
     offset: TextSize,
 ) -> Option<SignatureHelpInfo<'db>> {
@@ -199,7 +200,7 @@ fn get_argument_index(call_expr: &ast::ExprCall, offset: TextSize) -> usize {
 
 /// Create signature details from `CallSignatureDetails`.
 fn create_signature_details_from_call_signature_details<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     details: CallSignatureDetails<'db>,
     current_arg_index: usize,
 ) -> SignatureDetails<'db> {
@@ -247,7 +248,7 @@ fn create_signature_details_from_call_signature_details<'db>(
 
 /// Create `ParameterDetails` objects from semantic displayed parameter details.
 fn create_parameters<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     parameters: Vec<CallSignatureParameter<'db>>,
     docstring: Option<&Docstring>,
 ) -> Vec<ParameterDetails<'db>> {

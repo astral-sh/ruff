@@ -1,3 +1,4 @@
+use crate::PossiblyNarrowedPlaces;
 use crate::expression::Expression;
 use crate::member::{
     Member, MemberExpr, MemberExprBuilder, MemberExprRef, MemberTable, MemberTableBuilder,
@@ -5,7 +6,7 @@ use crate::member::{
 };
 use crate::predicate::PatternPredicate;
 use crate::symbol::{ScopedSymbolId, Symbol, SymbolTable, SymbolTableBuilder};
-use crate::{Db, PossiblyNarrowedPlaces};
+use ruff_db::QueryDb;
 use ruff_db::parsed::ParsedModuleRef;
 use ruff_python_ast as ast;
 use rustc_hash::FxHashMap;
@@ -524,12 +525,12 @@ impl From<ScopedSymbolId> for ScopedPlaceId {
 /// This mirrors the structure of `NarrowingConstraintsBuilder` but only computes which places
 /// *could* be narrowed, without performing type inference to determine the actual constraints.
 pub(crate) struct PossiblyNarrowedPlacesBuilder<'db, 'a> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     places: &'a PlaceTableBuilder,
 }
 
 impl<'db, 'a> PossiblyNarrowedPlacesBuilder<'db, 'a> {
-    pub(crate) fn new(db: &'db dyn Db, places: &'a PlaceTableBuilder) -> Self {
+    pub(crate) fn new(db: &'db QueryDb, places: &'a PlaceTableBuilder) -> Self {
         Self { db, places }
     }
 

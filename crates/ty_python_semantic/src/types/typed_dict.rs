@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::convert::Infallible;
@@ -27,6 +28,7 @@ use super::{
     TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder, VarianceInferable, VarianceTerm,
     definition_expression_annotation, definition_expression_type, visitor,
 };
+use crate::ProgramEnvironment;
 use crate::types::TypeContext;
 use crate::types::TypeDefinition;
 use crate::types::class::FieldKind;
@@ -35,7 +37,6 @@ use crate::types::relation::{
     DisjointnessChecker, TypeRelation, TypeRelationChecker, try_constraint,
 };
 use crate::types::variance::VarianceOrigin;
-use crate::{Db, ProgramEnvironment};
 use ty_python_core::Truthiness;
 use ty_python_core::definition::Definition;
 
@@ -86,7 +87,7 @@ impl<'db> TypedDictOpenness<'db> {
     /// class ByExtraItems(TypedDict, extra_items=Never): ...
     /// class ByClosed(TypedDict, closed=True): ...
     /// ```
-    pub(crate) fn extra(db: &'db dyn Db, declared_ty: Type<'db>, is_read_only: bool) -> Self {
+    pub(crate) fn extra(db: &'db QueryDb, declared_ty: Type<'db>, is_read_only: bool) -> Self {
         if declared_ty.resolve_type_alias(db).is_never() {
             Self::Closed
         } else {
@@ -134,7 +135,7 @@ impl<'db> TypedDictOpenness<'db> {
 
     fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -153,7 +154,7 @@ impl<'db> TypedDictOpenness<'db> {
 
     pub(crate) fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -239,7 +240,7 @@ impl<'db> TypedDictType<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -274,14 +275,14 @@ impl<'db> TypedDictType<'db> {
     ///
     /// A class-based `TypedDict` inherits the first explicit policy from its bases unless it
     /// declares its own `closed` or `extra_items` argument.
-    pub(crate) fn openness(self, db: &'db dyn Db) -> TypedDictOpenness<'db> {
+    pub(crate) fn openness(self, db: &'db QueryDb) -> TypedDictOpenness<'db> {
         #[salsa::tracked(
             returns(copy),
             cycle_initial=|_, _, _, _| TypedDictOpenness::ImplicitlyOpen,
             heap_size=ruff_memory_usage::heap_size
         )]
         fn class_based_openness<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             class: ClassType<'db>,
         ) -> TypedDictOpenness<'db> {
             let (class_literal, specialization) = class.class_literal_and_specialization(db);
@@ -357,7 +358,7 @@ impl<'db> TypedDictType<'db> {
     }
 
     /// Returns extra items only when they were explicitly declared.
-    pub(crate) fn explicit_extra_items(self, db: &'db dyn Db) -> Option<TypedDictExtraItems<'db>> {
+    pub(crate) fn explicit_extra_items(self, db: &'db QueryDb) -> Option<TypedDictExtraItems<'db>> {
         self.openness(db).explicit_extra_items()
     }
 
@@ -365,7 +366,7 @@ impl<'db> TypedDictType<'db> {
     ///
     /// An implicitly open `TypedDict` immediately returns `object` because hidden items may have
     /// any value type. This also avoids unnecessarily materializing its declared items.
-    pub(crate) fn value_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn value_type(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         let openness = self.openness(db);
         if openness.is_implicitly_open() {
             return Type::object();
@@ -385,7 +386,7 @@ impl<'db> TypedDictType<'db> {
     ///
     /// A closed `TypedDict` has a finite set of literal keys. Open and extra-items `TypedDict`s may
     /// contain arbitrary string keys.
-    pub(crate) fn key_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn key_type(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         if !self.openness(db).is_closed() {
             return KnownClass::Str.to_instance(db, env);
         }
@@ -403,7 +404,7 @@ impl<'db> TypedDictType<'db> {
     ///
     /// An undeclared key can still exist in an implicitly open `TypedDict` or one with explicit
     /// extra items. An optional field with an uninhabited value type can never be present.
-    pub(crate) fn key_membership_truthiness(self, db: &'db dyn Db, key: &str) -> Truthiness {
+    pub(crate) fn key_membership_truthiness(self, db: &'db QueryDb, key: &str) -> Truthiness {
         match self.items(db).get(key) {
             Some(field) if field.is_required() => Truthiness::AlwaysTrue,
             Some(field) if field.may_be_present(db) => Truthiness::Ambiguous,
@@ -417,7 +418,7 @@ impl<'db> TypedDictType<'db> {
     ///
     /// Undeclared keys synthesize a field only for explicit extra items. Hidden items on an
     /// implicitly open `TypedDict` are intentionally not directly accessible.
-    pub(crate) fn item(self, db: &'db dyn Db, key: &str) -> Option<TypedDictField<'db>> {
+    pub(crate) fn item(self, db: &'db QueryDb, key: &str) -> Option<TypedDictField<'db>> {
         self.items(db).get(key).cloned().or_else(|| {
             let extra_items = self.explicit_extra_items(db)?;
             Some(
@@ -436,7 +437,7 @@ impl<'db> TypedDictType<'db> {
     /// explicit.
     pub(crate) fn arbitrary_key_initialization_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         self.arbitrary_key_initialization_type_excluding(db, env, &OrderSet::new())
@@ -449,7 +450,7 @@ impl<'db> TypedDictType<'db> {
     /// final value for a known key.
     fn arbitrary_key_initialization_type_excluding(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         excluded_keys: &OrderSet<Name>,
     ) -> Option<Type<'db>> {
@@ -473,7 +474,7 @@ impl<'db> TypedDictType<'db> {
     /// possible destination is read-only.
     pub(crate) fn arbitrary_key_mutation_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         if self
@@ -491,7 +492,7 @@ impl<'db> TypedDictType<'db> {
     ///
     /// Operations such as `clear()` and `popitem()` require a closed `TypedDict` or mutable explicit
     /// extra items, and cannot be exposed when any declared item is required or read-only.
-    pub(crate) fn supports_arbitrary_key_deletion(self, db: &'db dyn Db) -> bool {
+    pub(crate) fn supports_arbitrary_key_deletion(self, db: &'db QueryDb) -> bool {
         let openness_supports_deletion = match self.openness(db) {
             TypedDictOpenness::ImplicitlyOpen => false,
             TypedDictOpenness::Closed => true,
@@ -511,7 +512,7 @@ impl<'db> TypedDictType<'db> {
     /// types are equivalent to the extra-items type.
     pub(crate) fn dict_value_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         let Ok(ty) = self.dict_value_type_if(db, |field_ty, extra_items_ty| {
@@ -524,7 +525,7 @@ impl<'db> TypedDictType<'db> {
     /// check so recursive comparisons can share their cycle guards.
     pub(super) fn dict_value_type_if<E>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         types_match: impl Fn(Type<'db>, Type<'db>) -> Result<bool, E>,
     ) -> Result<Option<Type<'db>>, E> {
         let Some(extra_items) = self.explicit_extra_items(db) else {
@@ -544,7 +545,7 @@ impl<'db> TypedDictType<'db> {
         Ok(Some(extra_items.declared_ty))
     }
 
-    pub(crate) fn items(self, db: &'db dyn Db) -> &'db TypedDictSchema<'db> {
+    pub(crate) fn items(self, db: &'db QueryDb) -> &'db TypedDictSchema<'db> {
         // Field annotations can recursively inspect this schema while the class fields are still
         // being collected, e.g. through `typing.Self` in a `TypedDict` field.
         #[salsa::tracked(
@@ -552,7 +553,7 @@ impl<'db> TypedDictType<'db> {
             cycle_initial=|_, _, _, _| TypedDictSchema::default(),
             heap_size=ruff_memory_usage::heap_size
         )]
-        fn class_based_items<'db>(db: &'db dyn Db, class: ClassType<'db>) -> TypedDictSchema<'db> {
+        fn class_based_items<'db>(db: &'db QueryDb, class: ClassType<'db>) -> TypedDictSchema<'db> {
             let Some((class_literal, specialization)) = class.static_class_literal(db) else {
                 return TypedDictSchema::default();
             };
@@ -596,7 +597,7 @@ impl<'db> TypedDictType<'db> {
 
     pub(super) fn variance_of_items(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -621,7 +622,7 @@ impl<'db> TypedDictType<'db> {
 
     pub(crate) fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -637,13 +638,13 @@ impl<'db> TypedDictType<'db> {
         }
     }
 
-    pub(crate) fn from_schema_items(db: &'db dyn Db, items: TypedDictSchema<'db>) -> Self {
+    pub(crate) fn from_schema_items(db: &'db QueryDb, items: TypedDictSchema<'db>) -> Self {
         Self::from_schema_items_with_openness(db, items, TypedDictOpenness::ImplicitlyOpen)
     }
 
     /// Creates a synthesized schema while preserving its undeclared-item policy.
     fn from_schema_items_with_openness(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         items: TypedDictSchema<'db>,
         openness: TypedDictOpenness<'db>,
     ) -> Self {
@@ -651,7 +652,7 @@ impl<'db> TypedDictType<'db> {
     }
 
     fn from_patch_items_with_openness(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         items: TypedDictSchema<'db>,
         openness: TypedDictOpenness<'db>,
     ) -> Self {
@@ -662,7 +663,7 @@ impl<'db> TypedDictType<'db> {
     /// to model non-mutating PEP 584 merge operands, accepting dictionary literals that supply any
     /// subset of known keys, and also accepting other `TypedDict`s as long as any overlapping keys
     /// are compatible.
-    pub(crate) fn to_partial(self, db: &'db dyn Db) -> Self {
+    pub(crate) fn to_partial(self, db: &'db QueryDb) -> Self {
         let items: TypedDictSchema<'db> = self
             .items(db)
             .iter()
@@ -678,7 +679,7 @@ impl<'db> TypedDictType<'db> {
     /// All fields become optional, and read-only fields become bottom-typed. This preserves the
     /// PEP 705 rule that these operations must reject any source that can write a read-only key,
     /// while still accepting `NotRequired[Never]` placeholders for keys that cannot be present.
-    pub(crate) fn to_update_patch(self, db: &'db dyn Db) -> Self {
+    pub(crate) fn to_update_patch(self, db: &'db QueryDb) -> Self {
         let items: TypedDictSchema<'db> = self
             .items(db)
             .iter()
@@ -707,14 +708,14 @@ impl<'db> TypedDictType<'db> {
         ))
     }
 
-    pub fn definition(self, db: &'db dyn Db) -> Option<Definition<'db>> {
+    pub fn definition(self, db: &'db QueryDb) -> Option<Definition<'db>> {
         match self {
             TypedDictType::Class(defining_class) => defining_class.definition(db),
             TypedDictType::Synthesized(_) => None,
         }
     }
 
-    pub fn type_definition(self, db: &'db dyn Db) -> Option<TypeDefinition<'db>> {
+    pub fn type_definition(self, db: &'db QueryDb) -> Option<TypeDefinition<'db>> {
         match self {
             TypedDictType::Class(defining_class) => defining_class.type_definition(db),
             TypedDictType::Synthesized(_) => None,
@@ -727,7 +728,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     // https://typing.python.org/en/latest/spec/typeddict.html#subtyping-between-typeddict-types
     pub(super) fn check_typeddict_pair(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         source: TypedDictType<'db>,
         target: TypedDictType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -1145,7 +1146,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
     ///
     pub(super) fn check_typeddict_pair(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         left: TypedDictType<'db>,
         right: TypedDictType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -1388,7 +1389,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
 }
 
 pub(crate) fn walk_typed_dict_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     typed_dict: TypedDictType<'db>,
     visitor: &V,
 ) {
@@ -1406,7 +1407,7 @@ pub(crate) fn walk_typed_dict_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
 
 /// Visit a `TypedDict`'s declared field types, including its extra-item type.
 pub(super) fn walk_typed_dict_fields<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     typed_dict: TypedDictType<'db>,
     visitor: &V,
 ) {
@@ -1422,7 +1423,7 @@ pub(super) fn walk_typed_dict_fields<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 impl<'db> VarianceInferable<'db> for TypedDictType<'db> {
     fn variance_of(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -1447,7 +1448,7 @@ impl<'db> VarianceInferable<'db> for TypedDictType<'db> {
     heap_size = ruff_memory_usage::heap_size
 )]
 pub(super) fn deferred_functional_typed_dict_schema<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: DynamicTypedDictLiteral<'db>,
 ) -> TypedDictSchema<'db> {
     let definition = class
@@ -1515,7 +1516,7 @@ pub(super) fn deferred_functional_typed_dict_schema<'db>(
     heap_size = ruff_memory_usage::heap_size
 )]
 pub(super) fn deferred_functional_typed_dict_openness<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: DynamicTypedDictLiteral<'db>,
 ) -> TypedDictOpenness<'db> {
     let definition = class
@@ -1719,7 +1720,7 @@ impl<'db> TypedDictKeyAssignment<'_, 'db, '_> {
 
     fn add_object_type_annotation(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         diagnostic: &mut Diagnostic,
     ) {
@@ -1747,7 +1748,7 @@ impl<'db> TypedDictKeyAssignment<'_, 'db, '_> {
     }
 
     fn add_item_definition_subdiagnostic(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         item: &TypedDictField<'db>,
         diagnostic: &mut Diagnostic,
         message: &str,
@@ -1835,7 +1836,7 @@ pub(super) type UnpackedTypedDictCache<'db> = FxHashMap<Type<'db>, Option<Unpack
 /// The combined explicit policy can be read-only because unpacking observes extra items but never
 /// writes through the synthesized policy.
 fn intersect_unpacked_typed_dict_openness<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     openness: impl IntoIterator<Item = TypedDictOpenness<'db>>,
 ) -> TypedDictOpenness<'db> {
@@ -1874,7 +1875,7 @@ fn intersect_unpacked_typed_dict_openness<'db>(
 /// As with intersections, a synthesized explicit policy is read-only because unpacking only
 /// observes its values.
 fn union_unpacked_typed_dict_openness<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     openness: impl IntoIterator<Item = TypedDictOpenness<'db>>,
 ) -> TypedDictOpenness<'db> {
@@ -1914,7 +1915,7 @@ fn union_unpacked_typed_dict_openness<'db>(
 /// For unions, returns all keys that may appear in any arm, unioning value types for shared keys,
 /// and a key is only considered required if every arm requires it.
 pub(crate) fn extract_unpacked_typed_dict_keys_from_value_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<BTreeMap<Name, UnpackedTypedDictKey<'db>>> {
@@ -1923,7 +1924,7 @@ pub(crate) fn extract_unpacked_typed_dict_keys_from_value_type<'db>(
 
 /// Extracts the declared keys and openness from a `TypedDict`-shaped value.
 pub(crate) fn extract_unpacked_typed_dict_from_value_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<UnpackedTypedDict<'db>> {
@@ -2133,7 +2134,7 @@ fn merge_unpacked_key_definitions<'db>(
 /// Per [PEP 692](https://peps.python.org/pep-0692/#typeddict-unions), this accepts only a concrete
 /// `TypedDict` target, or a type alias resolving to one.
 pub(crate) fn unpacked_typed_dict_from_kwargs_annotation<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     annotated_type: Type<'db>,
     annotation_flags: TypeExpressionFlags,
 ) -> Option<TypedDictType<'db>> {
@@ -2163,7 +2164,7 @@ pub(super) fn infer_unpacked_keyword_types<'db>(
         .collect()
 }
 
-fn unpacked_keyword_is_gradual<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+fn unpacked_keyword_is_gradual<'db>(db: &'db QueryDb, ty: Type<'db>) -> bool {
     match ty.resolve_type_alias(db) {
         ty if ty.is_never() || ty.is_dynamic() => true,
         Type::Union(union) => union
@@ -2180,7 +2181,7 @@ fn unpacked_keyword_is_gradual<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
 /// guaranteed to be present; optional keys may be omitted at runtime and cannot suppress missing
 /// key diagnostics for the positional mapping.
 pub(super) fn collect_guaranteed_keyword_keys<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     arguments: &Arguments,
@@ -2228,7 +2229,7 @@ pub(super) fn collect_guaranteed_keyword_keys<'db>(
 
 /// Collects keys guaranteed by one unpacked constructor argument.
 fn collect_guaranteed_keys_from_merged_unpacked_keyword<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
     expr: &ast::Expr,
@@ -2277,7 +2278,7 @@ fn collect_guaranteed_keys_from_merged_unpacked_keyword<'db>(
 /// This is used for mixed positional-and-keyword constructor calls, where guaranteed keyword
 /// arguments override any same-named keys from the positional mapping.
 fn typed_dict_without_keys<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     typed_dict: TypedDictType<'db>,
     excluded_keys: &OrderSet<Name>,
 ) -> TypedDictType<'db> {
@@ -2301,7 +2302,7 @@ fn typed_dict_without_keys<'db>(
 /// optional `object` fields. This preserves missing-key context for the remaining fields while
 /// avoiding premature validation of shadowed keys inside nested dict-literal branches.
 pub(super) fn typed_dict_with_relaxed_keys<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     typed_dict: TypedDictType<'db>,
     relaxed_keys: &OrderSet<Name>,
 ) -> TypedDictType<'db> {
@@ -3133,7 +3134,7 @@ impl get_size2::GetSize for SynthesizedTypedDictType<'_> {}
 
 impl<'db> SynthesizedTypedDictType<'db> {
     fn schema(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         items: TypedDictSchema<'db>,
         openness: TypedDictOpenness<'db>,
     ) -> Self {
@@ -3141,14 +3142,14 @@ impl<'db> SynthesizedTypedDictType<'db> {
     }
 
     fn patch(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         items: TypedDictSchema<'db>,
         openness: TypedDictOpenness<'db>,
     ) -> Self {
         Self::new(db, items, SynthesizedTypedDictKind::Patch, openness)
     }
 
-    fn is_patch(self, db: &'db dyn Db) -> bool {
+    fn is_patch(self, db: &'db QueryDb) -> bool {
         matches!(
             self.kind(db),
             SynthesizedTypedDictKind::Patch | SynthesizedTypedDictKind::UpdatePatch
@@ -3157,7 +3158,7 @@ impl<'db> SynthesizedTypedDictType<'db> {
 
     fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -3188,7 +3189,7 @@ pub struct TypedDictSchema<'db>(BTreeMap<Name, TypedDictField<'db>>);
 impl<'db> TypedDictSchema<'db> {
     pub(super) fn recursive_type_normalized_impl(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -3257,7 +3258,7 @@ impl<'db> TypedDictField<'db> {
     }
 
     /// Returns `false` for optional fields whose declared type is uninhabited.
-    pub(crate) fn may_be_present(&self, db: &'db dyn Db) -> bool {
+    pub(crate) fn may_be_present(&self, db: &'db QueryDb) -> bool {
         self.is_required() || !self.declared_ty.resolve_type_alias(db).is_never()
     }
 
@@ -3276,7 +3277,7 @@ impl<'db> TypedDictField<'db> {
 
     fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,

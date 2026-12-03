@@ -45,6 +45,7 @@
 
 use crate::ProgramEnvironment;
 use itertools::Either;
+use ruff_db::QueryDb;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
@@ -53,6 +54,7 @@ use salsa;
 use salsa::plumbing::AsId;
 pub(super) use ty_python_core::frozen::{FrozenMap, FrozenSet, FrozenValueMap};
 
+use crate::FxIndexSet;
 use crate::types::context::InferContextResult;
 use crate::types::diagnostic::TypeCheckDiagnostics;
 use crate::types::function::{FunctionDecorators, FunctionType};
@@ -60,7 +62,6 @@ use crate::types::unpacker::{UnpackResult, Unpacker};
 use crate::types::{
     ClassLiteral, DeclaredType, KnownClass, RecursiveType, StaticClassLiteral, Type, TypeQualifiers,
 };
-use crate::{Db, FxIndexSet};
 
 pub(super) use builder::MethodCall;
 use builder::TypeInferenceBuilder;
@@ -130,7 +131,7 @@ pub(super) struct CyclicTypeAliasError<'db> {
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(super) fn infer_legacy_type_alias<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
     _parameters: Option<crate::types::GenericContext<'db>>,
 ) -> LegacyTypeAliasInference<'db> {
@@ -171,7 +172,7 @@ pub(super) struct LegacyTypeAliasInference<'db> {
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(super) fn non_alias_type_expression_diagnostics<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> TypeCheckDiagnostics {
     let program_file = definition.program_file(db);
@@ -234,7 +235,7 @@ fn extend_collection_use_constraints<'db>(
 /// layer of nesting. These constraints feed back into the collection's initializer, so they need
 /// the same normalization as expression and binding types before the next iteration uses them.
 fn normalize_collection_use_constraints<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     constraints: &mut CollectionUseConstraints<'db>,
     cycle: &salsa::Cycle,
@@ -259,13 +260,13 @@ fn normalize_collection_use_constraints<'db>(
     cycle_initial=|db, id, _, definition: Definition<'db>| {
         DefinitionInference::cycle_initial(db, definition, Type::divergent(id))
     },
-    cycle_fn=|db: &'db dyn Db, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
+    cycle_fn=|db: &'db QueryDb, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
         inference.cycle_normalized(db, previous, cycle, definition)
     },
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(crate) fn infer_definition_types<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> DefinitionInference<'db> {
     let program_file = definition.program_file(db);
@@ -293,7 +294,7 @@ pub(crate) fn infer_definition_types<'db>(
 /// Since the enclosing assignment was rejected, place resolution must ignore that binding and fall
 /// back to the declared value type of `x`.
 pub(crate) fn is_discarded_dict_key_assignment<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> bool {
     let DefinitionKind::DictKeyAssignment(dict_key_assignment) = definition.kind(db) else {
@@ -319,7 +320,7 @@ pub(crate) fn is_discarded_dict_key_assignment<'db>(
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(crate) fn function_known_decorators<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> FunctionDecoratorInference<'db> {
     let program_file = definition.program_file(db);
@@ -342,7 +343,7 @@ pub(crate) fn function_known_decorators<'db>(
 }
 
 pub(crate) fn function_known_decorator_flags<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> FunctionDecorators {
     function_known_decorators(db, definition).known_decorators()
@@ -416,13 +417,13 @@ impl<'db> FunctionDecoratorInference<'db> {
     cycle_initial=|db, id, _, definition: Definition<'db>| {
         DefinitionInference::cycle_initial(db, definition, Type::divergent(id))
     },
-    cycle_fn=|db: &'db dyn Db, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
+    cycle_fn=|db: &'db QueryDb, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
         inference.cycle_normalized(db, previous, cycle, definition)
     },
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(crate) fn infer_deferred_types<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> DefinitionInference<'db> {
     let program_file = definition.program_file(db);
@@ -462,13 +463,13 @@ pub(crate) fn infer_deferred_types<'db>(
     cycle_initial=|db, id, _, definition: Definition<'db>| {
         DefinitionInference::cycle_initial(db, definition, Type::divergent(id))
     },
-    cycle_fn=|db: &'db dyn Db, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
+    cycle_fn=|db: &'db QueryDb, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
         inference.cycle_normalized(db, previous, cycle, definition)
     },
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(crate) fn infer_function_default_types<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> DefinitionInference<'db> {
     let program_file = definition.program_file(db);
@@ -496,7 +497,7 @@ pub(crate) fn infer_function_default_types<'db>(
 /// Unlike [`infer_scope_types`], this function does not take a type context, as it may infer
 /// the parent scope to obtain the necessary type context by which to infer the inner scope.
 pub(crate) fn infer_complete_scope_types<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     scope: ScopeId<'db>,
 ) -> &'db ScopeInference<'db> {
     // Scopes that may require type context are inferred during the inference of
@@ -524,7 +525,7 @@ pub(crate) fn infer_complete_scope_types<'db>(
 /// Inferring a nested scope independently without type context can lead to incorrect inferred
 /// types or diagnostics.
 pub(crate) fn infer_scope_types<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     scope: ScopeId<'db>,
     tcx: TypeContext<'db>,
 ) -> &'db ScopeInference<'db> {
@@ -542,7 +543,7 @@ pub(crate) fn infer_scope_types<'db>(
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(crate) fn infer_scope_types_impl<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     input: InferScope<'db>,
 ) -> ScopeInference<'db> {
     let (scope, tcx) = input.into_inner(db);
@@ -576,7 +577,7 @@ pub(crate) fn infer_scope_types_impl<'db>(
 /// assignment, which might be unpacking/multi-target and thus part of multiple definitions, or a
 /// type narrowing guard expression (e.g. if statement test node).
 pub(crate) fn infer_expression_types<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     expression: Expression<'db>,
     tcx: TypeContext<'db>,
 ) -> &'db ExpressionInference<'db> {
@@ -586,7 +587,7 @@ pub(crate) fn infer_expression_types<'db>(
 /// A loop predicate can depend on bindings it guards in the previous iteration.
 /// Evaluate it in the caller's query to keep an extra query out of that cycle.
 pub(crate) fn infer_predicate_truthiness<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     expression: Expression<'db>,
 ) -> Truthiness {
     if matches!(
@@ -614,13 +615,13 @@ pub(crate) fn infer_predicate_truthiness<'db>(
     },
     heap_size = get_size2::GetSize::get_heap_size
 )]
-fn cached_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>) -> Truthiness {
+fn cached_predicate_truthiness<'db>(db: &'db QueryDb, expression: Expression<'db>) -> Truthiness {
     evaluate_predicate_truthiness(db, expression)
 }
 
 /// A widened operand can require a new metaclass lookup, so evaluate truthiness after
 /// expression inference has normalized the operand types.
-fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>) -> Truthiness {
+fn evaluate_predicate_truthiness<'db>(db: &'db QueryDb, expression: Expression<'db>) -> Truthiness {
     let ExpressionKind::Predicate { context, .. } = expression.kind(db) else {
         return Truthiness::Ambiguous;
     };
@@ -647,7 +648,7 @@ fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'d
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(super) fn infer_expression_types_impl<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     input: InferExpression<'db>,
 ) -> ExpressionInference<'db> {
     let (expression, tcx) = input.into_inner(db);
@@ -680,7 +681,7 @@ pub(super) fn infer_expression_types_impl<'db>(
 }
 
 fn expression_cycle_initial<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     id: salsa::Id,
     input: InferExpression<'db>,
 ) -> ExpressionInference<'db> {
@@ -695,7 +696,7 @@ fn expression_cycle_initial<'db>(
 /// Use [`infer_expression_type()`] if it isn't guaranteed that `expression` is in the same file to
 /// avoid cross-file query dependencies.
 pub(crate) fn infer_same_file_expression_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     expression: Expression<'db>,
     tcx: TypeContext<'db>,
 ) -> Type<'db> {
@@ -711,7 +712,7 @@ pub(crate) fn infer_same_file_expression_type<'db>(
 /// Use [`infer_same_file_expression_type`] if it is guaranteed that  `expression` is in the same
 /// to avoid unnecessary salsa ingredients. This is normally the case inside the `TypeInferenceBuilder`.
 pub(crate) fn infer_expression_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     expression: Expression<'db>,
     tcx: TypeContext<'db>,
 ) -> Type<'db> {
@@ -728,7 +729,7 @@ pub(crate) fn infer_expression_type<'db>(
     },
     heap_size=ruff_memory_usage::heap_size
 )]
-fn infer_expression_type_impl<'db>(db: &'db dyn Db, input: InferExpression<'db>) -> Type<'db> {
+fn infer_expression_type_impl<'db>(db: &'db QueryDb, input: InferExpression<'db>) -> Type<'db> {
     let (expression, _) = input.into_inner(db);
 
     // It's okay to call the "same file" version here because we're inside a salsa query.
@@ -742,7 +743,7 @@ fn infer_expression_type_impl<'db>(db: &'db dyn Db, input: InferExpression<'db>)
 /// This is useful when you want to infer a sub-expression with its natural type context, as
 /// statements are the minimal unit of code that can be inferred without external type context.
 pub(super) fn infer_statement_types<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     statement: Statement<'db>,
 ) -> StatementInference<'db> {
     match statement {
@@ -770,7 +771,7 @@ pub(super) fn infer_statement_types<'db>(
     heap_size=ruff_memory_usage::heap_size
 )]
 fn infer_statement_types_impl<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     statement: StatementInner<'db>,
 ) -> StatementInferenceInner<'db> {
     let program_file = statement.program_file(db);
@@ -820,7 +821,7 @@ pub(super) struct ExpressionWithContext<'db> {
 
 impl<'db> InferExpression<'db> {
     fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         expression: Expression<'db>,
         tcx: TypeContext<'db>,
     ) -> InferExpression<'db> {
@@ -831,7 +832,7 @@ impl<'db> InferExpression<'db> {
         }
     }
 
-    fn into_inner(self, db: &'db dyn Db) -> (Expression<'db>, TypeContext<'db>) {
+    fn into_inner(self, db: &'db QueryDb) -> (Expression<'db>, TypeContext<'db>) {
         match self {
             InferExpression::Bare(expression) => (expression, TypeContext::default()),
             InferExpression::WithContext(expression_with_context) => (
@@ -858,7 +859,7 @@ pub(super) struct ScopeWithContext<'db> {
 }
 
 impl<'db> InferScope<'db> {
-    fn new(db: &'db dyn Db, scope: ScopeId<'db>, tcx: TypeContext<'db>) -> InferScope<'db> {
+    fn new(db: &'db QueryDb, scope: ScopeId<'db>, tcx: TypeContext<'db>) -> InferScope<'db> {
         if tcx.expected_type().is_some() {
             InferScope::WithContext(ScopeWithContext::new(db, scope, tcx))
         } else {
@@ -866,7 +867,7 @@ impl<'db> InferScope<'db> {
         }
     }
 
-    fn into_inner(self, db: &'db dyn Db) -> (ScopeId<'db>, TypeContext<'db>) {
+    fn into_inner(self, db: &'db QueryDb) -> (ScopeId<'db>, TypeContext<'db>) {
         match self {
             InferScope::Bare(scope) => (scope, TypeContext::default()),
             InferScope::WithContext(scope_with_context) => {
@@ -891,7 +892,7 @@ impl<'db> InferScope<'db> {
     },
     heap_size=ruff_memory_usage::heap_size
 )]
-pub(super) fn infer_unpack_types<'db>(db: &'db dyn Db, unpack: Unpack<'db>) -> UnpackResult<'db> {
+pub(super) fn infer_unpack_types<'db>(db: &'db QueryDb, unpack: Unpack<'db>) -> UnpackResult<'db> {
     let program_file = unpack.program_file(db);
     let python_file = program_file.python_file(db);
     let module = parsed_module(db, python_file).load(db);
@@ -918,7 +919,7 @@ pub(super) fn infer_unpack_types<'db>(db: &'db dyn Db, unpack: Unpack<'db>) -> U
 ///
 /// Returns `None` if no enclosing class is found.
 pub(crate) fn nearest_enclosing_class<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     semantic: &SemanticIndex<'db>,
     scope: ScopeId,
 ) -> Option<StaticClassLiteral<'db>> {
@@ -948,7 +949,7 @@ pub(crate) fn nearest_enclosing_class<'db>(
 ///     def method(self) -> None: ...
 /// ```
 pub(crate) fn original_class_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> Option<ClassLiteral<'db>> {
     let inference = infer_definition_types(db, definition);
@@ -965,7 +966,7 @@ pub(crate) fn original_class_type<'db>(
 ///
 /// Returns `None` if no enclosing function is found.
 pub(crate) fn nearest_enclosing_function<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     semantic: &SemanticIndex<'db>,
     scope: ScopeId,
 ) -> Option<FunctionType<'db>> {
@@ -1004,7 +1005,7 @@ impl<'db> InferenceRegion<'db> {
         !matches!(self, Self::Scope(..))
     }
 
-    fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
+    fn scope(self, db: &'db QueryDb) -> ScopeId<'db> {
         match self {
             InferenceRegion::Statement(statement) => statement.scope(db),
             InferenceRegion::Expression(expression, _) => expression.scope(db),
@@ -1084,7 +1085,7 @@ impl<'db> ScopeInference<'db> {
 
     fn cycle_normalized(
         mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous_inference: &ScopeInference<'db>,
         cycle: &salsa::Cycle,
@@ -1303,7 +1304,7 @@ impl<'db> DefinitionTypes<'db> {
     }
 
     fn normalize_binding(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: &DefinitionTypes<'db>,
         cycle: &salsa::Cycle,
@@ -1319,7 +1320,7 @@ impl<'db> DefinitionTypes<'db> {
     }
 
     fn normalize_declaration(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: &DefinitionTypes<'db>,
         cycle: &salsa::Cycle,
@@ -1338,7 +1339,7 @@ impl<'db> DefinitionTypes<'db> {
 
     fn cycle_normalized(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: &DefinitionTypes<'db>,
         cycle: &salsa::Cycle,
@@ -1609,7 +1610,7 @@ impl<'db> DefinitionInferenceExtra<'db> {
 
 impl<'db> DefinitionInference<'db> {
     fn cycle_initial(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         definition: Definition<'db>,
         cycle_recovery: Type<'db>,
     ) -> Self {
@@ -1691,7 +1692,7 @@ impl<'db> DefinitionInference<'db> {
 
     fn cycle_normalized(
         mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         previous_inference: &DefinitionInference<'db>,
         cycle: &salsa::Cycle,
         definition: Definition<'db>,
@@ -1754,7 +1755,7 @@ impl<'db> DefinitionInference<'db> {
 
     fn widen_comparison_truthiness(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: &Self,
     ) {
@@ -2065,7 +2066,7 @@ impl<'db> ExpressionInference<'db> {
 
     fn cycle_normalized(
         mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: &ExpressionInference<'db>,
         cycle: &salsa::Cycle,
@@ -2119,7 +2120,7 @@ impl<'db> ExpressionInference<'db> {
 
     fn widen_comparison_truthiness(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: &Self,
     ) {
@@ -2303,7 +2304,7 @@ impl<'db> StatementInferenceInner<'db> {
 
     fn cycle_normalized(
         mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous_inference: &StatementInferenceInner<'db>,
         cycle: &salsa::Cycle,
@@ -2367,7 +2368,7 @@ impl<'db> StatementInferenceInner<'db> {
 
     fn widen_comparison_truthiness(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: &Self,
     ) {

@@ -34,7 +34,10 @@ mod path;
 ///
 /// Returns `Err` if the path doesn't exist, isn't accessible, or if the path points to a directory.
 #[inline]
-pub fn system_path_to_file(db: &dyn Db, path: impl AsRef<SystemPath>) -> Result<File, FileError> {
+pub fn system_path_to_file(
+    db: &crate::QueryDb,
+    path: impl AsRef<SystemPath>,
+) -> Result<File, FileError> {
     let file = db.files().system(db, path.as_ref());
 
     // It's important that `vfs.file_system` creates a `VfsFile` even for files that don't exist or don't
@@ -51,7 +54,7 @@ pub fn system_path_to_file(db: &dyn Db, path: impl AsRef<SystemPath>) -> Result<
 /// Interns a vendored file path. Returns `Some` if the vendored file for `path` exists and `None` otherwise.
 #[inline]
 pub fn vendored_path_to_file(
-    db: &dyn Db,
+    db: &crate::QueryDb,
     path: impl AsRef<VendoredPath>,
 ) -> Result<File, FileError> {
     db.files().vendored(db, path.as_ref())
@@ -112,7 +115,7 @@ impl Files {
     ///
     /// The operation always succeeds even if the path doesn't exist on disk, isn't accessible or if the path points to a directory.
     /// In these cases, a file with the appropriate [`FileStatus`] is returned.
-    fn system(&self, db: &dyn Db, path: &SystemPath) -> File {
+    fn system(&self, db: &crate::QueryDb, path: &SystemPath) -> File {
         // All cache keys are normalized, absolute paths. However, an absolute path does not need
         // to be fully normalized for this lookup: Camino's equality and hashing ignore redundant
         // separators and `.` components, so `/foo/bar.py`, `/foo//bar.py`, and `/foo/./bar.py`
@@ -170,7 +173,7 @@ impl Files {
     }
 
     /// Tries to look up the file for the given system path, returns `None` if no such file exists yet
-    pub fn try_system(&self, db: &dyn Db, path: &SystemPath) -> Option<File> {
+    pub fn try_system(&self, db: &crate::QueryDb, path: &SystemPath) -> Option<File> {
         // As in `system`, path equality normalizes redundant separators and `.`, but not `..`.
         if path.is_absolute()
             && let Some(file) = self.inner.system_by_path.get(path)
@@ -187,7 +190,7 @@ impl Files {
 
     /// Looks up a vendored file by its path. Returns `Some` if a vendored file for the given path
     /// exists and `None` otherwise.
-    fn vendored(&self, db: &dyn Db, path: &VendoredPath) -> Result<File, FileError> {
+    fn vendored(&self, db: &crate::QueryDb, path: &VendoredPath) -> Result<File, FileError> {
         if let Some(file) = self.inner.vendored_by_path.get(path) {
             return Ok(*file);
         }
@@ -223,7 +226,7 @@ impl Files {
     ///
     /// This will always create a new file, overwriting any existing file at `path` in the internal
     /// storage.
-    pub fn virtual_file(&self, db: &dyn Db, path: &SystemVirtualPath) -> VirtualFile {
+    pub fn virtual_file(&self, db: &crate::QueryDb, path: &SystemVirtualPath) -> VirtualFile {
         tracing::trace!("Adding virtual file {}", path);
         let virtual_file = VirtualFile(
             File::builder(FilePath::from(path))
@@ -252,7 +255,7 @@ impl Files {
     /// Looks up the closest  root for `path`. Returns `None` if `path` isn't enclosed by any source root.
     ///
     /// Roots can be nested, in which case the closest root is returned.
-    pub fn root(&self, db: &dyn Db, path: &SystemPath) -> Option<FileRoot> {
+    pub fn root(&self, db: &crate::QueryDb, path: &SystemPath) -> Option<FileRoot> {
         let roots = self.inner.roots.read().unwrap();
 
         let absolute = SystemPath::absolute(path, db.system().current_directory());
@@ -262,7 +265,12 @@ impl Files {
     /// Adds a new root for `path` and returns the root.
     ///
     /// The root isn't added nor is the file root's kind updated if a root for `path` already exists.
-    pub fn try_add_root(&self, db: &dyn Db, path: &SystemPath, kind: FileRootKind) -> FileRoot {
+    pub fn try_add_root(
+        &self,
+        db: &crate::QueryDb,
+        path: &SystemPath,
+        kind: FileRootKind,
+    ) -> FileRoot {
         let mut roots = self.inner.roots.write().unwrap();
 
         let absolute = SystemPath::absolute(path, db.system().current_directory());
@@ -277,7 +285,7 @@ impl Files {
     /// Refreshing the state of files recursively is expensive. It requires iterating over all known files
     /// and making system calls to get the latest status of matching files.
     /// That's why [`File::sync_path`] is preferred if it is known that the path is a file.
-    pub fn sync_all_recursive<P, I>(db: &mut dyn Db, paths: I)
+    pub fn sync_all_recursive<P, I>(db: &mut crate::QueryDb, paths: I)
     where
         P: AsRef<SystemPath>,
         I: IntoIterator<Item = P>,
@@ -321,7 +329,7 @@ impl Files {
     /// # Performance
     /// Refreshing the state of every file is expensive. It requires iterating over all known files and
     /// issuing a system call to get the latest status of each file.
-    pub fn sync_all(db: &mut dyn Db) {
+    pub fn sync_all(db: &mut crate::QueryDb) {
         tracing::debug!("Syncing all files");
         let inner = Arc::clone(&db.files().inner);
         for entry in inner.system_by_path.iter_mut() {
@@ -409,7 +417,7 @@ impl File {
     ///
     /// Reading the same file multiple times isn't guaranteed to return the same content. It's possible
     /// that the file has been modified in between the reads.
-    pub(crate) fn read_to_string(&self, db: &dyn Db) -> crate::system::Result<String> {
+    pub(crate) fn read_to_string(&self, db: &crate::QueryDb) -> crate::system::Result<String> {
         let path = self.path(db);
 
         match path {
@@ -433,7 +441,7 @@ impl File {
     ///
     /// Reading the same file multiple times isn't guaranteed to return the same content. It's possible
     /// that the file has been modified in between the reads.
-    pub(crate) fn read_to_notebook(&self, db: &dyn Db) -> Result<Notebook, NotebookError> {
+    pub(crate) fn read_to_notebook(&self, db: &crate::QueryDb) -> Result<Notebook, NotebookError> {
         let path = self.path(db);
 
         match path {
@@ -460,7 +468,7 @@ impl File {
     ///
     /// Directory listings are invalidated if the path's file status changed, its prior status is
     /// unknown, or if `path` is itself a directory.
-    pub fn sync_path(db: &mut dyn Db, path: &SystemPath) {
+    pub fn sync_path(db: &mut crate::QueryDb, path: &SystemPath) {
         let absolute = SystemPath::absolute(path, db.system().current_directory());
         let result = Self::sync_system_path(db, &absolute, None);
         Self::touch_parent_directory_after_sync(db, &absolute, result);
@@ -469,20 +477,20 @@ impl File {
     /// Refreshes *only* the file metadata by querying the file system if needed.
     ///
     /// This specifically does not invalidate any directory listings.
-    pub fn sync_path_only(db: &mut dyn Db, path: &SystemPath) {
+    pub fn sync_path_only(db: &mut crate::QueryDb, path: &SystemPath) {
         let absolute = SystemPath::absolute(path, db.system().current_directory());
         Self::sync_system_path(db, &absolute, None);
     }
 
     /// Increments the revision for the virtual file at `path`.
-    pub fn sync_virtual_path(db: &mut dyn Db, path: &SystemVirtualPath) {
+    pub fn sync_virtual_path(db: &mut crate::QueryDb, path: &SystemVirtualPath) {
         if let Some(virtual_file) = db.files().try_virtual_file(path) {
             virtual_file.sync(db);
         }
     }
 
     /// Syncs the [`File`]'s state with the state of the file on the system.
-    pub fn sync(self, db: &mut dyn Db) {
+    pub fn sync(self, db: &mut crate::QueryDb) {
         let path = self.path(db).clone();
 
         match path {
@@ -501,7 +509,11 @@ impl File {
 
     /// Private method providing the implementation for [`Self::sync_path`] and [`Self::sync`] for
     /// system paths.
-    fn sync_system_path(db: &mut dyn Db, path: &SystemPath, file: Option<File>) -> SyncPathResult {
+    fn sync_system_path(
+        db: &mut crate::QueryDb,
+        path: &SystemPath,
+        file: Option<File>,
+    ) -> SyncPathResult {
         let Some(file) = file.or_else(|| db.files().try_system(db, path)) else {
             return SyncPathResult {
                 status_changed: true,
@@ -552,7 +564,7 @@ impl File {
     }
 
     fn touch_parent_directory_after_sync(
-        db: &mut dyn Db,
+        db: &mut crate::QueryDb,
         path: &SystemPath,
         result: SyncPathResult,
     ) {
@@ -564,22 +576,22 @@ impl File {
     }
 
     /// Returns `true` if the file exists.
-    pub fn exists(self, db: &dyn Db) -> bool {
+    pub fn exists(self, db: &crate::QueryDb) -> bool {
         self.status(db) == FileStatus::Exists
     }
 
     /// Returns `true` if the file should be analyzed as a type stub.
-    pub fn is_stub(self, db: &dyn Db) -> bool {
+    pub fn is_stub(self, db: &crate::QueryDb) -> bool {
         self.source_type(db).is_stub()
     }
 
     /// Returns `true` if the file is an `__init__.pyi`
-    pub fn is_package(self, db: &dyn Db) -> bool {
+    pub fn is_package(self, db: &crate::QueryDb) -> bool {
         let path = self.path(db).as_str();
         path.ends_with("__init__.pyi") || path.ends_with("__init__.py")
     }
 
-    pub fn source_type(self, db: &dyn Db) -> PySourceType {
+    pub fn source_type(self, db: &crate::QueryDb) -> PySourceType {
         match self.path(db) {
             FilePath::System(path) => path
                 .extension()
@@ -624,7 +636,7 @@ impl VirtualFile {
     }
 
     /// Increments the revision of the underlying [`File`].
-    pub fn sync(&self, db: &mut dyn Db) {
+    pub fn sync(&self, db: &mut crate::QueryDb) {
         let file = self.0;
         tracing::debug!("Updating the revision of `{}`", file.path(db));
         let current_revision = file.revision(db);
@@ -633,7 +645,7 @@ impl VirtualFile {
     }
 
     /// Closes the virtual file.
-    pub fn close(&self, db: &mut dyn Db) {
+    pub fn close(&self, db: &mut crate::QueryDb) {
         tracing::debug!("Closing virtual file `{}`", self.0.path(db));
         self.0.set_status(db).to(FileStatus::NotFound);
     }

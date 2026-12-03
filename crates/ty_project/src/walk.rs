@@ -2,12 +2,15 @@ use crate::files::IndexedFile;
 use crate::glob::IncludeExcludeFilter;
 use crate::script::script_tag;
 use crate::{Db, GlobFilterCheckMode, IncludeResult, Project};
+use ruff_db::Db as _;
+use ruff_db::QueryDb;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity};
 use ruff_db::files::system_path_to_file;
 use ruff_db::system::walk_directory::{
     self, DirectoryEntry, ErrorKind, WalkDirectoryBuilder, WalkState,
 };
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
+use salsa::Database as _;
 use std::collections::BTreeSet;
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
@@ -18,8 +21,7 @@ use thiserror::Error;
 ///
 /// In the future, this will hold a reference to the `include` and `exclude` pattern.
 ///
-/// This struct mainly exists because `dyn Db` isn't `Send` or `Sync`, making it impossible
-/// to access fields from within the walker.
+/// The walker shares this filter across workers because `QueryDb` is not `Sync`.
 #[derive(Debug)]
 pub(crate) struct ProjectFilesFilter<'a> {
     /// The same as [`Project::included_paths_or_root`].
@@ -32,7 +34,7 @@ pub(crate) struct ProjectFilesFilter<'a> {
 }
 
 impl<'a> ProjectFilesFilter<'a> {
-    pub(crate) fn from_project(db: &'a dyn Db, project: Project) -> Self {
+    pub(crate) fn from_project(db: &'a QueryDb, project: Project) -> Self {
         Self {
             included_paths: project.included_paths_or_root(db),
             src_filter: &project.settings(db).src().files,
@@ -157,7 +159,7 @@ impl ProjectFilesWalker {
     /// [`Project::files`] instead depends on the project's `file_set` input, which
     /// [`crate::ProjectDatabase::apply_changes`] updates when file or script membership changes.
     /// Queries that read the collected files' contents record those dependencies themselves.
-    pub(crate) fn collect_vec(self, db: &dyn Db) -> (Vec<IndexedFile>, Vec<Diagnostic>) {
+    pub(crate) fn collect_vec(self, db: &QueryDb) -> (Vec<IndexedFile>, Vec<Diagnostic>) {
         let project = db.project();
         let root_paths = project.included_paths_or_root(db);
 
@@ -187,7 +189,7 @@ impl ProjectFilesWalker {
         let cancellation = OnceLock::new();
 
         walker.run(|| {
-            let db = Db::dyn_clone(db);
+            let db = Box::new(db.clone());
             let filter = &filter;
             let incremental_paths = &self.incremental_paths;
             let files = &files;
@@ -195,10 +197,8 @@ impl ProjectFilesWalker {
             let cancellation = &cancellation;
             let force_exclude = filter.force_exclude();
 
-            // The memory walker runs on the caller's thread, where a different database may
-            // already be attached. The caller tracks the file-set input, not this visitor's reads.
             let visit = move |entry: Result<DirectoryEntry, walk_directory::Error>| {
-                salsa::attach_allow_change(&*db, || {
+                salsa::attach(&*db, || {
                     db.unwind_if_revision_cancelled();
 
                     match entry {
@@ -343,7 +343,7 @@ impl ProjectFilesWalker {
     }
 }
 
-pub(crate) fn create_walker_builder<I, T>(db: &dyn Db, paths: I) -> Option<WalkDirectoryBuilder>
+pub(crate) fn create_walker_builder<I, T>(db: &QueryDb, paths: I) -> Option<WalkDirectoryBuilder>
 where
     I: IntoIterator<Item = T>,
     T: AsRef<SystemPath>,

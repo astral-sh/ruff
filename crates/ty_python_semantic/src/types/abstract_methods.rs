@@ -1,10 +1,12 @@
 //! Abstract-method discovery and diagnostics shared by class validation and constructor calls.
 
+use ruff_db::QueryDb;
 use ruff_db::{
     diagnostic::{Annotation, Span, SubDiagnostic, SubDiagnosticSeverity},
     parsed::parsed_module,
 };
 use ruff_python_ast::name::Name;
+use ty_python_core::Db as _;
 use ty_python_core::{
     definition::{Definition, DefinitionKind},
     place_table, use_def_map,
@@ -33,7 +35,7 @@ pub(super) struct AbstractMethods<'db> {
 
 impl<'db> AbstractMethods<'db> {
     /// Find methods that remain abstract after applying overrides in MRO order.
-    pub(super) fn of_class(db: &'db dyn Db, class: ClassType<'db>) -> Self {
+    pub(super) fn of_class(db: &'db QueryDb, class: ClassType<'db>) -> Self {
         Self {
             class,
             methods: class.abstract_methods(db),
@@ -43,7 +45,7 @@ impl<'db> AbstractMethods<'db> {
     /// Annotate a diagnostic with the unimplemented methods and their declarations.
     pub(super) fn annotate_diagnostic(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         diagnostic: &mut LintDiagnosticGuard,
     ) {
@@ -219,7 +221,7 @@ impl<'db> AbstractMethods<'db> {
     /// in this collection.
     ///
     /// This is useful for diagnostics.
-    pub(super) fn formatted_names(&self, db: &'db dyn Db) -> FormattedAbstractMethods {
+    pub(super) fn formatted_names(&self, db: &'db QueryDb) -> FormattedAbstractMethods {
         let len = self.methods.len();
         let max_abstract_methods_to_print = if db.verbose() {
             len
@@ -257,10 +259,10 @@ impl<'db> ClassType<'db> {
     #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size, cycle_initial=|_, _, _, _| FxIndexMap::default())]
     pub(in crate::types) fn abstract_methods(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> FxIndexMap<Name, AbstractMethod<'db>> {
         fn type_as_abstract_method<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             ty: Type<'db>,
             defining_class: ClassType<'db>,
         ) -> Option<AbstractMethodKind> {
@@ -396,7 +398,7 @@ impl<'db> ClassType<'db> {
 /// Recognizing that both overloads of `contextlib.contextmanager` return a `Callable`
 /// also sped up checks of code that instantiates Click's `CliRunner`.
 pub(super) fn decorator_preserves_concreteness<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     decorator: Type<'db>,
 ) -> bool {
@@ -443,7 +445,7 @@ pub(super) fn decorator_preserves_concreteness<'db>(
 /// not invalidate abstract-method discovery for all of its subclasses. Use cached decorator
 /// metadata to avoid reloading ASTs that were discarded after checking their files.
 #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| true)]
-fn might_be_explicitly_abstract<'db>(db: &'db dyn Db, definition: Definition<'db>) -> bool {
+fn might_be_explicitly_abstract<'db>(db: &'db QueryDb, definition: Definition<'db>) -> bool {
     let DefinitionKind::Function(function) = definition.kind(db) else {
         return true;
     };

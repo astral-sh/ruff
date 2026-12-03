@@ -1,5 +1,6 @@
 //! Direct dependencies and module ownership supplied by a package manager.
 
+use ruff_db::QueryDb;
 use std::collections::{BTreeMap, BTreeSet};
 
 use char_str::CharStr;
@@ -18,7 +19,7 @@ use crate::Db;
 /// the result for this importing file and module is unchanged.
 #[salsa::tracked(returns(as_ref), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn missing_direct_dependency<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     importing_file: ProgramFile<'db>,
     imported_module: Module<'db>,
 ) -> Option<MissingDependency> {
@@ -114,7 +115,7 @@ pub(crate) fn missing_direct_dependency<'db>(
 /// Callers proposing an import fix, for example, need to check those conditions separately.
 #[salsa::tracked]
 pub(crate) fn is_direct_dependency<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     importing_file: ProgramFile<'db>,
     imported_module: Module<'db>,
 ) -> bool {
@@ -148,7 +149,7 @@ pub struct DependencyMetadata {
 
 impl DependencyMetadata {
     /// Find a script's declarations or the nearest containing project's declarations.
-    fn project_for_file(&self, db: &dyn Db, file: ProgramFile<'_>) -> Option<&DependencyProject> {
+    fn project_for_file(&self, db: &QueryDb, file: ProgramFile<'_>) -> Option<&DependencyProject> {
         let path = file.file(db).path(db).as_system_path()?;
         self.projects
             .iter()
@@ -169,7 +170,7 @@ impl DependencyMetadata {
     /// owning distribution cannot be identified.
     fn missing_dependency<'db>(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         importing_file: ProgramFile<'db>,
         imported_module: Module<'db>,
     ) -> Option<MissingDependency> {
@@ -215,7 +216,7 @@ impl DependencyMetadata {
     /// does not establish a dependency on that package merely because their import names match.
     fn import_owner<'db>(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         importing_file: ProgramFile<'db>,
         imported_module: Module<'db>,
     ) -> Option<&str> {
@@ -231,7 +232,7 @@ impl DependencyMetadata {
         self.owner(db, runtime_module)
     }
 
-    fn owner<'db>(&self, db: &'db dyn Db, module: Module<'db>) -> Option<&str> {
+    fn owner<'db>(&self, db: &'db QueryDb, module: Module<'db>) -> Option<&str> {
         // A namespace can also contain local modules that the package manager doesn't know about.
         // Only attribute concrete modules; inference checks the children of `from ns import x`.
         let search_path = module.search_path(db)?;
@@ -299,7 +300,7 @@ impl DependencyMetadata {
 
     fn is_package_file(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         file: ProgramFile<'_>,
         project: &DependencyProject,
     ) -> bool {

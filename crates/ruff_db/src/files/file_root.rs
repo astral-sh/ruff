@@ -1,7 +1,6 @@
 use path_slash::PathExt;
 use salsa::Durability;
 
-use crate::Db;
 use crate::system::{SystemPath, SystemPathBuf};
 
 /// A root path for files tracked by the database.
@@ -23,7 +22,7 @@ pub struct FileRoot {
 }
 
 impl FileRoot {
-    pub(crate) fn durability(self, db: &dyn Db) -> salsa::Durability {
+    pub(crate) fn durability(self, db: &crate::QueryDb) -> salsa::Durability {
         self.kind_at_time_of_creation(db).durability()
     }
 }
@@ -57,7 +56,7 @@ impl FileRoots {
     /// The root isn't added nor is the file root's kind updated if a root for `path` already exists.
     pub(super) fn try_add(
         &mut self,
-        db: &dyn Db,
+        db: &crate::QueryDb,
         path: SystemPathBuf,
         kind: FileRootKind,
     ) -> FileRoot {

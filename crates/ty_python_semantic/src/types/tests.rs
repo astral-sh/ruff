@@ -1,11 +1,12 @@
 use super::*;
+use crate::ProgramEnvironment;
 use crate::db::tests::{TestDbBuilder, setup_db};
 use crate::place::{global_symbol, typing_extensions_symbol, typing_symbol};
 use crate::types::call::bind::CallableDescription;
 use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::type_alias::PEP695TypeAliasType;
 use crate::types::typevar::TypeVarSet;
-use crate::{Db, ProgramEnvironment};
+use ruff_db::QueryDb;
 use ruff_db::files::system_path_to_file;
 use ruff_db::system::DbWithWritableSystem as _;
 use ruff_db::testing::assert_function_query_was_not_run_by_name;
@@ -285,7 +286,7 @@ fn typing_vs_typeshed_no_default() {
 }
 
 fn list_alias<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     argument: Type<'db>,
 ) -> GenericAlias<'db> {
@@ -297,7 +298,7 @@ fn list_alias<'db>(
 }
 
 fn oscillating_generic_alias_cycle_recover<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     cycle: &salsa::Cycle,
     previous: &Type<'db>,
     current: Type<'db>,
@@ -312,7 +313,7 @@ fn oscillating_generic_alias_cycle_recover<'db>(
     cycle_initial=|_, id, _, _| Type::divergent(id),
     cycle_fn=oscillating_generic_alias_cycle_recover,
 )]
-fn oscillating_generic_alias<'db>(db: &'db dyn Db, program: Program<'db>) -> Type<'db> {
+fn oscillating_generic_alias<'db>(db: &'db QueryDb, program: Program<'db>) -> Type<'db> {
     let env = ProgramEnvironment::from_program(program);
     let previous = oscillating_generic_alias(db, program);
     let argument = if let Type::GenericAlias(alias) = previous

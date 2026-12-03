@@ -1,4 +1,5 @@
 use crate::{Program, ProgramEnvironment};
+use ruff_db::QueryDb;
 use std::fmt::Write;
 use std::{collections::BTreeMap, ops::Deref};
 
@@ -18,7 +19,7 @@ use crate::types::relation::{
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{TypeContext, UpcastPolicy};
 use crate::{
-    Db, FxOrderSet,
+    FxOrderSet,
     place::{
         DefinedPlace, Definedness, Place, PlaceAndQualifiers, Provenance, place_from_declarations,
     },
@@ -43,7 +44,7 @@ use ty_python_core::{definition::Definition, place::ScopedPlaceId, place_table, 
 
 impl<'db> StaticClassLiteral<'db> {
     /// Returns `Some` if this is a protocol class, `None` otherwise.
-    pub(super) fn into_protocol_class(self, db: &'db dyn Db) -> Option<ProtocolClass<'db>> {
+    pub(super) fn into_protocol_class(self, db: &'db QueryDb) -> Option<ProtocolClass<'db>> {
         self.is_protocol(db)
             .then_some(ProtocolClass(ClassType::NonGeneric(self.into())))
     }
@@ -51,7 +52,7 @@ impl<'db> StaticClassLiteral<'db> {
 
 impl<'db> ClassType<'db> {
     /// Returns `Some` if this is a protocol class, `None` otherwise.
-    pub(super) fn into_protocol_class(self, db: &'db dyn Db) -> Option<ProtocolClass<'db>> {
+    pub(super) fn into_protocol_class(self, db: &'db QueryDb) -> Option<ProtocolClass<'db>> {
         self.is_protocol(db).then_some(ProtocolClass(self))
     }
 }
@@ -75,7 +76,7 @@ impl<'db> ProtocolClass<'db> {
     /// It is illegal for a protocol class to have any instance attributes that are not declared
     /// in the protocol's class body. If any are assigned to, they are not taken into account in
     /// the protocol's list of members.
-    pub(super) fn interface(self, db: &'db dyn Db) -> ProtocolInterface<'db> {
+    pub(super) fn interface(self, db: &'db QueryDb) -> ProtocolInterface<'db> {
         let _span = tracing::trace_span!("protocol_members", "class='{}'", self.name(db)).entered();
         cached_protocol_interface(db, *self)
     }
@@ -85,7 +86,7 @@ impl<'db> ProtocolClass<'db> {
     /// domain to use contravariantly.
     ///
     /// TODO: Support recursive type aliases and descriptor writes with unrepresentable domains.
-    pub(super) fn supports_variance_inference(self, db: &'db dyn Db) -> bool {
+    pub(super) fn supports_variance_inference(self, db: &'db QueryDb) -> bool {
         self.static_class_literal(db)
             .is_some_and(|(class, _)| supports_protocol_variance_inference(db, class))
     }
@@ -97,7 +98,7 @@ impl<'db> ProtocolClass<'db> {
     /// invariant type variable as a read and then reuse that result as its write. Strip only the
     /// pending marker while constructing the shared interface so reads and writes can each apply
     /// the original materialization in their own variance position.
-    pub(super) fn unmaterialized_interface(self, db: &'db dyn Db) -> ProtocolInterface<'db> {
+    pub(super) fn unmaterialized_interface(self, db: &'db QueryDb) -> ProtocolInterface<'db> {
         let ClassType::Generic(alias) = *self else {
             return self.interface(db);
         };
@@ -121,7 +122,7 @@ impl<'db> ProtocolClass<'db> {
     /// inferred.
     pub(super) fn walk_recursive_member_types<V: super::visitor::TypeVisitor<'db> + ?Sized>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         visitor: &V,
     ) {
         let mut seen_members = FxHashSet::default();
@@ -148,7 +149,7 @@ impl<'db> ProtocolClass<'db> {
     /// Consumers discard shadowed names before applying the accompanying specialization.
     fn for_each_member_candidate(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut visit: impl FnMut(&Name, ProtocolMemberCandidate<'db>, Option<Specialization<'db>>),
     ) {
@@ -272,7 +273,7 @@ impl<'db> ProtocolClass<'db> {
         }
     }
 
-    pub(super) fn is_runtime_checkable(self, db: &'db dyn Db) -> bool {
+    pub(super) fn is_runtime_checkable(self, db: &'db QueryDb) -> bool {
         self.static_class_literal(db)
             .is_some_and(|(class_literal, _)| {
                 class_literal
@@ -290,7 +291,7 @@ impl<'db> ProtocolClass<'db> {
     /// class P(Protocol):
     ///     __doc__: str
     /// ```
-    pub(super) fn has_member_declaration(self, db: &'db dyn Db, name: &str) -> bool {
+    pub(super) fn has_member_declaration(self, db: &'db QueryDb, name: &str) -> bool {
         let Some((class, _)) = self.static_class_literal(db) else {
             return false;
         };
@@ -420,7 +421,7 @@ impl<'db> ProtocolClass<'db> {
 
     pub(super) fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -433,7 +434,7 @@ impl<'db> ProtocolClass<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -502,7 +503,7 @@ impl<'db> ProtocolInterfaceView<'db> {
 
     pub(super) fn members<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> impl ExactSizeIterator<Item = ProtocolMember<'a, 'db>>
     where
         'db: 'a,
@@ -517,16 +518,16 @@ impl<'db> ProtocolInterfaceView<'db> {
             })
     }
 
-    pub(super) fn member_count(self, db: &'db dyn Db) -> usize {
+    pub(super) fn member_count(self, db: &'db QueryDb) -> usize {
         self.interface.member_count(db)
     }
 
-    pub(super) fn has_only_methods(self, db: &'db dyn Db) -> bool {
+    pub(super) fn has_only_methods(self, db: &'db QueryDb) -> bool {
         self.members(db).all(|member| member.is_method())
     }
 
     /// Returns whether structural comparison can avoid recursive member expansion.
-    pub(super) fn has_only_finite_members(self, db: &'db dyn Db) -> bool {
+    pub(super) fn has_only_finite_members(self, db: &'db QueryDb) -> bool {
         let env = ProgramEnvironment::from_program(self.interface.program(db));
         self.members(db).all(|member| {
             !matches!(
@@ -538,7 +539,7 @@ impl<'db> ProtocolInterfaceView<'db> {
 
     pub(super) fn member_by_name<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         name: &'a str,
     ) -> Option<ProtocolMember<'a, 'db>> {
         self.interface
@@ -551,7 +552,7 @@ impl<'db> ProtocolInterfaceView<'db> {
             })
     }
 
-    pub(super) fn includes_member(self, db: &'db dyn Db, name: &str) -> bool {
+    pub(super) fn includes_member(self, db: &'db QueryDb, name: &str) -> bool {
         self.interface.includes_member(db, name)
     }
 
@@ -561,7 +562,7 @@ impl<'db> ProtocolInterfaceView<'db> {
     /// typeshed declares on `object`.
     fn includes_member_or_object_fallback(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> bool {
@@ -580,7 +581,7 @@ impl<'db> ProtocolInterfaceView<'db> {
     /// nominal relationship to one of its bases.
     pub(super) fn differs_for_members_required_by(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         required: Self,
     ) -> bool {
@@ -627,7 +628,7 @@ impl<'db> ProtocolInterfaceView<'db> {
     /// before it is returned.
     pub(super) fn instance_write_requirement(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         receiver_ty: Type<'db>,
         name: &str,
@@ -649,7 +650,7 @@ impl<'db> ProtocolInterfaceView<'db> {
     /// Ordinary instance attributes are required on the constructed object instead.
     pub(super) fn meta_write_requirement(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         receiver_ty: Type<'db>,
         name: &str,
@@ -668,7 +669,7 @@ impl<'db> ProtocolInterfaceView<'db> {
 
     pub(super) fn instance_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
@@ -693,7 +694,7 @@ impl<'db> ProtocolInterfaceView<'db> {
     /// undefined even when the nominal protocol origin provides a property descriptor.
     pub(super) fn meta_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> Option<PlaceAndQualifiers<'db>> {
@@ -711,14 +712,14 @@ impl<'db> ProtocolInterfaceView<'db> {
         })
     }
 
-    pub(super) fn member_is_property(self, db: &'db dyn Db, name: &str) -> bool {
+    pub(super) fn member_is_property(self, db: &'db QueryDb, name: &str) -> bool {
         self.member_by_name(db, name)
             .is_some_and(|member| member.is_property())
     }
 }
 
 pub(super) fn walk_protocol_interface<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     interface: ProtocolInterfaceView<'db>,
     visitor: &V,
 ) {
@@ -744,7 +745,7 @@ pub(super) fn walk_protocol_instance_interface<
     'db,
     V: super::visitor::TypeVisitor<'db> + ?Sized,
 >(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     interface: ProtocolInterfaceView<'db>,
     receiver_ty: Type<'db>,
     visitor: &V,
@@ -756,7 +757,7 @@ pub(super) fn walk_protocol_instance_interface<
 
 /// Walks the types of a protocol member after binding any implicit receiver to `receiver_ty`.
 pub(super) fn walk_protocol_instance_member<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     member: &ProtocolMember<'_, 'db>,
     receiver_ty: Type<'db>,
     visitor: &V,
@@ -818,7 +819,7 @@ impl<'db> ProtocolInterface<'db> {
     /// All created members will be covariant, read-only property members
     /// rather than method members or mutable attribute members.
     pub(super) fn with_property_members<'a, M>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         members: M,
     ) -> Self
@@ -839,7 +840,7 @@ impl<'db> ProtocolInterface<'db> {
 
     /// Synthesize a new protocol interface with the given methods.
     pub(super) fn with_methods<'a, M>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         members: M,
     ) -> Self
@@ -858,13 +859,13 @@ impl<'db> ProtocolInterface<'db> {
         Self::new(db, env.program(db), members)
     }
 
-    fn empty(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+    fn empty(db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Self {
         Self::new(db, env.program(db), BTreeMap::default())
     }
 
     fn cycle_normalized(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: Self,
         cycle: &salsa::Cycle,
@@ -888,7 +889,7 @@ impl<'db> ProtocolInterface<'db> {
 
     pub(super) fn members<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> impl ExactSizeIterator<Item = ProtocolMember<'a, 'db>>
     where
         'db: 'a,
@@ -902,7 +903,7 @@ impl<'db> ProtocolInterface<'db> {
 
     pub(super) fn filter_members(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         mut predicate: impl FnMut(&ProtocolMember<'_, 'db>) -> bool,
     ) -> Self {
         Self::new(
@@ -922,24 +923,24 @@ impl<'db> ProtocolInterface<'db> {
         )
     }
 
-    fn member_count(self, db: &'db dyn Db) -> usize {
+    fn member_count(self, db: &'db QueryDb) -> usize {
         self.inner(db).len()
     }
 
-    pub(super) fn non_method_members(self, db: &'db dyn Db) -> Vec<ProtocolMember<'db, 'db>> {
+    pub(super) fn non_method_members(self, db: &'db QueryDb) -> Vec<ProtocolMember<'db, 'db>> {
         self.members(db)
             .filter(|member| !member.is_method())
             .collect()
     }
 
-    pub(super) fn includes_member(self, db: &'db dyn Db, name: &str) -> bool {
+    pub(super) fn includes_member(self, db: &'db QueryDb, name: &str) -> bool {
         self.inner(db).contains_key(name)
     }
 
     /// The exposed read and write types, with their positions in variance inference.
     fn variance_types<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
     ) -> impl Iterator<Item = (Type<'db>, TypeVarVariance)> + 'a {
         self.members(db).flat_map(move |member| {
@@ -959,7 +960,7 @@ impl<'db> ProtocolInterface<'db> {
     /// to `generic_context`.
     pub(super) fn includes_generic_writable_instance_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         generic_context: GenericContext<'db>,
@@ -992,7 +993,7 @@ impl<'db> ProtocolInterface<'db> {
 
     pub(super) fn instance_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
@@ -1001,7 +1002,7 @@ impl<'db> ProtocolInterface<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1023,7 +1024,7 @@ impl<'db> ProtocolInterface<'db> {
 
     pub(super) fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1045,7 +1046,7 @@ impl<'db> ProtocolInterface<'db> {
 
     pub(super) fn find_legacy_typevars_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -1058,7 +1059,7 @@ impl<'db> ProtocolInterface<'db> {
 
     pub(super) fn display<'env>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'env ProgramEnvironment<'db>,
     ) -> impl std::fmt::Display + 'env {
         std::fmt::from_fn(move |f| {
@@ -1118,7 +1119,7 @@ impl<'db> ProtocolMemberWrite<'db> {
         }
     }
 
-    fn display_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
+    fn display_type(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
         match self {
             Self::Type(member) => member.resolve(db, env),
             Self::Descriptor {
@@ -1131,7 +1132,7 @@ impl<'db> ProtocolMemberWrite<'db> {
 
     fn cycle_normalized(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: Self,
         cycle: &salsa::Cycle,
@@ -1170,7 +1171,7 @@ impl<'db> ProtocolMemberWrite<'db> {
 
     fn cycle_normalized_without_previous(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         cycle: &salsa::Cycle,
     ) -> Self {
@@ -1188,7 +1189,7 @@ impl<'db> ProtocolMemberWrite<'db> {
 
     fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1211,7 +1212,7 @@ impl<'db> ProtocolMemberWrite<'db> {
 
     fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1232,7 +1233,7 @@ impl<'db> ProtocolMemberWrite<'db> {
 impl<'db> VarianceInferable<'db> for ProtocolInterface<'db> {
     fn variance_of(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -1254,7 +1255,7 @@ struct ProtocolAnnotation<'db> {
 impl<'db> ProtocolAnnotation<'db> {
     fn bind_self(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         self_type: Type<'db>,
     ) -> Type<'db> {
@@ -1276,7 +1277,7 @@ impl<'db> ProtocolAnnotation<'db> {
 
     fn cycle_normalized(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: Self,
         cycle: &salsa::Cycle,
@@ -1289,7 +1290,7 @@ impl<'db> ProtocolAnnotation<'db> {
 
     fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1306,7 +1307,7 @@ impl<'db> ProtocolAnnotation<'db> {
 
     fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1410,7 +1411,7 @@ impl<'db> ProtocolPropertyType<'db> {
 
     fn annotation(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<ProtocolAnnotation<'db>> {
         match self {
@@ -1420,13 +1421,13 @@ impl<'db> ProtocolPropertyType<'db> {
         }
     }
 
-    fn resolve(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
+    fn resolve(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
         self.annotation(db, env).map(|annotation| annotation.ty)
     }
 
     fn bind_self(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         self_type: Type<'db>,
     ) -> Option<Type<'db>> {
@@ -1435,7 +1436,7 @@ impl<'db> ProtocolPropertyType<'db> {
 
     fn cycle_normalized(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: Self,
         cycle: &salsa::Cycle,
@@ -1446,7 +1447,7 @@ impl<'db> ProtocolPropertyType<'db> {
 
     fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1464,7 +1465,7 @@ impl<'db> ProtocolPropertyType<'db> {
 
     fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1485,7 +1486,7 @@ struct ProtocolMemberAccess<'a, 'db> {
 }
 
 impl<'a, 'db> ProtocolMemberAccess<'a, 'db> {
-    fn unbound_instance_method(self, db: &'db dyn Db) -> Option<&'db CallableSignature<'db>> {
+    fn unbound_instance_method(self, db: &'db QueryDb) -> Option<&'db CallableSignature<'db>> {
         // Raw declaration signatures do not include a pending materialization.
         if self.mode != ProtocolMemberAccessMode::Instance || self.materialization.is_some() {
             return None;
@@ -1518,7 +1519,7 @@ impl<'a, 'db> ProtocolMemberAccess<'a, 'db> {
 
     fn requires_read(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         receiver: Type<'db>,
     ) -> bool {
@@ -1530,7 +1531,7 @@ impl<'a, 'db> ProtocolMemberAccess<'a, 'db> {
 
     fn materialize_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> Type<'db> {
@@ -1567,7 +1568,7 @@ impl<'a, 'db> ProtocolMemberAccess<'a, 'db> {
 
     fn variances(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> impl Iterator<Item = (Type<'db>, TypeVarVariance)> {
         self.read()
@@ -1589,7 +1590,7 @@ impl<'a, 'db> ProtocolMemberAccess<'a, 'db> {
     /// are fixed by the declaration, so they need not be resolved to compare its two views.
     fn materialized_types(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> (Option<Type<'db>>, Option<Type<'db>>) {
         (
@@ -1604,7 +1605,7 @@ impl<'a, 'db> ProtocolMemberAccess<'a, 'db> {
 }
 
 fn walk_protocol_member_access<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     access: ProtocolMemberAccess<'_, 'db>,
     self_type: Option<Type<'db>>,
     visitor: &V,
@@ -1651,7 +1652,7 @@ struct ProtocolMemberReadAccess<'a, 'db> {
 impl<'db> ProtocolMemberReadAccess<'_, 'db> {
     fn result_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         self_type: Option<Type<'db>>,
     ) -> Option<Type<'db>> {
@@ -1731,7 +1732,7 @@ struct ProtocolMemberWriteAccess<'db> {
 impl<'db> ProtocolMemberWriteAccess<'db> {
     fn resolve_value(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         value: ProtocolPropertyType<'db>,
         self_type: Option<Type<'db>>,
@@ -1752,7 +1753,7 @@ impl<'db> ProtocolMemberWriteAccess<'db> {
     /// assignment checking supplies one for `Self` substitution.
     fn requirement(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         self_type: Option<Type<'db>>,
     ) -> Option<ProtocolMemberWriteRequirement<'db>> {
@@ -1784,7 +1785,7 @@ enum ProtocolMemberAccessMode {
 }
 
 fn cycle_normalized_optional_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     current: Option<ProtocolPropertyType<'db>>,
     previous: Option<ProtocolPropertyType<'db>>,
@@ -1812,7 +1813,7 @@ impl<'db> ProtocolMemberData<'db> {
     }
 
     fn method(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         callable: CallableType<'db>,
         definition: Option<Definition<'db>>,
     ) -> Self {
@@ -1856,7 +1857,7 @@ impl<'db> ProtocolMemberData<'db> {
 
     fn cycle_normalized(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: &Self,
         cycle: &salsa::Cycle,
@@ -1870,7 +1871,7 @@ impl<'db> ProtocolMemberData<'db> {
 
     fn recursive_type_normalized_impl(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1886,7 +1887,7 @@ impl<'db> ProtocolMemberData<'db> {
 
     fn apply_type_mapping_impl<'a>(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1902,7 +1903,7 @@ impl<'db> ProtocolMemberData<'db> {
 
     fn find_legacy_typevars_impl(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -1915,7 +1916,7 @@ impl<'db> ProtocolMemberData<'db> {
 
     fn display<'a, 'env>(
         &'a self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'env ProgramEnvironment<'db>,
     ) -> impl std::fmt::Display + 'a
     where
@@ -1985,7 +1986,7 @@ impl<'db> ProtocolMemberKind<'db> {
 
     fn cycle_normalized(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: Self,
         cycle: &salsa::Cycle,
@@ -2039,7 +2040,7 @@ impl<'db> ProtocolMemberKind<'db> {
 
     fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -2075,7 +2076,7 @@ impl<'db> ProtocolMemberKind<'db> {
 
     fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -2120,7 +2121,7 @@ pub(super) enum StructuralMemberPriority {
 }
 
 fn walk_protocol_member<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     member: &ProtocolMember<'_, 'db>,
     visitor: &V,
 ) {
@@ -2169,7 +2170,7 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
     /// source provenance.
     pub(super) fn has_incompatible_class_variable_declaration(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> bool {
@@ -2231,7 +2232,7 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
     /// This check does not establish that the supported member types or type arguments are static.
     pub(super) fn supports_type_parameter_materialization_proof(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         class_origin: ClassLiteral<'db>,
     ) -> bool {
@@ -2276,7 +2277,7 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
     }
 
     /// Returns whether an instance method has an explicit positional receiver annotation.
-    pub(super) fn has_explicit_receiver_annotation(&self, db: &'db dyn Db) -> bool {
+    pub(super) fn has_explicit_receiver_annotation(&self, db: &'db QueryDb) -> bool {
         match self.data.kind {
             ProtocolMemberKind::Method(Type::Callable(callable), ProtocolMethodKind::Instance) => {
                 callable
@@ -2294,7 +2295,7 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
     /// aliases that contain a protocol or are themselves recursive are compared last.
     pub(super) fn structural_member_priority(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> StructuralMemberPriority {
         let is_recursive_type = |ty| {
@@ -2536,7 +2537,7 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
 }
 
 fn property_get_member_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     getter: Type<'db>,
 ) -> Option<ProtocolAnnotation<'db>> {
@@ -2555,7 +2556,7 @@ fn property_get_member_type<'db>(
 }
 
 fn property_set_member_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     setter: Type<'db>,
 ) -> Option<ProtocolAnnotation<'db>> {
@@ -2568,7 +2569,7 @@ fn property_set_member_type<'db>(
 
 /// Derive the observable capabilities of a descriptor bound on a protocol class.
 fn descriptor_protocol_member<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     protocol: ClassType<'db>,
     mut candidate: ProtocolMemberCandidate<'db>,
@@ -2647,7 +2648,7 @@ fn is_class_object_type(ty: Type<'_>) -> bool {
 /// supports. Other protocol members use the normal lookup recovery type, including recursive
 /// descriptor checks where the receiver must satisfy the very protocol being checked.
 fn protocol_implementation_read_place<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     required: &ProtocolMember<'_, 'db>,
     lookup: MemberLookupResult<'db>,
 ) -> Place<'db> {
@@ -2665,7 +2666,7 @@ fn protocol_implementation_read_place<'db>(
 }
 
 fn protocol_member_read_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     receiver_ty: Type<'db>,
@@ -2728,7 +2729,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// parameter keeps its constraints in the same scope as the other parameters and return type.
     fn try_check_protocol_receiver_pair(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         source: &CallableSignature<'db>,
         target: &CallableSignature<'db>,
         source_self_type: Type<'db>,
@@ -2761,7 +2762,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     fn check_protocol_member_read(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         ty: Type<'db>,
         receiver_ty: Type<'db>,
         member: &ProtocolMember<'_, 'db>,
@@ -2957,7 +2958,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// instance-side signature check is authoritative and class access only establishes presence.
     fn type_satisfies_protocol_member_access(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         ty: Type<'db>,
         receiver_ty: Type<'db>,
         member: &ProtocolMember<'_, 'db>,
@@ -3045,7 +3046,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// Return `true` if `ty` provides every access required by this protocol member.
     pub(super) fn type_satisfies_protocol_member(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         ty: Type<'db>,
         member: &ProtocolMember<'_, 'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -3135,7 +3136,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// only presence.
     pub(super) fn check_meta_protocol_members(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         instance_ty: Type<'db>,
         meta_ty: Type<'db>,
         protocol: ProtocolInstanceType<'db>,
@@ -3179,7 +3180,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// covariantly and writable types contravariantly.
     fn check_protocol_member_access_pair(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         source_type: Type<'db>,
         source_member: &ProtocolMember<'_, 'db>,
         target_member: &ProtocolMember<'_, 'db>,
@@ -3282,7 +3283,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
     pub(super) fn check_protocol_interface_pair(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         source_type: Type<'db>,
         source: ProtocolInterfaceView<'db>,
         target: ProtocolInterfaceView<'db>,
@@ -3354,7 +3355,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
     /// behavior is not sufficient to prove disjointness.
     pub(super) fn protocol_member_write_is_definitely_missing_from_ty(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         member: &ProtocolMember<'_, 'db>,
         ty: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -3389,7 +3390,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
     /// than their full callable signatures.
     pub(super) fn protocol_member_has_disjoint_type_from_ty(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         member: &ProtocolMember<'_, 'db>,
         receiver: Type<'db>,
         ty: Type<'db>,
@@ -3538,7 +3539,7 @@ struct ProtocolMemberCandidate<'db> {
 impl<'db> ProtocolMemberCandidate<'db> {
     fn apply_specialization(
         mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         specialization: Option<Specialization<'db>>,
     ) -> Self {
@@ -3549,7 +3550,7 @@ impl<'db> ProtocolMemberCandidate<'db> {
         self
     }
 
-    fn is_bound_method_like(self, db: &'db dyn Db) -> bool {
+    fn is_bound_method_like(self, db: &'db QueryDb) -> bool {
         self.bound_on_class.is_yes()
             && match self.ty {
                 Type::FunctionLiteral(_) => true,
@@ -3560,7 +3561,7 @@ impl<'db> ProtocolMemberCandidate<'db> {
 
     fn walk_recursive_member_types<V: super::visitor::TypeVisitor<'db> + ?Sized>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         visitor: &V,
     ) {
         match self.ty {
@@ -3592,7 +3593,7 @@ impl<'db> ProtocolMemberCandidate<'db> {
 
 /// Cache `object` member names so missing protocol members can be rejected without member lookup.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-fn object_member_names<'db>(db: &'db dyn Db, program: Program<'db>) -> FxHashSet<Name> {
+fn object_member_names<'db>(db: &'db QueryDb, program: Program<'db>) -> FxHashSet<Name> {
     let env = ProgramEnvironment::from_program(program);
     let Some((object, _)) = ClassType::object(db, &env).static_class_literal(db) else {
         return FxHashSet::default();
@@ -3609,7 +3610,7 @@ fn object_member_names<'db>(db: &'db dyn Db, program: Program<'db>) -> FxHashSet
 /// Count protocol requirements that cannot be supplied by inherited `object` members.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn non_object_protocol_member_count<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     interface: ProtocolInterface<'db>,
 ) -> usize {
     let inherited_member_count = object_member_names(db, interface.program(db))
@@ -3631,7 +3632,7 @@ fn non_object_protocol_member_count<'db>(
     heap_size=ruff_memory_usage::heap_size,
 )]
 fn supports_protocol_variance_inference<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: StaticClassLiteral<'db>,
 ) -> bool {
     let Some(protocol) = class.identity_specialization(db).into_protocol_class(db) else {
@@ -3684,7 +3685,7 @@ fn supports_protocol_variance_inference<'db>(
     heap_size=ruff_memory_usage::heap_size,
 )]
 fn cached_protocol_interface<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: ClassType<'db>,
 ) -> ProtocolInterface<'db> {
     let env = ProgramEnvironment::from_file(class.class_literal(db).program_file(db));
@@ -3748,7 +3749,7 @@ fn cached_protocol_interface<'db>(
 }
 
 fn protocol_interface_cycle_initial<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     _id: salsa::Id,
     class: ClassType<'db>,
 ) -> ProtocolInterface<'db> {
@@ -3760,7 +3761,7 @@ fn protocol_interface_cycle_initial<'db>(
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn proto_interface_cycle_recover<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     cycle: &salsa::Cycle,
     previous: &ProtocolInterface<'db>,
     value: ProtocolInterface<'db>,
@@ -3782,7 +3783,7 @@ fn proto_interface_cycle_recover<'db>(
 /// later compatibility checks instead of specializing or filtering signatures here.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn protocol_bind_self<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     program: Program<'db>,
     callable: CallableType<'db>,
     self_type: Option<Type<'db>>,
@@ -3809,7 +3810,7 @@ fn protocol_bind_self<'db>(
     heap_size=ruff_memory_usage::heap_size
 )]
 fn protocol_apply_self_with_receiver<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     program: Program<'db>,
     callable: CallableType<'db>,
     receiver_type: Type<'db>,
@@ -3824,7 +3825,7 @@ fn protocol_apply_self_with_receiver<'db>(
 ///
 /// Return-type disjointness is a pragmatic approximation for method members: a callable returning
 /// `Never` could satisfy otherwise-incompatible signatures, so it must not establish disjointness.
-fn callable_has_only_non_never_returns<'db>(db: &'db dyn Db, callable: CallableType<'db>) -> bool {
+fn callable_has_only_non_never_returns<'db>(db: &'db QueryDb, callable: CallableType<'db>) -> bool {
     let mut signatures = callable.signatures(db).iter();
     let Some(first) = signatures.next() else {
         // An empty signature previously produced `Unknown`, which cannot establish disjointness.
@@ -3840,7 +3841,7 @@ fn callable_has_only_non_never_returns<'db>(db: &'db dyn Db, callable: CallableT
 /// Check that necessary condition up front so we can avoid expensive per-member type
 /// comparisons and generic protocol solving when the actual type is plainly missing a member.
 pub(super) fn has_all_protocol_members_defined<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     receiver: Type<'db>,

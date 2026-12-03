@@ -12,6 +12,7 @@
 //! [`list_root_modules`] and [`list_submodules`]. [`list_all_modules`] recursively
 //! lists all available modules.
 
+use ruff_db::QueryDb;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -23,7 +24,6 @@ use ruff_db::system::FileType;
 use ruff_python_stdlib::identifiers::is_identifier;
 
 use crate::ResolverEnvironment;
-use crate::db::Db;
 use crate::module::Module;
 use crate::module_name::ModuleName;
 use crate::path::{ModuleDirectory, ModuleDirectoryEntry, ModulePath, SearchPath};
@@ -40,7 +40,7 @@ use super::{
 /// Returns a collection sorted in lexicographic order.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn list_all_modules<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     resolver_environment: ResolverEnvironment<'db>,
 ) -> Box<[Module<'db>]> {
     let mut modules = Vec::new();
@@ -64,7 +64,7 @@ pub(crate) fn list_all_modules<'db>(
 /// Lists top-level modules across the configured search paths.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn list_root_modules<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     resolver_environment: ResolverEnvironment<'db>,
 ) -> ModuleListing<'db> {
     let context = ResolverContext::new(db, resolver_environment, ModuleResolveMode::Typing);
@@ -73,7 +73,7 @@ pub(crate) fn list_root_modules<'db>(
 
 /// Lists immediate submodules of a resolved module.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-pub(crate) fn list_submodules<'db>(db: &'db dyn Db, module: Module<'db>) -> ModuleListing<'db> {
+pub(crate) fn list_submodules<'db>(db: &'db QueryDb, module: Module<'db>) -> ModuleListing<'db> {
     let resolver_environment = module.resolver_environment(db);
     let context = ResolverContext::new(db, resolver_environment, ModuleResolveMode::Typing);
 
@@ -97,7 +97,7 @@ pub(crate) fn list_submodules<'db>(db: &'db dyn Db, module: Module<'db>) -> Modu
 /// This allows module enumeration to reach local stub overrides beneath unresolved names.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 fn list_submodules_by_name<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     name: ModuleNameIngredient<'db>,
 ) -> ModuleListing<'db> {
     let context = ResolverContext::new(db, name.resolver_environment(db), name.mode(db));
@@ -421,7 +421,7 @@ impl<'db> ModuleListing<'db> {
     /// among the resolved modules.
     fn stub_override_listings(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         resolver_environment: ResolverEnvironment<'db>,
     ) -> impl Iterator<Item = &'db ModuleListing<'db>> {
         self.unresolved_names.iter().filter_map(move |name| {
@@ -452,7 +452,7 @@ impl<'db> ModuleListing<'db> {
 /// their respective final components.
 #[salsa::tracked(returns(as_ref), heap_size=ruff_memory_usage::heap_size)]
 fn module_search_snapshot<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     name: ModuleNameIngredient<'db>,
 ) -> Option<ModuleSearchSnapshot> {
     let context = ResolverContext::new(db, name.resolver_environment(db), name.mode(db));
@@ -504,7 +504,7 @@ struct CachedCandidate {
 }
 
 impl CachedCandidate {
-    fn new(db: &dyn Db, candidate: &ModuleResolutionCandidate<'_>) -> Self {
+    fn new(db: &QueryDb, candidate: &ModuleResolutionCandidate<'_>) -> Self {
         Self {
             path: candidate.directory.path().clone(),
             enumeration_allowed: candidate.directory.enumeration_allowed(db),
@@ -916,7 +916,7 @@ impl<'db> RuntimeModeResolver<'db> {
     }
 
     /// Saves the runtime search candidates.
-    fn snapshot(&self, db: &dyn Db) -> ModuleSearchSnapshot {
+    fn snapshot(&self, db: &QueryDb) -> ModuleSearchSnapshot {
         ModuleSearchSnapshot::Runtime(
             self.candidates
                 .iter()

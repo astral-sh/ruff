@@ -1,5 +1,6 @@
 //! Resolve dependencies between the selected bindings of one solution alternative.
 
+use ruff_db::QueryDb;
 use std::cell::{Cell, RefCell};
 
 use rustc_hash::FxHashMap;
@@ -16,7 +17,7 @@ use crate::types::{
     BoundTypeVarInstance, CallableType, KnownInstanceType, RecursiveType, Type, TypeAliasType,
     TypeContext, TypeMapping,
 };
-use crate::{Db, FxOrderMap, ProgramEnvironment};
+use crate::{FxOrderMap, ProgramEnvironment};
 
 /// Whether a selected type is independent of the other inferable variables in its alternative.
 ///
@@ -32,7 +33,7 @@ pub(crate) enum SolutionType<'db> {
 /// Resolves only dependencies with selected, acyclic solutions. The result has the same order as
 /// `solution`; references outside `inferable` retain their original bound-variable identity.
 pub(crate) fn resolve_solution<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     inferable: TypeVarSet<'db>,
     solution: &[TypeVarSolution<'db>],
@@ -71,7 +72,7 @@ struct Resolver<'a, 'db> {
 }
 
 impl<'db> Resolver<'_, 'db> {
-    fn resolve(&self, db: &'db dyn Db, index: usize) -> Option<Type<'db>> {
+    fn resolve(&self, db: &'db QueryDb, index: usize) -> Option<Type<'db>> {
         let binding = &self.solution[index];
         self.resolved
             .visit(db, Type::TypeVar(binding.bound_typevar), || {
@@ -135,7 +136,7 @@ struct Dependencies<'a, 'db> {
 
 impl<'db> Dependencies<'_, 'db> {
     fn check(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
         ty: Type<'db>,
@@ -152,7 +153,7 @@ impl<'db> Dependencies<'_, 'db> {
         visitor.satisfied.get()
     }
 
-    fn signature(&self, db: &'db dyn Db, signature: &Signature<'db>) {
+    fn signature(&self, db: &'db QueryDb, signature: &Signature<'db>) {
         walk_signature(db, signature, self);
         for parameter in signature.parameters() {
             if let Some(default) = parameter.eager_default_type() {
@@ -171,7 +172,7 @@ impl<'db> TypeVisitor<'db> for Dependencies<'_, 'db> {
         false
     }
 
-    fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+    fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
         if !self.satisfied.get() {
             return;
         }
@@ -201,17 +202,17 @@ impl<'db> TypeVisitor<'db> for Dependencies<'_, 'db> {
 
     // Generic declarations are not dependencies of their specialized arguments. Actual typevar
     // occurrences enter through `visit_type`, and their bounds and defaults remain untouched.
-    fn visit_bound_type_var_type(&self, _db: &'db dyn Db, _typevar: BoundTypeVarInstance<'db>) {}
+    fn visit_bound_type_var_type(&self, _db: &'db QueryDb, _typevar: BoundTypeVarInstance<'db>) {}
 
-    fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+    fn visit_type_alias_type(&self, db: &'db QueryDb, alias: TypeAliasType<'db>) {
         self.visit_type(db, alias.value_type(db));
     }
 
-    fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
+    fn visit_recursive_type(&self, db: &'db QueryDb, recursive: RecursiveType<'db>) {
         self.visit_type(db, recursive.unfold(db, self.env).into_type());
     }
 
-    fn visit_function_type(&self, db: &'db dyn Db, function: FunctionType<'db>) {
+    fn visit_function_type(&self, db: &'db QueryDb, function: FunctionType<'db>) {
         for signature in &function.signature(db).overloads {
             self.signature(db, signature);
         }
@@ -222,13 +223,13 @@ impl<'db> TypeVisitor<'db> for Dependencies<'_, 'db> {
         }
     }
 
-    fn visit_callable_type(&self, db: &'db dyn Db, callable: CallableType<'db>) {
+    fn visit_callable_type(&self, db: &'db QueryDb, callable: CallableType<'db>) {
         for signature in &callable.signatures(db).overloads {
             self.signature(db, signature);
         }
     }
 
-    fn visit_known_instance_type(&self, db: &'db dyn Db, known: KnownInstanceType<'db>) {
+    fn visit_known_instance_type(&self, db: &'db QueryDb, known: KnownInstanceType<'db>) {
         match known {
             KnownInstanceType::TypeAliasType(alias) => {
                 self.visit_type(db, Type::TypeAlias(alias));

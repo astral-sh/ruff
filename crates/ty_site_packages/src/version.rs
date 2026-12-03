@@ -1,8 +1,8 @@
 //! Types for representing the Python version and its source.
 
+use ruff_db::QueryDb;
 use std::sync::Arc;
 
-use ruff_db::Db;
 use ruff_db::diagnostic::Span;
 use ruff_db::files::system_path_to_file;
 use ruff_db::system::SystemPathBuf;
@@ -65,7 +65,7 @@ impl PythonVersionFileSource {
     ///
     /// Useful for subdiagnostics when informing the user
     /// what the inferred Python version of their project is.
-    pub fn span(&self, db: &dyn Db) -> Option<Span> {
+    pub fn span(&self, db: &QueryDb) -> Option<Span> {
         let file = system_path_to_file(db, &*self.path).ok()?;
         Some(Span::from(file).with_optional_range(self.range))
     }

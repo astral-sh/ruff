@@ -1,6 +1,7 @@
 use crate::goto::find_goto_target;
 use crate::references::{ReferencesMode, references};
 use crate::{Db, ReferenceTarget};
+use ruff_db::QueryDb;
 use ruff_db::files::File;
 use ruff_text_size::{Ranged, TextSize};
 use ty_python_core::ProgramFile;
@@ -8,7 +9,7 @@ use ty_python_semantic::SemanticModel;
 
 /// Returns the range of the symbol if it can be renamed, None if not.
 pub fn can_rename(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<ruff_text_size::TextRange> {
@@ -55,7 +56,7 @@ pub fn can_rename(
 /// Perform a rename operation on the symbol at the given position.
 /// Returns all locations that need to be updated with the new name.
 pub fn rename(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     offset: TextSize,
     new_name: &str,
@@ -90,7 +91,7 @@ pub fn rename(
 }
 
 /// Helper function to check if a file is included in the project.
-fn is_file_in_project(db: &dyn Db, file: File) -> bool {
+fn is_file_in_project(db: &QueryDb, file: File) -> bool {
     file.path(db).is_system_virtual_path() || db.project().files(db).contains(file)
 }
 

@@ -9,6 +9,7 @@
 //! See [`PlaceLoadResolutionProcedure`] for the underlying name-resolution
 //! process that [`PlaceLoadResolver`] coordinates.
 
+use ruff_db::QueryDb;
 use ruff_python_ast::{self as ast, name::Name};
 use smallvec::SmallVec;
 use ty_python_core::ast_ids::{HasScopedUseId, PlaceUse, ScopedUseId};
@@ -22,7 +23,6 @@ use ty_python_core::{
     FileScopeId, ProgramFile, SemanticIndex, use_def_map,
 };
 
-use crate::Db;
 use crate::place::{
     ConsideredDefinitions, Definedness, Place, PlaceAndQualifiers, RequiresExplicitReExport,
     builtins_module_scope, class_body_implicit_symbol, explicit_global_symbol, has_bound_prefix,
@@ -45,7 +45,7 @@ pub(crate) struct PlaceLoadResolver<'db, 'a> {
 impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
     /// Starts resolution using the given mode.
     pub(crate) fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         index: &'db SemanticIndex<'db>,
         scope: ScopeId<'db>,
@@ -63,7 +63,7 @@ impl<'db, 'a> PlaceLoadResolver<'db, 'a> {
     /// Starts resolution using the lexical place and use IDs when they are available.
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn from_source(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         index: &'db SemanticIndex<'db>,
         file: ProgramFile<'db>,
@@ -558,7 +558,7 @@ impl<'db> Iterator for PlaceLoadResolutionProcedure<'db, '_> {
 impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
     /// Creates the procedure that selects sources for a place load.
     pub(crate) fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         index: &'db SemanticIndex<'db>,
         scope: ScopeId<'db>,
         place_expr: &'ast PlaceExpr,
@@ -578,7 +578,7 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
     /// Resolves an indexed use in the scope that owns its place and use IDs.
     /// A load resolved from syntax uses `fallback_scope`.
     fn from_source(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         index: &'db SemanticIndex<'db>,
         file: ProgramFile<'db>,
         fallback_scope: ScopeId<'db>,
@@ -1133,7 +1133,7 @@ impl<'db> PlaceExprPrefixLoads<'db> {
     /// Returns whether any tracked prefix is at least possibly bound.
     pub(crate) fn has_bound_prefix(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         reachability_cache: Option<&ReachabilityEvaluationCache<'db>>,
     ) -> bool {
@@ -1164,7 +1164,7 @@ enum PlaceExprPrefixLoad {
 /// Read-only context used to select sources for a place load.
 #[derive(Clone, Copy)]
 struct PlaceLoadResolutionContext<'db, 'ast> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     index: &'db SemanticIndex<'db>,
     scope: FileScopeId,
     file: ProgramFile<'db>,

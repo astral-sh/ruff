@@ -54,6 +54,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+ref-cast = { workspace = true }
 ruff_db = { workspace = true, features = ["testing"] }
 test-case = { workspace = true }
 ty_test = { workspace = true }

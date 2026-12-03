@@ -11,11 +11,13 @@
 mod constructor;
 mod property;
 
+use ruff_db::QueryDb;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;
+use ty_python_core::Db as _;
 
 use itertools::{Either, Itertools};
 use ruff_db::parsed::parsed_module;
@@ -29,7 +31,6 @@ use ty_python_core::scope::ScopeId;
 use self::constructor::{ConstructorBinding, ConstructorContext};
 use super::ambiguous::merge_ambiguous_returns;
 use super::{Argument, CallArguments, CallError, CallErrorKind, InferContext, Signature, Type};
-use crate::db::Db;
 use crate::dunder_all::dunder_all_names;
 use crate::lint::LintMetadata;
 use crate::place::{DefinedPlace, Definedness, Place};
@@ -156,7 +157,7 @@ impl<'db, 'ast> std::ops::Deref for CallDiagnosticContext<'_, '_, 'db, 'ast> {
 }
 
 fn generic_contexts_mentioned_in_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> FxOrderSet<GenericContext<'db>> {
@@ -167,7 +168,7 @@ fn generic_contexts_mentioned_in_type<'db>(
     }
 
     impl<'db> GenericContextCollector<'_, 'db> {
-        fn visit_signature(&self, db: &'db dyn Db, signature: &Signature<'db>) {
+        fn visit_signature(&self, db: &'db QueryDb, signature: &Signature<'db>) {
             if let Some(generic_context) = signature.generic_context {
                 self.generic_contexts.borrow_mut().insert(generic_context);
             }
@@ -190,20 +191,20 @@ fn generic_contexts_mentioned_in_type<'db>(
             false
         }
 
-        fn visit_callable_type(&self, db: &'db dyn Db, callable: CallableType<'db>) {
+        fn visit_callable_type(&self, db: &'db QueryDb, callable: CallableType<'db>) {
             for signature in &callable.signatures(db).overloads {
                 self.visit_signature(db, signature);
             }
         }
 
-        fn visit_function_type(&self, db: &'db dyn Db, function: FunctionType<'db>) {
+        fn visit_function_type(&self, db: &'db QueryDb, function: FunctionType<'db>) {
             for signature in &function.signature(db).overloads {
                 self.visit_signature(db, signature);
             }
             self.visit_signature(db, function.last_definition_signature(db));
         }
 
-        fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+        fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
             walk_type_with_recursion_guard(db, ty, self, &self.recursion_guard);
         }
     }
@@ -218,7 +219,7 @@ fn generic_contexts_mentioned_in_type<'db>(
 }
 
 fn freshen_generic_contexts_in_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     generic_contexts: FxOrderSet<GenericContext<'db>>,
@@ -240,7 +241,7 @@ fn freshen_generic_contexts_in_type<'db>(
 }
 
 fn inferable_typevars_from_tuple<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     instance: &NominalInstanceType<'db>,
 ) -> Option<TypeVarSet<'db>> {
@@ -256,7 +257,7 @@ fn inferable_typevars_from_tuple<'db>(
 /// A bare `ParamSpec` requires parameter lists; ordinary typevars and `ParamSpec` components keep
 /// their type bounds. `None` indicates an invalid supplied bound, not an omitted endpoint.
 fn normalize_constraint_bound<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     typevar: BoundTypeVarInstance<'db>,
     bound: Type<'db>,
@@ -294,7 +295,7 @@ enum CallErrorPriority {
 }
 
 fn generic_context_has_paramspec<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     generic_context: GenericContext<'db>,
 ) -> bool {
     generic_context
@@ -302,7 +303,7 @@ fn generic_context_has_paramspec<'db>(
         .any(|typevar| typevar.is_paramspec(db))
 }
 
-fn uses_legacy_inference<'db>(db: &'db dyn Db, generic_context: GenericContext<'db>) -> bool {
+fn uses_legacy_inference<'db>(db: &'db QueryDb, generic_context: GenericContext<'db>) -> bool {
     generic_context
         .variables(db)
         .any(|typevar| typevar.is_paramspec(db) || typevar.is_typevartuple(db))
@@ -331,7 +332,7 @@ impl<'db> CallableItem<'db> {
         }
     }
 
-    fn return_type(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn return_type(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             CallableItem::Regular(binding) => binding.return_type(),
             CallableItem::Constructor(binding) => binding.return_type(db, env),
@@ -340,7 +341,7 @@ impl<'db> CallableItem<'db> {
 
     fn check_types(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraints: &ConstraintSetBuilder<'db>,
         argument_types: &CallArguments<'_, 'db>,
@@ -373,7 +374,7 @@ impl<'db> CallableItem<'db> {
 
     fn match_parameters(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         arguments: &CallArguments<'_, 'db>,
     ) {
@@ -409,7 +410,7 @@ impl<'db> CallableItem<'db> {
 
     fn freshen_generic_contexts_in_place(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         nonce_generator: &TypeVarNonceGenerator<'db>,
     ) {
@@ -423,7 +424,7 @@ impl<'db> CallableItem<'db> {
         }
     }
 
-    fn as_result(&self, db: &'db dyn Db) -> Result<(), CallErrorKind> {
+    fn as_result(&self, db: &'db QueryDb) -> Result<(), CallErrorKind> {
         self.callable().as_result()?;
 
         self.as_constructor()
@@ -435,7 +436,7 @@ impl<'db> CallableItem<'db> {
         self.callable().as_result().is_err()
     }
 
-    fn error_priority(&self, db: &'db dyn Db) -> CallErrorPriority {
+    fn error_priority(&self, db: &'db QueryDb) -> CallErrorPriority {
         let priority = self.callable().error_priority();
         self.as_constructor()
             .and_then(|binding| binding.downstream_constructor())
@@ -451,7 +452,7 @@ impl<'db> CallableItem<'db> {
     /// Returns the possible reduced callables for this item, one per distinct stored argument case.
     fn functools_partial_callables<'a>(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         partial_overload: &mut Binding<'db>,
         bound_call_arguments: &CallArguments<'a, 'db>,
@@ -523,7 +524,7 @@ impl<'db> BindingsElement<'db> {
         self.items.len() > 1
     }
 
-    fn return_type(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn return_type(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         if self.is_callable() {
             IntersectionType::from_elements(
                 db,
@@ -541,7 +542,7 @@ impl<'db> BindingsElement<'db> {
     /// Check types for all bindings in this element.
     fn check_types(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraints: &ConstraintSetBuilder<'db>,
         call_arguments: &CallArguments<'_, 'db>,
@@ -563,7 +564,7 @@ impl<'db> BindingsElement<'db> {
     /// Returns the result of calling this element.
     /// For intersections, if any binding succeeds, the element succeeds.
     /// When all bindings fail, returns the error from the highest-priority binding.
-    fn as_result(&self, db: &'db dyn Db) -> Result<(), CallErrorKind> {
+    fn as_result(&self, db: &'db QueryDb) -> Result<(), CallErrorKind> {
         // If any binding succeeds, the element succeeds
         if self.items.iter().any(|b| b.as_result(db).is_ok()) {
             return Ok(());
@@ -592,7 +593,7 @@ impl<'db> BindingsElement<'db> {
     /// Likewise, a narrowed class can provide a more specific constructor signature than `type[T]`.
     /// Even when the `type[T]` constructor rejects the arguments, its return type still constrains
     /// the successful constructor call.
-    fn retain_successful(&mut self, db: &'db dyn Db) {
+    fn retain_successful(&mut self, db: &'db QueryDb) {
         if self.is_intersection() && self.as_result(db).is_ok() {
             self.items.retain(|item| {
                 item.as_result(db).is_ok()
@@ -605,7 +606,7 @@ impl<'db> BindingsElement<'db> {
     }
 
     /// Returns the error priority for this element (used when all bindings failed).
-    fn error_priority(&self, db: &'db dyn Db) -> CallErrorPriority {
+    fn error_priority(&self, db: &'db QueryDb) -> CallErrorPriority {
         self.items
             .iter()
             .map(|item| item.error_priority(db))
@@ -728,7 +729,7 @@ impl CheckTypesMode {
 }
 
 impl<'db> Bindings<'db> {
-    fn as_result(&self, db: &'db dyn Db) -> Result<(), CallErrorKind> {
+    fn as_result(&self, db: &'db QueryDb) -> Result<(), CallErrorKind> {
         let mut all_ok = true;
         let mut any_binding_error = false;
         let mut all_not_callable = true;
@@ -751,7 +752,7 @@ impl<'db> Bindings<'db> {
         }
     }
 
-    fn error_priority(&self, db: &'db dyn Db) -> CallErrorPriority {
+    fn error_priority(&self, db: &'db QueryDb) -> CallErrorPriority {
         self.elements
             .iter()
             .map(|element| element.error_priority(db))
@@ -761,7 +762,7 @@ impl<'db> Bindings<'db> {
 
     fn set_constructor_instance_type_in_place(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         constructor_instance_type: Type<'db>,
     ) {
         for element in &mut self.elements {
@@ -792,7 +793,7 @@ impl<'db> Bindings<'db> {
 
     fn apply_generic_context_in_place(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         generic_context: GenericContext<'db>,
     ) {
         for element in &mut self.elements {
@@ -918,7 +919,7 @@ impl<'db> Bindings<'db> {
 
     pub(crate) fn with_constructed_instance_type(
         mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         constructor_instance_type: Type<'db>,
     ) -> Self {
         self.set_constructor_instance_type_in_place(db, constructor_instance_type);
@@ -942,7 +943,7 @@ impl<'db> Bindings<'db> {
 
     pub(crate) fn with_generic_context(
         mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         generic_context: Option<GenericContext<'db>>,
     ) -> Self {
         let Some(generic_context) = generic_context else {
@@ -1030,12 +1031,12 @@ impl<'db> Bindings<'db> {
     /// ```
     pub(crate) fn deprecated_functions(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> impl Iterator<Item = (&CallableBinding<'db>, OverloadLiteral<'db>)> {
         /// Append deprecations without discarding earlier union alternatives when a
         /// non-deprecated intersection member suppresses the current alternative's warnings.
         fn collect<'a, 'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             bindings: &'a Bindings<'db>,
             functions: &mut SmallVec<[(&'a CallableBinding<'db>, OverloadLiteral<'db>); 1]>,
         ) {
@@ -1074,7 +1075,7 @@ impl<'db> Bindings<'db> {
     /// intersection members retain their usual role in suppressing a warning.
     pub(crate) fn deprecated_decorator_functions(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> impl Iterator<Item = OverloadLiteral<'db>> {
         self.deprecated_functions(db)
             .filter_map(move |(callable, function)| {
@@ -1220,7 +1221,7 @@ impl<'db> Bindings<'db> {
     /// - elements are unioned
     pub(crate) fn map_types(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut map: impl FnMut(&CallableBinding<'db>) -> Option<Type<'db>>,
     ) -> Type<'db> {
@@ -1248,7 +1249,7 @@ impl<'db> Bindings<'db> {
     /// - elements are unioned
     fn map_item_types(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut map: impl FnMut(&CallableItem<'db>) -> Option<Type<'db>>,
     ) -> Type<'db> {
@@ -1274,7 +1275,7 @@ impl<'db> Bindings<'db> {
     /// This handles the shared partial-specific preprocessing (callable validation and argument
     /// normalization) used by both inference and known-call evaluation.
     fn functools_partial_matched_bindings<'a>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         wrapped_callable_ty: Type<'db>,
         call_arguments: &CallArguments<'a, 'db>,
@@ -1311,7 +1312,7 @@ impl<'db> Bindings<'db> {
     /// union, since a later call must work for every value the partial could store.
     fn functools_partial_type<'a>(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         wrapped_callable_ty: Type<'db>,
         partial_overload: &mut Binding<'db>,
@@ -1377,7 +1378,7 @@ impl<'db> Bindings<'db> {
 
     fn freshen_generic_contexts_in_place(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         nonce_generator: &TypeVarNonceGenerator<'db>,
     ) {
@@ -1397,7 +1398,7 @@ impl<'db> Bindings<'db> {
     /// verify that each argument type is assignable to the corresponding parameter type.
     pub(crate) fn match_parameters(
         mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         arguments: &CallArguments<'_, 'db>,
     ) -> Self {
@@ -1409,7 +1410,7 @@ impl<'db> Bindings<'db> {
 
     fn match_parameters_in_place(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         arguments: &CallArguments<'_, 'db>,
     ) {
@@ -1432,7 +1433,7 @@ impl<'db> Bindings<'db> {
     /// [`CheckTypesMode::SignatureDetails`] for inferred types from every arity-compatible overload.
     pub(crate) fn check_types(
         mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraints: &ConstraintSetBuilder<'db>,
         call_arguments: &CallArguments<'_, 'db>,
@@ -1456,7 +1457,7 @@ impl<'db> Bindings<'db> {
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn check_types_impl(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraints: &ConstraintSetBuilder<'db>,
         call_arguments: &CallArguments<'_, 'db>,
@@ -1514,7 +1515,7 @@ impl<'db> Bindings<'db> {
     /// to the final call evaluation.
     pub(crate) fn finalize_argument_inference(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         call_arguments: &CallArguments<'_, 'db>,
         dataclass_field_specifiers: &[Type<'db>],
@@ -1576,7 +1577,7 @@ impl<'db> Bindings<'db> {
     /// Returns the return type of the call. For successful calls, this is the actual return type.
     /// For calls with binding errors, this is a type that best approximates the return type. For
     /// types that are not callable, returns `Type::Unknown`.
-    pub(crate) fn return_type(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn return_type(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         UnionType::from_elements(
             db,
             env,
@@ -1694,7 +1695,7 @@ impl<'db> Bindings<'db> {
     /// determine the return type in a way that isn't directly expressible in the type system.
     fn evaluate_known_cases(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         call_arguments: &CallArguments<'_, 'db>,
         dataclass_field_specifiers: &[Type<'db>],
@@ -3608,7 +3609,7 @@ enum ParameterCoverage {
 impl ParameterCoverage {
     /// Once an arm might accept a plain object, we only need to look for a
     /// universal arm. A divergent cycle marker is provisional.
-    fn add<'db>(&mut self, db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) {
+    fn add<'db>(&mut self, db: &'db QueryDb, env: &ProgramEnvironment<'db>, ty: Type<'db>) {
         let mut add_arm = |arm: Type<'db>| {
             if arm.is_object() || arm.is_non_divergent_dynamic() {
                 *self = Self::Universal;
@@ -3654,7 +3655,7 @@ fn excludes_plain_object(ty: Type<'_>) -> bool {
 
 /// A purely negative intersection like `~None` still includes a plain object
 /// if none of the excluded types can contain one.
-fn requires_plain_object<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+fn requires_plain_object<'db>(db: &'db QueryDb, ty: Type<'db>) -> bool {
     ty.is_object()
         || matches!(ty, Type::Intersection(intersection)
         if intersection.positive(db).is_empty()
@@ -3677,9 +3678,9 @@ impl<'db> OverloadFilter<'db> {
         clippy::unnecessary_wraps,
         reason = "Salsa supplies None when an overload comparison participates in a cycle"
     )]
-    fn covering_prefix_len(self, db: &'db dyn Db) -> usize {
+    fn covering_prefix_len(self, db: &'db QueryDb) -> usize {
         #[salsa::tracked(returns(copy), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-        fn cached<'db>(db: &'db dyn Db, filter: OverloadFilter<'db>) -> Option<usize> {
+        fn cached<'db>(db: &'db QueryDb, filter: OverloadFilter<'db>) -> Option<usize> {
             Some(filter.compute_covering_prefix_len(db))
         }
 
@@ -3687,7 +3688,7 @@ impl<'db> OverloadFilter<'db> {
         cached(db, self).unwrap_or_else(|| self.compute_covering_prefix_len(db))
     }
 
-    fn compute_covering_prefix_len(self, db: &'db dyn Db) -> usize {
+    fn compute_covering_prefix_len(self, db: &'db QueryDb) -> usize {
         let env = &ProgramEnvironment::from_program(self.program(db));
         let candidates = self.candidates(db);
         let max_slot_count = candidates
@@ -3851,7 +3852,7 @@ impl<'db> CallableBinding<'db> {
     /// consumed, preserving the corresponding source-parameter offset for diagnostics.
     pub(crate) fn bake_bound_type_into_overloads(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) {
         let Some(bound_self) = self.bound_type.take() else {
@@ -3880,7 +3881,7 @@ impl<'db> CallableBinding<'db> {
 
     fn freshen_generic_contexts_in_place(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         nonce_generator: &TypeVarNonceGenerator<'db>,
     ) {
@@ -3985,7 +3986,7 @@ impl<'db> CallableBinding<'db> {
     /// Reduces the compatible overloads and reports invalid bound arguments to the outer partial.
     fn partially_applied_callables<'a>(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         partial_overload: &mut Binding<'db>,
         bound_call_arguments: &CallArguments<'a, 'db>,
@@ -4092,7 +4093,7 @@ impl<'db> CallableBinding<'db> {
     /// declarations of the underlying function.
     fn diagnostic_overload_indexes(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         kind: FunctionKind,
         function: FunctionType<'db>,
     ) -> SmallVec<[usize; 1]> {
@@ -4119,7 +4120,7 @@ impl<'db> CallableBinding<'db> {
 
     fn match_parameters(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         arguments: &CallArguments<'_, 'db>,
     ) {
@@ -4145,7 +4146,7 @@ impl<'db> CallableBinding<'db> {
 
     fn check_types(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraints: &ConstraintSetBuilder<'db>,
         call_arguments: &CallArguments<'_, 'db>,
@@ -4466,7 +4467,7 @@ impl<'db> CallableBinding<'db> {
     /// matches, we can skip inference for those overloads entirely.
     fn check_overloads_deferring_literal_mismatches(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         arguments: &CallArguments<'_, 'db>,
         check_types: impl Fn(&mut Binding<'db>),
     ) {
@@ -4500,7 +4501,7 @@ impl<'db> CallableBinding<'db> {
     /// evaluation retrying with the expanded argument.
     pub(crate) fn candidate_overload_indices(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         call_arguments: &CallArguments<'_, 'db>,
     ) -> SmallVec<[usize; 1]> {
@@ -4523,7 +4524,7 @@ impl<'db> CallableBinding<'db> {
     /// Apply steps 4 and 5 of overload resolution when multiple overloads accept the arguments.
     fn disambiguate_overloads(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraints: Construction<'_, '_, 'db>,
         arguments: &CallArguments<'_, 'db>,
@@ -4605,7 +4606,7 @@ impl<'db> CallableBinding<'db> {
     )]
     fn filter_overloads_using_any_or_unknown(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraints: Construction<'_, '_, 'db>,
         arguments: &CallArguments<'_, 'db>,
@@ -4614,7 +4615,7 @@ impl<'db> CallableBinding<'db> {
         /// Step 5 compares specialized types without inferring any type variables. Calls
         /// with different arguments can still compare the same parameters or return types.
         #[salsa::tracked(returns(copy), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-        fn equivalent_overload_types<'db>(db: &'db dyn Db, pair: TypePair<'db>) -> Option<bool> {
+        fn equivalent_overload_types<'db>(db: &'db QueryDb, pair: TypePair<'db>) -> Option<bool> {
             let env = &ProgramEnvironment::from_program(pair.program(db));
             Some(
                 pair.first(db)
@@ -4748,7 +4749,7 @@ impl<'db> CallableBinding<'db> {
 
     fn merge_ambiguous_return_types(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         let return_types: SmallVec<[_; 4]> = self
@@ -4905,7 +4906,7 @@ impl<'db> CallableBinding<'db> {
     /// indexes to preserve their identities after receiver compatibility filtering.
     fn deprecated_functions(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> impl Iterator<Item = OverloadLiteral<'db>> + Clone {
         let signature_type = match self.signature_type {
             Type::BoundMethod(bound) => bound.func(db),
@@ -5259,7 +5260,7 @@ impl<'db> ExpandedCallEvaluation<'db> {
     /// that rejected a stored keyword is still available if the caller overrides it.
     fn partial_callable(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         signatures: &[(usize, Signature<'db>)],
         arguments: &CallArguments<'_, 'db>,
     ) -> Option<CallableType<'db>> {
@@ -5393,7 +5394,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
     /// Unlike [`Self::has_later_positional_input`], this ignores iterables that might be empty.
     fn later_minimum_positional_count(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         argument_index: usize,
     ) -> usize {
@@ -5564,7 +5565,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
     /// Match a variadic argument to the remaining positional, standard or variadic parameters.
     fn match_variadic(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         argument_index: usize,
         variadic: &VariadicArgument<'db>,
@@ -5713,7 +5714,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
 
     fn match_keyword_variadic(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         argument_index: usize,
         keywords: &KeywordArgument<'db>,
@@ -5857,7 +5858,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
     /// use its type instead of the complete tuple annotation.
     fn match_unpacked_variadic(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         missing: &mut Vec<ParameterContext>,
     ) {
@@ -5955,7 +5956,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
 
     fn finish(
         mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Box<[MatchedArgument<'db>]> {
         if let Some(first_excess_argument_index) = self.first_excess_positional {
@@ -6001,7 +6002,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
 }
 
 struct ArgumentTypeChecker<'a, 'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &'a ProgramEnvironment<'db>,
     signature_type: Type<'db>,
     constructor_kind: Option<ConstructorCallableKind>,
@@ -6094,7 +6095,7 @@ enum KeywordUnpackKeyTypeCheck<'db> {
 
 /// Validate the key type of a keyword-unpack argument without checking its value type.
 fn validate_keyword_unpack_key_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     constraints: &ConstraintSetBuilder<'db>,
     argument_type: Type<'db>,
@@ -6129,7 +6130,7 @@ fn validate_keyword_unpack_key_type<'db>(
 impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
     #[expect(clippy::too_many_arguments)]
     fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         signature_type: Type<'db>,
         constructor_kind: Option<ConstructorCallableKind>,
@@ -6218,7 +6219,7 @@ struct ReturnTypeContext<'db> {
 impl<'db> ReturnTypeContext<'db> {
     fn bounds(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         generic_context: GenericContext<'db>,
     ) -> &'db CandidateSolutions<'db> {
@@ -6253,7 +6254,7 @@ struct ExplicitParameterContext<'db> {
 
 impl<'db> ParameterContextKey<'db> {
     fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         generic_context: GenericContext<'db>,
         inference: Option<TypeVarInference<'db>>,
@@ -6283,7 +6284,7 @@ impl<'db> ParameterContextKey<'db> {
 /// Given the type arguments inferred from a call's arguments and expected return type, returns
 /// the specialization of `generic_context` to apply to parameter annotations on the next pass.
 fn inferred_parameter_specialization<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     generic_context: GenericContext<'db>,
     inference: TypeVarInference<'db>,
@@ -6361,7 +6362,7 @@ fn inferred_parameter_specialization<'db>(
 /// Combines the expected return type and the type arguments inferred so far
 /// into the context for the next argument-inference pass.
 fn parameter_context_specialization<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     generic_context: GenericContext<'db>,
     inference: Option<TypeVarInference<'db>>,
@@ -6479,7 +6480,7 @@ enum GenericSolution<'db> {
     heap_size=ruff_memory_usage::heap_size
 )]
 fn infer_generic_arguments<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     arguments: GenericArguments<'db>,
 ) -> Option<GenericSolution<'db>> {
     let context = arguments.context(db);
@@ -6552,7 +6553,7 @@ fn infer_generic_arguments<'db>(
 
 /// Check the selected specialization against the same type that supplied the constraints.
 fn matches_return_context<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     inference: TypeVarInference<'db>,
     return_ty: Type<'db>,
@@ -6575,7 +6576,7 @@ fn matches_return_context<'db>(
 
 /// Add constraints from the expected type and retain the narrowed pair for validation.
 fn infer_return_constraints<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     builder: &mut SpecializationBuilder<'db, '_>,
     inferable: TypeVarSet<'db>,
@@ -6619,7 +6620,7 @@ struct InferredCall<'db> {
 /// Fixed inputs used to infer a call before its arguments are validated.
 /// No validation result can be written through this object.
 struct CallInference<'a, 'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &'a ProgramEnvironment<'db>,
     /// Signature used for argument matching, before this call's specialization.
     signature: &'a Signature<'db>,
@@ -6640,7 +6641,7 @@ struct CallInference<'a, 'db> {
 
 impl<'a, 'db> CallInference<'a, 'db> {
     fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         binding: &'a Binding<'db>,
         arguments: &'a CallArguments<'a, 'db>,
@@ -7817,7 +7818,7 @@ impl<'db> CallInference<'_, 'db> {
     }
 
     fn solve_typevar(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         return_ty: Type<'db>,
         constraints: &ConstraintSetBuilder<'db>,
@@ -8970,7 +8971,7 @@ impl<'db> MatchedArgument<'db> {
 /// For both `T | list[T]` and `T & list[T]`, `list[T]` can bind the
 /// same variable as the bare `T`, but to the type of a list element.
 fn nested_members<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     var: BoundTypeVarInstance<'db>,
@@ -9020,7 +9021,7 @@ struct ArgumentContextSpecialization<'db> {
 impl<'db> ArgumentContextSpecialization<'db> {
     fn kind_for(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         variable: BoundTypeVarInstance<'db>,
     ) -> Option<TypeContextKind> {
         let index = self
@@ -9147,7 +9148,7 @@ struct ParamSpecArgumentSource {
 /// wrapper(TagSet=[...], func=f)  # forward only `TagSet`
 /// ```
 fn select_paramspec_arguments<'a, 'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     arguments: &'a CallArguments<'a, 'db>,
     matches: &[MatchedArgument<'db>],
@@ -9210,7 +9211,7 @@ pub(crate) struct UnknownParameterNameError;
 
 #[derive(Clone)]
 struct ParamSpecArgumentContext<'a, 'call, 'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &'a ProgramEnvironment<'db>,
     constraints: &'a ConstraintSetBuilder<'db>,
     binding: &'a CallableBinding<'db>,
@@ -9222,7 +9223,7 @@ struct ParamSpecArgumentContext<'a, 'call, 'db> {
 
 /// Returns the number of occurrences of inferable type variables in the provided type.
 pub(crate) fn inferable_typevar_occurrences<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     inferable: TypeVarSet<'db>,
@@ -9243,21 +9244,21 @@ pub(crate) fn inferable_typevar_occurrences<'db>(
             false
         }
 
-        fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+        fn visit_type_alias_type(&self, db: &'db QueryDb, alias: TypeAliasType<'db>) {
             walk_type_alias_arguments(db, alias, self);
         }
 
-        fn visit_type_alias_object(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+        fn visit_type_alias_object(&self, db: &'db QueryDb, alias: TypeAliasType<'db>) {
             walk_type_alias_arguments(db, alias, self);
         }
 
-        fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
+        fn visit_recursive_type(&self, db: &'db QueryDb, recursive: RecursiveType<'db>) {
             if let Some(arguments) = recursive.arguments(db) {
                 walk_specialization_types(db, arguments, self);
             }
         }
 
-        fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+        fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
             if let Type::TypeVar(typevar) = ty {
                 if typevar
                     .identity(db)
@@ -9357,7 +9358,7 @@ impl<'db> Binding<'db> {
     // various constructors.
     fn constraint_solver_scope(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         tracked: InternedConstraintSet<'db>,
         inferable: Type<'db>,
@@ -9382,7 +9383,7 @@ impl<'db> Binding<'db> {
     /// Checks the getter invoked by `property.__get__`, retaining its error and recovery type.
     fn check_property_getter(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         getter: Type<'db>,
         instance: Type<'db>,
@@ -9404,7 +9405,7 @@ impl<'db> Binding<'db> {
 
     fn check_property_setter(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         setter: Type<'db>,
         instance: Type<'db>,
@@ -9566,7 +9567,7 @@ impl<'db> Binding<'db> {
     /// receive `Payload` and `list[int]` as context without overriding their inferred types.
     fn typevartuple_argument_context(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         binding: &CallableBinding<'db>,
         arguments_types: &CallArguments<'_, 'db>,
@@ -9659,7 +9660,7 @@ impl<'db> Binding<'db> {
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn argument_type_context(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraints: &ConstraintSetBuilder<'db>,
         binding: &CallableBinding<'db>,
@@ -9856,7 +9857,7 @@ impl<'db> Binding<'db> {
     /// to the other. Call validation still uses all arguments.
     fn sibling_specialization(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         binding: &CallableBinding<'db>,
         arguments: &CallArguments<'_, 'db>,
@@ -9983,7 +9984,7 @@ impl<'db> Binding<'db> {
     )]
     fn argument_type_context_specialization(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         generic_context: GenericContext<'db>,
         inference: Option<TypeVarInference<'db>>,
@@ -9996,7 +9997,7 @@ impl<'db> Binding<'db> {
             heap_size = ruff_memory_usage::heap_size,
         )]
         fn inferred_parameter_context<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             key: ParameterContextKey<'db>,
         ) -> Option<ArgumentContextSpecialization<'db>> {
             let (generic_context, program, inference, return_context) = match key {
@@ -10081,7 +10082,7 @@ impl<'db> Binding<'db> {
     #[expect(clippy::unnecessary_wraps, reason = "Salsa returns None during cycles")]
     fn freshen_bound_typevars(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         delta: u32,
     ) {
@@ -10110,7 +10111,7 @@ impl<'db> Binding<'db> {
             heap_size=ruff_memory_usage::heap_size
         )]
         fn freshened_signature<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             key: Freshening<'db>,
         ) -> Option<Signature<'db>> {
             let env = &ProgramEnvironment::from_program(key.program(db));
@@ -10156,7 +10157,7 @@ impl<'db> Binding<'db> {
 
     fn match_parameters(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         arguments: &CallArguments<'_, 'db>,
     ) {
@@ -10203,7 +10204,7 @@ impl<'db> Binding<'db> {
     /// are specialized. For example, a `TypedDict` lookup can skip overloads for other literal keys.
     fn has_disjoint_literal_argument(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         arguments: &CallArguments<'_, 'db>,
     ) -> bool {
         if self.is_partial_application
@@ -10256,7 +10257,7 @@ impl<'db> Binding<'db> {
 
     fn check_types(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         arguments: &CallArguments<'_, 'db>,
         call_expression_tcx: TypeContext<'db>,
@@ -10318,7 +10319,7 @@ impl<'db> Binding<'db> {
 
     fn check_keyword_unpack_key_types(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraints: &ConstraintSetBuilder<'db>,
         arguments: &CallArguments<'_, 'db>,
@@ -10373,7 +10374,7 @@ impl<'db> Binding<'db> {
     /// Returns the reduced callable type exposed by this `functools.partial(...)` overload.
     fn functools_partial_return_type<'a>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         call_arguments: &CallArguments<'a, 'db>,
     ) -> Option<Type<'db>> {
@@ -10485,7 +10486,7 @@ impl<'db> Binding<'db> {
     /// Synthesizes this overload's reduced partial signature.
     fn partially_applied_signature(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         arguments: &CallArguments<'_, 'db>,
     ) -> Signature<'db> {
@@ -10517,7 +10518,7 @@ impl<'db> Binding<'db> {
     /// Returns an error if the parameter name is not found.
     fn parameter_type_by_name(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         parameter_name: &str,
         fallback_to_default: bool,
     ) -> Result<Option<Type<'db>>, UnknownParameterNameError> {
@@ -10643,7 +10644,7 @@ impl<'db> Binding<'db> {
         &self.argument_matches
     }
 
-    pub(crate) fn merged_specialization(&self, db: &'db dyn Db) -> Option<Specialization<'db>> {
+    pub(crate) fn merged_specialization(&self, db: &'db QueryDb) -> Option<Specialization<'db>> {
         self.inference
             .map(|inference| inference.merged_specialization(db))
     }
@@ -10652,7 +10653,7 @@ impl<'db> Binding<'db> {
     /// unspecialized.
     pub(crate) fn partial_specialization(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Specialization<'db>> {
         self.inference.map(|inference| {
@@ -10671,7 +10672,7 @@ impl<'db> Binding<'db> {
     }
 
     /// Resets the state of this binding to its initial state.
-    fn reset(&mut self, db: &'db dyn Db) {
+    fn reset(&mut self, db: &'db QueryDb) {
         self.return_ty = self.initial_return_type(db);
         self.inferable_typevars = TypeVarSet::None;
         self.inference = None;
@@ -10802,7 +10803,7 @@ impl<'db> CallableDescription<'db> {
     /// their defining class. Cache the syntax lookup to avoid direct AST dependencies in callers.
     #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
     pub(crate) fn from_overload(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         function: OverloadLiteral<'db>,
     ) -> CallableDescription<'static> {
         let body_scope = function.body_scope(db);
@@ -10824,7 +10825,7 @@ impl<'db> CallableDescription<'db> {
     }
 
     pub(crate) fn defining_class(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         callable_type: Type<'db>,
     ) -> Option<ClassLiteral<'db>> {
         let function = match callable_type {
@@ -10842,7 +10843,7 @@ impl<'db> CallableDescription<'db> {
     }
 
     pub(crate) fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         callable_type: Type<'db>,
     ) -> Option<CallableDescription<'db>> {
         Self::new_with_settings(db, callable_type, None)
@@ -10857,12 +10858,12 @@ impl<'db> CallableDescription<'db> {
     }
 
     fn new_with_settings(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         callable_type: Type<'db>,
         settings: Option<&DisplaySettings<'db>>,
     ) -> Option<CallableDescription<'db>> {
         fn qualified_function_name<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             function: FunctionType<'db>,
             settings: Option<&DisplaySettings<'db>>,
         ) -> Cow<'db, str> {
@@ -11052,7 +11053,7 @@ impl<'db> ForwardedParameterSource<'db> {
     /// ```
     fn source_parameter_index(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         parameter: &ParameterContext,
     ) -> Option<usize> {
         let parameter_index = parameter
@@ -11071,7 +11072,7 @@ impl<'db> ForwardedParameterSource<'db> {
     }
 
     /// Locates the matched source overload after restoring omitted receiver and prefix parameters.
-    fn parameter_span(self, db: &'db dyn Db, parameter: &ParameterContext) -> (Span, Span) {
+    fn parameter_span(self, db: &'db QueryDb, parameter: &ParameterContext) -> (Span, Span) {
         let parameter_index = self
             .source_parameter_index(db, parameter)
             .unwrap_or(parameter.signature_parameter_index + self.parameter_index_offset);
@@ -11330,7 +11331,7 @@ pub(crate) enum InvalidDataclassTarget {
 
 /// Returns the invalid dataclass target for a class literal, if any.
 fn invalid_dataclass_target<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class_literal: &ClassLiteral<'db>,
 ) -> Option<InvalidDataclassTarget> {
     if matches!(class_literal, ClassLiteral::DynamicNamedTuple(_))
@@ -11355,7 +11356,7 @@ impl<'db> BindingError<'db> {
     /// A positional argument or an incompatible call shape cannot be repaired by an override.
     fn partial_keyword_override<'a>(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         arguments: &'a CallArguments<'_, 'db>,
         signature: &Signature<'db>,
     ) -> Option<(&'a str, Type<'db>)> {
@@ -12149,7 +12150,7 @@ impl<'db> UnionDiagnosticContext<'db> {
         }
     }
 
-    fn message(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> &str {
+    fn message(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> &str {
         self.message.get_or_init(|| {
             format!(
                 "Attempted to call union type `{}`",
@@ -12174,7 +12175,7 @@ enum CompoundDiagnostic<'a, 'db> {
 
 impl<'db> CompoundDiagnostic<'_, 'db> {
     /// Describe the failing member first, then the enclosing intersection and union, if any.
-    fn add_context(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>, diag: &mut Diagnostic) {
+    fn add_context(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>, diag: &mut Diagnostic) {
         let union = match *self {
             Self::UnionVariant { variant, union } => {
                 diag.info(format_args!(
@@ -12222,7 +12223,7 @@ struct MatchingOverloadLiteral<'db> {
 
 impl<'db> MatchingOverloadLiteral<'db> {
     /// Returns the [`OverloadLiteral`] representing this matching overload.
-    fn get(&self, db: &'db dyn Db) -> Option<OverloadLiteral<'db>> {
+    fn get(&self, db: &'db QueryDb) -> Option<OverloadLiteral<'db>> {
         let (overloads, _) = self.function.overloads_and_implementation(db);
 
         // TODO: This should actually be safe to index directly but isn't so as of this writing.
@@ -12238,7 +12239,7 @@ impl<'db> MatchingOverloadLiteral<'db> {
     /// source overload-definition index.
     fn candidate_overloads(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> impl Iterator<Item = (usize, OverloadLiteral<'db>)> + '_ {
         let (overloads, _) = self.function.overloads_and_implementation(db);
         self.candidate_indexes.iter().filter_map(|&index| {
@@ -12288,7 +12289,7 @@ const STRUCT_FORMAT_MAX_REPETITION: usize = 32;
 /// Returns `None` if the format contains unsupported specifiers or
 /// repetition counts exceed the limit, indicating a fallback to `tuple[Unknown, ...]`.
 fn parse_struct_format<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     format_string: &str,
 ) -> Option<Vec<Type<'db>>> {
@@ -12372,7 +12373,7 @@ struct ClassInfoValidator<'a, 'db> {
 }
 
 impl<'db> ClassInfoValidator<'_, 'db> {
-    fn validate(&self, db: &'db dyn Db, ty: Type<'db>) -> bool {
+    fn validate(&self, db: &'db QueryDb, ty: Type<'db>) -> bool {
         self.visitor
             .try_visit(
                 db,
@@ -12383,7 +12384,7 @@ impl<'db> ClassInfoValidator<'_, 'db> {
             .unwrap_or_else(|ty| self.validate_constructor(db, ty))
     }
 
-    fn validate_constructor(&self, db: &'db dyn Db, ty: Type<'db>) -> bool {
+    fn validate_constructor(&self, db: &'db QueryDb, ty: Type<'db>) -> bool {
         // A growing recursive application is valid if its constructor is valid
         // independently of its arguments. Keep formal parameters unspecialized.
         let ty =
@@ -12407,7 +12408,7 @@ impl<'db> ClassInfoValidator<'_, 'db> {
 
     fn validate_impl(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         ty: Type<'db>,
         mut validate: impl FnMut(Type<'db>) -> bool,
     ) -> bool {

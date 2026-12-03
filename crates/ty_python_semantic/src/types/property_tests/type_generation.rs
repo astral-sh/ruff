@@ -1,6 +1,6 @@
+use ruff_db::QueryDb;
 use std::debug_assert_matches;
 
-use crate::Db;
 use crate::place::{DefinedPlace, Place, builtins_symbol, global_symbol, known_module_symbol};
 use crate::types::enums::is_single_member_enum;
 use crate::types::known_instance::KnownInstanceType;
@@ -97,7 +97,7 @@ pub(crate) enum CallableParams {
 impl CallableParams {
     fn into_parameters<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Parameters<'db> {
         match self {
@@ -215,7 +215,7 @@ enum ParamKind {
 
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn create_bound_method<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     program: Program<'db>,
     function: Type<'db>,
     builtins_class: Type<'db>,
@@ -232,7 +232,7 @@ fn create_bound_method<'db>(
 impl Ty {
     pub(crate) fn into_type<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         match self {
@@ -360,7 +360,7 @@ impl Ty {
 }
 
 fn divergent<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     id_bits: u64,
     materialization: Option<MaterializationKind>,
@@ -375,7 +375,7 @@ fn divergent<'db>(
     }
 }
 
-fn newtype_instance<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, name: &str) -> Type<'db> {
+fn newtype_instance<'db>(db: &'db QueryDb, env: &ProgramEnvironment<'db>, name: &str) -> Type<'db> {
     let file = system_path_to_file(db, super::setup::PROPERTY_TEST_MODULE_PATH)
         .expect("Property-test module must exist");
     let file = ProgramFile::new(db, file, env.program(db));
@@ -418,7 +418,7 @@ pub(crate) struct FullyStaticTy(Ty);
 impl FullyStaticTy {
     pub(crate) fn into_type<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         let ty = self.0.into_type(db, env);
@@ -782,7 +782,7 @@ impl Arbitrary for FullyStaticTy {
 }
 
 pub(crate) fn intersection<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     tys: impl IntoIterator<Item = Type<'db>>,
 ) -> Type<'db> {
@@ -790,7 +790,7 @@ pub(crate) fn intersection<'db>(
 }
 
 pub(crate) fn union<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     tys: impl IntoIterator<Item = Type<'db>>,
 ) -> Type<'db> {

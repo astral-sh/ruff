@@ -1,4 +1,4 @@
-use crate::Db;
+use ruff_db::QueryDb;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::fmt::Display;
@@ -160,7 +160,11 @@ impl<'a, 'db> CallArgument<'a, 'db> {
         }
     }
 
-    fn expand(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> ArgumentExpansion<'a, 'db> {
+    fn expand(
+        &self,
+        db: &'db QueryDb,
+        env: &ProgramEnvironment<'db>,
+    ) -> ArgumentExpansion<'a, 'db> {
         Some(match self {
             Self::Variadic(argument) => argument
                 .expand(db, env)?
@@ -212,7 +216,7 @@ impl<'db> VariadicArgument<'db> {
 
     pub(crate) fn sequence(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Cow<'_, TupleSpec<'db>>> {
         Some(match self {
@@ -231,7 +235,7 @@ impl<'db> VariadicArgument<'db> {
     /// Returns `None` if any member has fewer than `consumed` fixed leading elements.
     pub(super) fn without_prefix(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         consumed: usize,
     ) -> Option<Self> {
@@ -258,7 +262,7 @@ impl<'db> VariadicArgument<'db> {
         Some(Self::Type(CallArgumentTypes::new(Some(ty))))
     }
 
-    fn is_fixed_sequence(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn is_fixed_sequence(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         match self {
             Self::Type(_) => self
                 .source_type()
@@ -268,7 +272,7 @@ impl<'db> VariadicArgument<'db> {
         }
     }
 
-    fn expand(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Vec<Self>> {
+    fn expand(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Option<Vec<Self>> {
         Some(match self {
             Self::Type(_) => expand_type(db, env, self.source_type()?)?
                 .into_iter()
@@ -288,7 +292,7 @@ impl<'db> VariadicArgument<'db> {
 
     pub(crate) fn matching(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         preserve_union_alternatives: bool,
     ) -> VariadicArgumentMatch<'db> {
@@ -422,7 +426,7 @@ impl<'db> KeywordArgument<'db> {
             .filter_map(|(name, key)| key.is_required.then_some(name))
     }
 
-    fn expand(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Vec<Self>> {
+    fn expand(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Option<Vec<Self>> {
         Some(match self {
             Self::Type(_) => expand_type(db, env, self.source_type()?)?
                 .into_iter()
@@ -452,7 +456,7 @@ impl<'db> KeywordArgument<'db> {
 
     pub(crate) fn unpack(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<UnpackedKeywords<'db>> {
         if let Self::Known { keywords, .. } = self {
@@ -467,7 +471,7 @@ impl<'db> KeywordArgument<'db> {
 
     pub(crate) fn value_type(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: Option<&str>,
     ) -> Type<'db> {
@@ -851,7 +855,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
     /// to synthesize a precise partial signature.
     pub(crate) fn functools_partial_bound_arguments(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<(Self, bool)> {
         let bound_call_arguments = self.start_from(1);
@@ -883,7 +887,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
     /// Prepares lazy argument type expansions for overload resolution.
     pub(super) fn expansions<'s>(
         &'s self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'s ProgramEnvironment<'db>,
     ) -> CallArgumentExpansions<'s, 'a, 'db> {
         CallArgumentExpansions {
@@ -896,12 +900,12 @@ impl<'a, 'db> CallArguments<'a, 'db> {
 
     pub(super) fn display<'env>(
         &'env self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'env ProgramEnvironment<'db>,
     ) -> impl Display + 'env {
         struct DisplayCallArgumentTypes<'env, 'a, 'db> {
             types: &'a CallArgumentTypes<'db>,
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             env: &'env ProgramEnvironment<'db>,
         }
 
@@ -959,7 +963,7 @@ type ArgumentExpansion<'a, 'db> = Option<Vec<CallArgument<'a, 'db>>>;
 /// Shares each argument's type expansion between overload checks and argument list expansion.
 pub(super) struct CallArgumentExpansions<'s, 'a, 'db> {
     arguments: &'s CallArguments<'a, 'db>,
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &'s ProgramEnvironment<'db>,
     types: OnceCell<Box<[OnceCell<ArgumentExpansion<'a, 'db>>]>>,
 }

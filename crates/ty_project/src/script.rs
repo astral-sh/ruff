@@ -1,5 +1,6 @@
 use pep440_rs::VersionSpecifiers;
 use ruff_db::Db as SourceDb;
+use ruff_db::QueryDb;
 use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, Severity, Span, SubDiagnostic, SubDiagnosticSeverity,
 };
@@ -11,6 +12,7 @@ use ruff_text_size::{Ranged, TextRange};
 use serde::Deserialize;
 use ty_combine::Combine;
 use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, UseDefaultStrategy};
+use ty_python_semantic::Db as _;
 use ty_python_semantic::PythonVersionWithSource;
 use ty_python_semantic::dependency::DependencyMetadata;
 
@@ -53,7 +55,7 @@ pub(crate) struct Script<'db> {
 #[salsa::tracked]
 impl<'db> Script<'db> {
     /// Returns the script for `file` without creating a second Salsa memo for ordinary files.
-    pub(crate) fn for_file(db: &'db dyn Db, file: File) -> Option<Self> {
+    pub(crate) fn for_file(db: &'db QueryDb, file: File) -> Option<Self> {
         // Most files are not scripts. Check the existing tag query first so ordinary files
         // do not also allocate a tracked `script` memo just to cache another `None`.
         script_tag(db, file)?;
@@ -65,7 +67,7 @@ impl<'db> Script<'db> {
     #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
     pub(crate) fn dependency_metadata(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> Result<Option<Box<DependencyMetadata>>, DependencyMetadataError> {
         if !self.has_valid_settings(db) {
             return Ok(None);
@@ -86,7 +88,7 @@ impl get_size2::GetSize for Script<'_> {}
 
 /// Resolve the `Script` for `file` if it has a PEP 723 metadata block or `None` otherwise.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
+pub(crate) fn script(db: &QueryDb, file: File) -> Option<Script<'_>> {
     // Ordinary files must not depend on project membership.
     let tag = script_tag(db, file)?;
     if !crate::is_project_file(db, file) {
@@ -217,7 +219,7 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
 /// when they don't trust the configuration. A script with its own `[tool.ty]` table uses
 /// that table for `project-manager.script`. Otherwise, it inherits the project settings,
 /// including user configuration.
-pub(crate) fn use_uv_for_script(db: &dyn Db, file: File) -> bool {
+pub(crate) fn use_uv_for_script(db: &QueryDb, file: File) -> bool {
     let project = db.project().metadata(db);
     if let Some(enabled) = project.script_uv_override() {
         return enabled;
@@ -234,7 +236,7 @@ pub(crate) fn use_uv_for_script(db: &dyn Db, file: File) -> bool {
 ///
 /// Callers can read these unmerged options before indexing the project.
 /// User configuration, LSP, CLI etc. have not been applied.
-pub(crate) fn inline_script_options(db: &dyn Db, file: File) -> Option<&Options> {
+pub(crate) fn inline_script_options(db: &QueryDb, file: File) -> Option<&Options> {
     // Check the tag first so ordinary files skip the project lookup and avoid caching
     // a second `None` in `script_metadata`.
     script_tag(db, file)?;
@@ -250,7 +252,7 @@ pub(crate) fn inline_script_options(db: &dyn Db, file: File) -> Option<&Options>
 ///
 /// Most files have no script tag. Boxing keeps the cached result compact when it is `None`.
 #[salsa::tracked(returns(as_deref))]
-pub fn script_tag(db: &dyn SourceDb, file: File) -> Option<Box<ScriptTag>> {
+pub fn script_tag(db: &QueryDb, file: File) -> Option<Box<ScriptTag>> {
     let path = file.path(db);
     if path.is_vendored_path() {
         return None;
@@ -268,7 +270,7 @@ pub fn script_tag(db: &dyn SourceDb, file: File) -> Option<Box<ScriptTag>> {
 /// Parses a script's inline metadata. Edits that move an option must invalidate its diagnostic
 /// spans even when the option's value compares equal.
 #[salsa::tracked(returns(as_deref), no_eq, heap_size=ruff_memory_usage::heap_size)]
-fn script_metadata(db: &dyn Db, file: File) -> Option<Box<Result<ScriptMetadata, Diagnostic>>> {
+fn script_metadata(db: &QueryDb, file: File) -> Option<Box<Result<ScriptMetadata, Diagnostic>>> {
     let tag = script_tag(db, file)?;
 
     let result = {
@@ -316,7 +318,7 @@ fn merge_script_options(project_metadata: &ProjectMetadata, base_options: &Optio
 }
 
 fn resolve_script_program_settings(
-    db: &dyn Db,
+    db: &QueryDb,
     options: &Options,
     context: OptionsContext<'_>,
     project_name: &str,

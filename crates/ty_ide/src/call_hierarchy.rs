@@ -11,8 +11,9 @@
 pub(crate) mod incoming_calls;
 pub(crate) mod outgoing_calls;
 
+use crate::SymbolKind;
 use crate::goto::{GotoTarget, find_goto_target};
-use crate::{Db, SymbolKind};
+use ruff_db::QueryDb;
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::find_node::CoveringNode;
@@ -33,7 +34,7 @@ use ty_python_semantic::{ImportAliasResolution, ResolvedDefinition, SemanticMode
 /// of an overloaded function yields one item per overload candidate, while the
 /// cursor on a specific `@overload def` yields just that one.
 pub fn prepare_call_hierarchy(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<Vec<CallHierarchyItem>> {
@@ -87,7 +88,7 @@ impl CallHierarchyItem {
     /// is read directly from it instead of going through `def.name(db)`, which
     /// would re-load the module internally.
     fn from_definition(
-        db: &dyn Db,
+        db: &QueryDb,
         resolved: &ResolvedDefinition<'_>,
         module: &ruff_db::parsed::ParsedModuleRef,
     ) -> Option<CallHierarchyItem> {
@@ -118,7 +119,7 @@ impl CallHierarchyItem {
     }
 }
 
-fn module_detail(db: &dyn Db, file: ResolverFile<'_>) -> Option<String> {
+fn module_detail(db: &QueryDb, file: ResolverFile<'_>) -> Option<String> {
     ty_module_resolver::file_to_module(db, file).map(|module| module.name(db).to_string())
 }
 

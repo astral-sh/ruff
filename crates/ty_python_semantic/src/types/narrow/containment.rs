@@ -1,6 +1,6 @@
-use crate::Db;
 use crate::ProgramEnvironment;
 use crate::types::{ClassBase, IntersectionBuilder, KnownClass, Type, UnionBuilder};
+use ruff_db::QueryDb;
 
 enum ContainmentBehavior<'db> {
     /// Membership compares against the elements yielded by the wrapped type. Callers use
@@ -14,7 +14,7 @@ enum ContainmentBehavior<'db> {
 
 /// Return the containment behavior known for this type.
 fn containment_behavior<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> ContainmentBehavior<'db> {
@@ -140,7 +140,7 @@ fn containment_behavior<'db>(
 
 /// Return the type whose iterated elements may satisfy membership for `ty`.
 pub(super) fn elements_of<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<Type<'db>> {
@@ -155,7 +155,7 @@ const MAX_STRING_MEMBERSHIP_EXCLUSIONS: usize = 128;
 
 /// Narrow membership in a known string literal using substring semantics.
 pub(super) fn narrow_string_membership<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     lhs_ty: Type<'db>,
     haystack: &str,

@@ -1,6 +1,6 @@
-use crate::Db;
 use crate::goto::find_goto_target;
 use rayon::prelude::*;
+use ruff_db::QueryDb;
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::name::Name;
@@ -30,7 +30,7 @@ pub struct TypeHierarchyItem {
 ///
 /// Returns `None` if the position is not on a class definition or class reference.
 pub fn prepare_type_hierarchy(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<TypeHierarchyItem> {
@@ -46,7 +46,7 @@ pub fn prepare_type_hierarchy(
 
 /// Get the supertypes (base classes) of a type hierarchy item.
 pub fn type_hierarchy_supertypes(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Vec<TypeHierarchyItem> {
@@ -64,7 +64,7 @@ pub fn type_hierarchy_supertypes(
 ///
 /// This scans all available modules and can be expensive in large projects.
 pub fn type_hierarchy_subtypes(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Vec<TypeHierarchyItem> {
@@ -90,7 +90,7 @@ pub fn type_hierarchy_subtypes(
 /// If a symbol could not be found at the given offset or its type could
 /// not be inferred, `None` is returned.
 fn resolve_type_at<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
     offset: TextSize,
 ) -> Option<Type<'db>> {
@@ -102,7 +102,7 @@ fn resolve_type_at<'db>(
 }
 
 fn type_hierarchy_class_to_item<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: TypeHierarchyClass<'db>,
 ) -> TypeHierarchyItem {
     let detail = ty_module_resolver::file_to_module(db, class.file)
@@ -709,7 +709,7 @@ Public = _Internal
         ");
     }
 
-    fn snapshot(db: &dyn Db, items: &[TypeHierarchyItem]) -> String {
+    fn snapshot(db: &ruff_db::QueryDb, items: &[TypeHierarchyItem]) -> String {
         items
             .iter()
             .map(|item| {

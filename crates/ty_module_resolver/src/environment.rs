@@ -1,7 +1,8 @@
+use ruff_db::QueryDb;
 use ruff_db::files::File;
 use ruff_python_ast::PythonVersion;
 
-use crate::{Db, ModuleResolveMode, SearchPaths, search_paths};
+use crate::{ModuleResolveMode, SearchPaths, search_paths};
 
 /// The Python version and search paths used to resolve modules.
 #[salsa::interned(debug, heap_size = ruff_memory_usage::heap_size)]
@@ -18,7 +19,7 @@ impl get_size2::GetSize for ResolverEnvironment<'_> {}
 impl<'db> ResolverEnvironment<'db> {
     pub fn display_search_paths(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         mode: ModuleResolveMode,
     ) -> impl std::fmt::Display {
         std::fmt::from_fn(move |f| {

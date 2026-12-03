@@ -18,6 +18,7 @@ ignored = ["ruff_macros"]
 doctest = false
 
 [dependencies]
+ref-cast = { workspace = true }
 mdtest = { workspace = true }
 ruff_db = { workspace = true, features = ["os", "testing"] }
 ruff_diagnostics = { workspace = true }

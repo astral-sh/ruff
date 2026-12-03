@@ -1,5 +1,6 @@
 use compact_str::{CompactString, ToCompactString};
 use itertools::Itertools;
+use ruff_db::QueryDb;
 use ruff_diagnostics::{Edit, Fix};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -120,7 +121,7 @@ use crate::types::variance::{VarianceInferable, VarianceTerm};
 use crate::types::visitor::{
     any_over_type, any_over_type_including_alias_arguments, dynamic_content,
 };
-use crate::{Db, FxOrderSet, HasType, NameKind, Program, SemanticModel};
+use crate::{FxOrderSet, HasType, NameKind, Program, SemanticModel};
 pub(crate) use class::{ClassLiteral, ClassType, GenericAlias, StaticClassLiteral};
 pub use class::{KnownClass, MethodDecorator, SlotDescriptorType};
 use instance::Protocol;
@@ -199,7 +200,7 @@ pub(crate) mod definition_resolution;
 mod property_tests;
 mod subscript;
 
-pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
+pub fn check_types(db: &QueryDb, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     let source_file = file.file(db);
     let _span = tracing::trace_span!("check_types", ?source_file).entered();
     tracing::debug!("Checking file '{path}'", path = source_file.path(db));
@@ -282,7 +283,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
 }
 
 /// Infer the type of a binding.
-pub(crate) fn binding_type<'db>(db: &'db dyn Db, definition: Definition<'db>) -> Type<'db> {
+pub(crate) fn binding_type<'db>(db: &'db QueryDb, definition: Definition<'db>) -> Type<'db> {
     let inference = infer_definition_types(db, definition);
     inference.binding_type(definition)
 }
@@ -300,7 +301,7 @@ pub(crate) fn binding_type<'db>(db: &'db dyn Db, definition: Definition<'db>) ->
 /// _runtime_callback = callbacks[0]  # Runtime value.
 /// ```
 #[salsa::tracked(returns(copy))]
-pub(crate) fn may_exist_at_runtime<'db>(db: &'db dyn Db, definition: Definition<'db>) -> bool {
+pub(crate) fn may_exist_at_runtime<'db>(db: &'db QueryDb, definition: Definition<'db>) -> bool {
     let file = definition.program_file(db);
     let parsed = parsed_module(db, file.python_file(db));
     let module = parsed.load(db);
@@ -391,7 +392,7 @@ pub(crate) fn may_exist_at_runtime<'db>(db: &'db dyn Db, definition: Definition<
 
 /// Infer the type of a declaration, returning `Rejected` if it is not valid.
 pub(crate) fn inferred_declaration<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> InferredDeclaration<'db> {
     let inference = infer_definition_types(db, definition);
@@ -405,7 +406,7 @@ pub(crate) fn inferred_declaration<'db>(
 /// ## Panics
 /// If the expression is absent from the semantic index for the definition's file.
 fn definition_expression_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
     expression: &ast::Expr,
 ) -> Type<'db> {
@@ -434,7 +435,7 @@ fn factory_name_argument(arguments: &ast::Arguments) -> Option<&ast::Expr> {
     heap_size=ruff_memory_usage::heap_size,
 )]
 fn factory_name_literal<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> Option<StringLiteralType<'db>> {
     let assignment = definition.kind(db).as_unannotated_assignment()?;
@@ -450,7 +451,7 @@ fn factory_name_literal<'db>(
 /// but not the scope of nodes parsed from its contents: those nodes are absent from the semantic
 /// index. This helper lets the caller supply the enclosing annotation's scope for such nodes.
 fn definition_expression_type_in_scope<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
     expression: &ast::Expr,
     scope: ScopeId<'db>,
@@ -481,7 +482,7 @@ fn definition_expression_type_in_scope<'db>(
 ///
 /// Supports expressions that are evaluated within a type-params sub-scope.
 fn definition_expression_annotation<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
     expression: &ast::Expr,
 ) -> TypeAndQualifiers<'db> {
@@ -612,7 +613,7 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
         self
     }
 
-    fn project_meta_type(&self, db: &'db dyn Db, ty: Type<'db>) -> Type<'db> {
+    fn project_meta_type(&self, db: &'db QueryDb, ty: Type<'db>) -> Type<'db> {
         match self.recursion_context {
             Some(context) => ty.to_meta_type_with_recursion(db, self.env, context),
             None => ty.to_meta_type(db, self.env),
@@ -626,7 +627,7 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
 
     fn visit(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         ty: Type<'db>,
         type_mapping: &TypeMapping<'_, 'db>,
         func: impl FnOnce() -> Type<'db>,
@@ -718,7 +719,7 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
 
     fn is_equivalent_to_materialization(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         left: Type<'db>,
         right: Type<'db>,
     ) -> bool {
@@ -758,13 +759,13 @@ struct VisitSpecialization;
 impl<'db> HasIdentity<'db> for (Type<'db>, TypeVarVariance) {
     type Id = (TypeIdentity<'db>, TypeVarVariance);
 
-    fn may_share_identity(&self, db: &'db dyn Db, other: &Self) -> bool {
+    fn may_share_identity(&self, db: &'db QueryDb, other: &Self) -> bool {
         let (self_ty, self_variance) = self;
         let (other_ty, other_variance) = other;
         self_variance == other_variance && self_ty.may_share_type_identity(db, *other_ty)
     }
 
-    fn to_identity(&self, db: &'db dyn Db) -> Self::Id {
+    fn to_identity(&self, db: &'db QueryDb) -> Self::Id {
         let (ty, variance) = self;
         (ty.to_type_identity(db), *variance)
     }
@@ -782,7 +783,7 @@ pub enum TypingModule {
 impl TypingModule {
     /// Return the module for a `TypedDict` special form, including a union of the special forms
     /// exported by `typing` and `typing_extensions`.
-    fn from_typed_dict_type<'db>(db: &'db dyn Db, ty: Type<'db>) -> Option<Self> {
+    fn from_typed_dict_type<'db>(db: &'db QueryDb, ty: Type<'db>) -> Option<Self> {
         match ty {
             Type::SpecialForm(SpecialFormType::TypedDict(module)) => Some(module),
             Type::Union(union) => {
@@ -893,7 +894,7 @@ impl get_size2::GetSize for DescriptorGetCallContext<'_> {}
 
 impl<'db> DescriptorGetCallContext<'db> {
     /// Reconstructs the implicit call and returns its error if the call is still invalid.
-    fn into_error(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<CallError<'db>> {
+    fn into_error(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Option<CallError<'db>> {
         let descriptor_type = self.descriptor_type(db);
         let instance = self.instance(db).unwrap_or_else(|| Type::none(db, env));
         let owner = self.owner(db);
@@ -1082,7 +1083,7 @@ impl<'db> MemberLookupError<'db> {
     /// Recreates a failed module `__getattr__` call without caching its call bindings.
     fn module_getattr_call_failure(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<CallError<'db>> {
         let MemberLookupErrorKind::ModuleGetAttr { callable, name } = self.kind(db) else {
@@ -1136,7 +1137,7 @@ struct PropertyDeprecations<'db> {
 impl get_size2::GetSize for PropertyDeprecations<'_> {}
 
 impl<'db> PropertyDeprecations<'db> {
-    fn functions(self, db: &'db dyn Db, access: ast::ExprContext) -> &'db [OverloadLiteral<'db>] {
+    fn functions(self, db: &'db QueryDb, access: ast::ExprContext) -> &'db [OverloadLiteral<'db>] {
         match access {
             ast::ExprContext::Load => self.getters(db),
             ast::ExprContext::Store => self.setters(db),
@@ -1145,22 +1146,22 @@ impl<'db> PropertyDeprecations<'db> {
         }
     }
 
-    fn getters_only(self, db: &'db dyn Db) -> Self {
+    fn getters_only(self, db: &'db QueryDb) -> Self {
         Self::new(db, self.getters(db), [].as_slice(), [].as_slice())
     }
 
     /// Retain either alternative's deprecations: a union can invoke either accessor.
-    fn union(self, db: &'db dyn Db, other: Self) -> Self {
+    fn union(self, db: &'db QueryDb, other: Self) -> Self {
         self.combine(db, other, false)
     }
 
     /// Retain deprecations only for access kinds deprecated in both alternatives. A
     /// non-deprecated getter can suppress read warnings without suppressing write warnings.
-    fn intersection(self, db: &'db dyn Db, other: Self) -> Self {
+    fn intersection(self, db: &'db QueryDb, other: Self) -> Self {
         self.combine(db, other, true)
     }
 
-    fn combine(self, db: &'db dyn Db, other: Self, intersection: bool) -> Self {
+    fn combine(self, db: &'db QueryDb, other: Self, intersection: bool) -> Self {
         let combine = |left: &[OverloadLiteral<'db>], right: &[OverloadLiteral<'db>]| {
             if intersection && (left.is_empty() || right.is_empty()) {
                 Box::<[_]>::default()
@@ -1178,14 +1179,14 @@ impl<'db> PropertyDeprecations<'db> {
 }
 
 impl<'db> ResolvedMember<'db> {
-    fn member(self, db: &'db dyn Db) -> PlaceAndQualifiers<'db> {
+    fn member(self, db: &'db QueryDb) -> PlaceAndQualifiers<'db> {
         match self {
             Self::Plain(member) => member,
             Self::WithDeprecations(member) => member.member(db),
         }
     }
 
-    fn deprecated_properties(self, db: &'db dyn Db) -> Option<PropertyDeprecations<'db>> {
+    fn deprecated_properties(self, db: &'db QueryDb) -> Option<PropertyDeprecations<'db>> {
         match self {
             Self::WithDeprecations(member) => Some(member.properties(db)),
             Self::Plain(_) => None,
@@ -1193,7 +1194,7 @@ impl<'db> ResolvedMember<'db> {
     }
 
     fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         member: PlaceAndQualifiers<'db>,
         properties: Option<PropertyDeprecations<'db>>,
     ) -> Self {
@@ -1206,7 +1207,7 @@ impl<'db> ResolvedMember<'db> {
     }
 
     /// Transform the member's value type without changing its property accessor deprecations.
-    fn map_type(self, db: &'db dyn Db, f: impl FnOnce(Type<'db>) -> Type<'db>) -> Self {
+    fn map_type(self, db: &'db QueryDb, f: impl FnOnce(Type<'db>) -> Type<'db>) -> Self {
         Self::new(
             db,
             self.member(db).map_type(f),
@@ -1218,7 +1219,7 @@ impl<'db> ResolvedMember<'db> {
 /// Combine accessor deprecations from alternative lookup paths. A non-deprecated path (`None`)
 /// does not suppress deprecations from another possible path.
 fn union_deprecated_properties<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     left: Option<PropertyDeprecations<'db>>,
     right: Option<PropertyDeprecations<'db>>,
 ) -> Option<PropertyDeprecations<'db>> {
@@ -1229,7 +1230,7 @@ fn union_deprecated_properties<'db>(
 }
 
 fn member_lookup_result<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     member: PlaceAndQualifiers<'db>,
     error: Option<MemberLookupErrorKind<'db>>,
     properties: Option<PropertyDeprecations<'db>>,
@@ -1242,7 +1243,7 @@ fn member_lookup_result<'db>(
 }
 
 fn map_member_lookup_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     result: MemberLookupResult<'db>,
     f: impl FnOnce(Type<'db>) -> Type<'db>,
 ) -> MemberLookupResult<'db> {
@@ -1259,7 +1260,7 @@ fn map_member_lookup_type<'db>(
 /// Callers pass each union alternative as `element`. If a receiver is provided, this function
 /// intersects it with `element` before looking up the member.
 fn lookup_member_on_union_element<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     element: Type<'db>,
     name: &str,
@@ -1271,7 +1272,7 @@ fn lookup_member_on_union_element<'db>(
 }
 
 fn distribute_member_lookup_over_bound_or_constraints<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     bound_or_constraints: TypeVarBoundOrConstraints<'db>,
     symbolic_receiver: Type<'db>,
@@ -1310,7 +1311,7 @@ fn distribute_member_lookup_over_bound_or_constraints<'db>(
 }
 
 fn member_lookup_or_fall_back_to<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     result: MemberLookupResult<'db>,
     fallback_fn: impl FnOnce() -> MemberLookupResult<'db>,
@@ -1347,7 +1348,7 @@ fn member_lookup_or_fall_back_to<'db>(
 }
 
 fn cycle_normalized_member_lookup<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     result: MemberLookupResult<'db>,
     previous: MemberLookupResult<'db>,
@@ -1605,7 +1606,7 @@ pub enum PropertyInstanceClass<'db> {
 }
 
 impl<'db> PropertyInstanceClass<'db> {
-    fn from_class(db: &'db dyn Db, class: ClassType<'db>) -> Self {
+    fn from_class(db: &'db QueryDb, class: ClassType<'db>) -> Self {
         match class.known(db) {
             Some(KnownClass::Property) => Self::Builtin,
             Some(KnownClass::EnumProperty) => Self::Enum,
@@ -1613,7 +1614,7 @@ impl<'db> PropertyInstanceClass<'db> {
         }
     }
 
-    fn to_class_literal(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn to_class_literal(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Self::Builtin => KnownClass::Property.to_class_literal(db, env),
             Self::Enum => KnownClass::EnumProperty.to_class_literal(db, env),
@@ -1621,7 +1622,7 @@ impl<'db> PropertyInstanceClass<'db> {
         }
     }
 
-    fn to_instance(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn to_instance(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Self::Builtin => KnownClass::Property.to_instance(db, env),
             Self::Enum => KnownClass::EnumProperty.to_instance(db, env),
@@ -1632,7 +1633,7 @@ impl<'db> PropertyInstanceClass<'db> {
 
 /// Identifies the actual implementation, rather than a method with the same name on a subclass.
 fn is_property_method<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     function: FunctionType<'db>,
 ) -> bool {
@@ -1659,7 +1660,7 @@ fn is_property_method<'db>(
 
 /// Recognizes inherited property descriptor methods without replacing subclass overrides.
 fn property_wrapper_descriptor<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     name: &str,
     member: Type<'db>,
@@ -1707,7 +1708,7 @@ pub struct PropertyInstanceType<'db> {
 }
 
 fn walk_property_instance_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     property: PropertyInstanceType<'db>,
     visitor: &V,
 ) {
@@ -1730,7 +1731,7 @@ impl get_size2::GetSize for PropertyInstanceType<'_> {}
 
 impl<'db> PropertyInstanceType<'db> {
     fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         getter: Option<Type<'db>>,
         setter: Option<Type<'db>>,
         deleter: Option<Type<'db>>,
@@ -1746,7 +1747,7 @@ impl<'db> PropertyInstanceType<'db> {
     }
 
     fn new_with_class(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         class: ClassType<'db>,
         getter: Option<Type<'db>>,
         setter: Option<Type<'db>>,
@@ -1764,7 +1765,7 @@ impl<'db> PropertyInstanceType<'db> {
 
     fn with_accessors(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         getter: Option<Type<'db>>,
         setter: Option<Type<'db>>,
         deleter: Option<Type<'db>>,
@@ -1788,7 +1789,7 @@ impl<'db> PropertyInstanceType<'db> {
     /// Records the source of an accessor supplied by a method decorator.
     fn with_accessor_definition(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         decorator: Type<'db>,
         accessor: Type<'db>,
         definition: Definition<'db>,
@@ -1824,7 +1825,7 @@ impl<'db> PropertyInstanceType<'db> {
     /// Pairs retained accessor types with their source methods, independently of decorators.
     fn accessors_with_functions(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> impl Iterator<Item = (Type<'db>, FunctionType<'db>)> {
         let definitions = self.accessor_definitions(db);
         [
@@ -1844,7 +1845,7 @@ impl<'db> PropertyInstanceType<'db> {
         })
     }
 
-    fn instance_fallback(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn instance_fallback(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.instance_class(db).to_instance(db, env)
     }
 
@@ -1853,7 +1854,7 @@ impl<'db> PropertyInstanceType<'db> {
     /// return type or report an error.
     fn try_builtin_get(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         instance: Type<'db>,
         owner: Type<'db>,
@@ -1887,7 +1888,7 @@ impl<'db> PropertyInstanceType<'db> {
     /// the implementation's definition.
     pub fn accessor_role(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         def: Definition<'db>,
     ) -> Option<PropertyAccessorRole> {
         let slot_matches = |accessor: Option<Type<'db>>| -> bool {
@@ -1912,7 +1913,7 @@ impl<'db> PropertyInstanceType<'db> {
 
     fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1944,7 +1945,7 @@ impl<'db> PropertyInstanceType<'db> {
 
     fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -1991,7 +1992,7 @@ impl<'db> PropertyInstanceType<'db> {
 
     fn find_legacy_typevars_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -2098,11 +2099,11 @@ pub struct DataclassParams<'db> {
 impl get_size2::GetSize for DataclassParams<'_> {}
 
 impl<'db> DataclassParams<'db> {
-    fn default_params(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+    fn default_params(db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Self {
         Self::from_flags(db, env, DataclassFlags::default())
     }
 
-    fn from_flags(db: &'db dyn Db, env: &ProgramEnvironment<'db>, flags: DataclassFlags) -> Self {
+    fn from_flags(db: &'db QueryDb, env: &ProgramEnvironment<'db>, flags: DataclassFlags) -> Self {
         let dataclasses_field = known_module_symbol(db, env, KnownModule::Dataclasses, "field")
             .place
             .ignore_possibly_undefined()
@@ -2111,7 +2112,7 @@ impl<'db> DataclassParams<'db> {
         Self::new(db, flags, [dataclasses_field].as_slice())
     }
 
-    fn from_transformer_params(db: &'db dyn Db, params: DataclassTransformerParams<'db>) -> Self {
+    fn from_transformer_params(db: &'db QueryDb, params: DataclassTransformerParams<'db>) -> Self {
         Self::new(
             db,
             DataclassFlags::from(params.flags(db)),
@@ -2121,7 +2122,7 @@ impl<'db> DataclassParams<'db> {
 
     fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -2134,7 +2135,7 @@ impl<'db> DataclassParams<'db> {
 }
 
 fn normalize_field_specifiers<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     field_specifiers: &[Type<'db>],
     div: Type<'db>,
@@ -2297,7 +2298,7 @@ impl<'db> ParamSpecValue<'db> {
     /// Maps captured parameter lists and `ParamSpec` references, retaining their intersection.
     fn try_map(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut impl FnMut(Self) -> Option<Type<'db>>,
     ) -> Option<Type<'db>> {
@@ -2316,7 +2317,11 @@ impl<'db> ParamSpecValue<'db> {
     }
 
     /// Reifies captured parameter lists as callables for argument matching and checking.
-    fn to_callable_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
+    fn to_callable_type(
+        self,
+        db: &'db QueryDb,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<Type<'db>> {
         match self {
             Self::Callable(callable) => Some(Type::Callable(callable.into_regular(db))),
             Self::ParamSpec(paramspec) => Some(Type::Callable(CallableType::single(
@@ -2443,7 +2448,7 @@ impl get_size2::GetSize for TypePair<'_> {}
 
 /// Helper for `recursive_type_normalized_impl` for `TypeGuardLike` types.
 fn recursive_type_normalize_type_guard_like<'db, T: TypeGuardLike<'db>>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     guard: T,
     div: Type<'db>,
@@ -2498,7 +2503,7 @@ impl<'db> GeneratorTypes<'db> {
     /// Apply a generator's materialization with the variance of each operation.
     fn materialize(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         kind: MaterializationKind,
     ) -> Self {
@@ -2513,7 +2518,7 @@ impl<'db> GeneratorTypes<'db> {
     }
 }
 
-fn object_type_form(db: &dyn Db) -> Type<'_> {
+fn object_type_form(db: &QueryDb) -> Type<'_> {
     TypeFormType::from_type_expression(db, Type::object())
 }
 
@@ -2542,7 +2547,7 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
     /// Propagate divergence through nested constructors and keep the outermost one.
     fn normalize_argument(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         ty: Type<'db>,
         parent_is_nested: bool,
     ) -> Option<Type<'db>> {
@@ -2660,7 +2665,7 @@ impl<'db> Type<'db> {
     /// signatures and can find `Any` inside already-materialized types such as `Top[list[Any]]`.
     /// Callers that need to determine whether top and bottom materializations differ should compare
     /// those materializations directly.
-    fn is_fully_static(self, db: &'db dyn Db, env: &ProgramEnvironment) -> bool {
+    fn is_fully_static(self, db: &'db QueryDb, env: &ProgramEnvironment) -> bool {
         dynamic_content(db, env, self).is_absent()
     }
 
@@ -2695,7 +2700,7 @@ impl<'db> Type<'db> {
     }
 
     /// Returns `true` if this type contains a `Self` type variable.
-    fn contains_self(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn contains_self(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         if let Type::NominalInstance(instance) = self
             && !instance.is_definition_generic(db)
         {
@@ -2713,7 +2718,7 @@ impl<'db> Type<'db> {
     ///
     /// `FunctionLiteral`, `BoundMethod`, and function-like `Callable` types return `false`
     /// because their `Self` binding is deferred to call time via the signature binding path.
-    fn supports_self_binding(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn supports_self_binding(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         match self {
             Type::FunctionLiteral(_) | Type::BoundMethod(_) | Type::KnownBoundMethod(_) => false,
             Type::Callable(callable) if callable.is_function_like(db) => false,
@@ -2731,7 +2736,7 @@ impl<'db> Type<'db> {
     /// attribute on `Child` (`lookup_ty`), we replace `Self` from `Child` or its bases with `Child & P`.
     fn bind_self_typevars_for_lookup(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         lookup_ty: Type<'db>,
         receiver: Type<'db>,
@@ -2764,7 +2769,7 @@ impl<'db> Type<'db> {
     /// callables) are skipped; see `supports_self_binding`.
     fn bind_self_typevars(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         self_type: Type<'db>,
     ) -> Self {
@@ -2792,7 +2797,7 @@ impl<'db> Type<'db> {
 
     pub(crate) fn cycle_normalized(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: Self,
         cycle: &salsa::Cycle,
@@ -2802,7 +2807,7 @@ impl<'db> Type<'db> {
 
     fn cycle_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous: Self,
         cycle: &salsa::Cycle,
@@ -2869,15 +2874,15 @@ impl<'db> Type<'db> {
         }
     }
 
-    pub fn is_none(&self, db: &'db dyn Db) -> bool {
+    pub fn is_none(&self, db: &'db QueryDb) -> bool {
         self.is_instance_of(db, KnownClass::NoneType)
     }
 
-    fn is_bool(&self, db: &'db dyn Db) -> bool {
+    fn is_bool(&self, db: &'db QueryDb) -> bool {
         self.is_instance_of(db, KnownClass::Bool)
     }
 
-    fn is_enum(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn is_enum(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         self.as_nominal_instance()
             .is_some_and(|instance| enum_metadata(db, instance.class_literal(db, env)).is_some())
     }
@@ -2891,7 +2896,7 @@ impl<'db> Type<'db> {
         matches!(self, Type::TypeAlias(_) | Type::Recursive(_))
     }
 
-    pub fn is_notimplemented(&self, db: &'db dyn Db) -> bool {
+    pub fn is_notimplemented(&self, db: &'db QueryDb) -> bool {
         self.is_instance_of(db, KnownClass::NotImplementedType)
     }
 
@@ -2916,7 +2921,7 @@ impl<'db> Type<'db> {
     ///
     /// For example, whereas `<class 'list'>` is a generic type, `<class 'list[int]'>`
     /// is a specialization of that type.
-    fn is_specialized_generic(self, db: &'db dyn Db) -> bool {
+    fn is_specialized_generic(self, db: &'db QueryDb) -> bool {
         match self {
             Type::Union(union) => union
                 .elements(db)
@@ -2969,7 +2974,7 @@ impl<'db> Type<'db> {
     /// Currently checks for instances of `types.CoroutineType` (returned by `async def` calls).
     /// Unions are considered awaitable only if every element is awaitable.
     /// Intersections are considered awaitable if any positive element is awaitable.
-    fn is_awaitable(self, db: &'db dyn Db) -> bool {
+    fn is_awaitable(self, db: &'db QueryDb) -> bool {
         match self {
             Type::NominalInstance(instance) => {
                 matches!(instance.known_class(db), Some(KnownClass::CoroutineType))
@@ -2989,7 +2994,7 @@ impl<'db> Type<'db> {
     }
 
     /// Is a value of this type only usable in typing contexts?
-    pub fn is_type_check_only(&self, db: &'db dyn Db) -> bool {
+    pub fn is_type_check_only(&self, db: &'db QueryDb) -> bool {
         match self {
             Type::ClassLiteral(class_literal) => class_literal.type_check_only(db),
             Type::FunctionLiteral(f) => {
@@ -3000,7 +3005,7 @@ impl<'db> Type<'db> {
     }
 
     /// Returns whether this type is marked as deprecated via `@warnings.deprecated`.
-    pub fn is_deprecated(&self, db: &'db dyn Db) -> bool {
+    pub fn is_deprecated(&self, db: &'db QueryDb) -> bool {
         match self {
             Type::FunctionLiteral(f) => f.implementation_deprecated(db).is_some(),
             Type::Callable(callable) => callable.deprecated(db).is_some(),
@@ -3012,7 +3017,7 @@ impl<'db> Type<'db> {
     /// If the type is a specialized instance of the given `KnownClass`, returns the specialization.
     fn known_specialization(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         known_class: KnownClass,
     ) -> Option<Specialization<'db>> {
@@ -3023,7 +3028,7 @@ impl<'db> Type<'db> {
     /// If the type is a specialized instance of the given class, returns the specialization.
     fn specialization_of(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         expected_class: StaticClassLiteral<'_>,
     ) -> Option<Specialization<'db>> {
@@ -3035,7 +3040,7 @@ impl<'db> Type<'db> {
     /// If this type is a class instance or class-backed `TypedDict`, returns its specialization.
     fn class_specialization(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<(StaticClassLiteral<'db>, Specialization<'db>)> {
         let class = match self {
@@ -3051,7 +3056,7 @@ impl<'db> Type<'db> {
     /// If this type is a class instance, returns its class.
     fn nominal_class(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<ClassType<'db>> {
         match self.resolve_type_alias(db) {
@@ -3084,7 +3089,7 @@ impl<'db> Type<'db> {
     ///
     /// This is the case for any type which may contain types in non-covariant position within it,
     /// e.g., nominal instances of a generic class, or callables.
-    fn may_prefer_declared_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn may_prefer_declared_type(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         self.class_specialization(db, env).is_some()
             || self.expand_eagerly(db, env).is_callable_type()
     }
@@ -3092,20 +3097,20 @@ impl<'db> Type<'db> {
     /// Returns the top materialization (or upper bound materialization) of this type, which is the
     /// most general form of the type that is fully static.
     #[must_use]
-    fn top_materialization(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn top_materialization(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         (*self).materialization(db, env, MaterializationKind::Top)
     }
 
     /// Returns the bottom materialization (or lower bound materialization) of this type, which is
     /// the most specific form of the type that is fully static.
     #[must_use]
-    fn bottom_materialization(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn bottom_materialization(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         (*self).materialization(db, env, MaterializationKind::Bottom)
     }
 
     fn materialization(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         materialization_kind: MaterializationKind,
     ) -> Type<'db> {
@@ -3145,7 +3150,7 @@ impl<'db> Type<'db> {
     )]
     fn cached_materialization(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         program: Program<'db>,
         materialization_kind: MaterializationKind,
     ) -> Type<'db> {
@@ -3159,7 +3164,7 @@ impl<'db> Type<'db> {
     /// For a subclass of `tuple[int, str]`, it will return the same tuple spec.
     fn tuple_instance_spec(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Cow<'db, TupleSpec<'db>>> {
         self.as_nominal_instance()
@@ -3178,7 +3183,7 @@ impl<'db> Type<'db> {
     /// But for a subclass of `tuple[int, str]`, it will return `None`.
     pub(crate) fn exact_tuple_instance_spec(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> Option<Cow<'db, TupleSpec<'db>>> {
         self.as_nominal_instance()
             .and_then(|instance| instance.own_tuple_spec(db))
@@ -3203,7 +3208,7 @@ impl<'db> Type<'db> {
     ///   `materialize_impl()`
     fn materialize(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         materialization_kind: MaterializationKind,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
@@ -3215,7 +3220,7 @@ impl<'db> Type<'db> {
         )
     }
 
-    fn has_dynamic(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn has_dynamic(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         any_over_type(db, env, self, false, |ty| ty.is_dynamic())
     }
 
@@ -3243,7 +3248,7 @@ impl<'db> Type<'db> {
 
     /// Resolve aliases and recursive binders at the outermost level.
     #[inline]
-    fn resolve_type_alias(self, db: &'db dyn Db) -> Type<'db> {
+    fn resolve_type_alias(self, db: &'db QueryDb) -> Type<'db> {
         match self {
             Type::TypeAlias(_) | Type::Recursive(_) | Type::RecursiveVar(_) => {
                 self.resolve_type_alias_chain(db)
@@ -3252,7 +3257,7 @@ impl<'db> Type<'db> {
         }
     }
 
-    fn resolve_type_alias_chain(self, db: &'db dyn Db) -> Type<'db> {
+    fn resolve_type_alias_chain(self, db: &'db QueryDb) -> Type<'db> {
         let mut ty = self;
         let mut seen = SmallVec::<[Type<'db>; 4]>::new();
         loop {
@@ -3279,7 +3284,7 @@ impl<'db> Type<'db> {
     /// Resolve outermost aliases and expand aliases that expose top-level union elements.
     ///
     /// Aliases nested inside non-union types remain unexpanded.
-    fn expand_top_level_aliases(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+    fn expand_top_level_aliases(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Self {
         match self.resolve_type_alias(db) {
             Type::Union(union) if union.has_aliases(db) => union.expand_aliases(db, env),
             ty => ty,
@@ -3292,7 +3297,7 @@ impl<'db> Type<'db> {
     /// object instead. Resolve aliases first so an alias of `object` cannot bypass that behavior.
     fn constructor_for_typevar_bound(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         let bound = self.resolve_type_alias(db);
@@ -3305,7 +3310,7 @@ impl<'db> Type<'db> {
 
     /// Returns `Some(UnionType)` if this type behaves like a union. Apart from explicit unions,
     /// this returns `Some` for `TypeAlias`es of unions and `NewType`s of `float` and `complex`.
-    fn as_union_like(self, db: &'db dyn Db) -> Option<UnionType<'db>> {
+    fn as_union_like(self, db: &'db QueryDb) -> Option<UnionType<'db>> {
         match self.resolve_type_alias(db) {
             Type::Union(union) => Some(union),
             Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db).as_union_like(db),
@@ -3327,7 +3332,7 @@ impl<'db> Type<'db> {
         }
     }
 
-    fn as_paramspec_value(self, db: &'db dyn Db) -> Option<ParamSpecValue<'db>> {
+    fn as_paramspec_value(self, db: &'db QueryDb) -> Option<ParamSpecValue<'db>> {
         match self {
             Self::Callable(callable) if callable.kind(db) == CallableTypeKind::ParamSpecValue => {
                 Some(ParamSpecValue::Callable(callable))
@@ -3402,7 +3407,7 @@ impl<'db> Type<'db> {
     /// Turn a class literal (`Type::ClassLiteral` or `Type::GenericAlias`) into a `ClassType`.
     /// Since a `ClassType` must be specialized, apply the default specialization to any
     /// unspecialized generic class literal.
-    fn to_class_type(self, db: &'db dyn Db) -> Option<ClassType<'db>> {
+    fn to_class_type(self, db: &'db QueryDb) -> Option<ClassType<'db>> {
         match self {
             Type::ClassLiteral(class_literal) => Some(class_literal.default_specialization(db)),
             Type::GenericAlias(alias) => Some(ClassType::Generic(alias)),
@@ -3415,7 +3420,7 @@ impl<'db> Type<'db> {
     }
 
     pub(crate) fn module_literal(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         importing_file: ProgramFile<'db>,
         submodule: Module<'db>,
     ) -> Self {
@@ -3450,7 +3455,7 @@ impl<'db> Type<'db> {
     /// Returns whether this is a "real" intersection type. (Negated types are represented by an
     /// intersection containing a single negative branch, which this method does _not_ consider a
     /// "real" intersection.)
-    fn is_nontrivial_intersection(self, db: &'db dyn Db) -> bool {
+    fn is_nontrivial_intersection(self, db: &'db QueryDb) -> bool {
         match self {
             Type::Intersection(intersection) => !intersection.is_simple_negation(db),
             _ => false,
@@ -3483,7 +3488,7 @@ impl<'db> Type<'db> {
     }
 
     /// Return the string literal after resolving outermost type aliases.
-    fn resolve_string_literal(self, db: &'db dyn Db) -> Option<StringLiteralType<'db>> {
+    fn resolve_string_literal(self, db: &'db QueryDb) -> Option<StringLiteralType<'db>> {
         self.resolve_type_alias(db).as_string_literal()
     }
 
@@ -3542,7 +3547,7 @@ impl<'db> Type<'db> {
     /// Detects types which are valid to appear inside a `Literal[…]` type annotation.
     fn is_literal_or_union_of_literals(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
         match self {
@@ -3566,7 +3571,7 @@ impl<'db> Type<'db> {
     }
 
     /// Create a promotable string literal.
-    pub(crate) fn string_literal<T>(db: &'db dyn Db, string: T) -> Self
+    pub(crate) fn string_literal<T>(db: &'db QueryDb, string: T) -> Self
     where
         T: salsa::Lookup<CompactString> + std::hash::Hash,
         CompactString: salsa::HashEqLike<T>,
@@ -3587,7 +3592,7 @@ impl<'db> Type<'db> {
     }
 
     /// Create a promotable single-character string literal.
-    fn single_char_string_literal(db: &'db dyn Db, c: char) -> Self {
+    fn single_char_string_literal(db: &'db QueryDb, c: char) -> Self {
         Self::LiteralValue(LiteralValueType::promotable(StringLiteralType::new(
             db,
             c.to_compact_string(),
@@ -3595,7 +3600,7 @@ impl<'db> Type<'db> {
     }
 
     /// Create a promotable bytes literal.
-    fn bytes_literal(db: &'db dyn Db, bytes: &[u8]) -> Self {
+    fn bytes_literal(db: &'db QueryDb, bytes: &[u8]) -> Self {
         Self::LiteralValue(LiteralValueType::promotable(BytesLiteralType::new(
             db, bytes,
         )))
@@ -3618,7 +3623,7 @@ impl<'db> Type<'db> {
     }
 
     #[must_use]
-    fn negate(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn negate(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         // Avoid invoking the `IntersectionBuilder` for negations that are trivial.
         //
         // We verify that this always produces the same result as
@@ -3681,13 +3686,13 @@ impl<'db> Type<'db> {
     }
 
     #[must_use]
-    fn negate_if(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>, yes: bool) -> Type<'db> {
+    fn negate_if(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>, yes: bool) -> Type<'db> {
         if yes { self.negate(db, env) } else { *self }
     }
 
     /// Return `true` if it is possible to spell an equivalent type to this one
     /// in user annotations without nonstandard extensions to the type system
-    fn is_spellable(&self, db: &'db dyn Db) -> bool {
+    fn is_spellable(&self, db: &'db QueryDb) -> bool {
         match self {
             Type::RecursiveVar(_) => {
                 unreachable!("semantic operation on an unbound recursive variable")
@@ -3738,7 +3743,7 @@ impl<'db> Type<'db> {
 
     /// Return `true` if `self` is a type that is suitable for displaying
     /// in a "Did you mean...?" hint message in diagnostics
-    fn is_hintable(&self, db: &'db dyn Db) -> bool {
+    fn is_hintable(&self, db: &'db QueryDb) -> bool {
         match self {
             Type::RecursiveVar(_) => {
                 unreachable!("semantic operation on an unbound recursive variable")
@@ -3820,7 +3825,7 @@ impl<'db> Type<'db> {
     /// Otherwise, returns the type unchanged.
     fn filter_union(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut f: impl FnMut(&Type<'db>) -> bool,
     ) -> Type<'db> {
@@ -3847,7 +3852,7 @@ impl<'db> Type<'db> {
     /// [`DiscardDisjointUnionElementsResult::Retained`].
     fn discard_disjoint_union_elements(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         inferable: TypeVarSet<'db>,
@@ -3870,7 +3875,7 @@ impl<'db> Type<'db> {
     /// is not a literal.
     fn literal_fallback_instance(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         // There are other literal types that could conceivable be included here: class literals
@@ -3892,7 +3897,7 @@ impl<'db> Type<'db> {
     /// Note that this function tries to promote literals to a more user-friendly form than their
     /// fallback instance type. For example, `def _() -> int` is promoted to `Callable[[], int]`,
     /// as opposed to `FunctionType`.
-    pub(crate) fn promote(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn promote(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.apply_type_mapping(
             db,
             env,
@@ -3909,7 +3914,7 @@ impl<'db> Type<'db> {
     /// have not necessarily undergone the promotion applied to literal elements during inference.
     fn promote_collection_element_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         allow_tuple_size_promotion: bool,
         unconstrained: bool,
@@ -3934,7 +3939,7 @@ impl<'db> Type<'db> {
     /// Promote a top-level singleton type (like `None`, `EllipsisType`) to `T | Unknown`.
     pub(crate) fn promote_singletons(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         self.promote_singletons_impl(db, env)
@@ -3945,7 +3950,7 @@ impl<'db> Type<'db> {
     /// This is intentionally separate from regular promotion. Applying it during collection
     /// inference would lose useful precision for local and module-level collections of class
     /// objects.
-    fn promote_class_literals(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn promote_class_literals(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.apply_type_mapping(
             db,
             env,
@@ -3960,7 +3965,7 @@ impl<'db> Type<'db> {
     /// `list[None | Unknown]` rather than `list[None]`.
     fn promote_singletons_recursively(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         self.apply_type_mapping(
@@ -3972,7 +3977,7 @@ impl<'db> Type<'db> {
     }
 
     /// Like [`Type::promote`], but does not recurse into nested types.
-    fn promote_impl(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn promote_impl(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Type::LiteralValue(literal) if literal.is_promotable() => {
                 literal.fallback_instance(db, env)
@@ -3983,7 +3988,7 @@ impl<'db> Type<'db> {
     }
 
     /// Like [`Type::promote_singletons_recursively`], but does not recurse into nested types.
-    fn promote_singletons_impl(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn promote_singletons_impl(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Type::NominalInstance(instance) if instance.is_singleton(db) => {
                 UnionType::from_two_elements(db, env, self, Type::unknown())
@@ -4009,7 +4014,7 @@ impl<'db> Type<'db> {
     #[must_use]
     pub(crate) fn recursive_type_normalized(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         cycle: &salsa::Cycle,
     ) -> Self {
@@ -4018,7 +4023,7 @@ impl<'db> Type<'db> {
 
     fn recursive_type_normalized_impl_with_cycle(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         cycle: &salsa::Cycle,
     ) -> Self {
@@ -4038,7 +4043,7 @@ impl<'db> Type<'db> {
     /// pending marker carries no recursive identity and must not make a union recursively defined.
     fn pending_narrowing_normalized(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         recursive: Self,
         is_cycle_marker: &impl Fn(Self) -> bool,
@@ -4115,7 +4120,7 @@ impl<'db> Type<'db> {
     /// For example, `KnownInstanceType::UnionType` should simply send `nested` as is.
     fn recursive_type_normalized_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -4126,7 +4131,7 @@ impl<'db> Type<'db> {
     /// Continue normalization under the same cycle marker and function recursion guards.
     fn normalize_recursive(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
@@ -4260,7 +4265,7 @@ impl<'db> Type<'db> {
     /// The provided closure will be called on the type itself and its nested types, along with
     /// their variance with respect to the outermost type. Repeated types with the same variance
     /// may be skipped.
-    fn visit_specialization<F>(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>, mut f: F)
+    fn visit_specialization<F>(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>, mut f: F)
     where
         F: FnMut(Type<'db>, TypeVarVariance),
     {
@@ -4275,7 +4280,7 @@ impl<'db> Type<'db> {
 
     fn visit_specialization_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         polarity: TypeVarVariance,
         f: &mut dyn FnMut(Type<'db>, TypeVarVariance),
@@ -4344,7 +4349,7 @@ impl<'db> Type<'db> {
     ///
     /// Note: This function aims to have no false positives, but might return `false`
     /// for more complicated types that are actually singletons.
-    fn is_singleton(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn is_singleton(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         match self {
             Type::RecursiveVar(_) => {
                 unreachable!("semantic operation on an unbound recursive variable")
@@ -4469,7 +4474,7 @@ impl<'db> Type<'db> {
     /// [`_PyType_Lookup`]: https://github.com/python/cpython/blob/e285232c76606e3be7bf216efb1be1e742423e4b/Objects/typeobject.c#L5223
     fn find_name_in_mro(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> Option<PlaceAndQualifiers<'db>> {
@@ -4478,7 +4483,7 @@ impl<'db> Type<'db> {
 
     fn find_name_in_mro_with_policy(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -4636,13 +4641,13 @@ impl<'db> Type<'db> {
 
     fn lookup_dunder_new(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         policy: MemberLookupPolicy,
     ) -> Option<PlaceAndQualifiers<'db>> {
         #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn lookup_dunder_new_inner<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             program: Program<'db>,
             ty: Type<'db>,
             policy: MemberLookupPolicy,
@@ -4665,7 +4670,7 @@ impl<'db> Type<'db> {
     /// of union and intersection types.
     fn class_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
@@ -4674,7 +4679,7 @@ impl<'db> Type<'db> {
 
     fn class_member_with_policy(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -4700,7 +4705,7 @@ impl<'db> Type<'db> {
         heap_size=ruff_memory_usage::heap_size
     )]
     fn class_member_with_policy_inner(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         key: MemberLookupKey<'db>,
     ) -> PlaceAndQualifiers<'db> {
         let ty = key.ty(db);
@@ -4822,7 +4827,7 @@ impl<'db> Type<'db> {
     /// A protocol's implicit `__hash__ = None` belongs to the protocol class itself.
     /// A structural implementation can provide a hash or disable hashing.
     fn unspecified_protocol_hash(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         policy: MemberLookupPolicy,
     ) -> PlaceAndQualifiers<'db> {
@@ -4833,7 +4838,7 @@ impl<'db> Type<'db> {
 
     /// Look up the class member that participates in descriptor access through an instance.
     fn instance_lookup_class_member_with_policy(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         key: MemberLookupKey<'db>,
         receiver: Type<'db>,
@@ -4872,7 +4877,7 @@ impl<'db> Type<'db> {
     /// on each class object constructed by `Meta`.
     fn class_object_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -4955,12 +4960,12 @@ impl<'db> Type<'db> {
     )]
     fn metaclass_instance_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
         fn lookup<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             env: &ProgramEnvironment<'db>,
             metaclass: Type<'db>,
             name: &str,
@@ -4990,7 +4995,7 @@ impl<'db> Type<'db> {
             heap_size=ruff_memory_usage::heap_size
         )]
         fn cached<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             key: MetaclassMemberKey<'db>,
         ) -> Option<PlaceAndQualifiers<'db>> {
             let env = ProgramEnvironment::from_program(key.program(db));
@@ -5026,7 +5031,7 @@ impl<'db> Type<'db> {
     /// metaclass itself and are excluded.
     fn class_namespace_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         class: ClassType<'db>,
         name: &str,
@@ -5163,7 +5168,7 @@ impl<'db> Type<'db> {
     /// ```
     fn instance_member(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
@@ -5294,7 +5299,7 @@ impl<'db> Type<'db> {
     /// See also: [`Type::member`]
     fn static_member(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> Place<'db> {
@@ -5330,11 +5335,11 @@ impl<'db> Type<'db> {
     /// ```
     ///
     /// Overload deprecations require a resolved call and do not apply to accessor references.
-    fn property_deprecations(self, db: &'db dyn Db) -> Option<PropertyDeprecations<'db>> {
+    fn property_deprecations(self, db: &'db QueryDb) -> Option<PropertyDeprecations<'db>> {
         /// Append deprecated implementations, preserving earlier entries if a non-deprecated
         /// intersection alternative suppresses this accessor's deprecations.
         fn collect<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             accessor: Type<'db>,
             functions: &mut Vec<OverloadLiteral<'db>>,
         ) {
@@ -5438,14 +5443,14 @@ impl<'db> Type<'db> {
     /// ```
     pub(crate) fn try_call_dunder_get(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         instance: Option<Type<'db>>,
         owner: Type<'db>,
     ) -> Result<Option<DescriptorGetResult<'db>>, DescriptorGetError<'db>> {
         #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _, _| Ok(None), heap_size=ruff_memory_usage::heap_size)]
         fn try_call_dunder_get_inner<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             program: Program<'db>,
             ty: Type<'db>,
             instance: Option<Type<'db>>,
@@ -5612,7 +5617,7 @@ impl<'db> Type<'db> {
     /// A descriptor that rejects this access cannot satisfy a read requirement.
     fn class_variable_read_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         instance: Option<Type<'db>>,
         owner: Type<'db>,
@@ -5633,7 +5638,7 @@ impl<'db> Type<'db> {
     /// and `owner` as arguments. This method exists as a separate step as we need to handle unions
     /// and intersections explicitly.
     fn try_call_dunder_get_on_attribute(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         attribute: PlaceAndQualifiers<'db>,
         instance: Option<Type<'db>>,
@@ -5823,7 +5828,7 @@ impl<'db> Type<'db> {
 
     /// Looks for a concrete `__set__` or `__delete__` method. A type such as `type[Any]`
     /// can hold a data descriptor without declaring either method.
-    fn has_data_descriptor_method(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn has_data_descriptor_method(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         matches!(self, Type::PropertyInstance(_) | Type::SlotDescriptor(_))
             || ["__set__", "__delete__"].into_iter().any(|name| {
                 !self
@@ -5835,7 +5840,7 @@ impl<'db> Type<'db> {
     /// Returns whether this type is a data descriptor, i.e. defines `__set__` or `__delete__`.
     /// If this type is a union, requires all elements of union to be data descriptors.
     /// A directly dynamic type is treated as a data descriptor because it could inhabit one.
-    fn is_data_descriptor(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn is_data_descriptor(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         self.is_data_descriptor_impl(db, env.program(db), false)
     }
 
@@ -5844,7 +5849,7 @@ impl<'db> Type<'db> {
     /// This is used to determine whether an attribute assignment is valid for narrowing.
     /// For practical convenience, dynamic union elements are not considered possible data
     /// descriptors here, because doing so would disable narrowing too frequently.
-    fn may_be_data_descriptor(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn may_be_data_descriptor(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         self.is_data_descriptor_impl(db, env.program(db), true)
     }
 
@@ -5856,7 +5861,7 @@ impl<'db> Type<'db> {
     /// descriptor behavior.
     fn is_definitely_non_data_descriptor(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
         self.is_definitely_non_data_descriptor_impl(db, env.program(db))
@@ -5870,7 +5875,7 @@ impl<'db> Type<'db> {
     )]
     fn is_definitely_non_data_descriptor_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         program: Program<'db>,
     ) -> bool {
         let env = &ProgramEnvironment::from_program(program);
@@ -5906,7 +5911,7 @@ impl<'db> Type<'db> {
     )]
     fn is_data_descriptor_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         program: Program<'db>,
         any_of_union: bool,
     ) -> bool {
@@ -5954,7 +5959,7 @@ impl<'db> Type<'db> {
     /// In addition to that, we also handle various cases of possibly-unbound symbols and fall
     /// back to lower-precedence stages of the descriptor protocol by building union types.
     fn invoke_descriptor_protocol(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         key: MemberLookupKey<'db>,
         receiver: Type<'db>,
@@ -5971,7 +5976,7 @@ impl<'db> Type<'db> {
     /// Override checks supply one owner's declarations here, retaining the same descriptor,
     /// slot, and instance-storage behavior as ordinary access without looking up an override.
     fn resolve_descriptor_access(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         meta_attr_plain: PlaceAndQualifiers<'db>,
         receiver: Type<'db>,
@@ -6161,7 +6166,7 @@ impl<'db> Type<'db> {
     #[must_use]
     fn member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
@@ -6173,7 +6178,7 @@ impl<'db> Type<'db> {
     /// Performs member lookup while retaining errors from implicit attribute-access methods.
     fn try_member_lookup(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> MemberLookupResult<'db> {
@@ -6190,7 +6195,7 @@ impl<'db> Type<'db> {
     /// parameters used only in bivariant positions, such as unused type alias arguments.
     fn depends_on_type_parameters(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         generic_context: GenericContext<'db>,
     ) -> bool {
@@ -6207,7 +6212,7 @@ impl<'db> Type<'db> {
     /// so this restriction only applies to class literals and generic aliases.
     fn has_generic_instance_attribute(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> bool {
@@ -6279,7 +6284,7 @@ impl<'db> Type<'db> {
     /// when looking up attributes. See [`MemberLookupPolicy`] for more information.
     pub(crate) fn member_lookup_with_policy(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -6296,7 +6301,7 @@ impl<'db> Type<'db> {
     /// attribute is still bound to the full intersection.
     fn member_lookup_with_policy_and_receiver(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -6311,7 +6316,7 @@ impl<'db> Type<'db> {
             heap_size=ruff_memory_usage::heap_size
         )]
         fn member_lookup_with_policy_inner<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             key: MemberLookupKey<'db>,
         ) -> MemberLookupResult<'db> {
             member_lookup_with_policy_impl(db, key, None)
@@ -6326,7 +6331,7 @@ impl<'db> Type<'db> {
             heap_size=ruff_memory_usage::heap_size
         )]
         fn member_lookup_with_policy_and_receiver_inner<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             key: MemberLookupKey<'db>,
             receiver: Type<'db>,
         ) -> MemberLookupResult<'db> {
@@ -6334,14 +6339,14 @@ impl<'db> Type<'db> {
         }
 
         fn member_lookup_with_policy_impl<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             key: MemberLookupKey<'db>,
             receiver: Option<Type<'db>>,
         ) -> MemberLookupResult<'db> {
             /// Widen a class literal `<class 'C'>` to `type[C]` when this attribute read can
             /// produce a different class.
             fn promote_attribute_class_literals<'db>(
-                db: &'db dyn Db,
+                db: &'db QueryDb,
                 env: &ProgramEnvironment<'db>,
                 lookup_ty: Type<'db>,
                 result: MemberLookupResult<'db>,
@@ -6373,7 +6378,7 @@ impl<'db> Type<'db> {
             }
 
             fn instance_like_member_lookup<'db>(
-                db: &'db dyn Db,
+                db: &'db QueryDb,
                 env: &ProgramEnvironment<'db>,
                 key: MemberLookupKey<'db>,
                 receiver: Type<'db>,
@@ -7159,9 +7164,9 @@ impl<'db> Type<'db> {
     ///
     /// In the second case, the return type of `len()` in `typeshed` (`int`)
     /// is used as a fallback.
-    fn len(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
+    fn len(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
         fn non_negative_int_literal<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
         ) -> Option<Type<'db>> {
@@ -7213,7 +7218,7 @@ impl<'db> Type<'db> {
     }
 
     /// If this type is a `ParamSpec` type variable, returns it. Otherwise, returns `None`.
-    fn as_paramspec_typevar(self, db: &'db dyn Db) -> Option<Type<'db>> {
+    fn as_paramspec_typevar(self, db: &'db QueryDb) -> Option<Type<'db>> {
         match self {
             Type::TypeVar(tv) if tv.is_paramspec(db) => Some(self),
             _ => None,
@@ -7228,12 +7233,12 @@ impl<'db> Type<'db> {
     )]
     fn unpacked_value_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         key: Option<&str>,
     ) -> Type<'db> {
         #[salsa::tracked(returns(copy), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-        fn cached<'db>(db: &'db dyn Db, types: TypePair<'db>) -> Option<Type<'db>> {
+        fn cached<'db>(db: &'db QueryDb, types: TypePair<'db>) -> Option<Type<'db>> {
             let env = ProgramEnvironment::from_program(types.program(db));
             Some(
                 types
@@ -7251,7 +7256,7 @@ impl<'db> Type<'db> {
 
     fn compute_unpacked_value_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         key: Type<'db>,
     ) -> Type<'db> {
@@ -7283,7 +7288,7 @@ impl<'db> Type<'db> {
     /// or `None` if the object does not support unpacking.
     fn unpack_keys_and_items(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<(Type<'db>, Type<'db>)> {
         let key_ty = match self
@@ -7323,14 +7328,14 @@ impl<'db> Type<'db> {
     /// elements might be inconsistent, such that there's no argument list that's valid for all
     /// elements. It's usually best to only worry about "callability" relative to a particular
     /// argument list, via [`try_call`][Self::try_call] and [`CallErrorKind::NotCallable`].
-    fn bindings(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Bindings<'db> {
+    fn bindings(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Bindings<'db> {
         self.bindings_for_method_call(db, env, None)
     }
 
     /// Allows synthesized methods to discard inapplicable overloads before cloning them.
     fn bindings_for_method_call(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         call: Option<&MethodCall<'_>>,
     ) -> Bindings<'db> {
@@ -7348,13 +7353,13 @@ impl<'db> Type<'db> {
         reason = "Salsa uses None if constructor preparation participates in a cycle"
     )]
     fn static_class_bindings(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         class: StaticClassLiteral<'db>,
     ) -> Bindings<'db> {
         #[salsa::tracked(returns(ref), no_eq, cycle_result=|_,_,_| None, heap_size=ruff_memory_usage::heap_size)]
         fn prepared_class_bindings<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             class: StaticClassLiteral<'db>,
         ) -> Option<Box<Bindings<'db>>> {
             let env = ProgramEnvironment::from_file(class.program_file(db));
@@ -7387,7 +7392,7 @@ impl<'db> Type<'db> {
 
     fn bindings_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         recursion_guard: &ActiveRecursionDetector<Type<'db>>,
     ) -> Bindings<'db> {
@@ -7396,7 +7401,7 @@ impl<'db> Type<'db> {
 
     fn bindings_with_receiver(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         recursion_guard: &ActiveRecursionDetector<Type<'db>>,
         receiver: Option<Type<'db>>,
@@ -7406,7 +7411,7 @@ impl<'db> Type<'db> {
 
     fn bindings_inner(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         recursion_guard: &ActiveRecursionDetector<Type<'db>>,
         receiver: Option<Type<'db>>,
@@ -7982,7 +7987,7 @@ impl<'db> Type<'db> {
 
     /// Prepares the built-in or inferred constructor signature for a class literal.
     fn class_literal_bindings(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         class: ClassLiteral<'db>,
         recursion_guard: &ActiveRecursionDetector<Type<'db>>,
@@ -7997,7 +8002,7 @@ impl<'db> Type<'db> {
 
     fn known_class_literal_bindings(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         class: ClassLiteral<'db>,
     ) -> Option<Bindings<'db>> {
@@ -8350,7 +8355,7 @@ impl<'db> Type<'db> {
     /// Resolves a `__new__` descriptor before the constructor supplies its implicit `cls`.
     fn resolve_dunder_new_callable(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         place: Place<'db>,
     ) -> Place<'db> {
@@ -8374,13 +8379,13 @@ impl<'db> Type<'db> {
     // Returns fallback bindings for cases that intentionally keep bespoke call behavior.
     fn constructor_bindings(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         class: ClassType<'db>,
         recursion_guard: &ActiveRecursionDetector<Type<'db>>,
     ) -> Bindings<'db> {
         fn bind_constructor_new<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             env: &ProgramEnvironment<'db>,
             bindings: Bindings<'db>,
             self_type: Type<'db>,
@@ -8681,7 +8686,7 @@ impl<'db> Type<'db> {
     /// and about any errors matching arguments and parameters.
     fn try_call(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         argument_types: &CallArguments<'_, 'db>,
     ) -> Result<Bindings<'db>, CallError<'db>> {
@@ -8701,7 +8706,7 @@ impl<'db> Type<'db> {
     /// Call a unary operator's dunder, retaining the original receiver when evaluating a bound.
     fn try_call_unary_dunder(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         receiver: Option<Type<'db>>,
@@ -8746,7 +8751,7 @@ impl<'db> Type<'db> {
     /// or the given arguments are not valid.
     fn try_call_dunder(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         mut argument_types: CallArguments<'_, 'db>,
@@ -8771,7 +8776,7 @@ impl<'db> Type<'db> {
     /// dunder methods never access instance members.
     fn try_call_dunder_with_policy(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         argument_types: &mut CallArguments<'_, 'db>,
@@ -8803,7 +8808,7 @@ impl<'db> Type<'db> {
     }
 
     fn try_call_dunder_member_impl(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         member: MemberLookupResult<'db>,
         argument_types: &mut CallArguments<'_, 'db>,
@@ -8854,7 +8859,7 @@ impl<'db> Type<'db> {
     /// to find methods defined on the class when `self` is a class literal.
     fn try_call_dunder_on_class(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
         argument_types: &CallArguments<'_, 'db>,
@@ -8900,7 +8905,7 @@ impl<'db> Type<'db> {
     /// invalidate a definitely defined member.
     fn custom_getattribute_may_affect_lookup(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         result: MemberLookupResult<'db>,
     ) -> bool {
@@ -8941,7 +8946,7 @@ impl<'db> Type<'db> {
     /// then `__getattr__` on the meta-type of `self`.
     fn fallback_to_getattr(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &Name,
         result: MemberLookupResult<'db>,
@@ -9064,7 +9069,7 @@ impl<'db> Type<'db> {
     ///
     /// This only flattens typevars directly in unions and intersections; it does not descend
     /// into generic types or other nested structures.
-    fn flatten_typevars(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn flatten_typevars(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Type::TypeVar(tvar) => match tvar.require_bound_or_constraints(db, env) {
                 TypeVarBoundOrConstraints::UpperBound(bound) => bound.flatten_typevars(db, env),
@@ -9102,7 +9107,7 @@ impl<'db> Type<'db> {
     /// Resolve the type of an `await …` expression where `self` is the type of the awaitable.
     fn try_await(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Result<Type<'db>, AwaitError<'db>> {
         let await_result = self.try_call_dunder(
@@ -9126,7 +9131,7 @@ impl<'db> Type<'db> {
     /// Extract the yield, send, and return types of a generator.
     fn generator_types(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mode: GeneratorTypeMode,
     ) -> Option<GeneratorTypes<'db>> {
@@ -9279,7 +9284,7 @@ impl<'db> Type<'db> {
     /// discard the send constraints from other generator alternatives.
     fn generator_annotation_send_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         if let Some(union) = self.as_union_like(db) {
@@ -9301,7 +9306,7 @@ impl<'db> Type<'db> {
 
     fn generator_return_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         self.generator_types(db, env, GeneratorTypeMode::IteratorDefaults)
@@ -9314,7 +9319,7 @@ impl<'db> Type<'db> {
     /// `list[int]` and `list[str]` would give `Never`, incorrectly rejecting `list[Any]`.
     fn incompatible_yield_from_send_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         send_ty: Type<'db>,
     ) -> Option<Type<'db>> {
@@ -9339,7 +9344,7 @@ impl<'db> Type<'db> {
     #[must_use]
     fn to_instance_approximation(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         self.to_instance(db, env)
@@ -9350,7 +9355,7 @@ impl<'db> Type<'db> {
     #[must_use]
     fn to_instance(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<InstanceProjection<Type<'db>>> {
         match self {
@@ -9440,7 +9445,7 @@ impl<'db> Type<'db> {
     /// as to avoid cross-module AST dependency.
     fn in_type_expression(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         scope_id: ScopeId<'db>,
         typevar_binding_context: Option<Definition<'db>>,
         inference_flags: InferenceFlags,
@@ -9450,7 +9455,7 @@ impl<'db> Type<'db> {
 
     fn in_type_expression_impl(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         scope_id: ScopeId<'db>,
         typevar_binding_context: Option<Definition<'db>>,
         inference_flags: InferenceFlags,
@@ -9714,7 +9719,7 @@ impl<'db> Type<'db> {
     }
 
     /// The type `NoneType` / `None`
-    pub fn none(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub fn none(db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         KnownClass::NoneType.to_instance(db, env)
     }
 
@@ -9724,18 +9729,18 @@ impl<'db> Type<'db> {
     /// Note: the return type of `type(obj)` is subtly different from this.
     /// See `Self::dunder_class` for more details.
     #[must_use]
-    fn to_meta_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn to_meta_type(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.to_meta_type_with_recursion(db, env, &TypeRecursionContext::default())
     }
 
     fn to_meta_type_with_recursion(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         context: &TypeRecursionContext<'db>,
     ) -> Type<'db> {
         fn to_meta_type_inner<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             context: &TypeRecursionContext<'db>,
@@ -9939,7 +9944,7 @@ impl<'db> Type<'db> {
     /// `type[dict[str, object]]`, because their inhabitants are instances of `dict` at runtime.
     /// Class-backed protocols return their structural `type[Protocol]` view.
     #[must_use]
-    fn dunder_class(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn dunder_class(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Type::Union(union) => union.map(db, env, |element| element.dunder_class(db, env)),
             Type::Intersection(intersection) => intersection
@@ -9962,7 +9967,7 @@ impl<'db> Type<'db> {
     #[must_use]
     fn apply_optional_specialization(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         specialization: Option<Specialization<'db>>,
     ) -> Type<'db> {
         if let Some(specialization) = specialization {
@@ -9976,7 +9981,7 @@ impl<'db> Type<'db> {
     /// Constructor lookup must do this before adding the inherited class generic context.
     fn freshen_member_for_owner_specialization(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         specialization: Option<Specialization<'db>>,
     ) -> Self {
@@ -10046,7 +10051,7 @@ impl<'db> Type<'db> {
     /// ordinary specializations must preserve that domain as fixed evidence.
     fn apply_optional_owner_specialization_to_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         specialization: Option<Specialization<'db>>,
     ) -> Type<'db> {
         if let Some(specialization) = specialization {
@@ -10064,7 +10069,7 @@ impl<'db> Type<'db> {
     /// via a call to the generic object.
     fn apply_specialization(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         specialization: Specialization<'db>,
     ) -> Type<'db> {
         self.apply_specialization_impl(db, specialization, false)
@@ -10076,7 +10081,7 @@ impl<'db> Type<'db> {
     /// `Self` domain is part of the substitution.
     fn apply_specialization_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         specialization: Specialization<'db>,
         specialize_self_domain: bool,
     ) -> Type<'db> {
@@ -10165,7 +10170,7 @@ impl<'db> Type<'db> {
     )]
     fn apply_specialization_inner(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         specialization: Specialization<'db>,
         specialize_self_domain: bool,
     ) -> Type<'db> {
@@ -10187,7 +10192,7 @@ impl<'db> Type<'db> {
 
     fn apply_type_mapping<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
@@ -10197,7 +10202,7 @@ impl<'db> Type<'db> {
 
     fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -10337,7 +10342,7 @@ impl<'db> Type<'db> {
     /// can release the temporary iterators and set of parameter identities.
     fn paramspec_choices(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         specialization: &ApplySpecialization<'_, 'db>,
     ) -> Option<ParamSpecChoices<'db>> {
@@ -10406,7 +10411,7 @@ impl<'db> Type<'db> {
     /// expanded callable can supply its own bindings while sharing the visitor for nested types.
     fn map_type(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'_, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -10702,7 +10707,7 @@ impl<'db> Type<'db> {
     /// `Generic` specialization.
     fn find_legacy_typevars(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -10718,7 +10723,7 @@ impl<'db> Type<'db> {
 
     fn find_legacy_typevars_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -11068,7 +11073,7 @@ impl<'db> Type<'db> {
     /// add all legacy typevars to the provided set.
     fn bind_and_find_all_legacy_typevars(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         variables: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -11089,7 +11094,7 @@ impl<'db> Type<'db> {
     /// Replace default types in parameters of callables with `Unknown`.
     fn replace_parameter_defaults(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         self.apply_type_mapping(
@@ -11102,7 +11107,7 @@ impl<'db> Type<'db> {
 
     /// Returns the eagerly expanded type.
     /// In the case of recursive type aliases, this will diverge, so that part will be replaced with `Divergent`.
-    fn expand_eagerly(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn expand_eagerly(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.expand_eagerly_(db, env.program(db))
     }
 
@@ -11114,7 +11119,7 @@ impl<'db> Type<'db> {
         },
         heap_size=ruff_memory_usage::heap_size
     )]
-    fn expand_eagerly_(self, db: &'db dyn Db, program: Program<'db>) -> Type<'db> {
+    fn expand_eagerly_(self, db: &'db QueryDb, program: Program<'db>) -> Type<'db> {
         let env = &ProgramEnvironment::from_program(program);
         self.apply_type_mapping(
             db,
@@ -11130,7 +11135,7 @@ impl<'db> Type<'db> {
     /// When not available, this should fall back to the value of `[Type::repr]`.
     /// Note: this method is used in the builtins `format`, `print`, `str.format` and `f-strings`.
     #[must_use]
-    fn str(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn str(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Type::LiteralValue(literal) => match literal.kind() {
                 LiteralValueTypeKind::Int(_) | LiteralValueTypeKind::Bool(_) => self.repr(db, env),
@@ -11170,7 +11175,7 @@ impl<'db> Type<'db> {
     /// Return the string representation of this type as it would be provided by the  `__repr__`
     /// method at runtime.
     #[must_use]
-    fn repr(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn repr(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Type::LiteralValue(literal) => match literal.kind() {
                 LiteralValueTypeKind::Int(number) => {
@@ -11205,7 +11210,7 @@ impl<'db> Type<'db> {
     /// their only alternative, since there is no ambiguity to preserve there.
     pub fn definition(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<TypeDefinition<'db>> {
         match self {
@@ -11367,7 +11372,7 @@ impl<'db> Type<'db> {
     /// a diagnostic.
     fn parameter_span(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         parameter_index: Option<usize>,
     ) -> Option<(Span, Span)> {
         match self {
@@ -11398,7 +11403,7 @@ impl<'db> Type<'db> {
     ///
     /// An example of a good use case is to improve
     /// a diagnostic.
-    fn function_spans(&self, db: &'db dyn Db) -> Option<FunctionSpans> {
+    fn function_spans(&self, db: &'db QueryDb) -> Option<FunctionSpans> {
         match self {
             Type::FunctionLiteral(function) => Some(function.spans(db)),
             Type::BoundMethod(bound_method) => Some(bound_method.function(db)?.spans(db)),
@@ -11408,7 +11413,7 @@ impl<'db> Type<'db> {
 
     fn generic_origin(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<StaticClassLiteral<'db>> {
         match self {
@@ -11423,7 +11428,7 @@ impl<'db> Type<'db> {
     }
 
     /// Apply defaults to free legacy type variables before converting a referenced value to a type.
-    fn default_specialize(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn default_specialize(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         let mut variables = FxOrderSet::default();
         self.find_legacy_typevars(db, env, None, &mut variables);
         let Some(generic_context) = GenericContext::try_from_typevar_instances(db, env, variables)
@@ -11434,7 +11439,7 @@ impl<'db> Type<'db> {
     }
 
     fn from_truthiness(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         truthiness: Truthiness,
     ) -> Self {
@@ -11450,7 +11455,7 @@ impl<'db> Type<'db> {
     /// for type shapes whose negation must still be materialized.
     fn negation_is_subtype_of_cached(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         negated_cache: &mut Option<Type<'db>>,
@@ -11488,7 +11493,7 @@ enum DunderBindings<'db> {
 impl<'db> DunderBindings<'db> {
     fn operator_result(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> OperatorResult<'db> {
         let components = match self {
@@ -11522,7 +11527,7 @@ impl<'db> DunderBindings<'db> {
         }
     }
 
-    fn return_type(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn return_type(&self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Self::Single(bindings) => bindings.return_type(db, env),
             Self::Intersection(bindings) => {
@@ -11549,7 +11554,7 @@ impl<'db> IntersectionType<'db> {
     /// for the large intersections produced by repeated narrowing.
     fn negation_is_subtype_of(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
     ) -> bool {
@@ -11571,7 +11576,7 @@ impl<'db> IntersectionType<'db> {
     #[expect(clippy::too_many_arguments)]
     fn try_call_dunder_with_policy(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         receiver: Type<'db>,
         name: &str,
@@ -11649,7 +11654,7 @@ impl<'db> UnionType<'db> {
     // necessary to emit more precise diagnostics for "possibly unbound" errors.
     fn try_call_dunder(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         argument_types: &mut CallArguments<'_, 'db>,
         tcx: TypeContext<'db>,
@@ -11732,7 +11737,7 @@ impl<'db> From<&Type<'db>> for Type<'db> {
 impl<'db> VarianceInferable<'db> for Type<'db> {
     fn variance_of(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -11903,7 +11908,7 @@ pub enum PromotionKind {
 
 /// Returns the class recorded in a `Self` typevar's origin.
 fn self_typevar_origin_class_literal<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     bound_typevar: BoundTypeVarInstance<'db>,
 ) -> Option<ClassLiteral<'db>> {
     match bound_typevar.kind(db) {
@@ -11916,7 +11921,7 @@ fn self_typevar_origin_class_literal<'db>(
 
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 fn class_mro_literals<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class_literal: ClassLiteral<'db>,
 ) -> Box<[ClassLiteral<'db>]> {
     class_literal
@@ -11949,7 +11954,7 @@ impl<'db> SelfBinding<'db> {
 
 impl<'db> SelfBinding<'db> {
     fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         self_type: Type<'db>,
         binding_context: Option<BindingContext<'db>>,
@@ -11971,7 +11976,7 @@ impl<'db> SelfBinding<'db> {
     }
 
     /// Returns whether `bound_typevar` should be replaced by this binding's concrete self type.
-    fn should_bind(&self, db: &'db dyn Db, bound_typevar: BoundTypeVarInstance<'db>) -> bool {
+    fn should_bind(&self, db: &'db QueryDb, bound_typevar: BoundTypeVarInstance<'db>) -> bool {
         if !bound_typevar.typevar(db).is_self(db) {
             return false;
         }
@@ -12088,7 +12093,7 @@ impl<'db> TypeMapping<'_, 'db> {
     /// Returns `None` if the mapping removes all type variables from the context.
     fn update_signature_generic_context(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         context: GenericContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Option<GenericContext<'db>> {
@@ -12566,13 +12571,13 @@ enum InvalidTypeExpression<'db> {
 impl<'db> InvalidTypeExpression<'db> {
     fn reason(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         flags: InferenceFlags,
     ) -> impl std::fmt::Display + 'db {
         struct Display<'db> {
             error: InvalidTypeExpression<'db>,
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             env: ProgramEnvironment<'db>,
             flags: InferenceFlags,
         }
@@ -12730,7 +12735,7 @@ impl<'db> InvalidTypeExpression<'db> {
 
     fn add_subdiagnostics(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         mut diagnostic: LintDiagnosticGuard,
         node: &impl Ranged,
@@ -12931,7 +12936,7 @@ pub struct ModuleLiteralType<'db> {
 impl get_size2::GetSize for ModuleLiteralType<'_> {}
 
 impl<'db> ModuleLiteralType<'db> {
-    fn importing_file(self, db: &'db dyn Db) -> Option<ProgramFile<'db>> {
+    fn importing_file(self, db: &'db QueryDb) -> Option<ProgramFile<'db>> {
         debug_assert_eq!(
             self._importing_file(db).is_some(),
             self.module(db).kind(db).is_package()
@@ -12990,7 +12995,7 @@ impl<'db> ModuleLiteralType<'db> {
     ///
     /// We instead prefer handling most other import effects as definitions in the scope of
     /// the current file (i.e. `ty_python_core::definition::ImportFromDefinitionNodeRef`).
-    fn available_submodule_attributes(&self, db: &'db dyn Db) -> impl Iterator<Item = Name> {
+    fn available_submodule_attributes(&self, db: &'db QueryDb) -> impl Iterator<Item = Name> {
         self.importing_file(db)
             .into_iter()
             .flat_map(|file| semantic_index(db, file).imported_modules())
@@ -13000,14 +13005,14 @@ impl<'db> ModuleLiteralType<'db> {
 
     fn static_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> MemberLookupResult<'db> {
         self.member_lookup(db).static_member(db, env, name)
     }
 
-    fn member_lookup(self, db: &'db dyn Db) -> ModuleMemberLookup<'db> {
+    fn member_lookup(self, db: &'db QueryDb) -> ModuleMemberLookup<'db> {
         ModuleMemberLookup {
             module: self.module(db),
             importing_file: self.importing_file(db),
@@ -13026,7 +13031,7 @@ struct ModuleMemberLookup<'db> {
 }
 
 impl<'db> ModuleMemberLookup<'db> {
-    fn resolve_submodule(self, db: &'db dyn Db, name: &str) -> Option<Type<'db>> {
+    fn resolve_submodule(self, db: &'db QueryDb, name: &str) -> Option<Type<'db>> {
         let importing_file = self.importing_file?;
         let relative_submodule_name = ModuleName::from_components([name])?;
         let absolute_submodule_name = self.module.name(db).join(&relative_submodule_name);
@@ -13062,7 +13067,7 @@ impl<'db> ModuleMemberLookup<'db> {
     /// ```
     fn try_module_getattr(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> MemberLookupResult<'db> {
@@ -13113,7 +13118,7 @@ impl<'db> ModuleMemberLookup<'db> {
     /// imports can report the error after resolving lookup precedence.
     fn static_member(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> MemberLookupResult<'db> {
@@ -13210,7 +13215,7 @@ pub struct TypeIsType<'db> {
 }
 
 fn walk_typeis_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     typeis_type: TypeIsType<'db>,
     visitor: &V,
 ) {
@@ -13221,7 +13226,7 @@ fn walk_typeis_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
 impl get_size2::GetSize for TypeIsType<'_> {}
 
 impl<'db> TypeIsType<'db> {
-    fn place_name(self, db: &'db dyn Db) -> Option<String> {
+    fn place_name(self, db: &'db QueryDb) -> Option<String> {
         let (scope, place) = self.place_info(db)?;
         let table = place_table(db, scope);
 
@@ -13236,16 +13241,16 @@ impl<'db> TypeIsType<'db> {
     /// def is_tuple(value: object) -> TypeIs[tuple[int, ...]]:
     ///     return isinstance(value, tuple)
     /// ```
-    fn from_type_expression(db: &'db dyn Db, ty: Type<'db>) -> Type<'db> {
+    fn from_type_expression(db: &'db QueryDb, ty: Type<'db>) -> Type<'db> {
         Type::TypeIs(Self::new(db, ty, None, None))
     }
 
-    fn return_type(self, db: &'db dyn Db) -> Type<'db> {
+    fn return_type(self, db: &'db QueryDb) -> Type<'db> {
         self.type_argument(db)
     }
 
     #[must_use]
-    fn bind(self, db: &'db dyn Db, scope: ScopeId<'db>, place: ScopedPlaceId) -> Type<'db> {
+    fn bind(self, db: &'db QueryDb, scope: ScopeId<'db>, place: ScopedPlaceId) -> Type<'db> {
         Type::TypeIs(Self::new(
             db,
             self.type_argument(db),
@@ -13255,7 +13260,7 @@ impl<'db> TypeIsType<'db> {
     }
 
     #[must_use]
-    fn with_type(self, db: &'db dyn Db, ty: Type<'db>) -> Type<'db> {
+    fn with_type(self, db: &'db QueryDb, ty: Type<'db>) -> Type<'db> {
         Type::TypeIs(Self::new(
             db,
             ty,
@@ -13266,7 +13271,7 @@ impl<'db> TypeIsType<'db> {
 
     fn apply_type_mapping_impl(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         type_mapping: &TypeMapping<'_, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -13323,7 +13328,7 @@ impl<'db> TypeIsType<'db> {
         ))
     }
 
-    fn is_bound(self, db: &'db dyn Db) -> bool {
+    fn is_bound(self, db: &'db QueryDb) -> bool {
         self.place_info(db).is_some()
     }
 }
@@ -13333,7 +13338,7 @@ impl<'db> VarianceInferable<'db> for TypeIsType<'db> {
     // [typing spec]: https://typing.python.org/en/latest/spec/narrowing.html#typeis
     fn variance_of(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -13354,7 +13359,7 @@ pub struct TypeGuardType<'db> {
 }
 
 fn walk_typeguard_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     typeguard_type: TypeGuardType<'db>,
     visitor: &V,
 ) {
@@ -13365,19 +13370,19 @@ fn walk_typeguard_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
 impl get_size2::GetSize for TypeGuardType<'_> {}
 
 impl<'db> TypeGuardType<'db> {
-    fn place_name(self, db: &'db dyn Db) -> Option<String> {
+    fn place_name(self, db: &'db QueryDb) -> Option<String> {
         let (scope, place) = self.place_info(db)?;
         let table = place_table(db, scope);
 
         Some(format!("{}", table.place(place)))
     }
 
-    fn unbound(db: &'db dyn Db, ty: Type<'db>) -> Type<'db> {
+    fn unbound(db: &'db QueryDb, ty: Type<'db>) -> Type<'db> {
         Type::TypeGuard(Self::new(db, ty, None))
     }
 
     fn bound(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         return_type: Type<'db>,
         scope: ScopeId<'db>,
         place: ScopedPlaceId,
@@ -13386,16 +13391,16 @@ impl<'db> TypeGuardType<'db> {
     }
 
     #[must_use]
-    fn bind(self, db: &'db dyn Db, scope: ScopeId<'db>, place: ScopedPlaceId) -> Type<'db> {
+    fn bind(self, db: &'db QueryDb, scope: ScopeId<'db>, place: ScopedPlaceId) -> Type<'db> {
         Self::bound(db, self.return_type(db), scope, place)
     }
 
     #[must_use]
-    fn with_type(self, db: &'db dyn Db, ty: Type<'db>) -> Type<'db> {
+    fn with_type(self, db: &'db QueryDb, ty: Type<'db>) -> Type<'db> {
         Type::TypeGuard(Self::new(db, ty, self.place_info(db)))
     }
 
-    fn is_bound(self, db: &'db dyn Db) -> bool {
+    fn is_bound(self, db: &'db QueryDb) -> bool {
         self.place_info(db).is_some()
     }
 }
@@ -13405,7 +13410,7 @@ impl<'db> VarianceInferable<'db> for TypeGuardType<'db> {
     // section of mdtest/generics/pep695/variance.md for details.
     fn variance_of(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -13420,13 +13425,13 @@ pub(crate) trait TypeGuardLike<'db>: Copy {
     const FORM_NAME: &'static str;
 
     /// Get the annotation argument stored in the type guard form.
-    fn type_argument(self, db: &'db dyn Db) -> Type<'db>;
+    fn type_argument(self, db: &'db QueryDb) -> Type<'db>;
 
     /// Get the human-readable place name if bound
-    fn place_name(self, db: &'db dyn Db) -> Option<String>;
+    fn place_name(self, db: &'db QueryDb) -> Option<String>;
 
     /// Create a new instance with a different type argument, wrapped in Type.
-    fn with_type(self, db: &'db dyn Db, ty: Type<'db>) -> Type<'db>;
+    fn with_type(self, db: &'db QueryDb, ty: Type<'db>) -> Type<'db>;
 
     /// The `SpecialFormType` for display purposes
     fn special_form() -> SpecialFormType;
@@ -13435,15 +13440,15 @@ pub(crate) trait TypeGuardLike<'db>: Copy {
 impl<'db> TypeGuardLike<'db> for TypeIsType<'db> {
     const FORM_NAME: &'static str = "TypeIs";
 
-    fn type_argument(self, db: &'db dyn Db) -> Type<'db> {
+    fn type_argument(self, db: &'db QueryDb) -> Type<'db> {
         TypeIsType::type_argument(self, db)
     }
 
-    fn place_name(self, db: &'db dyn Db) -> Option<String> {
+    fn place_name(self, db: &'db QueryDb) -> Option<String> {
         TypeIsType::place_name(self, db)
     }
 
-    fn with_type(self, db: &'db dyn Db, ty: Type<'db>) -> Type<'db> {
+    fn with_type(self, db: &'db QueryDb, ty: Type<'db>) -> Type<'db> {
         TypeIsType::with_type(self, db, ty)
     }
 
@@ -13455,15 +13460,15 @@ impl<'db> TypeGuardLike<'db> for TypeIsType<'db> {
 impl<'db> TypeGuardLike<'db> for TypeGuardType<'db> {
     const FORM_NAME: &'static str = "TypeGuard";
 
-    fn type_argument(self, db: &'db dyn Db) -> Type<'db> {
+    fn type_argument(self, db: &'db QueryDb) -> Type<'db> {
         TypeGuardType::return_type(self, db)
     }
 
-    fn place_name(self, db: &'db dyn Db) -> Option<String> {
+    fn place_name(self, db: &'db QueryDb) -> Option<String> {
         TypeGuardType::place_name(self, db)
     }
 
-    fn with_type(self, db: &'db dyn Db, ty: Type<'db>) -> Type<'db> {
+    fn with_type(self, db: &'db QueryDb, ty: Type<'db>) -> Type<'db> {
         TypeGuardType::with_type(self, db, ty)
     }
 
@@ -13478,7 +13483,7 @@ impl<'db> TypeGuardLike<'db> for TypeGuardType<'db> {
 /// Preserve the class's specialization so that a method on `Child[int]` has a bound such as
 /// `Base[int]`, rather than retaining the type variable in `Base[T@Child]`.
 pub(super) fn determine_self_class<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: ClassType<'db>,
     is_known_base: impl Fn(ClassBase<'db>) -> bool,
 ) -> ClassType<'db> {

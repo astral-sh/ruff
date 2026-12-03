@@ -1,16 +1,15 @@
 use ruff_db::PythonFile;
+use ruff_db::QueryDb;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::find_node::covering_node;
 use ruff_text_size::{Ranged, TextRange, TextSize};
-
-use crate::Db;
 
 /// Returns a list of nested selection ranges, where each range contains the next one.
 /// The first range in the list is the largest range containing the cursor position.
 /// For notebook cells, pass the content range of the cell containing `offset`
 /// as the outermost selection.
 pub fn selection_range(
-    db: &dyn Db,
+    db: &QueryDb,
     file: PythonFile<'_>,
     offset: TextSize,
     cell_range: Option<TextRange>,

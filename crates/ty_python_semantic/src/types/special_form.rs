@@ -3,7 +3,6 @@
 
 use super::{ClassType, Type, TypeFormType, TypingModule, class::KnownClass};
 use crate::ProgramEnvironment;
-use crate::db::Db;
 use crate::types::IntersectionType;
 use crate::types::infer::InferenceFlags;
 use crate::types::{
@@ -11,6 +10,7 @@ use crate::types::{
     generics::typing_self,
     infer::{function_known_decorator_flags, nearest_enclosing_class},
 };
+use ruff_db::QueryDb;
 use ruff_python_ast::PythonVersion;
 use strum_macros::EnumString;
 use ty_module_resolver::{ImportingFile, KnownModule, file_to_module, resolve_module_confident};
@@ -135,7 +135,7 @@ pub enum SpecialFormType {
 
 impl SpecialFormType {
     /// Return the [`KnownClass`] which this symbol is an instance of
-    pub(crate) fn class(self, db: &dyn Db, env: &ProgramEnvironment<'_>) -> KnownClass {
+    pub(crate) fn class(self, db: &QueryDb, env: &ProgramEnvironment<'_>) -> KnownClass {
         match self {
             Self::Union if env.python_version(db) >= PythonVersion::PY314 => KnownClass::Type,
 
@@ -192,7 +192,7 @@ impl SpecialFormType {
     /// returns `Type::NominalInstance(NominalInstanceType { class: <typing._SpecialForm> })`.
     pub(super) fn instance_fallback<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         self.class(db, env).to_instance(db, env)
@@ -214,7 +214,7 @@ impl SpecialFormType {
     /// parameters or a surrounding inference scope.
     pub(crate) fn type_form_argument<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         match self {
@@ -244,7 +244,7 @@ impl SpecialFormType {
     /// Return `true` if this symbol is an instance of `class`.
     pub(super) fn is_instance_of(
         self,
-        db: &dyn Db,
+        db: &QueryDb,
         env: &ProgramEnvironment<'_>,
         class: ClassType,
     ) -> bool {
@@ -252,7 +252,7 @@ impl SpecialFormType {
     }
 
     pub(super) fn try_from_file_and_name(
-        db: &dyn Db,
+        db: &QueryDb,
         file: ImportingFile<'_>,
         symbol_name: &str,
     ) -> Option<Self> {
@@ -559,7 +559,7 @@ impl SpecialFormType {
 
     pub(super) fn to_meta_type<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         self.class(db, env).to_class_literal(db, env)
@@ -785,7 +785,7 @@ impl SpecialFormType {
 
     pub(super) fn definition<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<TypeDefinition<'db>> {
         self.definition_modules()
@@ -812,7 +812,7 @@ impl SpecialFormType {
     /// `Tuple`, `Type`, or `Callable` (those are handled by their respective call sites).
     pub(super) fn in_type_expression<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         scope_id: ScopeId<'db>,
         typevar_binding_context: Option<Definition<'db>>,
         inference_flags: InferenceFlags,

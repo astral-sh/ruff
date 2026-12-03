@@ -1,6 +1,8 @@
 use super::{NotebookDocument, PositionEncoding};
 use crate::Db;
 use crate::system::file_to_uri;
+use ruff_db::QueryDb;
+use salsa::Database as _;
 
 use lsp_types::Uri;
 use ruff_db::files::{File, FileRange, system_path_to_file, vendored_path_to_file};
@@ -88,7 +90,7 @@ pub(crate) trait RangeExt {
     /// isn't open in the editor.
     fn to_text_range(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         file: File,
         uri: &lsp_types::Uri,
         encoding: PositionEncoding,
@@ -98,7 +100,7 @@ pub(crate) trait RangeExt {
 impl RangeExt for lsp_types::Range {
     fn to_text_range(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         file: File,
         uri: &lsp_types::Uri,
         encoding: PositionEncoding,
@@ -116,7 +118,7 @@ impl RangeExt for lsp_types::Range {
 /// Returns `None` if `file` isn't an open notebook, if the cell can't be found, or if the cell
 /// isn't part of the notebook's Python source (for example, because it uses a cell magic).
 pub(crate) fn cell_content_range(
-    db: &dyn Db,
+    db: &QueryDb,
     file: File,
     cell_uri: &lsp_types::Uri,
 ) -> Option<TextRange> {
@@ -138,7 +140,7 @@ pub(crate) trait PositionExt {
     /// isn't open in the editor.
     fn to_text_size(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         file: File,
         uri: &lsp_types::Uri,
         encoding: PositionEncoding,
@@ -148,7 +150,7 @@ pub(crate) trait PositionExt {
 impl PositionExt for lsp_types::Position {
     fn to_text_size(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         file: File,
         uri: &lsp_types::Uri,
         encoding: PositionEncoding,
@@ -199,7 +201,7 @@ pub(crate) trait TextSizeExt {
     /// * If `position` is out of bounds.
     fn to_lsp_position(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         file: File,
         encoding: PositionEncoding,
     ) -> Option<LspPosition>
@@ -210,7 +212,7 @@ pub(crate) trait TextSizeExt {
 impl TextSizeExt for TextSize {
     fn to_lsp_position(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         file: File,
         encoding: PositionEncoding,
     ) -> Option<LspPosition> {
@@ -245,8 +247,12 @@ pub(crate) trait ToRangeExt {
     /// * If `file` is a notebook but the notebook isn't open in the editor,
     ///   preventing us from looking up the corresponding cell.
     /// * If range is out of bounds.
-    fn to_lsp_range(&self, db: &dyn Db, file: File, encoding: PositionEncoding)
-    -> Option<LspRange>;
+    fn to_lsp_range(
+        &self,
+        db: &QueryDb,
+        file: File,
+        encoding: PositionEncoding,
+    ) -> Option<LspRange>;
 }
 
 fn u32_index_to_usize(index: u32) -> usize {
@@ -299,7 +305,7 @@ pub(crate) fn lsp_range_to_text_range(
 /// Converts byte ranges in one file to LSP line and character ranges, reusing the
 /// file's source text and line index across conversions.
 pub(crate) struct RangeConverter<'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: File,
     encoding: PositionEncoding,
     source: SourceText,
@@ -308,7 +314,7 @@ pub(crate) struct RangeConverter<'db> {
 }
 
 impl<'db> RangeConverter<'db> {
-    pub(crate) fn new(db: &'db dyn Db, file: File, encoding: PositionEncoding) -> Self {
+    pub(crate) fn new(db: &'db QueryDb, file: File, encoding: PositionEncoding) -> Self {
         let source = source_text(db, file);
         let notebook_document = source
             .as_notebook()
@@ -383,7 +389,7 @@ impl<'db> RangeConverter<'db> {
 impl ToRangeExt for TextRange {
     fn to_lsp_range(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         file: File,
         encoding: PositionEncoding,
     ) -> Option<LspRange> {
@@ -402,11 +408,11 @@ fn source_location_to_position(location: &SourceLocation) -> lsp_types::Position
 pub(crate) trait FileRangeExt {
     /// Converts this file range to an `LspRange`, which then requires an explicit
     /// decision about how to use it (as a local range or as a location).
-    fn to_lsp_range(&self, db: &dyn Db, encoding: PositionEncoding) -> Option<LspRange>;
+    fn to_lsp_range(&self, db: &QueryDb, encoding: PositionEncoding) -> Option<LspRange>;
 }
 
 impl FileRangeExt for FileRange {
-    fn to_lsp_range(&self, db: &dyn Db, encoding: PositionEncoding) -> Option<LspRange> {
+    fn to_lsp_range(&self, db: &QueryDb, encoding: PositionEncoding) -> Option<LspRange> {
         self.range().to_lsp_range(db, self.file(), encoding)
     }
 }

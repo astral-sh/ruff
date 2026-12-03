@@ -61,6 +61,7 @@
 //! [test-discovery]: https://docs.pytest.org/en/stable/explanation/goodpractices.html#conventions-for-python-test-discovery
 //! [unittest-tests]: https://docs.pytest.org/en/stable/how-to/unittest.html
 
+use ruff_db::QueryDb;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::StmtClassDef;
 use ruff_text_size::Ranged;
@@ -68,7 +69,6 @@ use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::scope::ScopeKind;
 use ty_python_core::{ProgramFile, global_scope, place_table, semantic_index, use_def_map};
 
-use crate::Db;
 use crate::place::definitions::DefinitionResolution;
 use crate::place::{ConsideredDefinitions, Place, symbol};
 use crate::types::function::FunctionType;
@@ -81,7 +81,7 @@ use crate::types::{
 /// Returns the tests that pytest collects from `file` under the default collection conventions.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 pub fn pytest_tests_in_file<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
 ) -> Box<[PytestTest<'db>]> {
     if !is_default_pytest_test_file(db, file) {
@@ -142,7 +142,7 @@ impl<'db> PytestTest<'db> {
     /// `module` must be the current parsed module containing the test's binding.
     pub fn enclosing_classes<'ast>(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         module: &'ast ParsedModuleRef,
     ) -> Vec<&'ast StmtClassDef> {
         semantic_index(db, self.binding.program_file(db))
@@ -174,7 +174,7 @@ pub(crate) enum PytestTestKind {
 /// and bindings that fail the naming or enclosing-class rules.
 #[salsa::tracked(returns(as_ref))]
 pub(crate) fn pytest_test_for_binding<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     binding: Definition<'db>,
 ) -> Option<PytestTest<'db>> {
     if !is_default_pytest_test_file(db, binding.program_file(db)) {
@@ -231,7 +231,7 @@ pub(crate) fn pytest_test_for_binding<'db>(
 }
 
 /// Returns whether a property decorator excludes a function from collection.
-fn is_excluded_test_function<'db>(db: &'db dyn Db, definition: Definition<'db>) -> bool {
+fn is_excluded_test_function<'db>(db: &'db QueryDb, definition: Definition<'db>) -> bool {
     let DefinitionKind::Function(function) = definition.kind(db) else {
         return false;
     };
@@ -269,7 +269,7 @@ fn is_excluded_test_function<'db>(db: &'db dyn Db, definition: Definition<'db>) 
 /// semantic-index dependencies on the defining binding, so subclasses share the result and
 /// unrelated edits to the defining file need not invalidate their collection queries.
 #[salsa::tracked(returns(copy))]
-fn binding_value_type<'db>(db: &'db dyn Db, binding: Definition<'db>) -> Type<'db> {
+fn binding_value_type<'db>(db: &'db QueryDb, binding: Definition<'db>) -> Type<'db> {
     let module = parsed_module(db, binding.python_file(db)).load(db);
     let target = match binding.kind(db) {
         DefinitionKind::Assignment(assignment) => Some(assignment.target(&module)),
@@ -285,7 +285,7 @@ fn binding_value_type<'db>(db: &'db dyn Db, binding: Definition<'db>) -> Type<'d
 }
 
 /// Uses surviving bindings' assigned values when lookup returns a declared or widened type.
-fn place_value_type<'db>(db: &'db dyn Db, place: Place<'db>) -> Option<Type<'db>> {
+fn place_value_type<'db>(db: &'db QueryDb, place: Place<'db>) -> Option<Type<'db>> {
     let Place::Defined(place) = place else {
         return None;
     };
@@ -309,7 +309,7 @@ fn place_value_type<'db>(db: &'db dyn Db, place: Place<'db>) -> Option<Type<'db>
 /// Without this boundary, unrelated edits to that file could make importing bindings' collection
 /// queries rerun. Tracking lets Salsa stop that invalidation when the returned definition is unchanged.
 #[salsa::tracked(returns(copy))]
-fn test_function_definition<'db>(db: &'db dyn Db, function: FunctionType<'db>) -> Definition<'db> {
+fn test_function_definition<'db>(db: &'db QueryDb, function: FunctionType<'db>) -> Definition<'db> {
     function.definition(db)
 }
 
@@ -320,7 +320,7 @@ enum EnclosingScope<'db> {
 }
 
 fn enclosing_scope<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> Option<EnclosingScope<'db>> {
     let file = definition.program_file(db);
@@ -351,7 +351,7 @@ fn enclosing_scope<'db>(
 /// its type or constructors cannot be resolved. This does not check the module's filename or
 /// whether the class contains any test methods.
 fn pytest_test_class_kind<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> Option<PytestTestKind> {
     let DefinitionKind::Class(class_ref) = definition.kind(db) else {
@@ -411,7 +411,7 @@ fn pytest_test_class_kind<'db>(
 }
 
 /// Returns whether `class` inherits both constructors from `object`.
-fn has_default_pytest_constructors(db: &dyn Db, class: ClassLiteral<'_>) -> bool {
+fn has_default_pytest_constructors(db: &QueryDb, class: ClassLiteral<'_>) -> bool {
     let Some(class) = class.as_static() else {
         return false;
     };
@@ -436,7 +436,7 @@ fn has_default_pytest_constructors(db: &dyn Db, class: ClassLiteral<'_>) -> bool
 }
 
 /// Returns whether the class inherits from the canonical `unittest.TestCase`.
-fn is_unittest_test_case(db: &dyn Db, class: ClassLiteral<'_>) -> bool {
+fn is_unittest_test_case(db: &QueryDb, class: ClassLiteral<'_>) -> bool {
     class
         .iter_mro(db)
         .filter_map(ClassBase::into_class)
@@ -444,7 +444,7 @@ fn is_unittest_test_case(db: &dyn Db, class: ClassLiteral<'_>) -> bool {
 }
 
 /// Unittest uses `runTest` only when no named test methods are available, including inherited ones.
-fn has_unittest_test_methods<'db>(db: &'db dyn Db, class: ClassLiteral<'db>) -> bool {
+fn has_unittest_test_methods<'db>(db: &'db QueryDb, class: ClassLiteral<'db>) -> bool {
     let env = ProgramEnvironment::from_file(class.program_file(db));
     class
         .iter_mro(db)
@@ -466,7 +466,7 @@ fn has_unittest_test_methods<'db>(db: &'db dyn Db, class: ClassLiteral<'db>) -> 
         })
 }
 
-fn is_default_pytest_test_file(db: &dyn Db, file: ProgramFile<'_>) -> bool {
+fn is_default_pytest_test_file(db: &QueryDb, file: ProgramFile<'_>) -> bool {
     let Some(file_name) = file
         .file(db)
         .path(db)

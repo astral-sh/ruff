@@ -17,12 +17,16 @@ static EMPTY_VENDORED: std::sync::LazyLock<VendoredFileSystem> = std::sync::Lazy
 });
 
 #[salsa::db]
-#[derive(Clone)]
+#[derive(Clone, ref_cast::RefCast)]
 pub struct ModuleDb {
-    storage: salsa::Storage<Self>,
+    db: ruff_db::QueryDb,
+}
+#[derive(Clone)]
+struct ModuleDbState {
     files: Files,
     system: Arc<dyn System + Send + Sync + RefUnwindSafe>,
 }
+ruff_db::query_database!(ModuleDb, ModuleDbState);
 
 impl ModuleDb {
     /// Initialize a [`ModuleDb`] for the given system.
@@ -30,11 +34,13 @@ impl ModuleDb {
     where
         S: System + 'static + Send + Sync + RefUnwindSafe,
     {
-        Self {
-            storage: salsa::Storage::new(None),
-            files: Files::default(),
-            system: Arc::new(system),
-        }
+        Self::from_state(
+            salsa::Storage::new(None),
+            ModuleDbState {
+                files: Files::default(),
+                system: Arc::new(system),
+            },
+        )
     }
 }
 
@@ -60,23 +66,18 @@ pub fn resolve_search_paths(
         .context("Invalid search path settings")
 }
 
-#[salsa::db]
 impl SourceDb for ModuleDb {
     fn vendored(&self) -> &VendoredFileSystem {
         &EMPTY_VENDORED
     }
 
     fn system(&self) -> &dyn System {
-        &*self.system
+        &*self.data().system
     }
 
     fn files(&self) -> &Files {
-        &self.files
+        &self.data().files
     }
 }
 
-#[salsa::db]
 impl ty_module_resolver::Db for ModuleDb {}
-
-#[salsa::db]
-impl salsa::Database for ModuleDb {}

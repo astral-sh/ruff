@@ -1,5 +1,6 @@
 use crate::goto::find_goto_target;
-use crate::{Db, HasNavigationTargets, NavigationTargets, RangedValue};
+use crate::{HasNavigationTargets, NavigationTargets, RangedValue};
+use ruff_db::QueryDb;
 use ruff_db::files::FileRange;
 use ruff_db::parsed::parsed_module;
 use ruff_text_size::{Ranged, TextSize};
@@ -7,7 +8,7 @@ use ty_python_core::ProgramFile;
 use ty_python_semantic::SemanticModel;
 
 pub fn goto_type_definition(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<RangedValue<NavigationTargets>> {

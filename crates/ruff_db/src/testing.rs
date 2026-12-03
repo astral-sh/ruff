@@ -238,7 +238,7 @@ fn query_was_not_run() {
     }
 
     #[salsa::tracked(returns(copy))]
-    fn len(db: &dyn salsa::Database, input: Input) -> usize {
+    fn len(db: &crate::QueryDb, input: Input) -> usize {
         input.text(db).len()
     }
 
@@ -274,7 +274,7 @@ fn query_was_not_run_fails_if_query_was_run() {
     }
 
     #[salsa::tracked(returns(copy))]
-    fn len(db: &dyn salsa::Database, input: Input) -> usize {
+    fn len(db: &crate::QueryDb, input: Input) -> usize {
         input.text(db).len()
     }
 
@@ -307,7 +307,7 @@ fn const_query_was_not_run_fails_if_query_was_run() {
     }
 
     #[salsa::tracked(returns(copy))]
-    fn len(db: &dyn salsa::Database) -> usize {
+    fn len(db: &crate::QueryDb) -> usize {
         db.report_untracked_read();
         5
     }
@@ -339,7 +339,7 @@ fn query_was_run_fails_if_query_was_not_run() {
     }
 
     #[salsa::tracked(returns(copy))]
-    fn len(db: &dyn salsa::Database, input: Input) -> usize {
+    fn len(db: &crate::QueryDb, input: Input) -> usize {
         input.text(db).len()
     }
 

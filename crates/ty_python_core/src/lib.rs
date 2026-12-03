@@ -76,7 +76,10 @@ pub use program_file::ProgramFile;
 ///
 /// Prefer using [`symbol_table`] when working with symbols from a single scope.
 #[salsa::tracked(returns(ref), no_eq, heap_size=ruff_memory_usage::heap_size)]
-pub fn semantic_index<'db>(db: &'db dyn Db, file: ProgramFile<'db>) -> SemanticIndex<'db> {
+pub fn semantic_index<'db>(
+    db: &'db ruff_db::QueryDb,
+    file: ProgramFile<'db>,
+) -> SemanticIndex<'db> {
     let _span = tracing::trace_span!("semantic_index", ?file).entered();
 
     let module = parsed_module(db, file.python_file(db)).load(db);
@@ -90,7 +93,7 @@ pub fn semantic_index<'db>(db: &'db dyn Db, file: ProgramFile<'db>) -> SemanticI
 /// Salsa can avoid invalidating dependent queries if this scope's place table
 /// is unchanged.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
-pub fn place_table<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> Arc<PlaceTable> {
+pub fn place_table<'db>(db: &'db ruff_db::QueryDb, scope: ScopeId<'db>) -> Arc<PlaceTable> {
     let program_file = scope.program_file(db);
     let _span = tracing::trace_span!("place_table", scope=?scope.as_id(), ?program_file).entered();
     let index = semantic_index(db, program_file);
@@ -103,7 +106,7 @@ pub fn place_table<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> Arc<PlaceTable>
 /// Salsa can avoid invalidating dependent queries if this scope's use-def map
 /// is unchanged.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
-pub fn use_def_map<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> Arc<UseDefMap<'db>> {
+pub fn use_def_map<'db>(db: &'db ruff_db::QueryDb, scope: ScopeId<'db>) -> Arc<UseDefMap<'db>> {
     let program_file = scope.program_file(db);
     let _span = tracing::trace_span!("use_def_map", scope=?scope.as_id(), ?program_file).entered();
     let index = semantic_index(db, program_file);
@@ -193,7 +196,7 @@ impl LoopHeader {
 /// Only call this when doing type inference on the same file as `class_body_scope`, otherwise it
 /// introduces a direct dependency on that file's AST.
 pub fn attribute_scopes<'db>(
-    db: &'db dyn Db,
+    db: &'db ruff_db::QueryDb,
     class_body_scope: ScopeId<'db>,
 ) -> impl Iterator<Item = FileScopeId> + 'db {
     let index = semantic_index(db, class_body_scope.program_file(db));
@@ -246,7 +249,7 @@ pub fn attribute_scopes<'db>(
 /// Receiver attributes in method scopes, grouped by name in scope traversal order.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 fn receiver_attribute_locations<'db>(
-    db: &'db dyn Db,
+    db: &'db ruff_db::QueryDb,
     scope: ScopeId<'db>,
 ) -> Box<[(Name, FileScopeId, ScopedMemberId)]> {
     let index = semantic_index(db, scope.program_file(db));
@@ -267,7 +270,7 @@ fn receiver_attribute_locations<'db>(
 
 /// Returns the first matching receiver member in each method scope that uses this name.
 pub fn receiver_attribute_places<'db, 's>(
-    db: &'db dyn Db,
+    db: &'db ruff_db::QueryDb,
     scope: ScopeId<'db>,
     name: &'s str,
 ) -> impl Iterator<Item = (FileScopeId, ScopedMemberId)> + use<'s, 'db> {
@@ -281,7 +284,7 @@ pub fn receiver_attribute_places<'db, 's>(
 
 /// Returns the module global scope of `file`.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-pub fn global_scope<'db>(db: &'db dyn Db, file: ProgramFile<'db>) -> ScopeId<'db> {
+pub fn global_scope<'db>(db: &'db ruff_db::QueryDb, file: ProgramFile<'db>) -> ScopeId<'db> {
     let _span = tracing::trace_span!("global_scope", ?file).entered();
 
     FileScopeId::global().to_scope_id(db, file)
@@ -416,7 +419,7 @@ impl<'db> SemanticIndex<'db> {
     /// Use the Salsa cached [`use_def_map()`] query if you only need the
     /// use-def map for a single scope.
     #[track_caller]
-    pub fn use_def_map(&self, db: &'db dyn Db, scope_id: FileScopeId) -> &UseDefMap<'db> {
+    pub fn use_def_map(&self, db: &'db ruff_db::QueryDb, scope_id: FileScopeId) -> &UseDefMap<'db> {
         self.use_def_maps[scope_id]
             .as_deref()
             .unwrap_or_else(|| use_def_map(db, self.scope_id(scope_id)))
@@ -817,7 +820,7 @@ impl<'db> SemanticIndex<'db> {
     /// * `NotFound` if the narrowing constraint / bindings do not exist in the nested scope.
     pub fn enclosing_snapshot(
         &self,
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         enclosing_scope: FileScopeId,
         expr: PlaceExprRef,
         nested_scope: FileScopeId,
@@ -2224,7 +2227,7 @@ class C[T]:
     fn scope_iterators() {
         fn scope_names<'a, 'db>(
             scopes: impl Iterator<Item = (FileScopeId, &'db Scope)>,
-            db: &'db dyn Db,
+            db: &'db ruff_db::QueryDb,
             file: File,
             program: Program<'db>,
             module: &'a ParsedModuleRef,

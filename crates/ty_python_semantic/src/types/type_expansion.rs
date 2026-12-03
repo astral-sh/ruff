@@ -1,5 +1,5 @@
-use crate::Db;
 use itertools::Itertools;
+use ruff_db::QueryDb;
 
 use crate::ProgramEnvironment;
 use crate::types::enums::enum_member_literals;
@@ -17,7 +17,7 @@ const MAX_ELEMENT_EXPANSION: usize = 64;
 ///
 /// Returns [`None`] if the type cannot be expanded.
 pub(crate) fn expand_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<Vec<Type<'db>>> {
@@ -31,7 +31,7 @@ pub(crate) fn expand_type<'db>(
 
 /// Expands a sequence of element types, bounding the size of their Cartesian product.
 pub(crate) fn expand_elements<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     elements: impl IntoIterator<Item = Type<'db>>,
 ) -> Option<Vec<Vec<Type<'db>>>> {
@@ -46,7 +46,7 @@ pub(crate) fn expand_elements<'db>(
 /// Expand recursive aliases once per active specialization. A back-edge remains a tuple
 /// element so argument expansion does not enumerate an infinite recursive unfolding.
 struct TypeExpander<'a, 'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &'a ProgramEnvironment<'db>,
     visitor: CycleDetector<'db, (), Type<'db>, Option<Vec<Type<'db>>>, 3>,
 }

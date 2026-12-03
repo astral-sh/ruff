@@ -1,19 +1,20 @@
 //! The different conditions that can be checked by an interior node in a constraint set BDD
 #![expect(dead_code)]
 
+use ruff_db::QueryDb;
 use std::fmt::Display;
 use std::marker::PhantomData;
 
 use itertools::Either;
 use salsa::plumbing::AsId;
 
+use crate::ProgramEnvironment;
 use crate::types::Type;
 use crate::types::constraints::{
     ALWAYS_FALSE, ALWAYS_TRUE, ConstraintSetStorage, ConstructionBudget, Node, NodeId,
     ProjectionError, SourceOrderId, max_constructor_and_typevar_depth, wobble_index,
 };
 use crate::types::typevar::{BoundTypeVarInstance, TypeVarDomain, TypeVarSet};
-use crate::{Db, ProgramEnvironment};
 
 /// The solver policy for handling unspecialized type variables as inference evidence.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, salsa::SalsaValue)]
@@ -25,7 +26,7 @@ pub(super) enum UnspecializedTypeVarPolicy {
 impl UnspecializedTypeVarPolicy {
     fn should_retain_constraint<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         bound: Option<Type<'db>>,
     ) -> bool {
@@ -123,7 +124,7 @@ pub(super) enum Constraint<'db> {
 impl<'db> Constraint<'db> {
     pub(super) fn new_node(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
     ) -> (NodeId, Option<SourceOrderId>) {
@@ -132,7 +133,7 @@ impl<'db> Constraint<'db> {
     }
 
     pub(super) fn new_nodes<I, C>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         constraints: I,
@@ -157,7 +158,7 @@ impl<'db> Constraint<'db> {
 
     pub(super) fn display<'a>(
         &'a self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         holds: Option<bool>,
     ) -> impl Display + 'a {
@@ -199,7 +200,7 @@ impl<'db> AtomicConstraint<'db> {
     /// `typevar`. Union lower bounds are broken apart into separate constraints. Returns no
     /// constraints when the relationship always holds (e.g. when comparing a typevar with itself).
     pub(super) fn new_lower_bound(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         provenance: ConstraintProvenance,
         typevar: BoundTypeVarInstance<'db>,
         bound: Type<'db>,
@@ -276,7 +277,7 @@ impl<'db> AtomicConstraint<'db> {
     /// (for negative). Returns no constraints when the relationship always holds (e.g. when
     /// comparing a typevar with itself).
     pub(super) fn new_upper_bound(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         provenance: ConstraintProvenance,
         typevar: BoundTypeVarInstance<'db>,
@@ -343,7 +344,7 @@ impl<'db> AtomicConstraint<'db> {
     /// intersection refers to `typevar` itself, so that the tautological half of the equality can
     /// be removed without discarding the other half.
     pub(super) fn new_equivalence_bound(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         provenance: ConstraintProvenance,
         typevar: BoundTypeVarInstance<'db>,
@@ -398,7 +399,7 @@ impl<'db> AtomicConstraint<'db> {
 
     /// A `ParamSpec` can be bounded only by another `ParamSpec` or a captured signature.
     fn bound_has_compatible_domain(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         typevar: BoundTypeVarInstance<'db>,
         bound: Type<'db>,
     ) -> bool {
@@ -410,7 +411,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn normalize_bound(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         typevar: BoundTypeVarInstance<'db>,
         bound: Type<'db>,
     ) -> Type<'db> {
@@ -450,7 +451,7 @@ impl<'db> AtomicConstraint<'db> {
     /// Whether this constraint provides useful inference evidence.
     pub(super) fn provides_candidate_evidence(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         bound: Option<Type<'db>>,
         unspecialized_type_var_policy: UnspecializedTypeVarPolicy,
@@ -466,7 +467,7 @@ impl<'db> AtomicConstraint<'db> {
     /// Whether this constraint provides a useful bound to the solver.
     pub(super) fn provides_candidate_bound(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         bound: Option<Type<'db>>,
         unspecialized_type_var_policy: UnspecializedTypeVarPolicy,
@@ -493,7 +494,7 @@ impl<'db> AtomicConstraint<'db> {
     /// Detect self-relations that hold for every specialization, such as `T & X ≤ T` or
     /// `T ≤ T | X`. Propagation can introduce these even though the constraint constructors
     /// discard them. Retaining them as inference evidence can produce a self-referential solution.
-    pub(super) fn is_trivial_self_relation(self, db: &'db dyn Db) -> bool {
+    pub(super) fn is_trivial_self_relation(self, db: &'db QueryDb) -> bool {
         let is_same_typevar = |typevar: BoundTypeVarInstance<'db>, bound: Type<'db>| {
             bound
                 .as_typevar()
@@ -555,7 +556,7 @@ impl<'db> AtomicConstraint<'db> {
 
     pub(super) fn lower_bound_for(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         bound_typevar: BoundTypeVarInstance<'db>,
     ) -> Option<Type<'db>> {
         match self {
@@ -580,7 +581,7 @@ impl<'db> AtomicConstraint<'db> {
 
     pub(super) fn upper_bound_for(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         bound_typevar: BoundTypeVarInstance<'db>,
     ) -> Option<Type<'db>> {
         match self {
@@ -619,7 +620,7 @@ impl<'db> AtomicConstraint<'db> {
         }
     }
 
-    pub(crate) fn bound_depth(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> (u16, u16) {
+    pub(crate) fn bound_depth(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> (u16, u16) {
         self.as_concrete().map_or((0, 0), |(_, bound)| {
             max_constructor_and_typevar_depth(db, env, bound)
         })
@@ -627,7 +628,7 @@ impl<'db> AtomicConstraint<'db> {
 
     pub(super) fn display<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         holds: Option<bool>,
     ) -> impl Display + 'a {
@@ -706,7 +707,7 @@ impl<'db> ConcreteLowerBound<'db> {
 
     fn display<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         holds: Option<bool>,
     ) -> impl Display + 'a {
@@ -795,7 +796,7 @@ impl<'db> ConcreteUpperBound<'db> {
 
     fn display<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         holds: Option<bool>,
     ) -> impl Display + 'a {
@@ -880,7 +881,7 @@ impl<'db> ConcreteEquivalenceBound<'db> {
 
     fn display<'a>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         holds: Option<bool>,
     ) -> impl Display + 'a {
@@ -968,7 +969,7 @@ pub(super) struct TypeVarRangeBound<'db> {
 
 impl<'db> TypeVarRangeBound<'db> {
     pub(super) fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         provenance: ConstraintProvenance,
         left: BoundTypeVarInstance<'db>,
         right: BoundTypeVarInstance<'db>,
@@ -982,7 +983,7 @@ impl<'db> TypeVarRangeBound<'db> {
         }
     }
 
-    fn display(self, db: &'db dyn Db, holds: Option<bool>) -> impl Display {
+    fn display(self, db: &'db QueryDb, holds: Option<bool>) -> impl Display {
         let range_prefix = match holds {
             Some(true) => "",
             Some(false) => "¬",
@@ -1043,7 +1044,7 @@ pub(super) struct TypeVarEquivalenceBound<'db> {
 impl<'db> TypeVarEquivalenceBound<'db> {
     fn other_typevar(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         typevar: BoundTypeVarInstance<'db>,
     ) -> Option<BoundTypeVarInstance<'db>> {
         if self.left.is_same_typevar_as(db, typevar) {
@@ -1056,7 +1057,7 @@ impl<'db> TypeVarEquivalenceBound<'db> {
     }
 
     pub(super) fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         provenance: ConstraintProvenance,
         left: BoundTypeVarInstance<'db>,
         right: BoundTypeVarInstance<'db>,
@@ -1080,7 +1081,7 @@ impl<'db> TypeVarEquivalenceBound<'db> {
     /// Returns the builder-specific order that the typevars in this bound should be added in.
     pub(super) fn in_builder(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         storage: &mut ConstraintSetStorage<'db>,
     ) -> (BoundTypeVarInstance<'db>, BoundTypeVarInstance<'db>) {
         if self.left.can_be_bound_for(db, storage, self.right) {
@@ -1098,7 +1099,7 @@ impl<'db> TypeVarEquivalenceBound<'db> {
         TypeVarEquivalenceDirectedView(self, true)
     }
 
-    fn display(self, db: &'db dyn Db, holds: Option<bool>) -> impl Display {
+    fn display(self, db: &'db QueryDb, holds: Option<bool>) -> impl Display {
         let equality_sign = match holds {
             Some(true) => "=",
             Some(false) => "≠",

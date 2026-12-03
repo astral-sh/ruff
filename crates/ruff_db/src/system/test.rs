@@ -254,7 +254,7 @@ impl WritableSystem for TestSystem {
 /// File mutation helpers for databases, intended for tests.
 ///
 /// Operations return an error when the database's system does not support writing.
-pub trait DbWithWritableSystem: Db + Sized {
+pub trait DbWithWritableSystem: Db + Sized + std::ops::DerefMut<Target = crate::QueryDb> {
     /// Returns the writable system, or an error if writing is unsupported.
     fn writable_system(&self) -> Result<&dyn WritableSystem>;
 
@@ -318,7 +318,7 @@ pub trait DbWithWritableSystem: Db + Sized {
 /// Extension trait for databases that use [`TestSystem`].
 ///
 /// Provides various helper function that ease testing.
-pub trait DbWithTestSystem: Db + Sized {
+pub trait DbWithTestSystem: Db + Sized + std::ops::DerefMut<Target = crate::QueryDb> {
     fn test_system(&self) -> &TestSystem;
 
     fn test_system_mut(&mut self) -> &mut TestSystem;

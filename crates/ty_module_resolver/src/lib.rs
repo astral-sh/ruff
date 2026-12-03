@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::hash::BuildHasherDefault;
 use std::iter::FusedIterator;
 
@@ -42,7 +43,7 @@ mod testing;
 
 /// Returns an iterator over all search paths pointing to a system path
 pub fn system_module_search_paths<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     resolver_environment: ResolverEnvironment<'db>,
 ) -> SystemModuleSearchPathsIter<'db> {
     SystemModuleSearchPathsIter {

@@ -1,7 +1,7 @@
 use super::variance::{VarianceInferable, VarianceTerm};
 use super::{BoundTypeVarIdentity, CycleDetector, IntersectionType, Type, UnionType, visitor};
-use crate::Db;
 use crate::ProgramEnvironment;
+use ruff_db::QueryDb;
 
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct TypeFormType<'db> {
@@ -10,7 +10,7 @@ pub struct TypeFormType<'db> {
 }
 
 pub(super) fn walk_typeform_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     typeform_type: TypeFormType<'db>,
     visitor: &V,
 ) {
@@ -21,7 +21,7 @@ pub(super) fn walk_typeform_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
 impl get_size2::GetSize for TypeFormType<'_> {}
 
 impl<'db> TypeFormType<'db> {
-    pub(crate) fn from_type_expression(db: &'db dyn Db, ty: Type<'db>) -> Type<'db> {
+    pub(crate) fn from_type_expression(db: &'db QueryDb, ty: Type<'db>) -> Type<'db> {
         Type::TypeForm(Self::new(db, ty))
     }
 }
@@ -36,7 +36,7 @@ impl<'db> Type<'db> {
     /// elements. If no type-form component can be projected, this returns the original type.
     pub(crate) fn project_type_form(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         struct TypeFormArgument;
@@ -44,7 +44,7 @@ impl<'db> Type<'db> {
             CycleDetector<'db, TypeFormArgument, Type<'db>, Option<Type<'db>>, 3>;
 
         fn project<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             visitor: &TypeFormArgumentVisitor<'db>,
@@ -101,7 +101,7 @@ impl<'db> VarianceInferable<'db> for TypeFormType<'db> {
     // `TypeForm` is covariant in its type argument.
     fn variance_of(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {

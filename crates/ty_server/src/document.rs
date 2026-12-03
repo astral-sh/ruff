@@ -5,13 +5,13 @@ mod notebook;
 mod range;
 mod text_document;
 
+use ruff_db::QueryDb;
 use std::collections::HashMap;
 
 use lsp_types::{PositionEncodingKind, TextEdit, Uri};
 use ruff_db::system::{SystemPathBuf, SystemVirtualPath, SystemVirtualPathBuf};
 use ty_ide::RangedValue;
 
-use crate::Db;
 use crate::system::AnySystemPath;
 pub(crate) use location::ToLink;
 pub use notebook::NotebookDocument;
@@ -24,7 +24,7 @@ pub(crate) use text_document::{DocumentVersion, LanguageId};
 
 /// Appends replacements grouped by document URI, skipping edits without an LSP location.
 pub(crate) fn extend_lsp_edits<T: Into<String>>(
-    db: &dyn Db,
+    db: &QueryDb,
     encoding: PositionEncoding,
     edits: impl IntoIterator<Item = RangedValue<T>>,
     changes: &mut HashMap<Uri, Vec<TextEdit>>,

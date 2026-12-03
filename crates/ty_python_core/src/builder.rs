@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::cell::{OnceCell, RefCell};
 use std::hash::BuildHasher;
 use std::sync::Arc;
@@ -245,7 +246,7 @@ impl ConditionFlowSnapshot {
 
 pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     // Builder state
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
     source_type: PySourceType,
     module: &'ast ParsedModuleRef,
@@ -328,7 +329,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
 
 impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     pub(super) fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         file: ProgramFile<'db>,
         module_ref: &'ast ParsedModuleRef,
     ) -> Self {

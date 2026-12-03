@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::borrow::Cow;
 use std::cell::{Cell, LazyCell, OnceCell, RefCell};
 use std::collections::{HashSet, hash_map};
@@ -450,7 +451,7 @@ pub(super) struct TypeInferenceBuilder<'db, 'ast> {
 }
 
 fn transparent_callable_decorator_result<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     bindings: &Bindings<'db>,
     decorated_ty: Type<'db>,
@@ -461,7 +462,7 @@ fn transparent_callable_decorator_result<'db>(
     }
 
     impl<'db> TransparentCallableReturn<'db> {
-        fn matches(self, db: &'db dyn Db, other: Self) -> bool {
+        fn matches(self, db: &'db QueryDb, other: Self) -> bool {
             match (self, other) {
                 (Self::TypeVar(left), Self::TypeVar(right))
                 | (Self::Awaitable(left), Self::Awaitable(right)) => {
@@ -473,7 +474,7 @@ fn transparent_callable_decorator_result<'db>(
     }
 
     fn callable_paramspec_and_return<'db>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> Option<(BoundTypeVarInstance<'db>, TransparentCallableReturn<'db>)> {
@@ -620,7 +621,7 @@ impl<'a> MethodCall<'a> {
     /// keep all their overloads and don't depend on the file's open state.
     pub(in crate::types) fn overloads<'db>(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         method: BoundMethodType<'db>,
     ) -> Option<TypedDictGetOverloads<'db>> {
@@ -644,7 +645,7 @@ impl<'a> MethodCall<'a> {
 }
 
 /// Expected types for string completions are only read for files open in the editor.
-fn collects_expected_types(db: &dyn Db, file: File) -> bool {
+fn collects_expected_types(db: &QueryDb, file: File) -> bool {
     db.is_open_file(file)
 }
 
@@ -656,7 +657,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     pub(super) const MAX_STRING_LITERAL_SIZE: usize = 4096;
 
     pub(super) fn for_definition(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'ast ProgramEnvironment<'db>,
         definition: Definition<'db>,
         module: &'ast ParsedModuleRef,
@@ -675,7 +676,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     /// Creates a new builder for inferring types in a region.
     pub(super) fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'ast ProgramEnvironment<'db>,
         region: InferenceRegion<'db>,
         file: File,
@@ -1078,7 +1079,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         self.context.module()
     }
 
-    fn db(&self) -> &'db dyn Db {
+    fn db(&self) -> &'db QueryDb {
         self.context.db()
     }
 
@@ -1132,7 +1133,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// right-hand side of annotated assignments.
     fn setup_dataclass_field_specifiers(&mut self) {
         fn field_specifiers<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             index: &'db SemanticIndex<'db>,
             scope: ScopeId<'db>,
         ) -> Option<SmallVec<[Type<'db>; NUM_FIELD_SPECIFIERS_INLINE]>> {
@@ -5916,7 +5917,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         decorated_function: Option<&ast::StmtFunctionDef>,
     ) -> Type<'db> {
         fn propagate_callable_kind<'d>(
-            db: &'d dyn Db,
+            db: &'d QueryDb,
             env: &ProgramEnvironment<'d>,
             ty: Type<'d>,
             kind: CallableTypeKind,
@@ -7795,7 +7796,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         Self::string_literal_type(self.db(), literal)
     }
 
-    fn string_literal_type(db: &'db dyn Db, literal: &ast::ExprStringLiteral) -> Type<'db> {
+    fn string_literal_type(db: &'db QueryDb, literal: &ast::ExprStringLiteral) -> Type<'db> {
         if literal.value.len() <= Self::MAX_STRING_LITERAL_SIZE {
             Type::string_literal(db, literal.value.to_str())
         } else {
@@ -11807,7 +11808,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         mut value_type: Type<'db>,
     ) -> Result<TypeAndQualifiers<'db>, TypeAndQualifiers<'db>> {
         fn union_elements_missing_attribute<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             attr_name: &str,
@@ -13813,7 +13814,7 @@ fn is_nonempty_collection_literal_with_empty_peer(
 }
 
 fn prefer_collection_literal_peer_context<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     tcx: TypeContext<'db>,
 ) -> bool {
@@ -14303,7 +14304,7 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
     /// subclasses of these safe classes that do not override `__getitem__/__setitem__`
     /// may be considered safe.
     fn is_safe_mutable_class(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> bool {

@@ -55,6 +55,7 @@ mod diagnostic;
 mod exemptions;
 
 use bitflags::bitflags;
+use ruff_db::QueryDb;
 use ruff_python_ast::{
     self as ast,
     helpers::any_over_expr,
@@ -64,7 +65,7 @@ use ruff_text_size::Ranged;
 use ty_python_core::{Truthiness, expression::ExpressionContext, predicate::StatementCall};
 
 use crate::{
-    Db, ProgramEnvironment,
+    ProgramEnvironment,
     lint::LintMetadata,
     reachability::is_non_terminal_call,
     types::{
@@ -885,7 +886,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         /// Fast path for conditions with ambiguous truthiness,
         /// so that we do not have to materialize `GeneratorType` specializations
         /// for common cases such as `bool`, `TypeIs` and `TypeGuard` conditions, etc.
-        fn cannot_satisfy_iterable_check<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+        fn cannot_satisfy_iterable_check<'db>(db: &'db QueryDb, ty: Type<'db>) -> bool {
             match ty {
                 Type::NominalInstance(_)
                 | Type::TypeGuard(_)
@@ -1360,7 +1361,7 @@ fn is_trivial_statement(stmt: &ast::Stmt) -> bool {
 struct ExpandedType<'db>(Type<'db>);
 
 impl<'db> ExpandedType<'db> {
-    fn new(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> Self {
+    fn new(db: &'db QueryDb, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> Self {
         Self(ty.expand_top_level_aliases(db, env))
     }
 }

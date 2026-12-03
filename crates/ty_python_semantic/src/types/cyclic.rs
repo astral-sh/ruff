@@ -20,6 +20,7 @@
 //! avoid this is to prefer always calling `visitor.visit` only in the main recursive method on
 //! `Type`.
 
+use ruff_db::QueryDb;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::cmp::Eq;
 use std::collections::hash_map::Entry;
@@ -32,6 +33,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use ty_python_core::definition::Definition;
 
+use crate::ProgramEnvironment;
 use crate::types::function::FunctionLiteral;
 use crate::types::generics::{GenericContext, Specialization};
 use crate::types::visitor::{TypeCollector, TypeVisitor, walk_type_with_recursion_guard};
@@ -39,7 +41,6 @@ use crate::types::{
     BoundTypeVarIdentity, BoundTypeVarInstance, ProtocolInstanceType, RecursiveType,
     StaticClassLiteral, Type, TypeAliasType, TypedDictType,
 };
-use crate::{Db, ProgramEnvironment};
 
 /// The type identity used for recursive checks/transformations.
 #[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
@@ -54,7 +55,7 @@ pub enum TypeIdentity<'db> {
 }
 
 impl<'db> Type<'db> {
-    pub(crate) fn to_type_identity(self, db: &'db dyn Db) -> TypeIdentity<'db> {
+    pub(crate) fn to_type_identity(self, db: &'db QueryDb) -> TypeIdentity<'db> {
         self.recursive_identity(db)
             .unwrap_or(TypeIdentity::Other(self))
     }
@@ -63,7 +64,7 @@ impl<'db> Type<'db> {
     ///
     /// A `true` result is only a candidate match and must be confirmed with
     /// [`Type::to_type_identity`].
-    pub(crate) fn may_share_type_identity(self, db: &'db dyn Db, other: Self) -> bool {
+    pub(crate) fn may_share_type_identity(self, db: &'db QueryDb, other: Self) -> bool {
         if self == other {
             return true;
         }
@@ -96,7 +97,7 @@ impl<'db> Type<'db> {
 
     #[allow(clippy::inline_always)]
     #[inline(always)]
-    fn recursive_identity(self, db: &'db dyn Db) -> Option<TypeIdentity<'db>> {
+    fn recursive_identity(self, db: &'db QueryDb) -> Option<TypeIdentity<'db>> {
         match self {
             // We can create a self-referential function type: e.g. `def f(x: "TypeOf[f]"): reveal_type(x)`
             // To avoid the difficulty of equality checking for function types containing this, we simply use `literal` for equality checking.
@@ -137,7 +138,7 @@ impl<'db> Type<'db> {
 
 impl<'db> RecursiveType<'db> {
     /// Whether revisiting this constructor can keep changing its type arguments.
-    pub(super) fn may_have_unbounded_specialization(self, db: &'db dyn Db) -> bool {
+    pub(super) fn may_have_unbounded_specialization(self, db: &'db QueryDb) -> bool {
         matches!(
             Type::Recursive(self).recursive_identity(db),
             Some(TypeIdentity::GrowingRecursive(_))
@@ -257,7 +258,7 @@ struct SourceParameterCollector<'a, 'db> {
 }
 
 impl<'db> RecursiveDefinition<'db> {
-    fn from_type(db: &'db dyn Db, ty: Type<'db>) -> Option<DefinitionUse<'db>> {
+    fn from_type(db: &'db QueryDb, ty: Type<'db>) -> Option<DefinitionUse<'db>> {
         let (target, specialization) = match ty {
             Type::Recursive(recursive) => {
                 let specialization = recursive.arguments(db)?;
@@ -296,7 +297,7 @@ impl<'db> RecursiveDefinition<'db> {
         })
     }
 
-    fn definition(self, db: &'db dyn Db) -> Definition<'db> {
+    fn definition(self, db: &'db QueryDb) -> Definition<'db> {
         match self {
             Self::TypeAlias(alias) => alias.definition(db),
             Self::Structural(recursive) => recursive.definition(db),
@@ -304,7 +305,7 @@ impl<'db> RecursiveDefinition<'db> {
         }
     }
 
-    fn generic_context(self, db: &'db dyn Db) -> Option<GenericContext<'db>> {
+    fn generic_context(self, db: &'db QueryDb) -> Option<GenericContext<'db>> {
         match self {
             Self::TypeAlias(alias) => alias.generic_context(db),
             Self::Structural(recursive) => recursive.parameters(db),
@@ -314,7 +315,7 @@ impl<'db> RecursiveDefinition<'db> {
 
     fn default_specialization(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         generic_context: GenericContext<'db>,
     ) -> Specialization<'db> {
         let known_class = match self {
@@ -325,7 +326,7 @@ impl<'db> RecursiveDefinition<'db> {
     }
 
     /// The identities of this definition's formal parameters, in declaration order.
-    fn parameters(self, db: &'db dyn Db) -> impl Iterator<Item = BoundTypeVarIdentity<'db>> {
+    fn parameters(self, db: &'db QueryDb) -> impl Iterator<Item = BoundTypeVarIdentity<'db>> {
         self.generic_context(db)
             .into_iter()
             .flat_map(|context| context.variables(db))
@@ -334,7 +335,7 @@ impl<'db> RecursiveDefinition<'db> {
 
     /// Returns `None` if two formal parameters share an identity, since their flows could not be
     /// distinguished.
-    fn source_parameters(self, db: &'db dyn Db) -> Option<FxHashSet<BoundTypeVarIdentity<'db>>> {
+    fn source_parameters(self, db: &'db QueryDb) -> Option<FxHashSet<BoundTypeVarIdentity<'db>>> {
         let mut parameters = FxHashSet::default();
         for identity in self.parameters(db) {
             if !parameters.insert(identity) {
@@ -344,14 +345,14 @@ impl<'db> RecursiveDefinition<'db> {
         Some(parameters)
     }
 
-    fn may_have_unbounded_specialization(self, db: &'db dyn Db) -> bool {
+    fn may_have_unbounded_specialization(self, db: &'db QueryDb) -> bool {
         #[salsa::tracked(
             returns(copy),
             cycle_initial=|_, _, _, _, ()| true,
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn may_have_unbounded_specialization_inner<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             root: RecursiveDefinition<'db>,
             _: (),
         ) -> bool {
@@ -364,7 +365,7 @@ impl<'db> RecursiveDefinition<'db> {
 }
 
 impl<'db> DefinitionUse<'db> {
-    fn walk_arguments(self, db: &'db dyn Db, visitor: &impl TypeVisitor<'db>) {
+    fn walk_arguments(self, db: &'db QueryDb, visitor: &impl TypeVisitor<'db>) {
         if let Some(specialization) = self.specialization {
             for argument in specialization.types(db) {
                 visitor.visit_type(db, *argument);
@@ -374,7 +375,7 @@ impl<'db> DefinitionUse<'db> {
 }
 
 impl<'db> SpecializationFlowGraph<'db> {
-    fn build(db: &'db dyn Db, root: RecursiveDefinition<'db>) -> Self {
+    fn build(db: &'db QueryDb, root: RecursiveDefinition<'db>) -> Self {
         let mut graph = Self::default();
         let mut pending = vec![root];
         let mut visited = FxHashSet::default();
@@ -408,7 +409,7 @@ impl<'db> SpecializationFlowGraph<'db> {
 
     fn root_may_have_unbounded_specialization(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         root: RecursiveDefinition<'db>,
     ) -> bool {
         if self.inconclusive {
@@ -563,7 +564,7 @@ impl<'db> SpecializationFlowGraph<'db> {
 }
 
 impl<'db> SpecializationFlowVisitor<'db> {
-    fn new(db: &'db dyn Db, source: RecursiveDefinition<'db>) -> Option<Self> {
+    fn new(db: &'db QueryDb, source: RecursiveDefinition<'db>) -> Option<Self> {
         Some(Self {
             source_parameters: source.source_parameters(db)?,
             env: ProgramEnvironment::from_definition(source.definition(db)),
@@ -583,7 +584,7 @@ impl<'db> SpecializationFlowVisitor<'db> {
     }
 
     /// Visits the definition with each formal parameter mapped to itself.
-    fn visit_definition_body(&self, db: &'db dyn Db, source: RecursiveDefinition<'db>) -> bool {
+    fn visit_definition_body(&self, db: &'db QueryDb, source: RecursiveDefinition<'db>) -> bool {
         match source {
             RecursiveDefinition::Structural(recursive) => {
                 self.visit_type(db, recursive.unfold(db, &self.env).into_type());
@@ -611,7 +612,7 @@ impl<'db> SpecializationFlowVisitor<'db> {
         true
     }
 
-    fn record_reference(&self, db: &'db dyn Db, reference: DefinitionUse<'db>) {
+    fn record_reference(&self, db: &'db QueryDb, reference: DefinitionUse<'db>) {
         self.referenced_definitions
             .borrow_mut()
             .push(reference.target);
@@ -661,7 +662,7 @@ impl<'db> TypeVisitor<'db> for SpecializationFlowVisitor<'db> {
         false
     }
 
-    fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+    fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
         if let Type::TypeVar(typevar) = ty {
             let identity = typevar.identity(db).binder();
             if !self.source_parameters.contains(&identity) {
@@ -683,7 +684,7 @@ impl<'db> TypeVisitor<'db> for SpecializationFlowVisitor<'db> {
 
     fn visit_bound_type_var_type(
         &self,
-        _db: &'db dyn Db,
+        _db: &'db QueryDb,
         _bound_typevar: BoundTypeVarInstance<'db>,
     ) {
     }
@@ -691,7 +692,7 @@ impl<'db> TypeVisitor<'db> for SpecializationFlowVisitor<'db> {
 
 impl<'a, 'db> SourceParameterCollector<'a, 'db> {
     fn classify(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         source_parameters: &'a FxHashSet<BoundTypeVarIdentity<'db>>,
         argument: Type<'db>,
@@ -730,7 +731,7 @@ impl<'db> TypeVisitor<'db> for SourceParameterCollector<'_, 'db> {
         false
     }
 
-    fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+    fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
         if let Type::TypeVar(typevar) = ty {
             let identity = typevar.identity(db).binder();
             if self.source_parameters.contains(&identity) {
@@ -774,7 +775,7 @@ impl<'db> TypeVisitor<'db> for SourceParameterCollector<'_, 'db> {
 
     fn visit_bound_type_var_type(
         &self,
-        _db: &'db dyn Db,
+        _db: &'db QueryDb,
         _bound_typevar: BoundTypeVarInstance<'db>,
     ) {
     }
@@ -782,7 +783,7 @@ impl<'db> TypeVisitor<'db> for SourceParameterCollector<'_, 'db> {
 
 impl<'db> TypeAliasType<'db> {
     /// Returns whether this alias can refer back to its own definition.
-    pub(crate) fn is_recursive(self, db: &'db dyn Db) -> bool {
+    pub(crate) fn is_recursive(self, db: &'db QueryDb) -> bool {
         let root = RecursiveDefinition::TypeAlias(self.unspecialized(db));
         let root_definition = root.definition(db);
         SpecializationFlowGraph::build(db, root)
@@ -791,7 +792,7 @@ impl<'db> TypeAliasType<'db> {
 }
 
 impl<'db> ProtocolInstanceType<'db> {
-    fn definition(self, db: &'db dyn Db) -> Option<Definition<'db>> {
+    fn definition(self, db: &'db QueryDb) -> Option<Definition<'db>> {
         let (origin, _) = self.class_origin(db)?.static_class_literal(db)?;
         Some(origin.definition(db))
     }
@@ -811,22 +812,22 @@ pub trait HasIdentity<'db>: PartialEq {
     ///
     /// Implementations can use this to avoid constructing an expensive identity. Returning
     /// `true` does not imply that the identities match; [`HasIdentity::to_identity`] confirms it.
-    fn may_share_identity(&self, _db: &'db dyn Db, _other: &Self) -> bool {
+    fn may_share_identity(&self, _db: &'db QueryDb, _other: &Self) -> bool {
         true
     }
 
     /// Returns an identity that remains stable while this item is active in a [`CycleDetector`].
-    fn to_identity(&self, db: &'db dyn Db) -> Self::Id;
+    fn to_identity(&self, db: &'db QueryDb) -> Self::Id;
 }
 
 impl<'db> HasIdentity<'db> for Type<'db> {
     type Id = TypeIdentity<'db>;
 
-    fn may_share_identity(&self, db: &'db dyn Db, other: &Self) -> bool {
+    fn may_share_identity(&self, db: &'db QueryDb, other: &Self) -> bool {
         self.may_share_type_identity(db, *other)
     }
 
-    fn to_identity(&self, db: &'db dyn Db) -> Self::Id {
+    fn to_identity(&self, db: &'db QueryDb) -> Self::Id {
         Type::to_type_identity(*self, db)
     }
 }
@@ -836,11 +837,11 @@ pub(crate) type PairVisitor<'db, Tag, C> = CycleDetector<'db, Tag, (Type<'db>, T
 impl<'db> HasIdentity<'db> for (Type<'db>, Type<'db>) {
     type Id = (TypeIdentity<'db>, TypeIdentity<'db>);
 
-    fn may_share_identity(&self, db: &'db dyn Db, other: &Self) -> bool {
+    fn may_share_identity(&self, db: &'db QueryDb, other: &Self) -> bool {
         self.0.may_share_type_identity(db, other.0) && self.1.may_share_type_identity(db, other.1)
     }
 
-    fn to_identity(&self, db: &'db dyn Db) -> Self::Id {
+    fn to_identity(&self, db: &'db QueryDb) -> Self::Id {
         (self.0.to_type_identity(db), self.1.to_type_identity(db))
     }
 }
@@ -851,13 +852,13 @@ where
 {
     type Id = (TypeIdentity<'db>, Context, TypeIdentity<'db>);
 
-    fn may_share_identity(&self, db: &'db dyn Db, other: &Self) -> bool {
+    fn may_share_identity(&self, db: &'db QueryDb, other: &Self) -> bool {
         self.0.may_share_type_identity(db, other.0)
             && self.1 == other.1
             && self.2.may_share_type_identity(db, other.2)
     }
 
-    fn to_identity(&self, db: &'db dyn Db) -> Self::Id {
+    fn to_identity(&self, db: &'db QueryDb) -> Self::Id {
         (
             self.0.to_type_identity(db),
             self.1,
@@ -902,7 +903,7 @@ where
     T: Hash + Eq + Clone + HasIdentity<'db>,
 {
     #[inline]
-    pub fn visit(&self, db: &'db dyn Db, item: T, compute: impl FnOnce() -> R) -> R {
+    pub fn visit(&self, db: &'db QueryDb, item: T, compute: impl FnOnce() -> R) -> R {
         match self.begin_visit(db, item) {
             CycleDetectorVisit::Ready(result) => result,
             CycleDetectorVisit::Cycle(_) => self.fallback.clone(),
@@ -925,7 +926,7 @@ where
     #[inline]
     pub(super) fn try_visit(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         item: T,
         reuse_cached: impl FnOnce(&R) -> bool,
         compute: impl FnOnce() -> R,
@@ -958,7 +959,7 @@ where
         self.cache.borrow().get(item).cloned()
     }
 
-    fn begin_visit(&self, db: &'db dyn Db, item: T) -> CycleDetectorVisit<T, R> {
+    fn begin_visit(&self, db: &'db QueryDb, item: T) -> CycleDetectorVisit<T, R> {
         if let Some(result) = self.completed(&item) {
             return CycleDetectorVisit::Ready(result);
         }
@@ -966,7 +967,7 @@ where
         self.begin_active_visit(db, item)
     }
 
-    fn begin_active_visit(&self, db: &'db dyn Db, item: T) -> CycleDetectorVisit<T, R> {
+    fn begin_active_visit(&self, db: &'db QueryDb, item: T) -> CycleDetectorVisit<T, R> {
         let seen = self.seen.borrow();
         if seen
             .iter()
@@ -1063,7 +1064,7 @@ impl<'db, Tag> TypeTransformer<'db, Tag> {
     #[inline]
     pub(crate) fn visit_type(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         ty: Type<'db>,
         compute: impl FnOnce() -> Type<'db>,
     ) -> Type<'db> {
@@ -1078,7 +1079,7 @@ impl<'db, Tag> TypeTransformer<'db, Tag> {
     /// `cache_result` can reject completed results that depend on a recursive fallback.
     pub(super) fn visit_type_with_cycle_fallback(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         ty: Type<'db>,
         compute: impl FnOnce() -> Type<'db>,
         cycle_fallback: impl FnOnce(Type<'db>) -> Option<Type<'db>>,
@@ -1094,7 +1095,7 @@ impl<'db, Tag> TypeTransformer<'db, Tag> {
         }
     }
 
-    fn begin_visit(&self, db: &'db dyn Db, ty: Type<'db>) -> TypeTransformerVisit<'db> {
+    fn begin_visit(&self, db: &'db QueryDb, ty: Type<'db>) -> TypeTransformerVisit<'db> {
         if let Some(result) = self.cache.borrow().get(&ty) {
             return TypeTransformerVisit::Ready(*result);
         }
@@ -1278,8 +1279,8 @@ mod tests {
     use std::assert_matches;
 
     use super::{
-        CycleDetector, CycleDetectorVisit, Db, FlowEdge, FlowKind, HasIdentity,
-        RecursiveDefinition, SpecializationFlowGraph, TypeIdentity,
+        CycleDetector, CycleDetectorVisit, FlowEdge, FlowKind, HasIdentity, RecursiveDefinition,
+        SpecializationFlowGraph, TypeIdentity,
     };
     use crate::ProgramEnvironment;
     use crate::db::tests::setup_db;
@@ -1298,7 +1299,7 @@ mod tests {
     impl<'db> HasIdentity<'db> for u8 {
         type Id = Self;
 
-        fn to_identity(&self, _db: &'db dyn Db) -> Self::Id {
+        fn to_identity(&self, _db: &'db ruff_db::QueryDb) -> Self::Id {
             *self
         }
     }
@@ -1335,11 +1336,11 @@ mod tests {
     impl<'db> HasIdentity<'db> for CountingIdentityItem<'_> {
         type Id = u8;
 
-        fn may_share_identity(&self, _db: &'db dyn Db, other: &Self) -> bool {
+        fn may_share_identity(&self, _db: &'db ruff_db::QueryDb, other: &Self) -> bool {
             self.value % 2 == other.value % 2
         }
 
-        fn to_identity(&self, _db: &'db dyn Db) -> Self::Id {
+        fn to_identity(&self, _db: &'db ruff_db::QueryDb) -> Self::Id {
             self.identity_calls.set(self.identity_calls.get() + 1);
             self.value
         }
@@ -1351,11 +1352,11 @@ mod tests {
     impl<'db> HasIdentity<'db> for ConstantIdentityItem {
         type Id = ();
 
-        fn to_identity(&self, _db: &'db dyn Db) -> Self::Id {}
+        fn to_identity(&self, _db: &'db ruff_db::QueryDb) -> Self::Id {}
     }
 
     fn global_instance_type<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> Type<'db> {
@@ -1369,7 +1370,7 @@ mod tests {
     }
 
     fn global_type_alias<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> TypeAliasType<'db> {

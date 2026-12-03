@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::any::Any;
 use std::fmt;
 use std::fmt::Display;
@@ -6,7 +7,6 @@ use std::panic::RefUnwindSafe;
 use std::process::Output;
 use std::sync::Arc;
 
-use crate::Db;
 use crate::document::{DocumentKey, LanguageId};
 use crate::session::index::{Document, Index};
 use lsp_types::Uri;
@@ -23,7 +23,7 @@ use serde::{Deserialize, Deserializer};
 use ty_ide::cached_vendored_path;
 
 /// Returns a [`Uri`] for the given [`File`].
-pub(crate) fn file_to_uri(db: &dyn Db, file: File) -> Option<Uri> {
+pub(crate) fn file_to_uri(db: &QueryDb, file: File) -> Option<Uri> {
     match file.path(db) {
         FilePath::System(system) => Uri::from_file_path(system.as_std_path()).ok(),
         FilePath::SystemVirtual(path) => Uri::parse(path.as_str()).ok(),

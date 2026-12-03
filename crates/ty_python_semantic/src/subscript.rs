@@ -2,9 +2,10 @@
 //! operations (`PySlice`) on iterators, following the semantics of equivalent
 //! operations in Python.
 
+use ruff_db::QueryDb;
 use std::num::NonZeroI32;
 
-use crate::{Db, ProgramEnvironment};
+use crate::ProgramEnvironment;
 use itertools::Either;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -15,7 +16,7 @@ pub(crate) trait PyIndex<'db> {
 
     fn py_index(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         index: i32,
     ) -> Result<Self::Item, OutOfBoundsError>;
@@ -88,7 +89,7 @@ impl<'db, T> PyIndex<'db> for &'db [T] {
 
     fn py_index(
         self,
-        _db: &'db dyn Db,
+        _db: &'db QueryDb,
         _ctx: &ProgramEnvironment<'db>,
         index: i32,
     ) -> Result<&'db T, OutOfBoundsError> {
@@ -109,7 +110,7 @@ where
 
     fn py_index(
         self,
-        _db: &'db dyn Db,
+        _db: &'db QueryDb,
         _ctx: &ProgramEnvironment<'db>,
         index: i32,
     ) -> Result<I, OutOfBoundsError> {
@@ -128,7 +129,7 @@ pub(crate) trait PySlice<'db> {
 
     fn py_slice(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         start: Option<i32>,
         stop: Option<i32>,
         step: Option<i32>,
@@ -219,7 +220,7 @@ where
 
     fn py_slice(
         &self,
-        _db: &'db dyn Db,
+        _db: &'db QueryDb,
         start: Option<i32>,
         stop: Option<i32>,
         step_int: Option<i32>,
@@ -236,7 +237,6 @@ where
 #[cfg(test)]
 #[expect(clippy::redundant_clone)]
 mod tests {
-    use crate::Db;
     use crate::db::tests::setup_db;
     use crate::subscript::{OutOfBoundsError, StepSizeZeroError};
 
@@ -316,7 +316,7 @@ mod tests {
 
     #[track_caller]
     fn assert_eq_slice<const N: usize, const M: usize>(
-        db: &dyn Db,
+        db: &ruff_db::QueryDb,
         input: &[char; N],
         start: Option<i32>,
         stop: Option<i32>,

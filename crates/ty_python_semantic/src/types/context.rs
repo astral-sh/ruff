@@ -1,9 +1,11 @@
+use ruff_db::QueryDb;
 use std::{
     cell::{Cell, OnceCell},
     fmt,
     hint::cold_path,
     marker::PhantomData,
 };
+use ty_python_core::Db as _;
 
 use drop_bomb::DebugDropBomb;
 use ruff_db::PythonFile;
@@ -78,7 +80,7 @@ impl<'db> ProgramEnvironment<'db> {
 
     /// Returns the program used by this operation.
     #[inline]
-    pub fn program(&self, db: &'db dyn Db) -> Program<'db> {
+    pub fn program(&self, db: &'db QueryDb) -> Program<'db> {
         let program = match self.environment.get() {
             ProgramSource::Program(id) => return Program::from_id(id),
             ProgramSource::File(file) => {
@@ -108,13 +110,13 @@ impl<'db> ProgramEnvironment<'db> {
 
     /// Returns the Python version used by this operation.
     #[inline]
-    pub(crate) fn python_version(&self, db: &'db dyn Db) -> PythonVersion {
+    pub(crate) fn python_version(&self, db: &'db QueryDb) -> PythonVersion {
         self.program(db).python_version(db)
     }
 
     /// Returns the resolver environment used by this operation.
     #[inline]
-    pub(crate) fn resolver_environment(&self, db: &'db dyn Db) -> ResolverEnvironment<'db> {
+    pub(crate) fn resolver_environment(&self, db: &'db QueryDb) -> ResolverEnvironment<'db> {
         self.program(db).resolver_environment(db)
     }
 }
@@ -152,7 +154,7 @@ enum DiagnosticMode {
 /// [`InferContext::finish`] and the returned metadata must be stored
 /// on the current inference result.
 pub(crate) struct InferContext<'db, 'ast> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     program_environment: &'ast ProgramEnvironment<'db>,
     scope: ScopeId<'db>,
     file: File,
@@ -171,7 +173,7 @@ pub(crate) struct InferContext<'db, 'ast> {
 
 impl<'db, 'ast> InferContext<'db, 'ast> {
     pub(crate) fn new(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         program_environment: &'ast ProgramEnvironment<'db>,
         scope: ScopeId<'db>,
         file: File,
@@ -253,7 +255,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
     }
 
     #[inline]
-    pub(crate) fn db(&self) -> &'db dyn Db {
+    pub(crate) fn db(&self) -> &'db QueryDb {
         self.db
     }
 
@@ -477,7 +479,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
 impl fmt::Debug for InferContext<'_, '_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_struct("InferContext")
-            .field("db", &"<dyn Db>")
+            .field("db", &"<QueryDb>")
             .field("scope", &self.scope)
             .field("file", &self.file)
             .field("program_file", &self.program_file)

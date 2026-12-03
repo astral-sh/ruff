@@ -188,14 +188,14 @@ mod tests {
         }
 
         #[salsa::tracked(returns(copy))]
-        fn test_query(db: &dyn Database, input: Input) -> u32 {
+        fn test_query(db: &salsa::Storage, input: Input) -> u32 {
             loop {
                 // This should throw a cancelled error
                 let _ = input.value(db);
             }
         }
 
-        let db = salsa::DatabaseImpl::new();
+        let db = salsa::Storage::default();
 
         let input = Input::new(&db, 42);
 

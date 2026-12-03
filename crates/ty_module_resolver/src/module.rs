@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::borrow::Cow;
 use std::fmt::Formatter;
 use std::str::FromStr;
@@ -11,7 +12,7 @@ use salsa::plumbing::AsId;
 use crate::module_name::ModuleName;
 use crate::path::SearchPath;
 use crate::resolve;
-use crate::{Db, ModuleResolveMode, ResolverEnvironment};
+use crate::{ModuleResolveMode, ResolverEnvironment};
 
 /// Representation of a Python module.
 #[derive(Clone, Copy, Eq, Hash, PartialEq, salsa::Supertype, salsa::SalsaValue)]
@@ -26,7 +27,7 @@ impl get_size2::GetSize for Module<'_> {}
 #[salsa::tracked]
 impl<'db> Module<'db> {
     pub(crate) fn file_module(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         file: File,
         resolver_environment: ResolverEnvironment<'db>,
         name: Cow<'_, ModuleName>,
@@ -47,7 +48,7 @@ impl<'db> Module<'db> {
     }
 
     pub(crate) fn namespace_package(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         resolver_environment: ResolverEnvironment<'db>,
         name: Cow<'_, ModuleName>,
     ) -> Self {
@@ -147,7 +148,7 @@ impl<'db> Module<'db> {
     /// module in this mode.
     pub fn package_directories(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         mode: ModuleResolveMode,
     ) -> Option<Vec<SystemPathBuf>> {
         resolve::package_directories(db, self, mode)
@@ -159,7 +160,7 @@ impl<'db> Module<'db> {
     /// directory symlinks. Directory aliases can be returned as submodules, but their contents are
     /// not enumerated through those paths. Other directories may still supply their descendants.
     /// Search roots, module files, and package initializers may themselves be symlinks.
-    pub fn all_submodules(self, db: &'db dyn Db) -> &'db [Module<'db>] {
+    pub fn all_submodules(self, db: &'db QueryDb) -> &'db [Module<'db>] {
         &resolve::list_submodules(db, self).modules
     }
 }

@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::statement_visitor::{StatementVisitor, walk_stmt};
@@ -5,15 +6,15 @@ use ruff_python_ast::{self as ast};
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{ImportingFile, resolve_module_for_import_from};
 
+use crate::ProgramEnvironment;
 use crate::types::{Type, TypeContext, infer_expression_types};
-use crate::{Db, ProgramEnvironment};
 use ty_python_core::static_dunder_all::static_dunder_all;
 use ty_python_core::{ProgramFile, Truthiness, semantic_index};
 
 /// Returns a set of names in the `__all__` variable for `file`, [`None`] if it is not defined or
 /// if it contains invalid elements.
 #[salsa::tracked(returns(as_ref), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-pub(crate) fn dunder_all_names(db: &dyn Db, file: ProgramFile<'_>) -> Option<FxHashSet<Name>> {
+pub(crate) fn dunder_all_names(db: &QueryDb, file: ProgramFile<'_>) -> Option<FxHashSet<Name>> {
     if let Some(names) = static_dunder_all(db, file) {
         return Some(names.iter().cloned().collect());
     }
@@ -29,7 +30,7 @@ pub(crate) fn dunder_all_names(db: &dyn Db, file: ProgramFile<'_>) -> Option<FxH
 
 /// A visitor that collects the names in the `__all__` variable of a module.
 struct DunderAllNamesCollector<'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: ProgramEnvironment<'db>,
     file: ProgramFile<'db>,
 
@@ -45,7 +46,7 @@ struct DunderAllNamesCollector<'db> {
 }
 
 impl<'db> DunderAllNamesCollector<'db> {
-    fn new(db: &'db dyn Db, file: ProgramFile<'db>) -> Self {
+    fn new(db: &'db QueryDb, file: ProgramFile<'db>) -> Self {
         Self {
             db,
             env: ProgramEnvironment::from_file(file),

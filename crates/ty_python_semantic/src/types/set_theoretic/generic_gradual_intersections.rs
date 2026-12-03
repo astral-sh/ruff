@@ -1,3 +1,4 @@
+use crate::ProgramEnvironment;
 use crate::types::generics::specialization_variance;
 use crate::types::tuple::TupleSpec;
 use crate::types::visitor::contains_growing_type;
@@ -5,7 +6,7 @@ use crate::types::{
     ClassBase, ClassType, IntersectionType, KnownClass, MaterializationKind, Type, TypeVarVariance,
     UnionType,
 };
-use crate::{Db, ProgramEnvironment};
+use ruff_db::QueryDb;
 
 pub(super) enum GenericIntersection<'db> {
     /// Replace both intersection elements with this equivalent type.
@@ -39,7 +40,7 @@ pub(super) enum GenericIntersection<'db> {
 /// `Sequence[int] & Sequence[Any]` simplifies to `Sequence[int & Any]`.
 /// A recursive pair is returned separately so callers can also skip relation-based reductions.
 pub(super) fn generic_gradual_intersection<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
@@ -59,7 +60,7 @@ pub(super) fn generic_gradual_intersection<'db>(
 /// `Sequence[int] & Top[list[Any]]` to `list[int]`.
 /// Subclass arguments that do not specialize the base retain their gradualness.
 fn base_top_intersection<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     base: Type<'db>,
     subclass: Type<'db>,
@@ -203,7 +204,7 @@ fn base_top_intersection<'db>(
 ///
 /// For example, `list[Any]` dynamically generalizes `list[int]`, while `list[str]` does not.
 fn dynamic_generalization_intersection<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     general: Type<'db>,
     specific: Type<'db>,

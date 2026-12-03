@@ -6,6 +6,7 @@ mod rule;
 mod server;
 mod version;
 
+use ruff_db::QueryDb;
 use std::fmt::Display;
 use std::io::{self, BufWriter, Write};
 use std::process::{ExitCode, Termination};
@@ -1014,11 +1015,11 @@ impl SyncProgress {
         Self { bars, script_bar }
     }
 
-    fn for_project(&self, db: &dyn Db, project: Project) -> Option<Box<dyn UvSyncProgress>> {
+    fn for_project(&self, db: &QueryDb, project: Project) -> Option<Box<dyn UvSyncProgress>> {
         Some(self.start("Refreshing", format_args!("{} metadata", project.name(db)))?)
     }
 
-    fn for_script(&self, db: &dyn Db, file: File) -> Option<Box<dyn UvSyncProgress>> {
+    fn for_script(&self, db: &QueryDb, file: File) -> Option<Box<dyn UvSyncProgress>> {
         let path = file.path(db).as_system_path()?;
         let path = path.strip_prefix(db.project().root(db)).unwrap_or(path);
         let mut progress = self.start("Syncing", path)?;

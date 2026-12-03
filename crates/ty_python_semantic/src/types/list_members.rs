@@ -5,6 +5,7 @@
 //! listing all members on a nominal-instance type or a class-literal type requires
 //! listing all members in the class's body scope.
 
+use ruff_db::QueryDb;
 use std::cmp::Ordering;
 
 use itertools::Itertools;
@@ -12,7 +13,6 @@ use ruff_python_ast::name::Name;
 use rustc_hash::FxHashSet;
 
 use crate::{
-    Db,
     place::{
         DefinedPlace, Place, PlaceWithDefinition, imported_symbol, place_from_bindings,
         place_from_declarations,
@@ -32,7 +32,7 @@ use ty_python_core::{
 /// Iterate over all declarations and bindings that exist at the end
 /// of the given scope.
 pub(crate) fn all_end_of_scope_members<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     scope_id: ScopeId<'db>,
 ) -> impl Iterator<Item = MemberWithDefinition<'db>> + 'db {
     let env = ProgramEnvironment::from_scope(scope_id);
@@ -88,7 +88,7 @@ pub(crate) fn all_end_of_scope_members<'db>(
 /// Iterate over all declarations and bindings that are reachable anywhere
 /// in the given scope.
 pub(crate) fn all_reachable_members<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     scope_id: ScopeId<'db>,
 ) -> impl Iterator<Item = MemberWithDefinition<'db>> + 'db {
     let env = ProgramEnvironment::from_scope(scope_id);
@@ -173,7 +173,7 @@ struct AllMembers<'db> {
 }
 
 impl<'db> AllMembers<'db> {
-    fn of(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> Self {
+    fn of(db: &'db QueryDb, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> Self {
         let mut all_members = Self {
             members: FxHashSet::default(),
         };
@@ -181,13 +181,13 @@ impl<'db> AllMembers<'db> {
         all_members
     }
 
-    fn extend_with_type(&mut self, db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) {
+    fn extend_with_type(&mut self, db: &'db QueryDb, env: &ProgramEnvironment<'db>, ty: Type<'db>) {
         match ty {
             Type::RecursiveVar(_) => {
                 unreachable!("semantic operation on an unbound recursive variable")
             }
             Type::Union(union) => {
-                fn is_dynamic(db: &dyn Db, ty: Type<'_>) -> bool {
+                fn is_dynamic(db: &QueryDb, ty: Type<'_>) -> bool {
                     // We don't need to use recursion here because
                     // `Type` guarantees that unions/intersections
                     // are kept in DNF (i.e., they are flattened).
@@ -512,7 +512,7 @@ impl<'db> AllMembers<'db> {
     /// `C`.
     fn extend_with_class_members(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         class_literal: ClassLiteral<'db>,
@@ -522,7 +522,7 @@ impl<'db> AllMembers<'db> {
 
     fn extend_with_instance_members(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         class_literal: StaticClassLiteral<'db>,
@@ -532,7 +532,7 @@ impl<'db> AllMembers<'db> {
 
     fn extend_with_mro_members(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         class_literal: ClassLiteral<'db>,
@@ -589,7 +589,7 @@ impl<'db> AllMembers<'db> {
     /// Both `Example` and `Example()` expose `value` even without an explicit attribute binding.
     fn extend_with_slot_members(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         class_literal: StaticClassLiteral<'db>,
@@ -617,7 +617,7 @@ impl<'db> AllMembers<'db> {
     /// so those implicit instance members are available on the class object as well.
     fn extend_with_metaclass_members(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         metaclass: Type<'db>,
@@ -635,7 +635,7 @@ impl<'db> AllMembers<'db> {
     /// Add attributes assigned on instances in method bodies.
     fn extend_with_instance_attributes(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         class_literal: StaticClassLiteral<'db>,
@@ -664,7 +664,7 @@ impl<'db> AllMembers<'db> {
 
     fn extend_with_synthetic_members(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         class_literal: ClassLiteral<'db>,
@@ -748,7 +748,7 @@ impl<'db> Member<'db> {
     /// no longer contribute a method signature.
     pub(super) fn local_function_bindings(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         scope: ScopeId<'db>,
     ) -> impl Iterator<Item = (FunctionType<'db>, Type<'db>)> {
         let env = ProgramEnvironment::from_scope(scope);
@@ -786,7 +786,7 @@ impl<'db> Member<'db> {
     /// Unlike [`Self::local_functions`], this does not recover definitions replaced by decorators.
     fn local_functions_from_type(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         scope: ScopeId<'db>,
     ) -> smallvec::SmallVec<[FunctionType<'db>; 1]> {
         let mut functions = smallvec::SmallVec::<[FunctionType<'db>; 1]>::new();
@@ -829,7 +829,7 @@ impl<'db> Member<'db> {
     /// from another class are not treated as local method definitions.
     pub(super) fn local_functions(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         scope: ScopeId<'db>,
     ) -> smallvec::SmallVec<[FunctionType<'db>; 1]> {
         let mut member_functions = self.local_functions_from_type(db, scope);
@@ -887,7 +887,7 @@ impl<'db> PartialOrd for Member<'db> {
 
 /// Return reachable function definitions that bind `member_name` at the end of `subclass_scope`.
 fn end_of_scope_function_definitions<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     subclass_scope: ScopeId<'db>,
     member_name: &Name,
 ) -> smallvec::SmallVec<[Definition<'db>; 1]> {
@@ -917,7 +917,7 @@ fn end_of_scope_function_definitions<'db>(
 /// Extract callable functions represented by a type.
 /// These may be defined in files other than the one being checked.
 pub(super) fn extract_underlying_functions<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     ty: Type<'db>,
 ) -> smallvec::SmallVec<[FunctionType<'db>; 1]> {
     match ty {
@@ -941,7 +941,7 @@ pub(super) fn extract_underlying_functions<'db>(
 /// List all members of a given type: anything that would be valid when accessed
 /// as an attribute on an object of the given type.
 pub(crate) fn all_members<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> FxHashSet<Member<'db>> {

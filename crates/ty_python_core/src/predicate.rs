@@ -9,13 +9,13 @@
 
 use crate::Program;
 use ruff_db::PythonFile;
+use ruff_db::QueryDb;
 use ruff_db::files::File;
 use ruff_index::{FrozenIndexVec, Idx, IndexVec};
 use ruff_python_ast::{self as ast, Singleton, name::Name};
 
 use crate::ProgramFile;
 use crate::ast_ids::ExpressionNodeKey;
-use crate::db::Db;
 use crate::expression::Expression;
 use crate::reachability_constraints::ScopedReachabilityConstraintId;
 use crate::scope::{FileScopeId, ScopeId};
@@ -329,19 +329,19 @@ pub struct PatternPredicate<'db> {
 impl get_size2::GetSize for PatternPredicate<'_> {}
 
 impl<'db> PatternPredicate<'db> {
-    pub fn file(self, db: &'db dyn Db) -> File {
+    pub fn file(self, db: &'db QueryDb) -> File {
         self.program_file(db).file(db)
     }
 
-    pub fn python_file(self, db: &'db dyn Db) -> PythonFile<'db> {
+    pub fn python_file(self, db: &'db QueryDb) -> PythonFile<'db> {
         self.program_file(db).python_file(db)
     }
 
-    pub fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
+    pub fn scope(self, db: &'db QueryDb) -> ScopeId<'db> {
         self.file_scope(db).to_scope_id(db, self.program_file(db))
     }
 
-    pub fn program(self, db: &'db dyn Db) -> Program<'db> {
+    pub fn program(self, db: &'db QueryDb) -> Program<'db> {
         self.scope(db).program(db)
     }
 }

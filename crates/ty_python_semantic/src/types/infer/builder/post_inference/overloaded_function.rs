@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use ruff_db::{
     diagnostic::{Annotation, Span},
     parsed::parsed_module,
@@ -6,7 +7,6 @@ use ruff_text_size::Ranged;
 use rustc_hash::FxHashSet;
 
 use crate::{
-    Db,
     place::{DefinedPlace, Definedness, Place, place_from_bindings},
     types::{
         CallableType, KnownClass, Type,
@@ -477,7 +477,7 @@ struct BindingDecoratorInconsistency<'db, 'a> {
 /// this returns one `staticmethod` inconsistency whose `missing` entries are the second overload
 /// and the implementation.
 fn binding_decorator_inconsistencies<'db, 'a>(
-    db: &dyn Db,
+    db: &QueryDb,
     overloads: &'a [OverloadLiteral<'db>],
     implementation: Option<&'a OverloadLiteral<'db>>,
 ) -> Vec<BindingDecoratorInconsistency<'db, 'a>> {

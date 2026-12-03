@@ -31,7 +31,7 @@ impl DirectoryListing {
     }
 
     /// Returns whether `name` resolves to a file, following symbolic links.
-    pub fn entry_is_file(&self, db: &dyn Db, directory: &SystemPath, name: &str) -> bool {
+    pub fn entry_is_file(&self, db: &crate::QueryDb, directory: &SystemPath, name: &str) -> bool {
         match self.file_type(name) {
             Some(FileType::File) => true,
             Some(FileType::Directory) | None => false,
@@ -40,7 +40,12 @@ impl DirectoryListing {
     }
 
     /// Returns whether `name` resolves to a directory, following symbolic links.
-    pub fn entry_is_directory(&self, db: &dyn Db, directory: &SystemPath, name: &str) -> bool {
+    pub fn entry_is_directory(
+        &self,
+        db: &crate::QueryDb,
+        directory: &SystemPath,
+        name: &str,
+    ) -> bool {
         match self.file_type(name) {
             Some(FileType::Directory) => true,
             Some(FileType::File) | None => false,
@@ -78,7 +83,7 @@ impl From<std::io::Error> for DirectoryListingError {
 /// Returns `Err` if the path doesn't exist, isn't accessible, or if the path doesn't point to a directory.
 #[inline]
 pub fn system_path_to_directory(
-    db: &dyn Db,
+    db: &crate::QueryDb,
     path: impl AsRef<SystemPath>,
 ) -> Result<File, DirectoryListingError> {
     let file = db.files().system(db, path.as_ref());
@@ -92,7 +97,7 @@ pub fn system_path_to_directory(
 
 #[inline]
 pub fn directory_listing<'db>(
-    db: &'db dyn Db,
+    db: &'db crate::QueryDb,
     path: &SystemPath,
 ) -> Result<&'db DirectoryListing, DirectoryListingError> {
     let directory = system_path_to_directory(db, path)?;
@@ -101,7 +106,7 @@ pub fn directory_listing<'db>(
 
 #[salsa::tracked(returns(as_ref), heap_size=ruff_memory_usage::heap_size)]
 fn directory_listing_query(
-    db: &dyn Db,
+    db: &crate::QueryDb,
     directory: File,
 ) -> Result<DirectoryListing, DirectoryListingError> {
     let _ = directory.revision(db);
@@ -144,12 +149,11 @@ mod tests {
     #[cfg(all(unix, feature = "os"))]
     fn symlink_target_changes_without_parent_listing_change() -> std::io::Result<()> {
         use super::system_path_to_directory;
-        use crate::Db;
         use crate::files::{File, FilePath};
         use crate::system::{DbWithTestSystem as _, OsSystem};
 
         #[salsa::tracked]
-        fn linked_directory_exists(db: &dyn Db, directory: File) -> bool {
+        fn linked_directory_exists(db: &crate::QueryDb, directory: File) -> bool {
             let FilePath::System(path) = directory.path(db) else {
                 return false;
             };

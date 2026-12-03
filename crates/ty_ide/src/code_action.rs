@@ -1,11 +1,12 @@
 use crate::completion;
+use ruff_db::QueryDb;
+use ty_python_semantic::Db as _;
 
 use ruff_db::parsed::parsed_module;
 
 use ruff_diagnostics::Edit;
 use ruff_python_ast::find_node::covering_node;
 use ruff_text_size::TextRange;
-use ty_project::Db;
 use ty_python_core::ProgramFile;
 use ty_python_semantic::lint::LintId;
 use ty_python_semantic::suppress_single;
@@ -20,7 +21,7 @@ pub struct QuickFix {
 }
 
 pub fn code_actions(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     diagnostic_range: TextRange,
     diagnostic_id: &str,
@@ -50,7 +51,7 @@ pub fn code_actions(
 }
 
 fn unresolved_fixes(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     diagnostic_range: TextRange,
 ) -> Option<impl Iterator<Item = QuickFix>> {

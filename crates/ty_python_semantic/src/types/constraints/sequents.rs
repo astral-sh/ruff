@@ -1,5 +1,6 @@
 //! The [`SequentMap`] and related functionality
 
+use ruff_db::QueryDb;
 use std::cell::Cell;
 use std::fmt::{Debug, Display};
 
@@ -27,7 +28,7 @@ use crate::types::{
     ApplySpecialization, ApplyTypeMappingVisitor, BoundTypeVarInstance, IntersectionType, Type,
     TypeContext, TypeMapping, TypeVarVariance, UnionType,
 };
-use crate::{Db, Program, ProgramEnvironment};
+use crate::{Program, ProgramEnvironment};
 
 /// A constraint can occur in many cached pairs and their derived sequents. Intern it once instead
 /// of retaining a full copy in every query key and sequent.
@@ -69,7 +70,7 @@ pub(super) struct SequentMap<'db> {
 
 struct SequentMapBuilder<'db> {
     inferable: TypeVarSet<'db>,
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     sequents: Vec<SequentGroup<'db>>,
     /// Pending sequents that have not yet been added to [`sequents`][Self::sequents]. This is only
     /// used during construction, and will be empty in a finalized sequent map.
@@ -160,7 +161,7 @@ impl<'db> SequentMap<'db> {
     #[expect(dead_code)] // Keep this around for debugging purposes
     fn display<'a>(
         &'a self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'a ProgramEnvironment<'db>,
         prefix: &'a dyn Display,
     ) -> impl Display + 'a {
@@ -255,7 +256,7 @@ impl<'db> SequentMap<'db> {
 }
 
 impl<'db> SequentMapBuilder<'db> {
-    fn new(db: &'db dyn Db, inferable: TypeVarSet<'db>) -> Self {
+    fn new(db: &'db QueryDb, inferable: TypeVarSet<'db>) -> Self {
         Self {
             db,
             inferable,
@@ -383,7 +384,7 @@ impl<'db> SequentMap<'db> {
     ///
     /// Returns `None` without caching if we can quickly determine that there are no sequents.
     pub(super) fn for_constraint(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraint: AtomicConstraint<'db>,
         inferable: TypeVarSet<'db>,
@@ -419,7 +420,7 @@ impl<'db> SequentMap<'db> {
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn for_constraint_inner<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             program: Program<'db>,
             constraint: InternedSequentConstraint<'db>,
             inferable: TypeVarSet<'db>,
@@ -453,7 +454,7 @@ impl<'db> SequentMap<'db> {
     /// order that they appear in the source code, so that we can construct derived constraints
     /// that retain that ordering.)
     pub(super) fn for_constraint_pair(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         left: AtomicConstraint<'db>,
         right: AtomicConstraint<'db>,
@@ -493,7 +494,7 @@ impl<'db> SequentMap<'db> {
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn for_constraint_pair_inner<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             program: Program<'db>,
             left: InternedSequentConstraint<'db>,
             right: InternedSequentConstraint<'db>,
@@ -547,7 +548,7 @@ impl ReplacementSource {
 
 impl<'db> AtomicConstraint<'db> {
     /// Returns whether this atom produces a [`Sequent::SingleTautology`].
-    pub(super) fn is_tautology(self, db: &'db dyn Db) -> bool {
+    pub(super) fn is_tautology(self, db: &'db QueryDb) -> bool {
         match self {
             AtomicConstraint::ConcreteLower(bound) => {
                 bound.bound == bound.typevar.domain(db).bottom(db)
@@ -565,7 +566,7 @@ impl<'db> AtomicConstraint<'db> {
 
     fn add_sequents(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
     ) {
@@ -583,7 +584,7 @@ impl<'db> AtomicConstraint<'db> {
 
     fn add_sequents_with(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: Self,
@@ -714,7 +715,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_sequents_for_range(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         lower: impl ProvidesConcreteLowerBound<'db>,
@@ -778,7 +779,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_sequents_for_equivalence(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         lower: impl ProvidesConcreteLowerBound<'db>,
@@ -903,7 +904,7 @@ impl<'db> AtomicConstraint<'db> {
     /// `needle_typevar` can produce the same cycle across the two constraints. Repeatedly
     /// following either pattern does not reach a fixed point, so we skip both.
     fn substitute_if_not_recursive(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         needle_typevar: BoundTypeVarInstance<'db>,
         needle_bound: Type<'db>,
@@ -993,7 +994,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_covariant_lower_tightened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         left: impl ProvidesConcreteLowerBound<'db>,
@@ -1031,7 +1032,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_covariant_upper_tightened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         left: impl ProvidesConcreteUpperBound<'db>,
@@ -1069,7 +1070,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_covariant_equivalence_tightened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         left: ConcreteEquivalenceBound<'db>,
@@ -1103,7 +1104,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_contravariant_tightened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         lower: impl ProvidesConcreteLowerBound<'db>,
@@ -1165,7 +1166,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_invariant_tightened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         left: impl ProvidesConcreteBound<'db>,
@@ -1200,7 +1201,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_covariant_lower_weakened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         left: impl ProvidesConcreteLowerBound<'db>,
@@ -1235,7 +1236,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_covariant_upper_weakened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         left: impl ProvidesConcreteUpperBound<'db>,
@@ -1270,7 +1271,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_covariant_equivalence_weakened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         left: ConcreteEquivalenceBound<'db>,
@@ -1305,7 +1306,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_contravariant_lower_weakened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         left: impl ProvidesConcreteLowerBound<'db>,
@@ -1340,7 +1341,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_contravariant_upper_weakened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         left: impl ProvidesConcreteUpperBound<'db>,
@@ -1375,7 +1376,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_contravariant_equivalence_weakened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         left: ConcreteEquivalenceBound<'db>,
@@ -1410,7 +1411,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_invariant_weakened_sequent(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         left: impl ProvidesConcreteBound<'db>,
@@ -1446,7 +1447,7 @@ impl<'db> AtomicConstraint<'db> {
 }
 
 fn possibly_reversed_intersection<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     reversed: bool,
     left: Type<'db>,
@@ -1460,7 +1461,7 @@ fn possibly_reversed_intersection<'db>(
 }
 
 fn possibly_reversed_union<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     reversed: bool,
     left: Type<'db>,
@@ -1476,7 +1477,7 @@ fn possibly_reversed_union<'db>(
 impl<'db> ConcreteLowerBound<'db> {
     fn add_sequents(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         _env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
     ) {
@@ -1491,7 +1492,7 @@ impl<'db> ConcreteLowerBound<'db> {
 
     fn add_sequents_with_concrete_lower(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: ConcreteLowerBound<'db>,
@@ -1547,7 +1548,7 @@ impl<'db> ConcreteLowerBound<'db> {
 
     fn add_sequents_with_concrete_upper(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: ConcreteUpperBound<'db>,
@@ -1606,7 +1607,7 @@ impl<'db> ConcreteLowerBound<'db> {
 
     fn add_sequents_with_concrete_equivalence(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: ConcreteEquivalenceBound<'db>,
@@ -1652,7 +1653,7 @@ impl<'db> ConcreteLowerBound<'db> {
 
     fn add_sequents_with_typevar_range(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: TypeVarRangeBound<'db>,
@@ -1672,7 +1673,7 @@ impl<'db> ConcreteLowerBound<'db> {
 
     fn add_sequents_with_typevar_equivalence(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: TypeVarEquivalenceBound<'db>,
@@ -1707,7 +1708,7 @@ impl<'db> ConcreteLowerBound<'db> {
 impl<'db> ConcreteUpperBound<'db> {
     fn add_sequents(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
     ) {
@@ -1741,7 +1742,7 @@ impl<'db> ConcreteUpperBound<'db> {
 
     fn add_sequents_with_concrete_upper(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: ConcreteUpperBound<'db>,
@@ -1809,7 +1810,7 @@ impl<'db> ConcreteUpperBound<'db> {
 
     fn add_sequents_with_concrete_equivalence(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: ConcreteEquivalenceBound<'db>,
@@ -1855,7 +1856,7 @@ impl<'db> ConcreteUpperBound<'db> {
 
     fn add_sequents_with_typevar_range(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: TypeVarRangeBound<'db>,
@@ -1875,7 +1876,7 @@ impl<'db> ConcreteUpperBound<'db> {
 
     fn add_sequents_with_typevar_equivalence(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: TypeVarEquivalenceBound<'db>,
@@ -1908,7 +1909,7 @@ impl<'db> ConcreteUpperBound<'db> {
 impl<'db> ConcreteEquivalenceBound<'db> {
     fn add_sequents_with_concrete_equivalence(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: ConcreteEquivalenceBound<'db>,
@@ -1952,7 +1953,7 @@ impl<'db> ConcreteEquivalenceBound<'db> {
 
     fn add_sequents_with_typevar_range(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: TypeVarRangeBound<'db>,
@@ -1984,7 +1985,7 @@ impl<'db> ConcreteEquivalenceBound<'db> {
 
     fn add_sequents_with_typevar_equivalence(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: TypeVarEquivalenceBound<'db>,
@@ -2021,7 +2022,7 @@ impl<'db> ConcreteEquivalenceBound<'db> {
 impl<'db> TypeVarRangeBound<'db> {
     fn add_sequents_with_typevar_range(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         _env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: TypeVarRangeBound<'db>,
@@ -2053,7 +2054,7 @@ impl<'db> TypeVarRangeBound<'db> {
 
     fn add_sequents_with_typevar_equivalence(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         _env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: TypeVarEquivalenceBound<'db>,
@@ -2092,7 +2093,7 @@ impl<'db> TypeVarRangeBound<'db> {
 impl<'db> TypeVarEquivalenceBound<'db> {
     fn add_sequents_with_typevar_equivalence(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         _env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         other: TypeVarEquivalenceBound<'db>,
@@ -2136,7 +2137,7 @@ impl<'db> Type<'db> {
     /// considers the declared bounds/constraints of typevars. In the context of a sequent map,
     /// typevars are opaque symbolic atoms: considering their bounds or defaults could incorrectly
     /// make their eligibility depend on a specialization that the sequent is meant to constrain.
-    fn is_static_sequent_eligible(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn is_static_sequent_eligible(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> bool {
         struct EligibilityVisitor<'a, 'db> {
             env: &'a ProgramEnvironment<'db>,
             seen: TypeCollector<'db>,
@@ -2152,7 +2153,7 @@ impl<'db> Type<'db> {
                 false
             }
 
-            fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+            fn visit_type(&self, db: &'db QueryDb, ty: Type<'db>) {
                 if !self.eligible.get() || ty.is_type_var() {
                     return;
                 }
@@ -2190,7 +2191,7 @@ impl<'db> ConstraintSetStorage<'db> {
     /// penalizing a complex concrete bound that is merely propagated unchanged.)
     pub(super) fn sequent_fuel_cost(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         constraint: AtomicConstraintId,
         antecedent_constructor_depth: u16,

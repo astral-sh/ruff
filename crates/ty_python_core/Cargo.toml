@@ -39,6 +39,7 @@ thin-vec = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+ref-cast = { workspace = true }
 ruff_db = { workspace = true, features = ["testing", "os"] }
 ruff_python_trivia = { workspace = true }
 ty_vendored = { workspace = true }

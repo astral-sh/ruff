@@ -1,4 +1,4 @@
-use crate::Db;
+use ruff_db::QueryDb;
 use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
@@ -22,7 +22,7 @@ pub enum TypeDefinition<'db> {
 }
 
 impl TypeDefinition<'_> {
-    pub fn focus_range(&self, db: &dyn Db) -> Option<FileRange> {
+    pub fn focus_range(&self, db: &QueryDb) -> Option<FileRange> {
         match self {
             Self::Module(_) => None,
             Self::StaticClass(definition)
@@ -39,7 +39,7 @@ impl TypeDefinition<'_> {
         }
     }
 
-    pub fn full_range(&self, db: &dyn Db) -> Option<FileRange> {
+    pub fn full_range(&self, db: &QueryDb) -> Option<FileRange> {
         match self {
             Self::Module(module) => {
                 let file = module.file(db)?;
@@ -60,7 +60,7 @@ impl TypeDefinition<'_> {
         }
     }
 
-    pub(super) fn file(&self, db: &dyn Db) -> Option<File> {
+    pub(super) fn file(&self, db: &QueryDb) -> Option<File> {
         match self {
             Self::Module(module) => module.file(db),
             Self::StaticClass(definition)

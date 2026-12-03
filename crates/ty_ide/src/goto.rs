@@ -2,7 +2,7 @@ use crate::docstring::Docstring;
 pub use crate::goto_declaration::goto_declaration;
 pub use crate::goto_definition::goto_definition;
 pub use crate::goto_type_definition::goto_type_definition;
-use ty_python_semantic::Db;
+use ruff_db::QueryDb;
 
 use std::borrow::Cow;
 
@@ -16,13 +16,13 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use ty_python_core::ProgramFile;
 use ty_python_core::definition::{Definition, DefinitionKind};
+use ty_python_semantic::ResolvedDefinition;
 use ty_python_semantic::types::Type;
 use ty_python_semantic::types::ide_support::{
     call_signature_details, call_type_simplified_by_overloads, constructor_signature,
     definitions_and_overloads_for_function, definitions_for_keyword_argument,
     typed_dict_key_definition,
 };
-use ty_python_semantic::{Db as SemanticDb, ResolvedDefinition};
 use ty_python_semantic::{
     HasDefinition, HasType, ImportAliasResolution, ProgramEnvironment, SemanticModel,
     TypeQualifiers, definitions_for_imported_symbol, definitions_for_name,
@@ -260,7 +260,7 @@ impl<'db> Definitions<'db> {
     }
 
     pub(crate) fn from_ty(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> Option<Self> {
@@ -369,7 +369,7 @@ impl<'db> Definitions<'db> {
     }
 
     /// Map definitions from stub files to corresponding source implementations.
-    fn map_stubs(self, db: &'db dyn ty_python_semantic::Db) -> Definitions<'db> {
+    fn map_stubs(self, db: &'db QueryDb) -> Definitions<'db> {
         let resolved = StubMapper::new(db).map_definitions(self.0);
         Self::new(resolved)
     }
@@ -378,10 +378,7 @@ impl<'db> Definitions<'db> {
     ///
     /// Stub definitions without source mappings are discarded. Returns `None` if no definitions
     /// remain.
-    pub(crate) fn map_stubs_for_implementation(
-        self,
-        db: &'db dyn ty_python_semantic::Db,
-    ) -> Option<Definitions<'db>> {
+    pub(crate) fn map_stubs_for_implementation(self, db: &'db QueryDb) -> Option<Definitions<'db>> {
         let stub_mapper = StubMapper::new(db);
         let resolved: Vec<_> = self
             .0
@@ -405,10 +402,7 @@ impl<'db> Definitions<'db> {
     }
 
     /// Convert these semantic definitions to editor-facing navigation targets.
-    pub(crate) fn into_navigation_targets(
-        self,
-        db: &'db dyn ty_python_semantic::Db,
-    ) -> crate::NavigationTargets {
+    pub(crate) fn into_navigation_targets(self, db: &'db QueryDb) -> crate::NavigationTargets {
         self.0
             .into_iter()
             .map(|definition| match definition {
@@ -438,7 +432,7 @@ impl<'db> Definitions<'db> {
     /// Typically documentation only appears on implementations and not stubs,
     /// so this will check both the goto-declarations and goto-definitions (in that order)
     /// and return the first one found.
-    pub(crate) fn docstring(self, db: &'db dyn SemanticDb) -> Option<Docstring> {
+    pub(crate) fn docstring(self, db: &'db QueryDb) -> Option<Docstring> {
         for definition in &self {
             // If we got a docstring from the original definition, use it
             if let Some(docstring) = definition.docstring(db) {
@@ -496,7 +490,7 @@ impl<'a, 'db> IntoIterator for &'a Definitions<'db> {
 /// Shared by hover and signature help so both surfaces render the same
 /// docstring for a given call site.
 pub(crate) fn docstring_for_call_definition<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> Option<Docstring> {
     let resolved = ResolvedDefinition::Definition(definition);
@@ -510,7 +504,7 @@ pub(crate) fn docstring_for_call_definition<'db>(
 /// `bar` points back to the field in the class body, where a string literal immediately
 /// following the field can document it.
 pub(crate) fn docstring_for_parameter_field<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Option<Definition<'db>>,
 ) -> Option<Docstring> {
     let definition = definition?;

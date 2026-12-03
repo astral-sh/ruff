@@ -75,6 +75,9 @@
 //! `poll_sync` submit the latest follow-up, keeping the same progress reporter. This avoids both
 //! overlapping synchronizations for one environment and accumulating cancelled queue entries.
 
+use ruff_db::Db as _;
+use ruff_db::QueryDb;
+use salsa::Database as _;
 use std::hash::Hasher;
 use std::sync::Arc;
 
@@ -96,7 +99,7 @@ use crate::uv::{
 use crate::{Db, ProjectReloadResult, ProjectSyncProgressFactory, UvSyncProgress};
 
 type ProgressFactory<'factory> =
-    dyn Fn(&dyn Db, File) -> Option<Box<dyn UvSyncProgress>> + 'factory;
+    dyn Fn(&QueryDb, File) -> Option<Box<dyn UvSyncProgress>> + 'factory;
 
 /// Returns the Salsa input representing `file`'s script environment.
 ///
@@ -110,7 +113,7 @@ type ProgressFactory<'factory> =
 /// the existing input ensures Salsa invalidates queries that read it before initialization.
 ///
 /// Returns `None` if script integration is disabled or the script is not an actual file on disk.
-pub(crate) fn script_environment(db: &dyn Db, file: File) -> Option<ScriptEnvironment> {
+pub(crate) fn script_environment(db: &QueryDb, file: File) -> Option<ScriptEnvironment> {
     db.uv_environments().environment(db, file)
 }
 
@@ -124,7 +127,7 @@ impl UvEnvironments {
     /// Requests fresh workspace metadata for project rediscovery.
     pub fn request_project_sync(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         path: &SystemPath,
         make_progress: &ProjectSyncProgressFactory<'_>,
     ) {
@@ -186,7 +189,7 @@ impl UvEnvironments {
     /// pending until [`poll_sync`](Self::poll_sync) applies its result, even if uv has finished.
     ///
     /// Salsa does not track changes to the pending state.
-    pub(crate) fn is_initialization_pending(&self, db: &dyn Db, file: File) -> bool {
+    pub(crate) fn is_initialization_pending(&self, db: &QueryDb, file: File) -> bool {
         self.existing_entry(file).is_some_and(|entry| {
             if script_tag(db, file).is_none() || !use_uv_for_script(db, file) {
                 return false;
@@ -216,7 +219,7 @@ impl UvEnvironments {
     /// Submission does not wait for uv or queue space.
     pub fn request_sync(
         &self,
-        db: &mut dyn Db,
+        db: &mut QueryDb,
         file: File,
         availability: ScriptEnvironmentAvailability,
         make_progress: &ProgressFactory<'_>,
@@ -318,7 +321,7 @@ impl UvEnvironments {
     /// reporter. Cancelled jobs also schedule their replacement without changing the environment.
     ///
     /// Reports project completions and changed scripts so callers can refresh diagnostics.
-    pub fn poll_sync(&self, db: &mut dyn Db) -> UvSyncChanges {
+    pub fn poll_sync(&self, db: &mut QueryDb) -> UvSyncChanges {
         // Updating a Salsa input waits for outstanding snapshots to be dropped. Cancel
         // them before taking an entry lock, which their queries may need to finish.
         db.trigger_cancellation();
@@ -494,7 +497,7 @@ impl UvEnvironments {
                 .any(|entry| matches!(*entry.lock(), ScriptEnvironmentState::Synchronizing { .. }))
     }
 
-    fn environment(&self, db: &dyn Db, file: File) -> Option<ScriptEnvironment> {
+    fn environment(&self, db: &QueryDb, file: File) -> Option<ScriptEnvironment> {
         if file.path(db).as_system_path().is_none() || !use_uv_for_script(db, file) {
             return None;
         }
@@ -753,7 +756,7 @@ impl InFlightSync {
 /// Updating the input invalidates semantic queries that depend on the script's virtual
 /// environment.
 fn apply_sync_result(
-    db: &mut dyn Db,
+    db: &mut QueryDb,
     environment: ScriptEnvironment,
     request: &ScriptSyncRequest,
     output: Result<std::process::Output, UvMetadataError>,
@@ -798,7 +801,7 @@ fn apply_sync_result(
     );
 }
 
-fn script_sync_task(db: &dyn Db, file: File) -> Option<ScriptSyncTask> {
+fn script_sync_task(db: &QueryDb, file: File) -> Option<ScriptSyncTask> {
     let path = file.path(db).as_system_path()?;
     let tag = script_tag(db, file)?;
 
@@ -823,7 +826,7 @@ fn script_sync_task(db: &dyn Db, file: File) -> Option<ScriptSyncTask> {
     ))
 }
 
-fn script_python(db: &dyn Db) -> Option<SystemPathBuf> {
+fn script_python(db: &QueryDb) -> Option<SystemPathBuf> {
     let metadata = db.project().metadata(db);
 
     metadata

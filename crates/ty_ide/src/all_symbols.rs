@@ -1,8 +1,9 @@
 use compact_str::CompactString;
 use rayon::prelude::*;
+use ruff_db::QueryDb;
 use ruff_db::files::File;
 use ty_module_resolver::{Module, all_modules};
-use ty_project::{Db, parallel::ParallelIteratorExt};
+use ty_project::parallel::ParallelIteratorExt;
 use ty_python_core::ProgramFile;
 
 use crate::{
@@ -15,7 +16,7 @@ use crate::{
 /// Returns symbols from all files in the workspace and dependencies, filtered
 /// by the query.
 pub fn all_symbols<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     importing_from: ProgramFile<'db>,
     query: &QueryPattern,
 ) -> Vec<AllSymbolInfo<'db>> {
@@ -104,7 +105,7 @@ pub struct AllSymbolInfo<'db> {
 
 impl<'db> AllSymbolInfo<'db> {
     fn from_non_module_symbol(
-        db: &'_ dyn Db,
+        db: &'_ QueryDb,
         symbol: SymbolInfo<'static>,
         module: Module<'db>,
         file: File,
@@ -123,7 +124,7 @@ impl<'db> AllSymbolInfo<'db> {
     }
 
     /// Creates a new symbol referencing an entire module.
-    fn from_module(db: &'_ dyn Db, module: Module<'db>, file: File) -> AllSymbolInfo<'db> {
+    fn from_module(db: &'_ QueryDb, module: Module<'db>, file: File) -> AllSymbolInfo<'db> {
         AllSymbolInfo {
             symbol: None,
             qualified: module.name(db).as_str().into(),
@@ -196,7 +197,6 @@ impl<'db> AllSymbolInfo<'db> {
 mod merge {
     use rustc_hash::FxHashSet;
     use ty_module_resolver::ModuleName;
-    use ty_project::Db;
 
     use super::AllSymbolInfo;
 
@@ -236,7 +236,7 @@ mod merge {
     ///   we include both, but do merge relevant information from the
     ///   originating symbol into the re-export.
     pub(super) fn merge<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         mut symbols: Vec<AllSymbolInfo<'db>>,
     ) -> Vec<AllSymbolInfo<'db>> {
         symbols.sort_unstable_by(|s1, s2| cmp(db, s1, s2));
@@ -378,7 +378,7 @@ mod merge {
         ///
         /// The iterator returned may not contain all symbols in this group.
         /// Some of them may have been dropped if they are considered redundant.
-        fn merge(&mut self, db: &'db dyn Db) -> impl Iterator<Item = AllSymbolInfo<'db>> {
+        fn merge(&mut self, db: &'db ruff_db::QueryDb) -> impl Iterator<Item = AllSymbolInfo<'db>> {
             for origin_index in 0..self.origin.len() {
                 self.populate_all_reexports(db, origin_index);
 
@@ -474,7 +474,7 @@ mod merge {
         /// `self.reexport` for all symbols that are a re-export
         /// of `self.origin[origin_index]`. This includes the full
         /// transitive closure of those symbols.
-        fn populate_all_reexports(&mut self, db: &'db dyn Db, origin_index: usize) {
+        fn populate_all_reexports(&mut self, db: &'db ruff_db::QueryDb, origin_index: usize) {
             self.all_reexports.clear();
             self.stack.clear();
             self.stack.push(self.origin[origin_index].module().name(db));
@@ -522,7 +522,7 @@ mod merge {
     }
 
     fn cmp<'a>(
-        db: &'a dyn Db,
+        db: &'a ruff_db::QueryDb,
         sym1: &'a AllSymbolInfo<'_>,
         sym2: &'a AllSymbolInfo<'_>,
     ) -> std::cmp::Ordering {
@@ -1119,7 +1119,7 @@ def test_helper_xyzxyzxyz():
     }
 
     struct AllSymbolDiagnostic<'db> {
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         symbol_info: AllSymbolInfo<'db>,
     }
 

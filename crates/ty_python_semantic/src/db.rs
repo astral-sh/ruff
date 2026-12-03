@@ -6,7 +6,6 @@ use ruff_db::files::File;
 use ty_python_core::{Db as PythonCoreDb, ProgramFile};
 
 /// Database giving access to semantic information about a Python program.
-#[salsa::db]
 pub trait Db: PythonCoreDb {
     fn check_file(&self, file: File) -> Vec<Diagnostic>;
 
@@ -33,13 +32,37 @@ pub trait Db: PythonCoreDb {
     ///
     /// Expected types for string-literal completions are only collected for open files.
     fn is_open_file(&self, file: File) -> bool;
-
-    fn dyn_clone(&self) -> Box<dyn Db>;
 }
 
-impl Clone for Box<dyn Db> {
-    fn clone(&self) -> Self {
-        self.as_ref().dyn_clone()
+impl Db for ruff_db::QueryDb {
+    fn check_file(&self, file: File) -> Vec<Diagnostic> {
+        self.view::<dyn Db>(|v| v.semantic).check_file(file)
+    }
+    fn program_file(&self, file: File) -> ProgramFile<'_> {
+        self.view::<dyn Db>(|v| v.semantic).program_file(file)
+    }
+    fn python_version_with_source(&self, file: File) -> &PythonVersionWithSource {
+        self.view::<dyn Db>(|v| v.semantic)
+            .python_version_with_source(file)
+    }
+    fn rule_selection(&self, file: File) -> &RuleSelection {
+        self.view::<dyn Db>(|v| v.semantic).rule_selection(file)
+    }
+    fn lint_registry(&self) -> &LintRegistry {
+        self.view::<dyn Db>(|v| v.semantic).lint_registry()
+    }
+    fn analysis_settings(&self, file: File) -> &AnalysisSettings {
+        self.view::<dyn Db>(|v| v.semantic).analysis_settings(file)
+    }
+    fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata> {
+        self.view::<dyn Db>(|v| v.semantic)
+            .dependency_metadata(file)
+    }
+    fn verbose(&self) -> bool {
+        self.view::<dyn Db>(|v| v.semantic).verbose()
+    }
+    fn is_open_file(&self, file: File) -> bool {
+        self.view::<dyn Db>(|v| v.semantic).is_open_file(file)
     }
 }
 
@@ -68,9 +91,12 @@ pub(crate) mod tests {
     type Events = Arc<Mutex<Vec<salsa::Event>>>;
 
     #[salsa::db]
-    #[derive(Clone)]
+    #[derive(Clone, ref_cast::RefCast)]
     pub(crate) struct TestDb {
-        storage: salsa::Storage<Self>,
+        db: ruff_db::QueryDb,
+    }
+    #[derive(Clone)]
+    struct TestDbState {
         files: Files,
         system: TestSystem,
         vendored: VendoredFileSystem,
@@ -80,14 +106,21 @@ pub(crate) mod tests {
         open_files: rustc_hash::FxHashSet<File>,
         program_settings: ProgramSettings,
     }
+    ruff_db::query_database!(
+        TestDb,
+        TestDbState,
+        core = ty_python_core::Db,
+        semantic = crate::Db,
+        test_program = TestProgramDb
+    );
 
     impl TestDb {
         fn new() -> Self {
             let events = Events::default();
             let vendored = ty_vendored::file_system().clone();
             let program_settings = ProgramSettings::empty(&vendored);
-            Self {
-                storage: salsa::Storage::new(Some(Box::new({
+            Self::from_state(
+                salsa::Storage::new(Some(Box::new({
                     let events = events.clone();
                     move |event| {
                         tracing::trace!("event: {event:?}");
@@ -95,15 +128,17 @@ pub(crate) mod tests {
                         events.push(event);
                     }
                 }))),
-                system: TestSystem::default(),
-                vendored,
-                events,
-                files: Files::default(),
-                rule_selection: Arc::new(RuleSelection::from_registry(default_lint_registry())),
-                analysis_settings: AnalysisSettings::default().into(),
-                open_files: rustc_hash::FxHashSet::default(),
-                program_settings,
-            }
+                TestDbState {
+                    system: TestSystem::default(),
+                    vendored,
+                    events,
+                    files: Files::default(),
+                    rule_selection: Arc::new(RuleSelection::from_registry(default_lint_registry())),
+                    analysis_settings: AnalysisSettings::default().into(),
+                    open_files: rustc_hash::FxHashSet::default(),
+                    program_settings,
+                },
+            )
         }
 
         pub(crate) fn python_version(&self) -> PythonVersion {
@@ -118,12 +153,12 @@ pub(crate) mod tests {
         ///
         /// This is untracked state: open a file before running any queries.
         pub(crate) fn open_file(&mut self, file: File) {
-            self.open_files.insert(file);
+            self.data_mut().open_files.insert(file);
         }
 
         /// Takes the salsa events.
         pub(crate) fn take_salsa_events(&mut self) -> Vec<salsa::Event> {
-            let mut events = self.events.lock().unwrap();
+            let mut events = self.data().events.lock().unwrap();
 
             std::mem::take(&mut *events)
         }
@@ -139,44 +174,40 @@ pub(crate) mod tests {
 
     impl DbWithTestSystem for TestDb {
         fn test_system(&self) -> &TestSystem {
-            &self.system
+            &self.data().system
         }
 
         fn test_system_mut(&mut self) -> &mut TestSystem {
-            &mut self.system
+            &mut self.data_mut().system
         }
     }
 
-    #[salsa::db]
     impl SourceDb for TestDb {
         fn vendored(&self) -> &VendoredFileSystem {
-            &self.vendored
+            &self.data().vendored
         }
 
         fn system(&self) -> &dyn System {
-            &self.system
+            &self.data().system
         }
 
         fn files(&self) -> &Files {
-            &self.files
+            &self.data().files
         }
     }
 
-    #[salsa::db]
     impl ty_python_core::Db for TestDb {
         fn should_check_file(&self, file: File) -> bool {
             !file.path(self).is_vendored_path()
         }
     }
 
-    #[salsa::db]
     impl TestProgramDb for TestDb {
         fn program_settings(&self) -> &ProgramSettings {
-            &self.program_settings
+            &self.data().program_settings
         }
     }
 
-    #[salsa::db]
     impl Db for TestDb {
         fn check_file(&self, file: File) -> Vec<Diagnostic> {
             if !self.should_check_file(file) {
@@ -191,11 +222,11 @@ pub(crate) mod tests {
         }
 
         fn python_version_with_source(&self, _file: File) -> &PythonVersionWithSource {
-            &self.program_settings.python_version
+            &self.data().program_settings.python_version
         }
 
         fn rule_selection(&self, _file: File) -> &RuleSelection {
-            &self.rule_selection
+            &self.data().rule_selection
         }
 
         fn lint_registry(&self) -> &LintRegistry {
@@ -203,7 +234,7 @@ pub(crate) mod tests {
         }
 
         fn analysis_settings(&self, _file: File) -> &AnalysisSettings {
-            &self.analysis_settings
+            &self.data().analysis_settings
         }
 
         fn dependency_metadata(&self, _file: File) -> Option<&DependencyMetadata> {
@@ -215,19 +246,11 @@ pub(crate) mod tests {
         }
 
         fn is_open_file(&self, file: File) -> bool {
-            self.open_files.contains(&file)
-        }
-
-        fn dyn_clone(&self) -> Box<dyn crate::Db> {
-            Box::new(self.clone())
+            self.data().open_files.contains(&file)
         }
     }
 
-    #[salsa::db]
     impl ModuleResolverDb for TestDb {}
-
-    #[salsa::db]
-    impl salsa::Database for TestDb {}
 
     pub(crate) struct TestDbBuilder<'a> {
         /// Target Python version
@@ -297,7 +320,7 @@ pub(crate) mod tests {
             let mut db = TestDb::new();
 
             if let Some(selection) = self.rule_selection {
-                db.rule_selection = Arc::new(selection);
+                db.data_mut().rule_selection = Arc::new(selection);
             }
 
             for src_root in &self.src_roots {
@@ -335,7 +358,7 @@ pub(crate) mod tests {
                     .context("Invalid search path settings")?,
             };
             program_settings.search_paths.try_register_static_roots(&db);
-            db.program_settings = program_settings;
+            db.data_mut().program_settings = program_settings;
 
             Ok(db)
         }

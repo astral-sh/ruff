@@ -1,5 +1,6 @@
 use crate::goto::find_goto_target;
-use crate::{Db, NavigationTargets, RangedValue};
+use crate::{NavigationTargets, RangedValue};
+use ruff_db::QueryDb;
 use ruff_db::files::FileRange;
 use ruff_db::parsed::parsed_module;
 use ruff_text_size::{Ranged, TextSize};
@@ -12,7 +13,7 @@ use ty_python_semantic::{ImportAliasResolution, SemanticModel};
 /// and variable annotations) but also variable assignments. This expansive definition
 /// is needed because Python doesn't require formal declarations of variables like most languages do.
 pub fn goto_declaration(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<RangedValue<NavigationTargets>> {

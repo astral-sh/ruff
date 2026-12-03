@@ -1,8 +1,9 @@
+use ruff_db::QueryDb;
 use std::collections::hash_map::Entry;
 
+use crate::CallHierarchyItem;
 use crate::call_hierarchy::CalleeLeaf;
 use crate::goto::find_goto_target;
-use crate::{CallHierarchyItem, Db};
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::token::Tokens;
@@ -30,7 +31,7 @@ use ty_python_semantic::{ImportAliasResolution, SemanticModel};
 /// are reported when the nested callable is expanded separately. Declaration
 /// expressions attached to a nested callable are still included while
 /// traversing the containing item's body.
-pub fn outgoing_calls(db: &dyn Db, file: ProgramFile<'_>, offset: TextSize) -> Vec<OutgoingCall> {
+pub fn outgoing_calls(db: &QueryDb, file: ProgramFile<'_>, offset: TextSize) -> Vec<OutgoingCall> {
     let module = parsed_module(db, file.python_file(db)).load(db);
     let model = SemanticModel::new(db, file);
     let Some(goto_target) = find_goto_target(&model, &module, offset) else {
@@ -119,7 +120,7 @@ pub struct OutgoingCall {
 
 /// AST visitor that, for a single function/class body, records every callee.
 struct OutgoingCallsFinder<'a, 'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     model: &'a SemanticModel<'db>,
     tokens: &'a Tokens,
     /// Calls grouped by the callee. The value is the callee item alongside with all calls to it.

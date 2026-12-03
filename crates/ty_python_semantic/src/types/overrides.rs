@@ -5,6 +5,7 @@
 
 mod attributes;
 
+use ruff_db::QueryDb;
 use std::cell::{LazyCell, OnceCell};
 
 use bitflags::bitflags;
@@ -312,7 +313,7 @@ fn check_inherited_conflicts<'db>(
 /// The callers still check the resolved member's origin, since an annotation may be inactive.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 fn declared_instance_attribute_names<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class_scope: ScopeId<'db>,
 ) -> Box<[Name]> {
     let index = semantic_index(db, class_scope.program_file(db));
@@ -551,7 +552,7 @@ fn inherited_conflict_mro<'db>(
 /// declaration can supply the definition for an inherited method diagnostic.
 #[salsa::tracked(returns(ref), cycle_initial=|_, _, _, _| FxIndexMap::default(), heap_size=ruff_memory_usage::heap_size)]
 fn inherited_member_candidates<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: StaticClassLiteral<'db>,
 ) -> FxIndexMap<Name, Option<Definition<'db>>> {
     let mut names = FxIndexMap::default();
@@ -577,7 +578,7 @@ fn inherited_member_candidates<'db>(
 /// lookup on the other because synthesis can introduce an override target or shadow a method.
 #[salsa::tracked(returns(deref), cycle_initial=|_, _, _, _, _, _| Box::default(), heap_size=ruff_memory_usage::heap_size)]
 fn shared_inherited_names<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     program: Program<'db>,
     source: StaticClassLiteral<'db>,
     other: ClassType<'db>,
@@ -595,7 +596,7 @@ fn shared_inherited_names<'db>(
 
 /// Collect the same candidate names for cached and uncached base pairs.
 fn visit_shared_inherited_names<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     candidates: &'db FxIndexMap<Name, Option<Definition<'db>>>,
     other: ClassType<'db>,
@@ -641,7 +642,7 @@ fn visit_shared_inherited_names<'db>(
 
 /// Returns a source-defined method bound to the class whose MRO is being checked.
 fn source_method_contract<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     owner: ClassType<'db>,
     receiver: Type<'db>,
@@ -668,7 +669,7 @@ fn source_method_contract<'db>(
 /// Restricting this to a known enum implementation still allows two ordinary mixins to contribute
 /// conflicting contracts for the same method name.
 fn enum_class_creation_manages_conflict<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     class: StaticClassLiteral<'db>,
     name: &Name,
     selected_owner: ClassType<'db>,
@@ -703,7 +704,7 @@ fn enum_class_creation_manages_conflict<'db>(
 
 /// Returns the first inherited `NamedTuple` field in the MRO for `field_name`.
 fn conflicting_named_tuple_field<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     named_tuple_bases: &[ClassType<'db>],
     field_name: &Name,
 ) -> Option<(ClassType<'db>, Option<Definition<'db>>)> {
@@ -784,7 +785,7 @@ struct OverrideTarget<'db> {
 
 impl<'db> OverrideTarget<'db> {
     /// Resolve the class-body definition only when a diagnostic needs its location.
-    fn definition(&self, db: &'db dyn Db) -> Option<Definition<'db>> {
+    fn definition(&self, db: &'db QueryDb) -> Option<Definition<'db>> {
         self.symbol
             .and_then(|(scope, id)| symbol_definition(db, scope, id))
     }
@@ -793,7 +794,7 @@ impl<'db> OverrideTarget<'db> {
 /// Find an override target on this base before binding the member to the receiver.
 /// Reuse the base's lookup data across declarations in the subclass.
 fn find_override_target<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     superclass: ClassType<'db>,
     sources: &OnceCell<OverrideSources<'db>>,
@@ -1501,7 +1502,7 @@ fn check_class_declaration<'db>(
 /// until they are bound for the override comparison. Hashing ignores instance storage
 /// and binds descriptors on the class, as for implicit calls to `__hash__`.
 fn lookup_override_member<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     class: ClassType<'db>,
     name: &Name,
@@ -1524,7 +1525,7 @@ fn lookup_override_member<'db>(
 /// constructor's implicit `cls`. This consumes a classmethod's bound `cls` or a
 /// callable instance's `__call__` receiver first, as for constructor calls.
 fn bind_new_for_override<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     class: ClassType<'db>,
     name: &Name,
@@ -1554,7 +1555,7 @@ fn bind_new_for_override<'db>(
 /// The parent can inherit the method without defining an override. Its hierarchy may already
 /// combine conflicting contracts that are absent from the method-defining class's hierarchy.
 fn is_inherited_method_violation<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     bases: &[OverrideBase<'db>],
     method_owner: ClassType<'db>,
@@ -1630,7 +1631,7 @@ fn is_inherited_method_violation<'db>(
 ///     def method(self: HasValue) -> None: ...
 /// ```
 fn is_assignable_method_override<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     subclass_type: Type<'db>,
     superclass_type: Type<'db>,
@@ -1676,7 +1677,7 @@ impl MethodOverrideViolation {
     /// Use the keyword rule only if relaxing the superclass's keyword requirements
     /// makes the entire override assignable.
     fn classify<'db>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         source: Type<'db>,
         target: Type<'db>,
@@ -1706,7 +1707,7 @@ impl MethodOverrideViolation {
 }
 
 fn method_override_types<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     subclass_type: Type<'db>,
     superclass_type: Type<'db>,
@@ -1799,7 +1800,7 @@ impl VariableKind {
 #[allow(clippy::needless_pass_by_value)]
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 pub(super) fn effective_superclass_variable_kind<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     superclass: ClassType<'db>,
     name: Name,
 ) -> Option<VariableKind> {
@@ -1899,7 +1900,7 @@ pub(super) fn effective_superclass_variable_kind<'db>(
 /// introduce cross-module dependencies and over-invalidation.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn is_function_definition<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     scope: ScopeId<'db>,
     symbol: ScopedSymbolId,
 ) -> bool {
@@ -1911,7 +1912,7 @@ fn is_function_definition<'db>(
 
 /// Returns the variable kind for an attribute if it should participate in `ClassVar` override checks.
 fn variable_kind<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     class_member: PlaceAndQualifiers<'db>,
     instance_member: PlaceAndQualifiers<'db>,
@@ -1975,7 +1976,7 @@ fn variable_kind<'db>(
 
 /// Returns the definition to use as the secondary annotation for an overridden symbol.
 fn symbol_definition<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     scope: ScopeId<'db>,
     symbol: ScopedSymbolId,
 ) -> Option<Definition<'db>> {
@@ -2222,7 +2223,7 @@ struct LocalOverrideDefinition {
 
 impl LocalOverrideDefinition {
     fn from_function<'db>(
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         function: FunctionType<'db>,
         module: &ParsedModuleRef,
     ) -> Self {
@@ -2323,7 +2324,7 @@ fn extract_local_override_definitions<'db>(
 }
 
 fn overriding_definition<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     function: FunctionType<'db>,
 ) -> OverloadLiteral<'db> {
     let (_, implementation) = function.overloads_and_implementation(db);

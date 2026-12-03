@@ -3,6 +3,7 @@ use crate::{
     types::TypeCheckDiagnostics,
 };
 use levenshtein::{HideUnderscoredSuggestions, find_best_suggestion};
+use ruff_db::QueryDb;
 use ruff_db::{
     diagnostic::{Annotation, Diagnostic, DiagnosticId, SubDiagnostic, SubDiagnosticSeverity},
     files::File,
@@ -23,7 +24,7 @@ where
 
 /// Return an annotation for the source from which ty inferred the Python version, when one exists.
 pub fn inferred_python_version_source_annotation(
-    db: &dyn Db,
+    db: &QueryDb,
     source: &PythonVersionSource,
 ) -> Option<Annotation> {
     match source {
@@ -48,7 +49,7 @@ pub fn inferred_python_version_source_annotation(
 /// ty can infer the Python version from various sources, such as command-line arguments,
 /// configuration files, or defaults.
 pub(crate) fn add_inferred_python_version_hint_to_diagnostic(
-    db: &dyn Db,
+    db: &QueryDb,
     file: File,
     diagnostic: &mut Diagnostic,
     action: &str,

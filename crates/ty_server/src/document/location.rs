@@ -1,24 +1,24 @@
 use lsp_types::Location;
+use ruff_db::QueryDb;
 use ruff_db::files::FileRange;
 use ty_ide::{NavigationTarget, ReferenceTarget};
 
-use crate::Db;
 use crate::PositionEncoding;
 use crate::document::{FileRangeExt, ToRangeExt};
 
 pub(crate) trait ToLink {
-    fn to_location(&self, db: &dyn Db, encoding: PositionEncoding) -> Option<Location>;
+    fn to_location(&self, db: &QueryDb, encoding: PositionEncoding) -> Option<Location>;
 
     fn to_link(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         src: Option<FileRange>,
         encoding: PositionEncoding,
     ) -> Option<lsp_types::LocationLink>;
 }
 
 impl ToLink for NavigationTarget {
-    fn to_location(&self, db: &dyn Db, encoding: PositionEncoding) -> Option<Location> {
+    fn to_location(&self, db: &QueryDb, encoding: PositionEncoding) -> Option<Location> {
         FileRange::new(self.file(), self.focus_range())
             .to_lsp_range(db, encoding)?
             .to_location()
@@ -26,7 +26,7 @@ impl ToLink for NavigationTarget {
 
     fn to_link(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         src: Option<FileRange>,
         encoding: PositionEncoding,
     ) -> Option<lsp_types::LocationLink> {
@@ -57,7 +57,7 @@ impl ToLink for NavigationTarget {
 }
 
 impl ToLink for ReferenceTarget {
-    fn to_location(&self, db: &dyn Db, encoding: PositionEncoding) -> Option<Location> {
+    fn to_location(&self, db: &QueryDb, encoding: PositionEncoding) -> Option<Location> {
         self.file_range()
             .to_lsp_range(db, encoding)?
             .into_location()
@@ -65,7 +65,7 @@ impl ToLink for ReferenceTarget {
 
     fn to_link(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         src: Option<FileRange>,
         encoding: PositionEncoding,
     ) -> Option<lsp_types::LocationLink> {

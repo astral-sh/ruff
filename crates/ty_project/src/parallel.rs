@@ -1,8 +1,9 @@
 //! Helpers for parallel operations that need an independent Salsa database on each Rayon job.
 
 use rayon::iter::ParallelIterator;
+use ruff_db::QueryDb;
 
-use crate::{Db, ProjectDatabase};
+use crate::ProjectDatabase;
 
 /// Chooses a minimum Rayon job length without starving the worker pool on smaller inputs.
 ///
@@ -26,19 +27,19 @@ pub trait ParallelIteratorExt: ParallelIterator + Sized {
     ///
     /// # Warning
     ///
-    /// This method uses [`salsa::attach_allow_change`] and must never be called from within a Salsa
+    /// This method uses [`salsa::attach`] and must never be called from within a Salsa
     /// query. It is intended for top-level request and command handlers that are outside the Salsa
     /// query stack.
     fn map_with_db<Output>(
         self,
-        db: &dyn Db,
-        map: impl Fn(&dyn Db, Self::Item) -> Output + Send + Sync,
+        db: &QueryDb,
+        map: impl Fn(&QueryDb, Self::Item) -> Output + Send + Sync,
     ) -> impl ParallelIterator<Item = Output>
     where
         Output: Send,
     {
-        self.map_with(ParallelDb(Db::dyn_clone(db)), move |db, item| {
-            salsa::attach_allow_change(&*db.0, || map(&*db.0, item))
+        self.map_with(Box::new(db.clone()), move |db, item| {
+            salsa::attach(&**db, || map(&**db, item))
         })
     }
 
@@ -50,7 +51,7 @@ pub trait ParallelIteratorExt: ParallelIterator + Sized {
     ///
     /// # Warning
     ///
-    /// This method uses [`salsa::attach_allow_change`] and must never be called from within a Salsa
+    /// This method uses [`salsa::attach`] and must never be called from within a Salsa
     /// query. It is intended for top-level request and command handlers that are outside the Salsa
     /// query stack.
     fn for_each_with_project_db(
@@ -59,18 +60,9 @@ pub trait ParallelIteratorExt: ParallelIterator + Sized {
         op: impl Fn(&ProjectDatabase, Self::Item) + Send + Sync,
     ) {
         self.for_each_with(db.clone(), move |db, item| {
-            salsa::attach_allow_change(db, || op(db, item));
+            salsa::attach(db, || op(db, item));
         });
     }
 }
 
 impl<Iter> ParallelIteratorExt for Iter where Iter: ParallelIterator {}
-
-/// An owned Salsa snapshot that Rayon can clone whenever it splits a parallel iterator.
-struct ParallelDb(Box<dyn Db>);
-
-impl Clone for ParallelDb {
-    fn clone(&self) -> Self {
-        Self(Db::dyn_clone(&*self.0))
-    }
-}

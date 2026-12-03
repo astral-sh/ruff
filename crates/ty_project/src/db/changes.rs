@@ -2,6 +2,7 @@ use crate::db::{Db, ProjectDatabase};
 use crate::script::script_tag;
 use crate::watch::{ChangeEvent, CreatedKind, DeletedKind};
 use crate::{GlobFilterCheckMode, ProjectMetadata, ProjectReloadResult, UvWorkspace};
+use ruff_db::QueryDb;
 use std::collections::BTreeSet;
 
 use crate::walk::{ProjectFilesWalker, create_walker_builder};
@@ -41,7 +42,7 @@ impl ChangeResult {
     /// The result may include scripts with unsaved changes to their PEP 723 metadata.
     /// Callers must defer environment synchronization until those changes are saved:
     /// uv reads the file from disk, not the editor buffer.
-    pub fn scripts_to_synchronize(&self, db: &dyn Db) -> Vec<File> {
+    pub fn scripts_to_synchronize(&self, db: &QueryDb) -> Vec<File> {
         if db.project().metadata(db).script_uv_override() == Some(false) {
             return Vec::new();
         }
@@ -596,7 +597,7 @@ fn affects_python_environment(
     }
 }
 
-fn affects_uv_metadata(db: &dyn Db, change: &ChangeEvent) -> bool {
+fn affects_uv_metadata(db: &QueryDb, change: &ChangeEvent) -> bool {
     // `uv workspace metadata` checks and may update the lockfile before exporting it. It also
     // reads the selected environment:
     // - `pyproject.toml` defines workspace membership and dependencies, which affect

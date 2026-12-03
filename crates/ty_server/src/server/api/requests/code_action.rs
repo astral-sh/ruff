@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -9,7 +10,6 @@ use ty_ide::code_actions;
 use ty_project::{ProjectDatabase, SemanticDb as _};
 use types::CodeActionKind;
 
-use crate::db::Db;
 use crate::document::{RangeExt, ToRangeExt};
 use crate::server::Result;
 use crate::server::api::RequestHandler;
@@ -129,7 +129,7 @@ impl BackgroundDocumentRequestHandler for CodeActionRequestHandler {
 }
 
 fn to_lsp_edits(
-    db: &dyn Db,
+    db: &QueryDb,
     file: File,
     encoding: PositionEncoding,
     edits: Vec<Edit>,

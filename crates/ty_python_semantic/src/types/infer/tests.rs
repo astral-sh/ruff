@@ -1,3 +1,4 @@
+use crate::Db as _;
 use std::assert_matches;
 use std::fmt::Write;
 

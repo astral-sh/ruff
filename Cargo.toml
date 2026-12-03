@@ -183,6 +183,7 @@ quickcheck_macros = { version = "1.0.0", default-features = false }
 quote = { version = "1.0.23", default-features = false, features = ["proc-macro"] }
 rand = { version = "0.10.0", default-features = false, features = ["std_rng"] }
 rayon = { version = "1.10.0", default-features = false }
+ref-cast = "1"
 regex = { version = "1.10.2", default-features = false, features = ["perf", "std", "unicode"] }
 regex-automata = { version = "0.4.9", default-features = false, features = [
     "dfa-build",
@@ -195,7 +196,7 @@ regex-syntax = { version = "0.8.8", default-features = false }
 rustc-hash = { version = "2.0.0", default-features = false, features = ["std"] }
 rustc-stable-hash = { version = "0.1.2", default-features = false }
 # When updating salsa, make sure to also update the version in `fuzz/Cargo.toml`
-salsa = { git = "https://github.com/salsa-rs/salsa", rev = "c2b9fe8f4599a7c212347d73e63fcc1a2249afc8", default-features = false, features = [
+salsa = { git = "https://github.com/salsa-rs/salsa", rev = "b0efa5d342fa02cdc05223f9f1cebaac77040ebb", default-features = false, features = [
     "compact_str",
     "macros",
     "salsa_unstable",

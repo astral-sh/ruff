@@ -1,4 +1,5 @@
 use compact_str::ToCompactString;
+use ruff_db::QueryDb;
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::{self as ast, PythonVersion};
@@ -7,7 +8,7 @@ use rustc_hash::FxHashSet;
 use ty_python_core::definition::Definition;
 
 use crate::{
-    Db, FxIndexMap, ProgramEnvironment,
+    FxIndexMap, ProgramEnvironment,
     types::{
         ClassLiteral, KnownClass, Type, TypeContext, UnionType,
         class::{DynamicEnumAnchor, DynamicEnumLiteral, EnumSpec},
@@ -54,7 +55,7 @@ enum EnumEntryKind {
 
 /// A union can be exposed precisely when all alternatives agree on membership.
 fn classify_enum_value<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     value: Type<'db>,
     next_value: impl Fn() -> Type<'db>,
@@ -115,7 +116,7 @@ impl TypeMixinMemberBehavior {
     /// Generated-name forms can keep more information for a small set of builtin mixins whose value
     /// conversion rules we model explicitly. Explicit-value forms are treated more conservatively,
     /// since applying the mixin can change aliasing and therefore the canonical member set.
-    fn from_mixin(db: &dyn Db, mixin_type: Type<'_>, value_form: EnumMemberValueForm) -> Self {
+    fn from_mixin(db: &QueryDb, mixin_type: Type<'_>, value_form: EnumMemberValueForm) -> Self {
         match value_form {
             EnumMemberValueForm::Explicit => Self::UnknownMembers,
             EnumMemberValueForm::Generated => match mixin_type {
@@ -156,7 +157,10 @@ enum SequenceEnumMemberForm {
 }
 
 /// Find enum base class of the given type.
-pub(crate) fn enum_functional_call_base<'db>(db: &'db dyn Db, ty: Type<'db>) -> Option<KnownClass> {
+pub(crate) fn enum_functional_call_base<'db>(
+    db: &'db QueryDb,
+    ty: Type<'db>,
+) -> Option<KnownClass> {
     ty.as_class_literal()?
         .known(db)
         .filter(|known| known.is_builtin_enum_base())
@@ -173,7 +177,7 @@ fn enum_functional_call_keyword_is_valid(name: &str, python_version: PythonVersi
 ///
 /// This includes the string form, iterables of strings, iterables of
 /// iterable-like `(name, value)` pairs, and mappings from `str` to values.
-fn enum_names_type<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+fn enum_names_type<'db>(db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
     let str_type = KnownClass::Str.to_instance(db, env);
     let iterable_str = KnownClass::Iterable.to_specialized_instance(db, env, &[str_type]);
     let iterable_object = KnownClass::Iterable.to_specialized_instance(db, env, &[Type::object()]);

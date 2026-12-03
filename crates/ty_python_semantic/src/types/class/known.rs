@@ -1,5 +1,5 @@
 use crate::{
-    Db, Program, ProgramEnvironment,
+    Program, ProgramEnvironment,
     place::{DefinedPlace, Definedness, Place, known_module_symbol},
     types::{
         Binding, ClassLiteral, ClassType, GenericContext, KnownInstanceType, StaticClassLiteral,
@@ -13,6 +13,7 @@ use crate::{
         known_instance::DeprecatedInstance,
     },
 };
+use ruff_db::QueryDb;
 use ruff_python_ast as ast;
 use ruff_python_ast::PythonVersion;
 use rustc_hash::FxHashSet;
@@ -1261,7 +1262,7 @@ impl KnownClass {
     ///
     /// If the class cannot be found, a debug-level log message will be emitted stating this.
     #[track_caller]
-    pub fn to_instance<'db>(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub fn to_instance<'db>(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         debug_assert_ne!(
             self,
             KnownClass::Tuple,
@@ -1278,7 +1279,7 @@ impl KnownClass {
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn known_class_to_instance<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             argument: KnownClassArgument<'db>,
         ) -> Type<'db> {
             let env = &ProgramEnvironment::from_program(argument.program(db));
@@ -1298,7 +1299,7 @@ impl KnownClass {
     #[track_caller]
     pub(crate) fn to_instance_unknown<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         debug_assert_ne!(
@@ -1318,7 +1319,7 @@ impl KnownClass {
     /// types, a debug-level log message will be emitted stating this.
     pub(crate) fn to_specialized_class_type<'t, 'db, T>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         specialization: T,
     ) -> Option<ClassType<'db>>
@@ -1327,7 +1328,7 @@ impl KnownClass {
         'db: 't,
     {
         fn to_specialized_class_type_impl<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             env: &ProgramEnvironment<'db>,
             class: KnownClass,
             class_literal: StaticClassLiteral<'db>,
@@ -1378,7 +1379,7 @@ impl KnownClass {
     #[track_caller]
     pub(crate) fn to_specialized_instance<'t, 'db, T>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         specialization: T,
     ) -> Type<'db>
@@ -1401,12 +1402,12 @@ impl KnownClass {
     /// Lookup errors are logged when the cached query executes.
     fn lookup_class_literal<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Result<Option<StaticClassLiteral<'db>>, KnownClassLookupError<'db>> {
         #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| Ok(None), heap_size=ruff_memory_usage::heap_size)]
         fn known_class_to_class_literal<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             argument: KnownClassArgument<'db>,
         ) -> Result<Option<StaticClassLiteral<'db>>, KnownClassLookupError<'db>> {
             let program = argument.program(db);
@@ -1465,7 +1466,7 @@ impl KnownClass {
     /// If the class cannot be found, a debug-level log message will be emitted stating this.
     pub(crate) fn try_to_class_literal<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<StaticClassLiteral<'db>> {
         match self.lookup_class_literal(db, env) {
@@ -1486,7 +1487,7 @@ impl KnownClass {
     /// If the class cannot be found, a debug-level log message will be emitted stating this.
     pub(crate) fn to_class_literal<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         self.try_to_class_literal(db, env)
@@ -1498,7 +1499,7 @@ impl KnownClass {
     /// and all possible subclasses of the class.
     ///
     /// If the class cannot be found, a debug-level log message will be emitted stating this.
-    pub fn to_subclass_of<'db>(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub fn to_subclass_of<'db>(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.to_class_literal(db, env)
             .to_class_type(db)
             .map(|class| SubclassOfType::from(db, env, class))
@@ -1507,7 +1508,7 @@ impl KnownClass {
 
     pub(crate) fn to_specialized_subclass_of<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         specialization: &[Type<'db>],
     ) -> Type<'db> {
@@ -1520,7 +1521,7 @@ impl KnownClass {
     /// module, *and* `class` is a subclass of `other`.
     pub(crate) fn is_subclass_of<'db>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         other: ClassType<'db>,
     ) -> bool {
@@ -1530,7 +1531,7 @@ impl KnownClass {
 
     pub(crate) fn when_subclass_of<'db, 'c>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         other: ClassType<'db>,
         constraints: &'c ConstraintSetBuilder<'db>,
@@ -1816,7 +1817,7 @@ impl KnownClass {
     }
 
     pub(crate) fn try_from_file_and_name(
-        db: &dyn Db,
+        db: &QueryDb,
         file: ImportingFile<'_>,
         class_name: &str,
     ) -> Option<Self> {
@@ -2278,7 +2279,7 @@ impl<'db> KnownClassLookupError<'db> {
 
     fn display<'env>(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &'env ProgramEnvironment<'db>,
         class: KnownClass,
     ) -> impl std::fmt::Display + 'env {

@@ -1,5 +1,6 @@
 //! [`PathAssignments`] and friends
 
+use ruff_db::QueryDb;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::fmt::Debug;
@@ -23,7 +24,7 @@ use crate::types::constraints::{
     TypeVarId,
 };
 use crate::types::typevar::TypeVarSet;
-use crate::{Db, FxIndexMap, FxIndexSet, ProgramEnvironment};
+use crate::{FxIndexMap, FxIndexSet, ProgramEnvironment};
 
 /// The position of an assignment in insertion order.
 #[newtype_index]
@@ -311,7 +312,7 @@ impl PathAssignments {
 
     pub(super) fn visit<'db, V>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -430,7 +431,7 @@ impl PathAssignments {
     /// must discard the path or roll back the edge before adding another assignment.
     pub(super) fn assume<'db>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -510,7 +511,7 @@ impl PathAssignments {
     #[expect(clippy::too_many_arguments)]
     pub(super) fn walk_edge<'db, R>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -630,13 +631,13 @@ impl PathAssignments {
 
     fn add_sequents<'db>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         map: &SequentMap<'db>,
     ) -> Range<usize> {
         fn intern_sequents<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             env: &ProgramEnvironment<'db>,
             storage: &mut ConstraintSetStorage<'db>,
             sequents: &[Sequent<InternedSequentConstraint<'db>>],
@@ -782,7 +783,7 @@ impl PathAssignments {
     /// containing this constraint, we reuse the work to calculate its sequents.
     fn discover_constraint<'db>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -891,7 +892,7 @@ impl PathAssignments {
 
     fn drain_assignment_queue<'db>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -941,7 +942,7 @@ impl PathAssignments {
     #[expect(clippy::too_many_arguments)]
     fn add_assignment<'db>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -1081,7 +1082,7 @@ impl PathAssignments {
 
     fn check_sequent<'db>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         sequent: Sequent<AtomicConstraintId, u16>,
@@ -1129,7 +1130,7 @@ impl PathAssignments {
 
     fn check_single_tautology<'db>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         ante: AtomicConstraintId,
@@ -1156,7 +1157,7 @@ impl PathAssignments {
 
     fn check_pair_impossibility<'db>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         ante1: AtomicConstraintId,
@@ -1185,7 +1186,7 @@ impl PathAssignments {
 
     fn check_triple_impossibility<'db>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         ante1: AtomicConstraintId,
@@ -1219,7 +1220,7 @@ impl PathAssignments {
     #[expect(clippy::too_many_arguments)]
     fn check_pair_implication<'db>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         storage: &ConstraintSetStorage<'db>,
         ante1: AtomicConstraintId,
         ante2: AtomicConstraintId,
@@ -1251,7 +1252,7 @@ impl PathAssignments {
 
     fn check_single_implication<'db>(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         storage: &ConstraintSetStorage<'db>,
         ante: AtomicConstraintId,
         post: AtomicConstraintId,

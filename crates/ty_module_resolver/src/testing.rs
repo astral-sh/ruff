@@ -1,4 +1,5 @@
 use camino::{Utf8Component, Utf8Path};
+use ruff_db::QueryDb;
 
 use ruff_db::Db as _;
 use ruff_db::files::{FilePath, FileRootKind};
@@ -8,7 +9,7 @@ use ruff_db::system::{
 use ruff_db::vendored::VendoredPathBuf;
 use ruff_python_ast::PythonVersion;
 
-use crate::db::{Db, tests::TestDb};
+use crate::db::tests::TestDb;
 use crate::module::Module;
 use crate::settings::SearchPathSettings;
 use crate::strategy::FallibleStrategy;
@@ -350,7 +351,7 @@ impl TestCaseBuilder<VendoredTypeshed> {
 
 /// Formats a resolved module with normalized path separators for test snapshots.
 pub(crate) struct ModuleDebugSnapshot<'db> {
-    pub(crate) db: &'db dyn Db,
+    pub(crate) db: &'db QueryDb,
     pub(crate) module: Module<'db>,
 }
 

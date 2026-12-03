@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -42,7 +43,7 @@ impl Diagnostics {
     ///
     /// The result ID is `None` if there are no diagnostics or hints.
     pub(super) fn result_id_from_hash<'a>(
-        db: &dyn Db,
+        db: &QueryDb,
         diagnostics: impl Iterator<Item = &'a ruff_db::diagnostic::Diagnostic> + Clone,
         unnecessary_hints: &[Hint],
         client_capabilities: ResolvedClientCapabilities,
@@ -94,7 +95,7 @@ impl Diagnostics {
     /// The result ID is `None` if there are no diagnostics or hints.
     pub(super) fn result_id(
         &self,
-        db: &dyn Db,
+        db: &QueryDb,
         client_capabilities: ResolvedClientCapabilities,
     ) -> Option<String> {
         Self::result_id_from_hash(
@@ -438,7 +439,7 @@ fn unnecessary_hint_to_lsp_diagnostic(
 /// Converts the tool specific [`Diagnostic`][ruff_db::diagnostic::Diagnostic] to an LSP
 /// [`Diagnostic`].
 pub(super) fn to_lsp_diagnostic(
-    db: &dyn Db,
+    db: &QueryDb,
     diagnostic: &ruff_db::diagnostic::Diagnostic,
     encoding: PositionEncoding,
     client_capabilities: ResolvedClientCapabilities,
@@ -567,7 +568,7 @@ pub(super) fn to_lsp_diagnostic(
 
 /// Converts an [`Annotation`] to a [`DiagnosticRelatedInformation`].
 fn annotation_to_related_information(
-    db: &dyn Db,
+    db: &QueryDb,
     annotation: &Annotation,
     encoding: PositionEncoding,
 ) -> Option<DiagnosticRelatedInformation> {
@@ -585,7 +586,7 @@ fn annotation_to_related_information(
 
 /// Converts a [`SubDiagnostic`] to a [`DiagnosticRelatedInformation`].
 fn sub_diagnostic_to_related_information(
-    db: &dyn Db,
+    db: &QueryDb,
     diagnostic: &SubDiagnostic,
     encoding: PositionEncoding,
 ) -> Option<DiagnosticRelatedInformation> {
@@ -641,7 +642,7 @@ pub(crate) enum DiagnosticData {
 
 impl DiagnosticData {
     fn try_from_diagnostic(
-        db: &dyn Db,
+        db: &QueryDb,
         diagnostic: &ruff_db::diagnostic::Diagnostic,
         encoding: PositionEncoding,
         full_diagnostic_output: FullDiagnosticOutput,
@@ -652,7 +653,7 @@ impl DiagnosticData {
             FullDiagnosticOutput::Enabled => Some(Self::Full(FullDiagnosticData {
                 rendered: diagnostic
                     .display(
-                        &(db as &dyn ruff_db::Db),
+                        &(db as &QueryDb),
                         &DisplayDiagnosticConfig::new("ty")
                             .color(true)
                             // The styled renderer can enable OSC-8 hyperlinks based on the process
@@ -671,7 +672,7 @@ impl DiagnosticData {
     }
 
     fn try_fix_from_diagnostic(
-        db: &dyn Db,
+        db: &QueryDb,
         diagnostic: &ruff_db::diagnostic::Diagnostic,
         encoding: PositionEncoding,
     ) -> Option<DiagnosticFixData> {

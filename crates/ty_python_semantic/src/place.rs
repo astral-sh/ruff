@@ -2,6 +2,7 @@ pub(crate) mod definitions;
 
 use crate::{Program, ProgramEnvironment};
 use itertools::Either;
+use ruff_db::QueryDb;
 use ruff_index::IndexSlice;
 use ruff_python_ast::PythonVersion;
 use rustc_hash::FxHashMap;
@@ -19,7 +20,7 @@ use crate::types::{
     UnionType, binding_type, inferred_declaration, is_discarded_dict_key_assignment,
     may_exist_at_runtime,
 };
-use crate::{Db, FxIndexSet, FxOrderSet};
+use crate::{FxIndexSet, FxOrderSet};
 use ty_python_core::definition::{Definition, DefinitionKind, DefinitionState};
 use ty_python_core::narrowing_constraints::ScopedNarrowingConstraint;
 use ty_python_core::place::ScopedPlaceId;
@@ -194,7 +195,7 @@ impl<'db, T> DefinedPlace<'db, T> {
 }
 
 impl<'db> DefinedPlace<'db> {
-    pub(crate) fn public_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn public_type(self, db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self.public_type_policy {
             PublicTypePolicy::Raw => self.ty,
             PublicTypePolicy::Promote => self.ty.promote(db, env).promote_singletons(db, env),
@@ -349,7 +350,7 @@ impl<'db> Place<'db> {
     /// This is used to resolve (potential) descriptor attributes.
     pub(crate) fn try_call_dunder_get(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         owner: Type<'db>,
     ) -> Place<'db> {
@@ -437,7 +438,7 @@ impl<'db> LookupError<'db> {
     /// Fallback (wholly or partially) to `fallback` to create a new [`LookupResult`].
     pub(crate) fn or_fall_back_to(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         fallback: PlaceAndQualifiers<'db>,
     ) -> LookupResult<'db> {
@@ -476,7 +477,7 @@ pub(crate) type LookupResult<'db> = Result<TypeAndQualifiers<'db>, LookupError<'
 /// `scope`.
 #[allow(unused)]
 pub(crate) fn symbol<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     scope: ScopeId<'db>,
     name: &str,
     considered_definitions: ConsideredDefinitions,
@@ -500,7 +501,7 @@ pub(crate) fn symbol<'db>(
 ///
 /// Use [`imported_symbol`] to perform the lookup as seen from outside the file (e.g. via imports).
 pub(crate) fn explicit_global_symbol<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     index: &SemanticIndex<'db>,
     name: &str,
 ) -> PlaceAndQualifiers<'db> {
@@ -524,7 +525,7 @@ pub(crate) fn explicit_global_symbol<'db>(
 /// Use [`imported_symbol`] to perform the lookup as seen from outside the file (e.g. via imports).
 #[allow(unused)]
 pub(crate) fn global_symbol<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
     name: &str,
 ) -> PlaceAndQualifiers<'db> {
@@ -539,7 +540,7 @@ pub(crate) fn global_symbol<'db>(
 /// Only an explicit global can supply this hook (see [`imported_symbol`]).
 /// Checking the symbol table avoids inferring the hook or any of the module's exports.
 pub(crate) fn module_may_define_getattr<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     module: Module<'db>,
 ) -> bool {
@@ -559,7 +560,7 @@ pub(crate) fn module_may_define_getattr<'db>(
 ///
 /// `None` should be passed for the `file` parameter if looking up a symbol on a namespace package.
 pub(crate) fn imported_symbol<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     file: Option<ProgramFile<'db>>,
     name: &str,
@@ -639,7 +640,7 @@ pub(crate) fn imported_symbol<'db>(
 /// and should not be used when a symbol is being explicitly imported from the `builtins` module
 /// (e.g. `from builtins import int`).
 pub(crate) fn builtins_symbol<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     symbol: &str,
 ) -> PlaceAndQualifiers<'db> {
@@ -660,7 +661,7 @@ pub(crate) fn builtins_symbol<'db>(
 /// _custom: int  # Available as an implicit builtin.
 /// ```
 pub(crate) fn implicit_builtins_symbol<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     symbol: &str,
 ) -> PlaceAndQualifiers<'db> {
@@ -673,7 +674,7 @@ pub(crate) fn implicit_builtins_symbol<'db>(
 /// Uses the same visibility rules as [`implicit_builtins_symbol`] so IDE definition lookup cannot
 /// resolve a private typing-only helper that type inference considers undefined.
 pub(crate) fn implicit_builtins_symbol_scope<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     symbol: &str,
 ) -> Option<ScopeId<'db>> {
@@ -691,7 +692,7 @@ enum BuiltinVisibility {
 /// Returns the supplying module's scope together with the symbol so inference and IDE lookups can
 /// share the same resolution and visibility policy.
 fn builtins_symbol_impl<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     symbol: &str,
     visibility: BuiltinVisibility,
@@ -732,7 +733,7 @@ fn builtins_symbol_impl<'db>(
 
 /// Resolves the optional `__builtins__` scope shared by builtin name lookups in this program.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-fn project_builtins_scope<'db>(db: &'db dyn Db, program: Program<'db>) -> Option<ScopeId<'db>> {
+fn project_builtins_scope<'db>(db: &'db QueryDb, program: Program<'db>) -> Option<ScopeId<'db>> {
     let module = resolve_module_confident(
         db,
         program.resolver_environment(db),
@@ -748,7 +749,7 @@ fn project_builtins_scope<'db>(db: &'db dyn Db, program: Program<'db>) -> Option
 ///
 /// Returns `Place::Undefined` if the given known module cannot be resolved for some reason.
 pub(crate) fn known_module_symbol<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     known_module: KnownModule,
     symbol: &str,
@@ -767,7 +768,7 @@ pub(crate) fn known_module_symbol<'db>(
 #[inline]
 #[cfg(test)]
 pub(crate) fn typing_symbol<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     symbol: &str,
 ) -> PlaceAndQualifiers<'db> {
@@ -779,7 +780,7 @@ pub(crate) fn typing_symbol<'db>(
 /// Returns `Place::Undefined` if the `typing_extensions` module isn't available for some reason.
 #[inline]
 pub(crate) fn typing_extensions_symbol<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     symbol: &str,
 ) -> PlaceAndQualifiers<'db> {
@@ -790,7 +791,7 @@ pub(crate) fn typing_extensions_symbol<'db>(
 ///
 /// Can return `None` if a custom typeshed is used that is missing `builtins.pyi`.
 pub(crate) fn builtins_module_scope<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
 ) -> Option<ScopeId<'db>> {
     standard_builtins_scope(db, env.program(db))
@@ -799,7 +800,7 @@ pub(crate) fn builtins_module_scope<'db>(
 /// Resolves `builtins` separately so a name found in `__builtins__` does not
 /// depend on the standard module's scope.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-fn standard_builtins_scope<'db>(db: &'db dyn Db, program: Program<'db>) -> Option<ScopeId<'db>> {
+fn standard_builtins_scope<'db>(db: &'db QueryDb, program: Program<'db>) -> Option<ScopeId<'db>> {
     core_module_scope(
         db,
         &ProgramEnvironment::from_program(program),
@@ -811,7 +812,7 @@ fn standard_builtins_scope<'db>(db: &'db dyn Db, program: Program<'db>) -> Optio
 ///
 /// Can return `None` if a custom typeshed is used that is missing the core module in question.
 fn core_module_scope<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     core_module: KnownModule,
 ) -> Option<ScopeId<'db>> {
@@ -828,7 +829,7 @@ fn core_module_scope<'db>(
 ///
 /// The type will be a union if there are multiple bindings with different types.
 pub(super) fn place_from_bindings<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     bindings_with_constraints: BindingWithConstraintsIterator<'_, 'db>,
 ) -> PlaceWithDefinition<'db> {
@@ -842,7 +843,7 @@ pub(super) fn place_from_bindings<'db>(
 }
 
 pub(super) fn place_from_bindings_with_reachability_cache<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     bindings_with_constraints: BindingWithConstraintsIterator<'_, 'db>,
     reachability_cache: &ReachabilityEvaluationCache<'db>,
@@ -858,7 +859,7 @@ pub(super) fn place_from_bindings_with_reachability_cache<'db>(
 
 /// Check whether a member prefix has a binding without inferring its value when possible.
 pub(crate) fn has_bound_prefix<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     bindings: BindingWithConstraintsIterator<'_, 'db>,
     cache: Option<&ReachabilityEvaluationCache<'db>>,
@@ -888,7 +889,7 @@ pub(crate) fn has_bound_prefix<'db>(
 /// This function also returns declaredness information (see [`Place`]) and a set of
 /// [`TypeQualifiers`] that have been specified on the declaration(s).
 pub(crate) fn place_from_declarations<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     declarations: DeclarationsIterator<'_, 'db>,
 ) -> PlaceFromDeclarationsResult<'db> {
@@ -899,7 +900,7 @@ pub(crate) fn place_from_declarations<'db>(
 /// An import replaces previous imports. For other bindings, an imported `Final`
 /// can supply an expected type if there is no annotation.
 pub(crate) fn place_from_binding_declarations<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     sources: DeclarationSources<'_, 'db>,
     is_import: bool,
@@ -963,7 +964,7 @@ impl<'db> PlaceFromDeclarationsResult<'db> {
     #[must_use]
     pub(crate) fn with_imported_final(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         candidates: ImportedFinalCandidatesIterator<'_, 'db>,
     ) -> Self {
@@ -997,7 +998,7 @@ impl<'db> PlaceFromDeclarationsResult<'db> {
     /// reading AST nodes from the file containing the candidate definitions.
     fn with_imported_final_impl(
         mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         candidates: ImportedFinalCandidatesIterator<'_, 'db>,
         requires_explicit_reexport: RequiresExplicitReExport,
@@ -1194,7 +1195,7 @@ impl<'db> PlaceAndQualifiers<'db> {
     /// public-type policy lazily during lookup.
     pub(crate) fn into_lookup_result(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> LookupResult<'db> {
         match self {
@@ -1227,7 +1228,7 @@ impl<'db> PlaceAndQualifiers<'db> {
     /// to ensure that a diagnostic is emitted if the place is possibly or definitely unbound.
     pub(crate) fn unwrap_with_diagnostic(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         diagnostic_fn: impl FnOnce(LookupError<'db>) -> TypeAndQualifiers<'db>,
     ) -> TypeAndQualifiers<'db> {
@@ -1248,7 +1249,7 @@ impl<'db> PlaceAndQualifiers<'db> {
     #[must_use]
     pub(crate) fn or_fall_back_to(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         fallback_fn: impl FnOnce() -> PlaceAndQualifiers<'db>,
     ) -> Self {
@@ -1259,7 +1260,7 @@ impl<'db> PlaceAndQualifiers<'db> {
 
     pub(crate) fn cycle_normalized(
         self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         previous_place: Self,
         cycle: &salsa::Cycle,
@@ -1339,7 +1340,7 @@ impl<'db> From<Place<'db>> for PlaceAndQualifiers<'db> {
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(crate) fn place_by_id<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     scope: ScopeId<'db>,
     place_id: ScopedPlaceId,
     requires_explicit_reexport: RequiresExplicitReExport,
@@ -1537,7 +1538,11 @@ enum DeclarationsBoundnessEvaluator<'map, 'db> {
 }
 
 impl<'db> DeclarationsBoundnessEvaluator<'_, 'db> {
-    fn evaluate(self, db: &'db dyn Db, all_declarations_definitely_reachable: bool) -> Definedness {
+    fn evaluate(
+        self,
+        db: &'db QueryDb,
+        all_declarations_definitely_reachable: bool,
+    ) -> Definedness {
         match self {
             DeclarationsBoundnessEvaluator::AssumeBound => {
                 if all_declarations_definitely_reachable {
@@ -1592,7 +1597,7 @@ impl<'db> DeclarationsBoundnessEvaluator<'_, 'db> {
 
 /// Implementation of [`symbol`].
 fn symbol_impl<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     scope: ScopeId<'db>,
     table: Option<&PlaceTable>,
     name: &str,
@@ -1661,14 +1666,14 @@ fn symbol_impl<'db>(
     heap_size = ruff_memory_usage::heap_size,
 )]
 pub(crate) fn loop_header_reachability<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
 ) -> LoopHeaderReachability<'db> {
     loop_header_reachability_impl(db, definition, None)
 }
 
 fn loop_header_reachability_cycle_recover<'db>(
-    _db: &'db dyn Db,
+    _db: &'db QueryDb,
     cycle: &salsa::Cycle,
     previous: &LoopHeaderReachability<'db>,
     result: LoopHeaderReachability<'db>,
@@ -1678,7 +1683,7 @@ fn loop_header_reachability_cycle_recover<'db>(
 }
 
 fn loop_header_reachability_impl<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     definition: Definition<'db>,
     mut cycle_initial_cache: Option<&mut FxHashMap<Definition<'db>, Truthiness>>,
 ) -> LoopHeaderReachability<'db> {
@@ -1841,7 +1846,7 @@ pub(crate) struct ReachableLoopBinding<'db> {
 /// This function gets called cross-module. It, therefore, shouldn't
 /// access any AST nodes from the file containing the declarations.
 fn place_from_bindings_impl<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     bindings_with_constraints: BindingWithConstraintsIterator<'_, 'db>,
     requires_explicit_reexport: RequiresExplicitReExport,
@@ -2114,14 +2119,14 @@ pub(super) struct PlaceWithDefinition<'db> {
 /// by their implementation. This is to ensure that we do not merge all of them into the
 /// union type. The last one will include the other overloads already.
 struct PublicTypeBuilder<'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     queue: Option<Type<'db>>,
     env: ProgramEnvironment<'db>,
     elements: smallvec::SmallVec<[Type<'db>; 2]>,
 }
 
 impl<'db> PublicTypeBuilder<'db> {
-    fn new(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+    fn new(db: &'db QueryDb, env: &ProgramEnvironment<'db>) -> Self {
         PublicTypeBuilder {
             db,
             queue: None,
@@ -2204,7 +2209,7 @@ struct DeclaredTypeBuilder<'db> {
 impl<'db> DeclaredTypeBuilder<'db> {
     fn add(
         &mut self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         env: &ProgramEnvironment<'db>,
         element: DeclaredType<'db>,
         reachability: Truthiness,
@@ -2250,7 +2255,7 @@ impl<'db> DeclaredTypeBuilder<'db> {
 /// This function gets called cross-module. It, therefore, shouldn't
 /// access any AST nodes from the file containing the declarations.
 fn place_from_declarations_impl<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     declarations_iterator: DeclarationsIterator<'_, 'db>,
     requires_explicit_reexport: RequiresExplicitReExport,
@@ -2363,7 +2368,7 @@ fn place_from_declarations_impl<'db>(
 }
 
 fn is_non_exported<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     declaration: Definition<'db>,
     requires_explicit_reexport: RequiresExplicitReExport,
 ) -> bool {
@@ -2375,7 +2380,7 @@ fn is_non_exported<'db>(
 // This will first check if the definition is using the "redundant alias" pattern like `import foo
 // as foo` or `from foo import bar as bar`. If it's not, it will check whether the symbol is being
 // exported via `__all__`.
-fn is_reexported(db: &dyn Db, definition: Definition<'_>) -> bool {
+fn is_reexported(db: &QueryDb, definition: Definition<'_>) -> bool {
     // This information is computed by the semantic index builder.
     if definition.is_reexported(db) {
         return true;
@@ -2398,7 +2403,6 @@ pub(crate) mod implicit_globals {
     use ruff_python_ast::name::Name;
     use ty_module_resolver::KnownModule;
 
-    use crate::db::Db;
     use crate::module_docstring;
     use crate::place::{Definedness, PlaceAndQualifiers};
     use crate::reachability::evaluate_reachability;
@@ -2417,7 +2421,7 @@ pub(crate) mod implicit_globals {
     ///
     /// This can be used as a fast-path to avoid query cycles.
     fn try_vendored_class_scope<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         module_scope: ScopeId<'db>,
         name: &str,
     ) -> Option<ScopeId<'db>> {
@@ -2461,7 +2465,7 @@ pub(crate) mod implicit_globals {
 
     /// Return the body scope of the canonical `types.ModuleType` class.
     fn module_type_body_scope<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> Option<ScopeId<'db>> {
         module_type_body_scope_inner(db, env.program(db))
@@ -2469,7 +2473,7 @@ pub(crate) mod implicit_globals {
 
     #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
     fn module_type_body_scope_inner<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         program: Program<'db>,
     ) -> Option<ScopeId<'db>> {
         let env = ProgramEnvironment::from_program(program);
@@ -2487,7 +2491,7 @@ pub(crate) mod implicit_globals {
     }
 
     impl<'db> GlobalDeclarations<'db> {
-        pub(crate) fn new(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+        pub(crate) fn new(db: &'db ruff_db::QueryDb, env: &ProgramEnvironment<'db>) -> Self {
             Self {
                 implicit: module_type_symbols(db, env),
             }
@@ -2504,7 +2508,7 @@ pub(crate) mod implicit_globals {
     }
 
     pub(crate) fn module_type_implicit_global_declaration<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
@@ -2541,7 +2545,7 @@ pub(crate) mod implicit_globals {
     /// the lookup is being done from the same file) -- but these symbols *are* available in the
     /// global scope if they're being imported **from a different file**.
     pub(crate) fn module_type_implicit_global_symbol<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         file: ProgramFile<'db>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
@@ -2638,7 +2642,7 @@ pub(crate) mod implicit_globals {
     /// but the number of symbols declared in this scope is likely to be very small,
     /// so the cost of hashing the names is likely to be more expensive than it's worth.
     fn module_type_symbols_from_scope(
-        db: &dyn Db,
+        db: &ruff_db::QueryDb,
         module_type_scope: ScopeId<'_>,
     ) -> smallvec::SmallVec<[ast::name::Name; 8]> {
         let module_type_symbol_table = place_table(db, module_type_scope);
@@ -2658,7 +2662,7 @@ pub(crate) mod implicit_globals {
     }
 
     fn module_type_symbols<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         env: &ProgramEnvironment<'db>,
     ) -> &'db [ast::name::Name] {
         module_type_symbols_inner(db, env.program(db))
@@ -2670,7 +2674,7 @@ pub(crate) mod implicit_globals {
         heap_size=ruff_memory_usage::heap_size
     )]
     fn module_type_symbols_inner<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         program: Program<'db>,
     ) -> smallvec::SmallVec<[ast::name::Name; 8]> {
         let env = ProgramEnvironment::from_program(program);
@@ -2688,7 +2692,7 @@ pub(crate) mod implicit_globals {
     /// the correct types for special-cased symbols like `__file__` (which is `str`
     /// for the current module, not `str | None`).
     pub(crate) fn all_implicit_module_globals<'db>(
-        db: &'db dyn Db,
+        db: &'db ruff_db::QueryDb,
         file: ProgramFile<'db>,
     ) -> impl Iterator<Item = (Name, Type<'db>)> + 'db {
         // Special-cased implicit globals that are not in `module_type_symbols`
@@ -2740,7 +2744,7 @@ pub(crate) mod implicit_globals {
 ///
 /// See <https://docs.python.org/3/reference/datamodel.html#creating-the-class-object>
 pub(crate) fn class_body_implicit_symbol<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     env: &ProgramEnvironment<'db>,
     name: &str,
 ) -> PlaceAndQualifiers<'db> {

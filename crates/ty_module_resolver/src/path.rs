@@ -1,5 +1,7 @@
 //! Internal abstractions for differentiating between different kinds of search paths.
 
+use ruff_db::Db as _;
+use ruff_db::QueryDb;
 use std::assert_matches;
 use std::fmt;
 use std::sync::Arc;
@@ -13,7 +15,6 @@ use ruff_db::source::source_text;
 use ruff_db::system::{FileType, System, SystemPath, SystemPathBuf};
 use ruff_db::vendored::{VendoredPath, VendoredPathBuf};
 
-use crate::Db;
 use crate::module_name::ModuleName;
 use crate::resolve::{PyTyped, ResolverContext};
 use crate::typeshed::TypeshedVersionsQueryResult;
@@ -325,7 +326,7 @@ impl<'db> ModuleDirectory<'db> {
     /// Iterates over entries in a system or vendored directory.
     pub(crate) fn entries(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
     ) -> impl Iterator<Item = ModuleDirectoryEntry<'db>> + use<'db> {
         if let Some(listing) = self.system_listing() {
             Either::Left(
@@ -347,7 +348,7 @@ impl<'db> ModuleDirectory<'db> {
     /// Whether this directory's contents may supply names during module enumeration.
     ///
     /// This implements the policy described on `ModuleSearchCursor::list_modules`.
-    pub(crate) fn enumeration_allowed(&self, db: &dyn Db) -> bool {
+    pub(crate) fn enumeration_allowed(&self, db: &QueryDb) -> bool {
         if let Some(allowed) = self.enumeration_allowed {
             return allowed;
         }
@@ -491,7 +492,7 @@ impl ModuleDirectoryEntry<'_> {
     }
 }
 
-fn directory_contains_file(db: &dyn Db, directory: &SystemPath, names: &[&str]) -> bool {
+fn directory_contains_file(db: &QueryDb, directory: &SystemPath, names: &[&str]) -> bool {
     let Ok(listing) = directory_listing(db, directory) else {
         return false;
     };
@@ -501,7 +502,7 @@ fn directory_contains_file(db: &dyn Db, directory: &SystemPath, names: &[&str]) 
         .any(|name| listing.entry_is_file(db, directory, name))
 }
 
-fn system_path_is_directory(db: &dyn Db, path: &SystemPath) -> bool {
+fn system_path_is_directory(db: &QueryDb, path: &SystemPath) -> bool {
     let Some((parent, name)) = path.parent().zip(path.file_name()) else {
         return db.system().is_directory(path);
     };
@@ -939,7 +940,7 @@ pub(super) enum SystemOrVendoredPathRef<'db> {
 }
 
 impl<'db> SystemOrVendoredPathRef<'db> {
-    pub(super) fn try_from_file(db: &'db dyn Db, file: File) -> Option<Self> {
+    pub(super) fn try_from_file(db: &'db QueryDb, file: File) -> Option<Self> {
         match file.path(db) {
             FilePath::System(system) => Some(Self::System(system)),
             FilePath::Vendored(vendored) => Some(Self::Vendored(vendored)),

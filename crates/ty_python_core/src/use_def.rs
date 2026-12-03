@@ -248,6 +248,7 @@
 
 use bitvec::slice::BitSlice;
 use hashbrown::hash_table::Entry;
+use ruff_db::QueryDb;
 use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
 use std::ops::Index;
 use std::rc::Rc;
@@ -281,8 +282,7 @@ use crate::use_def::place_state::{
     LiveDeclarationsIterator, PlaceState,
 };
 use crate::{
-    BoundnessAnalysis, Db, EnclosingSnapshotResult, LoopHeader, PossiblyNarrowedPlaces,
-    SemanticIndex,
+    BoundnessAnalysis, EnclosingSnapshotResult, LoopHeader, PossiblyNarrowedPlaces, SemanticIndex,
 };
 
 mod exception_checkpoint;
@@ -1395,7 +1395,7 @@ impl<'db> UseDefMap<'db> {
 
     pub fn applicable_constraints(
         &self,
-        db: &'db dyn Db,
+        db: &'db QueryDb,
         constraint_key: ConstraintKey,
         enclosing_scope: FileScopeId,
         expr: PlaceExprRef,

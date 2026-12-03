@@ -1,14 +1,14 @@
+use ruff_db::QueryDb;
 use ruff_python_ast as ast;
 use ty_python_core::place::PlaceExpr;
 use ty_python_core::place_table;
 use ty_python_core::scope::ScopeId;
 
-use crate::Db;
 use crate::types::Type;
 use crate::types::call::{Binding, Bindings};
 
 pub(super) fn bind_type_guard_return_type<'db>(
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     scope: ScopeId<'db>,
     return_ty: Type<'db>,
     bindings: &Bindings<'db>,

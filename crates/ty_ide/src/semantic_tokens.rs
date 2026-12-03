@@ -26,8 +26,8 @@
 //! TODO: Additional token modifiers might be added (e.g. for static methods,
 //! abstract methods and classes).
 
-use crate::Db;
 use bitflags::bitflags;
+use ruff_db::QueryDb;
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
 use ruff_python_ast::script::ScriptTag;
@@ -201,7 +201,7 @@ impl Deref for SemanticTokens {
 /// Generates semantic tokens for a Python file within the specified range.
 /// Pass None to get tokens for the entire file.
 pub fn semantic_tokens(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     range: Option<TextRange>,
 ) -> SemanticTokens {

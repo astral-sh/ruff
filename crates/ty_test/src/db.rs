@@ -25,37 +25,50 @@ use ty_python_semantic::{
 };
 
 #[salsa::db]
-#[derive(Clone)]
+#[derive(Clone, ref_cast::RefCast)]
 pub(crate) struct Db {
-    storage: salsa::Storage<Self>,
+    db: ruff_db::QueryDb,
+}
+#[derive(Clone)]
+struct DbState {
     files: Files,
     system: MdtestSystem,
     vendored: VendoredFileSystem,
     settings: Option<Settings>,
 }
+ruff_db::query_database!(
+    Db,
+    DbState,
+    core = ty_python_core::Db,
+    semantic = ty_python_semantic::Db,
+    test_program = TestProgramDb
+);
 
 impl Db {
     pub(crate) fn setup() -> Self {
         let vendored = ty_vendored::file_system().clone();
         let program_settings = ProgramSettings::empty(&vendored);
-        let mut db = Self {
-            system: MdtestSystem::in_memory(),
-            storage: salsa::Storage::new(Some(Box::new({
+        let mut db = Self::from_state(
+            salsa::Storage::new(Some(Box::new({
                 move |event| {
                     tracing::trace!("event: {:?}", event);
                 }
             }))),
-            vendored,
-            files: Files::default(),
-            settings: None,
-        };
+            DbState {
+                system: MdtestSystem::in_memory(),
 
-        db.settings = Some(Settings::new(&db, program_settings));
+                vendored,
+                files: Files::default(),
+                settings: None,
+            },
+        );
+
+        db.data_mut().settings = Some(Settings::new(&db, program_settings));
         db
     }
 
     fn settings(&self) -> Settings {
-        self.settings.unwrap()
+        self.data().settings.unwrap()
     }
 
     pub(crate) fn update_program(&mut self, settings: ProgramSettings) {
@@ -102,46 +115,42 @@ impl Db {
     }
 
     pub(crate) fn use_os_system_with_temp_dir(&mut self, cwd: SystemPathBuf, temp_dir: TempDir) {
-        self.system.with_os(cwd, temp_dir);
+        self.data_mut().system.with_os(cwd, temp_dir);
         Files::sync_all(self);
     }
 
     pub(crate) fn use_in_memory_system(&mut self) {
-        self.system.with_in_memory();
+        self.data_mut().system.with_in_memory();
         Files::sync_all(self);
     }
 
     pub(crate) fn create_directory_all(&self, path: &SystemPath) -> ruff_db::system::Result<()> {
-        self.system.create_directory_all(path)
+        self.data().system.create_directory_all(path)
     }
 }
 
-#[salsa::db]
 impl SourceDb for Db {
     fn vendored(&self) -> &VendoredFileSystem {
-        &self.vendored
+        &self.data().vendored
     }
 
     fn system(&self) -> &dyn System {
-        &self.system
+        &self.data().system
     }
 
     fn files(&self) -> &Files {
-        &self.files
+        &self.data().files
     }
 }
 
-#[salsa::db]
 impl ty_module_resolver::Db for Db {}
 
-#[salsa::db]
 impl ty_python_core::Db for Db {
     fn should_check_file(&self, file: File) -> bool {
         !file.path(self).is_vendored_path()
     }
 }
 
-#[salsa::db]
 impl SemanticDb for Db {
     fn check_file(&self, file: File) -> Vec<Diagnostic> {
         if !self.should_check_file(file) {
@@ -189,30 +198,22 @@ impl SemanticDb for Db {
             } => dependency_metadata.as_ref(),
         }
     }
-
-    fn dyn_clone(&self) -> Box<dyn SemanticDb> {
-        Box::new(self.clone())
-    }
 }
 
-#[salsa::db]
 impl TestProgramDb for Db {
     fn program_settings(&self) -> &ProgramSettings {
         self.settings().program(self)
     }
 }
 
-#[salsa::db]
-impl salsa::Database for Db {}
-
 impl DbWithWritableSystem for Db {
     fn writable_system(&self) -> ruff_db::system::Result<&dyn WritableSystem> {
-        Ok(&self.system)
+        Ok(&self.data().system)
     }
 }
 
 #[salsa::tracked(returns(ref))]
-fn file_settings(db: &dyn SemanticDb, file: File) -> FileSettings {
+fn file_settings(db: &ruff_db::QueryDb, file: File) -> FileSettings {
     let source = source_text(db, file);
     if source.is_notebook() {
         return FileSettings::Global;

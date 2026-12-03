@@ -1,5 +1,6 @@
 use compact_str::CompactString;
 use ruff_db::PythonFile;
+use ruff_db::QueryDb;
 use ruff_db::files::{File, FilePath};
 use ruff_db::parsed::{parsed_module, parsed_string_annotation};
 use ruff_db::source::{line_index, source_text};
@@ -15,7 +16,6 @@ use ty_module_resolver::{
     resolve_module_for_import_from,
 };
 
-use crate::Db;
 use crate::place::definitions::{DefinitionResolution, definitions_for_module_global};
 use crate::place::implicit_globals::all_implicit_module_globals;
 use crate::place::{builtins_module_scope, implicit_builtins_symbol_scope};
@@ -47,7 +47,7 @@ use ty_python_core::{Program, ProgramFile};
 /// will result in panics and confusing results if handed to the wrong subsystem. `SemanticModel`
 /// methods will automatically handle using the string literal's AST node when necessary.
 pub struct SemanticModel<'db> {
-    db: &'db dyn Db,
+    db: &'db QueryDb,
     file: ProgramFile<'db>,
     /// If `Some` then this `SemanticModel` is for analyzing the sub-AST of a string annotation.
     /// This expression will be used as a witness to the scope/location we're analyzing.
@@ -55,7 +55,7 @@ pub struct SemanticModel<'db> {
 }
 
 impl<'db> SemanticModel<'db> {
-    pub fn new(db: &'db dyn Db, file: ProgramFile<'db>) -> Self {
+    pub fn new(db: &'db QueryDb, file: ProgramFile<'db>) -> Self {
         Self {
             db,
             file,
@@ -63,7 +63,7 @@ impl<'db> SemanticModel<'db> {
         }
     }
 
-    pub fn db(&self) -> &'db dyn Db {
+    pub fn db(&self) -> &'db QueryDb {
         self.db
     }
 
@@ -709,7 +709,7 @@ impl<'db> SemanticModel<'db> {
         >;
 
         fn collect<'db>(
-            db: &'db dyn Db,
+            db: &'db QueryDb,
             ty: Type<'db>,
             visitor: &StringLiteralCandidatesVisitor<'db>,
         ) -> Vec<ExpectedStringLiteralCompletion<'db>> {

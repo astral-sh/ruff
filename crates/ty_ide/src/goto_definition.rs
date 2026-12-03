@@ -1,5 +1,6 @@
 use crate::goto::find_goto_target;
-use crate::{Db, NavigationTargets, RangedValue};
+use crate::{NavigationTargets, RangedValue};
+use ruff_db::QueryDb;
 use ruff_db::files::FileRange;
 use ruff_db::parsed::parsed_module;
 use ruff_text_size::{Ranged, TextSize};
@@ -13,7 +14,7 @@ use ty_python_semantic::{ImportAliasResolution, SemanticModel};
 /// When possible, this function will map from stub file declarations to their corresponding
 /// source file implementations using the `StubMapper`.
 pub fn goto_definition(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<RangedValue<NavigationTargets>> {

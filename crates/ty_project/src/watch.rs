@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::{borrow::Cow, fs};
 
 pub use project_watcher::{ProjectWatcher, WatchPaths, watch_paths};
@@ -80,7 +81,7 @@ impl ChangeEvent {
     /// no longer exist. If the cache records an existing file, classify its deletion as `File`.
     /// Otherwise, keep `Any`: the path could have been an uncached file or a directory.
     /// Resolve every event in a batch before updating any cached file state.
-    pub(crate) fn resolve(&self, db: &dyn Db) -> Cow<'_, Self> {
+    pub(crate) fn resolve(&self, db: &QueryDb) -> Cow<'_, Self> {
         if let Self::Deleted {
             path,
             kind: DeletedKind::Any,

@@ -1,3 +1,4 @@
+use ruff_db::QueryDb;
 use std::ops::Range;
 
 use ruff_db::{PythonFile, files::File, parsed::ParsedModuleRef};
@@ -5,7 +6,7 @@ use ruff_index::newtype_index;
 use ruff_python_ast::{self as ast, NodeIndex};
 
 use crate::{
-    Db, Program, ProgramFile, SemanticIndex, ast_node_ref::AstNodeRef, definition::Definition,
+    Program, ProgramFile, SemanticIndex, ast_node_ref::AstNodeRef, definition::Definition,
     node_key::NodeKey, semantic_index,
 };
 
@@ -23,24 +24,24 @@ pub struct ScopeId<'db> {
 impl get_size2::GetSize for ScopeId<'_> {}
 
 impl<'db> ScopeId<'db> {
-    pub fn file(self, db: &dyn Db) -> File {
+    pub fn file(self, db: &QueryDb) -> File {
         self.program_file(db).file(db)
     }
 
-    pub fn python_file(self, db: &'db dyn Db) -> PythonFile<'db> {
+    pub fn python_file(self, db: &'db QueryDb) -> PythonFile<'db> {
         self.program_file(db).python_file(db)
     }
 
-    pub fn program(self, db: &'db dyn Db) -> Program<'db> {
+    pub fn program(self, db: &'db QueryDb) -> Program<'db> {
         self.program_file(db).program(db)
     }
 
-    pub fn node(self, db: &'db dyn Db) -> &'db NodeWithScopeKind {
+    pub fn node(self, db: &'db QueryDb) -> &'db NodeWithScopeKind {
         self.scope(db).node()
     }
 
     /// Returns `true` if this scope may require type context from its parent scope.
-    pub fn accepts_type_context(self, db: &'db dyn Db) -> bool {
+    pub fn accepts_type_context(self, db: &'db QueryDb) -> bool {
         matches!(
             self.node(db),
             NodeWithScopeKind::Lambda(_)
@@ -51,20 +52,20 @@ impl<'db> ScopeId<'db> {
         )
     }
 
-    pub fn scope(self, db: &'db dyn Db) -> &'db Scope {
+    pub fn scope(self, db: &'db QueryDb) -> &'db Scope {
         semantic_index(db, self.program_file(db)).scope(self.file_scope_id(db))
     }
 
     /// Returns the class definition for the enclosing class if this scope is a method body.
-    fn class_definition_of_method(self, db: &'db dyn Db) -> Option<Definition<'db>> {
+    fn class_definition_of_method(self, db: &'db QueryDb) -> Option<Definition<'db>> {
         semantic_index(db, self.program_file(db)).class_definition_of_method(self.file_scope_id(db))
     }
 
-    pub fn is_method_scope(self, db: &'db dyn Db) -> bool {
+    pub fn is_method_scope(self, db: &'db QueryDb) -> bool {
         self.class_definition_of_method(db).is_some()
     }
 
-    pub fn name<'ast>(self, db: &'db dyn Db, module: &'ast ParsedModuleRef) -> &'ast str {
+    pub fn name<'ast>(self, db: &'db QueryDb, module: &'ast ParsedModuleRef) -> &'ast str {
         match self.node(db) {
             NodeWithScopeKind::Module => "<module>",
             NodeWithScopeKind::Class(class) | NodeWithScopeKind::ClassTypeParameters(class) => {
@@ -105,7 +106,7 @@ impl FileScopeId {
         self == FileScopeId::global()
     }
 
-    pub fn to_scope_id<'db>(self, db: &'db dyn Db, file: ProgramFile<'db>) -> ScopeId<'db> {
+    pub fn to_scope_id<'db>(self, db: &'db QueryDb, file: ProgramFile<'db>) -> ScopeId<'db> {
         semantic_index(db, file).scope_id(self)
     }
 

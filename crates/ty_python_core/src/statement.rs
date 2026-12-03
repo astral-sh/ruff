@@ -1,11 +1,11 @@
 use crate::ast_node_ref::AstNodeRef;
-use crate::db::Db;
 use crate::definition::Definition;
 use crate::expression::Expression;
 use crate::node_key::NodeKey;
 use crate::scope::{FileScopeId, ScopeId};
 use crate::{Program, ProgramFile};
 use ruff_db::PythonFile;
+use ruff_db::QueryDb;
 use ruff_db::files::File;
 use ruff_python_ast as ast;
 use salsa;
@@ -57,19 +57,19 @@ pub struct StatementInner<'db> {
 impl get_size2::GetSize for StatementInner<'_> {}
 
 impl<'db> StatementInner<'db> {
-    pub fn file(self, db: &'db dyn Db) -> File {
+    pub fn file(self, db: &'db QueryDb) -> File {
         self.program_file(db).file(db)
     }
 
-    pub fn python_file(self, db: &'db dyn Db) -> PythonFile<'db> {
+    pub fn python_file(self, db: &'db QueryDb) -> PythonFile<'db> {
         self.program_file(db).python_file(db)
     }
 
-    pub fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
+    pub fn scope(self, db: &'db QueryDb) -> ScopeId<'db> {
         self.file_scope(db).to_scope_id(db, self.program_file(db))
     }
 
-    pub fn program(self, db: &'db dyn Db) -> Program<'db> {
+    pub fn program(self, db: &'db QueryDb) -> Program<'db> {
         self.scope(db).program(db)
     }
 }

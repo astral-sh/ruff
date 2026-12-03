@@ -58,6 +58,7 @@
 use crate::goto::{Definitions, GotoTarget, find_goto_target};
 use crate::{Db, NavigationTarget, NavigationTargets, RangedValue};
 use rayon::prelude::*;
+use ruff_db::QueryDb;
 use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::parsed_module;
 use ruff_text_size::{Ranged, TextSize};
@@ -72,7 +73,7 @@ use ty_python_semantic::{
 /// Returns `None` when the cursor is not on a supported target or no implementation can be
 /// identified.
 pub fn goto_implementation(
-    db: &dyn Db,
+    db: &QueryDb,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<RangedValue<NavigationTargets>> {
@@ -168,7 +169,7 @@ fn prepare_implementations_finder_for_goto_target<'a>(
 }
 
 fn definitions_to_implementation_targets(
-    db: &dyn Db,
+    db: &QueryDb,
     definitions: Vec<ResolvedDefinition>,
 ) -> Vec<NavigationTarget> {
     Definitions::new(definitions)
