@@ -1,13 +1,17 @@
+use std::cell::LazyCell;
+
 use itertools::{Either, Itertools};
 use ruff_db::diagnostic::{Annotation, Diagnostic, SubDiagnostic, SubDiagnosticSeverity};
+use ruff_db::parsed::parsed_string_annotation;
 use ruff_db::source::source_text;
 use ruff_diagnostics::{Edit, Fix};
 use ruff_python_ast::find_node::covering_node;
-use ruff_python_ast::helpers::is_dotted_name;
+use ruff_python_ast::helpers::{any_over_expr, is_dotted_name};
 use ruff_python_ast::name::{Name, UnqualifiedName};
 use ruff_python_ast::token::parenthesized_range;
-use ruff_python_ast::{self as ast, HasNodeIndex, PythonVersion};
-use ruff_python_edits::{AnnotationArguments, quoted_type_expression};
+use ruff_python_ast::visitor::transformer::Transformer;
+use ruff_python_ast::{self as ast, PythonVersion};
+use ruff_python_edits::{QuoteRewriter, quoted_type_expression};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange};
 use ty_module_resolver::KnownModule;
@@ -52,6 +56,21 @@ use crate::{
 struct InferredUnionOperand<'db> {
     annotation: Type<'db>,
     runtime_value: Option<Type<'db>>,
+}
+
+/// Whether to infer the union's runtime value for an enclosing `|` to reuse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnionInference {
+    AnnotationOnly,
+    AnnotationAndRuntimeValue,
+}
+
+/// An unsupported `|` operation and the runtime types of its operands.
+#[derive(Debug)]
+struct UnsupportedUnionOperation<'db, 'expr> {
+    binary: &'expr ast::ExprBinOp,
+    left: Type<'db>,
+    right: Type<'db>,
 }
 
 enum LegacyTypeAliasReference<'db> {
@@ -552,8 +571,19 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 match binary.op {
                     // PEP-604 unions are okay, e.g., `int | str`
                     ast::Operator::BitOr if self.should_check_runtime_errors(binary) => {
-                        self.infer_eager_union_type_expression(binary, false)
-                            .annotation
+                        // A fix for an inner `|` quotes the whole chain. Wait until we've
+                        // inferred every operand so we know which strings in later
+                        // operands are forward references too.
+                        let mut errors = Vec::new();
+                        let union = self.infer_eager_union_type_expression(
+                            binary,
+                            UnionInference::AnnotationOnly,
+                            &mut errors,
+                        );
+                        if !errors.is_empty() {
+                            self.report_unsupported_union_operations(binary, &errors);
+                        }
+                        union.annotation
                     }
                     ast::Operator::BitOr => {
                         let left = self.infer_type_expression(&binary.left);
@@ -1263,25 +1293,26 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
     }
 
-    fn infer_eager_union_operand(&mut self, expr: &ast::Expr) -> InferredUnionOperand<'db> {
+    fn infer_eager_union_operand<'expr>(
+        &mut self,
+        expr: &'expr ast::Expr,
+        errors: &mut Vec<UnsupportedUnionOperation<'db, 'expr>>,
+    ) -> InferredUnionOperand<'db> {
         // Overload resolution can share expression inference that also needs diagnostics.
-        if self.expression_cache.is_some() || self.cycle_recovery.is_some() {
-            return InferredUnionOperand {
-                annotation: self.infer_type_expression(expr),
-                runtime_value: None,
-            };
-        }
+        let can_reuse_value = self.expression_cache.is_none() && self.cycle_recovery.is_none();
 
         let parent_flags = self.inference_flags();
         let operand = self.with_type_expression_context(|builder| match expr {
             ast::Expr::BinOp(binary) if binary.op == ast::Operator::BitOr => {
                 // Entering a nested type expression can change how type arguments are interpreted.
-                builder.infer_eager_union_type_expression(
-                    binary,
-                    builder.inference_flags() == parent_flags,
-                )
+                let mode = if can_reuse_value && builder.inference_flags() == parent_flags {
+                    UnionInference::AnnotationAndRuntimeValue
+                } else {
+                    UnionInference::AnnotationOnly
+                };
+                builder.infer_eager_union_type_expression(binary, mode, errors)
             }
-            ast::Expr::Name(name) if name.ctx.is_load() => {
+            ast::Expr::Name(name) if can_reuse_value && name.ctx.is_load() => {
                 // A bare name has the same runtime value under either set of flags.
                 let (value, definition) = builder.infer_type_expression_reference(expr);
                 InferredUnionOperand {
@@ -1294,7 +1325,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 let annotation = builder.infer_type_expression_no_store(expr);
                 InferredUnionOperand {
                     annotation,
-                    runtime_value: expr.is_none_literal_expr().then_some(annotation),
+                    runtime_value: (can_reuse_value && expr.is_none_literal_expr())
+                        .then_some(annotation),
                 }
             }
         });
@@ -1302,15 +1334,16 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         operand
     }
 
-    fn infer_eager_union_type_expression(
+    fn infer_eager_union_type_expression<'expr>(
         &mut self,
-        binary: &ast::ExprBinOp,
-        need_runtime_value: bool,
+        binary: &'expr ast::ExprBinOp,
+        mode: UnionInference,
+        errors: &mut Vec<UnsupportedUnionOperation<'db, 'expr>>,
     ) -> InferredUnionOperand<'db> {
         let db = self.db();
         let env = self.program_environment();
-        let left = self.infer_eager_union_operand(&binary.left);
-        let right = self.infer_eager_union_operand(&binary.right);
+        let left = self.infer_eager_union_operand(&binary.left, errors);
+        let right = self.infer_eager_union_operand(&binary.right, errors);
         let mut speculative = self.speculate_without_diagnostics();
         let mut operand_value = |expr: &ast::Expr, value: Option<Type<'db>>| {
             value
@@ -1319,11 +1352,17 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         };
         let left_value = operand_value(&binary.left, left.runtime_value);
         let right_value = operand_value(&binary.right, right.runtime_value);
-        self.check_union_operator(binary, left_value, right_value);
+        if self.is_unsupported_union_operation(left_value, right_value) {
+            errors.push(UnsupportedUnionOperation {
+                binary,
+                left: left_value,
+                right: right_value,
+            });
+        }
 
         // Ordinary value inference can use the TypedDict on one side of `|` to infer
         // a dictionary literal on the other, even when the annotation is invalid.
-        let runtime_value = if need_runtime_value
+        let runtime_value = if mode == UnionInference::AnnotationAndRuntimeValue
             && speculative.cycle_recovery.is_none()
             && !binary.left.is_dict_expr()
             && !binary.right.is_dict_expr()
@@ -1345,12 +1384,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
     }
 
-    fn check_union_operator(
+    fn is_unsupported_union_operation(
         &self,
-        binary: &ast::ExprBinOp,
         left_type_value: Type<'db>,
         right_type_value: Type<'db>,
-    ) {
+    ) -> bool {
         /// Typeshed annotates `__or__` and `__ror__` on `type` and `types.GenericAlias` as
         /// accepting `Any`, so dunder lookup can miss invalid unions with non-enum literals,
         /// including strings bound to PEP 613 aliases.
@@ -1418,7 +1456,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         )
         .is_err();
 
-        let should_emit_error = dunder_fails
+        dunder_fails
             || match (left_type_value, right_type_value) {
                 (Type::LiteralValue(literal), other) | (other, Type::LiteralValue(literal)) => {
                     // arbitrary enum members can overload `__(r)or__`, so we don't know that they definitely
@@ -1431,11 +1469,26 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     rejects_literal(db, env, other)
                 }
                 _ => false,
-            };
+            }
+    }
 
-        if should_emit_error
-            && let Some(builder) = self.context.report_lint(&UNSUPPORTED_OPERATOR, binary)
-        {
+    fn report_unsupported_union_operations(
+        &self,
+        union: &ast::ExprBinOp,
+        errors: &[UnsupportedUnionOperation<'db, '_>],
+    ) {
+        let db = self.db();
+        let env = self.program_environment();
+        let mut fix = LazyCell::new(|| self.quote_union(union));
+        for (index, error) in errors.iter().enumerate() {
+            let UnsupportedUnionOperation {
+                binary,
+                left: left_type_value,
+                right: right_type_value,
+            } = *error;
+            let Some(builder) = self.context.report_lint(&UNSUPPORTED_OPERATOR, binary) else {
+                continue;
+            };
             let mut diagnostic = builder.into_diagnostic("Unsupported `|` operation");
 
             if left_type_value.is_equivalent_to(db, env, right_type_value) {
@@ -1507,9 +1560,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             "Put quotes around the whole union \
                                 rather than just certain elements",
                         );
-                        if let Some(fix) = self.quote_union(binary) {
-                            diagnostic.set_fix(fix);
-                        }
+                        diagnostic.set_optional_fix(if index + 1 == errors.len() {
+                            fix.take()
+                        } else {
+                            fix.clone()
+                        });
                     }
                 }
             }
@@ -1518,16 +1573,17 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
     /// Build an unsafe fix that quotes the entire chain of `|` operations, even if only
     /// an inner operation failed.
-    fn quote_union(&self, binary: &ast::ExprBinOp) -> Option<Fix> {
+    fn quote_union(&self, union: &ast::ExprBinOp) -> Option<Fix> {
         let module = self.module();
-        let covering = covering_node(module.syntax().into(), binary.range());
-        let union = covering
+        // Before Python 3.12, quoting the union with the file's preferred delimiter
+        // could terminate an enclosing f-string.
+        if covering_node(module.syntax().into(), union.range())
             .ancestors()
-            .map_while(|node| match node {
-                ast::AnyNodeRef::ExprBinOp(binary) if binary.op.is_bit_or() => Some(binary),
-                _ => None,
-            })
-            .last()?;
+            .any(|node| matches!(node, ast::AnyNodeRef::ExprFString(_)))
+        {
+            return None;
+        }
+
         // Regenerating the union from the AST would discard any comments inside it.
         if module
             .tokens()
@@ -1540,28 +1596,19 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         let db = self.db();
         let stylist = stylist(db, self.program_file().python_file(db));
+        let mut expr = ast::Expr::BinOp(union.clone());
+        self.expand_union_forward_references(&mut expr, &source_text(db, self.file()))?;
+        // Rewriting quotes inside an f-string could reuse its delimiter, which is
+        // invalid before Python 3.12. Check after expanding forward references
+        // so we also catch f-strings inside quoted operands.
+        if any_over_expr(&expr, ast::Expr::is_f_string_expr) {
+            return None;
+        }
+        QuoteRewriter::new(stylist).visit_expr(&mut expr);
         let replacement = quoted_type_expression(
-            ast::Expr::BinOp(union.clone()),
-            &source_text(db, self.file()),
+            &expr,
             stylist,
             ast::StringLiteralFlags::empty().with_quote_style(stylist.quote()),
-            |value| {
-                // Keep strings quoted if we can't rule out `Literal` or `Annotated`.
-                // A later operand may not have been inferred yet, and nodes parsed from
-                // a forward reference have no index.
-                let ty = if value.node_index().load().as_u32().is_none() {
-                    Type::unknown()
-                } else {
-                    self.expression_type(value)
-                };
-                Some(match ty {
-                    Type::Dynamic(_)
-                    | Type::Union(_)
-                    | Type::SpecialForm(SpecialFormType::Literal) => AnnotationArguments::Values,
-                    Type::SpecialForm(SpecialFormType::Annotated) => AnnotationArguments::Annotated,
-                    _ => AnnotationArguments::Types,
-                })
-            },
         );
         // ty rejects escape characters in string annotations.
         if replacement.contains('\\') {
@@ -1571,6 +1618,58 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             replacement,
             union.range(),
         )))
+    }
+
+    /// Expand strings inferred as type expressions, unless a subscript is ambiguous.
+    fn expand_union_forward_references(&self, expr: &mut ast::Expr, source: &str) -> Option<()> {
+        match expr {
+            ast::Expr::StringLiteral(string)
+                if self
+                    .string_annotations
+                    .contains(&ast::ExprRef::StringLiteral(string).into()) =>
+            {
+                // Recreate the node indices used during inference to look up nested
+                // forward references and the types of subscripted expressions.
+                *expr = parsed_string_annotation(source, string.as_single_part_string()?)
+                    .ok()?
+                    .into_expr();
+                self.expand_union_forward_references(expr, source)?;
+            }
+            ast::Expr::Subscript(subscript) => {
+                let args = match self.expression_type(&subscript.value) {
+                    // In `Form["int"]`, the string is a forward reference if `Form` is
+                    // `list` and a value if it's `Literal`. For a union of bindings,
+                    // `string_annotations` reflects only the first binding. A dynamic
+                    // binding leaves the same uncertainty.
+                    Type::Dynamic(_) | Type::Union(_) => return None,
+                    Type::SpecialForm(SpecialFormType::Annotated) => {
+                        // Even metadata can contain forward references, e.g. `list["bytes"]`.
+                        // Expanding them would change the metadata value.
+                        let ast::Expr::Tuple(args) = subscript.slice.as_mut() else {
+                            return None;
+                        };
+                        args.elts.first_mut()?
+                    }
+                    _ => subscript.slice.as_mut(),
+                };
+                self.expand_union_forward_references(args, source)?;
+            }
+            ast::Expr::BinOp(binary) => {
+                self.expand_union_forward_references(&mut binary.left, source)?;
+                self.expand_union_forward_references(&mut binary.right, source)?;
+            }
+            ast::Expr::List(ast::ExprList { elts, .. })
+            | ast::Expr::Tuple(ast::ExprTuple { elts, .. }) => {
+                for elt in elts {
+                    self.expand_union_forward_references(elt, source)?;
+                }
+            }
+            ast::Expr::Starred(starred) => {
+                self.expand_union_forward_references(&mut starred.value, source)?;
+            }
+            _ => {}
+        }
+        Some(())
     }
 
     fn infer_starred_type_expression(&mut self, starred: &ast::ExprStarred) -> Type<'db> {

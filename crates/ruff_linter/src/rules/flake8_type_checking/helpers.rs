@@ -3,11 +3,13 @@ use std::cmp::Reverse;
 use ruff_python_ast::helpers::{map_callable, map_subscript};
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::token::parenthesized_range;
+use ruff_python_ast::visitor::transformer::{Transformer, walk_expr};
 use ruff_python_ast::{
     self as ast, Decorator, Expr, ExprContext, Operator, PythonVersion, StringLiteralFlags,
 };
 use ruff_python_codegen::Stylist;
-use ruff_python_edits::{AnnotationArguments, quoted_type_expression};
+use ruff_python_edits::{QuoteRewriter, quoted_type_expression};
+use ruff_python_parser::typing::parse_type_annotation;
 use ruff_python_semantic::{
     Binding, BindingKind, Modules, NodeId, ScopeKind, SemanticModel, analyze,
 };
@@ -406,18 +408,10 @@ pub(crate) fn quote_type_expression(
     locator: &Locator,
     flags: StringLiteralFlags,
 ) -> Edit {
-    let replacement =
-        quoted_type_expression(expr.clone(), locator.contents(), stylist, flags, |value| {
-            let name = semantic.resolve_qualified_name(value)?;
-            Some(if semantic.match_typing_qualified_name(&name, "Literal") {
-                AnnotationArguments::Values
-            } else if semantic.match_typing_qualified_name(&name, "Annotated") {
-                AnnotationArguments::Annotated
-            } else {
-                AnnotationArguments::Types
-            })
-        });
-    Edit::range_replacement(replacement, expr.range())
+    // Quote the entire expression.
+    let quote_annotator = QuoteAnnotator::new(semantic, stylist, locator, flags);
+
+    Edit::range_replacement(quote_annotator.into_annotation(expr), expr.range())
 }
 
 /// Safely remove quotes from a type expression.
@@ -472,6 +466,98 @@ pub(crate) fn filter_contained(edits: Vec<Edit>) -> Vec<Edit> {
         }
     }
     filtered
+}
+
+/// An AST [`Transformer`] that unquotes forward references before quoting the whole type
+/// expression. It recognizes `Literal` and `Annotated` by qualified name to keep strings
+/// in `Literal` values and `Annotated` metadata quoted.
+pub(crate) struct QuoteAnnotator<'a> {
+    semantic: &'a SemanticModel<'a>,
+    stylist: &'a Stylist<'a>,
+    locator: &'a Locator<'a>,
+    flags: StringLiteralFlags,
+}
+
+impl<'a> QuoteAnnotator<'a> {
+    fn new(
+        semantic: &'a SemanticModel<'a>,
+        stylist: &'a Stylist<'a>,
+        locator: &'a Locator<'a>,
+        flags: StringLiteralFlags,
+    ) -> Self {
+        Self {
+            semantic,
+            stylist,
+            locator,
+            flags,
+        }
+    }
+
+    fn into_annotation(self, expr: &Expr) -> String {
+        let mut expr_without_forward_references = expr.clone();
+        self.visit_expr(&mut expr_without_forward_references);
+        // we first generate the annotation with the inverse quote, so we can
+        // generate the string literal with the preferred quote
+        quoted_type_expression(&expr_without_forward_references, self.stylist, self.flags)
+    }
+
+    fn visit_annotated_slice(&self, slice: &mut Expr) {
+        // we only want to walk the first tuple element if it exists,
+        // anything else should not be transformed
+        if let Expr::Tuple(ast::ExprTuple { elts, .. }) = slice {
+            if !elts.is_empty() {
+                self.visit_expr(&mut elts[0]);
+                // The outer annotation will use the preferred quote.
+                // As such, any quotes found in metadata elements inside an `Annotated` slice
+                // should use the opposite quote to the preferred quote.
+                for elt in elts.iter_mut().skip(1) {
+                    QuoteRewriter::new(self.stylist).visit_expr(elt);
+                }
+            }
+        }
+    }
+}
+
+impl Transformer for QuoteAnnotator<'_> {
+    fn visit_expr(&self, expr: &mut Expr) {
+        match expr {
+            Expr::Subscript(ast::ExprSubscript { value, slice, .. }) => {
+                if let Some(qualified_name) = self.semantic.resolve_qualified_name(value) {
+                    if self
+                        .semantic
+                        .match_typing_qualified_name(&qualified_name, "Literal")
+                    {
+                        // The outer annotation will use the preferred quote.
+                        // As such, any quotes found inside a `Literal` slice
+                        // should use the opposite quote to the preferred quote.
+                        QuoteRewriter::new(self.stylist).visit_expr(slice);
+                    } else if self
+                        .semantic
+                        .match_typing_qualified_name(&qualified_name, "Annotated")
+                    {
+                        self.visit_annotated_slice(slice);
+                    } else {
+                        self.visit_expr(slice);
+                    }
+                }
+            }
+            Expr::StringLiteral(literal) => {
+                // try to parse the forward reference and replace the string
+                // literal node with the parsed expression, if we fail to
+                // parse the forward reference, we just keep treating this
+                // like a regular string literal
+                if let Ok(annotation) = parse_type_annotation(literal, self.locator.contents()) {
+                    *expr = annotation.expression().clone();
+                    // we need to visit the parsed expression too
+                    // since it may contain forward references itself
+                    self.visit_expr(expr);
+                }
+            }
+            _ => {
+                walk_expr(self, expr);
+            }
+        }
+    }
 }
 
 /// Traverses the type expression and checks if the expression can safely
