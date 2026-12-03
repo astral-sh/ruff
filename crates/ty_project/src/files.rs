@@ -1,6 +1,5 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::{Mutex, MutexGuard};
 use rustc_hash::{FxBuildHasher, FxHashSet};
@@ -154,7 +153,6 @@ impl<'db> LazyFiles<'db> {
             files: FxHashSet::with_capacity_and_hasher(files.len(), FxBuildHasher),
             scripts: FxHashSet::default(),
             diagnostics,
-            has_completed_check: AtomicBool::new(false),
         };
         for IndexedFile { file, is_script } in files {
             inner.files.insert(file);
@@ -195,21 +193,9 @@ struct IndexedInner {
     files: FxHashSet<File>,
     scripts: FxHashSet<File>,
     diagnostics: Vec<Diagnostic>,
-    /// Shared across snapshots and incremental updates, reset by a full walk.
-    has_completed_check: AtomicBool,
 }
 
 impl Indexed<'_> {
-    pub(super) fn has_completed_check(&self) -> bool {
-        self.inner.has_completed_check.load(Ordering::Relaxed)
-    }
-
-    pub(super) fn mark_check_completed(&self) {
-        self.inner
-            .has_completed_check
-            .store(true, Ordering::Relaxed);
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = File> {
         self.inner.files.iter().copied()
     }
