@@ -9514,6 +9514,20 @@ impl<'db> Binding<'db> {
         }
     }
 
+    /// The declared type for one call argument, before generic specialization.
+    /// A variadic parameter can give each tuple position a different type.
+    pub(in crate::types) fn declared_argument_type(
+        &self,
+        binding: &CallableBinding<'db>,
+        argument_index: usize,
+    ) -> Option<Type<'db>> {
+        let argument = self.matched_argument_for_call_argument(binding, argument_index)?;
+        let [matched] = argument.parameters.as_slice() else {
+            return None;
+        };
+        Some(matched.declared_type(&self.signature.parameters()[matched.index]))
+    }
+
     /// Returns the matched-argument entry for a source call argument.
     ///
     /// [`CallableBinding`] prepends a synthetic bound receiver before matching bound methods, while

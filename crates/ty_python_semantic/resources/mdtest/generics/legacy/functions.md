@@ -151,6 +151,25 @@ def make(value: T) -> Selective[T]:
 strings: Callable[[str], Mutable[str]] = make
 integers: Callable[[int], Mutable[int]] = make  # error: [invalid-assignment]
 combined: Callable[[bool | bytes], Mutable[bool | bytes]] = make  # error: [invalid-assignment]
+read(Selective[int]())  # error: [invalid-argument-type]
+```
+
+If the setter rejects integers, a callback that writes a boolean is unsafe too. Inferring
+`T = str | bool` would satisfy the getter and still permit the rejected write.
+
+```py
+class RejectsInt:
+    def __getattr__(self, name: str) -> str:
+        return ""
+
+    @overload
+    def __setattr__(self, name: str, value: int) -> Never: ...
+    @overload
+    def __setattr__(self, name: str, value: object) -> None: ...
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+strings_only: Callable[[RejectsInt, str], None] = write
+booleans: Callable[[RejectsInt, bool], None] = write  # error: [invalid-assignment]
 ```
 
 Separate overloads can also cover a union in the protocol setter while we infer `T`.

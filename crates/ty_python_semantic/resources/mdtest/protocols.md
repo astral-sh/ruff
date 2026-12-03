@@ -3722,8 +3722,8 @@ python-version = "3.12"
 ```
 
 ```py
-from typing import Any, Literal, Never, Protocol, Self, overload
-from ty_extensions import static_assert
+from typing import Any, Callable, ClassVar, Iterable, Literal, Never, Protocol, Self, overload
+from ty_extensions import Intersection, static_assert
 from ty_extensions._internal import is_assignable_to, is_subtype_of
 
 class WritableX[T](Protocol):
@@ -3770,7 +3770,9 @@ class WithFallback:
     @overload
     def __setattr__(self, name: str, value: str) -> None: ...
     @overload
-    def __setattr__(self, name: str, value: object) -> Never: ...
+    def __setattr__(self, name: str, value: int | str) -> Never: ...
+    @overload
+    def __setattr__(self, name: str, value: object) -> None: ...
     def __setattr__(self, name: str, value: object) -> None: ...
 
 def assign_union(value: Value) -> None:
@@ -3778,6 +3780,7 @@ def assign_union(value: Value) -> None:
 
 individual: WritableX[int] = WithFallback()
 combined: WritableX[Value] = WithFallback()  # error: [invalid-assignment]
+broad: WritableX[object] = WithFallback()  # error: [invalid-assignment]
 static_assert(not is_subtype_of(WithFallback, WritableX[Value]))
 ```
 
@@ -3881,6 +3884,163 @@ def assign_flag(value: bool) -> None:
 static_assert(not is_subtype_of(Declared, WritableX[bool]))
 ```
 
+A setter can accept `object` and still reject some writes allowed by the protocol. Here the
+constrained overload rejects integers, bytes, lists of either, and `None`. The earlier overload
+accepts booleans for `x`. The overload for `y` has no effect on writes to `x`.
+
+```py
+type Blocked = Never
+
+class Restricted:
+    def __getattr__(self, name: str) -> object:
+        return 0
+
+    @overload
+    def __setattr__(self, name: Literal["y"], value: int) -> Never: ...
+    @overload
+    def __setattr__(self, name: Literal["x"], value: bool) -> None: ...
+    @overload
+    def __setattr__[T: (int, bytes)](self, name: str, value: T | list[T] | None) -> Blocked: ...
+    @overload
+    def __setattr__(self, name: str, value: object) -> None: ...
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+Restricted().x = 1  # error: [invalid-assignment]
+Restricted().y = True  # error: [invalid-assignment]
+booleans: WritableX[bool] = Restricted()
+strings: WritableX[str] = Restricted()
+union: WritableX[int | str] = Restricted()  # error: [invalid-assignment]
+alias: WritableX[Value] = Restricted()  # error: [invalid-assignment]
+optional: WritableX[str | None] = Restricted()  # error: [invalid-assignment]
+lists: WritableX[Iterable[int]] = Restricted()  # error: [invalid-assignment]
+restricted: WritableX[object] = Restricted()  # error: [invalid-assignment]
+static_assert(not is_subtype_of(Restricted, WritableX[object]))
+
+class DeclaredRestricted(Restricted):
+    x: object
+
+declared: WritableX[object] = DeclaredRestricted()  # error: [invalid-assignment]
+```
+
+For assignability, `Any` can stand for `str`, which the setter accepts. Subtyping requires the
+setter to accept every possible choice, including `int`.
+
+```py
+static_assert(is_assignable_to(Restricted, WritableX[Any]))
+static_assert(not is_subtype_of(Restricted, WritableX[Any]))
+```
+
+Both parameters of `dict` are invariant. No single choice of `T` makes the first overload apply to
+`dict[int, str]`, so the fallback accepts the write.
+
+```py
+class MatchingKeysAndValues:
+    def __getattr__(self, name: str) -> object:
+        return {}
+
+    @overload
+    def __setattr__[T](self, name: str, value: dict[T, T]) -> Never: ...
+    @overload
+    def __setattr__(self, name: str, value: object) -> None: ...
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+def assign_dict(value: dict[int, str]) -> None:
+    MatchingKeysAndValues().x = value
+
+different: WritableX[dict[int, str]] = MatchingKeysAndValues()
+same: WritableX[dict[int, int]] = MatchingKeysAndValues()  # error: [invalid-assignment]
+broad_dict: WritableX[object] = MatchingKeysAndValues()  # error: [invalid-assignment]
+```
+
+A string literal cannot trigger an overload that rejects iterables of integers. The same setter also
+rejects lists of integers, but `list[Any]` can materialize to `list[str]` for assignability.
+
+```py
+class RejectsIntegers:
+    def __getattr__(self, name: str) -> object: ...
+    @overload
+    def __setattr__(self, name: str, value: list[int]) -> Never: ...
+    @overload
+    def __setattr__(self, name: str, value: Iterable[int]) -> Never: ...
+    @overload
+    def __setattr__(self, name: str, value: object) -> None: ...
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+RejectsIntegers().x = "a"
+static_assert(is_subtype_of(RejectsIntegers, WritableX[Literal["a"]]))
+static_assert(is_assignable_to(RejectsIntegers, WritableX[list[Any]]))
+static_assert(not is_subtype_of(RejectsIntegers, WritableX[list[Any]]))
+```
+
+An earlier overload accepting `list[int]` covers only some of the writes rejected by a later
+overload for `list[Any]`.
+
+```py
+class OnlyIntLists:
+    def __getattr__(self, name: str) -> object: ...
+    @overload
+    def __setattr__(self, name: str, value: list[int]) -> None: ...
+    @overload
+    def __setattr__(self, name: str, value: list[Any]) -> Never: ...
+    @overload
+    def __setattr__(self, name: str, value: object) -> None: ...
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+OnlyIntLists().x = ["a"]  # error: [invalid-assignment]
+static_assert(is_subtype_of(OnlyIntLists, WritableX[list[int]]))
+static_assert(not is_subtype_of(OnlyIntLists, WritableX[object]))
+```
+
+Calling an intersection with `object` selects only the second callable. The first still applies when
+writing an integer.
+
+```py
+class Combined:
+    __setattr__: ClassVar[Intersection[Callable[[str, int], Never], Callable[[str, object], None]]]
+
+    def __getattr__(self, name: str) -> object: ...
+
+Combined().x = 1  # error: [invalid-assignment]
+static_assert(not is_subtype_of(Combined, WritableX[object]))
+```
+
+Checking whether a narrower write is allowed can lead back to the same protocol. If `Recursive`
+satisfied `RecursiveWriter`, we could write the instance to its own property, which raises.
+
+```py
+class RecursiveWriter(Protocol):
+    @property
+    def x(self) -> object: ...
+    @x.setter
+    def x(self, value: "RecursiveWriter") -> None: ...
+
+class Recursive:
+    def __getattr__(self, name: str) -> object: ...
+    @overload
+    def __setattr__(self, name: str, value: "Recursive") -> Never: ...
+    @overload
+    def __setattr__(self, name: str, value: object) -> None: ...
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+recursive: RecursiveWriter = Recursive()  # error: [invalid-assignment]
+```
+
+Overload resolution itself can also revisit the protocol when checking a type variable's bound.
+
+```py
+class RecursiveBound:
+    def __getattr__(self, name: str) -> object: ...
+    @overload
+    def __setattr__[T: WritableX[object]](self, name: str, value: T) -> None: ...
+    @overload
+    def __setattr__(self, name: str, value: "RecursiveBound") -> Never: ...
+    @overload
+    def __setattr__(self, name: str, value: object) -> None: ...
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+recursive_bound: WritableX[object] = RecursiveBound()
+```
+
 A variadic setter can accept both arguments through `*args`. When the annotation unpacks a tuple,
 its second element gives the accepted value type.
 
@@ -3903,6 +4063,16 @@ Unpacked().x = 1
 unpacked: WritableX[int] = Unpacked()
 static_assert(is_subtype_of(Unpacked, WritableX[int]))
 wrong_element: WritableX[str] = Unpacked()  # error: [invalid-assignment]
+
+class RejectsUnpacked(Unpacked):
+    @overload
+    def __setattr__(self, *args: *tuple[str, int]) -> Never: ...
+    @overload
+    def __setattr__(self, *args: *tuple[str, object]) -> None: ...
+    def __setattr__(self, *args: *tuple[str, object]) -> None: ...
+
+RejectsUnpacked().x = 1  # error: [invalid-assignment]
+static_assert(not is_subtype_of(RejectsUnpacked, WritableX[object]))
 ```
 
 ## Writable `__class__` members

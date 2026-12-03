@@ -8,15 +8,17 @@
 //! relation and constraint set.
 
 use crate::Db;
+use smallvec::SmallVec;
 use ty_module_resolver::KnownModule;
 use ty_python_core::{definition::Definition, use_def_map};
 
-use super::call::{Bindings, CallArguments, CallDunderError};
+use super::call::{Binding, Bindings, CallArguments, CallDunderError, CallableBinding};
 use super::callable::CallableTypeKind;
 use super::class::FrozenDataclassDispatch;
 use super::constraints::{ConstraintSet, IteratorConstraintsExtension, OptionConstraintsExtension};
 use super::dedicated::pydantic;
-use super::relation::{TypeRelationChecker, TypeVarEvaluation};
+use super::relation::{TypeRelation, TypeRelationChecker, TypeVarEvaluation};
+use super::type_expansion::expand_elements;
 use super::visitor::may_contain_typevar_matching;
 use super::{
     BindingContext, ClassBase, IntersectionType, KnownClass, KnownInstanceType, MemberLookupPolicy,
@@ -28,7 +30,7 @@ use crate::place::{
     DefinedPlace, Definedness, Place, PlaceAndQualifiers, TypeOrigin, builtins_symbol,
     place_from_bindings,
 };
-use crate::{Program, ProgramEnvironment};
+use crate::{FxIndexSet, Program, ProgramEnvironment};
 
 /// The operation required to write an attribute.
 ///
@@ -235,6 +237,77 @@ pub(super) fn attribute_setattr_member<'db>(
         Type::Union(union) => union.map(db, env, |ty| bind_receiver(*ty)),
         _ => bind_receiver(ty),
     })
+}
+
+/// Return the full range of a matching overload and concrete types to try within it.
+/// For example, `list[T]` with `T: (int, str)` can reject both `list[int]` and `list[str]`.
+/// Substituting their union alone would miss both invariant specializations.
+fn setattr_value_types<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    callable: &CallableBinding<'db>,
+    overload: &Binding<'db>,
+    name: Type<'db>,
+) -> Option<(Type<'db>, SmallVec<[Type<'db>; 1]>)> {
+    let argument = |index| {
+        let ty = overload.declared_argument_type(callable, index)?;
+        Some(match callable.typing_self_type(db) {
+            Some(receiver) => ty.bind_self_typevars(db, env, receiver),
+            None => ty,
+        })
+    };
+    let mut values = SmallVec::new();
+    let value = argument(1)?;
+    let name_parameter = argument(0);
+    let mut add = |specialization| {
+        if name_parameter.is_none_or(|ty| {
+            name.is_assignable_to(
+                db,
+                env,
+                ty.apply_optional_specialization(db, specialization),
+            )
+        }) {
+            values.push(value.apply_optional_specialization(db, specialization));
+        }
+    };
+    let domain = if let Some(context) = overload.signature.generic_context {
+        let types: Vec<_> = context
+            .variables(db)
+            .map(|var| var.require_bound_or_constraints(db, env).as_type(db, env))
+            .collect();
+        let expanded = expand_elements(db, env, types.iter().copied());
+        for types in std::iter::once(types).chain(expanded.into_iter().flatten()) {
+            add(Some(
+                context.specialize_recursive(db, types.into_iter().map(Some)),
+            ));
+        }
+        // Earlier generic overloads can also accept other specializations.
+        value.apply_specialization(db, context.unknown_specialization(db, None))
+    } else {
+        add(None);
+        value
+    };
+    (!values.is_empty()).then_some((domain, values))
+}
+
+/// A setter overload can itself require the protocol whose writes we are checking.
+/// A circular call cannot establish that a narrower write is rejected.
+#[salsa::tracked(
+    returns(copy),
+    cycle_result=|_, _, _, _, _, _| false,
+    heap_size=ruff_memory_usage::heap_size
+)]
+fn rejects_setattr_call<'db>(
+    db: &'db dyn Db,
+    program: Program<'db>,
+    setter: Type<'db>,
+    name: Type<'db>,
+    value: Type<'db>,
+) -> bool {
+    let env = &ProgramEnvironment::from_program(program);
+    setter
+        .try_call(db, env, &CallArguments::positional([name, value]))
+        .is_ok_and(|bindings| bindings.has_non_returning_case(db, env))
 }
 
 /// Whether any selected setter call blocks the write by returning `Never`.
@@ -1881,15 +1954,20 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             if setattr_returns_never(db, env, &result) {
                 return self.never();
             }
-            if declared {
-                return self.always();
-            }
-            if !matches!(result, Ok(_) | Err(CallDunderError::PossiblyUnbound { .. })) {
+            if !declared && !matches!(result, Ok(_) | Err(CallDunderError::PossiblyUnbound { .. }))
+            {
                 return self.never();
             }
         }
 
-        self.check_setattr_signatures(db, setter, name, value, role, inferable)
+        let writes = if declared && !inferable {
+            self.always()
+        } else {
+            self.check_setattr_signatures(db, setter, name, value, role, inferable)
+        };
+        writes.and(db, self.constraints, || {
+            self.check_narrower_setattr_writes(db, setter, name, value)
+        })
     }
 
     /// Comparing signatures enforces strict subtyping and collects bounds. For example,
@@ -1970,6 +2048,121 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 })
             });
             check(value, fallback)
+        })
+    }
+
+    /// A successful write of an `object` can hide an `int` overload that raises.
+    /// Collect narrower calls before binding the broad write can discard part of
+    /// an intersection. Rebind each call on the original setter to respect overload
+    /// order, receiver constraints, and shared type variables.
+    fn check_narrower_setattr_writes(
+        &self,
+        db: &'db dyn Db,
+        setter: Type<'db>,
+        name: Type<'db>,
+        value: Type<'db>,
+    ) -> ConstraintSet<'db, 'c> {
+        let env = self.env;
+        let bindings = setter.bindings(db, env);
+        if !bindings.iter_flat().any(|callable| {
+            callable
+                .overloads()
+                .iter()
+                .any(|overload| overload.signature.returns_never(db))
+        }) {
+            return self.always();
+        }
+
+        // Keep the combined call as well as its alternatives. An overload can
+        // cover the entire union even when earlier overloads cover its members.
+        let mut candidates = FxIndexSet::default();
+        let add = |candidates: &mut FxIndexSet<_>, ty: Type<'db>| {
+            let ty = ty.expand_top_level_aliases(db, env);
+            candidates.insert(ty.top_materialization(db, env));
+            if let Some(variants) = expand_type(db, env, ty) {
+                candidates.extend(
+                    variants
+                        .into_iter()
+                        .map(|variant| variant.top_materialization(db, env)),
+                );
+            }
+        };
+        // Preserve the recursion guard when the required value is itself a protocol.
+        let mut subtype = self.clone();
+        subtype.relation = TypeRelation::Subtyping;
+        subtype.typevar_evaluation = TypeVarEvaluation::Lazy;
+
+        let infer_value = value
+            .resolve_type_alias(db)
+            .as_typevar()
+            .is_some_and(|var| var.is_inferable(db, self.inferable));
+        let mut bounds = self.always();
+        let bindings =
+            bindings.match_parameters(db, env, &CallArguments::positional([name, value]));
+        for callable in bindings.iter_flat() {
+            let mut earlier = Type::Never;
+            for (_, overload) in callable.matching_overloads() {
+                let signature = &overload.signature;
+                let rejecting = signature.returns_never(db);
+                if !rejecting && !infer_value {
+                    continue;
+                }
+                let Some((domain, values)) = setattr_value_types(db, env, callable, overload, name)
+                else {
+                    continue;
+                };
+                if rejecting {
+                    for parameter in values {
+                        add(&mut candidates, parameter);
+                        let domain = parameter.top_materialization(db, env);
+                        if !infer_value
+                            || !rejects_setattr_call(db, env.program(db), setter, name, domain)
+                        {
+                            continue;
+                        }
+                        // Excluding just `int <= T` would still allow T to include bool.
+                        // An earlier overload may explicitly accept part of that domain.
+                        let allowed =
+                            UnionType::from_two_elements(db, env, earlier, domain.negate(db, env));
+                        bounds = bounds.and(db, self.constraints, || {
+                            subtype.check_type_pair(db, value, allowed)
+                        });
+                    }
+                }
+                if infer_value {
+                    earlier = UnionType::from_two_elements(
+                        db,
+                        env,
+                        earlier,
+                        domain.top_materialization(db, env),
+                    );
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return self.always();
+        }
+
+        // For assignability a rejected write must be permitted by every materialization.
+        // For subtyping a single materialization that permits it suffices.
+        let required = if self.relation.is_assignability() {
+            value.bottom_materialization(db, env)
+        } else {
+            value.top_materialization(db, env)
+        };
+        add(&mut candidates, value);
+
+        bounds.and(db, self.constraints, || {
+            candidates
+                .into_iter()
+                .filter(|&ty| ty != value && !ty.is_never())
+                .when_all(db, self.constraints, |ty| {
+                    let permitted = subtype
+                        .without_context_collection(|| subtype.check_type_pair(db, ty, required));
+                    permitted.implies(db, self.constraints, || {
+                        self.when(!rejects_setattr_call(db, env.program(db), setter, name, ty))
+                    })
+                })
         })
     }
 
