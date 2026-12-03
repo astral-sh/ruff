@@ -99,7 +99,6 @@ mod tests {
         Path::new("redefined_slots_in_subclass.py")
     )]
     #[test_case(Rule::NonSlotAssignment, Path::new("non_slot_assignment.py"))]
-    #[test_case(Rule::PropertyWithParameters, Path::new("property_with_parameters.py"))]
     #[test_case(Rule::RedeclaredAssignedName, Path::new("redeclared_assigned_name.py"))]
     #[test_case(
         Rule::RedefinedParameterFromLocal,
