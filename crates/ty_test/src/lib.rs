@@ -32,7 +32,8 @@ use ty_python_semantic::{
 };
 
 mod config;
-pub mod corpus;
+mod corpus;
+pub use corpus::run_ruff_pull_types;
 mod db;
 mod external_dependencies;
 

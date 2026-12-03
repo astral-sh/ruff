@@ -43,7 +43,8 @@ fn lint_doc(fixture_path: &Utf8Path, content: String) -> datatest_stable::Result
 
 #[expect(clippy::needless_pass_by_value)]
 fn ruff_pull_types(fixture_path: &Utf8Path, content: String) -> datatest_stable::Result<()> {
-    RAYON_POOL.with(|pool| pool.install(|| ty_test::corpus::run_mdtest(fixture_path, &content)))?;
+    RAYON_POOL
+        .with(|pool| pool.install(|| ty_test::run_ruff_pull_types(fixture_path, &content)))?;
     Ok(())
 }
 
