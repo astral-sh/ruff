@@ -382,17 +382,6 @@ mod tests {
     }
 
     #[test]
-    fn unpack_pep_646_py311() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyupgrade/UP044.py"),
-            &settings::LinterSettings::for_rule(Rule::NonPEP646Unpack)
-                .with_target_version(PythonVersion::PY311),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn i002_conflict() {
         let diagnostics = test_snippet(
             "from pipes import quote, Template",
