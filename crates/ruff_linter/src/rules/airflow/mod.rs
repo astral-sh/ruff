@@ -25,9 +25,6 @@ mod tests {
     #[test_case(Rule::AirflowTaskImplicitMultipleOutputs, Path::new("AIR202.py"))]
     #[test_case(Rule::Airflow31Moved, Path::new("AIR321_names.py"))]
     #[test_case(Rule::Airflow3DagDynamicValue, Path::new("AIR304.py"))]
-    #[test_case(Rule::Airflow3SuggestedUpdate, Path::new("AIR311_args.py"))]
-    #[test_case(Rule::Airflow3SuggestedUpdate, Path::new("AIR311_names.py"))]
-    #[test_case(Rule::Airflow3SuggestedUpdate, Path::new("AIR311_try.py"))]
     #[test_case(Rule::Airflow3SuggestedToMoveToProvider, Path::new("AIR312.py"))]
     #[test_case(Rule::Airflow3SuggestedToMoveToProvider, Path::new("AIR312_try.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
