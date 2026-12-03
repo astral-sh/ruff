@@ -980,18 +980,20 @@ def check(i: int, s: str) -> None:
 ### Matching a callback with an empty variadic tuple
 
 A generic function can choose an empty `Ts` when the callback supplies only the fixed argument. The
-return type must use the same choice.
+return type must use the same choices for both `T` and `Ts`.
 
 ```py
-from typing import Callable, TypeVarTuple
+from typing import Callable, TypeVar, TypeVarTuple
 
+T = TypeVar("T")
 Ts = TypeVarTuple("Ts")
 
-def collect(first: int, *args: *Ts) -> tuple[*Ts]:
-    return args
+def collect(first: T, *args: *Ts) -> tuple[T, *Ts]:
+    return (first, *args)
 
-empty: Callable[[int], tuple[()]] = collect
-nonempty: Callable[[int], tuple[str]] = collect  # error: [invalid-assignment]
+empty: Callable[[int], tuple[int]] = collect
+wrong_first: Callable[[int], tuple[str]] = collect  # error: [invalid-assignment]
+nonempty: Callable[[int], tuple[int, str]] = collect  # error: [invalid-assignment]
 
 def with_suffix(*args: *tuple[*Ts, str]) -> tuple[*Ts]:
     raise NotImplementedError

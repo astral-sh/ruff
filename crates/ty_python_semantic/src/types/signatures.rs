@@ -3166,6 +3166,26 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 })
         });
 
+        // Even an eager comparison can infer a bound, for example an empty
+        // variadic tuple. Collect the remaining bounds before projecting out
+        // the signature variables so that one specialization must satisfy
+        // all parameters and the return type.
+        if checker.typevar_evaluation == TypeVarEvaluation::Eager
+            && signature_inferable != TypeVarSet::None
+            && let Ok(diagram) = when.diagram()
+            && signature_inferable
+                .iter(db)
+                .any(|var| diagram.mentions_typevar(var))
+        {
+            let mut lazy = self.clone();
+            lazy.typevar_evaluation = if self.is_eager_assignability() {
+                TypeVarEvaluation::LazyWithEagerBounds
+            } else {
+                TypeVarEvaluation::Lazy
+            };
+            return lazy.check_signature_pair(db, source, target);
+        }
+
         // But the caller does not need to consider those extra typevars. Whatever constraint set
         // we produce, we reduce it back down to the inferable set that the caller asked about.
         // If we introduced new inferable typevars, those will be existentially quantified away
