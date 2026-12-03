@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+use anyhow::Context;
+use camino::Utf8Path;
+
 use ruff_db::diagnostic::Diagnostic;
 use ruff_db::files::{File, Files, system_path_to_file};
 use ruff_db::system::{DbWithTestSystem, System, SystemPath, TestSystem};
@@ -14,7 +17,7 @@ use ty_python_semantic::{
 };
 
 #[expect(clippy::print_stdout)]
-pub(super) fn check_corpus_source(
+fn check_corpus_source(
     db: &mut CorpusDb,
     description: &str,
     filename: &str,
@@ -57,7 +60,7 @@ pub(super) fn check_corpus_source(
 
 #[salsa::db]
 #[derive(Clone)]
-pub(super) struct CorpusDb {
+struct CorpusDb {
     storage: salsa::Storage<Self>,
     files: Files,
     rule_selection: RuleSelection,
@@ -68,7 +71,7 @@ pub(super) struct CorpusDb {
 }
 
 impl CorpusDb {
-    pub(super) fn new() -> Self {
+    fn new() -> Self {
         let vendored = ty_vendored::file_system().clone();
         let program_settings = ProgramSettings::empty(&vendored);
         Self {
@@ -174,3 +177,53 @@ impl ty_python_semantic::Db for CorpusDb {
 
 #[salsa::db]
 impl salsa::Database for CorpusDb {}
+
+/// Pull expression types from each Python file embedded in a Ruff mdtest.
+pub fn run_mdtest(fixture_path: &Utf8Path, content: &str) -> anyhow::Result<()> {
+    let title = fixture_path
+        .file_name()
+        .context("Missing mdtest file name")?;
+    let suite = mdtest::parser::parse::<toml::Table>(title, content, |_| Ok(()))
+        .with_context(|| format!("Failed to parse mdtest: {fixture_path}"))?;
+    let mut corpus = Corpus::new()?;
+    for test in suite.tests() {
+        for embedded in test.files() {
+            if !matches!(embedded.lang, "py" | "python" | "pyi") {
+                continue;
+            }
+            let embedded_path = embedded.full_path(SystemPath::new("/src"));
+            let filename = embedded_path
+                .file_name()
+                .context("Missing embedded file name")?;
+            let description = format!(
+                "{fixture_path} ({}: {embedded_path})",
+                test.uncontracted_name()
+            );
+            corpus.check_source(&description, filename, &embedded.code)?;
+        }
+    }
+    Ok(())
+}
+
+/// A corpus of source files whose types are pulled without a preceding file check.
+pub struct Corpus {
+    db: CorpusDb,
+}
+
+impl Corpus {
+    pub fn new() -> anyhow::Result<Self> {
+        let db = CorpusDb::new();
+        db.memory_file_system().create_directory_all("/src")?;
+        Ok(Self { db })
+    }
+
+    /// Check Python sources again as stubs; check stub sources once.
+    pub fn check_source(
+        &mut self,
+        description: &str,
+        filename: &str,
+        code: &str,
+    ) -> anyhow::Result<()> {
+        check_corpus_source(&mut self.db, description, filename, code)
+    }
+}

@@ -32,6 +32,7 @@ use ty_python_semantic::{
 };
 
 mod config;
+pub mod corpus;
 mod db;
 mod external_dependencies;
 

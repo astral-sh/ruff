@@ -1,11 +1,8 @@
 use anyhow::{Context, anyhow};
-use ruff_db::system::{DbWithTestSystem, SystemPath, SystemPathBuf};
+use ruff_db::system::{SystemPath, SystemPathBuf};
 use test_case::test_case;
 
-#[path = "corpus/support.rs"]
-mod support;
-
-use support::{CorpusDb, check_corpus_source};
+use ty_test::corpus::Corpus;
 
 fn get_cargo_workspace_root() -> anyhow::Result<&'static SystemPath> {
     SystemPath::new(env!("CARGO_MANIFEST_DIR"))
@@ -63,10 +60,7 @@ fn typeshed_no_panic(range: &str) -> anyhow::Result<()> {
 }
 
 fn run_corpus_tests(pattern: &str) -> anyhow::Result<()> {
-    let root = SystemPathBuf::from("/src");
-
-    let mut db = CorpusDb::new();
-    db.memory_file_system().create_directory_all(&root)?;
+    let mut corpus_db = Corpus::new()?;
 
     let workspace_root = get_cargo_workspace_root()?;
     let workspace_root = workspace_root.to_string();
@@ -90,7 +84,7 @@ fn run_corpus_tests(pattern: &str) -> anyhow::Result<()> {
         let code = std::fs::read_to_string(source)
             .with_context(|| format!("Failed to read test file: {path}"))?;
 
-        check_corpus_source(&mut db, relative_path.as_str(), source_filename, &code)?;
+        corpus_db.check_source(relative_path.as_str(), source_filename, &code)?;
     }
 
     Ok(())
