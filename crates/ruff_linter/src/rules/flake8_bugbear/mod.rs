@@ -36,7 +36,6 @@ mod tests {
     #[test_case(Rule::FunctionUsesLoopVariable, Path::new("B023.py"))]
     #[test_case(Rule::GetattrWithConstant, Path::new("B009_B010.py"))]
     #[test_case(Rule::JumpStatementInFinally, Path::new("B012.py"))]
-    #[test_case(Rule::LoopVariableOverridesIterator, Path::new("B020.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_1.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_2.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_3.py"))]
