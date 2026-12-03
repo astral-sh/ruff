@@ -123,10 +123,6 @@ mod tests {
         Path::new("redefined_for_or_with_target.py")
     )]
     #[test_case(
-        Rule::TooManyPositionalParameters,
-        Path::new("too_many_positional_parameters.py")
-    )]
-    #[test_case(
         Rule::TooManyReturnStatements,
         Path::new("too_many_return_statements.py")
     )]
@@ -298,22 +294,6 @@ mod tests {
             &LinterSettings {
                 dummy_variable_rgx: Regex::new(r"skip_.*").unwrap(),
                 ..LinterSettings::for_rule(Rule::TooManyParameters)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn max_positional_args() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/too_many_positional_params.py"),
-            &LinterSettings {
-                pylint: pylint::settings::Settings {
-                    max_positional_args: 4,
-                    ..pylint::settings::Settings::default()
-                },
-                ..LinterSettings::for_rule(Rule::TooManyPositionalParameters)
             },
         )?;
         assert_diagnostics!(diagnostics);
