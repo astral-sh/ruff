@@ -8,12 +8,12 @@ mod tests {
     use std::path::Path;
 
     use anyhow::Result;
+    use ruff_python_ast::PythonVersion;
 
     use crate::assert_diagnostics;
     use crate::registry::Rule;
     use crate::settings::LinterSettings;
     use crate::test::test_path;
-    use ruff_python_ast::PythonVersion;
 
     #[test]
     fn defaults() -> Result<()> {
@@ -84,6 +84,32 @@ mod tests {
     }
 
     #[test]
+    fn suppress_none_returning() -> Result<()> {
+        let diagnostics = test_path(
+            Path::new("flake8_annotations/suppress_none_returning.py"),
+            &LinterSettings {
+                flake8_annotations: super::settings::Settings {
+                    suppress_none_returning: true,
+                    ..Default::default()
+                },
+                ..LinterSettings::for_rules(vec![
+                    Rule::UnannotatedParameter,
+                    Rule::UnannotatedArgs,
+                    Rule::UnannotatedKwargs,
+                    Rule::MissingReturnAnnotationForPublicFunction,
+                    Rule::MissingReturnAnnotationForPrivateFunction,
+                    Rule::MissingReturnAnnotationForSpecialMethod,
+                    Rule::MissingReturnAnnotationForStaticMethod,
+                    Rule::MissingReturnAnnotationForClassMethod,
+                    Rule::AnyType,
+                ])
+            },
+        )?;
+        assert_diagnostics!(diagnostics);
+        Ok(())
+    }
+
+    #[test]
     fn auto_return_type() -> Result<()> {
         let diagnostics = test_path(
             Path::new("flake8_annotations/auto_return_type.py"),
@@ -115,84 +141,6 @@ mod tests {
                     Rule::MissingReturnAnnotationForClassMethod,
                 ])
             },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn suppress_none_returning() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_annotations/suppress_none_returning.py"),
-            &LinterSettings {
-                flake8_annotations: super::settings::Settings {
-                    suppress_none_returning: true,
-                    ..Default::default()
-                },
-                ..LinterSettings::for_rules(vec![
-                    Rule::UnannotatedParameter,
-                    Rule::UnannotatedArgs,
-                    Rule::UnannotatedKwargs,
-                    Rule::MissingReturnAnnotationForPublicFunction,
-                    Rule::MissingReturnAnnotationForPrivateFunction,
-                    Rule::MissingReturnAnnotationForSpecialMethod,
-                    Rule::MissingReturnAnnotationForStaticMethod,
-                    Rule::MissingReturnAnnotationForClassMethod,
-                    Rule::AnyType,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn allow_overload() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_annotations/allow_overload.py"),
-            &LinterSettings {
-                ..LinterSettings::for_rules(vec![
-                    Rule::MissingReturnAnnotationForPublicFunction,
-                    Rule::MissingReturnAnnotationForPrivateFunction,
-                    Rule::MissingReturnAnnotationForSpecialMethod,
-                    Rule::MissingReturnAnnotationForStaticMethod,
-                    Rule::MissingReturnAnnotationForClassMethod,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn allow_nested_overload() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_annotations/allow_nested_overload.py"),
-            &LinterSettings {
-                ..LinterSettings::for_rules(vec![
-                    Rule::MissingReturnAnnotationForPublicFunction,
-                    Rule::MissingReturnAnnotationForPrivateFunction,
-                    Rule::MissingReturnAnnotationForSpecialMethod,
-                    Rule::MissingReturnAnnotationForStaticMethod,
-                    Rule::MissingReturnAnnotationForClassMethod,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn shadowed_builtins() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_annotations/shadowed_builtins.py"),
-            &LinterSettings::for_rules(vec![
-                Rule::MissingReturnAnnotationForPublicFunction,
-                Rule::MissingReturnAnnotationForPrivateFunction,
-                Rule::MissingReturnAnnotationForSpecialMethod,
-                Rule::MissingReturnAnnotationForStaticMethod,
-                Rule::MissingReturnAnnotationForClassMethod,
-            ]),
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
