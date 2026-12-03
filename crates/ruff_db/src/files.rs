@@ -18,7 +18,7 @@ use salsa::{Durability, Setter};
 use crate::diagnostic::{Span, UnifiedFile};
 use crate::file_revision::FileRevision;
 use crate::files::file_root::FileRoots;
-use crate::files::private::FileStatus;
+use crate::files::private::{FileStatus, FileVersion};
 use crate::source::SourceText;
 use crate::system::{
     SystemPath, SystemPathBuf, SystemVirtualPath, SystemVirtualPathBuf, deduplicate_nested_paths,
@@ -149,12 +149,12 @@ impl Files {
                 let builder = match metadata {
                     Ok(metadata) if metadata.file_type().is_file() => builder
                         .permissions(metadata.permissions())
-                        .revision(metadata.revision()),
+                        .version(FileVersion::new(metadata.revision(), metadata.byte_len())),
                     Ok(metadata) if metadata.file_type().is_directory() => builder
                         .durability(Durability::MEDIUM.max(durability))
                         .status(FileStatus::IsADirectory)
                         .permissions(metadata.permissions())
-                        .revision(metadata.revision()),
+                        .version(FileVersion::new(metadata.revision(), 0)),
                     _ => builder
                         .status(FileStatus::NotFound)
                         .status_durability(Durability::MEDIUM.max(durability)),
@@ -201,7 +201,7 @@ impl Files {
                 tracing::trace!("Adding vendored file `{}`", path);
                 let file = File::builder(FilePath::from(path))
                     .permissions(Some(0o444))
-                    .revision(metadata.revision())
+                    .version(FileVersion::new(metadata.revision(), metadata.byte_len()))
                     .durability(Durability::NEVER_CHANGE)
                     .new(db);
 
@@ -225,7 +225,10 @@ impl Files {
                 .durability(self.input_durability(Durability::LOW))
                 .path_durability(Durability::NEVER_CHANGE)
                 .status(FileStatus::Exists)
-                .revision(FileRevision::zero())
+                .version(FileVersion::new(
+                    FileRevision::zero(),
+                    db.system().virtual_path_byte_len(path),
+                ))
                 .permissions(None)
                 .permissions_durability(Durability::NEVER_CHANGE)
                 .new(db),
@@ -367,10 +370,10 @@ pub struct File {
     #[returns(copy)]
     pub permissions: Option<u32>,
 
-    /// The path revision. A file or directory has changed if the revisions don't compare equal.
+    /// Track the revision and size together so a content change takes one Salsa write.
     #[default]
     #[returns(copy)]
-    pub revision: FileRevision,
+    version: FileVersion,
 
     /// The status of the file.
     ///
@@ -400,6 +403,21 @@ struct SyncPathResult {
 }
 
 impl File {
+    /// The path revision as reported by the system.
+    pub fn revision(self, db: &dyn salsa::Database) -> FileRevision {
+        self.version(db).revision
+    }
+
+    /// The byte length at the last sync, capped at [`u32::MAX`].
+    ///
+    /// Measures the underlying file, including unsaved editor changes. For a notebook
+    /// opened as structured cells, this counts the bytes in the cell texts.
+    /// Temporary source text overrides are independent of this metadata.
+    /// Directories and missing files have length zero.
+    pub fn capped_byte_len(self, db: &dyn salsa::Database) -> u32 {
+        self.version(db).capped_byte_len
+    }
+
     /// Reads the content of the file into a [`String`].
     ///
     /// Reading the same file multiple times isn't guaranteed to return the same content. It's possible
@@ -488,8 +506,9 @@ impl File {
             FilePath::Vendored(_) => {
                 // Readonly, can never be out of date.
             }
-            FilePath::SystemVirtual(_) => {
-                VirtualFile(self).sync(db);
+            FilePath::SystemVirtual(path) => {
+                let byte_len = db.system().virtual_path_byte_len(&path);
+                VirtualFile(self).update_version(db, byte_len);
             }
         }
     }
@@ -503,18 +522,18 @@ impl File {
             };
         };
 
-        let (status, revision, permission) = match db.system().path_metadata(path) {
+        let (status, version, permission) = match db.system().path_metadata(path) {
             Ok(metadata) if metadata.file_type().is_file() => (
                 FileStatus::Exists,
-                metadata.revision(),
+                FileVersion::new(metadata.revision(), metadata.byte_len()),
                 metadata.permissions(),
             ),
             Ok(metadata) if metadata.file_type().is_directory() => (
                 FileStatus::IsADirectory,
-                metadata.revision(),
+                FileVersion::new(metadata.revision(), 0),
                 metadata.permissions(),
             ),
-            _ => (FileStatus::NotFound, FileRevision::zero(), None),
+            _ => (FileStatus::NotFound, FileVersion::default(), None),
         };
 
         let mut clear_override = false;
@@ -528,9 +547,9 @@ impl File {
             clear_override = true;
         }
 
-        if file.revision(db) != revision {
-            tracing::debug!("Updating the revision of `{}`", file.path(db));
-            file.set_revision(db).to(revision);
+        if file.version(db) != version {
+            tracing::debug!("Updating the version of `{}`", file.path(db));
+            file.set_version(db).to(version);
             clear_override = true;
         }
 
@@ -596,6 +615,7 @@ impl fmt::Debug for File {
                     .field("status", &self.status(db))
                     .field("permissions", &self.permissions(db))
                     .field("revision", &self.revision(db))
+                    .field("capped_byte_len", &self.capped_byte_len(db))
                     .finish()
             } else {
                 f.debug_tuple("File").field(&self.path(db)).finish()
@@ -618,25 +638,52 @@ impl VirtualFile {
         self.0
     }
 
-    /// Increments the revision of the underlying [`File`].
+    /// Refreshes the size and increments the revision of the underlying [`File`].
     pub fn sync(&self, db: &mut dyn Db) {
+        self.0.sync(db);
+    }
+
+    fn update_version(&self, db: &mut dyn Db, byte_len: u64) {
         let file = self.0;
         tracing::debug!("Updating the revision of `{}`", file.path(db));
         let current_revision = file.revision(db);
-        file.set_revision(db)
-            .to(FileRevision::new(current_revision.as_u128() + 1));
+        let revision = FileRevision::new(current_revision.as_u128() + 1);
+        file.set_version(db)
+            .to(FileVersion::new(revision, byte_len));
     }
 
     /// Closes the virtual file.
     pub fn close(&self, db: &mut dyn Db) {
         tracing::debug!("Closing virtual file `{}`", self.0.path(db));
         self.0.set_status(db).to(FileStatus::NotFound);
+        self.update_version(db, 0);
     }
 }
 
 // The types in here need to be public because they're salsa ingredients but we
 // don't want them to be publicly accessible. That's why we put them into a private module.
 mod private {
+    use crate::file_revision::FileRevision;
+
+    // A u128 can require 16-byte alignment, which would pad this 20-byte value to 32 bytes.
+    #[repr(C, packed(4))]
+    #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+    pub struct FileVersion {
+        pub(super) revision: FileRevision,
+        pub(super) capped_byte_len: u32,
+    }
+
+    impl get_size2::GetSize for FileVersion {}
+
+    impl FileVersion {
+        pub(super) fn new(revision: FileRevision, byte_len: u64) -> Self {
+            Self {
+                revision,
+                capped_byte_len: u32::try_from(byte_len).unwrap_or(u32::MAX),
+            }
+        }
+    }
+
     #[derive(Copy, Clone, Debug, Eq, PartialEq, Default, get_size2::GetSize)]
     pub enum FileStatus {
         /// The file exists.
@@ -729,9 +776,11 @@ mod tests {
 
     use crate::Db as _;
     use crate::file_revision::FileRevision;
-    use crate::files::{File, FileError, system_path_to_file, vendored_path_to_file};
+    use crate::files::{File, FileError, FileVersion, system_path_to_file, vendored_path_to_file};
     use crate::source::source_text;
-    use crate::system::{DbWithWritableSystem as _, SystemPath};
+    use crate::system::{
+        DbWithTestSystem as _, DbWithWritableSystem as _, SystemPath, SystemVirtualPath,
+    };
     use crate::tests::TestDb;
     use crate::vendored::VendoredFileSystemBuilder;
     use zip::CompressionMethod;
@@ -746,9 +795,47 @@ mod tests {
 
         assert_eq!(test.permissions(&db), Some(0o755));
         assert_ne!(test.revision(&db), FileRevision::zero());
+        assert_eq!(test.capped_byte_len(&db), 20);
         assert_eq!(&test.read_to_string(&db)?, "print('Hello world')");
 
         Ok(())
+    }
+
+    #[test]
+    fn byte_len_follows_file_changes() -> crate::system::Result<()> {
+        let mut db = TestDb::new();
+        db.write_file("test.py", "a")?;
+        let file = system_path_to_file(&db, "test.py").unwrap();
+        assert_eq!(file.capped_byte_len(&db), 1);
+
+        db.write_file("test.py", "é")?;
+        assert_eq!(file.capped_byte_len(&db), 2);
+
+        db.remove_file("test.py")?;
+        assert_eq!(file.capped_byte_len(&db), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn virtual_byte_len_follows_buffer_changes() {
+        let mut db = TestDb::new();
+        let path = SystemVirtualPath::new("untitled:test.py");
+        db.write_virtual_file(path, "a");
+        let file = db.files().virtual_file(&db, path);
+        assert_eq!(file.file().capped_byte_len(&db), 1);
+
+        db.write_virtual_file(path, "é");
+        file.sync(&mut db);
+        assert_eq!(file.file().capped_byte_len(&db), 2);
+
+        file.close(&mut db);
+        assert_eq!(file.file().capped_byte_len(&db), 0);
+    }
+
+    #[test]
+    fn byte_len_saturates_above_u32_max() {
+        let version = FileVersion::new(FileRevision::zero(), 1 << 32);
+        assert_eq!(version.capped_byte_len, u32::MAX);
     }
 
     #[test]
@@ -825,6 +912,7 @@ mod tests {
         let test = vendored_path_to_file(&db, "test.pyi").expect("Vendored file to exist.");
 
         assert_eq!(test.permissions(&db), Some(0o444));
+        assert_eq!(test.capped_byte_len(&db), 16);
         assert_ne!(test.revision(&db), FileRevision::zero());
         assert_eq!(&test.read_to_string(&db)?, "def foo() -> str");
 

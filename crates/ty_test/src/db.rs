@@ -515,6 +515,10 @@ impl System for MdtestSystem {
         self.as_system().path_metadata(&self.normalize_path(path))
     }
 
+    fn virtual_path_byte_len(&self, path: &ruff_db::system::SystemVirtualPath) -> u64 {
+        self.as_system().virtual_path_byte_len(path)
+    }
+
     fn canonicalize_path(&self, path: &SystemPath) -> ruff_db::system::Result<SystemPathBuf> {
         let canonicalized = self
             .as_system()

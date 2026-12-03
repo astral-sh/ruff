@@ -113,6 +113,10 @@ impl System for TestSystem {
         self.system().path_metadata(path)
     }
 
+    fn virtual_path_byte_len(&self, path: &SystemVirtualPath) -> u64 {
+        self.system().virtual_path_byte_len(path)
+    }
+
     fn canonicalize_path(&self, path: &SystemPath) -> Result<SystemPathBuf> {
         self.system().canonicalize_path(path)
     }
@@ -395,6 +399,10 @@ impl InMemorySystem {
 impl System for InMemorySystem {
     fn path_metadata(&self, path: &SystemPath) -> Result<Metadata> {
         self.memory_fs.metadata(path)
+    }
+
+    fn virtual_path_byte_len(&self, path: &SystemVirtualPath) -> u64 {
+        self.memory_fs.virtual_path_byte_len(path)
     }
 
     fn canonicalize_path(&self, path: &SystemPath) -> Result<SystemPathBuf> {

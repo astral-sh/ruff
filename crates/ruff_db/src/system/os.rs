@@ -75,6 +75,7 @@ impl System for OsSystem {
 
         Ok(Metadata {
             revision: last_modified.into(),
+            byte_len: metadata.len(),
             permissions: Self::permissions(&metadata),
             file_type: metadata.file_type().into(),
         })

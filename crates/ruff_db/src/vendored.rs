@@ -294,6 +294,7 @@ impl FileType {
 pub struct Metadata {
     kind: FileType,
     revision: FileRevision,
+    byte_len: u64,
 }
 
 impl Metadata {
@@ -307,6 +308,7 @@ impl Metadata {
         Self {
             kind,
             revision: FileRevision::new(u128::from(zip_file.crc32())),
+            byte_len: zip_file.size(),
         }
     }
 
@@ -316,6 +318,11 @@ impl Metadata {
 
     pub fn revision(&self) -> FileRevision {
         self.revision
+    }
+
+    /// The uncompressed length of the file in bytes.
+    pub fn byte_len(&self) -> u64 {
+        self.byte_len
     }
 }
 

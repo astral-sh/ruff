@@ -1110,14 +1110,14 @@ impl<'a> ProjectFiles<'a> {
             return rayon::iter::Either::Left(files.into_par_iter());
         }
 
-        // A large file started late can leave most workers idle. Discovery scans ordinary
-        // sources for script tags, so their text is usually cached. Don't load notebooks just to sort.
+        // A large file started late can leave most workers idle. A notebook's
+        // serialized size includes outputs and metadata that we don't check.
         files.sort_by_cached_key(|&file| {
             db.unwind_if_revision_cancelled();
             let bytes = if ruff_db::source::is_notebook(db, file) {
                 0
             } else {
-                ruff_db::source::source_text(db, file).as_str().len()
+                file.capped_byte_len(db)
             };
             std::cmp::Reverse(bytes)
         });

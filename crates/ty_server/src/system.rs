@@ -169,14 +169,17 @@ impl System for LSPSystem {
         let document = self.system_path_to_document(path);
 
         if let Some(document) = document {
-            Ok(Metadata::new(
-                document_revision(document, self.index()),
-                None,
-                FileType::File,
-            ))
+            Ok(document_metadata(document, self.index()))
         } else {
             self.native_system.path_metadata(path)
         }
+    }
+
+    fn virtual_path_byte_len(&self, path: &SystemVirtualPath) -> u64 {
+        self.system_virtual_path_to_document(path)
+            .map_or(0, |document| {
+                document_metadata(document, self.index()).byte_len()
+            })
     }
 
     fn canonicalize_path(&self, path: &SystemPath) -> Result<SystemPathBuf> {
@@ -356,13 +359,16 @@ fn virtual_path_not_found(path: impl Display) -> std::io::Error {
     )
 }
 
-/// Helper function to get the [`FileRevision`] of the given document.
-fn document_revision(document: &Document, index: &Index) -> FileRevision {
+/// File metadata for the current editor contents.
+fn document_metadata(document: &Document, index: &Index) -> Metadata {
     // The file revision is just an opaque number which doesn't have any significant meaning other
     // than that the file has changed if the revisions are different.
     #[expect(clippy::cast_sign_loss)]
-    match document {
-        Document::Text(text) => FileRevision::new(text.version() as u128),
+    let (revision, byte_len) = match document {
+        Document::Text(text) => (
+            FileRevision::new(text.version() as u128),
+            text.contents().len() as u64,
+        ),
         Document::Notebook(notebook) => {
             // VS Code doesn't always bump the notebook version when the cell content changes.
             // Specifically, I noticed that VS Code re-uses the same version when:
@@ -372,9 +378,13 @@ fn document_revision(document: &Document, index: &Index) -> FileRevision {
             // The notification updating the cell content on paste re-used the same version as when the cell was added.
             // Because of that, hash all cell versions and the notebook versions together.
             let mut hasher = DefaultHasher::new();
+            let mut byte_len = 0;
             for cell_uri in notebook.cell_uris() {
                 if let Ok(cell) = index.document(&DocumentKey::from_uri(cell_uri)) {
                     cell.version().hash(&mut hasher);
+                    if let Document::Text(text) = cell {
+                        byte_len += text.contents().len() as u64;
+                    }
                 }
             }
 
@@ -383,7 +393,8 @@ fn document_revision(document: &Document, index: &Index) -> FileRevision {
             let cell_versions_low = u128::from(hasher.finish()) & 0xFFFF_FFFF_FFFF_FFFF;
             let combined_revision = notebook_version_high | cell_versions_low;
 
-            FileRevision::new(combined_revision)
+            (FileRevision::new(combined_revision), byte_len)
         }
-    }
+    };
+    Metadata::new(revision, byte_len, None, FileType::File)
 }
