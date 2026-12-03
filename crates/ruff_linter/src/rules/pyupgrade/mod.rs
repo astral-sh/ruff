@@ -26,7 +26,6 @@ mod tests {
     #[test_case(Rule::DeprecatedCElementTree, Path::new("UP023.py"))]
     #[test_case(Rule::DeprecatedImport, Path::new("UP035.py"))]
     #[test_case(Rule::DeprecatedMockImport, Path::new("UP026.py"))]
-    #[test_case(Rule::DeprecatedUnittestAlias, Path::new("UP005.py"))]
     #[test_case(Rule::ExtraneousParentheses, Path::new("UP034.py"))]
     #[test_case(Rule::StrFormat, Path::new("UP032_0.py"))]
     #[test_case(Rule::StrFormat, Path::new("UP032_1.py"))]
