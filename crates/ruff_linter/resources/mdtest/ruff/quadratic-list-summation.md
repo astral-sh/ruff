@@ -55,3 +55,33 @@ help: Replace with `functools.reduce`
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Python 3.15 generator input
+
+```toml
+target-version = "py315"
+lint.select = ["RUF017"]
+```
+
+On Python 3.15, summing generated lists is replaced by an unpacking comprehension. The fix is
+unsafe.
+
+```py
+# snapshot: quadratic-list-summation
+sum((factor.dims for factor in bases), [])
+```
+
+```snapshot
+error[RUF017]: Avoid quadratic list summation
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | sum((factor.dims for factor in bases), [])
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with a starred list comprehension
+  |
+1 | # snapshot: quadratic-list-summation
+  - sum((factor.dims for factor in bases), [])
+2 + [*sublist for sublist in (factor.dims for factor in bases)]
+  |
+note: This is an unsafe fix and may change runtime behavior
+```

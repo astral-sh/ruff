@@ -56,7 +56,6 @@ mod tests {
         Path::new("RUF015.py")
     )]
     #[test_case(Rule::InvalidIndexType, Path::new("RUF016.py"))]
-    #[test_case(Rule::QuadraticListSummation, Path::new("RUF017_1.py"))]
     #[test_case(Rule::QuadraticListSummation, Path::new("RUF017_0.py"))]
     #[test_case(Rule::UnnecessaryKeyCheck, Path::new("RUF019.py"))]
     #[test_case(Rule::NeverUnion, Path::new("RUF020.py"))]
@@ -129,6 +128,17 @@ mod tests {
             &settings::LinterSettings::for_rule(rule_code),
         )?;
         assert_diagnostics!(snapshot, diagnostics);
+        Ok(())
+    }
+
+    #[test]
+    fn quadratic_list_summation_py315() -> Result<()> {
+        let diagnostics = test_path(
+            Path::new("ruff/RUF017_0.py"),
+            &settings::LinterSettings::for_rule(Rule::QuadraticListSummation)
+                .with_target_version(PythonVersion::PY315),
+        )?;
+        assert_diagnostics!("PY315_RUF017_RUF017_0.py", diagnostics);
         Ok(())
     }
 
@@ -351,17 +361,6 @@ mod tests {
                 .with_target_version(PythonVersion::PY313),
         );
         assert_diagnostics!("PY313_RUF036_runtime_evaluated", diagnostics);
-    }
-
-    #[test]
-    fn quadratic_list_summation_py315() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/RUF017_0.py"),
-            &settings::LinterSettings::for_rule(Rule::QuadraticListSummation)
-                .with_target_version(PythonVersion::PY315),
-        )?;
-        assert_diagnostics!("PY315_RUF017_RUF017_0.py", diagnostics);
-        Ok(())
     }
 
     #[test]
