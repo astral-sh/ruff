@@ -1674,6 +1674,8 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             &FxHashMap<BoundTypeVarInstance<'db>, SolutionViolationKind<'db>>,
         >,
     ) -> ControlFlow<B, Option<PendingCandidateSolution<'db>>> {
+        // Visit the constraints in source order so that we construct any unions or intersections
+        // in our type mappings in a stable order.
         let typevars = path.ordered_constraints(&self.source_orders);
         let source_orders = typevars
             .iter()

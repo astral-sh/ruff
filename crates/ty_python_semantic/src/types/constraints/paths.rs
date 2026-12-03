@@ -581,6 +581,8 @@ impl PathAssignments {
             }));
         } else {
             for (id, source) in self.positive_constraints() {
+                // Ignore constraints that we replaced on this path when we substituted an exact
+                // type for a type variable.
                 if !self.constraint_is_substituted(id) {
                     let order = orders
                         .get_index_of(&source)
@@ -588,7 +590,8 @@ impl PathAssignments {
                     constraints.push((id, order));
                 }
             }
-            // Derived constraints can share a source. Preserve assignment order within ties.
+            // Several derived constraints can share a source. `positive_constraints` yields
+            // them in a stable order, so use a stable sort to preserve that order within ties.
             constraints.sort_by_key(|(_, order)| *order);
         }
         constraints
