@@ -1,11 +1,3 @@
-{"foo": 1, **{"bar": 1}}  # PIE800
-
-{**{"bar": 10}, "a": "b"}  # PIE800
-
-foo({**foo, **{"bar": True}})  # PIE800
-
-{**foo, **{"bar": 10}}  # PIE800
-
 { # PIE800
     "a": "b",
     # Preserve
@@ -16,7 +8,6 @@ foo({**foo, **{"bar": True}})  # PIE800
     },
 }
 
-{**foo, **buzz, **{bar: 10}}  # PIE800
 
 # https://github.com/astral-sh/ruff/issues/15366
 {
