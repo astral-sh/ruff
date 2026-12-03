@@ -28,8 +28,8 @@ use crate::{DocstringCodeLineWidth, FormatModuleError, prelude::*};
 /// Summary of changes we make:
 /// * Normalize the string like all other strings
 /// * Ignore docstring that have an escaped newline
-/// * Trim all trailing whitespace, except for a chaperone space that avoids quotes or backslashes
-///   in the last line.
+/// * Trim trailing whitespace, except in doctest inputs left unformatted and for a chaperone
+///   space that separates the closing quotes from quotes or backslashes in the last line.
 /// * Trim leading whitespace on the first line, again except for a chaperone space
 /// * If there is only content in the first line and after that only whitespace, collapse the
 ///   docstring into one line
@@ -198,18 +198,10 @@ pub(crate) fn format(normalized: &NormalizedString, f: &mut PyFormatter) -> Form
         offset,
         stripped_indentation,
         already_normalized,
-        quote_char: quotes.quote_char,
+        flags: kind,
         code_example: CodeExample::default(),
     }
     .add_iter(lines)?;
-
-    // Same special case in the last line as for the first line
-    let trim_end = docstring
-        .as_ref()
-        .trim_end_matches(|c: char| c.is_whitespace() && c != '\n');
-    if needs_chaperone_space(normalized.flags(), trim_end) {
-        space().fmt(f)?;
-    }
 
     write!(f, [quotes])
 }
@@ -256,8 +248,8 @@ struct DocstringLinePrinter<'ast, 'buf, 'state, 'fmt, 'src> {
     /// is, the formatter can take a fast path.
     already_normalized: bool,
 
-    /// The quote character used by the docstring being printed.
-    quote_char: Quote,
+    /// The string flags of the docstring being printed.
+    flags: AnyStringFlags,
 
     /// The current code example detected in the docstring.
     code_example: CodeExample<'src>,
@@ -323,13 +315,11 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
                 }
                 CodeExampleAddAction::Format { mut kind } => {
                     let Some(formatted_lines) = self.format(&mut kind)? else {
-                        // Since we've failed to emit these lines, we need to
-                        // put them back in the queue but have them jump to the
-                        // front of the queue to get processed before any other
-                        // action.
-                        self.action_queue.push_front(CodeExampleAddAction::Reset {
-                            code: kind.into_code(),
-                        });
+                        let is_doctest = matches!(kind, CodeExampleKind::Doctest(_));
+                        for line in kind.into_code() {
+                            // Trailing whitespace after a prompt can be part of a Python literal.
+                            self.print_line(&line.original.as_output(), is_doctest)?;
+                        }
                         continue;
                     };
 
@@ -383,8 +373,20 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
     /// inserted as appropriate before passing it on to the formatter to
     /// print to the buffer.
     fn print_one(&mut self, line: &OutputDocstringLine<'_>) -> FormatResult<()> {
-        let trim_end = line.line.trim_end();
-        if trim_end.is_empty() {
+        self.print_line(line, false)
+    }
+
+    fn print_line(
+        &mut self,
+        line: &OutputDocstringLine<'_>,
+        preserve_trailing_whitespace: bool,
+    ) -> FormatResult<()> {
+        let content = if preserve_trailing_whitespace {
+            &line.line
+        } else {
+            line.line.trim_end()
+        };
+        if content.is_empty() {
             return if line.is_last {
                 // If the doc string ends with `    """`, the last line is
                 // `    `, but we don't want to insert an empty line (but close
@@ -398,7 +400,7 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
         let indent_offset = match self.f.options().indent_style() {
             // Normalize all indent to spaces.
             IndentStyle::Space => {
-                let tab_or_non_ascii_space = trim_end
+                let tab_or_non_ascii_space = content
                     .chars()
                     .take_while(|c| c.is_whitespace())
                     .any(|c| c != ' ');
@@ -410,15 +412,14 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
                     // `false` (indent contains neither tabs nor non-space whitespace).
                     let stripped_indentation_len = self.stripped_indentation.text_len();
 
-                    // Take the string with the trailing whitespace removed, then also
-                    // skip the leading whitespace.
+                    // Remove the shared leading indentation.
                     Some(stripped_indentation_len)
                 }
             }
             IndentStyle::Tab => {
-                let line_indent = Indentation::from_str(trim_end);
+                let line_indent = Indentation::from_str(content);
 
-                let non_ascii_whitespace = trim_end
+                let non_ascii_whitespace = content
                     .chars()
                     .take_while(|c| c.is_whitespace())
                     .any(|c| !matches!(c, ' ' | '\t'));
@@ -437,14 +438,13 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
         };
 
         if let Some(indent_offset) = indent_offset {
-            // Take the string with the trailing whitespace removed, then also
-            // skip the leading whitespace.
+            // Print the content without the shared leading indentation.
             if self.already_normalized {
                 let trimmed_line_range =
-                    TextRange::at(line.offset, trim_end.text_len()).add_start(indent_offset);
+                    TextRange::at(line.offset, content.text_len()).add_start(indent_offset);
                 source_text_slice(trimmed_line_range).fmt(self.f)?;
             } else {
-                text(&trim_end[indent_offset.to_usize()..]).fmt(self.f)?;
+                text(&content[indent_offset.to_usize()..]).fmt(self.f)?;
             }
         } else {
             // We strip the indentation that is shared with the docstring
@@ -455,15 +455,18 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
             // (see example in [`format_docstring`] doc comment). We then
             // prepend the in-docstring indentation to the string.
             let indent_len =
-                Indentation::from_str(trim_end).columns() - self.stripped_indentation.columns();
-            let in_docstring_indent = " ".repeat(indent_len) + trim_end.trim_start();
+                Indentation::from_str(content).columns() - self.stripped_indentation.columns();
+            let in_docstring_indent = " ".repeat(indent_len) + content.trim_start();
             text(&in_docstring_indent).fmt(self.f)?;
         }
 
-        // We handled the case that the closing quotes are on their own line
-        // above (the last line is empty except for whitespace). If they are on
-        // the same line as content, we don't insert a line break.
-        if !line.is_last {
+        if line.is_last {
+            // Use the printed content: an unformatted doctest input can already
+            // end with whitespace separating it from the closing quotes.
+            if needs_chaperone_space(self.flags, content) {
+                space().fmt(self.f)?;
+            }
+        } else {
             hard_line_break().fmt(self.f)?;
         }
 
@@ -517,6 +520,7 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
             }
         };
 
+        let is_doctest = matches!(kind, CodeExampleKind::Doctest(_));
         let code = kind.code();
         let (Some(unformatted_first), Some(unformatted_last)) = (code.first(), code.last()) else {
             return Ok(None);
@@ -544,8 +548,10 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
             // results.
             .with_indent_style(IndentStyle::Space)
             .with_source_map_generation(SourceMapGeneration::Disabled);
-        let printed = match docstring_format_source(options, self.quote_char, &codeblob) {
-            Ok(printed) => printed,
+        let quote_char = self.flags.quote_style();
+        let printed = match docstring_format_source(options, quote_char, &codeblob, is_doctest) {
+            Ok(Some(printed)) => printed,
+            Ok(None) => return Ok(None),
             Err(FormatModuleError::FormatError(err)) => return Err(err),
             Err(FormatModuleError::ParseError(_) | FormatModuleError::PrintError(_)) => {
                 return Ok(None);
@@ -562,7 +568,7 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
         // a docstring. As we fix corner cases over time, we can perhaps
         // remove this check. See the `doctest_invalid_skipped` tests in
         // `docstring_code_examples.py` for when this check is relevant.
-        let wrapped = match self.quote_char {
+        let wrapped = match quote_char {
             Quote::Single => std::format!("'''{}'''", printed.as_code()),
             Quote::Double => {
                 std::format!(r#""""{}""""#, printed.as_code())
@@ -1575,9 +1581,21 @@ fn docstring_format_source(
     options: crate::PyFormatOptions,
     docstring_quote_style: Quote,
     source: &str,
-) -> Result<Printed, FormatModuleError> {
+    is_doctest: bool,
+) -> Result<Option<Printed>, FormatModuleError> {
     let source_type = options.source_type();
     let parsed = ruff_python_parser::parse(source, ParseOptions::from(source_type))?;
+    // A doctest prompt is compiled and executed as one interactive input. Module formatting
+    // puts semicolon-separated statements on separate lines, which is invalid in that input.
+    // Emitting separate prompts instead would change the compilation and execution boundary.
+    if is_doctest
+        && parsed
+            .syntax()
+            .as_module()
+            .is_some_and(|module| module.body.len() > 1)
+    {
+        return Ok(None);
+    }
     let trivia = TriviaRanges::from(parsed.tokens());
     let source_code = ruff_formatter::SourceCode::new(source);
     let comments = crate::Comments::from_ast(parsed.syntax(), source_code, &trivia);
@@ -1589,7 +1607,7 @@ fn docstring_format_source(
         .context()
         .comments()
         .assert_all_formatted(source_code);
-    Ok(formatted.print()?)
+    Ok(Some(formatted.print()?))
 }
 
 /// If the last line of the docstring is `content""""` or `content\"""`, we need a chaperone space
@@ -1887,6 +1905,31 @@ fn is_rst_option(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::string::docstring::Indentation;
+    use crate::{DocstringCode, PyFormatOptions, format_module_source};
+
+    #[test]
+    fn doctest_fallback_preserves_string_whitespace() {
+        let source = "\"\"\"\n>>> value = '''x  \n... y'''; len(value)\n5\n\"\"\"\n";
+        let options = PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled);
+        assert_eq!(
+            format_module_source(source, options).unwrap().as_code(),
+            source
+        );
+    }
+
+    #[test]
+    fn doctest_fallback_with_same_line_closing_quotes() {
+        let source = "\"\"\"Example:\n>>> a = 1; b = \"x\" \"\"\"\n";
+        let options = PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled);
+        let formatted = format_module_source(source, options.clone()).unwrap();
+        assert_eq!(formatted.as_code(), source);
+        assert_eq!(
+            format_module_source(formatted.as_code(), options)
+                .unwrap()
+                .as_code(),
+            formatted.as_code(),
+        );
+    }
 
     #[test]
     fn indentation_like_black() {

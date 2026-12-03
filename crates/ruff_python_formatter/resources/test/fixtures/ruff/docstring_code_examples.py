@@ -31,6 +31,174 @@ def doctest_simple_continued():
     pass
 
 
+def doctest_semicolon_statements():
+    """
+    Example:
+
+        >>> a=1; b=2; a+b # Display the sum.
+        3
+        >>> values=[]
+        >>> values.append( 3 ); values
+        [3]
+    """
+    pass
+
+
+# Each semicolon suite is one interactive compilation unit.
+def doctest_semicolon_constant_identity():
+    """
+    >>> a = 1000; b = 1000; a is b
+    True
+    """
+    pass
+
+
+def doctest_semicolon_append_identity():
+    """
+    >>> values = []
+    >>> values.append(1000); values[0] is (1000,)[0]
+    True
+    """
+    pass
+
+
+def doctest_semicolon_builtins_scope():
+    """
+    >>> __builtins__ = []; len([1])
+    1
+    """
+    pass
+
+
+def doctest_multiline_statements():
+    """
+    >>> values = [
+    ...     1, # Keep the comment with the list.
+    ... ]; len( values )
+    1
+    >>> # Keep the leading comment with the compound statement.
+    ... if values:
+    ...     values.append( 2 )
+    ... else:
+    ...     values.append( 3 )
+    >>> values
+    [1, 2]
+    """
+    pass
+
+
+# A syntactically invalid single input must not be turned into several valid inputs.
+def doctest_compound_then_statement():
+    """
+    >>> if True: a=1; b=2
+    ... # A comment between interactive statements.
+    ... def total():
+    ...     return a+b
+    ... total( )
+    Traceback (most recent call last):
+    SyntaxError: invalid syntax
+    """
+    pass
+
+
+def doctest_split_string_expression():
+    """
+    >>> a=1; ' keep spaces '
+    ' keep spaces '
+    """
+    pass
+
+
+def doctest_split_skip_directive():
+    """
+    >>> raise RuntimeError; 1 # doctest: +SKIP
+    """
+    pass
+
+
+def doctest_split_preserves_output():
+    """
+    >>> 1; 2
+    1
+    2
+    >>> print( "left", end="" ); print( "right" )
+    leftright
+    >>> def emit():
+    ...     print("called")
+    ...     return 42
+    >>> result=emit( ); result
+    called
+    42
+    >>> ( ); 1 / 0
+    Traceback (most recent call last):
+    ZeroDivisionError: division by zero
+    >>> raise ValueError("first"); print( "unreachable" )
+    Traceback (most recent call last):
+    ValueError: first
+    >>> def noop():
+    ...     pass
+    >>> noop( ); noop( )
+    """
+    pass
+
+
+def doctest_split_unknown_append():
+    """
+    >>> class Echo(list):
+    ...     def append(self, value):
+    ...         print("appending")
+    ...         super().append(value)
+    >>> values = Echo()
+    >>> values=[] # doctest: +SKIP
+    >>> values.append( 3 ); values
+    appending
+    [3]
+    >>> values = []; values = Echo(); values.append( 4 ); values
+    appending
+    [4]
+    """
+    pass
+
+
+def doctest_split_rebinding():
+    """
+    >>> class Loud:
+    ...     def __del__(self):
+    ...         print("replaced")
+    >>> value = Loud()
+    >>> value=1; value
+    replaced
+    1
+    """
+    pass
+
+
+def doctest_split_exception_scope():
+    """
+    >>> pass; from __future__ import annotations
+    Traceback (most recent call last):
+    SyntaxError: from __future__ imports must occur at the beginning of the file
+    """
+    pass
+
+
+def doctest_split_after_initializer():
+    """
+    >>> a=1; numbers=[]
+    >>> numbers.append( 2 ); numbers
+    [2]
+    """
+    pass
+
+
+def doctest_split_format_suppression():
+    """
+    >>> a=1; a  # fmt: skip
+    1
+    """
+    pass
+
+
 # Test that we support multiple directly adjacent
 # doctests.
 def doctest_adjacent():
