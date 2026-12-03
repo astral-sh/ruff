@@ -977,6 +977,46 @@ def check(i: int, s: str) -> None:
     two(i, i)  # error: [invalid-argument-type]
 ```
 
+### Matching a callback with an empty variadic tuple
+
+A generic function can choose an empty `Ts` when the callback supplies only the fixed argument. The
+return type must use the same choice.
+
+```py
+from typing import Callable, TypeVarTuple
+
+Ts = TypeVarTuple("Ts")
+
+def collect(first: int, *args: *Ts) -> tuple[*Ts]:
+    return args
+
+empty: Callable[[int], tuple[()]] = collect
+nonempty: Callable[[int], tuple[str]] = collect  # error: [invalid-assignment]
+
+def with_suffix(*args: *tuple[*Ts, str]) -> tuple[*Ts]:
+    raise NotImplementedError
+
+suffix: Callable[[str], tuple[()]] = with_suffix
+```
+
+The empty tuple also contributes to inference when comparing nested callbacks.
+
+```py
+def infer(register: Callable[[Callable[[*Ts], None]], None]) -> tuple[*Ts]:
+    raise NotImplementedError
+
+def register(callback: Callable[[], None]) -> None: ...
+
+reveal_type(infer(register))  # revealed: tuple[()]
+```
+
+A pack bound by the caller can require additional arguments.
+
+```py
+def fixed(callback: Callable[[int, *Ts], None]) -> None:
+    invalid: Callable[[int], None] = callback  # error: [invalid-assignment]
+```
+
 ### Forwarding dictionaries containing callable unions
 
 A dictionary whose values accept either a specific variadic parameter list or arbitrary arguments

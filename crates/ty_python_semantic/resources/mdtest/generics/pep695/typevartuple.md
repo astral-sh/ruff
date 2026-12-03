@@ -1275,6 +1275,44 @@ reveal_type(simple(variadic2))  # revealed: tuple[Unknown, ...]
 reveal_type(simple(keyword_only))  # revealed: tuple[Unknown, ...]
 ```
 
+### Matching a callback with an empty variadic tuple
+
+A generic function can choose an empty `Ts` when the callback supplies only the fixed argument. The
+return type must use the same choice.
+
+```py
+from typing import Callable
+
+def collect[*Ts](first: int, *args: *Ts) -> tuple[*Ts]:
+    return args
+
+empty: Callable[[int], tuple[()]] = collect
+nonempty: Callable[[int], tuple[str]] = collect  # error: [invalid-assignment]
+
+def with_suffix[*Ts](*args: *tuple[*Ts, str]) -> tuple[*Ts]:
+    raise NotImplementedError
+
+suffix: Callable[[str], tuple[()]] = with_suffix
+```
+
+The empty tuple also contributes to inference when comparing nested callbacks.
+
+```py
+def infer[*Ts](register: Callable[[Callable[[*Ts], None]], None]) -> tuple[*Ts]:
+    raise NotImplementedError
+
+def register(callback: Callable[[], None]) -> None: ...
+
+reveal_type(infer(register))  # revealed: tuple[()]
+```
+
+A pack bound by the caller can require additional arguments.
+
+```py
+def fixed[*Ts](callback: Callable[[int, *Ts], None]) -> None:
+    invalid: Callable[[int], None] = callback  # error: [invalid-assignment]
+```
+
 ### Callable inference through invariant and contravariant wrappers
 
 An unpacked `TypeVarTuple` keeps its precise inferred parameter types when a callable or callable

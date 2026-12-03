@@ -3393,6 +3393,47 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let mut source_parameters = source.parameters.expand_starred_variadic_annotations(db);
         let mut target_parameters = target.parameters.expand_starred_variadic_annotations(db);
 
+        let variadic_pack = |parameters: &Parameters<'db>| {
+            let (index, parameter) = parameters.variadic()?;
+            let pack = parameter.annotated_type().as_typevar()?;
+            (parameter.has_starred_annotation() && pack.is_typevartuple(db))
+                .then_some((index, pack))
+        };
+
+        // If the target supplies no extra positional arguments, the source pack must be
+        // empty. Count fixed parameters on both sides of the pack. Specialize the whole
+        // signature because the pack can also occur in other parameters or the return type.
+        let env = self.env;
+        let mut result = self.always();
+        let specialized;
+        let source = if self.inferable != TypeVarSet::None
+            && let Some((_, pack)) = variadic_pack(&source_parameters)
+            && pack.is_inferable(db, self.inferable)
+            && target_parameters.variadic().is_none()
+            && target_parameters.positional().count()
+                <= source_parameters
+                    .iter()
+                    .filter(|p| p.is_positional())
+                    .count()
+        {
+            let empty = Type::empty_tuple(db, env);
+            result = ConstraintSet::constrain_typevar_equivalence_bound(
+                db,
+                env,
+                self.constraints,
+                self.provenance,
+                self.inferable,
+                pack,
+                empty,
+            );
+            let context = GenericContext::from_typevar_instances(db, env, [pack]);
+            specialized = source.apply_specialization(db, context.specialize(db, &[empty]));
+            source_parameters = specialized.parameters.clone();
+            &specialized
+        } else {
+            source
+        };
+
         // Expanding `*args: *tuple[*tuple[int, ...], str]` creates a synthetic positional `str`
         // parameter immediately after the variadic `int` parameter. Check whether either
         // signature contains such a positional suffix.
@@ -3443,17 +3484,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             target_parameters = target_parameters.with_homogeneous_variadic_suffix_in_prefix(db);
         }
 
-        let target_typevartuple = target_parameters.variadic().and_then(|(index, parameter)| {
-            if parameter.has_starred_annotation()
-                && let Type::TypeVar(typevartuple) = parameter.annotated_type()
-                && typevartuple.is_typevartuple(db)
-                && self.collects(db, typevartuple)
-            {
-                Some((index, typevartuple))
-            } else {
-                None
-            }
-        });
+        let target_typevartuple =
+            variadic_pack(&target_parameters).filter(|&(_, pack)| self.collects(db, pack));
 
         // Fast path: if the target accepts positional calls that the source cannot accept, reject
         // without checking return types or individual parameter types. The full parameter
@@ -3534,9 +3566,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 return self.never();
             }
         }
-
-        let env = self.env;
-        let mut result = self.always();
 
         // Avoid returning early after checking the return types in case there is a `ParamSpec` type
         // variable in either signature to ensure that the `ParamSpec` binding is still applied even
