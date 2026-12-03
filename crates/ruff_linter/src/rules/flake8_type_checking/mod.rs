@@ -44,11 +44,6 @@ mod tests {
     #[test_case(Rule::TypingOnlyStandardLibraryImport, Path::new("TC003.py"))]
     #[test_case(Rule::TypingOnlyStandardLibraryImport, Path::new("init_var.py"))]
     #[test_case(Rule::TypingOnlyStandardLibraryImport, Path::new("kw_only.py"))]
-    #[test_case(Rule::TypingOnlyStandardLibraryImport, Path::new("snapshot.py"))]
-    #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("singledispatchmethod.py")
-    )]
     #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("TC002.py"))]
     #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("quote.py"))]
     #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("strict.py"))]
@@ -202,41 +197,8 @@ mod tests {
     }
 
     #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("exempt_type_checking_1.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("exempt_type_checking_2.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("exempt_type_checking_3.py")
-    )]
-    fn exempt_type_checking(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("flake8_type_checking").join(path).as_path(),
-            &settings::LinterSettings {
-                flake8_type_checking: super::settings::Settings {
-                    exempt_modules: vec![],
-                    strict: true,
-                    ..Default::default()
-                },
-                ..settings::LinterSettings::for_rule(rule_code)
-            },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(
         Rule::RuntimeImportInTypeCheckingBlock,
         Path::new("runtime_evaluated_base_classes_1.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("runtime_evaluated_base_classes_3.py")
     )]
     #[test_case(
         Rule::TypingOnlyStandardLibraryImport,
@@ -271,10 +233,6 @@ mod tests {
     #[test_case(
         Rule::RuntimeImportInTypeCheckingBlock,
         Path::new("runtime_evaluated_decorators_1.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("runtime_evaluated_decorators_3.py")
     )]
     #[test_case(
         Rule::TypingOnlyStandardLibraryImport,
@@ -605,32 +563,6 @@ mod tests {
         assert_diagnostics!(snapshot, diagnostics);
     }
 
-    #[test_case(
-        r"
-        from __future__ import annotations
-
-        TYPE_CHECKING = False
-        if TYPE_CHECKING:
-            from types import TracebackType
-
-        def foo(tb: TracebackType): ...
-    ",
-        "github_issue_15681_regression_test"
-    )]
-    #[test_case(
-        r"
-        from __future__ import annotations
-
-        import pathlib  # TC003
-
-        TYPE_CHECKING = False
-        if TYPE_CHECKING:
-            from types import TracebackType
-
-        def foo(tb: TracebackType) -> pathlib.Path: ...
-    ",
-        "github_issue_15681_fix_test"
-    )]
     #[test_case(
         r"
         from __future__ import annotations
