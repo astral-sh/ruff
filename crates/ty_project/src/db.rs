@@ -668,11 +668,6 @@ impl SemanticDb for ProjectDatabase {
 #[salsa::db]
 impl ty_python_core::Db for ProjectDatabase {
     fn should_check_file(&self, file: File) -> bool {
-        // Avoid creating a dependency on the `should_check_file` query for vendored files.
-        if file.path(self).is_vendored_path() {
-            return false;
-        }
-
         self.project
             .is_some_and(|_| crate::should_check_file(self, file))
     }
