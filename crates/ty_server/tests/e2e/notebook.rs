@@ -4,6 +4,7 @@ use lsp_types::{
     TextDocumentIdentifier,
 };
 use ruff_db::system::SystemPath;
+use ruff_python_trivia::textwrap::dedent;
 use ty_server::ClientOptions;
 
 use crate::{TestServer, TestServerBuilder};
@@ -628,6 +629,188 @@ fn hover_past_end_of_cell() -> anyhow::Result<()> {
         assert_eq!(hover, None, "expected no hover at {position:?}");
     }
 
+    Ok(())
+}
+
+#[test]
+fn document_highlights_are_limited_to_cell() -> anyhow::Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let mut notebook = NotebookBuilder::virtual_file("test.ipynb");
+    let cell = notebook.add_python_cell(&dedent(
+        r"
+        value = 1
+        value
+        ",
+    ));
+    notebook.add_python_cell("value");
+    notebook.open(&mut server);
+    server.collect_publish_diagnostic_notifications(2);
+
+    let highlights = server.document_highlights_request(&cell, Position::new(1, 0));
+    assert_json_snapshot!(highlights, @r#"
+    [
+      {
+        "range": {
+          "start": {
+            "line": 1,
+            "character": 0
+          },
+          "end": {
+            "line": 1,
+            "character": 5
+          }
+        },
+        "kind": 3
+      },
+      {
+        "range": {
+          "start": {
+            "line": 2,
+            "character": 0
+          },
+          "end": {
+            "line": 2,
+            "character": 5
+          }
+        },
+        "kind": 2
+      }
+    ]
+    "#);
+    Ok(())
+}
+
+#[test]
+fn hierarchical_document_symbols_are_limited_to_cell() -> anyhow::Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .enable_hierarchical_document_symbols(true)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let mut notebook = NotebookBuilder::virtual_file("test.ipynb");
+    notebook.add_python_cell("def before(): ...");
+    let cell = notebook.add_python_cell(&dedent(
+        r"
+        class Current:
+            def method(self): ...
+        ",
+    ));
+    notebook.add_python_cell("def after(): ...");
+    notebook.open(&mut server);
+    server.collect_publish_diagnostic_notifications(3);
+
+    let symbols = server.document_symbols_request(&cell);
+    assert_json_snapshot!(symbols, @r#"
+    [
+      {
+        "name": "Current",
+        "kind": 5,
+        "range": {
+          "start": {
+            "line": 1,
+            "character": 0
+          },
+          "end": {
+            "line": 2,
+            "character": 25
+          }
+        },
+        "selectionRange": {
+          "start": {
+            "line": 1,
+            "character": 6
+          },
+          "end": {
+            "line": 1,
+            "character": 13
+          }
+        },
+        "children": [
+          {
+            "name": "method",
+            "kind": 6,
+            "range": {
+              "start": {
+                "line": 2,
+                "character": 4
+              },
+              "end": {
+                "line": 2,
+                "character": 25
+              }
+            },
+            "selectionRange": {
+              "start": {
+                "line": 2,
+                "character": 8
+              },
+              "end": {
+                "line": 2,
+                "character": 14
+              }
+            },
+            "children": []
+          }
+        ]
+      }
+    ]
+    "#);
+    Ok(())
+}
+
+#[test]
+fn flat_document_symbols_are_limited_to_cell() -> anyhow::Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let mut notebook = NotebookBuilder::virtual_file("test.ipynb");
+    notebook.add_python_cell("first = 1");
+    let cell = notebook.add_python_cell("\nsecond = 2");
+    notebook.open(&mut server);
+    server.collect_publish_diagnostic_notifications(2);
+
+    let symbols = server.document_symbols_request(&cell);
+    assert_json_snapshot!(symbols, @r#"
+    [
+      {
+        "location": {
+          "uri": "vscode-notebook-cell://test.ipynb#1",
+          "range": {
+            "start": {
+              "line": 1,
+              "character": 0
+            },
+            "end": {
+              "line": 1,
+              "character": 10
+            }
+          }
+        },
+        "name": "second",
+        "kind": 13
+      }
+    ]
+    "#);
+    Ok(())
+}
+
+#[test]
+fn document_symbols_for_cell_magic_are_empty() -> anyhow::Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let mut notebook = NotebookBuilder::virtual_file("test.ipynb");
+    notebook.add_python_cell("value = 1");
+    let magic = notebook.add_python_cell("%%bash\necho hello");
+    notebook.open(&mut server);
+    server.collect_publish_diagnostic_notifications(2);
+
+    assert!(server.document_symbols_request(&magic).is_none());
     Ok(())
 }
 
