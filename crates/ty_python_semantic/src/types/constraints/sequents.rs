@@ -459,6 +459,13 @@ impl<'db> SequentMap<'db> {
         right: AtomicConstraint<'db>,
         inferable: TypeVarSet<'db>,
     ) -> Option<&'db Self> {
+        // Deriving one occurrence of a bound from another would let a validity check
+        // supply inference evidence from a different path. PathAssignments already checks
+        // that both occurrences agree.
+        if left.without_provenance() == right.without_provenance() {
+            return None;
+        }
+
         // If neither lower bound can imply the other and their union cannot simplify,
         // the pair contributes no sequent. The union itself would be split back into
         // these two lower bounds.

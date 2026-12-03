@@ -1379,6 +1379,12 @@ struct ConstraintSetStorage<'db> {
     /// structures.
     constraints: InternedArena<ConstraintId, Constraint<'db>>,
 
+    /// A view of `constraints` that ignores the provenance of each constraint. The keys of this
+    /// cache are _normalized_ constraints, where each has an "empty" provenance. Each value is the
+    /// ID of an arbitrary constraint already interned in `constraints` that matches the normalized
+    /// constraint.
+    constraint_representatives: FxHashMap<AtomicConstraint<'db>, AtomicConstraintId>,
+
     /// Typevars are interned so that they have a stable ordering within this builder, which does
     /// not depend on their salsa IDs. (The salsa IDs are not stable, since each typevar can be
     /// used (possibly indirectly) in expressions in different files, and there are no guarantees
@@ -1841,6 +1847,11 @@ impl<'db> ConstraintSetStorage<'db> {
             panic!("atomic constraint should be atomic");
         };
         *atomic
+    }
+
+    fn constraint_representative(&mut self, id: AtomicConstraintId) -> AtomicConstraintId {
+        let key = self.atomic_constraint_data(id).without_provenance();
+        *self.constraint_representatives.entry(key).or_insert(id)
     }
 
     fn cached_constraint_bound_depth(
@@ -5654,6 +5665,11 @@ impl Assignment<ConstraintId> {
 }
 
 impl Assignment<AtomicConstraintId> {
+    /// Uses the same representative ID for constraints that differ only in provenance.
+    fn ignoring_provenance(self, storage: &mut ConstraintSetStorage<'_>) -> Self {
+        self.map(|id| storage.constraint_representative(id))
+    }
+
     fn into_inner(self) -> Assignment<ConstraintId> {
         self.map(AtomicConstraintId::into_inner)
     }
