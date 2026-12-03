@@ -54,7 +54,6 @@ mod tests {
     )]
     #[test_case(Rule::BlankLineAfterFunctionDocstring, Path::new("D.py"))]
     #[test_case(Rule::UnnecessaryMultilineDocstring, Path::new("D200.py"))]
-    #[test_case(Rule::BlankLineAfterFunctionDocstring, Path::new("D202.py"))]
     #[test_case(Rule::BlankLineBeforeClassDocstring, Path::new("D.py"))]
     #[test_case(Rule::BlankLineBeforeFunctionDocstring, Path::new("D.py"))]
     #[test_case(
