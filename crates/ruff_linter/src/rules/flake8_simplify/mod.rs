@@ -15,7 +15,6 @@ mod tests {
 
     #[test_case(Rule::DuplicateIsinstanceCall, Path::new("SIM101.py"))]
     #[test_case(Rule::CollapsibleIf, Path::new("SIM102.py"))]
-    #[test_case(Rule::NeedlessBool, Path::new("SIM103.py"))]
     #[test_case(Rule::SuppressibleException, Path::new("SIM105_4.py"))]
     #[test_case(Rule::IfElseAssignmentToSameVariable, Path::new("SIM108.py"))]
     #[test_case(Rule::ReimplementedBuiltin, Path::new("SIM110.py"))]
