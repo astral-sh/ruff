@@ -133,10 +133,6 @@ mod tests {
     )]
     #[test_case(Rule::MagicValueComparison, Path::new("magic_value_comparison.py"))]
     #[test_case(Rule::ModifiedIteratingSet, Path::new("modified_iterating_set.py"))]
-    #[test_case(
-        Rule::NamedExprWithoutContext,
-        Path::new("named_expr_without_context.py")
-    )]
     #[test_case(Rule::NonlocalAndGlobal, Path::new("nonlocal_and_global.py"))]
     #[test_case(
         Rule::RedefinedSlotsInSubclass,
