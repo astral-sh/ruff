@@ -18,8 +18,8 @@ use crate::types::constraints::{
     ALWAYS_FALSE, ALWAYS_TRUE, Assignment, AtomicConstraintId, BoundedSolutionLimits,
     CandidateSearch, CandidateSolution, CandidateSolutions, CandidateTypeVarSolution,
     CandidateTypeVarSolver, ConstraintFailureEvidence, ConstraintSetStorage, EvidenceSource,
-    InteriorNodeData, Node, NodeId, OwnedConstraintSet, ProjectionError, SolutionLimits,
-    SolutionValidity, SolutionViolation, SolutionViolationKind, continue_if_ok,
+    InteriorNodeData, Node, NodeId, ProjectionError, SolutionLimits, SolutionValidity,
+    SolutionViolation, SolutionViolationKind, continue_if_ok,
 };
 use crate::types::typevar::{TypeVarBoundOrConstraints, TypeVarConstraints, TypeVarSet};
 use crate::types::visitor::any_over_type_expanding_aliases;
@@ -80,6 +80,9 @@ impl Break {
 
 pub(super) struct SolutionWalker<'db, 'budget> {
     source_orders: FxIndexSet<AtomicConstraintId>,
+    /// The root of the relation. Used to recover the original upper bounds for diagnostics,
+    /// since derived bounds can obscure the original evidence.
+    original_node: NodeId,
     inferable: TypeVarSet<'db>,
     limits: SolutionLimits<'budget>,
     /// Number of valid candidates still needed, if the caller can stop early.
@@ -140,24 +143,11 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         // too late: sequent pairs are not commutative, and TDD traversal order can otherwise
         // discard gradual evidence before solution extraction.
         let path = original_node.path_assignments(db, env, storage, &source_orders);
-        (
-            Self::new(db, storage, source_orders, inferable, limits, &path),
-            path,
-        )
-    }
-
-    fn new(
-        db: &'db dyn Db,
-        storage: &mut ConstraintSetStorage<'db>,
-        source_orders: FxIndexSet<AtomicConstraintId>,
-        inferable: TypeVarSet<'db>,
-        limits: SolutionLimits<'budget>,
-        path: &PathAssignments,
-    ) -> Self {
         let captures = inferable.captured_typevars(db, storage, || path.discovered_constraints());
         let inferable = inferable.merge(db, captures);
-        Self {
+        let walker = Self {
             source_orders,
+            original_node,
             inferable,
             limits,
             remaining_valid: None,
@@ -170,7 +160,8 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             pending: Vec::default(),
             unspecialized_type_var_policy: UnspecializedTypeVarPolicy::Ignore,
             _phantom: PhantomData,
-        }
+        };
+        (walker, path)
     }
 
     pub(super) fn with_search(mut self, search: CandidateSearch) -> Self {
@@ -223,8 +214,8 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
         polarity: Polarity,
-        node: NodeId,
     ) -> ControlFlow<ProjectionError, bool> {
+        let node = self.original_node;
         // Bounded callers account for each visit in the exact traversal.
         if polarity == Polarity::Negative
             && self.limits.traversal.is_none()
@@ -255,7 +246,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         node: NodeId,
     ) -> ControlFlow<ProjectionError> {
         let validations = all_typevars.map(|all_typevars| {
-            Validations::from_support(db, env, storage, node, self.inferable, all_typevars)
+            Validations::from_support(db, env, storage, self.inferable, all_typevars)
         });
         let validations = validations.as_ref();
         self.remaining_failed_paths = None;
@@ -465,7 +456,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         if let Some(validations) = validations
             && !satisfied.into_inner()
         {
-            self.attribute_typevar_failures(db, env, storage, path, validations)?;
+            let upper_bounds = validations.upper_bounds.as_slice();
+            let constrained = validations.constrained.as_slice();
+            self.attribute_typevar_failures(db, env, storage, path, upper_bounds, constrained)?;
         }
 
         ControlFlow::Continue(())
@@ -741,160 +734,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         )
     }
 
-    /// A conjunction is satisfiable if one path through all its clauses has a solution.
-    /// Each clause keeps its own node IDs. Only the atoms need a common identity for
-    /// sequent discovery, including implications between different clauses.
-    pub(super) fn conjunction_is_unsatisfiable(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        storage: &mut ConstraintSetStorage<'db>,
-        inferable: TypeVarSet<'db>,
-        limits: SolutionLimits<'budget>,
-        clauses: &mut [OwnedConstraintSet<'db>],
-    ) -> Result<bool, ProjectionError> {
-        let mut orders = FxIndexSet::default();
-        for clause in clauses.iter() {
-            clause.query(|builder, _| {
-                let local = builder.storage.borrow();
-                let order = local.calculate_source_orders(clause.source_order);
-                for atom in clause.node.atoms_by_source_order(&local, &order) {
-                    let atom = local.atomic_constraint_data(atom);
-                    orders.insert(storage.intern_atomic_constraint(db, env, atom));
-                }
-            });
-        }
-        let mut path = PathAssignments::new(db, env, storage, orders.iter().copied());
-        let mut walker = Self::new(db, storage, orders, inferable, limits, &path);
-
-        // Keep source order for sequent discovery, but try smaller diagrams first when
-        // searching for a witness. A simple bound can rule out many paths through a union.
-        // Checking it last can force us to explore their entire product.
-        clauses.sort_by_key(|clause| clause.nonterminal().nodes.len());
-        match walker.visit_clauses(db, env, storage, &mut path, clauses) {
-            ControlFlow::Break(Break::Limits(error)) => Err(error),
-            ControlFlow::Break(Break::EarlyBreak) => Ok(false),
-            ControlFlow::Continue(()) => Ok(true),
-        }
-    }
-
-    fn visit_clauses(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
-        clauses: &[OwnedConstraintSet<'db>],
-    ) -> ControlFlow<Break> {
-        let Some((clause, rest)) = clauses.split_first() else {
-            return if self
-                .pending_candidate_solution(db, env, storage, path, None)?
-                .is_some()
-            {
-                ControlFlow::Break(Break::EarlyBreak)
-            } else {
-                ControlFlow::Continue(())
-            };
-        };
-        // Exploring other ways to satisfy this clause can multiply the number of paths
-        // we have to explore through all subsequent clauses.
-        if !path.assignments.is_empty() && self.already_satisfied(db, env, storage, path, clause)? {
-            return self.visit_clauses(db, env, storage, path, rest);
-        }
-        self.visit_owned_node(
-            db,
-            env,
-            storage,
-            path,
-            clause,
-            clause.node,
-            &|this, storage, path| this.visit_clauses(db, env, storage, path, rest),
-        )
-    }
-
-    /// Returns whether we can reach the `true` terminal of `clause` using only the
-    /// assignments already recorded on `path`.
-    ///
-    /// We can always follow an `if_uncertain` edge. We can follow a guarded edge only
-    /// if its assignment is already on the path. If this check returns `false`, we
-    /// may still be able to satisfy the clause by adding assignments.
-    fn already_satisfied(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        storage: &mut ConstraintSetStorage<'db>,
-        path: &PathAssignments,
-        clause: &OwnedConstraintSet<'db>,
-    ) -> ControlFlow<Break, bool> {
-        let mut pending = SmallVec::<[_; 4]>::from_slice(&[clause.node]);
-        let mut seen = FxHashSet::default();
-        while let Some(node) = pending.pop() {
-            self.limits.visit_node().map_break(Break::Limits)?;
-            match node {
-                ALWAYS_TRUE => return ControlFlow::Continue(true),
-                ALWAYS_FALSE => continue,
-                _ if !seen.insert(node) => continue,
-                _ => {}
-            }
-            let interior = clause.interior(node);
-            pending.push(interior.if_uncertain);
-            let atom = storage.intern_atomic_constraint(db, env, clause.atom(interior.constraint));
-            if path.assignments.contains_key(&atom.when_true()) {
-                pending.push(interior.if_true);
-            } else if path.assignments.contains_key(&atom.when_false()) {
-                pending.push(interior.if_false);
-            }
-        }
-        ControlFlow::Continue(false)
-    }
-
-    #[expect(clippy::too_many_arguments)]
-    fn visit_owned_node(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
-        diagram: &OwnedConstraintSet<'db>,
-        node: NodeId,
-        process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, Break>,
-    ) -> ControlFlow<Break> {
-        self.limits.visit_node().map_break(Break::Limits)?;
-        match node {
-            ALWAYS_FALSE => ControlFlow::Continue(()),
-            ALWAYS_TRUE => process_satisfied(self, storage, path),
-            _ => {
-                // Follow edges in the owned diagram. Only the assignments on the path
-                // need IDs from the current builder. Rebuilding the diagram in that
-                // builder's order can separate correlated atoms and take exponential space.
-                let interior = diagram.interior(node);
-                let atom =
-                    storage.intern_atomic_constraint(db, env, diagram.atom(interior.constraint));
-                // In positive polarity, the edge visitor passes each child straight back
-                // to us, so it never looks up an owned node ID in the current builder.
-                self.visit_atomic_constraint(
-                    db,
-                    env,
-                    storage,
-                    path,
-                    Polarity::Positive,
-                    interior,
-                    atom,
-                    &|this, storage, path, _, child| {
-                        this.visit_owned_node(
-                            db,
-                            env,
-                            storage,
-                            path,
-                            diagram,
-                            child,
-                            process_satisfied,
-                        )
-                    },
-                )
-            }
-        }
-    }
-
     fn with_declared_constraint_solution<R>(
         &mut self,
         db: &'db dyn Db,
@@ -1064,9 +903,10 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         self.source_orders.extend(&source_orders);
         // Test the negation from an empty path: the evidence path may itself constrain a fixed
         // typevar, but the declared bound has to hold for every allowed specialization of it.
-        let validations = storage.node_support(node).cloned().map(|support| {
-            Validations::from_support(db, env, storage, node, self.inferable, &support)
-        });
+        let validations = storage
+            .node_support(node)
+            .cloned()
+            .map(|support| Validations::from_support(db, env, storage, self.inferable, &support));
         let mut relation_path = node.path_assignments(db, env, storage, &source_orders);
         let has_counterexample = self
             .node_is_satisfiable_on_path(
@@ -1155,7 +995,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         storage: &mut ConstraintSetStorage<'db>,
         evidence: &CandidateTypeVarSolution<'db>,
         constrained: &Constrained<'db>,
-        original_node: NodeId,
     ) -> Result<Option<ConstraintFailureEvidence<'db>>, ProjectionError> {
         let excludes_all = |this: &Self,
                             storage: &mut ConstraintSetStorage<'db>,
@@ -1192,7 +1031,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         // scan to the traversal budget because diagnostic collection can occur on many paths.
         let bound_typevar = evidence.bound_typevar;
         let mut upper_bounds = Vec::new();
-        let mut current = original_node;
+        let mut current = self.original_node;
         loop {
             self.limits.visit_node().continue_ok()?;
             let interior = match current.node() {
@@ -1981,10 +1820,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
-        validations: &Validations<'db>,
+        upper_bounds: &Slice<BoundTypeVarInstance<'db>, UpperBound>,
+        constrained: &Slice<BoundTypeVarInstance<'db>, Constrained<'db>>,
     ) -> ControlFlow<ProjectionError> {
-        let upper_bounds = validations.upper_bounds.as_slice();
-        let constrained = validations.constrained.as_slice();
         if let Some(remaining) = &mut self.remaining_failed_paths {
             let Some(next) = remaining.checked_sub(1) else {
                 return ControlFlow::Break(ProjectionError::TraversalBudgetExceeded);
@@ -2079,7 +1917,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                     storage,
                     &evidence,
                     constrained_typevar,
-                    validations.original_node,
                 ))?
             {
                 violations.insert(
@@ -2133,10 +1970,8 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 }
 
 /// Validations that must be verified for each candidate solution.
+#[derive(Default)]
 struct Validations<'db> {
-    /// Used to recover the original upper bounds for diagnostics, since derived bounds
-    /// can obscure the original evidence.
-    original_node: NodeId,
     upper_bounds: FxIndexMap<BoundTypeVarInstance<'db>, UpperBound>,
     constrained: FxIndexMap<BoundTypeVarInstance<'db>, Constrained<'db>>,
 }
@@ -2162,15 +1997,10 @@ impl<'db> Validations<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        original_node: NodeId,
         inferable: TypeVarSet<'db>,
         all_typevars: &Support,
     ) -> Self {
-        let mut result = Self {
-            original_node,
-            upper_bounds: FxIndexMap::default(),
-            constrained: FxIndexMap::default(),
-        };
+        let mut result = Self::default();
         let mut typevar_queue = all_typevars.clone();
         let mut seen_typevars = Support::default();
         while let Some(typevar) = typevar_queue.pop() {
