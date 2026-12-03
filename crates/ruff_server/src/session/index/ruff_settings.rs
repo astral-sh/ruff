@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
 
 use anyhow::Context;
 use ignore::{WalkBuilder, WalkState};
@@ -12,13 +11,16 @@ use ruff_linter::{settings::types::FilePattern, settings::types::PreviewMode};
 use ruff_python_ast::PythonVersion;
 use ruff_workspace::Settings;
 use ruff_workspace::pyproject::find_fallback_target_version;
-use ruff_workspace::resolver::{ConfigurationOrigin, Project, match_exclusion};
+use ruff_workspace::resolver::{
+    ConfigurationCache, ConfigurationOrigin, Project, match_exclusion, resolve_scoped_settings,
+};
 use ruff_workspace::script::{Script, ScriptConfiguration, ScriptSettingsError, script};
 use ruff_workspace::{
     configuration::{Configuration, FormatConfiguration, LintConfiguration, RuleSelection},
     pyproject::{find_user_settings_toml, settings_toml},
     resolver::ConfigurationTransformer,
 };
+use rustc_hash::FxHashSet;
 
 use crate::session::Client;
 use crate::session::options::ConfigurationPreference;
@@ -72,9 +74,39 @@ impl Deref for RuffSettings {
 }
 
 pub(super) struct RuffSettingsIndex {
-    /// Index from folder to the resolved ruff settings.
-    index: BTreeMap<PathBuf, Arc<RuffSettings>>,
+    scoped: ScopedSettings,
     fallback: Arc<RuffSettings>,
+    is_default_workspace: bool,
+}
+
+#[derive(Default)]
+struct ScopedSettings {
+    /// Index from folder to the resolved Ruff settings, including any last-known-good settings.
+    by_directory: BTreeMap<PathBuf, Arc<RuffSettings>>,
+    /// Configuration paths that failed in the most recent scan of this workspace.
+    invalid_configs: FxHashSet<PathBuf>,
+}
+
+impl ScopedSettings {
+    fn insert(&mut self, directory: PathBuf, entry: DirectorySettings) {
+        if let Some(settings) = entry.settings {
+            self.by_directory.insert(directory, settings);
+        }
+        if let Some(path) = entry.invalid_config {
+            self.invalid_configs.insert(path);
+        }
+    }
+}
+
+struct DirectorySettings {
+    settings: Option<Arc<RuffSettings>>,
+    invalid_config: Option<PathBuf>,
+}
+
+struct WorkspaceSettingsResolver<'a> {
+    transformer: &'a Arc<EditorConfigurationTransformer>,
+    previous: Option<&'a ScopedSettings>,
+    cache: ConfigurationCache,
 }
 
 impl std::fmt::Display for RuffSettings {
@@ -184,107 +216,187 @@ impl RuffSettingsIndex {
         editor_settings: &EditorSettings,
         is_default_workspace: bool,
     ) -> Self {
+        Self::build(client, root, editor_settings, is_default_workspace, None)
+    }
+
+    pub(super) fn reload(
+        &mut self,
+        client: &Client,
+        root: &Path,
+        editor_settings: &EditorSettings,
+    ) {
+        *self = Self::build(
+            client,
+            root,
+            editor_settings,
+            self.is_default_workspace,
+            Some(&self.scoped),
+        );
+    }
+
+    fn build(
+        client: &Client,
+        root: &Path,
+        editor_settings: &EditorSettings,
+        is_default_workspace: bool,
+        previous: Option<&ScopedSettings>,
+    ) -> Self {
         let transformer = Arc::new(EditorConfigurationTransformer::new(editor_settings, root));
         if transformer.preference == ConfigurationPreference::EditorOnly {
             tracing::debug!(
                 "Using editor-only settings for workspace: {} (skipped indexing)",
                 root.display()
             );
-            return RuffSettingsIndex {
-                index: BTreeMap::default(),
+            return Self {
+                scoped: ScopedSettings::default(),
                 fallback: Arc::new(RuffSettings::editor_only(transformer, root)),
+                is_default_workspace,
             };
         }
 
         tracing::debug!("Indexing settings for workspace: {}", root.display());
 
-        let configuration_cache = ruff_workspace::resolver::ConfigurationCache::default();
-        let mut has_error = false;
+        let resolver = WorkspaceSettingsResolver {
+            transformer: &transformer,
+            previous,
+            cache: ConfigurationCache::default(),
+        };
+        let mut scoped = ScopedSettings::default();
         let mut respect_gitignore = None;
-        let mut index = BTreeMap::default();
 
-        // If this is *not* the default workspace, then we should skip the workspace root itself
-        // because it will be resolved when walking the workspace directory tree. This is done by
-        // the `WalkBuilder` below.
-        let should_skip_workspace = usize::from(!is_default_workspace);
-
-        // Add any settings from above the workspace root, skipping the workspace root itself if
-        // this is *not* the default workspace.
-        for directory in root.ancestors().skip(should_skip_workspace) {
-            match settings_toml(directory) {
-                Ok(Some(pyproject)) => {
-                    match ruff_workspace::resolver::resolve_scoped_settings(
-                        &pyproject,
-                        transformer.as_ref(),
-                        ConfigurationOrigin::Ancestor,
-                        Some(&configuration_cache),
-                    ) {
-                        Ok(resolved) => {
-                            tracing::debug!("Loaded settings from: `{}`", pyproject.display());
-                            respect_gitignore =
-                                Some(resolved.settings.file_resolver.respect_gitignore);
-                            index.insert(
-                                directory.to_path_buf(),
-                                Arc::new(RuffSettings::new(resolved, Arc::clone(&transformer))),
-                            );
-                            break;
-                        }
-                        error => {
-                            tracing::error!(
-                                "{:#}",
-                                error
-                                    .with_context(|| {
-                                        format!(
-                                            "Failed to resolve settings for {}",
-                                            pyproject.display()
-                                        )
-                                    })
-                                    .unwrap_err()
-                            );
-                            has_error = true;
-                            continue;
-                        }
-                    }
-                }
-                Ok(None) => continue,
-                Err(err) => {
-                    tracing::error!("{err:#}");
-                    has_error = true;
-                    continue;
+        // Resolve the nearest usable ancestor. In single-file mode, include the current
+        // directory here and skip the workspace walk (see #13770).
+        for directory in root.ancestors().skip(usize::from(!is_default_workspace)) {
+            if let Some(entry) = resolver.resolve(directory) {
+                respect_gitignore = entry
+                    .settings
+                    .as_ref()
+                    .map(|settings| settings.file_resolver.respect_gitignore);
+                scoped.insert(directory.to_path_buf(), entry);
+                if respect_gitignore.is_some() {
+                    break;
                 }
             }
         }
 
         let fallback = Arc::new(RuffSettings::fallback_with_transformer(&transformer, root));
-
-        // If this is the default workspace, the server is running in single-file mode. What this
-        // means is that the user opened a file directly (not the folder) in the editor and the
-        // server didn't receive a workspace folder during initialization. In this case, we default
-        // to the current working directory and skip walking the workspace directory tree for any
-        // settings.
-        //
-        // Refer to https://github.com/astral-sh/ruff/pull/13770 to understand what this behavior
-        // means for different editors.
-        if is_default_workspace {
-            if has_error {
-                client.show_error_message(format!(
-                    "Error while resolving settings from workspace {}. Please refer to the logs for more details.",
-                    root.display()
-                ));
-            }
-
-            return RuffSettingsIndex { index, fallback };
+        if !is_default_workspace {
+            scoped = resolver.walk(
+                root,
+                scoped,
+                &fallback,
+                respect_gitignore.unwrap_or(fallback.file_resolver.respect_gitignore),
+            );
         }
 
-        // Add any settings within the workspace itself
+        // Log each failure, but show at most one popup per workspace scan and only when a
+        // configuration path fails that was not already invalid on the preceding scan.
+        if previous.map_or(!scoped.invalid_configs.is_empty(), |previous| {
+            !scoped.invalid_configs.is_subset(&previous.invalid_configs)
+        }) {
+            client.show_error_message(format_args!(
+                "Error while resolving settings from workspace {}. Please refer to the logs for more details.",
+                root.display()
+            ));
+        }
+
+        Self {
+            scoped,
+            fallback,
+            is_default_workspace,
+        }
+    }
+
+    pub(super) fn get(&self, document_path: &Path) -> Arc<RuffSettings> {
+        self.scoped
+            .by_directory
+            .range(..document_path.to_path_buf())
+            .rfind(|(path, _)| document_path.starts_with(path))
+            .map(|(_, settings)| settings)
+            .unwrap_or(&self.fallback)
+            .clone()
+    }
+
+    pub(super) fn fallback(&self) -> Arc<RuffSettings> {
+        self.fallback.clone()
+    }
+
+    /// Returns an iterator over the paths to the configuration files in the index.
+    pub(crate) fn config_file_paths(&self) -> impl Iterator<Item = &Path> {
+        self.scoped
+            .by_directory
+            .values()
+            .filter_map(|settings| settings.path())
+    }
+}
+
+impl WorkspaceSettingsResolver<'_> {
+    fn resolve(&self, directory: &Path) -> Option<DirectorySettings> {
+        let path = match settings_toml(directory) {
+            Ok(Some(path)) => path,
+            Ok(None) => return None,
+            // Discovery can fail when checking whether a pyproject.toml enables Ruff.
+            Err(error) => {
+                return Some(self.invalid(directory, directory.join("pyproject.toml"), &error));
+            }
+        };
+        let project = resolve_scoped_settings(
+            &path,
+            self.transformer.as_ref(),
+            ConfigurationOrigin::Ancestor,
+            Some(&self.cache),
+        );
+        Some(match project {
+            Ok(project) => {
+                tracing::debug!("Loaded settings from: `{}`", path.display());
+                DirectorySettings {
+                    settings: Some(Arc::new(RuffSettings::new(
+                        project,
+                        Arc::clone(self.transformer),
+                    ))),
+                    invalid_config: None,
+                }
+            }
+            Err(error) => {
+                let error =
+                    error.context(format!("Failed to resolve settings for {}", path.display()));
+                self.invalid(directory, path, &error)
+            }
+        })
+    }
+
+    fn invalid(&self, directory: &Path, path: PathBuf, error: &anyhow::Error) -> DirectorySettings {
+        tracing::error!("{error:#}");
+        // The active configuration may have changed (e.g. a new .ruff.toml taking priority).
+        // Keep the directory's previous settings only if their source has not been deleted.
+        let settings = self
+            .previous
+            .and_then(|previous| previous.by_directory.get(directory))
+            .filter(|settings| {
+                settings
+                    .path()
+                    .is_some_and(|previous_path| previous_path == path || previous_path.is_file())
+            })
+            .cloned();
+        DirectorySettings {
+            settings,
+            invalid_config: Some(path),
+        }
+    }
+
+    fn walk(
+        &self,
+        root: &Path,
+        scoped: ScopedSettings,
+        fallback: &Arc<RuffSettings>,
+        respect_gitignore: bool,
+    ) -> ScopedSettings {
         let mut builder = WalkBuilder::new(root);
         if let Ok(cwd) = std::env::current_dir() {
             builder.current_dir(cwd);
         }
 
-        builder.standard_filters(
-            respect_gitignore.unwrap_or_else(|| fallback.file_resolver.respect_gitignore),
-        );
+        builder.standard_filters(respect_gitignore);
         builder.hidden(false);
         builder.threads(
             std::thread::available_parallelism()
@@ -293,8 +405,7 @@ impl RuffSettingsIndex {
         );
         let walker = builder.build_parallel();
 
-        let index = std::sync::RwLock::new(index);
-        let has_error = AtomicBool::new(has_error);
+        let scoped = RwLock::new(scoped);
 
         walker.run(|| {
             Box::new(|result| {
@@ -318,9 +429,10 @@ impl RuffSettingsIndex {
                 if depth > 0
                     && let Some(file_name) = directory.file_name()
                 {
-                    let settings = index
+                    let settings = scoped
                         .read()
                         .unwrap()
+                        .by_directory
                         .range(..directory.clone())
                         .rfind(|(path, _)| directory.starts_with(path))
                         .map(|(_, settings)| settings.clone())
@@ -342,81 +454,15 @@ impl RuffSettingsIndex {
                     }
                 }
 
-                match settings_toml(&directory) {
-                    Ok(Some(pyproject)) => {
-                        match ruff_workspace::resolver::resolve_scoped_settings(
-                            &pyproject,
-                            transformer.as_ref(),
-                            ConfigurationOrigin::Ancestor,
-                            Some(&configuration_cache),
-                        ) {
-                            Ok(settings) => {
-                                tracing::debug!(
-                                    "Loaded settings from: `{}` for `{}`",
-                                    pyproject.display(),
-                                    directory.display()
-                                );
-                                index.write().unwrap().insert(
-                                    directory,
-                                    Arc::new(RuffSettings::new(settings, Arc::clone(&transformer))),
-                                );
-                            }
-                            error => {
-                                tracing::error!(
-                                    "{:#}",
-                                    error
-                                        .with_context(|| {
-                                            format!(
-                                                "Failed to resolve settings for {}",
-                                                pyproject.display()
-                                            )
-                                        })
-                                        .unwrap_err()
-                                );
-                                has_error.store(true, Ordering::Relaxed);
-                            }
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(err) => {
-                        tracing::error!("{err:#}");
-                        has_error.store(true, Ordering::Relaxed);
-                    }
+                if let Some(entry) = self.resolve(&directory) {
+                    scoped.write().unwrap().insert(directory, entry);
                 }
 
                 WalkState::Continue
             })
         });
 
-        if has_error.load(Ordering::Relaxed) {
-            client.show_error_message(format!(
-                "Error while resolving settings from workspace {}. Please refer to the logs for more details.",
-                root.display()
-            ));
-        }
-
-        RuffSettingsIndex {
-            index: index.into_inner().unwrap(),
-            fallback,
-        }
-    }
-
-    pub(super) fn get(&self, document_path: &Path) -> Arc<RuffSettings> {
-        self.index
-            .range(..document_path.to_path_buf())
-            .rfind(|(path, _)| document_path.starts_with(path))
-            .map(|(_, settings)| settings)
-            .unwrap_or_else(|| &self.fallback)
-            .clone()
-    }
-
-    pub(super) fn fallback(&self) -> Arc<RuffSettings> {
-        self.fallback.clone()
-    }
-
-    /// Returns an iterator over the paths to the configuration files in the index.
-    pub(crate) fn config_file_paths(&self) -> impl Iterator<Item = &Path> {
-        self.index.values().filter_map(|settings| settings.path())
+        scoped.into_inner().unwrap()
     }
 }
 
@@ -547,6 +593,7 @@ fn open_configuration_file(config_path: &Path) -> crate::Result<Configuration> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
 
     use ruff_linter::UnresolvedRuleSelector;
     use ruff_linter::line_width::LineLength;
@@ -556,6 +603,32 @@ mod tests {
     use ruff_workspace::options::Options;
 
     use super::*;
+
+    #[test]
+    fn config_reload_in_single_file_mode_still_skips_nested_configs() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let child = root.join("child");
+        fs::create_dir(&child)?;
+        fs::write(root.join("ruff.toml"), "line-length = 100\n")?;
+        fs::write(child.join("ruff.toml"), "line-length = 120\n")?;
+
+        let (loop_sender, _loop_receiver) = crossbeam::channel::unbounded();
+        let (client_sender, client_receiver) = crossbeam::channel::unbounded();
+        let client = Client::new(loop_sender, client_sender);
+        let editor_settings = EditorSettings::default();
+        let mut index = RuffSettingsIndex::new(&client, root, &editor_settings, true);
+        let document = child.join("test.py");
+        assert_eq!(index.get(&document).formatter.line_width.value(), 100);
+        assert!(client_receiver.is_empty());
+
+        fs::write(root.join("ruff.toml"), "line-length = [")?;
+        index.reload(&client, root, &editor_settings);
+        assert_eq!(index.get(&document).formatter.line_width.value(), 100);
+        assert_eq!(client_receiver.len(), 1);
+
+        Ok(())
+    }
 
     #[test]
     fn server_preview_overrides_filesystem_first() {

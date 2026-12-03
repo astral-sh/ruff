@@ -479,13 +479,7 @@ impl TestServer {
             if retry_count > 0 {
                 tracing::info!("Retrying to receive `{}` notification", N::METHOD);
             }
-            let notification = self
-                .notifications
-                .iter()
-                .position(|notification| N::METHOD.as_str() == notification.method)
-                .and_then(|index| self.notifications.remove(index));
-            if let Some(notification) = notification {
-                let params = serde_json::from_value(notification.params)?;
+            if let Some(params) = self.take_notification::<N>()? {
                 return Ok(params);
             }
 
@@ -493,6 +487,16 @@ impl TestServer {
         }
 
         Err(ServerMessageError::Timeout)
+    }
+
+    /// Take a notification that has already been received, without waiting for another message.
+    fn take_notification<N: Notification>(&mut self) -> serde_json::Result<Option<N::Params>> {
+        self.notifications
+            .iter()
+            .position(|notification| N::METHOD.as_str() == notification.method)
+            .and_then(|index| self.notifications.remove(index))
+            .map(|notification| serde_json::from_value(notification.params))
+            .transpose()
     }
 
     /// Collects `N` publish diagnostic notifications into a map, indexed by the document uri.
@@ -672,7 +676,6 @@ impl TestServer {
         self.test_context.root().join(path)
     }
 
-    #[expect(dead_code)]
     pub(crate) fn write_file(
         &self,
         path: impl AsRef<Path>,
@@ -747,7 +750,6 @@ impl TestServer {
     }
 
     /// Send a `workspace/didChangeWatchedFiles` notification with the given file events
-    #[expect(dead_code)]
     pub(crate) fn did_change_watched_files(&mut self, events: Vec<FileEvent>) {
         let params = DidChangeWatchedFilesParams { changes: events };
         self.send_notification::<DidChangeWatchedFilesNotification>(params);
@@ -1014,7 +1016,6 @@ impl TestServerBuilder {
     }
 
     /// Set the initial client options for the test server
-    #[expect(dead_code)]
     pub(crate) fn with_initialization_options(mut self, options: serde_json::Value) -> Self {
         self.initialization_options = Some(options);
         self

@@ -9,7 +9,7 @@ use lsp_types::{FileEvent, Uri};
 use ruff_db::diagnostic::Diagnostic;
 use ruff_workspace::Settings;
 use ruff_workspace::script::Script;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use thiserror::Error;
 
 pub(crate) use ruff_settings::RuffSettings;
@@ -255,7 +255,7 @@ impl Index {
         Some(controller.make_ref(cell_uri, uri, document_settings))
     }
 
-    /// Reload the settings for all the workspace folders that contain the changed files.
+    /// Reload settings for workspaces containing changed files or inheriting from their directory.
     ///
     /// This method avoids re-indexing the same workspace multiple times if multiple files
     /// belonging to the same workspace have been changed.
@@ -265,37 +265,21 @@ impl Index {
     ///
     /// [`try_register_capabilities`]: crate::server::Server::try_register_capabilities
     pub(super) fn reload_settings(&mut self, changes: &[FileEvent], client: &Client) {
-        let mut indexed = FxHashSet::default();
+        let changed_paths: Vec<_> = changes
+            .iter()
+            .filter_map(|change| change.uri.to_file_path().ok())
+            .collect();
 
-        for change in changes {
-            let Ok(changed_path) = change.uri.to_file_path() else {
-                // Files that don't map to a path can't be a workspace configuration file.
-                return;
-            };
-
-            let Some(enclosing_folder) = changed_path.parent() else {
-                return;
-            };
-
-            for (root, settings) in self
-                .settings
-                .range_mut(..=enclosing_folder.to_path_buf())
-                .rev()
+        for (root, settings) in self.settings.iter_mut() {
+            if changed_paths
+                .iter()
+                .filter_map(|path| path.parent())
+                .any(|directory| directory.starts_with(root) || root.starts_with(directory))
             {
-                if !enclosing_folder.starts_with(root) {
-                    break;
-                }
-
-                if indexed.contains(root) {
-                    continue;
-                }
-                indexed.insert(root.clone());
-
-                settings.ruff_settings = ruff_settings::RuffSettingsIndex::new(
+                settings.ruff_settings.reload(
                     client,
                     root,
                     settings.client_settings.editor_settings(),
-                    false,
                 );
             }
         }

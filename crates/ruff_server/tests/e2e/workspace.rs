@@ -1,5 +1,11 @@
+use std::fs;
+
 use anyhow::{Context, Result};
 use insta::{assert_json_snapshot, assert_snapshot};
+use lsp_types::{
+    FileChangeType, FileEvent, MessageType, PublishDiagnosticsNotification, ShowMessageNotification,
+};
+use serde_json::json;
 
 use crate::{TestServer, TestServerBuilder};
 
@@ -220,6 +226,253 @@ fn single_file_mode_does_not_index_nested_configuration() -> Result<()> {
         @r#"value = "hello""#
     );
 
+    Ok(())
+}
+
+const QUOTE_SOURCE: &str = "value= ['a',\"b\"]\n";
+const SINGLE_QUOTES: &str = "value = ['a', 'b']";
+const DOUBLE_QUOTES: &str = "value = [\"a\", \"b\"]";
+const PRESERVE_QUOTES: &str = "value = ['a', \"b\"]";
+
+#[test]
+fn config_reload_keeps_last_valid_settings_until_recovery_or_deletion() -> Result<()> {
+    let mut server = config_reload_builder()?
+        .with_workspace(".")?
+        .with_file(
+            "pyproject.toml",
+            "[tool.ruff.format]\nquote-style = 'single'\n",
+        )?
+        .build();
+    server.open_text_document("test.py", QUOTE_SOURCE, 1);
+    assert_config_reload(&mut server, "test.py", SINGLE_QUOTES, 0)?;
+
+    save_config(
+        &mut server,
+        "pyproject.toml",
+        "[tool.ruff",
+        FileChangeType::Changed,
+    )?;
+    assert_config_reload(&mut server, "test.py", SINGLE_QUOTES, 1)?;
+
+    save_config(
+        &mut server,
+        "pyproject.toml",
+        "[tool.ruff.format",
+        FileChangeType::Changed,
+    )?;
+    assert_config_reload(&mut server, "test.py", SINGLE_QUOTES, 0)?;
+
+    save_config(
+        &mut server,
+        "pyproject.toml",
+        "[tool.ruff.format]\nquote-style = 'preserve'\n",
+        FileChangeType::Changed,
+    )?;
+    assert_config_reload(&mut server, "test.py", PRESERVE_QUOTES, 0)?;
+
+    // This file parses but its configuration fails to resolve.
+    save_config(
+        &mut server,
+        "pyproject.toml",
+        "[tool.ruff]\nextend = 'missing.toml'\n",
+        FileChangeType::Changed,
+    )?;
+    assert_config_reload(&mut server, "test.py", PRESERVE_QUOTES, 1)?;
+
+    delete_config(&mut server, "pyproject.toml")?;
+    assert_config_reload(&mut server, "test.py", DOUBLE_QUOTES, 0)?;
+
+    Ok(())
+}
+
+#[test]
+fn config_reload_deduplicates_initial_error_until_deleted() -> Result<()> {
+    let mut server = config_reload_builder()?
+        .with_workspace(".")?
+        .with_file("pyproject.toml", "[tool.ruff")?
+        .build();
+    server.open_text_document("test.py", QUOTE_SOURCE, 1);
+    assert_config_reload(&mut server, "test.py", DOUBLE_QUOTES, 1)?;
+
+    save_config(
+        &mut server,
+        "pyproject.toml",
+        "[tool.ruff.format",
+        FileChangeType::Changed,
+    )?;
+    assert_config_reload(&mut server, "test.py", DOUBLE_QUOTES, 0)?;
+
+    delete_config(&mut server, "pyproject.toml")?;
+    assert_config_reload(&mut server, "test.py", DOUBLE_QUOTES, 0)?;
+
+    save_config(
+        &mut server,
+        "pyproject.toml",
+        "[tool.ruff",
+        FileChangeType::Created,
+    )?;
+    assert_config_reload(&mut server, "test.py", DOUBLE_QUOTES, 1)?;
+
+    Ok(())
+}
+
+#[test]
+fn config_reload_updates_other_directories_while_a_child_is_invalid() -> Result<()> {
+    let mut server = config_reload_builder()?
+        .with_workspace(".")?
+        .with_file("ruff.toml", "[format]\nquote-style = 'preserve'\n")?
+        .with_file("child/ruff.toml", "[format]\nquote-style = 'single'\n")?
+        .build();
+    server.open_text_document("test.py", QUOTE_SOURCE, 1);
+    server.open_text_document("child/test.py", QUOTE_SOURCE, 1);
+    assert_config_reload(&mut server, "test.py", PRESERVE_QUOTES, 0)?;
+    assert_config_reload(&mut server, "child/test.py", SINGLE_QUOTES, 0)?;
+
+    save_config(
+        &mut server,
+        "child/ruff.toml",
+        "[format",
+        FileChangeType::Changed,
+    )?;
+    assert_config_reload(&mut server, "child/test.py", SINGLE_QUOTES, 1)?;
+    assert_config_reload(&mut server, "test.py", PRESERVE_QUOTES, 0)?;
+
+    save_config(
+        &mut server,
+        "ruff.toml",
+        "[format]\nquote-style = 'double'\n",
+        FileChangeType::Changed,
+    )?;
+    assert_config_reload(&mut server, "test.py", DOUBLE_QUOTES, 0)?;
+    assert_config_reload(&mut server, "child/test.py", SINGLE_QUOTES, 0)?;
+
+    save_config(&mut server, "ruff.toml", "[format", FileChangeType::Changed)?;
+    assert_config_reload(&mut server, "test.py", DOUBLE_QUOTES, 1)?;
+    assert_config_reload(&mut server, "child/test.py", SINGLE_QUOTES, 0)?;
+
+    save_config(
+        &mut server,
+        "new-child/ruff.toml",
+        "[format]\nquote-style = 'preserve'\n",
+        FileChangeType::Created,
+    )?;
+    server.open_text_document("new-child/test.py", QUOTE_SOURCE, 1);
+    assert_config_reload(&mut server, "new-child/test.py", PRESERVE_QUOTES, 0)?;
+
+    // Deleting a valid child configuration exposes the retained parent settings.
+    delete_config(&mut server, "new-child/ruff.toml")?;
+    assert_config_reload(&mut server, "new-child/test.py", DOUBLE_QUOTES, 0)?;
+
+    Ok(())
+}
+
+#[test]
+fn config_reload_retains_ancestor_until_removed() -> Result<()> {
+    let mut server = config_reload_builder()?
+        .with_workspace("child")?
+        .with_file("ruff.toml", "[format]\nquote-style = 'single'\n")?
+        .build();
+    server.open_text_document("child/test.py", QUOTE_SOURCE, 1);
+    assert_config_reload(&mut server, "child/test.py", SINGLE_QUOTES, 0)?;
+
+    save_config(&mut server, "ruff.toml", "[format", FileChangeType::Changed)?;
+    assert_config_reload(&mut server, "child/test.py", SINGLE_QUOTES, 1)?;
+
+    delete_config(&mut server, "ruff.toml")?;
+    assert_config_reload(&mut server, "child/test.py", DOUBLE_QUOTES, 0)?;
+
+    Ok(())
+}
+
+#[test]
+fn config_reload_drops_deleted_settings_when_a_replacement_is_invalid() -> Result<()> {
+    let mut server = config_reload_builder()?
+        .with_workspace(".")?
+        .with_file("ruff.toml", "[format]\nquote-style = 'single'\n")?
+        .build();
+    server.open_text_document("test.py", QUOTE_SOURCE, 1);
+    assert_config_reload(&mut server, "test.py", SINGLE_QUOTES, 0)?;
+
+    server.write_file(".ruff.toml", "[format")?;
+    server.did_change_watched_files(vec![
+        FileEvent {
+            uri: "untitled:pyproject.toml".parse()?,
+            kind: FileChangeType::Changed,
+        },
+        FileEvent {
+            uri: server.file_uri(".ruff.toml"),
+            kind: FileChangeType::Created,
+        },
+    ]);
+    assert_config_reload(&mut server, "test.py", SINGLE_QUOTES, 1)?;
+
+    delete_config(&mut server, "ruff.toml")?;
+    assert_config_reload(&mut server, "test.py", DOUBLE_QUOTES, 0)?;
+
+    Ok(())
+}
+
+fn config_reload_builder() -> Result<TestServerBuilder> {
+    // Pin the fallback quote style and keep reload diagnostics empty.
+    Ok(
+        TestServerBuilder::new()?.with_initialization_options(json!({
+            "configuration": {"format": {"quote-style": "double"}},
+            "configurationPreference": "filesystemFirst",
+            "lint": {"enable": false},
+        })),
+    )
+}
+
+fn save_config(
+    server: &mut TestServer,
+    path: &str,
+    contents: &str,
+    kind: FileChangeType,
+) -> Result<()> {
+    server.write_file(path, contents)?;
+    server.did_change_watched_files(vec![FileEvent {
+        uri: server.file_uri(path),
+        kind,
+    }]);
+    Ok(())
+}
+
+fn delete_config(server: &mut TestServer, path: &str) -> Result<()> {
+    fs::remove_file(server.file_path(path))?;
+    server.did_change_watched_files(vec![FileEvent {
+        uri: server.file_uri(path),
+        kind: FileChangeType::Deleted,
+    }]);
+    Ok(())
+}
+
+#[track_caller]
+fn assert_config_reload(
+    server: &mut TestServer,
+    path: &str,
+    expected: &str,
+    errors: usize,
+) -> Result<()> {
+    // The formatting response arrives after the synchronous reload and any popup from it.
+    let edits = server
+        .format_request(path)
+        .context("Expected formatting edits")?;
+    assert_eq!(edits.len(), 1, "{path}");
+    while let Some(params) = server.take_notification::<PublishDiagnosticsNotification>()? {
+        assert!(params.diagnostics.is_empty());
+    }
+    let mut messages = Vec::new();
+    while let Some(message) = server.take_notification::<ShowMessageNotification>()? {
+        assert_eq!(message.kind, MessageType::Error);
+        assert!(
+            message
+                .message
+                .starts_with("Error while resolving settings")
+        );
+        messages.push(message);
+    }
+    assert_eq!(messages.len(), errors, "{messages:?}");
+    assert_eq!(edits[0].new_text.trim_end(), expected, "{path}");
     Ok(())
 }
 
