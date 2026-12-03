@@ -547,6 +547,41 @@ impl<'db> AtomicConstraint<'db> {
         )
     }
 
+    /// The variables that receive a candidate bound from this atom, in builder order.
+    /// Only the atom and the inference context matter, even if the atom was derived.
+    pub(super) fn candidate_subjects(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
+        inferable: TypeVarSet<'db>,
+        policy: UnspecializedTypeVarPolicy,
+    ) -> [Option<BoundTypeVarInstance<'db>>; 2] {
+        let include = |typevar, bound| {
+            self.provides_candidate_bound(db, env, Some(bound), policy)
+                .then_some(typevar)
+        };
+        let (left, right) = match self.operands() {
+            ConstraintOperands::Concrete(typevar, bound) => {
+                return if typevar.is_inferable(db, inferable) {
+                    [include(typevar, bound), None]
+                } else {
+                    [None, None]
+                };
+            }
+            ConstraintOperands::TypeVarRange(bound) => (bound.left, bound.right),
+            ConstraintOperands::TypeVarEquivalence(bound) => bound.in_builder(db, storage),
+        };
+        if left.is_inferable(db, inferable) || right.is_inferable(db, inferable) {
+            [
+                include(left, Type::TypeVar(right)),
+                include(right, Type::TypeVar(left)),
+            ]
+        } else {
+            [None, None]
+        }
+    }
+
     /// The variables that receive bounds from this constraint.
     pub(super) fn subjects(self) -> impl Iterator<Item = BoundTypeVarInstance<'db>> {
         let (first, second) = match self.operands() {
@@ -604,7 +639,7 @@ impl<'db> AtomicConstraint<'db> {
         }
     }
 
-    pub(super) fn operands(self) -> ConstraintOperands<'db> {
+    fn operands(self) -> ConstraintOperands<'db> {
         match self {
             Self::ConcreteLower(this) => ConstraintOperands::Concrete(this.typevar, this.bound),
             Self::ConcreteUpper(this) => ConstraintOperands::Concrete(this.typevar, this.bound),
@@ -645,7 +680,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 }
 
-pub(super) enum ConstraintOperands<'db> {
+enum ConstraintOperands<'db> {
     Concrete(BoundTypeVarInstance<'db>, Type<'db>),
     TypeVarRange(TypeVarRangeBound<'db>),
     TypeVarEquivalence(TypeVarEquivalenceBound<'db>),

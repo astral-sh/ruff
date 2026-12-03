@@ -11,8 +11,8 @@ use crate::types::constraints::paths::PathAssignments;
 use crate::types::constraints::sequents::SequentMap;
 use crate::types::constraints::support::Support;
 use crate::types::constraints::variables::{
-    AtomicConstraint, ConcreteEquivalenceBound, Constraint, ConstraintOperands,
-    ConstraintProvenance, UnsatisfiableBound, UnspecializedTypeVarPolicy,
+    AtomicConstraint, ConcreteEquivalenceBound, Constraint, ConstraintProvenance,
+    UnsatisfiableBound, UnspecializedTypeVarPolicy,
 };
 use crate::types::constraints::{
     ALWAYS_FALSE, ALWAYS_TRUE, Assignment, AtomicConstraintId, BoundedSolutionLimits,
@@ -92,6 +92,10 @@ pub(super) struct SolutionWalker<'db, 'budget> {
 
     declared_constraint_solutions: FxHashMap<BoundTypeVarIdentity<'db>, Type<'db>>,
 
+    /// Different paths often share atoms. Cache only facts that are independent
+    /// of the path, and compute them lazily so pruned paths do no extra work.
+    candidate_subjects: FxHashMap<AtomicConstraintId, [Option<BoundTypeVarInstance<'db>>; 2]>,
+
     /// Nodes that we have already explored. We can't cache this only on the node ID, since the
     /// constraints that are in scope when we encounter the node can affect how we interpret its
     /// downstream edges. Even assignments to variables absent from the remaining subtree
@@ -146,6 +150,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             remaining_valid: None,
             remaining_failed_paths: None,
             declared_constraint_solutions: FxHashMap::default(),
+            candidate_subjects: FxHashMap::default(),
             explored_nodes: FxHashSet::default(),
             node_is_satisfiable_on_path_cache: FxHashMap::default(),
             pending: Vec::default(),
@@ -167,6 +172,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         mut self,
         unspecialized_type_var_policy: UnspecializedTypeVarPolicy,
     ) -> Self {
+        self.candidate_subjects.clear();
         self.unspecialized_type_var_policy = unspecialized_type_var_policy;
         self
     }
@@ -174,7 +180,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     /// With every atom on this path false, the diagram reaches its false terminal.
     /// Add those assignments to the path and check whether they can hold together.
     fn has_all_negative_counterexample(
-        &self,
+        &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
@@ -1668,7 +1674,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     /// own right, since there are many other methods that assume that a path to `true` terminal
     /// indicates satisfiability.
     fn pending_candidate_solution<B: From<ProjectionError>>(
-        &self,
+        &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
@@ -1705,36 +1711,22 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         let mut mappings: FxIndexMap<BoundTypeVarInstance<'db>, CandidateTypeVarSolver<'db>> =
             FxIndexMap::default();
 
-        for (constraint, _) in typevars {
-            let constraint = storage.atomic_constraint_data(constraint);
-            let mut add_bound = |typevar, bound| {
-                if constraint.provides_candidate_bound(
+        for (id, _) in typevars {
+            let constraint = storage.atomic_constraint_data(id);
+            let subjects = self.candidate_subjects.entry(id).or_insert_with(|| {
+                constraint.candidate_subjects(
                     db,
                     env,
-                    Some(bound),
+                    storage,
+                    self.inferable,
                     self.unspecialized_type_var_policy,
-                ) {
-                    mappings
-                        .entry(typevar)
-                        .or_default()
-                        .add_constraint(db, typevar, constraint);
-                }
-            };
-
-            let (left, right) = match constraint.operands() {
-                ConstraintOperands::Concrete(typevar, bound) => {
-                    if typevar.is_inferable(db, self.inferable) {
-                        add_bound(typevar, bound);
-                    }
-                    continue;
-                }
-                ConstraintOperands::TypeVarRange(bound) => (bound.left, bound.right),
-                ConstraintOperands::TypeVarEquivalence(bound) => bound.in_builder(db, storage),
-            };
-
-            if left.is_inferable(db, self.inferable) || right.is_inferable(db, self.inferable) {
-                add_bound(left, Type::TypeVar(right));
-                add_bound(right, Type::TypeVar(left));
+                )
+            });
+            for typevar in subjects.iter().copied().flatten() {
+                mappings
+                    .entry(typevar)
+                    .or_default()
+                    .add_constraint(db, typevar, constraint);
             }
         }
 
