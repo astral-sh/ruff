@@ -2452,7 +2452,7 @@ the second argument matches the `int` element of its unpacked tuple. If that arg
 
 ```toml
 [environment]
-python-version = "3.11"
+python-version = "3.12"
 ```
 
 `overloaded.pyi`:
@@ -2470,10 +2470,61 @@ def f(*args: *tuple[str, object]) -> object: ...
 from typing import Any
 from overloaded import f
 
-def _(pair: tuple[str, int], value: Any) -> None:
+type Pair = tuple[str, int]
+
+def _(pair: tuple[str, int], alias: Pair, value: Any) -> None:
     reveal_type(f("a", 1))  # revealed: int
     reveal_type(f(*pair))  # revealed: int
+    reveal_type(f(*alias))  # revealed: int
     reveal_type(f("a", value))  # revealed: Unknown
+```
+
+### Unbounded homogeneous variadic annotations
+
+`*args: *tuple[object, ...]` accepts the same arguments as `*args: object`. The first overload of
+`f` therefore covers the call whenever `flag` is an integer, regardless of how many pairs are
+unpacked. If the annotation also requires fixed elements, the call must supply them.
+
+```toml
+[environment]
+python-version = "3.11"
+```
+
+`overloaded.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def f(*args: *tuple[object, ...], flag: int) -> int: ...
+@overload
+def f(*args: object, flag: object) -> object: ...
+@overload
+def bounded(*args: *tuple[int, *tuple[int, ...], int]) -> int: ...
+@overload
+def bounded(*args: object) -> object: ...
+@overload
+def with_head(head: int, /, *args: *tuple[int, ...]) -> int: ...
+@overload
+def with_head(*args: int) -> object: ...
+```
+
+```py
+from typing import Any
+from overloaded import bounded, f, with_head
+
+def _(pairs: tuple[tuple[int, int], ...], flag: Any) -> None:
+    reveal_type(f(*pairs, flag=1))  # revealed: int
+    reveal_type(f(*pairs, flag=flag))  # revealed: Unknown
+
+def _(ints: tuple[int, ...]) -> None:
+    reveal_type(bounded(1, *ints, 2))  # revealed: int
+    reveal_type(bounded(1, *ints))  # revealed: Unknown
+    reveal_type(bounded(*ints, 2))  # revealed: Unknown
+
+    # The unpack could be empty, so it cannot guarantee a required positional argument either.
+    reveal_type(with_head(*ints))  # revealed: Unknown
+    reveal_type(with_head(1, *ints))  # revealed: int
 ```
 
 ### Variable-length arguments matched to unpacked tuples

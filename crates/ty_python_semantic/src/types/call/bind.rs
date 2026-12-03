@@ -4652,9 +4652,8 @@ impl<'db> CallableBinding<'db> {
                             // `typing.Self` / `type[typing.Self]`
                             let parameter =
                                 &overload.signature.parameters()[matched_parameter.index];
-                            let uses_tuple_shape = parameter.has_starred_annotation()
-                                && matches!(argument, CallArgument::Variadic(variadic)
-                                    if !variadic.is_fixed_sequence(db, env));
+                            let uses_tuple_shape = matched_argument.requires_tuple_shape
+                                && parameter.has_starred_annotation();
                             let declared_type = if uses_tuple_shape {
                                 parameter.annotated_type()
                             } else {
@@ -5878,14 +5877,12 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         if !parameter.has_starred_annotation() {
             return;
         }
-        let Some(tuple) = parameter.annotated_type().exact_tuple_instance_spec(db) else {
-            return;
-        };
-
-        let maximum = tuple.len().maximum();
+        let tuple = parameter.annotated_type().exact_tuple_instance_spec(db);
+        let maximum = tuple.as_ref().and_then(|tuple| tuple.len().maximum());
         let mut argument_count = 0;
         let mut first_variable = None;
         let mut last_variable = None;
+        let mut variable_fills_required = false;
         let mut first_excess_argument_index = None;
 
         for (argument_index, argument) in self.argument_matches.iter().enumerate() {
@@ -5896,7 +5893,14 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
                 .find(|(index, _, _)| *index == argument_index);
 
             for (position, matched) in argument.parameters.iter().enumerate() {
+                let is_variable = variable_segment.is_some_and(|(_, prefix, suffix)| {
+                    position >= *prefix && position < match_count.saturating_sub(*suffix)
+                });
                 if matched.index != parameter_index {
+                    // The unpack might be too short to fill a required parameter before `*args`.
+                    if is_variable && !self.parameters[matched.index].has_default() {
+                        variable_fills_required = true;
+                    }
                     continue;
                 }
 
@@ -5904,9 +5908,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
                     first_excess_argument_index = self.get_argument_index(argument_index);
                 }
 
-                if variable_segment.is_some_and(|(_, prefix, suffix)| {
-                    position >= *prefix && position < match_count.saturating_sub(*suffix)
-                }) {
+                if is_variable {
                     if first_variable.is_none() {
                         first_variable = Some(argument_count);
                     }
@@ -5922,6 +5924,29 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
             .map_or(TupleLength::Fixed(argument_count), |(first, last)| {
                 TupleLength::Variable(first, argument_count.saturating_sub(last + 1))
             });
+
+        // An unpack of unknown length can be checked element by element if its variable
+        // part falls entirely within a homogeneous segment of the parameter. Otherwise,
+        // resizing can lose length or order information needed to distinguish overloads.
+        let requires_tuple_shape = match (argument_length, tuple.as_deref()) {
+            (TupleLength::Fixed(_), _) => false,
+            (TupleLength::Variable(prefix, suffix), Some(TupleSpec::Variable(formal))) => {
+                variable_fills_required
+                    || formal.variable().typevartuple().is_some()
+                    || prefix < formal.prefix_elements().len()
+                    || suffix < formal.suffix_elements().len()
+            }
+            (TupleLength::Variable(..), _) => true,
+        };
+        if requires_tuple_shape {
+            for &(index, _, _) in &self.variable_length_positional_arguments {
+                self.argument_matches[index].requires_tuple_shape = true;
+            }
+        }
+
+        let Some(tuple) = tuple else {
+            return;
+        };
 
         if !argument_length.is_variable() && argument_count < tuple.len().minimum() {
             missing.push(ParameterContext::new(parameter, parameter_index, false));
@@ -8946,6 +8971,9 @@ pub struct MatchedArgument<'db> {
     /// elements must have been successfully matched. (That means that this can be `false` while
     /// the `parameters` field is non-empty.)
     pub matched: bool,
+
+    /// Overload filtering needs the full starred parameter annotation for this unpack.
+    requires_tuple_shape: bool,
 }
 
 /// One parameter matched to an argument.
@@ -10162,6 +10190,7 @@ impl<'db> Binding<'db> {
                     provenance: InvalidArgumentTypeProvenance::Argument,
                 }],
                 matched: true,
+                requires_tuple_shape: false,
             })
             .collect();
         self.parameter_tys = vec![None; parameters.len()].into_boxed_slice();

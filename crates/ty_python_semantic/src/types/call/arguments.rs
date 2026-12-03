@@ -258,7 +258,7 @@ impl<'db> VariadicArgument<'db> {
         Some(Self::Type(CallArgumentTypes::new(Some(ty))))
     }
 
-    pub(super) fn is_fixed_sequence(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn is_fixed_sequence(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
         match self {
             Self::Type(_) => self
                 .source_type()
