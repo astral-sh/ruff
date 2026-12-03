@@ -46,7 +46,7 @@ pub enum KnownClass {
     VersionInfo, // sys._version_info
 
     // Fallback classes
-    NamedTupleFallback, // Also a tuple subclass
+    NamedTupleFallback,
     TypedDictFallback,
     ExtensionTypedDictFallback,
 
