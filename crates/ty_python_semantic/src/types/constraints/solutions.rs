@@ -268,7 +268,10 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         validations: &Validations<'db>,
         limits: &BoundedSolutionLimits,
     ) -> Option<(usize, usize)> {
-        if limits.remaining_paths == 0
+        let path_limit = limits
+            .remaining_paths
+            .min(self.remaining_valid.unwrap_or(usize::MAX));
+        if path_limit == 0
             || validations.upper_bounds.len() != 1
             || !validations.constrained.is_empty()
         {
@@ -302,8 +305,8 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 return None;
             }
             // The single upper bound produces at most one candidate per leaf. The walk must
-            // visit at least this many leaves before it can finish or exceed the path budget.
-            paths = paths.saturating_mul(2).min(limits.remaining_paths);
+            // visit at least this many leaves to satisfy the request or exhaust the path budget.
+            paths = paths.saturating_mul(2).min(path_limit);
             atoms.extend([
                 first.constraint.as_atomic(storage)?,
                 second.constraint.as_atomic(storage)?,
