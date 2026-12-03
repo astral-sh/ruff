@@ -1,7 +1,7 @@
 # `flake8-bandit`
 
-Regression tests for <https://github.com/astral-sh/ruff/issues/27631>. Keyword command arguments are
-checked, as well as positional arguments. `*args` is also treated as untrusted.
+Subprocess checks recognize positional and keyword command arguments. The regressions for
+<https://github.com/astral-sh/ruff/issues/27631> also treat `*args` as untrusted.
 
 ## `subprocess-popen-with-shell-equals-true` (`S602`)
 
@@ -16,7 +16,8 @@ from subprocess import Popen, call, check_call, check_output, run
 Popen(args="true", shell=True)  # error: [subprocess-popen-with-shell-equals-true]
 call(args="true", shell=True)  # error: [subprocess-popen-with-shell-equals-true]
 check_call(args="true", shell=True)  # error: [subprocess-popen-with-shell-equals-true]
-check_output(args="true", shell=True)  # error: [subprocess-popen-with-shell-equals-true]
+# error: [subprocess-popen-with-shell-equals-true]
+check_output(args="true", shell=True)
 run(args="true", shell=True)  # error: [subprocess-popen-with-shell-equals-true]
 
 var_string = "true"
@@ -74,4 +75,113 @@ select = ["S609"]
 import subprocess
 
 subprocess.Popen(args="chmod -R 777 *", shell=True)  # error: [unix-command-wildcard-injection]
+```
+
+## Shell-enabled subprocess calls
+
+```toml
+target-version = "py315"
+lint.select = ["S602"]
+```
+
+Calls to the supported subprocess wrappers with `shell=True` are reported even for literal commands.
+
+```py
+from subprocess import Popen, call, check_call, check_output, run
+
+# Check different Popen wrappers are checked.
+# snapshot: subprocess-popen-with-shell-equals-true
+Popen("true", shell=True)
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with `shell=True` seems safe, but may be changed in the future; consider rewriting without `shell`"
+call("true", shell=True)
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with `shell=True` seems safe, but may be changed in the future; consider rewriting without `shell`"
+check_call("true", shell=True)
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with `shell=True` seems safe, but may be changed in the future; consider rewriting without `shell`"
+check_output("true", shell=True)
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with `shell=True` seems safe, but may be changed in the future; consider rewriting without `shell`"
+run("true", shell=True)
+```
+
+```snapshot
+error[S602]: `subprocess` call with `shell=True` seems safe, but may be changed in the future; consider rewriting without `shell`
+ --> src/mdtest_snippet.py:5:1
+  |
+5 | Popen("true", shell=True)
+  | ^^^^^
+```
+
+Other known-truthy shell values receive a separate message.
+
+```py
+# snapshot: subprocess-popen-with-shell-equals-true
+Popen("true", shell=1)
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with truthy `shell` seems safe, but may be changed in the future; consider rewriting without `shell`"
+Popen("true", shell=[1])
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with truthy `shell` seems safe, but may be changed in the future; consider rewriting without `shell`"
+Popen("true", shell={1: 1})
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with truthy `shell` seems safe, but may be changed in the future; consider rewriting without `shell`"
+Popen("true", shell=(1,))
+```
+
+```snapshot
+error[S602]: `subprocess` call with truthy `shell` seems safe, but may be changed in the future; consider rewriting without `shell`
+  --> src/mdtest_snippet.py:15:1
+   |
+15 | Popen("true", shell=1)
+   | ^^^^^
+```
+
+Commands supplied through variables or lists receive the stronger security warning.
+
+```py
+var_string = "true"
+# snapshot: subprocess-popen-with-shell-equals-true
+Popen(var_string, shell=True)
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with `shell=True` identified, security issue"
+Popen([var_string], shell=True)
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with `shell=True` identified, security issue"
+Popen([var_string, ""], shell=True)
+```
+
+```snapshot
+error[S602]: `subprocess` call with `shell=True` identified, security issue
+  --> src/mdtest_snippet.py:24:1
+   |
+24 | Popen(var_string, shell=True)
+   | ^^^^^
+```
+
+Empty or dynamically merged dictionary displays are not known to be truthy.
+
+```py
+Popen("true", shell={**{}})
+Popen("true", shell={**{**{}}})
+
+
+# Check pattern with merged defaults/configs
+class ShellConfig:
+    def __init__(self):
+        self.shell_defaults = {}
+
+    def fetch_shell_config(self, username):
+        return {}
+
+    def run(self, username):
+        Popen(
+            "true", shell={**self.shell_defaults, **self.fetch_shell_config(username)}
+        )
+```
+
+Generators, lambdas, and nonempty f-strings are known to be truthy.
+
+```py
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with truthy `shell` seems safe, but may be changed in the future; consider rewriting without `shell`"
+Popen("true", shell=(i for i in ()))
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with truthy `shell` seems safe, but may be changed in the future; consider rewriting without `shell`"
+Popen("true", shell=lambda: 0)
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with truthy `shell` seems safe, but may be changed in the future; consider rewriting without `shell`"
+Popen("true", shell=f"{b''}")
+x = 1
+# error: [subprocess-popen-with-shell-equals-true] "`subprocess` call with truthy `shell` seems safe, but may be changed in the future; consider rewriting without `shell`"
+Popen("true", shell=f"{x=}")
 ```
