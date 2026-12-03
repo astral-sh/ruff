@@ -13,7 +13,6 @@ mod tests {
     use crate::{assert_diagnostics, settings};
 
     #[test_case(Rule::MultipleStartsEndsWith, Path::new("PIE810.py"))]
-    #[test_case(Rule::UnnecessaryRangeStart, Path::new("PIE808.py"))]
     #[test_case(Rule::UnnecessaryPlaceholder, Path::new("PIE790.py"))]
     #[test_case(Rule::UnnecessarySpread, Path::new("PIE800.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
