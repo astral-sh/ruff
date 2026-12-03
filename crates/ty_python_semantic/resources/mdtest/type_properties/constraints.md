@@ -1687,8 +1687,19 @@ def choices[T: (int, str)]() -> None:
 
 ### Excluding a consequence of a declared bound
 
-Since `list` is invariant, `list[A] ≤ X ≤ list[int]` implies `A = int`. Excluding that solution
-makes the path impossible.
+This example lets us test contradictions involving constraints with different provenances.
+
+We end up with the overall constraint set `list[A] ≤ X ∧ X ≤ list[int] ∧ A ≠ int`. The constraints
+have different provenances: `X ≤ list[int]` is a _validity_ constraint, since it comes from a
+declared upper bound. The other two are _inferred_ constraints.
+
+When solving, transitivity tells us that `list[A] ≤ list[int]`; that, plus `list` being invariant
+lets us derive a fourth constraint, `A = int`. Its provenance records that it was derived from an
+inferred constraint and a validity constraint.
+
+This gives us two contradictory constraints, `A = int` and `A ≠ int`, which have different
+provenances. We must be able to detect that contradiction, and report that there are no solutions,
+even with those differing provenances.
 
 ```py
 from ty_extensions._internal import ConstraintSet
