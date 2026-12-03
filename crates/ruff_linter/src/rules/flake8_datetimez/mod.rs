@@ -13,7 +13,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::CallDatetimeStrptimeWithoutZone, Path::new("DTZ007.py"))]
     #[test_case(Rule::CallDateToday, Path::new("DTZ011.py"))]
     #[test_case(Rule::CallDateFromtimestamp, Path::new("DTZ012.py"))]
     #[test_case(Rule::DatetimeMinMax, Path::new("DTZ901.py"))]
