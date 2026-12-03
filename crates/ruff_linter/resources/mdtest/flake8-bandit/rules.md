@@ -74,7 +74,8 @@ select = ["S609"]
 ```py
 import subprocess
 
-subprocess.Popen(args="chmod -R 777 *", shell=True)  # error: [unix-command-wildcard-injection]
+# error: [unix-command-wildcard-injection]
+subprocess.Popen(args="chmod -R 777 *", shell=True)
 ```
 
 ## Shell-enabled subprocess calls
@@ -406,4 +407,62 @@ error[S607]: Starting a process with a partial executable path
    |
 68 | subprocess.run(("echo", "foo"))
    |                ^^^^^^^^^^^^^^^
+```
+
+## Wildcard command arguments
+
+```toml
+target-version = "py315"
+lint.select = ["S609"]
+```
+
+A wildcard in an argument to a recognized shell command is reported for string and list command
+forms.
+
+```py
+import os
+import subprocess
+
+# snapshot: unix-command-wildcard-injection
+os.popen("chmod +w foo*")
+# error: [unix-command-wildcard-injection] "Possible wildcard injection in call due to `*` usage"
+subprocess.Popen("/bin/chown root: *", shell=True)
+# snapshot: unix-command-wildcard-injection
+subprocess.Popen(["/usr/local/bin/rsync", "*", "some_where:"], shell=True)
+subprocess.Popen("/usr/local/bin/rsync * no_injection_here:")
+# error: [unix-command-wildcard-injection] "Possible wildcard injection in call due to `*` usage"
+os.system("tar cf foo.tar bar/*")
+```
+
+```snapshot
+error[S609]: Possible wildcard injection in call due to `*` usage
+ --> src/mdtest_snippet.py:5:10
+  |
+5 | os.popen("chmod +w foo*")
+  |          ^^^^^^^^^^^^^^^
+
+
+error[S609]: Possible wildcard injection in call due to `*` usage
+ --> src/mdtest_snippet.py:9:18
+  |
+9 | subprocess.Popen(["/usr/local/bin/rsync", "*", "some_where:"], shell=True)
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Other known-truthy shell values are checked; empty dictionary displays are accepted.
+
+```py
+subprocess.Popen(["chmod", "+w", "*.py"], shell={**{}})
+subprocess.Popen(["chmod", "+w", "*.py"], shell={**{**{}}})
+
+# Additional truthiness cases for generator, lambda, and f-strings
+# error: [unix-command-wildcard-injection] "Possible wildcard injection in call due to `*` usage"
+subprocess.Popen("chmod +w foo*", shell=(i for i in ()))
+# error: [unix-command-wildcard-injection] "Possible wildcard injection in call due to `*` usage"
+subprocess.Popen("chmod +w foo*", shell=lambda: 0)
+# error: [unix-command-wildcard-injection] "Possible wildcard injection in call due to `*` usage"
+subprocess.Popen("chmod +w foo*", shell=f"{b''}")
+x = 1
+# error: [unix-command-wildcard-injection] "Possible wildcard injection in call due to `*` usage"
+subprocess.Popen("chmod +w foo*", shell=f"{x=}")
 ```
