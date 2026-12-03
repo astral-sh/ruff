@@ -57,7 +57,6 @@ mod tests {
     #[test_case(Rule::TabIndentation, Path::new("W19.py"))]
     #[test_case(Rule::TrailingWhitespace, Path::new("W29.py"))]
     #[test_case(Rule::TrailingWhitespace, Path::new("W291.py"))]
-    #[test_case(Rule::TypeComparison, Path::new("E721.py"))]
     #[test_case(Rule::UselessSemicolon, Path::new("E70.py"))]
     #[test_case(Rule::UselessSemicolon, Path::new("E703.ipynb"))]
     #[test_case(Rule::WhitespaceAfterDecorator, Path::new("E204.py"))]
@@ -72,6 +71,7 @@ mod tests {
     }
 
     #[test_case(Rule::NoneComparison, Path::new("pycodestyle/E711.py"))]
+    #[test_case(Rule::TypeComparison, Path::new("pycodestyle/E721.py"))]
     #[test_case(Rule::TrueFalseComparison, Path::new("pycodestyle/E712.py"))]
     #[test_case(Rule::NotInTest, Path::new("pycodestyle/E713.py"))]
     fn shared_negatives(rule: Rule, path: &Path) -> Result<()> {
