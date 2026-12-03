@@ -134,12 +134,12 @@ fn is_sequential(indices: &[usize]) -> bool {
 static FORMAT_SPECIFIER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?x)
-            \{\{
-            | \}\}
-            | \{
-                (?P<int>\d+)
-                (?P<fmt>.*?)
-            }
+            \{\{                   # an escaped opening brace, kept as is
+            | \}\}                 # an escaped closing brace, kept as is
+            | \{                   # opening curly brace
+                (?P<int>\d+)       # followed by any integer
+                (?P<fmt>.*?)       # followed by any text
+            }                      # followed by a closing brace
         ",
     )
     .unwrap()
