@@ -7,14 +7,18 @@ use crate::lint::{LintSource, RuleSelection};
 use crate::place::symbol;
 use crate::place::{ConsideredDefinitions, Place, PlaceAndQualifiers};
 use crate::types::{KnownClass, KnownInstanceType, TypeAndQualifiers, check_types};
+use crate::{FixAllResult, fix_all_diagnostics};
 use ruff_db::Db as _;
+use ruff_db::cancellation::CancellationTokenSource;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity};
 use ruff_db::files::{File, system_path_to_file};
+use ruff_db::source::source_text;
 use ruff_db::system::DbWithWritableSystem as _;
 use ruff_db::testing::{
     assert_function_query_was_not_run, assert_function_query_was_not_run_by_name,
     assert_function_query_was_run, find_will_execute_event_by_name,
 };
+use ruff_diagnostics::Applicability;
 use ruff_python_ast::PythonVersion;
 use salsa::Database as _;
 use salsa::plumbing::AsId;
@@ -312,9 +316,9 @@ fn compact_definition_types_omit_owner() -> anyhow::Result<()> {
     let first_assignment = module.syntax().body[0].as_assign_stmt().unwrap();
     let second_assignment = module.syntax().body[1].as_assign_stmt().unwrap();
     let first = semantic_index(&db, program_file(&db, file))
-        .expect_single_definition(first_assignment.targets[0].as_name_expr().unwrap());
+        .expect_single_definition(&db, first_assignment.targets[0].as_name_expr().unwrap());
     let second = semantic_index(&db, program_file(&db, file))
-        .expect_single_definition(second_assignment.targets[0].as_name_expr().unwrap());
+        .expect_single_definition(&db, second_assignment.targets[0].as_name_expr().unwrap());
 
     let owner_type = Type::unknown();
     let owner = DefinitionTypes::from_parts(first, vec![(first, owner_type)], vec![]);
@@ -360,6 +364,48 @@ fn not_literal_string() -> anyhow::Result<()> {
         ],
     );
 
+    Ok(())
+}
+
+/// Fixing a mismatched `TypeVar` name clears the diagnostic in one edit even when both
+/// the original and replacement literals are long enough to infer `LiteralString`. Since that
+/// type doesn't encode the exact string, ty infers `str` for the type variable's `__name__`.
+#[test]
+fn fix_mismatched_typevar_name_above_literal_size_limit() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let target = "T".repeat(TypeInferenceBuilder::MAX_STRING_LITERAL_SIZE + 1);
+    let wrong_name = format!("{target}_");
+    let source = format!(
+        r#"from typing import TypeVar
+{target} = TypeVar("{wrong_name}")"#
+    );
+    db.write_file("src/main.py", &source)?;
+    let file = system_path_to_file(&db, "src/main.py")?;
+    let diagnostics = db.check_file(file);
+    assert_matches!(
+        diagnostics.as_slice(),
+        [diagnostic] if diagnostic.id().is_lint_named("mismatched-typevar-name")
+    );
+
+    let result = fix_all_diagnostics(
+        &mut db,
+        diagnostics,
+        Applicability::Safe,
+        &CancellationTokenSource::new().token(),
+        None,
+    )
+    .unwrap();
+    assert!(matches!(result, FixAllResult::Fixed { count: 1, errors } if errors.is_empty()));
+    assert_eq!(
+        &*source_text(&db, file),
+        source.replace(&wrong_name, &target)
+    );
+    assert_matches!(db.check_file(file).as_slice(), []);
+
+    let env = db.program_environment();
+    let typevar = global_symbol(&db, file, &target).place.expect_type();
+    let name_ty = typevar.member(&db, &env, "__name__").place.expect_type();
+    assert_eq!(name_ty, KnownClass::Str.to_instance(&db, &env));
     Ok(())
 }
 
@@ -1892,29 +1938,6 @@ fn collection_type_follows_edits_to_its_receiver() -> anyhow::Result<()> {
             format!("from typing_extensions import reveal_type\ndef consume(x: list[int]): ...\nitems = []\n{statement}\nreveal_type(items)"),
         )?;
         assert_revealed_type(&db, "/src/main.py", expected);
-    }
-    Ok(())
-}
-
-#[test]
-fn comparison_follows_changes_to_the_reflected_method() -> anyhow::Result<()> {
-    let mut db = setup_db();
-    db.write_file(
-        "/src/main.py",
-        "\
-from typing_extensions import reveal_type
-from source import Value
-
-def compare(value: Value):
-    reveal_type(0 < value)
-",
-    )?;
-    for result in ["bool", "str", "bool"] {
-        db.write_file(
-            "/src/source.pyi",
-            format!("class Value:\n    def __gt__(self, other: int) -> {result}: ..."),
-        )?;
-        assert_revealed_type(&db, "/src/main.py", result);
     }
     Ok(())
 }

@@ -39,7 +39,9 @@ use crate::types::{
     protocol_class::ProtocolClass,
 };
 use crate::types::{KnownInstanceType, MemberLookupPolicy, TypeVarKind, TypedDictType, UnionType};
-use crate::{Db, DisplaySettings, FxIndexMap, ProgramEnvironment, SemanticModel, declare_lint};
+use crate::{
+    Db, DisplaySettings, FxIndexMap, ProgramEnvironment, SemanticModel, declare_lint, stylist,
+};
 use itertools::Itertools;
 use ruff_db::source::source_text;
 use ruff_db::{
@@ -47,7 +49,7 @@ use ruff_db::{
     files::File,
     parsed::parsed_module,
 };
-use ruff_diagnostics::{Edit, Fix, IsolationLevel};
+use ruff_diagnostics::{Applicability, Edit, Fix, IsolationLevel};
 use ruff_python_ast::name::Name;
 use ruff_python_ast::token::parentheses_iterator;
 use ruff_python_ast::{self as ast, AnyNodeRef, HasNodeIndex, PythonVersion, StringFlags};
@@ -56,8 +58,7 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::{self, Formatter};
 use ty_module_resolver::{
-    ImportingFile, KnownModule, Module, ModuleName, SearchPath, file_to_module,
-    resolve_real_shadowable_module,
+    KnownModule, Module, ModuleName, SearchPath, file_to_module, resolve_real_shadowable_module,
 };
 use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
 use ty_python_core::place::{PlaceTable, ScopedPlaceId};
@@ -404,7 +405,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/invalid-dataclass.md")]
     pub(crate) static INVALID_DATACLASS = {
         summary: "detects invalid `@dataclass` applications",
-        status: LintStatus::stable("0.0.12"),
+        status: LintStatus::stable("0.0.13"),
         default_level: Level::Error,
     }
 }
@@ -603,7 +604,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/unsound-assignment.md")]
     pub(crate) static UNSOUND_ASSIGNMENT = {
         summary: "detects assignments that unsoundly assign a type that is not a subtype of the declared type",
-        status: LintStatus::stable("0.0.73"),
+        status: LintStatus::stable("0.0.74"),
         default_level: Level::Ignore,
     }
 }
@@ -675,7 +676,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/invalid-enum-member-annotation.md")]
     pub(crate) static INVALID_ENUM_MEMBER_ANNOTATION = {
         summary: "detects type annotations on enum members",
-        status: LintStatus::stable("0.0.20"),
+        status: LintStatus::stable("0.0.21"),
         default_level: Level::Warn,
     }
 }
@@ -998,7 +999,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/invalid-type-variable-default.md")]
     pub(crate) static INVALID_TYPE_VARIABLE_DEFAULT = {
         summary: "detects invalid type variable defaults",
-        status: LintStatus::stable("0.0.16"),
+        status: LintStatus::stable("0.0.17"),
         default_level: Level::Error,
     }
 }
@@ -1007,7 +1008,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/unbound-type-variable.md")]
     pub(crate) static UNBOUND_TYPE_VARIABLE = {
         summary: "detects type variables used outside of their bound scope",
-        status: LintStatus::stable("0.0.20"),
+        status: LintStatus::stable("0.0.21"),
         default_level: Level::Error,
     }
 }
@@ -1207,7 +1208,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/override-of-final-variable.md")]
     pub(crate) static OVERRIDE_OF_FINAL_VARIABLE = {
         summary: "detects overrides of Final class variables",
-        status: LintStatus::stable("0.0.16"),
+        status: LintStatus::stable("0.0.17"),
         default_level: Level::Error,
     }
 }
@@ -1252,7 +1253,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/abstract-method-in-final-class.md")]
     pub(crate) static ABSTRACT_METHOD_IN_FINAL_CLASS = {
         summary: "detects `@final` classes with unimplemented abstract methods",
-        status: LintStatus::stable("0.0.13"),
+        status: LintStatus::stable("0.0.14"),
         default_level: Level::Error,
     }
 }
@@ -1539,7 +1540,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/invalid-typed-dict-statement.md")]
     pub(crate) static INVALID_TYPED_DICT_STATEMENT = {
         summary: "detects invalid statements in `TypedDict` class bodies",
-        status: LintStatus::stable("0.0.9"),
+        status: LintStatus::stable("0.0.10"),
         default_level: Level::Error,
     }
 }
@@ -1638,7 +1639,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/truthiness-test-of-none-union.md")]
     pub(crate) static TRUTHINESS_TEST_OF_NONE_UNION = {
         summary: "detects truthiness checks that conflate `None` with other falsy values",
-        status: LintStatus::stable("0.0.84"),
+        status: LintStatus::stable("0.0.85"),
         default_level: Level::Ignore,
     }
 }
@@ -1762,32 +1763,144 @@ pub struct TypeCheckDiagnostics {
     used_suppressions: FxHashSet<FileSuppressionId>,
 }
 
+/// Reports `rule` on `name_arg` when ty cannot establish that the name passed to
+/// `constructor` matches the assignment target, `expected_name`.
+///
+/// Pass `Ok(name)` as `actual_name` after checking that the argument resolves to a string
+/// different from `expected_name`. If the rule also diagnoses names whose exact value ty
+/// cannot determine, pass `Err(ty)` with the argument's inferred type in that case.
+///
+/// Pass `None` for `fix_applicability` to report the mismatch without suggesting an edit,
+/// for example when the factory would reject `expected_name`. With `Some(applicability)`,
+/// [`add_mismatched_name_fix`] suggests replacing `name_arg` with a string literal containing
+/// `expected_name` and may mark the edit unsafe depending on the argument and its scope.
 pub(crate) fn report_mismatched_type_name<'db>(
     context: &InferContext<'db, '_>,
     rule: &'static LintMetadata,
-    node: impl Ranged,
+    name_arg: &ast::Expr,
     constructor: impl fmt::Display,
     expected_name: &str,
-    actual_name: Option<&str>,
-    actual_name_ty: Type<'db>,
+    actual_name: Result<&str, Type<'db>>,
+    fix_applicability: Option<Applicability>,
 ) {
-    let db = context.db();
-    if let Some(builder) = context.report_lint(rule, node) {
-        let mut diagnostic = builder.into_diagnostic(format_args!(
-            "The name passed to `{constructor}` must match the variable it is assigned to"
-        ));
-        if let Some(actual_name) = actual_name {
+    // We infer `LiteralString` for very long strings, so `actual_name` can be `Err` even
+    // for a matching literal. Check its value directly so applying the fix clears the diagnostic.
+    if actual_name.is_err()
+        && let ast::Expr::StringLiteral(literal) = name_arg
+        && literal.value == *expected_name
+    {
+        return;
+    }
+
+    let Some(builder) = context.report_lint(rule, name_arg) else {
+        return;
+    };
+    let mut diagnostic = builder.into_diagnostic(format_args!(
+        "The name passed to `{constructor}` must match the variable it is assigned to"
+    ));
+    match actual_name {
+        Ok(actual_name) => {
             diagnostic.set_primary_annotation_message(format_args!(
                 "Expected \"{expected_name}\", got \"{actual_name}\""
             ));
-        } else {
-            let env = context.program_environment();
+        }
+        Err(name_ty) => {
             diagnostic.set_primary_annotation_message(format_args!(
                 "Cannot verify that a value of type `{}` matches \"{expected_name}\"",
-                actual_name_ty.display(db, env)
+                name_ty.display(context.db(), context.program_environment())
             ));
         }
     }
+    if let Some(applicability) = fix_applicability {
+        add_mismatched_name_fix(
+            context,
+            &mut diagnostic,
+            name_arg,
+            expected_name,
+            applicability,
+        );
+    }
+}
+
+/// Adds a fix that replaces `name_arg` with a string literal containing `expected_name`.
+/// At module scope or in a stub, a bare name or a single string literal gets the supplied
+/// applicability. Every other replacement is unsafe.
+pub(super) fn add_mismatched_name_fix(
+    context: &InferContext<'_, '_>,
+    diagnostic: &mut Diagnostic,
+    name_arg: &ast::Expr,
+    expected_name: &str,
+    applicability: Applicability,
+) {
+    let db = context.db();
+    let flags = if let ast::Expr::StringLiteral(literal) = name_arg {
+        literal.value.first_literal_flags()
+    } else {
+        let quote = stylist(db, context.program_file().python_file(db)).quote();
+        ast::StringLiteralFlags::empty().with_quote_style(quote)
+    };
+    let replacement = flags.display_contents(expected_name).to_string();
+
+    // Replacing an implicitly concatenated string can remove comments between its parts.
+    // Replacing a more complex expression can remove side effects.
+    let simple_argument = match name_arg {
+        ast::Expr::Name(_) => true,
+        ast::Expr::StringLiteral(literal) => !literal.value.is_implicit_concatenated(),
+        _ => false,
+    };
+    // Using the local name can break pickling when pickle needs a class-qualified name
+    // like "C.Id" or the module-level name bound to a factory function's return value.
+    let applicability = if simple_argument
+        && (context.scope().file_scope_id(db).is_global() || context.in_stub())
+    {
+        // We *could* mark these fixes as always unsafe in `.py` files, because even at module
+        // scope, changing the name passed in can change the behavior of working Python code.
+        //
+        // For example:
+        //
+        //     from annotationlib import ForwardRef
+        //     from typing import TypeVar
+        //
+        //     T_co = TypeVar("T", covariant=True)
+        //     ForwardRef("T").evaluate(type_params=(T_co,))
+        //
+        // `ForwardRef.evaluate` looks up type parameters by their runtime names. Before the fix,
+        // the forward reference to `T` evaluates to the type variable bound to `T_co` in the
+        // source code. However, that seems unlikely to be what anybody would want. After the fix,
+        // the runtime name is also `T_co`, so the reference to `T` raises `NameError`.
+        //
+        // For another example, take this:
+        //
+        //     from typing import TypedDict
+        //
+        //     models = {}
+        //     for name in ("User", "Team"):
+        //         model = TypedDict(name, {"id": int})
+        //         models[model.__name__] = model
+        //
+        //     assert len(models) == 2
+        //
+        // Here, the fix gives both classes the name "model", so the second entry overwrites
+        // the first and the assertion fails. But dynamically creating `TypedDict`s like this
+        // is hardly a reasonable use of `TypedDict`. No type checker is going to infer
+        // distinct types for `User` and `Team` here, and there's little reason to use
+        // `TypedDict` unless you want your type checker to understand the idiom.
+        //
+        // Since both of these cases are absurd/unreasonable, we keep the caller's
+        // `Applicability::Safe` because there are also costs to marking a fix as unsafe. It won't
+        // be applied automatically when running `ty check --fix`, and even if we add an
+        // `--unsafe-fixes` flag in the future, the fix will still be a lot less discoverable to
+        // users and therefore a lot less useful.
+        applicability
+    } else {
+        Applicability::Unsafe
+    };
+
+    diagnostic.help(format_args!("Use `{replacement}` as the name"));
+    diagnostic.set_fix(Fix::applicable_edit(
+        Edit::range_replacement(replacement, name_arg.range()),
+        applicability,
+    ));
 }
 
 impl TypeCheckDiagnostics {
@@ -3454,14 +3567,8 @@ pub(super) fn typing_module_for_fix(
     if module == KnownModule::TypingExtensions {
         // Bundled stubs can export a member that the installed backport does not provide.
         // A dependency declaration alone is therefore insufficient for a runtime import.
-        let runtime_module = resolve_real_shadowable_module(
-            db,
-            ImportingFile::File(
-                context.file(),
-                context.program_file().resolver_environment(db),
-            ),
-            &module.name(),
-        )?;
+        let runtime_module =
+            resolve_real_shadowable_module(db, context.importing_file(), &module.name())?;
         let runtime_file = env.program(db).program_file(db, runtime_module.file(db)?);
         if !imported_symbol(db, env, Some(runtime_file), member, None)
             .place

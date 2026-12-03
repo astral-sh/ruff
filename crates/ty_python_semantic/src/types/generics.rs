@@ -64,17 +64,21 @@ pub(crate) fn enclosing_generic_contexts<'db>(
 }
 
 /// Returns the binding contexts introduced by the given scope or any enclosing scope.
-pub(crate) fn enclosing_binding_contexts<'a, 'db>(
-    index: &'a SemanticIndex<'db>,
+pub(crate) fn enclosing_binding_contexts<'db>(
+    db: &'db dyn Db,
+    index: &SemanticIndex<'db>,
     scope: FileScopeId,
-) -> impl Iterator<Item = BindingContext<'db>> + 'a {
+) -> impl Iterator<Item = BindingContext<'db>> {
     index
         .ancestor_scopes(scope)
-        .filter_map(|(_, ancestor_scope)| match ancestor_scope.node() {
-            NodeWithScopeKind::Class(node) => Some(index.expect_single_definition(node).into()),
-            NodeWithScopeKind::Function(node) => Some(index.expect_single_definition(node).into()),
-            NodeWithScopeKind::TypeAlias(node) => Some(index.expect_single_definition(node).into()),
-            _ => None,
+        .filter_map(|(_, ancestor_scope)| {
+            let definition = match ancestor_scope.node() {
+                NodeWithScopeKind::Class(node) => index.expect_single_definition(db, node),
+                NodeWithScopeKind::Function(node) => index.expect_single_definition(db, node),
+                NodeWithScopeKind::TypeAlias(node) => index.expect_single_definition(db, node),
+                _ => return None,
+            };
+            Some(definition.into())
         })
 }
 
@@ -176,7 +180,7 @@ fn find_typevar_binding<'db>(
     // and the class body in the ancestor chain.
     if matches!(typevar.kind(db), TypeVarKind::TypingSelf { .. }) {
         if let Some(class_node) = index.scope(containing_scope).node().as_class() {
-            let definition = index.expect_single_definition(class_node);
+            let definition = index.expect_single_definition(db, class_node);
             return Some(typevar.with_binding_context(db, definition));
         }
 
@@ -185,7 +189,7 @@ fn find_typevar_binding<'db>(
                 match inner.node() {
                     NodeWithScopeKind::Function(function)
                     | NodeWithScopeKind::FunctionTypeParameters(function) => {
-                        let definition = index.expect_single_definition(function);
+                        let definition = index.expect_single_definition(db, function);
                         return Some(typevar.with_binding_context(db, definition));
                     }
                     _ => {}
@@ -207,7 +211,7 @@ fn find_typevar_binding<'db>(
                 .definition(db)
                 .is_some_and(|definition| definition.file_scope(db) == ancestor_scope_id)
             {
-                let definition = index.expect_single_definition(function);
+                let definition = index.expect_single_definition(db, function);
                 return Some(typevar.with_binding_context(db, definition));
             }
             continue;
@@ -215,7 +219,7 @@ fn find_typevar_binding<'db>(
         if typevar.is_paramspec(db)
             && let NodeWithScopeKind::Function(function) = ancestor_scope.node()
         {
-            let definition = index.expect_single_definition(function);
+            let definition = index.expect_single_definition(db, function);
             if let Some(function_ty) =
                 infer_definition_types(db, definition).function_type(definition)
             {
@@ -400,18 +404,18 @@ impl<'db> GenericContext<'db> {
     ) -> Option<Self> {
         match node {
             NodeWithScopeKind::Class(class) => {
-                let definition = index.expect_single_definition(class);
+                let definition = index.expect_single_definition(db, class);
                 original_class_type(db, definition)?.generic_context(db)
             }
             NodeWithScopeKind::Function(function) => {
-                let definition = index.expect_single_definition(function);
+                let definition = index.expect_single_definition(db, function);
                 infer_definition_types(db, definition)
                     .function_type(definition)?
                     .last_definition_signature(db)
                     .generic_context
             }
             NodeWithScopeKind::TypeAlias(type_alias) => {
-                let definition = index.expect_single_definition(type_alias);
+                let definition = index.expect_single_definition(db, type_alias);
                 binding_type(db, definition)
                     .as_type_alias()?
                     .as_pep_695_type_alias()?
@@ -431,7 +435,7 @@ impl<'db> GenericContext<'db> {
         index: &SemanticIndex<'db>,
     ) -> Option<Self> {
         if let NodeWithScopeKind::Function(function) = node {
-            let definition = index.expect_single_definition(function);
+            let definition = index.expect_single_definition(db, function);
             infer_definition_types(db, definition)
                 .function_type(definition)?
                 .last_definition_raw_signature(db, ReturnCallableTypeVarScope::Lexical)
@@ -603,9 +607,9 @@ impl<'db> GenericContext<'db> {
         type_param_node: &ast::TypeParam,
     ) -> Option<BoundTypeVarInstance<'db>> {
         let definition = match type_param_node {
-            ast::TypeParam::TypeVar(node) => index.expect_single_definition(node),
-            ast::TypeParam::ParamSpec(node) => index.expect_single_definition(node),
-            ast::TypeParam::TypeVarTuple(node) => index.expect_single_definition(node),
+            ast::TypeParam::TypeVar(node) => index.expect_single_definition(db, node),
+            ast::TypeParam::ParamSpec(node) => index.expect_single_definition(db, node),
+            ast::TypeParam::TypeVarTuple(node) => index.expect_single_definition(db, node),
         };
         let declared = inferred_declaration(db, definition).declared()?;
         let Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) = declared.inner_type()?

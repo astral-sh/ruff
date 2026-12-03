@@ -926,7 +926,7 @@ pub(crate) fn nearest_enclosing_class<'db>(
         .ancestor_scopes(scope.file_scope_id(db))
         .find_map(|(_, ancestor_scope)| {
             let class = ancestor_scope.node().as_class()?;
-            let definition = semantic.expect_single_definition(class);
+            let definition = semantic.expect_single_definition(db, class);
             original_class_type(db, definition).and_then(ClassLiteral::as_static)
         })
 }
@@ -973,7 +973,7 @@ pub(crate) fn nearest_enclosing_function<'db>(
         .ancestor_scopes(scope.file_scope_id(db))
         .find_map(|(_, ancestor_scope)| {
             let func = ancestor_scope.node().as_function()?;
-            let definition = semantic.expect_single_definition(func);
+            let definition = semantic.expect_single_definition(db, func);
             infer_definition_types(db, definition).function_type(definition)
         })
 }
@@ -1648,7 +1648,7 @@ impl<'db> DefinitionInference<'db> {
 
             if assignment.value(&module).is_none()
                 && index
-                    .use_def_map(definition.file_scope(db))
+                    .use_def_map(db, definition.file_scope(db))
                     .bindings_at_definition(definition)
                     .any(|binding| {
                         binding

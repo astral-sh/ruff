@@ -180,6 +180,21 @@ pub enum KnownClass {
     PytestParametrizeMarkDecorator,
 }
 
+bitflags::bitflags! {
+    /// For the precise meaning of each property, see the corresponding `is_*` method on [`KnownClass`].
+    ///
+    /// When adding a property, review every class in [`KnownClass::properties`] and set
+    /// the corresponding flag for each class it applies to.
+    struct Properties: u8 {
+        const ENUM_SUBCLASS_WITH_MEMBERS = 1 << 0;
+        const TYPED_DICT_SUBCLASS = 1 << 1;
+        const TUPLE_SUBCLASS = 1 << 2;
+        const PROTOCOL = 1 << 3;
+        const FALLBACK_CLASS = 1 << 4;
+        const SINGLETON = 1 << 5;
+    }
+}
+
 impl KnownClass {
     /// Return whether this class is known to have `type` as its runtime metaclass.
     ///
@@ -468,379 +483,150 @@ impl KnownClass {
         )
     }
 
+    // Inline this large match so the compiler can optimize each predicate for the one flag it tests.
+    #[expect(clippy::inline_always)]
+    #[inline(always)]
+    const fn properties(self) -> Properties {
+        // Keep this match exhaustive so that new known classes need to be categorized.
+        // Do not merge match arms so that diffs are easy to review.
+        match self {
+            Self::Bool => Properties::empty(),
+            Self::Object => Properties::empty(),
+            Self::Bytes => Properties::empty(),
+            Self::Bytearray => Properties::empty(),
+            Self::Memoryview => Properties::empty(),
+            Self::Type => Properties::empty(),
+            Self::Int => Properties::empty(),
+            Self::Float => Properties::empty(),
+            Self::Complex => Properties::empty(),
+            Self::Str => Properties::empty(),
+            Self::List => Properties::empty(),
+            Self::Tuple => Properties::TUPLE_SUBCLASS,
+            Self::Range => Properties::empty(),
+            Self::Set => Properties::empty(),
+            Self::FrozenSet => Properties::empty(),
+            Self::Dict => Properties::empty(),
+            Self::Slice => Properties::empty(),
+            Self::Property => Properties::empty(),
+            Self::BaseException => Properties::empty(),
+            Self::Exception => Properties::empty(),
+            Self::Warning => Properties::empty(),
+            Self::BaseExceptionGroup => Properties::empty(),
+            Self::ExceptionGroup => Properties::empty(),
+            Self::Staticmethod => Properties::empty(),
+            Self::Classmethod => Properties::empty(),
+            Self::Super => Properties::empty(),
+            Self::NotImplementedError => Properties::empty(),
+            Self::Enum => Properties::empty(),
+            Self::EnumProperty => Properties::empty(),
+            Self::EnumType => Properties::empty(),
+            Self::Auto => Properties::empty(),
+            Self::Member => Properties::empty(),
+            Self::Nonmember => Properties::empty(),
+            Self::StrEnum => Properties::empty(),
+            Self::IntEnum => Properties::empty(),
+            Self::Flag => Properties::empty(),
+            Self::IntFlag => Properties::empty(),
+            Self::ABCMeta => Properties::empty(),
+            Self::GenericAlias => Properties::empty(),
+            Self::ModuleType => Properties::empty(),
+            Self::FunctionType => Properties::empty(),
+            Self::MethodType => Properties::empty(),
+            Self::MethodWrapperType => Properties::empty(),
+            Self::WrapperDescriptorType => Properties::empty(),
+            Self::MemberDescriptorType => Properties::empty(),
+            Self::GetSetDescriptorType => Properties::empty(),
+            Self::UnionType => Properties::empty(),
+            Self::GeneratorType => Properties::empty(),
+            Self::AsyncGeneratorType => Properties::empty(),
+            Self::CoroutineType => Properties::empty(),
+            Self::NotImplementedType => Properties::SINGLETON,
+            Self::BuiltinFunctionType => Properties::empty(),
+            Self::EllipsisType => Properties::SINGLETON,
+            Self::NoneType => Properties::SINGLETON,
+            Self::SupportsKeysAndGetItem => Properties::PROTOCOL,
+            Self::Awaitable => Properties::PROTOCOL,
+            Self::Generator => Properties::PROTOCOL,
+            Self::AsyncGenerator => Properties::PROTOCOL,
+            Self::Deprecated => Properties::empty(),
+            Self::StdlibAlias => Properties::empty(),
+            Self::SpecialForm => Properties::empty(),
+            Self::TypeVar => Properties::empty(),
+            Self::ParamSpec => Properties::empty(),
+            Self::ExtensionsParamSpec => Properties::empty(),
+            Self::ParamSpecArgs => Properties::empty(),
+            Self::ParamSpecKwargs => Properties::empty(),
+            Self::ProtocolMeta => Properties::empty(),
+            Self::TypeVarTuple => Properties::empty(),
+            Self::ExtensionsTypeVarTuple => Properties::empty(),
+            Self::TypeAliasType => Properties::empty(),
+            Self::ExtensionsTypeAliasType => Properties::empty(),
+            Self::NoDefaultType => Properties::SINGLETON,
+            Self::NewType => Properties::empty(),
+            Self::Hashable => Properties::PROTOCOL,
+            Self::SupportsIndex => Properties::PROTOCOL,
+            Self::Iterable => Properties::PROTOCOL,
+            Self::Iterator => Properties::PROTOCOL,
+            Self::AsyncIterator => Properties::PROTOCOL,
+            Self::Sequence => Properties::empty(),
+            Self::Mapping => Properties::empty(),
+            Self::MutableMapping => Properties::empty(),
+            Self::ExtensionsTypeVar => Properties::empty(),
+            Self::ExtensionTypedDictFallback => Properties::FALLBACK_CLASS,
+            Self::Sentinel => Properties::empty(),
+            Self::ChainMap => Properties::empty(),
+            Self::Counter => Properties::empty(),
+            Self::DefaultDict => Properties::empty(),
+            Self::Deque => Properties::empty(),
+            Self::OrderedDict => Properties::empty(),
+            Self::VersionInfo => Properties::TUPLE_SUBCLASS,
+            Self::Field => Properties::empty(),
+            Self::KwOnly => Properties::empty(),
+            Self::NamedTupleFallback => Properties::FALLBACK_CLASS,
+            Self::NamedTupleLike => Properties::PROTOCOL,
+            Self::TypedDictFallback => Properties::FALLBACK_CLASS,
+            Self::Template => Properties::empty(),
+            Self::Path => Properties::empty(),
+            Self::FunctoolsPartial => Properties::empty(),
+            Self::UnittestTestCase => Properties::empty(),
+            Self::ConstraintSet => Properties::empty(),
+            Self::ConstraintSetSolution => Properties::empty(),
+            Self::GenericContext => Properties::empty(),
+            Self::Specialization => Properties::empty(),
+            Self::TyExtensionsAsyncIterable => Properties::PROTOCOL,
+            Self::TyExtensionsAsyncIterator => Properties::PROTOCOL,
+            Self::TyExtensionsIterable => Properties::PROTOCOL,
+            Self::TyExtensionsIterator => Properties::PROTOCOL,
+            Self::DjangoModel => Properties::empty(),
+            Self::DjangoField => Properties::empty(),
+            Self::DjangoDateField => Properties::empty(),
+            Self::DjangoForeignKey => Properties::empty(),
+            Self::FactoryMetaClass => Properties::empty(),
+            Self::PydanticBaseModel => Properties::empty(),
+            Self::PydanticBaseSettings => Properties::empty(),
+            Self::PydanticConfigDict => Properties::TYPED_DICT_SUBCLASS,
+            Self::PydanticSettingsConfigDict => Properties::TYPED_DICT_SUBCLASS,
+            Self::PydanticRootModel => Properties::empty(),
+            Self::PydanticStrict => Properties::empty(),
+            Self::PytestParametrizeMarkDecorator => Properties::empty(),
+        }
+    }
+
     /// Return `true` if this class is a subclass of `enum.Enum` *and* has enum members, i.e.
     /// if it is an "actual" enum, not `enum.Enum` itself or a similar custom enum class.
     pub(crate) const fn is_enum_subclass_with_members(self) -> bool {
-        match self {
-            KnownClass::Bool
-            | KnownClass::Object
-            | KnownClass::Bytes
-            | KnownClass::Bytearray
-            | KnownClass::Memoryview
-            | KnownClass::Range
-            | KnownClass::Type
-            | KnownClass::Int
-            | KnownClass::Float
-            | KnownClass::Complex
-            | KnownClass::Str
-            | KnownClass::List
-            | KnownClass::Tuple
-            | KnownClass::Set
-            | KnownClass::FrozenSet
-            | KnownClass::Dict
-            | KnownClass::Slice
-            | KnownClass::Property
-            | KnownClass::BaseException
-            | KnownClass::NotImplementedError
-            | KnownClass::Exception
-            | KnownClass::Warning
-            | KnownClass::BaseExceptionGroup
-            | KnownClass::ExceptionGroup
-            | KnownClass::Staticmethod
-            | KnownClass::Classmethod
-            | KnownClass::Awaitable
-            | KnownClass::Generator
-            | KnownClass::AsyncGenerator
-            | KnownClass::Deprecated
-            | KnownClass::Super
-            | KnownClass::Enum
-            | KnownClass::EnumProperty
-            | KnownClass::EnumType
-            | KnownClass::Auto
-            | KnownClass::Member
-            | KnownClass::Nonmember
-            | KnownClass::StrEnum
-            | KnownClass::IntEnum
-            | KnownClass::Flag
-            | KnownClass::IntFlag
-            | KnownClass::ABCMeta
-            | KnownClass::GenericAlias
-            | KnownClass::ModuleType
-            | KnownClass::FunctionType
-            | KnownClass::MethodType
-            | KnownClass::MethodWrapperType
-            | KnownClass::WrapperDescriptorType
-            | KnownClass::MemberDescriptorType
-            | KnownClass::GetSetDescriptorType
-            | KnownClass::UnionType
-            | KnownClass::GeneratorType
-            | KnownClass::AsyncGeneratorType
-            | KnownClass::CoroutineType
-            | KnownClass::NoneType
-            | KnownClass::StdlibAlias
-            | KnownClass::SpecialForm
-            | KnownClass::TypeVar
-            | KnownClass::ExtensionsTypeVar
-            | KnownClass::ParamSpec
-            | KnownClass::ExtensionsParamSpec
-            | KnownClass::ParamSpecArgs
-            | KnownClass::ParamSpecKwargs
-            | KnownClass::TypeVarTuple
-            | KnownClass::ExtensionsTypeVarTuple
-            | KnownClass::Sentinel
-            | KnownClass::TypeAliasType
-            | KnownClass::ExtensionsTypeAliasType
-            | KnownClass::NoDefaultType
-            | KnownClass::NewType
-            | KnownClass::Hashable
-            | KnownClass::SupportsIndex
-            | KnownClass::Iterable
-            | KnownClass::TyExtensionsAsyncIterable
-            | KnownClass::TyExtensionsAsyncIterator
-            | KnownClass::TyExtensionsIterable
-            | KnownClass::Iterator
-            | KnownClass::TyExtensionsIterator
-            | KnownClass::AsyncIterator
-            | KnownClass::Sequence
-            | KnownClass::Mapping
-            | KnownClass::MutableMapping
-            | KnownClass::SupportsKeysAndGetItem
-            | KnownClass::ChainMap
-            | KnownClass::Counter
-            | KnownClass::DefaultDict
-            | KnownClass::Deque
-            | KnownClass::OrderedDict
-            | KnownClass::VersionInfo
-            | KnownClass::EllipsisType
-            | KnownClass::NotImplementedType
-            | KnownClass::Field
-            | KnownClass::KwOnly
-            | KnownClass::NamedTupleFallback
-            | KnownClass::NamedTupleLike
-            | KnownClass::ConstraintSet
-            | KnownClass::ConstraintSetSolution
-            | KnownClass::GenericContext
-            | KnownClass::Specialization
-            | KnownClass::TypedDictFallback
-            | KnownClass::ExtensionTypedDictFallback
-            | KnownClass::BuiltinFunctionType
-            | KnownClass::ProtocolMeta
-            | KnownClass::Template
-            | KnownClass::Path
-            | KnownClass::FunctoolsPartial
-            | KnownClass::UnittestTestCase
-            | KnownClass::DjangoModel
-            | KnownClass::DjangoField
-            | KnownClass::DjangoDateField
-            | KnownClass::DjangoForeignKey
-            | KnownClass::FactoryMetaClass
-            | KnownClass::PydanticBaseModel
-            | KnownClass::PydanticBaseSettings
-            | KnownClass::PydanticConfigDict
-            | KnownClass::PydanticSettingsConfigDict
-            | KnownClass::PydanticRootModel
-            | KnownClass::PydanticStrict
-            | KnownClass::PytestParametrizeMarkDecorator => false,
-        }
+        self.properties()
+            .contains(Properties::ENUM_SUBCLASS_WITH_MEMBERS)
     }
 
     /// Return `true` if this class is a (true) subclass of `typing.TypedDict`.
     pub(crate) const fn is_typed_dict_subclass(self) -> bool {
-        match self {
-            KnownClass::Bool
-            | KnownClass::Object
-            | KnownClass::Bytes
-            | KnownClass::Bytearray
-            | KnownClass::Memoryview
-            | KnownClass::Range
-            | KnownClass::Type
-            | KnownClass::Int
-            | KnownClass::Float
-            | KnownClass::Complex
-            | KnownClass::Str
-            | KnownClass::List
-            | KnownClass::Tuple
-            | KnownClass::Set
-            | KnownClass::FrozenSet
-            | KnownClass::Dict
-            | KnownClass::Slice
-            | KnownClass::Property
-            | KnownClass::BaseException
-            | KnownClass::Exception
-            | KnownClass::Warning
-            | KnownClass::NotImplementedError
-            | KnownClass::BaseExceptionGroup
-            | KnownClass::ExceptionGroup
-            | KnownClass::Staticmethod
-            | KnownClass::Classmethod
-            | KnownClass::Awaitable
-            | KnownClass::Generator
-            | KnownClass::AsyncGenerator
-            | KnownClass::Deprecated
-            | KnownClass::Super
-            | KnownClass::Enum
-            | KnownClass::EnumProperty
-            | KnownClass::EnumType
-            | KnownClass::Auto
-            | KnownClass::Member
-            | KnownClass::Nonmember
-            | KnownClass::StrEnum
-            | KnownClass::IntEnum
-            | KnownClass::Flag
-            | KnownClass::IntFlag
-            | KnownClass::ABCMeta
-            | KnownClass::GenericAlias
-            | KnownClass::ModuleType
-            | KnownClass::FunctionType
-            | KnownClass::MethodType
-            | KnownClass::MethodWrapperType
-            | KnownClass::WrapperDescriptorType
-            | KnownClass::MemberDescriptorType
-            | KnownClass::GetSetDescriptorType
-            | KnownClass::UnionType
-            | KnownClass::GeneratorType
-            | KnownClass::AsyncGeneratorType
-            | KnownClass::CoroutineType
-            | KnownClass::NoneType
-            | KnownClass::StdlibAlias
-            | KnownClass::SpecialForm
-            | KnownClass::TypeVar
-            | KnownClass::ExtensionsTypeVar
-            | KnownClass::ParamSpec
-            | KnownClass::ExtensionsParamSpec
-            | KnownClass::ParamSpecArgs
-            | KnownClass::ParamSpecKwargs
-            | KnownClass::TypeVarTuple
-            | KnownClass::ExtensionsTypeVarTuple
-            | KnownClass::Sentinel
-            | KnownClass::TypeAliasType
-            | KnownClass::ExtensionsTypeAliasType
-            | KnownClass::NoDefaultType
-            | KnownClass::NewType
-            | KnownClass::Hashable
-            | KnownClass::SupportsIndex
-            | KnownClass::Iterable
-            | KnownClass::TyExtensionsAsyncIterable
-            | KnownClass::TyExtensionsAsyncIterator
-            | KnownClass::TyExtensionsIterable
-            | KnownClass::Iterator
-            | KnownClass::TyExtensionsIterator
-            | KnownClass::AsyncIterator
-            | KnownClass::Sequence
-            | KnownClass::Mapping
-            | KnownClass::MutableMapping
-            | KnownClass::SupportsKeysAndGetItem
-            | KnownClass::ChainMap
-            | KnownClass::Counter
-            | KnownClass::DefaultDict
-            | KnownClass::Deque
-            | KnownClass::OrderedDict
-            | KnownClass::VersionInfo
-            | KnownClass::EllipsisType
-            | KnownClass::NotImplementedType
-            | KnownClass::Field
-            | KnownClass::KwOnly
-            | KnownClass::NamedTupleFallback
-            | KnownClass::NamedTupleLike
-            | KnownClass::ConstraintSet
-            | KnownClass::ConstraintSetSolution
-            | KnownClass::GenericContext
-            | KnownClass::Specialization
-            | KnownClass::TypedDictFallback
-            | KnownClass::ExtensionTypedDictFallback
-            | KnownClass::BuiltinFunctionType
-            | KnownClass::ProtocolMeta
-            | KnownClass::Template
-            | KnownClass::Path
-            | KnownClass::FunctoolsPartial
-            | KnownClass::UnittestTestCase
-            | KnownClass::DjangoModel
-            | KnownClass::DjangoField
-            | KnownClass::DjangoDateField
-            | KnownClass::DjangoForeignKey
-            | KnownClass::FactoryMetaClass
-            | KnownClass::PydanticBaseModel
-            | KnownClass::PydanticBaseSettings
-            | KnownClass::PydanticRootModel
-            | KnownClass::PydanticStrict
-            | KnownClass::PytestParametrizeMarkDecorator => false,
-
-            KnownClass::PydanticConfigDict | KnownClass::PydanticSettingsConfigDict => true,
-        }
+        self.properties().contains(Properties::TYPED_DICT_SUBCLASS)
     }
 
+    /// Return `true` if this class is `tuple` itself or a subclass of `tuple`.
     pub(crate) const fn is_tuple_subclass(self) -> bool {
-        match self {
-            KnownClass::Tuple | KnownClass::VersionInfo => true,
-
-            KnownClass::Bool
-            | KnownClass::Object
-            | KnownClass::Bytes
-            | KnownClass::Bytearray
-            | KnownClass::Memoryview
-            | KnownClass::Range
-            | KnownClass::Type
-            | KnownClass::Int
-            | KnownClass::Float
-            | KnownClass::Complex
-            | KnownClass::Str
-            | KnownClass::List
-            | KnownClass::Set
-            | KnownClass::FrozenSet
-            | KnownClass::Dict
-            | KnownClass::Slice
-            | KnownClass::Property
-            | KnownClass::BaseException
-            | KnownClass::Exception
-            | KnownClass::Warning
-            | KnownClass::NotImplementedError
-            | KnownClass::BaseExceptionGroup
-            | KnownClass::ExceptionGroup
-            | KnownClass::Staticmethod
-            | KnownClass::Classmethod
-            | KnownClass::Awaitable
-            | KnownClass::Generator
-            | KnownClass::AsyncGenerator
-            | KnownClass::Deprecated
-            | KnownClass::Super
-            | KnownClass::Enum
-            | KnownClass::EnumProperty
-            | KnownClass::EnumType
-            | KnownClass::Auto
-            | KnownClass::Member
-            | KnownClass::Nonmember
-            | KnownClass::StrEnum
-            | KnownClass::IntEnum
-            | KnownClass::Flag
-            | KnownClass::IntFlag
-            | KnownClass::ABCMeta
-            | KnownClass::GenericAlias
-            | KnownClass::ModuleType
-            | KnownClass::FunctionType
-            | KnownClass::MethodType
-            | KnownClass::MethodWrapperType
-            | KnownClass::WrapperDescriptorType
-            | KnownClass::MemberDescriptorType
-            | KnownClass::GetSetDescriptorType
-            | KnownClass::UnionType
-            | KnownClass::GeneratorType
-            | KnownClass::AsyncGeneratorType
-            | KnownClass::CoroutineType
-            | KnownClass::NoneType
-            | KnownClass::StdlibAlias
-            | KnownClass::SpecialForm
-            | KnownClass::TypeVar
-            | KnownClass::ExtensionsTypeVar
-            | KnownClass::ParamSpec
-            | KnownClass::ExtensionsParamSpec
-            | KnownClass::ParamSpecArgs
-            | KnownClass::ParamSpecKwargs
-            | KnownClass::TypeVarTuple
-            | KnownClass::ExtensionsTypeVarTuple
-            | KnownClass::Sentinel
-            | KnownClass::TypeAliasType
-            | KnownClass::ExtensionsTypeAliasType
-            | KnownClass::NoDefaultType
-            | KnownClass::NewType
-            | KnownClass::Hashable
-            | KnownClass::SupportsIndex
-            | KnownClass::Iterable
-            | KnownClass::TyExtensionsAsyncIterable
-            | KnownClass::TyExtensionsAsyncIterator
-            | KnownClass::TyExtensionsIterable
-            | KnownClass::Iterator
-            | KnownClass::TyExtensionsIterator
-            | KnownClass::AsyncIterator
-            | KnownClass::Sequence
-            | KnownClass::Mapping
-            | KnownClass::MutableMapping
-            | KnownClass::SupportsKeysAndGetItem
-            | KnownClass::ChainMap
-            | KnownClass::Counter
-            | KnownClass::DefaultDict
-            | KnownClass::Deque
-            | KnownClass::OrderedDict
-            | KnownClass::EllipsisType
-            | KnownClass::NotImplementedType
-            | KnownClass::Field
-            | KnownClass::KwOnly
-            | KnownClass::TypedDictFallback
-            | KnownClass::ExtensionTypedDictFallback
-            | KnownClass::NamedTupleLike
-            | KnownClass::NamedTupleFallback
-            | KnownClass::ConstraintSet
-            | KnownClass::ConstraintSetSolution
-            | KnownClass::GenericContext
-            | KnownClass::Specialization
-            | KnownClass::BuiltinFunctionType
-            | KnownClass::ProtocolMeta
-            | KnownClass::Template
-            | KnownClass::Path
-            | KnownClass::FunctoolsPartial
-            | KnownClass::UnittestTestCase
-            | KnownClass::DjangoModel
-            | KnownClass::DjangoField
-            | KnownClass::DjangoDateField
-            | KnownClass::DjangoForeignKey
-            | KnownClass::FactoryMetaClass
-            | KnownClass::PydanticBaseModel
-            | KnownClass::PydanticBaseSettings
-            | KnownClass::PydanticConfigDict
-            | KnownClass::PydanticSettingsConfigDict
-            | KnownClass::PydanticRootModel
-            | KnownClass::PydanticStrict
-            | KnownClass::PytestParametrizeMarkDecorator => false,
-        }
+        self.properties().contains(Properties::TUPLE_SUBCLASS)
     }
 
     /// Return `true` if this class is a protocol class.
@@ -856,128 +642,7 @@ impl KnownClass {
     ///    too soon.
     /// 2. It's probably more performant.
     pub(crate) const fn is_protocol(self) -> bool {
-        match self {
-            Self::Hashable
-            | Self::SupportsIndex
-            | Self::SupportsKeysAndGetItem
-            | Self::Iterable
-            | Self::TyExtensionsAsyncIterable
-            | Self::TyExtensionsAsyncIterator
-            | Self::TyExtensionsIterable
-            | Self::Iterator
-            | Self::TyExtensionsIterator
-            | Self::AsyncIterator
-            | Self::Awaitable
-            | Self::NamedTupleLike
-            | Self::AsyncGenerator
-            | Self::Generator => true,
-
-            Self::Bool
-            | Self::Object
-            | Self::Bytes
-            | Self::Bytearray
-            | Self::Memoryview
-            | Self::Range
-            | Self::Tuple
-            | Self::Int
-            | Self::Float
-            | Self::Complex
-            | Self::FrozenSet
-            | Self::Str
-            | Self::Set
-            | Self::Dict
-            | Self::List
-            | Self::Type
-            | Self::Slice
-            | Self::Property
-            | Self::BaseException
-            | Self::BaseExceptionGroup
-            | Self::Exception
-            | Self::Warning
-            | Self::NotImplementedError
-            | Self::ExceptionGroup
-            | Self::Staticmethod
-            | Self::Classmethod
-            | Self::Deprecated
-            | Self::GenericAlias
-            | Self::GeneratorType
-            | Self::AsyncGeneratorType
-            | Self::CoroutineType
-            | Self::ModuleType
-            | Self::FunctionType
-            | Self::MethodType
-            | Self::MethodWrapperType
-            | Self::WrapperDescriptorType
-            | Self::MemberDescriptorType
-            | Self::GetSetDescriptorType
-            | Self::NoneType
-            | Self::SpecialForm
-            | Self::TypeVar
-            | Self::ExtensionsTypeVar
-            | Self::ParamSpec
-            | Self::ExtensionsParamSpec
-            | Self::ParamSpecArgs
-            | Self::ParamSpecKwargs
-            | Self::TypeVarTuple
-            | Self::ExtensionsTypeVarTuple
-            | Self::Sentinel
-            | Self::TypeAliasType
-            | Self::ExtensionsTypeAliasType
-            | Self::NoDefaultType
-            | Self::NewType
-            | Self::ChainMap
-            | Self::Counter
-            | Self::DefaultDict
-            | Self::Deque
-            | Self::OrderedDict
-            | Self::Enum
-            | Self::EnumProperty
-            | Self::EnumType
-            | Self::Auto
-            | Self::Member
-            | Self::Nonmember
-            | Self::StrEnum
-            | Self::IntEnum
-            | Self::Flag
-            | Self::IntFlag
-            | Self::ABCMeta
-            | Self::Super
-            | Self::StdlibAlias
-            | Self::VersionInfo
-            | Self::EllipsisType
-            | Self::NotImplementedType
-            | Self::UnionType
-            | Self::Field
-            | Self::KwOnly
-            | Self::NamedTupleFallback
-            | Self::ConstraintSet
-            | Self::ConstraintSetSolution
-            | Self::GenericContext
-            | Self::Specialization
-            | Self::TypedDictFallback
-            | Self::ExtensionTypedDictFallback
-            | Self::BuiltinFunctionType
-            | Self::ProtocolMeta
-            | Self::Template
-            | Self::Path
-            | Self::FunctoolsPartial
-            | Self::Mapping
-            | Self::MutableMapping
-            | Self::Sequence
-            | Self::UnittestTestCase
-            | Self::DjangoModel
-            | Self::DjangoField
-            | Self::DjangoDateField
-            | Self::DjangoForeignKey
-            | Self::FactoryMetaClass
-            | Self::PydanticBaseModel
-            | Self::PydanticBaseSettings
-            | Self::PydanticConfigDict
-            | Self::PydanticSettingsConfigDict
-            | Self::PydanticRootModel
-            | Self::PydanticStrict
-            | Self::PytestParametrizeMarkDecorator => false,
-        }
+        self.properties().contains(Properties::PROTOCOL)
     }
 
     /// Return `true` if this class is a typeshed fallback class which is used to provide attributes and
@@ -986,127 +651,7 @@ impl KnownClass {
     /// be eagerly replaced with the fallback class itself. Instead, `Self` should eventually be treated
     /// as referring to the destination type (e.g. the actual `NamedTuple`).
     pub(crate) const fn is_fallback_class(self) -> bool {
-        match self {
-            KnownClass::Bool
-            | KnownClass::Object
-            | KnownClass::Bytes
-            | KnownClass::Bytearray
-            | KnownClass::Memoryview
-            | KnownClass::Range
-            | KnownClass::Type
-            | KnownClass::Int
-            | KnownClass::Float
-            | KnownClass::Complex
-            | KnownClass::Str
-            | KnownClass::List
-            | KnownClass::Tuple
-            | KnownClass::Set
-            | KnownClass::FrozenSet
-            | KnownClass::Dict
-            | KnownClass::Slice
-            | KnownClass::Property
-            | KnownClass::BaseException
-            | KnownClass::Exception
-            | KnownClass::Warning
-            | KnownClass::NotImplementedError
-            | KnownClass::BaseExceptionGroup
-            | KnownClass::ExceptionGroup
-            | KnownClass::Staticmethod
-            | KnownClass::Classmethod
-            | KnownClass::Super
-            | KnownClass::Enum
-            | KnownClass::EnumProperty
-            | KnownClass::EnumType
-            | KnownClass::Auto
-            | KnownClass::Member
-            | KnownClass::Nonmember
-            | KnownClass::StrEnum
-            | KnownClass::IntEnum
-            | KnownClass::Flag
-            | KnownClass::IntFlag
-            | KnownClass::ABCMeta
-            | KnownClass::GenericAlias
-            | KnownClass::ModuleType
-            | KnownClass::FunctionType
-            | KnownClass::MethodType
-            | KnownClass::MethodWrapperType
-            | KnownClass::WrapperDescriptorType
-            | KnownClass::MemberDescriptorType
-            | KnownClass::GetSetDescriptorType
-            | KnownClass::UnionType
-            | KnownClass::GeneratorType
-            | KnownClass::AsyncGeneratorType
-            | KnownClass::CoroutineType
-            | KnownClass::NotImplementedType
-            | KnownClass::BuiltinFunctionType
-            | KnownClass::EllipsisType
-            | KnownClass::NoneType
-            | KnownClass::Awaitable
-            | KnownClass::Generator
-            | KnownClass::AsyncGenerator
-            | KnownClass::Deprecated
-            | KnownClass::StdlibAlias
-            | KnownClass::SpecialForm
-            | KnownClass::TypeVar
-            | KnownClass::ExtensionsTypeVar
-            | KnownClass::ParamSpec
-            | KnownClass::ExtensionsParamSpec
-            | KnownClass::ParamSpecArgs
-            | KnownClass::ParamSpecKwargs
-            | KnownClass::ProtocolMeta
-            | KnownClass::TypeVarTuple
-            | KnownClass::ExtensionsTypeVarTuple
-            | KnownClass::Sentinel
-            | KnownClass::TypeAliasType
-            | KnownClass::ExtensionsTypeAliasType
-            | KnownClass::NoDefaultType
-            | KnownClass::NewType
-            | KnownClass::Hashable
-            | KnownClass::SupportsIndex
-            | KnownClass::Iterable
-            | KnownClass::TyExtensionsAsyncIterable
-            | KnownClass::TyExtensionsAsyncIterator
-            | KnownClass::TyExtensionsIterable
-            | KnownClass::Iterator
-            | KnownClass::TyExtensionsIterator
-            | KnownClass::AsyncIterator
-            | KnownClass::Sequence
-            | KnownClass::Mapping
-            | KnownClass::MutableMapping
-            | KnownClass::SupportsKeysAndGetItem
-            | KnownClass::ChainMap
-            | KnownClass::Counter
-            | KnownClass::DefaultDict
-            | KnownClass::Deque
-            | KnownClass::OrderedDict
-            | KnownClass::VersionInfo
-            | KnownClass::Field
-            | KnownClass::KwOnly
-            | KnownClass::NamedTupleLike
-            | KnownClass::Template
-            | KnownClass::Path
-            | KnownClass::FunctoolsPartial
-            | KnownClass::ConstraintSet
-            | KnownClass::ConstraintSetSolution
-            | KnownClass::GenericContext
-            | KnownClass::Specialization
-            | KnownClass::UnittestTestCase
-            | KnownClass::DjangoModel
-            | KnownClass::DjangoField
-            | KnownClass::DjangoDateField
-            | KnownClass::DjangoForeignKey
-            | KnownClass::FactoryMetaClass
-            | KnownClass::PydanticBaseModel
-            | KnownClass::PydanticBaseSettings
-            | KnownClass::PydanticConfigDict
-            | KnownClass::PydanticSettingsConfigDict
-            | KnownClass::PydanticRootModel
-            | KnownClass::PydanticStrict
-            | KnownClass::PytestParametrizeMarkDecorator => false,
-            KnownClass::NamedTupleFallback
-            | KnownClass::TypedDictFallback
-            | KnownClass::ExtensionTypedDictFallback => true,
-        }
+        self.properties().contains(Properties::FALLBACK_CLASS)
     }
 
     pub(crate) fn name(self, python_version: PythonVersion) -> &'static str {
@@ -1691,128 +1236,7 @@ impl KnownClass {
     ///
     /// A singleton class is a class where it is known that only one instance can ever exist at runtime.
     pub(crate) const fn is_singleton(self) -> bool {
-        match self {
-            Self::NoneType
-            | Self::EllipsisType
-            | Self::NoDefaultType
-            | Self::NotImplementedType => true,
-
-            Self::Bool
-            | Self::Object
-            | Self::Bytes
-            | Self::Bytearray
-            | Self::Memoryview
-            | Self::Range
-            | Self::Tuple
-            | Self::Int
-            | Self::Float
-            | Self::Complex
-            | Self::Str
-            | Self::Set
-            | Self::FrozenSet
-            | Self::Dict
-            | Self::List
-            | Self::VersionInfo
-            | Self::Type
-            | Self::Slice
-            | Self::Property
-            | Self::GenericAlias
-            | Self::ModuleType
-            | Self::FunctionType
-            | Self::MethodType
-            | Self::MethodWrapperType
-            | Self::WrapperDescriptorType
-            | Self::MemberDescriptorType
-            | Self::GetSetDescriptorType
-            | Self::GeneratorType
-            | Self::AsyncGeneratorType
-            | Self::CoroutineType
-            | Self::SpecialForm
-            | Self::ChainMap
-            | Self::Counter
-            | Self::DefaultDict
-            | Self::Deque
-            | Self::OrderedDict
-            | Self::StdlibAlias
-            | Self::Hashable
-            | Self::SupportsIndex
-            | Self::BaseException
-            | Self::BaseExceptionGroup
-            | Self::Exception
-            | Self::Warning
-            | Self::NotImplementedError
-            | Self::ExceptionGroup
-            | Self::Staticmethod
-            | Self::Classmethod
-            | Self::Awaitable
-            | Self::Generator
-            | Self::AsyncGenerator
-            | Self::Deprecated
-            | Self::TypeAliasType
-            | Self::ExtensionsTypeAliasType
-            | Self::TypeVar
-            | Self::ExtensionsTypeVar
-            | Self::ParamSpec
-            | Self::ExtensionsParamSpec
-            | Self::ParamSpecArgs
-            | Self::ParamSpecKwargs
-            | Self::TypeVarTuple
-            | Self::ExtensionsTypeVarTuple
-            | Self::Sentinel
-            | Self::Enum
-            | Self::EnumProperty
-            | Self::EnumType
-            | Self::Auto
-            | Self::Member
-            | Self::Nonmember
-            | Self::StrEnum
-            | Self::IntEnum
-            | Self::Flag
-            | Self::IntFlag
-            | Self::ABCMeta
-            | Self::Super
-            | Self::UnionType
-            | Self::NewType
-            | Self::Field
-            | Self::KwOnly
-            | Self::Iterable
-            | Self::TyExtensionsAsyncIterable
-            | Self::TyExtensionsAsyncIterator
-            | Self::TyExtensionsIterable
-            | Self::Iterator
-            | Self::TyExtensionsIterator
-            | Self::AsyncIterator
-            | Self::Sequence
-            | Self::Mapping
-            | Self::MutableMapping
-            | Self::SupportsKeysAndGetItem
-            | Self::NamedTupleFallback
-            | Self::NamedTupleLike
-            | Self::ConstraintSet
-            | Self::ConstraintSetSolution
-            | Self::GenericContext
-            | Self::Specialization
-            | Self::TypedDictFallback
-            | Self::ExtensionTypedDictFallback
-            | Self::BuiltinFunctionType
-            | Self::ProtocolMeta
-            | Self::Template
-            | Self::Path
-            | Self::FunctoolsPartial
-            | Self::UnittestTestCase
-            | Self::DjangoModel
-            | Self::DjangoField
-            | Self::DjangoDateField
-            | Self::DjangoForeignKey
-            | Self::FactoryMetaClass
-            | Self::PydanticBaseModel
-            | Self::PydanticBaseSettings
-            | Self::PydanticConfigDict
-            | Self::PydanticSettingsConfigDict
-            | Self::PydanticRootModel
-            | Self::PydanticStrict
-            | Self::PytestParametrizeMarkDecorator => false,
-        }
+        self.properties().contains(Properties::SINGLETON)
     }
 
     pub(crate) fn try_from_file_and_name(
@@ -2153,7 +1577,7 @@ impl KnownClass {
                             return;
                         };
 
-                        let definition = index.expect_single_definition(first_param);
+                        let definition = index.expect_single_definition(db, first_param);
                         let first_param = binding_type(context.db(), definition);
 
                         let bound_super = BoundSuperType::build(

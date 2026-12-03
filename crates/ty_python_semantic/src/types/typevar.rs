@@ -1003,7 +1003,7 @@ impl<'db> TypeVarNonceGenerator<'db> {
             let file = scope.program_file(db);
             definition.program_file(db) == file
                 && contexts.all(|other| other == first)
-                && enclosing_binding_contexts(semantic_index(db, file), scope.file_scope_id(db))
+                && enclosing_binding_contexts(db, semantic_index(db, file), scope.file_scope_id(db))
                     .any(|enclosing| enclosing == first)
         });
         matches_enclosing || !self.seen.borrow_mut().insert(generic_context)

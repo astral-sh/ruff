@@ -4,7 +4,7 @@ Checks for parameters that appear to be attempting to use the legacy convention 
 parameter is positional-only, but do so incorrectly.
 
 The "legacy convention" for specifying positional-only parameters was specified in
-[PEP 484][pep-484]. It states that parameters with names starting with `__` should be considered
+[PEP 484][pep-484]. Parameters whose names start but do not end with `__` should be considered
 positional-only by type checkers. [PEP 570][pep-570], introduced in Python 3.8, added dedicated
 syntax for specifying positional-only parameters, rendering the legacy convention obsolete. However,
 some codebases may still use the legacy convention for compatibility with older Python versions.

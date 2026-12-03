@@ -17,7 +17,7 @@ instance memory layout of one or more of its other bases.
 
 For example, if a Python class defines non-empty `__slots__`, this will impact the memory layout of
 instances of that class. Multiple inheritance from more than one different class defining non-empty
-`__slots__` is not allowed:
+`__slots__` can cause a layout conflict:
 
 ```python
 class A:

@@ -91,7 +91,8 @@ expression: initialization_result
           "definition",
           "readonly",
           "async",
-          "documentation"
+          "documentation",
+          "escapeSequence"
         ]
       },
       "range": true,

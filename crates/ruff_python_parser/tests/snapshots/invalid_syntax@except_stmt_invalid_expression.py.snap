@@ -123,7 +123,7 @@ Module(
 1 | try:
 2 |     pass
 3 | except yield x:
-  |        ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |        ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 4 |     pass
 5 | try:
   |

@@ -99,7 +99,10 @@ pub fn pytest_tests_in_file<'db>(
         ) {
             continue;
         }
-        for (symbol, bindings) in index.use_def_map(scope).all_end_of_scope_symbol_bindings() {
+        for (symbol, bindings) in index
+            .use_def_map(db, scope)
+            .all_end_of_scope_symbol_bindings()
+        {
             let name = index.place_table(scope).symbol(symbol).name();
             if !name.starts_with("test") && name != "runTest" {
                 continue;
@@ -329,7 +332,7 @@ fn enclosing_scope<'db>(
         ScopeKind::Class => {
             let class_ref = index.scope(scope).node().as_class()?;
             Some(EnclosingScope::Class(
-                index.expect_single_definition(class_ref),
+                index.expect_single_definition(db, class_ref),
             ))
         }
         _ => None,
@@ -1210,7 +1213,7 @@ class NonCallable(unittest.TestCase):
             let file = self.program_file();
             let module = parsed_module(&self.db, file.python_file(&self.db)).load(&self.db);
             let function = find_function(module.suite(), selector).expect("test function exists");
-            semantic_index(&self.db, file).expect_single_definition(function)
+            semantic_index(&self.db, file).expect_single_definition(&self.db, function)
         }
 
         fn collected_tests(&self) -> String {

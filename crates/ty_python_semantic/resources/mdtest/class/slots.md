@@ -1132,6 +1132,21 @@ class Child(Base):
         self.Inner: type[Base.Inner] = Base.Inner  # error: [missing-slot]
 ```
 
+## A lambda in a class-body loop can use a slot name locally
+
+The assignment expression binds `reset` inside the lambda, so it doesn't conflict with the slot.
+
+```py
+class Queue:
+    __slots__ = ("reset",)
+
+    for _ in (1,):
+        push = lambda: (reset := 1)
+
+reveal_type(Queue.reset)  # revealed: MemberDescriptorType
+Queue().reset = 1
+```
+
 ## Class attributes cannot have the same name as a slot
 
 Assigning to a slot name in the class body prevents Python from creating the class.

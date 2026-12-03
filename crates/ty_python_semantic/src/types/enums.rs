@@ -7,7 +7,8 @@ use smallvec::SmallVec;
 use crate::{
     Db, FxIndexMap, FxOrderSet, ProgramEnvironment,
     place::{
-        DefinedPlace, Place, PlaceAndQualifiers, place_from_bindings, place_from_declarations,
+        DefinedPlace, Place, PlaceAndQualifiers, known_module_symbol, place_from_bindings,
+        place_from_declarations,
     },
     reachability::{DeclarationsIteratorExtension, is_reachable},
     types::{
@@ -22,6 +23,7 @@ use crate::{
         },
     },
 };
+use ty_module_resolver::KnownModule;
 use ty_python_core::{
     ast_ids::HasScopedUseId,
     definition::{Definition, DefinitionKind},
@@ -242,41 +244,56 @@ pub(crate) struct EnumMetadata<'db> {
 
 impl get_size2::GetSize for EnumMetadata<'_> {}
 
-pub(super) fn class_overrides_enum_attribute<'db>(
+/// Find the class attribute that takes precedence over the enum's generated name or value.
+pub(super) fn enum_attribute_override<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    class: ClassLiteral<'db>,
+    class: EnumClassLiteral<'db>,
     name: &str,
-) -> bool {
-    let Some(class) = Type::ClassLiteral(class).to_class_type(db) else {
-        return false;
+) -> Option<PlaceAndQualifiers<'db>> {
+    let redirect = if class.resolve_member(db, &Name::new(name)).is_some() {
+        // A member named `name` or `value` redirects instance reads to the first inherited
+        // DynamicClassAttribute (including enum.property), skipping ordinary attributes.
+        Some(
+            known_module_symbol(db, env, KnownModule::Types, "DynamicClassAttribute")
+                .place
+                .raw_type()?
+                .to_instance_approximation(db, env)?,
+        )
+    } else {
+        None
     };
-
-    for base in class.iter_mro(db) {
+    let class = Type::ClassLiteral(class.class_literal(db)).to_class_type(db)?;
+    for base in class.iter_mro(db).skip(usize::from(redirect.is_some())) {
         let ClassBase::Class(base) = base else {
             continue;
         };
         if base.known(db).is_some_and(KnownClass::is_builtin_enum_base) {
-            return false;
+            break;
         }
-        // A functional enum's ordinary class attribute shadows Enum.name or Enum.value.
-        if matches!(name, "name" | "value")
-            && let ClassLiteral::DynamicEnum(enum_class) = base.class_literal(db)
-            && enum_class.nonmember(db, name).is_some()
-        {
-            return true;
+        let member = base.own_class_member(db, env, None, name).inner;
+        let Some(ty) = member.place.raw_type() else {
+            continue;
+        };
+        if let ClassLiteral::Static(class) = base.class_literal(db) {
+            if !class.has_own_class_binding(db, name) && !class.file(db).is_stub(db) {
+                continue;
+            }
+            if enum_ignored_names(db, class.body_scope(db)).contains(name)
+                && is_enum_class_by_inheritance(db, env, class)
+            {
+                continue;
+            }
         }
-        if let Some(member) = base
-            .own_class_member(db, env, None, name)
-            .inner
-            .place
-            .raw_type()
-        {
-            return member.is_property_instance();
+        if matches!(name, "_name_" | "_value_") {
+            return ty.is_data_descriptor(db, env).then_some(member);
         }
+        if redirect.is_some_and(|descriptor| !ty.is_subtype_of(db, env, descriptor)) {
+            continue;
+        }
+        return Some(member);
     }
-
-    false
+    None
 }
 
 /// An enum class literal with its canonical member names and aliases.
@@ -380,17 +397,44 @@ impl<'db> EnumClassLiteral<'db> {
         }
     }
 
+    /// Return the generated name or value, using the exact member when the receiver is narrowed.
+    pub(super) fn instance_attribute_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        name: &str,
+        member: Option<&Name>,
+    ) -> Option<Type<'db>> {
+        let class = self.class_literal(db);
+        if matches!(name, "name" | "value")
+            && !Type::ClassLiteral(class).is_subtype_of(
+                db,
+                env,
+                KnownClass::Enum.to_subclass_of(db, env),
+            )
+        {
+            return None;
+        }
+        match (name, member) {
+            ("name" | "_name_", Some(member)) => self.name_type(db, member),
+            ("value" | "_value_", Some(member)) => self.value_type(db, member),
+            ("name" | "_name_", None) => enum_metadata(db, class)?.instance_name_type(db, env),
+            ("value" | "_value_", None) => enum_metadata(db, class)?.instance_value_type(db, env),
+            _ => None,
+        }
+    }
+
     /// Returns the type of `.name`/`._name_` for a given enum member.
     ///
     /// This is the canonical member name when alias detection is precise. When alias detection is
     /// inconclusive, we intentionally favor useful literal inference and assume the declaration is
     /// canonical, even though custom enum construction could make it an alias of another member.
-    pub(crate) fn name_type(self, db: &'db dyn Db, name: &Name) -> Option<Type<'db>> {
+    fn name_type(self, db: &'db dyn Db, name: &Name) -> Option<Type<'db>> {
         self.resolve_member(db, name)
             .map(|name| Type::string_literal(db, name))
     }
 
-    pub(crate) fn value_type(self, db: &'db dyn Db, name: &Name) -> Option<Type<'db>> {
+    fn value_type(self, db: &'db dyn Db, name: &Name) -> Option<Type<'db>> {
         let name = self.resolve_member(db, name)?;
         let class = self.class_literal(db);
         let env = ProgramEnvironment::from_file(class.program_file(db));
@@ -449,7 +493,7 @@ fn special_member_for_enum_complement<'db>(
     name: &str,
 ) -> Option<PlaceAndQualifiers<'db>> {
     if matches!(name, "name" | "_name_" | "value" | "_value_")
-        && !class_overrides_enum_attribute(db, env, complement.enum_class(db), name)
+        && enum_attribute_override(db, env, complement.enum_class_literal(db), name).is_none()
         && complement.rest(db).iter().all(Type::is_dynamic)
         && let Some(member_ty) = complement.member_type(db, env, name)
     {
@@ -588,7 +632,7 @@ impl<'db> EnumMetadata<'db> {
     /// If there is a user-defined data type, a custom `__init__` or `__new__`, or a custom enum
     /// metaclass that may transform member values, returns `Any`.
     /// Otherwise, returns the union of the individual member value types.
-    pub(crate) fn instance_value_type(
+    fn instance_value_type(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -620,7 +664,7 @@ impl<'db> EnumMetadata<'db> {
     /// narrowed to a specific member (e.g. `x: MyEnum` where `MyEnum` has multiple members).
     ///
     /// Returns the union of all member name string literals.
-    pub(crate) fn instance_name_type(
+    fn instance_name_type(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,

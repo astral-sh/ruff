@@ -84,7 +84,7 @@ fn function_scope_is_overload_declaration(
         return false;
     };
 
-    let definition = index.expect_single_definition(function);
+    let definition = index.expect_single_definition(db, function);
     function_known_decorator_flags(db, definition).contains(FunctionDecorators::OVERLOAD)
 }
 
@@ -111,7 +111,7 @@ pub fn unused_bindings(db: &dyn Db, file: ProgramFile<'_>) -> Box<[UnusedBinding
     // A used synthetic definition counts as a use of the user-visible definitions it represents.
     let used_definitions = index.scope_ids().flat_map(|scope_id| {
         index
-            .use_def_map(scope_id.file_scope_id(db))
+            .use_def_map(db, scope_id.file_scope_id(db))
             .definitions_with_usage()
             .filter_map(|(_, definition, is_used)| is_used.then_some(definition))
     });
@@ -129,7 +129,9 @@ pub fn unused_bindings(db: &dyn Db, file: ProgramFile<'_>) -> Box<[UnusedBinding
             continue;
         }
 
-        let is_method_scope = index.class_definition_of_method(file_scope_id).is_some();
+        let is_method_scope = index
+            .class_definition_of_method(db, file_scope_id)
+            .is_some();
         let method_has_stub_body = is_method_scope
             && scope.node().as_function().is_some_and(|function| {
                 crate::types::function::function_has_stub_body(function.node(&parsed))
@@ -137,7 +139,7 @@ pub fn unused_bindings(db: &dyn Db, file: ProgramFile<'_>) -> Box<[UnusedBinding
         let function_is_overload_declaration =
             function_scope_is_overload_declaration(db, index, file_scope_id);
         let place_table = index.place_table(file_scope_id);
-        let use_def_map = index.use_def_map(file_scope_id);
+        let use_def_map = index.use_def_map(db, file_scope_id);
         // Loop headers are synthesized before the loop body definitions they point to;
         // track used IDs as we go.
         let mut loop_header_used_definition_ids = FxHashSet::default();

@@ -1236,7 +1236,8 @@ impl<'db> UnionBuilder<'db> {
     /// Dynamic types remain alongside non-`object` nominal instances: assignability to `Any`
     /// does not make a union element redundant. `object` is excluded because it subsumes every
     /// other type.
-    fn is_incomparable_for_union(db: &'db dyn Db, left: Type<'db>, right: Type<'db>) -> bool {
+    fn is_incomparable_for_union(&self, left: Type<'db>, right: Type<'db>) -> bool {
+        let db = self.db;
         match (left, right) {
             // Unmaterialized markers survive redundancy checks and are their own
             // negations. Materialized markers can act like `object` or `Never`.
@@ -1279,19 +1280,24 @@ impl<'db> UnionBuilder<'db> {
                 Type::KnownBoundMethod(KnownBoundMethodType::StrStartswith(_)),
                 Type::KnownBoundMethod(KnownBoundMethodType::StrStartswith(_)),
             ) => true,
-            (Type::BoundMethod(left), Type::BoundMethod(right))
-                if left.has_distinct_function(db, right) =>
-            {
-                true
-            }
-            (Type::BoundMethod(left), Type::BoundMethod(right))
-                if let (Type::LiteralValue(left), Type::LiteralValue(right)) =
-                    (left.self_instance(db), right.self_instance(db))
-                    && !left.is_literal_string()
-                    && !right.is_literal_string()
-                    && left.kind() != right.kind() =>
-            {
-                true
+            (Type::BoundMethod(left), Type::BoundMethod(right)) => {
+                if left.has_distinct_function(db, right) {
+                    return true;
+                }
+
+                // Even when both methods wrap the same function, one can only subsume
+                // the other if its `__self__` type also subsumes the other receiver.
+                match (left.self_instance(db), right.self_instance(db)) {
+                    (Type::LiteralValue(left), Type::LiteralValue(right)) => {
+                        !left.is_literal_string()
+                            && !right.is_literal_string()
+                            && left.kind() != right.kind()
+                    }
+                    (Type::NominalInstance(left), Type::NominalInstance(right)) => {
+                        !self.cycle_recovery && left.has_unrelated_class(db, right)
+                    }
+                    _ => false,
+                }
             }
             _ => false,
         }
@@ -1359,7 +1365,7 @@ impl<'db> UnionBuilder<'db> {
                 return;
             }
 
-            if Self::is_incomparable_for_union(db, ty, element_type) {
+            if self.is_incomparable_for_union(ty, element_type) {
                 continue;
             }
 

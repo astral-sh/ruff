@@ -6,7 +6,11 @@ build-backend = "maturin"
 name = "ruff"
 version = "0.17.6"
 description = "An extremely fast Python linter and code formatter, written in Rust."
-authors = [{ name = "Astral Software Inc.", email = "hey@astral.sh" }]
+authors = [
+    { name = "Astral Software Inc." },
+    { name = "OpenAI" },
+    { email = "hey@astral.sh" },
+]
 readme = "README.md"
 requires-python = ">=3.7"
 license = "MIT"
@@ -66,7 +70,7 @@ dev = [
     "astral-dev-toolchain-cargo-nextest>=0.9.143",
     "astral-dev-toolchain-cargo-shear>=1.13.4",
     "astral-dev-toolchain-hyperfine>=2.0.0",
-    "prek==0.5.7",
+    "prek==0.5.9",
 ]
 jaq = [
     "astral-dev-toolchain-jaq>=3.1.1",

@@ -1344,6 +1344,26 @@ class InheritedChoices(BaseChoices):
 reveal_type(InheritedChoices.A.value)  # revealed: str
 ```
 
+A member named `value` redirects instance access to the inherited `enum.property`, skipping ordinary
+mixin attributes.
+
+```py
+class Mixin(Enum):
+    @property
+    def value(self) -> str:
+        return "mixin"
+
+class WithValueMember(Mixin, BaseChoices):
+    value = 1
+
+reveal_type(WithValueMember.value.value)  # revealed: str
+
+class WithDefaultValue(Mixin):
+    value = 1
+
+reveal_type(WithDefaultValue.value.value)  # revealed: Literal[1]
+```
+
 ### Subclasses of `enum.property`
 
 An inherited property initializer and accessor-copy methods retain the descriptor's subclass.
@@ -2316,7 +2336,7 @@ from enum import Enum
 from ty_extensions._internal import enum_members
 
 class Answer(Enum):
-    _ignore_ = "IGNORED _other_ignored       also_ignored"
+    _ignore_ = "IGNORED _other_ignored       also_ignored value"
 
     YES = 1
     NO = 2
@@ -2324,9 +2344,11 @@ class Answer(Enum):
     IGNORED = 3
     _other_ignored = "test"
     also_ignored = "test2"
+    value = "ignored"
 
 # revealed: tuple[Literal["YES"], Literal["NO"]]
 reveal_type(enum_members(Answer))
+reveal_type(Answer.YES.value)  # revealed: Literal[1]
 ```
 
 `_ignore_` can also be a list of names:
@@ -2365,6 +2387,8 @@ reveal_type(enum_members(Answer))
 
 reveal_type(Answer.name)  # revealed: Literal[Answer.name]
 reveal_type(Answer.value)  # revealed: Literal[Answer.value]
+reveal_type(Answer.name.value)  # revealed: Literal[1]
+reveal_type(Answer.value.name)  # revealed: Literal["value"]
 ```
 
 ## Enum classes as collection protocols
@@ -2695,6 +2719,16 @@ reveal_type(Answer.NO._value_)  # revealed: Literal["no"]
 
 def _(answer: Answer):
     reveal_type(answer.value)  # revealed: Literal["yes", "no"]
+```
+
+A bare annotation does not replace the inherited `value` property.
+
+```py
+class Annotated(Enum):
+    value: str
+    A = 1
+
+reveal_type(Annotated.A.value)  # revealed: Literal[1]
 ```
 
 ### Special attributes on method receivers
@@ -3103,6 +3137,14 @@ info[mismatched-enum-name]: The name passed to `Enum` must match the variable it
   |
 8 | Mismatch = Enum("WrongName", "A B")
   |                 ^^^^^^^^^^^ Expected "Mismatch", got "WrongName"
+help: Use `"Mismatch"` as the name
+  |
+7 | # snapshot: mismatched-enum-name
+  - Mismatch = Enum("WrongName", "A B")
+8 + Mismatch = Enum("Mismatch", "A B")
+9 | # error: [mismatched-enum-name]
+  |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 A name passed through a variable is still checked if its inferred type is a string literal:

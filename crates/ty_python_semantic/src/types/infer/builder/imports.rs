@@ -1,8 +1,7 @@
 use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
 use ty_module_resolver::{
-    ImportingFile, Module, ModuleName, ModuleNameResolutionError, ModuleResolveMode,
-    resolve_module, search_paths,
+    Module, ModuleName, ModuleNameResolutionError, ModuleResolveMode, resolve_module, search_paths,
 };
 
 use crate::{
@@ -193,10 +192,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
             }
         } else {
-            let importing_file = ImportingFile::File(
-                self.file(),
-                self.program_environment().resolver_environment(db),
-            );
+            let importing_file = self.context.importing_file();
             if let Some(better_level) = (0..level).rev().find(|reduced_level| {
                 let Ok(module_name) =
                     ModuleName::from_identifier_parts(db, importing_file, module, *reduced_level)
@@ -350,7 +346,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 continue;
             }
 
-            let definition = self.index.expect_single_definition(alias);
+            let definition = self.index.expect_single_definition(db, alias);
             let inferred = infer_definition_types(db, definition);
             if self.context.is_lint_enabled(&MISSING_DIRECT_DEPENDENCY)
                 && let Some(parent) = module
@@ -379,12 +375,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// we only need to infer a binding if assigning to the name or calling the module's
     /// `__getattr__` could produce a diagnostic. Name lookups infer the rest on demand.
     fn infer_star_import(&mut self, alias: &ast::Alias, module: Module<'db>) {
-        let definitions = self.index.definitions(alias);
+        let db = self.db();
+        let definitions = self.index.definitions(db, alias);
         if definitions.is_empty() {
             return;
         }
 
-        let db = self.db();
         let env = self.program_environment();
         let infer_all =
             self.region.collects_bindings() || module_may_define_getattr(db, env, module);
@@ -392,7 +388,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let scope = self.scope().file_scope_id(db);
         debug_assert!(scope.is_global());
         let places = self.index.place_table(scope);
-        let use_def = self.index.use_def_map(scope);
+        let use_def = self.index.use_def_map(db, scope);
 
         for &definition in definitions {
             let symbol = definition.place(db).expect_symbol();
@@ -448,10 +444,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             format_import_from_module(*level, module),
             self.file().path(db),
         );
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(db),
-        );
+        let importing_file = self.context.importing_file();
         let module_name = ModuleName::from_import_statement(db, importing_file, import_from);
 
         let module_name = match module_name {
@@ -497,10 +490,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     ) {
         let db = self.db();
 
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(db),
-        );
+        let importing_file = self.context.importing_file();
         let Ok(module_name) = ModuleName::from_import_statement(db, importing_file, import_from)
         else {
             self.add_binding(alias.into(), definition)
@@ -715,10 +705,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         definition: Definition<'db>,
     ) {
         let db = self.db();
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(db),
-        );
+        let importing_file = self.context.importing_file();
 
         // Get this package's absolute module name by resolving `.`, and make sure it exists
         let Ok(thispackage_name) = ModuleName::package_for_file(db, importing_file) else {

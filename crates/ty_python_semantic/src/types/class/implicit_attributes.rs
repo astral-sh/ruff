@@ -72,7 +72,7 @@ impl<'db> StaticClassLiteral<'db> {
         let file_scope = scope.file_scope_id(db);
         let table = index.shared_place_table(file_scope);
         let implicit_names = collect_implicit_attribute_names(db, scope, true);
-        let use_def = index.use_def_map(file_scope);
+        let use_def = index.use_def_map(db, file_scope);
         let is_stub = scope.file(db).is_stub(db);
         // In a stub, a method can declare the value of an inherited slot. In a source file,
         // a plain method supplies a class member. Receiver assignments are indexed separately.
@@ -182,7 +182,7 @@ impl<'db> StaticClassLiteral<'db> {
             if initializer_only && !is_final_attribute_initializer(db, index, function_node) {
                 return false;
             }
-            let definition = index.expect_single_definition(method_def);
+            let definition = index.expect_single_definition(db, method_def);
 
             let mut is_classmethod = false;
             let mut is_staticmethod = false;
@@ -286,7 +286,7 @@ impl<'db> StaticClassLiteral<'db> {
             let Some(method_place) = class_table.symbol_id(&method_def.node(&module).name) else {
                 continue;
             };
-            let method = index.expect_single_definition(method_def);
+            let method = index.expect_single_definition(db, method_def);
             let is_method_reachable = class_map
                 .reachable_symbol_bindings(method_place)
                 .find_map(|bind| {

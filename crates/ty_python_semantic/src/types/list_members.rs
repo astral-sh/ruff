@@ -21,7 +21,7 @@ use crate::{
     types::{
         ClassBase, ClassLiteral, KnownClass, ProgramEnvironment, StaticClassLiteral,
         SubclassOfInner, Type, TypeVarBoundOrConstraints, UnionType, class::CodeGeneratorKind,
-        function::FunctionType, infer_definition_types, may_exist_at_runtime,
+        dedicated::django, function::FunctionType, infer_definition_types, may_exist_at_runtime,
     },
 };
 use ty_python_core::{
@@ -161,6 +161,12 @@ const SYNTHETIC_DATACLASS_ATTRIBUTES: &[&str] = &[
     "__dataclass_fields__",
     "__dataclass_params__",
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MemberAccess {
+    Class,
+    Instance,
+}
 
 struct AllMembers<'db> {
     members: FxHashSet<Member<'db>>,
@@ -511,12 +517,37 @@ impl<'db> AllMembers<'db> {
         ty: Type<'db>,
         class_literal: ClassLiteral<'db>,
     ) {
+        self.extend_with_mro_members(db, env, ty, class_literal, MemberAccess::Class);
+    }
+
+    fn extend_with_instance_members(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        class_literal: StaticClassLiteral<'db>,
+    ) {
+        self.extend_with_mro_members(db, env, ty, class_literal.into(), MemberAccess::Instance);
+    }
+
+    fn extend_with_mro_members(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        class_literal: ClassLiteral<'db>,
+        access: MemberAccess,
+    ) {
         for parent in class_literal
             .iter_mro(db)
             .filter_map(ClassBase::into_class)
             .filter_map(|class| class.static_class_literal(db).map(|(lit, _)| lit))
         {
             self.extend_with_slot_members(db, env, ty, parent);
+
+            if matches!(access, MemberAccess::Instance) {
+                self.extend_with_instance_attributes(db, env, ty, parent);
+            }
 
             let parent_scope = parent.body_scope(db);
             for memberdef in all_end_of_scope_members(db, parent_scope) {
@@ -529,6 +560,21 @@ impl<'db> AllMembers<'db> {
                     ty,
                     is_type_check_only: memberdef.member.is_type_check_only,
                 });
+            }
+
+            // Only check for synthesized Django members if we encounter
+            // `django.db.models.Model` as a base class. This avoids an extra
+            // MRO traversal for non-Django classes.
+            if parent.is_known(db, KnownClass::DjangoModel) {
+                for name in django::synthesized_member_names(db, env, ty) {
+                    if let Some(ty) = ty.member(db, env, &name).place.ignore_possibly_undefined() {
+                        self.members.insert(Member {
+                            name,
+                            ty,
+                            is_type_check_only: false,
+                        });
+                    }
+                }
             }
         }
     }
@@ -586,8 +632,8 @@ impl<'db> AllMembers<'db> {
         }
     }
 
-    /// Extend with instance members from a single class (not its MRO).
-    fn extend_with_instance_members_for_class(
+    /// Add attributes assigned on instances in method bodies.
+    fn extend_with_instance_attributes(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -597,8 +643,6 @@ impl<'db> AllMembers<'db> {
         let class_body_scope = class_literal.body_scope(db);
         let program_file = class_body_scope.program_file(db);
         let index = semantic_index(db, program_file);
-
-        self.extend_with_slot_members(db, env, ty, class_literal);
 
         for function_scope_id in attribute_scopes(db, class_body_scope) {
             for place_expr in index.place_table(function_scope_id).members() {
@@ -614,41 +658,6 @@ impl<'db> AllMembers<'db> {
                     ty,
                     is_type_check_only: false,
                 });
-            }
-        }
-
-        // This is very similar to `extend_with_class_members`,
-        // but uses the type of the class instance to query the
-        // class member. This gets us the right type for each
-        // member, e.g., `SomeClass.__delattr__` is not a bound
-        // method, but `instance_of_SomeClass.__delattr__` is.
-        for memberdef in all_end_of_scope_members(db, class_body_scope) {
-            let result = ty.member(db, env, memberdef.member.name.as_str());
-            let Some(ty) = result.place.ignore_possibly_undefined() else {
-                continue;
-            };
-            self.members.insert(Member {
-                name: memberdef.member.name,
-                ty,
-                is_type_check_only: memberdef.member.is_type_check_only,
-            });
-        }
-    }
-
-    /// Extend with instance members from a class and all classes in its MRO.
-    fn extend_with_instance_members(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        class_literal: StaticClassLiteral<'db>,
-    ) {
-        for class in class_literal
-            .iter_mro(db, None)
-            .filter_map(ClassBase::into_class)
-        {
-            if let Some((class_literal, _)) = class.static_class_literal(db) {
-                self.extend_with_instance_members_for_class(db, env, ty, class_literal);
             }
         }
     }

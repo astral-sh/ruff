@@ -16,7 +16,7 @@ use ruff_db::PythonFile;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 
 use crate::types::Type;
-use crate::{Db, SemanticModel};
+use crate::{Db, SemanticModel, stylist};
 use ruff_db::source::{SourceText, source_text};
 use ruff_diagnostics::Edit;
 use ruff_python_ast as ast;
@@ -131,10 +131,7 @@ impl<'a> Importer<'a> {
     /// might be an alias, or the corresponding module might already be
     /// imported in a qualified way.
     pub fn import(&self, request: ImportRequest<'_>, members: &MembersInScope) -> ImportAction {
-        let importing_file = ImportingFile::File(
-            self.file.file(self.db),
-            self.file.resolver_environment(self.db),
-        );
+        let importing_file = self.file.as_importing_file(self.db);
         let request = request.avoid_conflicts(self.db, importing_file, members);
         let mut symbol_text: Box<str> = request.member.unwrap_or(request.module).into();
         let Some(response) = self.find(importing_file, &request, members.at) else {
@@ -327,10 +324,7 @@ impl<'a> Importer<'a> {
         at: TextSize,
     ) -> Option<ImportAction> {
         let index = semantic_index(self.db, self.file);
-        let importing_file = ImportingFile::File(
-            self.file.file(self.db),
-            self.file.resolver_environment(self.db),
-        );
+        let importing_file = self.file.as_importing_file(self.db);
         for request in [
             request,
             ImportRequest {
@@ -362,7 +356,7 @@ impl<'a> Importer<'a> {
                 // Ignore the implicit initial unbound state, but retain deletions so a deleted
                 // import cannot be reused.
                 let mut bindings = index
-                    .use_def_map(scope)
+                    .use_def_map(self.db, scope)
                     .end_of_scope_symbol_bindings(symbol_id)
                     .map(|binding| binding.binding)
                     .filter(|binding| !matches!(binding, DefinitionState::Undefined));
@@ -501,14 +495,6 @@ impl<'a> Importer<'a> {
             Some(AstImport { stmt, kind })
         })
     }
-}
-
-/// Detects source style once per file revision, shared by diagnostics and IDE features.
-#[salsa::tracked(returns(ref), no_eq)]
-fn stylist(db: &dyn Db, file: PythonFile<'_>) -> Stylist<'static> {
-    let parsed = parsed_module(db, file).load(db);
-    let source = source_text(db, file.file(db));
-    Stylist::from_tokens(parsed.tokens(), &source).into_owned()
 }
 
 #[salsa::tracked(returns(ref), no_eq, heap_size=ruff_memory_usage::heap_size)]

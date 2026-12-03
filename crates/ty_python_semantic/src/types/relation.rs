@@ -3169,11 +3169,17 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 Type::NominalInstance(_) | Type::SubclassOf(_) | Type::Callable(_),
             ) if source.is_object() => self.never(),
 
-            // `object` is not a subtype of a non-universal protocol because some subclasses
-            // might not implement it. For assignability, still inspect its actual members:
-            // `object()` is hashable and commonly used as a sentinel for `Hashable` parameters.
+            // `object` and `NewType`s based on it can hold instances of any class, so they
+            // aren't subtypes of non-universal protocols. For assignability, still inspect
+            // the actual members because `object()` is commonly used as a `Hashable` sentinel.
             (Type::NominalInstance(source), Type::ProtocolInstance(_))
                 if source.is_object() && !self.relation.is_assignability() =>
+            {
+                self.never()
+            }
+            (Type::NewTypeInstance(newtype), Type::ProtocolInstance(_))
+                if !self.relation.is_assignability()
+                    && newtype.concrete_base_type(db).is_object() =>
             {
                 self.never()
             }
@@ -3261,6 +3267,14 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 assert!(!bound_typevar.is_inferable(db, inferable));
                 self.never()
             }
+
+            // Check a `NewType` against a protocol using the `NewType` itself as the receiver of its
+            // members, so that a base-type method returning `Self` returns the `NewType` rather
+            // than the concrete base type.
+            (Type::NewTypeInstance(_), Type::ProtocolInstance(target_proto)) => self
+                .with_recursion_guard(db, source, target, || {
+                    self.check_type_satisfies_protocol(db, source, source, target_proto)
+                }),
 
             // All other `NewType` assignments fall back to the concrete base type.
             // This case must come after the TypeVar cases above, so that when checking

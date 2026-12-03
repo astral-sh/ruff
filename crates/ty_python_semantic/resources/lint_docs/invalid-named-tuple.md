@@ -41,7 +41,7 @@ or invalid identifiers:
 ```pycon
 >>> from collections import namedtuple
 >>> X = namedtuple("X", ["-"])
-ValueError: Type names and field names must be valid identifiers: '-
+ValueError: Type names and field names must be valid identifiers: '-'
 ```
 
 Similar restrictions apply to the `typename` argument:

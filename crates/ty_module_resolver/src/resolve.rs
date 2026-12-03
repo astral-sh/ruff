@@ -1688,6 +1688,11 @@ fn is_legacy_namespace_package(
 /// ```
 /// or
 /// ```python
+/// from pkgutil import extend_path
+/// __path__ = extend_path(__path__, __name__)
+/// ```
+/// or
+/// ```python
 /// __path__ = __import__("pkgutil").extend_path(__path__, __name__)
 /// ```
 /// or
@@ -1714,44 +1719,43 @@ fn has_legacy_namespace_declaration(db: &dyn Db, init: PythonFile<'_>) -> bool {
     // The downside is if you write slightly different syntax we will fail to detect the idiom,
     // but hey, this is better than nothing!
     let parsed = ruff_db::parsed::parsed_module(db, init);
-    parsed.load(db).suite().iter().any(|stmt| match stmt {
-        ast::Stmt::Assign(assign) => is_pkgutil_extend_path(&assign.targets, &assign.value),
+    let module = parsed.load(db);
+    let suite = module.suite();
+    suite.iter().enumerate().any(|(index, stmt)| match stmt {
+        ast::Stmt::Assign(assign) => is_pkgutil_extend_path(assign, &suite[..index]),
         ast::Stmt::Expr(stmt) => is_pkg_resources_declare_namespace(&stmt.value),
         _ => false,
     })
 }
 
-/// Check for `__path__ = pkgutil.extend_path(__path__, __name__)` or
-/// `__path__ = __import__("pkgutil").extend_path(__path__, __name__)`
-fn is_pkgutil_extend_path(targets: &[ast::Expr], value: &ast::Expr) -> bool {
-    let [ast::Expr::Name(maybe_path)] = targets else {
-        return false;
-    };
-
-    if &*maybe_path.id != "__path__" {
-        return false;
+/// Checks for `__path__ = pkgutil.extend_path(__path__, __name__)` or
+/// `__path__ = __import__("pkgutil").extend_path(__path__, __name__)`.
+/// The initializer can also import `extend_path` directly or alias either import.
+fn is_pkgutil_extend_path(assign: &ast::StmtAssign, preceding: &[ast::Stmt]) -> bool {
+    match path_extension_callee(assign) {
+        // Match if the left side of the attribute access refers to `pkgutil`.
+        Some(ast::Expr::Attribute(attr)) if attr.attr.as_str() == "extend_path" => {
+            is_pkgutil_module(&attr.value, preceding)
+        }
+        // For a bare name, the import tells us which function the author intended.
+        Some(ast::Expr::Name(name)) => {
+            pkgutil_import(name.id(), preceding) == Some(PkgutilImport::ExtendPath)
+        }
+        _ => false,
     }
+}
 
-    let ast::Expr::Call(ast::ExprCall {
-        func: extend_func,
-        arguments: extend_arguments,
-        ..
-    }) = value
-    else {
-        return false;
-    };
-
-    let ast::Expr::Attribute(ast::ExprAttribute {
-        value: maybe_pkg_util,
-        attr: maybe_extend_path,
-        ..
-    }) = &**extend_func
-    else {
-        return false;
-    };
-
-    // Match if the left side of the attribute access is either `__import__("pkgutil")` or `pkgutil`
-    match &**maybe_pkg_util {
+/// Recognizes the `pkgutil` module in `expr.extend_path(...)`.
+///
+/// Matches `pkgutil` and `__import__("pkgutil")` by spelling alone. An alias such as
+/// `_pkgutil` requires a preceding `import pkgutil as _pkgutil`.
+fn is_pkgutil_module(expr: &ast::Expr, preceding: &[ast::Stmt]) -> bool {
+    match expr {
+        // pkgutil.extend_path(__path__, __name__)
+        ast::Expr::Name(name) => {
+            name.id() == "pkgutil"
+                || pkgutil_import(name.id(), preceding) == Some(PkgutilImport::Module)
+        }
         // __import__("pkgutil").extend_path(__path__, __name__)
         ast::Expr::Call(ruff_python_ast::ExprCall {
             func: maybe_import,
@@ -1772,34 +1776,82 @@ fn is_pkgutil_extend_path(targets: &[ast::Expr], value: &ast::Expr) -> bool {
                 return false;
             };
 
-            if name.value.to_str() != "pkgutil" {
-                return false;
-            }
+            name.value.to_str() == "pkgutil"
         }
-        // "pkgutil.extend_path(__path__, __name__)"
-        ast::Expr::Name(name) => {
-            if name.id() != "pkgutil" {
-                return false;
+        _ => false,
+    }
+}
+
+/// Returns the callee `f` in `__path__ = f(__path__, __name__)`.
+fn path_extension_callee(assign: &ast::StmtAssign) -> Option<&ast::Expr> {
+    if !matches!(assign.targets.as_slice(), [ast::Expr::Name(target)] if target.id() == "__path__")
+    {
+        return None;
+    }
+    // Test that the call has the arguments of `extend_path(__path__, __name__)`.
+    let call = assign.value.as_call_expr()?;
+    let path = call
+        .arguments
+        .find_argument_value("path", 0)?
+        .as_name_expr()?;
+    let name = call
+        .arguments
+        .find_argument_value("name", 1)?
+        .as_name_expr()?;
+    (path.id() == "__path__" && name.id() == "__name__").then_some(&*call.func)
+}
+
+#[derive(PartialEq, Eq)]
+enum PkgutilImport {
+    Module,
+    ExtendPath,
+}
+
+/// Checks whether the most recent import of `local` binds it to `pkgutil` or `pkgutil.extend_path`.
+///
+/// Scans the preceding top-level statements backwards, matching imports by their local name.
+/// Returns `None` if a compound statement, a wildcard import, or a statement that assigns to
+/// or deletes `local` intervenes.
+fn pkgutil_import(local: &str, preceding: &[ast::Stmt]) -> Option<PkgutilImport> {
+    for stmt in preceding.iter().rev() {
+        match stmt {
+            ast::Stmt::ImportFrom(import) => {
+                for alias in import.names.iter().rev() {
+                    if alias.name.as_str() == "*" {
+                        return None;
+                    }
+                    if alias.asname.as_ref().unwrap_or(&alias.name) == local {
+                        return (import.level == 0
+                            && import.module.as_deref() == Some("pkgutil")
+                            && alias.name.as_str() == "extend_path")
+                            .then_some(PkgutilImport::ExtendPath);
+                    }
+                }
             }
-        }
-        _ => {
-            return false;
+            ast::Stmt::Import(import) => {
+                for alias in import.names.iter().rev() {
+                    let bound = alias
+                        .asname
+                        .as_deref()
+                        .or_else(|| alias.name.split('.').next());
+                    if bound == Some(local) {
+                        return (alias.name.as_str() == "pkgutil").then_some(PkgutilImport::Module);
+                    }
+                }
+            }
+            // A compound statement could rebind the local name in one of its branches.
+            _ if ast::helpers::is_compound_statement(stmt) => return None,
+            _ if ast::helpers::any_over_stmt(stmt, |expr| {
+                matches!(expr, ast::Expr::Name(name) if name.id() == local
+                    && (name.ctx.is_store() || name.ctx.is_del()))
+            }) =>
+            {
+                return None;
+            }
+            _ => {}
         }
     }
-
-    // Test that this is an `extend_path(__path__, __name__)` call
-    if maybe_extend_path != "extend_path" {
-        return false;
-    }
-
-    let Some(ast::Expr::Name(path)) = extend_arguments.find_argument_value("path", 0) else {
-        return false;
-    };
-    let Some(ast::Expr::Name(name)) = extend_arguments.find_argument_value("name", 1) else {
-        return false;
-    };
-
-    path.id() == "__path__" && name.id() == "__name__"
+    None
 }
 
 /// Check for `__import__('pkg_resources').declare_namespace(__name__)`
@@ -1958,22 +2010,86 @@ mod tests {
         db.assert_package_directories("regular", Runtime, Some(&["/site-packages/regular"]));
     }
 
+    fn package_with_child_in_site_packages(init: &str) -> TestDb {
+        let TestCase { mut db, .. } = TestCaseBuilder::new()
+            .with_site_packages_files(&[("package/child.py", "")])
+            .build();
+        db.write_dedented("/src/package/__init__.py", init).unwrap();
+        db
+    }
+
     #[test]
     fn legacy_namespace_locations_include_all_directories() {
-        let TestCase { db, .. } = TestCaseBuilder::new()
-            .with_src_files(&[(
-                "legacy/__init__.py",
-                "__path__ = __import__(\"pkgutil\").extend_path(__path__, __name__)",
-            )])
-            .with_site_packages_files(&[("legacy/right.py", "")])
-            .build();
-
-        db.assert_module_file("legacy", Runtime, "/src/legacy/__init__.py");
-        db.assert_package_directories(
-            "legacy",
-            Runtime,
-            Some(&["/src/legacy", "/site-packages/legacy"]),
+        let db = package_with_child_in_site_packages(
+            r#"__path__ = __import__("pkgutil").extend_path(__path__, __name__)"#,
         );
+
+        db.assert_module_file("package", Runtime, "/src/package/__init__.py");
+        db.assert_package_directories(
+            "package",
+            Runtime,
+            Some(&["/src/package", "/site-packages/package"]),
+        );
+    }
+
+    #[test]
+    fn extend_path_from_another_module_keeps_package_regular() {
+        let db = package_with_child_in_site_packages(
+            "
+            from other_pkg import extend_path
+
+            __path__ = extend_path(__path__, __name__)
+            ",
+        );
+
+        db.assert_package_directories("package", Runtime, Some(&["/src/package"]));
+    }
+
+    #[test]
+    fn aliased_pkgutil_extends_package_path() {
+        let db = package_with_child_in_site_packages(
+            "
+            import pkgutil as _pkgutil
+
+            __path__ = _pkgutil.extend_path(__path__, __name__)
+            ",
+        );
+
+        db.assert_package_directories(
+            "package",
+            Runtime,
+            Some(&["/src/package", "/site-packages/package"]),
+        );
+    }
+
+    #[test]
+    fn compound_statement_stops_extend_path_lookup() {
+        let db = package_with_child_in_site_packages(
+            "
+            from pkgutil import extend_path
+
+            if debug:
+                print(__path__)
+
+            __path__ = extend_path(__path__, __name__)
+            ",
+        );
+
+        db.assert_package_directories("package", Runtime, Some(&["/src/package"]));
+    }
+
+    #[test]
+    fn reassigned_extend_path_alias_keeps_package_regular() {
+        let db = package_with_child_in_site_packages(
+            "
+            from pkgutil import extend_path as extend
+
+            extend = lambda path, name: path
+            __path__ = extend(__path__, __name__)
+            ",
+        );
+
+        db.assert_package_directories("package", Runtime, Some(&["/src/package"]));
     }
 
     #[test]

@@ -305,6 +305,18 @@ impl<'db> UnionType<'db> {
         let env = &ProgramEnvironment::from_program(program);
         // Expose both alias forms without expanding aliases inside containers during reduction.
         let mut builder = UnionBuilder::new(db, env).unpack_aliases(false);
+        self.for_each_expanded_element(db, |ty| builder.add_in_place(ty));
+        builder.build()
+    }
+
+    /// Visit the alternatives exposed by top-level aliases in the order they appear in the union.
+    /// Callers that only need a property of each alternative can skip comparing
+    /// the alternatives for redundancy and interning a new union.
+    pub(super) fn for_each_expanded_element(
+        self,
+        db: &'db dyn Db,
+        mut visit: impl FnMut(Type<'db>),
+    ) {
         let mut pending = vec![Type::Union(self)];
         let mut seen = FxHashSet::default();
         while let Some(element) = pending.pop() {
@@ -313,10 +325,9 @@ impl<'db> UnionType<'db> {
             }
             match element.resolve_type_alias(db) {
                 Type::Union(union) => pending.extend(union.elements(db).iter().rev().copied()),
-                resolved => builder.add_in_place(resolved),
+                resolved => visit(resolved),
             }
         }
-        builder.build()
     }
 
     pub(crate) fn from_elements_cycle_recovery<I, T>(
@@ -616,54 +627,8 @@ impl<'db> UnionType<'db> {
         env: &ProgramEnvironment<'db>,
         mut transform_fn: impl FnMut(&Type<'db>) -> Place<'db>,
     ) -> Place<'db> {
-        let mut builder = UnionBuilder::new(db, env);
-
-        let mut all_unbound = true;
-        let mut possibly_unbound = false;
-        let mut origin = TypeOrigin::Declared;
-        let mut provenance = Provenance::Unknown;
-        for ty in self.elements(db) {
-            let ty_member = transform_fn(ty);
-            match ty_member {
-                Place::Undefined => {
-                    possibly_unbound = true;
-                }
-                Place::Defined(DefinedPlace {
-                    ty: ty_member,
-                    origin: member_origin,
-                    definedness: member_boundness,
-                    provenance: member_provenance,
-                    ..
-                }) => {
-                    origin = origin.merge(member_origin);
-                    if member_boundness == Definedness::PossiblyUndefined {
-                        possibly_unbound = true;
-                    }
-                    provenance = provenance.or(member_provenance);
-
-                    all_unbound = false;
-                    builder.add_in_place(ty_member);
-                }
-            }
-        }
-
-        if all_unbound {
-            Place::Undefined
-        } else {
-            Place::Defined(DefinedPlace {
-                ty: builder
-                    .or_recursively_defined(self.recursively_defined(db))
-                    .build(),
-                origin,
-                definedness: if possibly_unbound {
-                    Definedness::PossiblyUndefined
-                } else {
-                    Definedness::AlwaysDefined
-                },
-                public_type_policy: PublicTypePolicy::Raw,
-                provenance,
-            })
-        }
+        self.map_with_boundness_and_qualifiers(db, env, |ty| transform_fn(ty).into())
+            .place
     }
 
     pub(crate) fn map_with_boundness_and_qualifiers(
@@ -1479,50 +1444,8 @@ impl<'db> IntersectionType<'db> {
         env: &ProgramEnvironment<'db>,
         mut transform_fn: impl FnMut(&Type<'db>) -> Place<'db>,
     ) -> Place<'db> {
-        let mut builder = IntersectionBuilder::new(db, env);
-
-        let mut all_unbound = true;
-        let mut any_definitely_bound = false;
-        let mut origin = TypeOrigin::Declared;
-        let mut provenance = Provenance::Unknown;
-        for ty in self.positive_elements_or_object(db) {
-            let ty_member = transform_fn(&ty);
-            match ty_member {
-                Place::Undefined => {}
-                Place::Defined(DefinedPlace {
-                    ty: ty_member,
-                    origin: member_origin,
-                    definedness: member_boundness,
-                    provenance: member_provenance,
-                    ..
-                }) => {
-                    origin = origin.merge(member_origin);
-                    all_unbound = false;
-                    if member_boundness == Definedness::AlwaysDefined {
-                        any_definitely_bound = true;
-                    }
-                    provenance = provenance.or(member_provenance);
-
-                    builder.add_positive_in_place(ty_member);
-                }
-            }
-        }
-
-        if all_unbound {
-            Place::Undefined
-        } else {
-            Place::Defined(DefinedPlace {
-                ty: builder.build(),
-                origin,
-                definedness: if any_definitely_bound {
-                    Definedness::AlwaysDefined
-                } else {
-                    Definedness::PossiblyUndefined
-                },
-                public_type_policy: PublicTypePolicy::Raw,
-                provenance,
-            })
-        }
+        self.map_with_boundness_and_qualifiers(db, env, |ty| transform_fn(ty).into())
+            .place
     }
 
     pub(crate) fn map_with_boundness_and_qualifiers(

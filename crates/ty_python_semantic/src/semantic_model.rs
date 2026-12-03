@@ -173,10 +173,7 @@ impl<'db> SemanticModel<'db> {
 
     /// Resolve the given import made in this file to a Module
     pub fn resolve_module(&self, module: Option<&str>, level: u32) -> Option<Module<'db>> {
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(self.db),
-        );
+        let importing_file = self.file.as_importing_file(self.db);
         let module_name =
             ModuleName::from_identifier_parts(self.db, importing_file, module, level).ok()?;
         resolve_module(self.db, importing_file, &module_name)
@@ -205,10 +202,7 @@ impl<'db> SemanticModel<'db> {
     pub fn from_import_completions(&self, import: &ast::StmtImportFrom) -> Vec<Completion<'db>> {
         let module_name = match ModuleName::from_import_statement(
             self.db,
-            ImportingFile::File(
-                self.file(),
-                self.program_environment().resolver_environment(self.db),
-            ),
+            self.file.as_importing_file(self.db),
             import,
         ) {
             Ok(module_name) => module_name,
@@ -229,14 +223,9 @@ impl<'db> SemanticModel<'db> {
         &self,
         module_name: &ModuleName,
     ) -> Vec<Completion<'db>> {
-        let Some(module) = resolve_module(
-            self.db,
-            ImportingFile::File(
-                self.file(),
-                self.program_environment().resolver_environment(self.db),
-            ),
-            module_name,
-        ) else {
+        let Some(module) =
+            resolve_module(self.db, self.file.as_importing_file(self.db), module_name)
+        else {
             tracing::debug!("Could not resolve module from `{module_name:?}`");
             return vec![];
         };
@@ -247,14 +236,9 @@ impl<'db> SemanticModel<'db> {
     /// it were imported by this model's `File`.
     fn module_completions(&self, module_name: &ModuleName) -> Vec<Completion<'db>> {
         let db = self.db;
-        let Some(module) = resolve_module(
-            self.db,
-            ImportingFile::File(
-                self.file(),
-                self.program_environment().resolver_environment(self.db),
-            ),
-            module_name,
-        ) else {
+        let Some(module) =
+            resolve_module(self.db, self.file.as_importing_file(self.db), module_name)
+        else {
             tracing::debug!("Could not resolve module from `{module_name:?}`");
             return vec![];
         };
@@ -355,8 +339,7 @@ impl<'db> SemanticModel<'db> {
 
         // Project-level builtins take precedence over the standard builtins.
         let project_builtins = ModuleName::new_static("__builtins__").unwrap();
-        let importing_file =
-            ImportingFile::File(self.file(), self.file.resolver_environment(self.db));
+        let importing_file = self.file.as_importing_file(self.db);
         if resolve_module(self.db, importing_file, &project_builtins).is_some() {
             completions.extend(
                 self.module_completions(&project_builtins)
@@ -388,7 +371,7 @@ impl<'db> SemanticModel<'db> {
     /// bound in the same scope (i.e., the class definition is a re-assignment).
     pub fn is_class_name_reassigned(&self, class_def: &ast::StmtClassDef) -> bool {
         let index = semantic_index(self.db, self.program_file());
-        let definition = index.expect_single_definition(class_def);
+        let definition = index.expect_single_definition(self.db, class_def);
         let scope = definition.scope(self.db);
         let table = place_table(self.db, scope);
         let place = table.place(definition.place(self.db));
@@ -529,7 +512,7 @@ impl<'db> SemanticModel<'db> {
         let target_range = covering_node.node().range();
 
         for node in covering_node.ancestors() {
-            let Some(definitions) = index.try_definitions(node) else {
+            let Some(definitions) = index.try_definitions(self.db, node) else {
                 continue;
             };
 
@@ -855,7 +838,7 @@ impl<'db> SemanticModel<'db> {
         };
         DefinitionResolution::from_bindings(
             self.db,
-            index.use_def_map(scope).bindings_at_use(use_id),
+            index.use_def_map(self.db, scope).bindings_at_use(use_id),
         )
         .definitions()
         .to_vec()
@@ -904,7 +887,7 @@ impl<'db> SemanticModel<'db> {
         let resolution = DefinitionResolution::from_bindings(
             self.db,
             index
-                .use_def_map(FileScopeId::global())
+                .use_def_map(self.db, FileScopeId::global())
                 .end_of_scope_symbol_bindings(id),
         );
         definitions.extend_from_slice(resolution.definitions());
@@ -1124,7 +1107,7 @@ macro_rules! impl_binding_has_ty_def {
             #[inline]
             fn definition<'db>(&self, model: &SemanticModel<'db>) -> Definition<'db> {
                 let index = semantic_index(model.db, model.program_file());
-                index.expect_single_definition(self)
+                index.expect_single_definition(model.db, self)
             }
         }
 
@@ -1155,7 +1138,7 @@ impl HasType for ast::Alias {
         let index = semantic_index(model.db, model.program_file());
         Some(binding_type(
             model.db(),
-            index.expect_single_definition(self),
+            index.expect_single_definition(model.db, self),
         ))
     }
 }
@@ -1165,7 +1148,7 @@ impl HasOptionalDefinition for ast::ExceptHandlerExceptHandler {
         self.name.as_ref()?;
 
         let index = semantic_index(model.db, model.program_file());
-        Some(index.expect_single_definition(self))
+        Some(index.expect_single_definition(model.db, self))
     }
 }
 
