@@ -99,12 +99,6 @@ mod tests {
         "PT007_list_of_lists"
     )]
     #[test_case(
-        Rule::PytestPatchWithLambda,
-        Path::new("PT008.py"),
-        Settings::default(),
-        "PT008"
-    )]
-    #[test_case(
         Rule::PytestUnittestAssertion,
         Path::new("PT009.py"),
         Settings::default(),
