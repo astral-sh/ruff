@@ -582,7 +582,9 @@ impl KnownClass {
             Self::VersionInfo => Properties::TUPLE_SUBCLASS,
             Self::Field => Properties::empty(),
             Self::KwOnly => Properties::empty(),
-            Self::NamedTupleFallback => Properties::FALLBACK_CLASS,
+            Self::NamedTupleFallback => {
+                Properties::FALLBACK_CLASS.union(Properties::TUPLE_SUBCLASS)
+            }
             Self::NamedTupleLike => Properties::PROTOCOL,
             Self::TypedDictFallback => Properties::FALLBACK_CLASS,
             Self::Template => Properties::empty(),
