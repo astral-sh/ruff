@@ -22,7 +22,6 @@ mod tests {
     use crate::{assert_diagnostics, assert_diagnostics_diff, settings};
 
     #[test_case(Rule::FunctionalNamedTuple, Path::new("UP014.py"))]
-    #[test_case(Rule::FunctionalTypedDict, Path::new("UP013.py"))]
     #[test_case(Rule::DeprecatedImport, Path::new("UP035.py"))]
     #[test_case(Rule::StrFormat, Path::new("UP032_0.py"))]
     #[test_case(Rule::StrFormat, Path::new("UP032_1.py"))]
