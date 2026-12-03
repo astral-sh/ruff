@@ -15,7 +15,7 @@ use crate::types::{
     PropertyAccessorRole, Type, TypeContext, TypeVarBoundOrConstraints, binding_type,
 };
 use crate::{Db, HasDefinition, HasType, ProgramEnvironment, SemanticModel};
-use ruff_db::files::FileRange;
+use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
 use ruff_python_ast::{self as ast, AnyNodeRef, name::Name};
@@ -1914,7 +1914,7 @@ pub fn type_hierarchy_supertypes<'db>(
     supertypes
 }
 
-/// Get the direct subtypes of the class given in `modules`.
+/// Get the direct subtypes of the given class among the candidates.
 ///
 /// When the type given doesn't correspond to a class literal, then this always
 /// returns an empty sequence.
@@ -1922,12 +1922,21 @@ pub fn type_hierarchy_subtypes<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
-    modules: &[Module<'db>],
+    candidates: &[SubtypeSearchTarget<'db>],
 ) -> Vec<TypeHierarchyClass<'db>> {
     let Some(target_class) = extract_class_literal(db, env, ty) else {
         return vec![];
     };
-    direct_subtypes(db, env, target_class, modules)
+    direct_subtypes(db, env, target_class, candidates)
+}
+
+/// A file to search for subclasses or a module found by enumerating search paths.
+#[derive(Clone, Copy)]
+pub enum SubtypeSearchTarget<'db> {
+    /// Search a known file even if module discovery skipped it.
+    File(File),
+    /// Search a discovered module, with name-based filters for dependencies.
+    Module(Module<'db>),
 }
 
 /// Finds classes that directly inherit from `target_class`.
@@ -1943,27 +1952,30 @@ fn direct_subtypes<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     target_class: ClassLiteral<'db>,
-    modules: &[Module<'db>],
+    candidates: &[SubtypeSearchTarget<'db>],
 ) -> Vec<TypeHierarchyClass<'db>> {
     let target_name = target_class.name(db);
     let target_is_object = target_class.is_known(db, KnownClass::Object);
     let target_matcher = NameMatcher::new(target_name.as_str());
     let mut subtypes = vec![];
 
-    for &module in modules {
-        let Some(file) = module.file(db) else {
-            continue;
+    for &candidate in candidates {
+        let (file, dependency_name) = match candidate {
+            SubtypeSearchTarget::File(file) => (file, None),
+            SubtypeSearchTarget::Module(module) => {
+                let Some(file) = module.file(db) else {
+                    continue;
+                };
+                let dependency_name = module
+                    .search_path(db)
+                    .is_none_or(|path| !path.is_first_party())
+                    .then(|| module.name(db));
+                (file, dependency_name)
+            }
         };
-
-        // Note that this will always consider namespace
-        // packages to be "not firsty party." This isn't
-        // necessarily correct, and we can probably improve
-        // on this in response to user feedback.
-        let is_non_first_party = module.search_path(db).is_none_or(|sp| !sp.is_first_party());
-        let name = module.name(db);
         // Filter out non-first-party modules that are conventionally
         // regarded as private or tests.
-        if is_non_first_party && (name.is_private() || name.is_test_module()) {
+        if dependency_name.is_some_and(|name| name.is_private() || name.is_test_module()) {
             continue;
         }
 
@@ -1976,7 +1988,7 @@ fn direct_subtypes<'db>(
         // vendored stdlib. First-party modules may inherit through local import aliases, e.g.
         // `from a import Base as B; class Child(B): ...`, so they need semantic analysis even
         // when they do not mention the target class's original name.
-        if is_non_first_party && !target_is_object && !target_matcher.may_match(&source) {
+        if dependency_name.is_some() && !target_is_object && !target_matcher.may_match(&source) {
             continue;
         }
 
