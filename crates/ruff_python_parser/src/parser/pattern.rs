@@ -741,10 +741,20 @@ impl Parser<'_> {
 
                     let key = if let Pattern::MatchAs(ast::PatternMatchAs {
                         pattern: None,
-                        name: Some(name),
+                        name,
+                        range,
                         ..
                     }) = pattern
                     {
+                        // test_ok match_class_pattern_underscore_keyword
+                        // match subject:
+                        //     case Box(_=x): ...
+                        //     case Box(p, attr=y, _=_): ...
+
+                        // test_err match_class_pattern_underscore_keyword_after_positional
+                        // match subject:
+                        //     case Box(p, _=x): ...
+
                         if parenthesized {
                             parser.add_error(
                                 ParseErrorType::OtherError(
@@ -752,8 +762,21 @@ impl Parser<'_> {
                                 ),
                                 key_range,
                             );
+                        } else if name.is_none() && !patterns.is_empty() && keywords.is_empty() {
+                            // CPython's class pattern grammar allows `positional_patterns ',' keyword_patterns`.
+                            // In `Box(p, _=x)`, the positional list consumes `p, _` because `_` matches
+                            // a wildcard even before `=`. That leaves `=` where the grammar requires the
+                            // comma between the two lists. In `Box(p, attr=y, _=x)`, the `=` prevents
+                            // `attr` from matching a capture, so the positional list ends at `p`.
+                            // `Box(_=x)` matches the rule with only `keyword_patterns`.
+                            parser.add_error(
+                                ParseErrorType::OtherError(
+                                    "Keyword pattern `_` cannot immediately follow a positional pattern".into(),
+                                ),
+                                range,
+                            );
                         }
-                        name
+                        name.unwrap_or_else(|| ast::Identifier::new(Name::new_static("_"), range))
                     } else {
                         parser.add_error(
                             ParseErrorType::OtherError(

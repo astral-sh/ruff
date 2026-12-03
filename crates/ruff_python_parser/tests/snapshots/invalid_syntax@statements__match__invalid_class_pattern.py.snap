@@ -8,12 +8,12 @@ input_file: crates/ruff_python_parser/resources/invalid/statements/match/invalid
 Module(
     ModModule {
         node_index: NodeIndex(None),
-        range: 0..420,
+        range: 0..454,
         body: [
             Match(
                 StmtMatch {
                     node_index: NodeIndex(None),
-                    range: 44..322,
+                    range: 44..356,
                     subject: Name(
                         ExprName {
                             node_index: NodeIndex(None),
@@ -428,6 +428,63 @@ Module(
                                 ),
                             ],
                         },
+                        MatchCase {
+                            range: 327..356,
+                            node_index: NodeIndex(None),
+                            pattern: MatchClass(
+                                PatternMatchClass {
+                                    node_index: NodeIndex(None),
+                                    range: 332..342,
+                                    cls: Name(
+                                        ExprName {
+                                            node_index: NodeIndex(None),
+                                            range: 332..335,
+                                            id: Name("Foo"),
+                                            ctx: Load,
+                                        },
+                                    ),
+                                    arguments: PatternArguments {
+                                        range: 335..342,
+                                        node_index: NodeIndex(None),
+                                        patterns: [],
+                                        keywords: [
+                                            PatternKeyword {
+                                                range: 336..341,
+                                                node_index: NodeIndex(None),
+                                                attr: Identifier {
+                                                    id: Name("_"),
+                                                    range: 337..338,
+                                                    node_index: NodeIndex(None),
+                                                },
+                                                pattern: MatchAs(
+                                                    PatternMatchAs {
+                                                        node_index: NodeIndex(None),
+                                                        range: 340..341,
+                                                        pattern: None,
+                                                        name: Some(
+                                                            Identifier {
+                                                                id: Name("x"),
+                                                                range: 340..341,
+                                                                node_index: NodeIndex(None),
+                                                            },
+                                                        ),
+                                                    },
+                                                ),
+                                            },
+                                        ],
+                                    },
+                                },
+                            ),
+                            guard: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 352..356,
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                 },
             ),
@@ -503,5 +560,15 @@ Module(
 15 |     case Foo((attr)=y):
    |              ^^^^^^ Syntax Error: Keyword pattern name cannot be parenthesized
 16 |         pass
-17 |     # Positional pattern cannot follow keyword pattern
+17 |     case Foo((_)=x):
+   |
+
+
+   |
+15 |     case Foo((attr)=y):
+16 |         pass
+17 |     case Foo((_)=x):
+   |              ^^^ Syntax Error: Keyword pattern name cannot be parenthesized
+18 |         pass
+19 |     # Positional pattern cannot follow keyword pattern
    |
