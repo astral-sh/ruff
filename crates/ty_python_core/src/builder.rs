@@ -4757,13 +4757,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 self.visit_body(body);
 
                 for item in items.iter().rev() {
-                    let mut exceptional_entries = self
+                    let exceptional_entries = self
                         .exception_context_stack_manager
-                        .finish_context_manager_context()
-                        .into_iter();
+                        .finish_context_manager_context();
 
-                    if let Some(exceptional_entry) = exceptional_entries.next() {
-                        let normal_exit = self.flow_snapshot();
+                    if let Some(normal_exit) = self
+                        .current_use_def_map_mut()
+                        .merge_exception_checkpoints(exceptional_entries)
+                    {
                         if normal_exit.is_always_unreachable() {
                             self.exception_context_stack_manager
                                 .record_deferred_terminal_context_manager_exit();
@@ -4783,24 +4784,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         });
                         let predicate_id = self.add_predicate(predicate);
 
-                        self.flow_restore(exceptional_entry);
-                        for exceptional_entry in exceptional_entries {
-                            self.flow_merge(exceptional_entry);
-                        }
-
                         self.record_ambiguous_reachability();
-                        let reachability_constraint = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
-                        let narrowing_constraint = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
                         self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                reachability_constraint,
-                                narrowing_constraint,
-                            );
+                            .record_call_gate(predicate_id);
 
                         self.flow_merge(normal_exit);
                     }
@@ -5144,21 +5130,16 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 let try_block_snapshots = self.exception_context_stack_manager.end_try_suite();
 
                 if !handlers.is_empty() {
-                    // Resume the first checkpoint, keeping the normal exit from the try suite
-                    // for the else suite. If nothing could raise, start the handlers on an
-                    // unreachable copy of that exit instead.
-                    let mut try_block_snapshots = try_block_snapshots.into_iter();
-                    let post_try_block_state = if let Some(first) = try_block_snapshots.next() {
-                        let normal_exit = self.flow_restore(first);
-                        for snapshot in try_block_snapshots {
-                            self.flow_merge(snapshot);
-                        }
-                        normal_exit
-                    } else {
-                        let normal_exit = self.flow_restore(self.flow_snapshot());
-                        self.mark_unreachable();
-                        normal_exit
-                    };
+                    // Keep the normal exit for the `else` suite. If nothing could raise,
+                    // start the handlers on an unreachable copy of that exit.
+                    let post_try_block_state = self
+                        .current_use_def_map_mut()
+                        .merge_exception_checkpoints(try_block_snapshots)
+                        .unwrap_or_else(|| {
+                            let normal_exit = self.flow_restore(self.flow_snapshot());
+                            self.mark_unreachable();
+                            normal_exit
+                        });
 
                     let pre_except_state = (handlers.len() > 1).then(|| self.flow_snapshot());
 
@@ -5263,35 +5244,18 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     if has_deferred_terminal_context_manager_exit
                         && let Some(snapshot) = terminal_snapshots.next()
                     {
-                        let continuation = self.current_use_def_map().reachability;
-                        self.current_reachability_constraints_mut()
-                            .mark_used(continuation);
-                        let predicate_id =
-                            self.add_predicate(PredicateOrLiteral::Predicate(Predicate {
-                                node: PredicateNode::FinallyNormalPathImpossible {
-                                    scope: self.current_scope_id(),
-                                    continuation,
-                                },
-                                is_positive: true,
-                            }));
+                        let scope = self.current_scope_id();
+                        let predicate_id = self
+                            .current_use_def_map_mut()
+                            .add_finally_terminal_predicate(scope);
 
                         let normal_pre_finally_state = self.flow_restore(snapshot);
                         for snapshot in terminal_snapshots {
                             self.flow_merge(snapshot);
                         }
 
-                        let reachability_constraint = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
-                        let narrowing_constraint = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
                         self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                reachability_constraint,
-                                narrowing_constraint,
-                            );
+                            .record_call_gate(predicate_id);
 
                         if finalbody.is_empty() {
                             let terminal_snapshot = self.flow_restore(normal_pre_finally_state);
@@ -5319,35 +5283,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         && self.current_use_def_map().reachability
                             != ScopedReachabilityConstraintId::ALWAYS_FALSE
                     {
-                        let post_finally_state = self.flow_snapshot();
-                        let terminal_reachability = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
-                        let terminal_narrowing = self
+                        let terminal_snapshot = self
                             .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
-                        self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                terminal_reachability,
-                                terminal_narrowing,
-                            );
-                        let terminal_snapshot = self.flow_restore(post_finally_state);
+                            .split_finally_paths(predicate_id);
                         self.exception_context_stack_manager
                             .propagate_deferred_terminal_context_manager_exit(terminal_snapshot);
-
-                        let normal_reachability = self
-                            .current_reachability_constraints_mut()
-                            .add_not_constraint(terminal_reachability);
-                        let normal_narrowing = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_negated_atom(predicate_id);
-                        self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                normal_reachability,
-                                normal_narrowing,
-                            );
                     }
                 }
                 self.in_try_statement = was_in_try_statement;
@@ -5586,19 +5526,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                         let predicate_id =
                             self.add_predicate(PredicateOrLiteral::Predicate(predicate));
-                        let narrowing_constraint = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
-
-                        let reachability_constraint = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
                         self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                reachability_constraint,
-                                narrowing_constraint,
-                            );
+                            .record_call_gate(predicate_id);
                     }
                 }
             }
