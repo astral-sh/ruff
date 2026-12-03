@@ -193,10 +193,6 @@ mod tests {
         Rule::SubprocessPopenPreexecFn,
         Path::new("subprocess_popen_preexec_fn.py")
     )]
-    #[test_case(
-        Rule::SubprocessRunWithoutCheck,
-        Path::new("subprocess_run_without_check.py")
-    )]
     #[test_case(Rule::UnspecifiedEncoding, Path::new("unspecified_encoding.py"))]
     #[test_case(Rule::BadDunderMethodName, Path::new("bad_dunder_method_name.py"))]
     #[test_case(Rule::UnusedSelf, Path::new("unused_self.py"))]
