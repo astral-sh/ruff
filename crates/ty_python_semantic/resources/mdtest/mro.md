@@ -860,6 +860,18 @@ reveal_mro(Bar)  # revealed: (<class 'Bar'>, Unknown, <class 'object'>)
 reveal_mro(Baz)  # revealed: (<class 'Baz'>, Unknown, <class 'object'>)
 ```
 
+## Overlapping inheritance cycles
+
+`B` and `C` form a cycle, but `C`'s other base closes a second cycle through `A`.
+Only `D` inherits a cycle without participating in one.
+
+```pyi
+class A(B): ...  # error: [cyclic-class-definition]
+class B(C): ...  # error: [cyclic-class-definition]
+class C(B, A): ...  # error: [cyclic-class-definition]
+class D(B): ...
+```
+
 ## Classes with cycles in their MRO, and a sub-graph
 
 ```pyi
