@@ -392,6 +392,7 @@ fn fix_mismatched_typevar_name_above_literal_size_limit() -> anyhow::Result<()> 
         diagnostics,
         Applicability::Safe,
         &CancellationTokenSource::new().token(),
+        None,
     )
     .unwrap();
     assert!(matches!(result, FixAllResult::Fixed { count: 1, errors } if errors.is_empty()));
