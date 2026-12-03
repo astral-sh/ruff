@@ -167,39 +167,8 @@ enum MemberAccess {
     Instance,
 }
 
-/// List all members of a given type: anything that would be valid when accessed
-/// as an attribute on an object of the given type.
-pub(crate) fn all_members<'db>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    ty: Type<'db>,
-) -> FxHashSet<Member<'db>> {
-    let mut members = FxHashSet::default();
-    MemberCollector {
-        db,
-        env,
-        receiver: ty,
-        members: &mut members,
-    }
-    .collect();
-    members
-}
-
-/// Candidate names can come from a base class or a metaclass. Resolve each on
-/// the original receiver to preserve specialization, overrides and descriptor binding.
-///
-/// For example, given
-///
-/// ```text
-/// class Meta(type):
-///     @property
-///     def meta_attr(self) -> int:
-///         return 0
-///
-/// class C(metaclass=Meta): ...
-/// ```
-///
-/// completion for `C.` discovers `meta_attr` on `Meta` and looks it up on `C`.
+/// Collects the names and types of attributes that can be accessed on an object
+/// of type `receiver`.
 struct MemberCollector<'a, 'db> {
     db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
@@ -208,6 +177,8 @@ struct MemberCollector<'a, 'db> {
 }
 
 impl<'db> MemberCollector<'_, 'db> {
+    /// Add members to the same set, using `receiver` for attribute lookups.
+    /// For example, when following a type alias, we look up attributes on the aliased type.
     fn extend_with_type(&mut self, receiver: Type<'db>) {
         MemberCollector {
             db: self.db,
@@ -269,10 +240,11 @@ impl<'db> MemberCollector<'_, 'db> {
 
             Type::NominalInstance(instance) => {
                 let class = instance.class(db, env).class_literal(db);
+                // For dynamic classes, we can't enumerate instance members (requires body scope),
+                // but we can still add synthetic members for dataclass-like classes.
                 if let Some(static_class) = class.as_static() {
                     self.extend_with_instance_members(static_class);
                 }
-                // Dynamic classes have no body scope but can still have synthetic members.
                 self.extend_with_synthetic_members(class);
             }
 
@@ -471,25 +443,36 @@ impl<'db> MemberCollector<'_, 'db> {
         }
     }
 
+    /// Add the members accessible on the class object itself, including inherited
+    /// and synthesized members. Since the class is an instance of its metaclass,
+    /// it also exposes members of the metaclass.
     fn extend_with_class_object(&mut self, class: ClassLiteral<'db>) {
         self.extend_with_class_members(class);
         self.extend_with_synthetic_members(class);
         self.extend_with_metaclass_members(class.metaclass(self.db));
     }
 
-    /// Keep shared names from the symbol table and only allocate a borrowed
-    /// attribute name if lookup succeeds.
-    fn insert_if_defined(&mut self, name: impl AsRef<str> + Into<Name>, is_type_check_only: bool) {
-        let result = self.receiver.member(self.db, self.env, name.as_ref());
-        if let Some(ty) = result.place.ignore_possibly_undefined() {
-            self.members.insert(Member {
-                name: name.into(),
-                ty,
-                is_type_check_only,
-            });
-        }
-    }
-
+    /// Add members from `class_literal` (including following its
+    /// parent classes).
+    ///
+    /// `self.receiver` should be the original type that we're adding members for.
+    /// For example, in:
+    ///
+    /// ```text
+    /// class Meta(type):
+    ///     @property
+    ///     def meta_attr(self) -> int:
+    ///         return 0
+    ///
+    /// class C(metaclass=Meta): ...
+    ///
+    /// C.<CURSOR>
+    /// ```
+    ///
+    /// then `class_literal` might be `Meta`, but `self.receiver` should be the
+    /// type of `C`. This ensures that the descriptor protocol is
+    /// correctly used (or not used) to get the type of each member of
+    /// `C`.
     fn extend_with_class_members(&mut self, class_literal: ClassLiteral<'db>) {
         self.extend_with_mro_members(class_literal, MemberAccess::Class);
     }
@@ -605,6 +588,17 @@ impl<'db> MemberCollector<'_, 'db> {
                 }
             }
             None => {}
+        }
+    }
+
+    fn insert_if_defined(&mut self, name: impl AsRef<str> + Into<Name>, is_type_check_only: bool) {
+        let result = self.receiver.member(self.db, self.env, name.as_ref());
+        if let Some(ty) = result.place.ignore_possibly_undefined() {
+            self.members.insert(Member {
+                name: name.into(),
+                ty,
+                is_type_check_only,
+            });
         }
     }
 }
@@ -833,4 +827,22 @@ pub(super) fn extract_underlying_functions<'db>(
         }
         _ => smallvec::smallvec![],
     }
+}
+
+/// List all members of a given type: anything that would be valid when accessed
+/// as an attribute on an object of the given type.
+pub(crate) fn all_members<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+) -> FxHashSet<Member<'db>> {
+    let mut members = FxHashSet::default();
+    MemberCollector {
+        db,
+        env,
+        receiver: ty,
+        members: &mut members,
+    }
+    .collect();
+    members
 }
