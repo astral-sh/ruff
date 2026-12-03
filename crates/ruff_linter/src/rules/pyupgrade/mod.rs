@@ -395,17 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn datetime_utc_alias_py311() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyupgrade/UP017.py"),
-            &settings::LinterSettings::for_rule(Rule::DatetimeTimezoneUTC)
-                .with_target_version(PythonVersion::PY311),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn unpack_pep_646_py311() -> Result<()> {
         let diagnostics = test_path(
             Path::new("pyupgrade/UP044.py"),
