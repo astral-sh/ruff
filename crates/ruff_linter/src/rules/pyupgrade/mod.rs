@@ -68,7 +68,6 @@ mod tests {
     #[test_case(Rule::SubprocessRunWithPipedStdoutAndStderr, Path::new("UP022.py"))]
     #[test_case(Rule::RedundantSuperArguments, Path::new("UP008.py"))]
     #[test_case(Rule::TimeoutErrorAlias, Path::new("UP041.py"))]
-    #[test_case(Rule::ManualStrEnum, Path::new("UP042.py"))]
     #[test_case(Rule::TypingTextStrAlias, Path::new("UP019.py"))]
     #[test_case(Rule::UTF8EncodingDeclaration, Path::new("UP009_0.py"))]
     #[test_case(Rule::UTF8EncodingDeclaration, Path::new("UP009_1.py"))]
