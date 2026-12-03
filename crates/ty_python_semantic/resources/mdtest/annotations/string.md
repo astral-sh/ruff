@@ -350,6 +350,64 @@ def f(
 ): ...
 ```
 
+When used with `|`, a `types.GenericAlias` rejects string operands, while a `typing._GenericAlias`
+accepts them as forward references.
+
+ty generally does not attempt to track whether subscripting a class will create a
+`types.GenericAlias` or a `typing._GenericAlias`. However, it *does* know that subscripting a
+built-in generic class such as `list` will *always* produce a `types.GenericAlias`. This knowledge
+allows it to report `unsupported-operator` for `list[bytes] | "str"` in the below example.
+
+There is no attempt to exhaustively report errors for all `types.GenericAlias`es combined with
+strings in `|` expressions. Our first priority is to avoid reporting false-positive diagnostics on
+things like `Stream[bytes] | "str"` in the below example, which succeeds at runtime on all Python
+versions.
+
+```py
+class Stream[T]: ...
+
+# snapshot: unsupported-operator
+def f(x: list[bytes] | "str"): ...
+def g(x: Stream[bytes] | "str"): ...  # ok
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:18:10
+   |
+18 | def f(x: list[bytes] | "str"): ...
+   |          -----------^^^-----
+   |          |             |
+   |          |             Has type `Literal["str"]`
+   |          Has type `<class 'list[bytes]'>`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
+The distinction carries over to chained unions. `bytes | list[bytes]` produces a `types.UnionType`,
+while `bytes | Stream[bytes]` produces a `typing.Union`.
+
+```py
+# snapshot: unsupported-operator
+def f(x: bytes | list[bytes] | "str"): ...
+def g(x: bytes | Stream[bytes] | "str"): ...  # ok
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:21:10
+   |
+21 | def f(x: bytes | list[bytes] | "str"): ...
+   |          -------------------^^^-----
+   |          |                     |
+   |          |                     Has type `Literal["str"]`
+   |          Has type `<types.UnionType special-form 'bytes | list[bytes]'>`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
 ### Generic function annotations before Python 3.14
 
 On Python 3.13, these unions raise a `TypeError` when the generic function is defined.

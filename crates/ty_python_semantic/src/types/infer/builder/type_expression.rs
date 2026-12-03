@@ -8,6 +8,7 @@ use ruff_python_ast::token::parenthesized_range;
 use ruff_python_ast::{self as ast, PythonVersion};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange};
+use ty_module_resolver::KnownModule;
 
 use super::{DeferredExpressionState, InferenceRegion, TypeInferenceBuilder};
 use crate::types::call::CallArguments;
@@ -1357,12 +1358,24 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             ty: Type<'db>,
         ) -> bool {
             match ty {
-                // `typing._GenericAlias`es are actually more lenient than `types.GenericAlias`es here,
-                // but we do not attempt to model that.
-                Type::GenericAlias(_)
-                | Type::KnownInstance(
-                    KnownInstanceType::TypeGenericAlias(_) | KnownInstanceType::TypeAliasType(_),
-                ) => true,
+                // `typing._GenericAlias`es are actually more lenient than `types.GenericAlias`es.
+                // We don't generally try to distinguish between the two, but we do happen to know
+                // that everything in these specific modules is implemented in C, so it'll be a
+                // `types.GenericAlias` when parametrized rather than a `typing._GenericAlias`.
+                Type::GenericAlias(alias) => alias.origin(db).known(db).is_some_and(|class| {
+                    matches!(
+                        class.canonical_module(env.python_version(db)),
+                        KnownModule::Builtins | KnownModule::Types
+                    )
+                }),
+
+                // `typing.Type[]` is actually more lenient than `type[]` here:
+                // the first can be unioned with strings using `|`, while the
+                // second cannot. But `typing.Type[]` is deprecated since 3.9,
+                // so we don't try to account for that here.
+                Type::KnownInstance(KnownInstanceType::TypeGenericAlias(_)) => true,
+
+                Type::KnownInstance(KnownInstanceType::TypeAliasType(_)) => true,
 
                 Type::KnownInstance(KnownInstanceType::UnionType(instance)) => {
                     // if `rejects_literal` returns `false` for any element, it probably means
