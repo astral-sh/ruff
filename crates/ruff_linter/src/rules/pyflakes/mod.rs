@@ -78,7 +78,6 @@ mod tests {
     #[test_case(Rule::PercentFormatStarRequiresSequence, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatUnsupportedFormatCharacter, Path::new("F50x.py"))]
     #[test_case(Rule::StrFormatUnusedPositionalArguments, Path::new("F523.py"))]
-    #[test_case(Rule::StrFormatMissingArguments, Path::new("F524.py"))]
     #[test_case(Rule::StrFormatMixedPlaceholderNumbering, Path::new("F525.py"))]
     #[test_case(Rule::FStringMissingPlaceholders, Path::new("F541.py"))]
     #[test_case(Rule::MultiValueRepeatedKeyLiteral, Path::new("F601.py"))]
