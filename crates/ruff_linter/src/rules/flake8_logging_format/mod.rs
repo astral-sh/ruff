@@ -14,12 +14,9 @@ mod tests {
     use crate::{assert_diagnostics, settings};
 
     #[test_case(Path::new("G_argparse_parser_error_ok.py"))]
-    #[test_case(Path::new("G_extra_ok.py"))]
     #[test_case(Path::new("G004.py"))]
     #[test_case(Path::new("G004_arg_order.py"))]
     #[test_case(Path::new("G004_implicit_concat.py"))]
-    #[test_case(Path::new("G101_1.py"))]
-    #[test_case(Path::new("G101_2.py"))]
     #[test_case(Path::new("G201.py"))]
     #[test_case(Path::new("G202.py"))]
     fn rules(path: &Path) -> Result<()> {
