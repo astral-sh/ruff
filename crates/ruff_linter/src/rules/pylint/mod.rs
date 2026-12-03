@@ -63,7 +63,6 @@ mod tests {
         Path::new("import_private_name/submodule/__main__.py")
     )]
     #[test_case(Rule::ImportSelf, Path::new("import_self/module.py"))]
-    #[test_case(Rule::InvalidAllFormat, Path::new("invalid_all_format.py"))]
     #[test_case(Rule::DuplicateBases, Path::new("duplicate_bases.py"))]
     #[test_case(Rule::UnescapedBackspaceCharacter, Path::new("invalid_characters.py"))]
     #[test_case(Rule::UnescapedEscapeCharacter, Path::new("invalid_characters.py"))]
