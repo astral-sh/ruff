@@ -53,7 +53,6 @@ mod tests {
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_1.py"))]
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_2.py"))]
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_3.py"))]
-    #[test_case(Rule::NotInTest, Path::new("E713.py"))]
     #[test_case(Rule::NotIsTest, Path::new("E714.py"))]
     #[test_case(Rule::TabIndentation, Path::new("W19.py"))]
     #[test_case(Rule::TrailingWhitespace, Path::new("W29.py"))]
@@ -74,6 +73,7 @@ mod tests {
 
     #[test_case(Rule::NoneComparison, Path::new("pycodestyle/E711.py"))]
     #[test_case(Rule::TrueFalseComparison, Path::new("pycodestyle/E712.py"))]
+    #[test_case(Rule::NotInTest, Path::new("pycodestyle/E713.py"))]
     fn shared_negatives(rule: Rule, path: &Path) -> Result<()> {
         let diagnostics = test_path(path, &settings::LinterSettings::for_rule(rule))?;
         assert!(diagnostics.is_empty());
