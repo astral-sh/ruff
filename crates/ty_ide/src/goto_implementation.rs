@@ -99,18 +99,15 @@ pub fn goto_implementation(
                 return Vec::new();
             };
 
-            // Go-to-implementation searches can scan the whole project, so release closed files'
-            // ASTs as we go. Keep the guard through target conversion, which can also load this
-            // file's AST.
+            // We can scan the whole project, so release closed files' ASTs as we go.
             let module = parsed_module(db, file.python_file(db));
             if definitions.is_empty() {
-                // If the class list was cached, the AST might already be gone. Don't
-                // reparse the file just to clear it when there are no targets to convert.
-                if !db.system().is_file_open(file.file(db).path(db)) {
-                    module.clear();
-                }
+                // A cached class list can rule out a file without loading its AST.
+                module.clear_if_closed(db);
                 return Vec::new();
             }
+
+            // Keep the AST available while resolving the targets' source ranges.
             let _ast_guard = module.load_then_clear_on_drop(db);
             definitions_to_implementation_targets(db, definitions)
         })
