@@ -1250,6 +1250,55 @@ registry.record(b"data")  # ok
 registry.record(42)  # error: [invalid-argument-type]
 ```
 
+## Calling and registering the same generic function
+
+`Task.run` calls the wrapped function and returns its result along with a callback for registering
+an item later. Here the item is the wrapped function itself.
+
+Matching `task.fn` against the callable accepted by `Registry` lets `Q` capture the parameter list
+that binds `T`. We still need to specialize `T` for the call to `task.fn(1)`. Both `int` and `float`
+are valid choices, and we should infer the narrower `int`.
+
+```py
+from typing import Callable, Generic, ParamSpec, TypeVar
+
+F = TypeVar("F")
+P = ParamSpec("P")
+Q = ParamSpec("Q")
+A = ParamSpec("A")
+V = TypeVar("V")
+R = TypeVar("R")
+T = TypeVar("T", int, float)
+
+class Registry(Generic[Q, V]):
+    def __call__(self, fn: Callable[Q, V]) -> None: ...
+
+class Task(Generic[P, R]):
+    def __init__(self, fn: Callable[P, R]) -> None:
+        self.fn = fn
+
+    def run(
+        self,
+        item: F,
+        factory: Callable[A, Callable[[F], None]],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> tuple[R, Callable[A, None]]:
+        def register(*args: A.args, **kwargs: A.kwargs) -> None:
+            factory(*args, **kwargs)(item)
+
+        return self.fn(*args, **kwargs), register
+
+def identity(value: T) -> T:
+    return value
+
+task = Task(identity)
+result, register = task.run(task.fn, Registry, 1)
+# revealed: int
+reveal_type(result)
+```
+
 ## Registering a wrapper that forwards to its callback
 
 The first argument of `invoke` is a callback. Its remaining parameters and its return type match
