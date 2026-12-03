@@ -440,7 +440,7 @@ impl<'db> StaticClassLiteral<'db> {
         let class_def_node = scope.node(db).expect_class().node(&parsed);
         class_def_node.type_params.as_ref().and_then(|type_params| {
             let index = semantic_index(db, program_file);
-            let definition = index.expect_single_definition(class_def_node);
+            let definition = index.expect_single_definition(db, class_def_node);
             GenericContext::from_type_params(db, index, definition, type_params)
         })
     }
@@ -633,7 +633,7 @@ impl<'db> StaticClassLiteral<'db> {
     pub(crate) fn definition(self, db: &'db dyn Db) -> Definition<'db> {
         let body_scope = self.body_scope(db);
         let index = semantic_index(db, body_scope.program_file(db));
-        index.expect_single_definition(body_scope.node(db).expect_class())
+        index.expect_single_definition(db, body_scope.node(db).expect_class())
     }
 
     pub(crate) fn apply_specialization(
@@ -735,7 +735,7 @@ impl<'db> StaticClassLiteral<'db> {
             let class_stmt = class.node(db, &module);
 
             let class_definition =
-                semantic_index(db, program_file).expect_single_definition(class_stmt);
+                semantic_index(db, program_file).expect_single_definition(db, class_stmt);
             expanded_class_base_entries(db, class.known(db), class_stmt, class_definition)
                 .into_iter()
                 .map(ExpandedClassBaseEntry::ty)
@@ -846,7 +846,7 @@ impl<'db> StaticClassLiteral<'db> {
         }
 
         let class_definition =
-            semantic_index(db, self.program_file(db)).expect_single_definition(class_stmt);
+            semantic_index(db, self.program_file(db)).expect_single_definition(db, class_stmt);
 
         class_stmt
             .decorator_list
@@ -875,7 +875,7 @@ impl<'db> StaticClassLiteral<'db> {
         let module = parsed_module(db, python_file).load(db);
         let class_stmt = self.node(db, &module);
         let class_definition =
-            semantic_index(db, program_file).expect_single_definition(class_stmt);
+            semantic_index(db, program_file).expect_single_definition(db, class_stmt);
 
         class_stmt.decorator_list.iter().position(|decorator| {
             let decorator_callable = decorator

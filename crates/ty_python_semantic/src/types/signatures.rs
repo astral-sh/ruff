@@ -5592,7 +5592,7 @@ impl<'db> Parameters<'db> {
 
         let default_type = |param: &ast::ParameterWithDefault| {
             param.default().map(|_| {
-                ParameterDefault::Deferred(index.expect_single_definition(&param.parameter))
+                ParameterDefault::Deferred(index.expect_single_definition(db, &param.parameter))
             })
         };
 
@@ -6364,7 +6364,7 @@ impl<'db> Parameter<'db> {
         parameter: &ast::Parameter,
         kind: ParameterKind<'db>,
     ) -> Self {
-        let definition = Some(index.expect_single_definition(parameter));
+        let definition = Some(index.expect_single_definition(db, parameter));
 
         let (annotated_type, inferred_annotation, annotation_flags, has_starred_annotation) =
             if let Some(annotation) = parameter.annotation() {
@@ -6608,7 +6608,7 @@ fn parameter_default_type<'db>(db: &'db dyn Db, parameter: Definition<'db>) -> T
         return Type::unknown();
     };
     let program_file = parameter.program_file(db);
-    let function = semantic_index(db, program_file).expect_single_definition(function);
+    let function = semantic_index(db, program_file).expect_single_definition(db, function);
     let module = parsed_module(db, program_file.python_file(db)).load(db);
     let Some(default) = node.node(&module).default() else {
         return Type::unknown();

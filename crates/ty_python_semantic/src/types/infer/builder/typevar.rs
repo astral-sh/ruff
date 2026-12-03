@@ -483,10 +483,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // when processing the class definition.
         let expected_binding_def = match self.scope().node(db) {
             NodeWithScopeKind::FunctionTypeParameters(function) => {
-                self.index.expect_single_definition(function)
+                self.index.expect_single_definition(db, function)
             }
             NodeWithScopeKind::TypeAliasTypeParameters(type_alias) => {
-                self.index.expect_single_definition(type_alias)
+                self.index.expect_single_definition(db, type_alias)
             }
             _ => return false,
         };

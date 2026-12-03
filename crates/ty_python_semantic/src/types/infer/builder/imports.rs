@@ -346,7 +346,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 continue;
             }
 
-            let definition = self.index.expect_single_definition(alias);
+            let definition = self.index.expect_single_definition(db, alias);
             let inferred = infer_definition_types(db, definition);
             if self.context.is_lint_enabled(&MISSING_DIRECT_DEPENDENCY)
                 && let Some(parent) = module
@@ -375,12 +375,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// we only need to infer a binding if assigning to the name or calling the module's
     /// `__getattr__` could produce a diagnostic. Name lookups infer the rest on demand.
     fn infer_star_import(&mut self, alias: &ast::Alias, module: Module<'db>) {
-        let definitions = self.index.definitions(alias);
+        let db = self.db();
+        let definitions = self.index.definitions(db, alias);
         if definitions.is_empty() {
             return;
         }
 
-        let db = self.db();
         let env = self.program_environment();
         let infer_all =
             self.region.collects_bindings() || module_may_define_getattr(db, env, module);

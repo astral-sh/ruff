@@ -1020,7 +1020,7 @@ struct StubParameterLayout {
     symbols: FrozenIndexVec<ScopedSymbolId, RetainedPlaceStates>,
 }
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct StubParameter<'db> {
     pub(super) symbol: ScopedSymbolId,
     pub(super) definition: Definition<'db>,

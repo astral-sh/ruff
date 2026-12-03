@@ -10807,7 +10807,7 @@ impl<'db> CallableDescription<'db> {
     ) -> CallableDescription<'static> {
         let body_scope = function.body_scope(db);
         let index = semantic_index(db, body_scope.program_file(db));
-        let class = index.class_definition_of_method(body_scope.file_scope_id(db));
+        let class = index.class_definition_of_method(db, body_scope.file_scope_id(db));
         let mut name = class.and_then(|class| class.name(db)).map_or_else(
             || function.name(db).as_str().to_owned(),
             |class_name| format!("{class_name}.{}", function.name(db)),
@@ -10838,7 +10838,7 @@ impl<'db> CallableDescription<'db> {
         let enclosing_scope = semantic_index.scope(function.definition(db).file_scope(db));
         let class_node = enclosing_scope.node().as_class()?;
 
-        original_class_type(db, semantic_index.expect_single_definition(class_node))
+        original_class_type(db, semantic_index.expect_single_definition(db, class_node))
     }
 
     pub(crate) fn new(

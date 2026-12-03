@@ -371,7 +371,7 @@ impl<'db> SemanticModel<'db> {
     /// bound in the same scope (i.e., the class definition is a re-assignment).
     pub fn is_class_name_reassigned(&self, class_def: &ast::StmtClassDef) -> bool {
         let index = semantic_index(self.db, self.program_file());
-        let definition = index.expect_single_definition(class_def);
+        let definition = index.expect_single_definition(self.db, class_def);
         let scope = definition.scope(self.db);
         let table = place_table(self.db, scope);
         let place = table.place(definition.place(self.db));
@@ -512,7 +512,7 @@ impl<'db> SemanticModel<'db> {
         let target_range = covering_node.node().range();
 
         for node in covering_node.ancestors() {
-            let Some(definitions) = index.try_definitions(node) else {
+            let Some(definitions) = index.try_definitions(self.db, node) else {
                 continue;
             };
 
@@ -1107,7 +1107,7 @@ macro_rules! impl_binding_has_ty_def {
             #[inline]
             fn definition<'db>(&self, model: &SemanticModel<'db>) -> Definition<'db> {
                 let index = semantic_index(model.db, model.program_file());
-                index.expect_single_definition(self)
+                index.expect_single_definition(model.db, self)
             }
         }
 
@@ -1138,7 +1138,7 @@ impl HasType for ast::Alias {
         let index = semantic_index(model.db, model.program_file());
         Some(binding_type(
             model.db(),
-            index.expect_single_definition(self),
+            index.expect_single_definition(model.db, self),
         ))
     }
 }
@@ -1148,7 +1148,7 @@ impl HasOptionalDefinition for ast::ExceptHandlerExceptHandler {
         self.name.as_ref()?;
 
         let index = semantic_index(model.db, model.program_file());
-        Some(index.expect_single_definition(self))
+        Some(index.expect_single_definition(model.db, self))
     }
 }
 

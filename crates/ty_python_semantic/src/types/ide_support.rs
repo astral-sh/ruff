@@ -354,7 +354,7 @@ impl<'a> ImplementationsFinder<'a> {
             .and_then(|property| property.accessor_role(db, function_definition));
         let class_node = containing_scope.node(db).as_class()?;
         let class_definition = semantic_index(db, containing_scope.program_file(db))
-            .expect_single_definition(class_node);
+            .expect_single_definition(db, class_node);
         let class_ty = binding_type(db, class_definition);
         let root = extract_class_literal(db, &env, class_ty)?;
 
@@ -2025,7 +2025,7 @@ fn reachable_class_literals_in_file<'db>(
         };
 
         // Map AST class node to its definition in the semantic index.
-        let definition = index.expect_single_definition(class_node);
+        let definition = index.expect_single_definition(db, class_node);
         if !matches!(definition.kind(db), DefinitionKind::Class(_)) {
             continue;
         }

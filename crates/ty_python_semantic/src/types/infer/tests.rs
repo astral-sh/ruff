@@ -316,9 +316,9 @@ fn compact_definition_types_omit_owner() -> anyhow::Result<()> {
     let first_assignment = module.syntax().body[0].as_assign_stmt().unwrap();
     let second_assignment = module.syntax().body[1].as_assign_stmt().unwrap();
     let first = semantic_index(&db, program_file(&db, file))
-        .expect_single_definition(first_assignment.targets[0].as_name_expr().unwrap());
+        .expect_single_definition(&db, first_assignment.targets[0].as_name_expr().unwrap());
     let second = semantic_index(&db, program_file(&db, file))
-        .expect_single_definition(second_assignment.targets[0].as_name_expr().unwrap());
+        .expect_single_definition(&db, second_assignment.targets[0].as_name_expr().unwrap());
 
     let owner_type = Type::unknown();
     let owner = DefinitionTypes::from_parts(first, vec![(first, owner_type)], vec![]);

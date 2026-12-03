@@ -1337,7 +1337,7 @@ mod tests {
             let index = semantic_index(db, db.program_file(file));
             assert!(
                 index
-                    .try_definition(condition.as_named_expr().unwrap())
+                    .try_definition(db, condition.as_named_expr().unwrap())
                     .is_some()
             );
             assert_eq!(index.is_boolean_test_root(condition), checked);

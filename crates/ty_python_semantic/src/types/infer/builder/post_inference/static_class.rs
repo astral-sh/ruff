@@ -306,7 +306,7 @@ pub(crate) fn check_static_class_definitions<'db>(
     let mut protocol_base_with_generic_context: Option<(&ast::Expr, _)> = None;
     let mut direct_typed_dict_bases = vec![];
 
-    let class_definition = index.expect_single_definition(class_node);
+    let class_definition = index.expect_single_definition(db, class_node);
 
     // Iterate through the class's explicit bases to check for various possible errors:
     //     - Check for inheritance from plain `Generic`,

@@ -52,7 +52,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .as_deref()
             .expect("class type params scope without type params");
 
-        let binding_context = self.index.expect_single_definition(class);
+        let binding_context = self.index.expect_single_definition(self.db(), class);
         let previous_typevar_binding_context =
             self.typevar_binding_context.replace(binding_context);
 

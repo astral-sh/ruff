@@ -895,7 +895,7 @@ mod tests {
             .first()
             .and_then(ast::Stmt::as_class_def_stmt)
             .context("expected a class definition")?;
-        let definition = semantic_index(&db, file).expect_single_definition(class);
+        let definition = semantic_index(&db, file).expect_single_definition(&db, class);
         let receiver = binding_type(&db, definition);
         let definitions =
             definitions_for_attribute(&db, &db.program_environment(), receiver, "flag");

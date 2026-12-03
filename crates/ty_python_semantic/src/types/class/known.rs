@@ -1577,7 +1577,7 @@ impl KnownClass {
                             return;
                         };
 
-                        let definition = index.expect_single_definition(first_param);
+                        let definition = index.expect_single_definition(db, first_param);
                         let first_param = binding_type(context.db(), definition);
 
                         let bound_super = BoundSuperType::build(
