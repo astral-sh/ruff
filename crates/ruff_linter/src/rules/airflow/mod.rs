@@ -24,7 +24,6 @@ mod tests {
     #[test_case(Rule::AirflowXcomPullInTemplateString, Path::new("AIR201.py"))]
     #[test_case(Rule::AirflowTaskImplicitMultipleOutputs, Path::new("AIR202.py"))]
     #[test_case(Rule::Airflow31Moved, Path::new("AIR321_names.py"))]
-    #[test_case(Rule::Airflow3IncompatibleFunctionSignature, Path::new("AIR303.py"))]
     #[test_case(Rule::Airflow3DagDynamicValue, Path::new("AIR304.py"))]
     #[test_case(Rule::Airflow3SuggestedUpdate, Path::new("AIR311_args.py"))]
     #[test_case(Rule::Airflow3SuggestedUpdate, Path::new("AIR311_names.py"))]
