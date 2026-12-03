@@ -37,6 +37,12 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 ///     return x
 /// ```
 ///
+/// ## Fix safety
+/// This rule's fix is always marked as unsafe because renaming a variable can
+/// break code that references local variables dynamically by name (for example,
+/// via `locals()`, `eval()`, or string-based queries such as
+/// `pandas.DataFrame.query()`).
+///
 /// ## See also
 ///
 /// This rule applies only to unpacked assignments. For regular assignments, see
