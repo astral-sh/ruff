@@ -8,13 +8,11 @@ use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::iter;
 use std::rc::Rc;
-use std::time::Duration;
 
 use bitflags::bitflags;
 use call::{CallDunderError, CallError, CallErrorKind, OperatorResult};
 use context::InferContext;
 pub use context::ProgramEnvironment;
-use ruff_db::Instant;
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span, UnifiedFile};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
@@ -39,11 +37,12 @@ pub(crate) use self::diagnostic::TypeCheckDiagnostics;
 pub(crate) use self::diagnostic::register_lints;
 pub use self::diagnostic::{UNDEFINED_REVEAL, UNRESOLVED_REFERENCE};
 pub(crate) use self::infer::{
-    InferredDeclaration, TypeContext, infer_complete_scope_types, infer_deferred_types,
-    infer_definition_types, infer_expression_type, infer_expression_types,
-    infer_predicate_truthiness, infer_same_file_expression_type, infer_scope_types,
-    is_discarded_dict_key_assignment, original_class_type,
+    InferredDeclaration, TypeContext, infer_deferred_types, infer_definition_types,
+    infer_expression_type, infer_expression_types, infer_predicate_truthiness,
+    infer_same_file_expression_type, infer_scope_types, is_discarded_dict_key_assignment,
+    original_class_type,
 };
+pub use self::infer::{ScopeInference, infer_complete_scope_types};
 use self::infer::{
     infer_function_default_types, infer_legacy_type_alias, legacy_type_alias_parameters,
 };
@@ -202,19 +201,13 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     let _span = tracing::trace_span!("check_types", ?source_file).entered();
     tracing::debug!("Checking file '{path}'", path = source_file.path(db));
 
-    let start = Instant::now();
-
     let index = semantic_index(db, file);
     let mut diagnostics = TypeCheckDiagnostics::default();
     let mut legacy_aliases = Vec::new();
 
-    for scope_id in index.scope_ids() {
-        // Scopes that may require type context are inferred during the inference of
-        // their outer scope.
-        if scope_id.accepts_type_context(db) {
-            continue;
-        }
-
+    // Note that scopes that may require type context are inferred during the inference of
+    // their outer scope.
+    for scope_id in index.independent_scopes() {
         let result = infer_scope_types(db, scope_id, TypeContext::default());
 
         if let Some(scope_diagnostics) = result.diagnostics() {
@@ -266,17 +259,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
             .map(|error| Diagnostic::invalid_syntax(source_file, error, error)),
     );
 
-    let diagnostics = check_suppressions(db, file.python_file(db), diagnostics);
-
-    let elapsed = start.elapsed();
-    if elapsed >= Duration::from_millis(100) {
-        tracing::info!(
-            "Checking file `{path}` took more than 100ms ({elapsed:?})",
-            path = source_file.path(db)
-        );
-    }
-
-    diagnostics
+    check_suppressions(db, file.python_file(db), diagnostics)
 }
 
 /// Infer the type of a binding.
