@@ -530,7 +530,7 @@ fn any_over_interpolated_string_element(
     }
 }
 
-/// Return `true` if `func` matches any expression in `stmt`, including in nested statements.
+/// Return `true` if `func` returns `true` for any expression in `stmt`, including in nested statements.
 pub fn any_over_stmt<F>(stmt: &Stmt, mut func: F) -> bool
 where
     F: FnMut(&Expr) -> bool,

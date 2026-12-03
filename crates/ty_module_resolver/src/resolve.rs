@@ -1782,7 +1782,7 @@ fn is_pkgutil_module(expr: &ast::Expr, preceding: &[ast::Stmt]) -> bool {
     }
 }
 
-/// Returns the callee in `__path__ = f(__path__, __name__)`.
+/// Returns the callee `f` in `__path__ = f(__path__, __name__)`.
 fn path_extension_callee(assign: &ast::StmtAssign) -> Option<&ast::Expr> {
     if !matches!(assign.targets.as_slice(), [ast::Expr::Name(target)] if target.id() == "__path__")
     {
