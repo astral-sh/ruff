@@ -565,6 +565,33 @@ impl PathAssignments {
         result
     }
 
+    /// Return the active candidate constraints in source order. Without sequents,
+    /// each assignment is its own source. For dense paths we can then read the
+    /// assignments directly in order using the positive assignment index.
+    pub(super) fn ordered_constraints(
+        &self,
+        orders: &FxIndexSet<AtomicConstraintId>,
+    ) -> Vec<(AtomicConstraintId, usize)> {
+        let mut constraints = Vec::with_capacity(self.assignments.len());
+        if self.sequents.is_empty() && orders.len() <= 2 * self.assignments.len() {
+            constraints.extend(orders.iter().enumerate().filter_map(|(order, &id)| {
+                self.assignment_holds(id.when_true()).then_some((id, order))
+            }));
+        } else {
+            for (id, source) in self.positive_constraints() {
+                if !self.constraint_is_substituted(id) {
+                    let order = orders
+                        .get_index_of(&source)
+                        .expect("every TDD constraint should have a source order");
+                    constraints.push((id, order));
+                }
+            }
+            // Derived constraints can share a source. Preserve assignment order within ties.
+            constraints.sort_by_key(|(_, order)| *order);
+        }
+        constraints
+    }
+
     pub(super) fn positive_constraints(
         &self,
     ) -> impl Iterator<Item = (AtomicConstraintId, AtomicConstraintId)> + '_ {

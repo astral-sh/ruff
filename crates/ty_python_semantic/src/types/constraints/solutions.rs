@@ -1674,25 +1674,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             &FxHashMap<BoundTypeVarInstance<'db>, SolutionViolationKind<'db>>,
         >,
     ) -> ControlFlow<B, Option<PendingCandidateSolution<'db>>> {
-        // Sort the constraints in each path by their `source_order`s, to ensure that we construct
-        // any unions or intersections in our type mappings in a stable order. Constraints might
-        // come out of `PathAssignments` with identical `source_order`s, but if they do, those
-        // "tied" constraints will still be ordered in a stable way. So we need a stable sort to
-        // retain that stable per-tie ordering.
-        let mut typevars: Vec<_> = path
-            .positive_constraints()
-            // Ignore any constraints that were replaced with other constraints on this path due to
-            // substituting an exact type for some typevar.
-            .filter(|(constraint, _)| !path.constraint_is_substituted(*constraint))
-            .map(|(constraint, source_constraint)| {
-                let source_order = self
-                    .source_orders
-                    .get_index_of(&source_constraint)
-                    .expect("every TDD constraint should have a source order");
-                (constraint, source_order)
-            })
-            .collect();
-        typevars.sort_by_key(|(_, source_order)| *source_order);
+        let typevars = path.ordered_constraints(&self.source_orders);
         let source_orders = typevars
             .iter()
             .map(|(_, source_order)| *source_order)
