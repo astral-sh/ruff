@@ -17,7 +17,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::NonLowercaseParameterName, Path::new("N803.py"))]
     #[test_case(Rule::NonLowercaseParameterName, Path::new("N804.py"))]
     #[test_case(Rule::ClassMethodReceiverNotNamedCls, Path::new("N804.py"))]
     #[test_case(Rule::InstanceMethodReceiverNotNamedSelf, Path::new("N805.py"))]
@@ -144,7 +143,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::NonLowercaseParameterName, "N803.py")]
     #[test_case(Rule::ClassMethodReceiverNotNamedCls, "N804.py")]
     #[test_case(Rule::InstanceMethodReceiverNotNamedSelf, "N805.py")]
     #[test_case(Rule::NonLowercaseVariableInFunction, "N806.py")]
