@@ -693,6 +693,28 @@ x4: tuple[list[Literal[1]], ...] = (*[[1], []],)
 reveal_type(x4)  # revealed: tuple[list[Literal[1]], list[Literal[1]]]
 ```
 
+An iterable annotation supplies the same type context to each element of a tuple literal.
+
+```py
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+@dataclass
+class Value[T]:
+    v: T
+
+def consume(values: Iterable[Value[int]]) -> None: ...
+
+consume((Value(True), Value(False)))
+consume((Value("wrong"),))  # error: [invalid-argument-type]
+
+x5: Sequence[Value[int]] = (Value(True), *[Value(False)])
+reveal_type(x5)  # revealed: tuple[Value[int], Value[int]]
+
+x6: Iterable[Value[int]] | Iterable[Value[str]] = (Value(True),)
+reveal_type(x6)  # revealed: tuple[Value[int]]
+```
+
 ## Generator expressions
 
 ```py
