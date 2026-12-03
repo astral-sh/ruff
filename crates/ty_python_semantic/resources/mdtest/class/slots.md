@@ -1209,3 +1209,35 @@ queue = Queue()
 queue.reset = False
 reveal_type(queue.reset)  # revealed: Literal[False]
 ```
+
+## Deleting a global in a loop does not hide a slot
+
+The loop headers track changes to `key` across iterations. They do not bind `key` in the class
+namespace, so the slot descriptor remains visible.
+
+```py
+key = 0
+
+class Container:
+    __slots__ = ("key",)
+    global key
+    for i in (1,):
+        for j in (1,):
+            del (key,)
+
+reveal_type(Container.key)  # revealed: MemberDescriptorType
+```
+
+## Assigning to a nonlocal does not create a class member
+
+```py
+def f():
+    value = 0
+
+    class Container:
+        __slots__ = ("value",)
+        nonlocal value
+        value = 1
+
+    reveal_type(Container.value)  # revealed: MemberDescriptorType
+```

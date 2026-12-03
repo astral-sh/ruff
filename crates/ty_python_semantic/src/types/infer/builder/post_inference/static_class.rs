@@ -104,7 +104,7 @@ fn check_class_slots<'db>(
     let use_def = index.use_def_map(db, scope_id);
 
     for name in slot_names {
-        let Some(symbol) = table.symbol_id(name) else {
+        let Some(symbol) = table.local_symbol_id(name) else {
             continue;
         };
 

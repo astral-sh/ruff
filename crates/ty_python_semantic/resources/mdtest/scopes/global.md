@@ -655,6 +655,25 @@ def f(y=reveal_type(x)):  # revealed: Literal[1]
     x = 2
 ```
 
+## Global writes in a class body
+
+Assigning to a global leaves the class namespace unchanged. An instance can have an attribute of the
+same name with a different type.
+
+```py
+value = 0
+
+class Container:
+    global value
+    value = 1
+
+    def __init__(self):
+        self.value = "instance"
+
+Container.value  # error: [missing-attribute]
+reveal_type(Container().value)  # revealed: str
+```
+
 ## TODO: `global` writes in class scopes should be applied eagerly
 
 Class bodies are evaluated eagerly, so global bindings in a class scope should behave more like

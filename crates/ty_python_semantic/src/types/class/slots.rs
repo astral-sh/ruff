@@ -229,7 +229,7 @@ impl<'db> StaticClassLiteral<'db> {
     pub(in crate::types) fn has_own_class_binding(self, db: &'db dyn Db, name: &str) -> bool {
         let scope = self.body_scope(db);
         place_table(db, scope)
-            .symbol_id(name)
+            .local_symbol_id(name)
             .is_some_and(|symbol| {
                 use_def_map(db, scope)
                     .end_of_scope_symbol_bindings(symbol)

@@ -1789,7 +1789,7 @@ impl<'db> StaticClassLiteral<'db> {
         // synthesized members still go through their usual lookup below.
         let may_define = namespace.names.might_contain(name);
         let symbol = if may_define {
-            sources.table.symbol_id(name)
+            sources.table.local_symbol_id(name)
         } else {
             None
         };
@@ -1928,7 +1928,7 @@ impl<'db> StaticClassLiteral<'db> {
             return None;
         }
         let scope = self.body_scope(db);
-        let eq = place_table(db, scope).symbol_id("__eq__")?;
+        let eq = place_table(db, scope).local_symbol_id("__eq__")?;
         if CodeGeneratorKind::NamedTuple.matches(db, self.into()) {
             return None;
         }
@@ -3373,7 +3373,7 @@ impl<'db> StaticClassLiteral<'db> {
         let body_scope = sources.scope;
         let table = &sources.table;
 
-        if let Some(symbol_id) = table.symbol_id(name) {
+        if let Some(symbol_id) = table.local_symbol_id(name) {
             // NamedTuple fields are modeled via synthesized descriptors on the class. Treating them
             // as instance attributes here causes inherited fields to leak through after a subclass
             // shadows the name with a normal class attribute.

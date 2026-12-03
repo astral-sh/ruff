@@ -241,11 +241,11 @@ impl PlaceTable {
         self.symbols.iter()
     }
 
-    /// Symbols bound or declared in this scope, together with their use-def map IDs.
-    pub fn defined_symbols(&self) -> impl Iterator<Item = (ScopedSymbolId, &Symbol)> {
+    /// Symbols local to this scope, together with their use-def map IDs.
+    pub fn local_symbols(&self) -> impl Iterator<Item = (ScopedSymbolId, &Symbol)> {
         self.symbols()
             .enumerate()
-            .filter(|(_, symbol)| symbol.is_bound() || symbol.is_declared())
+            .filter(|(_, symbol)| symbol.is_local())
             .map(|(index, symbol)| (ScopedSymbolId::from_usize(index), symbol))
     }
 
@@ -304,6 +304,12 @@ impl PlaceTable {
     /// Returns the [`ScopedSymbolId`] of the place named `name`.
     pub fn symbol_id(&self, name: &str) -> Option<ScopedSymbolId> {
         self.symbols.symbol_id(name)
+    }
+
+    /// Returns the ID of the named symbol if it is local to this scope.
+    pub fn local_symbol_id(&self, name: &str) -> Option<ScopedSymbolId> {
+        self.symbol_id(name)
+            .filter(|id| self.symbol(*id).is_local())
     }
 
     /// Returns the [`ScopedPlaceId`] of the place expression.

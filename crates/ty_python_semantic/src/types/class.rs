@@ -2914,7 +2914,7 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
             };
             let (base, specialization) = base.static_class_literal(db)?;
             let scope = base.body_scope(db);
-            let Some(symbol) = place_table(db, scope).symbol_id(name) else {
+            let Some(symbol) = place_table(db, scope).local_symbol_id(name) else {
                 continue;
             };
             let use_def = use_def_map(db, scope);

@@ -82,7 +82,7 @@ impl<'db> StaticClassLiteral<'db> {
             })
         };
         let instance_names = table
-            .defined_symbols()
+            .local_symbols()
             .filter(|(id, _)| is_stub || !is_plain_method(*id))
             .map(|(_, symbol)| symbol.name())
             .chain(&implicit_names)
@@ -495,10 +495,11 @@ pub(super) struct ClassMemberSources<'db> {
 }
 
 impl<'db> ClassMemberSources<'db> {
-    /// Class-body definitions and receiver assignments can supply ordinary class members.
+    /// Use the same local symbols as class lookup. A synthetic loop binding for a
+    /// global or nonlocal name does not introduce a class member.
     pub(super) fn class_member_names(&self) -> MemberNameFilter {
         self.table
-            .defined_symbols()
+            .local_symbols()
             .map(|(_, symbol)| symbol.name())
             .chain(self.implicit_names.iter())
             .collect()
