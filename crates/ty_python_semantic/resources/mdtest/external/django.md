@@ -156,6 +156,25 @@ def _(book: Book):
 
     book.pk = models.F("id")
     book.pk = "invalid"  # error: [invalid-assignment]
+    book.id = object()  # error: [invalid-assignment]
+```
+
+To save a copy of a model instance, Django lets you clear its automatic primary key.
+
+```py
+def copy_book(book: Book):
+    # TODO: Allow clearing the automatic primary key. See https://github.com/astral-sh/ty/issues/4932
+    book.pk = None  # error: [invalid-assignment]
+    book._state.adding = True
+    book.save()
+
+    reveal_type(book.pk)  # revealed: int
+    reveal_type(book.id)  # revealed: int
+
+def _(book: Book, key: int | None):
+    # TODO: Allow clearing the key through `id` and assigning an optional integer.
+    book.id = None  # error: [invalid-assignment]
+    book.pk = key  # error: [invalid-assignment]
 ```
 
 A subclass inherits the primary key behavior of its parent.
@@ -181,6 +200,7 @@ class Book(models.Model):
 def _(book: Book):
     reveal_type(book.isbn)  # revealed: str
     reveal_type(book.pk)  # revealed: str
+    book.pk = None  # error: [invalid-assignment]
 
     # This is an error now, `id` is not created when a custom primary key is defined.
     book.id  # error: [missing-attribute]
