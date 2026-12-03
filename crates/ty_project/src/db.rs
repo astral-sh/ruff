@@ -1,7 +1,7 @@
 use std::fmt::Formatter;
 use std::panic::RefUnwindSafe;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{cmp, fmt};
 
 pub use self::changes::ChangeResult;
@@ -109,7 +109,7 @@ pub struct ProjectDatabase {
     // setters instead of swapping in a freshly constructed handle.
     project: Option<Project>,
     /// Shared across snapshots and full walks because the database can reuse cached checks.
-    pub(super) has_completed_full_check: Arc<AtomicBool>,
+    has_completed_full_check: Arc<AtomicBool>,
     files: Files,
     uv_environments: UvEnvironments,
 
@@ -257,6 +257,14 @@ impl ProjectDatabase {
     /// [`set_check_mode`]: ProjectDatabase::set_check_mode
     pub fn check_with_reporter(&self, reporter: &mut dyn ProgressReporter) {
         self.project().check(self, reporter);
+    }
+
+    pub(super) fn has_completed_full_check(&self) -> bool {
+        self.has_completed_full_check.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn mark_full_check_completed(&self) {
+        self.has_completed_full_check.store(true, Ordering::Relaxed);
     }
 
     /// Checks `file` using its current settings and available environment.

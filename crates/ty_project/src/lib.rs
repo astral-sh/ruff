@@ -29,7 +29,6 @@ use std::collections::{BTreeSet, hash_set};
 use std::iter::FusedIterator;
 use std::panic::{AssertUnwindSafe, UnwindSafe};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use ty_python_core::ProgramFile;
 use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, PythonEnvironmentError};
 pub use ty_python_semantic::Db as SemanticDb;
@@ -537,8 +536,8 @@ impl Project {
         let reporter: &dyn ProgressReporter = reporter;
         let open_files = self.open_files(db);
         let check_start = ruff_db::Instant::now();
-        let initial_full_check = matches!(files, ProjectFiles::Indexed(_))
-            && !db.has_completed_full_check.load(Ordering::Relaxed);
+        let initial_full_check =
+            matches!(files, ProjectFiles::Indexed(_)) && !db.has_completed_full_check();
 
         files
             .parallel_checks(db, initial_full_check)
@@ -590,7 +589,7 @@ impl Project {
 
         // A cancelled check unwinds before this point, so its retry can still start large files first.
         if initial_full_check {
-            db.has_completed_full_check.store(true, Ordering::Relaxed);
+            db.mark_full_check_completed();
         }
 
         tracing::debug!(
@@ -1126,11 +1125,11 @@ impl<'a> ProjectFiles<'a> {
         // Rayon splits the work into contiguous ranges. Keep its job granularity
         // but give each worker the next file when it's ready. The counter only
         // assigns unique indices into an immutable list.
-        let next = AtomicUsize::new(0);
+        let next = std::sync::atomic::AtomicUsize::new(0);
         rayon::iter::Either::Right(
             (0..files.len())
                 .into_par_iter()
-                .map(move |_| files[next.fetch_add(1, Ordering::Relaxed)]),
+                .map(move |_| files[next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)]),
         )
     }
 
