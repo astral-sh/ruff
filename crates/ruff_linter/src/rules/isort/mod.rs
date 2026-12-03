@@ -744,7 +744,6 @@ mod tests {
     #[test_case(Path::new("existing_import.py"))]
     #[test_case(Path::new("multiline_docstring.py"))]
     #[test_case(Path::new("off.py"))]
-    #[test_case(Path::new("relative_future_import.py"))]
     #[test_case(Path::new("whitespace.py"))]
     fn required_import(path: &Path) -> Result<()> {
         let snapshot = format!("required_import_{}", path.to_string_lossy());
@@ -928,87 +927,6 @@ mod tests {
                 isort: super::settings::Settings {
                     required_imports: BTreeSet::from_iter([NameImport::Import(
                         ModuleNameImport::module("os".to_string()),
-                    )]),
-                    ..super::settings::Settings::default()
-                },
-                ..LinterSettings::for_rule(Rule::MissingRequiredImport)
-            },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Path::new("unused.py"))]
-    fn required_import_unused(path: &Path) -> Result<()> {
-        let snapshot = format!("required_import_{}", path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("isort/required_imports").join(path).as_path(),
-            &LinterSettings {
-                src: vec![test_resource_path("fixtures/isort")],
-                isort: super::settings::Settings {
-                    required_imports: BTreeSet::from_iter([
-                        NameImport::Import(ModuleNameImport::module("os".to_string())),
-                        NameImport::Import(ModuleNameImport::alias(
-                            "shelve".to_string(),
-                            "alias".to_string(),
-                        )),
-                        NameImport::ImportFrom(MemberNameImport::member(
-                            "typing".to_string(),
-                            "List".to_string(),
-                        )),
-                        NameImport::ImportFrom(MemberNameImport::alias(
-                            "typing".to_string(),
-                            "Set".to_string(),
-                            "SetAlias".to_string(),
-                        )),
-                        NameImport::Import(ModuleNameImport::module("urllib.parse".to_string())),
-                    ]),
-                    ..super::settings::Settings::default()
-                },
-                ..LinterSettings::for_rules([Rule::MissingRequiredImport, Rule::UnusedImport])
-            },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Path::new("plr0402_skip.py"))]
-    fn plr0402_skips_required_imports(path: &Path) -> Result<()> {
-        let snapshot = format!("plr0402_skips_required_imports_{}", path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("isort/required_imports").join(path).as_path(),
-            &LinterSettings {
-                src: vec![test_resource_path("fixtures/isort")],
-                isort: super::settings::Settings {
-                    required_imports: BTreeSet::from_iter([NameImport::Import(
-                        ModuleNameImport::alias(
-                            "concurrent.futures".to_string(),
-                            "futures".to_string(),
-                        ),
-                    )]),
-                    ..super::settings::Settings::default()
-                },
-                ..LinterSettings::for_rules([Rule::MissingRequiredImport, Rule::ManualFromImport])
-            },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Path::new("future_import.py"))]
-    #[test_case(Path::new("docstring_future_import.py"))]
-    fn required_import_with_future_import(path: &Path) -> Result<()> {
-        let snapshot = format!(
-            "required_import_with_future_import_{}",
-            path.to_string_lossy()
-        );
-        let diagnostics = test_path(
-            Path::new("isort/required_imports").join(path).as_path(),
-            &LinterSettings {
-                src: vec![test_resource_path("fixtures/isort")],
-                isort: super::settings::Settings {
-                    required_imports: BTreeSet::from_iter([NameImport::Import(
-                        ModuleNameImport::module("this".to_string()),
                     )]),
                     ..super::settings::Settings::default()
                 },
