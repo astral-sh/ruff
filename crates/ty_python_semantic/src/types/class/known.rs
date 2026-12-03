@@ -23,8 +23,10 @@ use std::{
 use ty_module_resolver::{ImportingFile, KnownModule, file_to_module};
 use ty_python_core::{SemanticIndex, Truthiness, scope::NodeWithScopeKind};
 
-/// Non-exhaustive enumeration of known classes (e.g. `builtins.int`, `typing.Any`, ...) to allow
-/// for easier syntax when interacting with very common classes.
+/// Classes that ty recognizes by name, such as `builtins.int` and `typing.Iterable`.
+///
+/// Each variant documents the fully qualified name that ty looks up. Variants are
+/// grouped by module, using the newest supported Python version when the module varies.
 ///
 /// Feel free to expand this enum if you ever find yourself using the same class in multiple
 /// places.
@@ -32,163 +34,270 @@ use ty_python_core::{SemanticIndex, Truthiness, scope::NodeWithScopeKind};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize)]
 #[cfg_attr(test, derive(strum_macros::EnumIter))]
 pub enum KnownClass {
-    // To figure out where an stdlib symbol is defined, you can go into `crates/ty_vendored`
-    // and grep for the symbol name in any `.pyi` file.
+    /// `_pytest.mark.structures._ParametrizeMarkDecorator`
+    PytestParametrizeMarkDecorator,
 
-    // Keep the variants in the same order as the match arms in `KnownClass::properties`.
+    /// `_typeshed.NoneType`, a re-export of `types.NoneType` (available since Python 3.10).
+    NoneType,
+    /// `_typeshed.SupportsKeysAndGetItem`
+    SupportsKeysAndGetItem,
 
-    // TypedDict subclasses
+    /// `_typeshed._type_checker_internals.NamedTupleFallback`
+    NamedTupleFallback,
+    /// `_typeshed._type_checker_internals.TypedDictFallback`
+    TypedDictFallback,
+
+    /// `abc.ABCMeta`
+    ABCMeta,
+
+    /// `builtins.BaseException`
+    BaseException,
+    /// `builtins.BaseExceptionGroup`
+    BaseExceptionGroup,
+    /// `builtins.bool`
+    Bool,
+    /// `builtins.bytearray`
+    Bytearray,
+    /// `builtins.bytes`
+    Bytes,
+    /// `builtins.classmethod`
+    Classmethod,
+    /// `builtins.complex`
+    Complex,
+    /// `builtins.dict`
+    Dict,
+    /// `builtins.Exception`
+    Exception,
+    /// `builtins.ExceptionGroup`
+    ExceptionGroup,
+    /// `builtins.float`
+    Float,
+    /// `builtins.frozenset`
+    FrozenSet,
+    /// `builtins.int`
+    Int,
+    /// `builtins.list`
+    List,
+    /// `builtins.memoryview`
+    Memoryview,
+    /// `builtins.NotImplementedError`
+    NotImplementedError,
+    /// `builtins.object`
+    Object,
+    /// `builtins.property`
+    Property,
+    /// `builtins.range`
+    Range,
+    /// `builtins.sentinel` on Python 3.15+, otherwise `typing_extensions.sentinel`.
+    Sentinel,
+    /// `builtins.set`
+    Set,
+    /// `builtins.slice`
+    Slice,
+    /// `builtins.staticmethod`
+    Staticmethod,
+    /// `builtins.str`
+    Str,
+    /// `builtins.super`
+    Super,
+    /// `builtins.tuple`
+    Tuple,
+    /// `builtins.type`
+    Type,
+    /// `builtins.Warning`
+    Warning,
+
+    /// `collections.ChainMap`
+    ChainMap,
+    /// `collections.Counter`
+    Counter,
+    /// `collections.defaultdict`
+    DefaultDict,
+    /// `collections.deque`
+    Deque,
+    /// `collections.OrderedDict`
+    OrderedDict,
+
+    /// `dataclasses.Field`
+    Field,
+    /// `dataclasses.KW_ONLY`
+    KwOnly,
+
+    /// `django.db.models.base.Model`
+    DjangoModel,
+
+    /// `django.db.models.fields.DateField`
+    DjangoDateField,
+    /// `django.db.models.fields.Field`
+    DjangoField,
+
+    /// `django.db.models.fields.related.ForeignKey`
+    DjangoForeignKey,
+
+    /// `enum.auto`
+    Auto,
+    /// `enum.Enum`
+    Enum,
+    /// `enum.EnumType` on Python 3.11+, otherwise `enum.EnumMeta`.
+    EnumType,
+    /// `enum.Flag`
+    Flag,
+    /// `enum.IntEnum`
+    IntEnum,
+    /// `enum.IntFlag`
+    IntFlag,
+    /// `enum.member`
+    Member,
+    /// `enum.nonmember`
+    Nonmember,
+    /// `enum.property`
+    EnumProperty,
+    /// `enum.StrEnum`
+    StrEnum,
+
+    /// `factory.base.FactoryMetaClass`
+    FactoryMetaClass,
+
+    /// `functools.partial`
+    FunctoolsPartial,
+
+    /// `pathlib.Path`
+    Path,
+
+    /// `pydantic.config.ConfigDict`
     PydanticConfigDict,
+
+    /// `pydantic.main.BaseModel`
+    PydanticBaseModel,
+
+    /// `pydantic.root_model.RootModel`
+    PydanticRootModel,
+
+    /// `pydantic.types.Strict`
+    PydanticStrict,
+
+    /// `pydantic_settings.main.BaseSettings`
+    PydanticBaseSettings,
+    /// `pydantic_settings.main.SettingsConfigDict`
     PydanticSettingsConfigDict,
 
-    // Tuple subclasses
-    Tuple,
-    VersionInfo, // sys._version_info
-
-    // Fallback classes
-    NamedTupleFallback,
-    TypedDictFallback,
-    ExtensionTypedDictFallback,
-
-    // Protocols
-    Awaitable,
-    Generator,
-    AsyncGenerator,
-    Hashable,
-    SupportsIndex,
-    Iterable,
-    Iterator,
-    AsyncIterator,
-    SupportsKeysAndGetItem,
-    NamedTupleLike,
-    TyExtensionsAsyncIterable,
-    TyExtensionsAsyncIterator,
-    TyExtensionsIterable,
-    TyExtensionsIterator,
-
-    // Singletons
-    NotImplementedType,
-    // Exposed as `types.EllipsisType` on Python >=3.10;
-    // backported as `builtins.ellipsis` by typeshed on Python <=3.9
-    EllipsisType,
-    NoneType, // Part of `types` for Python >= 3.10
-    NoDefaultType,
-
-    // Classes with no flags, grouped by module
-
-    // Builtins
-    Bool,
-    Object,
-    Bytes,
-    Bytearray,
-    Memoryview,
-    Type,
-    Int,
-    Float,
-    Complex,
-    Str,
-    List,
-    Range,
-    Set,
-    FrozenSet,
-    Dict,
-    Slice,
-    Property,
-    BaseException,
-    Exception,
-    Warning,
-    BaseExceptionGroup,
-    ExceptionGroup,
-    Staticmethod,
-    Classmethod,
-    Super,
-    NotImplementedError,
-    // enum
-    Enum,
-    EnumProperty,
-    EnumType,
-    Auto,
-    Member,
-    Nonmember,
-    StrEnum,
-    IntEnum,
-    Flag,
-    IntFlag,
-    // abc
-    ABCMeta,
-    // Types
-    GenericAlias,
-    ModuleType,
-    FunctionType,
-    MethodType,
-    MethodWrapperType,
-    WrapperDescriptorType,
-    MemberDescriptorType,
-    GetSetDescriptorType,
-    UnionType,
-    GeneratorType,
-    AsyncGeneratorType,
-    CoroutineType,
-    BuiltinFunctionType,
-    // Typing
-    Deprecated,
-    StdlibAlias,
-    SpecialForm,
-    TypeVar,
-    ParamSpec,
-    // typing_extensions.ParamSpec
-    ExtensionsParamSpec, // must be distinct from typing.ParamSpec, backports new features
-    ParamSpecArgs,
-    ParamSpecKwargs,
-    ProtocolMeta,
-    TypeVarTuple,
-    ExtensionsTypeVarTuple, // must be distinct from typing.TypeVarTuple, backports new features
-    TypeAliasType,
-    ExtensionsTypeAliasType, // may be distinct from typing.TypeAliasType
-    NewType,
-    Sequence,
-    Mapping,
-    MutableMapping,
-    // typing_extensions
-    ExtensionsTypeVar, // must be distinct from typing.TypeVar, backports new features
-    Sentinel,
-    // Collections
-    ChainMap,
-    Counter,
-    DefaultDict,
-    Deque,
-    OrderedDict,
-    // dataclasses
-    Field,
-    KwOnly,
-    // string.templatelib
+    /// `string.templatelib.Template`
     Template,
-    // pathlib
-    Path,
-    // functools
-    FunctoolsPartial,
-    // unittest
-    /// The standard-library `unittest.case.TestCase` class.
-    UnittestTestCase,
-    // ty_extensions
+
+    /// `sys._version_info`
+    VersionInfo,
+
+    /// `ty_extensions._internal.AsyncIterable`
+    TyExtensionsAsyncIterable,
+    /// `ty_extensions._internal.AsyncIterator`
+    TyExtensionsAsyncIterator,
+    /// `ty_extensions._internal.ConstraintSet`
     ConstraintSet,
+    /// `ty_extensions._internal.ConstraintSetSolution`
     ConstraintSetSolution,
+    /// `ty_extensions._internal.GenericContext`
     GenericContext,
+    /// `ty_extensions._internal.Iterable`
+    TyExtensionsIterable,
+    /// `ty_extensions._internal.Iterator`
+    TyExtensionsIterator,
+    /// `ty_extensions._internal.NamedTupleLike`
+    NamedTupleLike,
+    /// `ty_extensions._internal.Specialization`
     Specialization,
-    // Django
-    DjangoModel,
-    DjangoField,
-    DjangoDateField,
-    DjangoForeignKey,
-    // factory_boy
-    FactoryMetaClass,
-    // Pydantic
-    PydanticBaseModel,
-    PydanticBaseSettings,
-    PydanticRootModel,
-    PydanticStrict,
-    // Pytest
-    PytestParametrizeMarkDecorator,
+
+    /// `types.AsyncGeneratorType`
+    AsyncGeneratorType,
+    /// `types.BuiltinFunctionType`
+    BuiltinFunctionType,
+    /// `types.CoroutineType`
+    CoroutineType,
+    /// `types.EllipsisType`, available at runtime since Python 3.10.
+    /// Typeshed also defines the alias `builtins.ellipsis`.
+    EllipsisType,
+    /// `types.FunctionType`
+    FunctionType,
+    /// `types.GeneratorType`
+    GeneratorType,
+    /// `types.GenericAlias`
+    GenericAlias,
+    /// `types.GetSetDescriptorType`
+    GetSetDescriptorType,
+    /// `types.MemberDescriptorType`
+    MemberDescriptorType,
+    /// `types.MethodType`
+    MethodType,
+    /// `types.MethodWrapperType`
+    MethodWrapperType,
+    /// `types.ModuleType`
+    ModuleType,
+    /// `types.NotImplementedType`
+    NotImplementedType,
+    /// `types.UnionType`
+    UnionType,
+    /// `types.WrapperDescriptorType`
+    WrapperDescriptorType,
+
+    /// `typing._Alias`
+    StdlibAlias,
+    /// `typing._NoDefaultType` on Python 3.13+, otherwise `typing_extensions._NoDefaultType`.
+    NoDefaultType,
+    /// `typing._ProtocolMeta`
+    ProtocolMeta,
+    /// `typing._SpecialForm`
+    SpecialForm,
+    /// `typing.AsyncGenerator`
+    AsyncGenerator,
+    /// `typing.AsyncIterator`
+    AsyncIterator,
+    /// `typing.Awaitable`
+    Awaitable,
+    /// `typing.Generator`
+    Generator,
+    /// `typing.Hashable`
+    Hashable,
+    /// `typing.Iterable`
+    Iterable,
+    /// `typing.Iterator`
+    Iterator,
+    /// `typing.Mapping`
+    Mapping,
+    /// `typing.MutableMapping`
+    MutableMapping,
+    /// `typing.ParamSpec`
+    ParamSpec,
+    /// `typing.Sequence`
+    Sequence,
+    /// `typing.SupportsIndex`
+    SupportsIndex,
+    /// `typing.TypeAliasType` on Python 3.12+, otherwise `typing_extensions.TypeAliasType`.
+    TypeAliasType,
+    /// `typing.TypeVar`
+    TypeVar,
+    /// `typing.TypeVarTuple` on Python 3.11+, otherwise `typing_extensions.TypeVarTuple`.
+    TypeVarTuple,
+
+    /// `typing_extensions._TypedDict`
+    ExtensionTypedDictFallback,
+    /// `typing_extensions.deprecated`
+    Deprecated,
+    /// `typing_extensions.NewType`
+    NewType,
+    /// `typing_extensions.ParamSpec`, which backports newer `typing.ParamSpec` features.
+    ExtensionsParamSpec,
+    /// `typing_extensions.ParamSpecArgs`
+    ParamSpecArgs,
+    /// `typing_extensions.ParamSpecKwargs`
+    ParamSpecKwargs,
+    /// `typing_extensions.TypeAliasType`, which can be distinct from `typing.TypeAliasType`.
+    ExtensionsTypeAliasType,
+    /// `typing_extensions.TypeVar`, which backports newer `typing.TypeVar` features.
+    ExtensionsTypeVar,
+    /// `typing_extensions.TypeVarTuple`, which backports newer `typing.TypeVarTuple` features.
+    ExtensionsTypeVarTuple,
+
+    /// `unittest.case.TestCase`
+    UnittestTestCase,
 }
 
 bitflags::bitflags! {
