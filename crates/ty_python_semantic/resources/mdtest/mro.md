@@ -862,8 +862,8 @@ reveal_mro(Baz)  # revealed: (<class 'Baz'>, Unknown, <class 'object'>)
 
 ## Overlapping inheritance cycles
 
-`B` and `C` form a cycle, but `C`'s other base closes a second cycle through `A`.
-Only `D` inherits a cycle without participating in one.
+`B` and `C` form a cycle, but `C`'s other base closes a second cycle through `A`. Only `D` inherits
+a cycle without participating in one.
 
 ```pyi
 class A(B): ...  # error: [cyclic-class-definition]
