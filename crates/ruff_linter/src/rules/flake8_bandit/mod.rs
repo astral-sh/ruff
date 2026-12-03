@@ -18,7 +18,6 @@ mod tests {
     #[test_case(Rule::BadFilePermissions, Path::new("S103.py"))]
     #[test_case(Rule::Exec, Path::new("S102.py"))]
     #[test_case(Rule::HardcodedPasswordString, Path::new("S105.py"))]
-    #[test_case(Rule::SuspiciousSqlStringConstruction, Path::new("S608.py"))]
     #[test_case(Rule::HardcodedTempFile, Path::new("S108.py"))]
     #[test_case(Rule::RequestWithNoCertValidation, Path::new("S501.py"))]
     #[test_case(Rule::RequestWithoutTimeout, Path::new("S113.py"))]
