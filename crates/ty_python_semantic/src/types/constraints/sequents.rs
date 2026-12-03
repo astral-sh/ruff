@@ -14,7 +14,7 @@ use crate::types::constraints::variables::{
     TypeVarRangeBound,
 };
 use crate::types::constraints::{
-    ALWAYS_FALSE, ALWAYS_TRUE, Assignment, AtomicConstraintId, ConstraintSetBuilder,
+    ALWAYS_FALSE, ALWAYS_TRUE, Assignment, AtomicConstraintId, ConstraintId, ConstraintSetBuilder,
     ConstraintSetStorage, OwnedConstraintSet,
 };
 use crate::types::generics::AliasPolicy;
@@ -107,12 +107,25 @@ pub(super) struct GroupedSequents<'db> {
     pub(super) rightwards: Box<[CachedSequent<'db>]>,
 }
 
-// TODO(#29027): Only projection needs `is_conjunction`. Once we use scoped existentials,
-// `CachedSequent` can store the boxed `OwnedConstraintSet` directly.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct CachedDiagram<'db> {
     pub(super) constraints: OwnedConstraintSet<'db>,
+    pub(super) provenance: ConstraintProvenance,
+    pub(super) fuel_cost: u16,
+    /// Reachable atoms in source order, using IDs from the owned diagram.
+    atoms: Box<[AtomicConstraintId]>,
+    // TODO(#29027): Only projection needs this.
     pub(super) is_conjunction: bool,
+}
+
+impl<'db> CachedDiagram<'db> {
+    pub(super) fn atom(&self, id: ConstraintId) -> AtomicConstraint<'db> {
+        self.constraints.atom(id).with_provenance(self.provenance)
+    }
+
+    pub(super) fn atoms(&self) -> impl Iterator<Item = AtomicConstraint<'db>> {
+        self.atoms.iter().map(|id| self.atom(id.into_inner()))
+    }
 }
 
 pub(super) type CachedSequent<'db> =
@@ -821,6 +834,8 @@ impl<'db> AtomicConstraint<'db> {
             );
         let provenance = ConstraintProvenance::derived(lower.provenance(), upper.provenance());
         Self::add_constraint_set_implication(
+            db,
+            env,
             map,
             provenance,
             lower.into(),
@@ -849,6 +864,8 @@ impl<'db> AtomicConstraint<'db> {
             );
             let provenance = ConstraintProvenance::derived(lower.provenance(), upper.provenance());
             Self::add_constraint_set_implication(
+                db,
+                env,
                 map,
                 provenance,
                 lower.into(),
@@ -859,6 +876,8 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_constraint_set_implication(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         provenance: ConstraintProvenance,
         lower_constraint: Self,
@@ -876,7 +895,7 @@ impl<'db> AtomicConstraint<'db> {
         // Split a conjunction of positive atoms once, in the cached query. Each walk
         // can then propagate the atoms directly without importing and visiting a BDD.
         when.query(|builder, _| {
-            let storage = builder.storage.borrow();
+            let mut storage = builder.storage.borrow_mut();
             let conjunction = when.node.single_conjunction(&storage);
             if let Some(atoms) = &conjunction
                 && atoms
@@ -890,11 +909,27 @@ impl<'db> AtomicConstraint<'db> {
                     map.add_pair_implication(lower_constraint, upper_constraint, atom);
                 }
             } else {
+                let order = storage.calculate_source_orders(when.source_order);
+                let atoms: Box<[_]> = when.node.atoms_by_source_order(&storage, &order).collect();
+                // The whole conclusion is one derivation. Charge for its deepest
+                // atom so branching cannot restart a derivation with fresh fuel.
+                let depth = lower_constraint
+                    .bound_depth(db, env)
+                    .0
+                    .max(upper_constraint.bound_depth(db, env).0);
+                let fuel_cost = atoms
+                    .iter()
+                    .map(|&atom| storage.sequent_fuel_cost(db, env, atom, depth))
+                    .max()
+                    .unwrap_or(1);
                 map.pending.push(Sequent::DiagramImplication {
                     ante1: InternedSequentConstraint::new(map.db, lower_constraint),
                     ante2: InternedSequentConstraint::new(map.db, upper_constraint),
                     post: Box::new(CachedDiagram {
                         constraints: when.clone(),
+                        provenance,
+                        fuel_cost,
+                        atoms,
                         is_conjunction: conjunction.is_some(),
                     }),
                 });
