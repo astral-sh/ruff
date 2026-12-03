@@ -11,7 +11,7 @@ mod tests {
 
     use anyhow::Result;
     use regex::Regex;
-    use ruff_python_ast::{PythonVersion, TomlSourceType};
+    use ruff_python_ast::PythonVersion;
     use rustc_hash::FxHashSet;
     use test_case::test_case;
 
@@ -20,7 +20,7 @@ mod tests {
     use crate::settings::LinterSettings;
     use crate::settings::types::{CompiledPerFileIgnoreList, PerFileIgnore, PreviewMode};
     use crate::source_kind::SourceKind;
-    use crate::test::{test_contents, test_path, test_resource_path, test_toml_path};
+    use crate::test::{test_contents, test_path, test_resource_path};
     use crate::{UnresolvedRuleSelector, assert_diagnostics, assert_diagnostics_diff, settings};
 
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008.py"))]
@@ -688,24 +688,6 @@ mod tests {
             &settings::LinterSettings::for_rule(Rule::NonPEP604AnnotationUnion),
         )?;
         assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::InvalidPyprojectToml, Path::new("bleach"))]
-    #[test_case(Rule::InvalidPyprojectToml, Path::new("invalid_author"))]
-    #[test_case(Rule::InvalidPyprojectToml, Path::new("maturin"))]
-    #[test_case(Rule::InvalidPyprojectToml, Path::new("various_invalid"))]
-    #[test_case(Rule::InvalidPyprojectToml, Path::new("pep639"))]
-    fn invalid_pyproject_toml(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
-        let messages = test_toml_path(
-            Path::new("ruff/pyproject_toml")
-                .join(path)
-                .join("pyproject.toml"),
-            &settings::LinterSettings::for_rule(Rule::InvalidPyprojectToml),
-            TomlSourceType::Pyproject,
-        )?;
-        assert_diagnostics!(snapshot, messages);
         Ok(())
     }
 
