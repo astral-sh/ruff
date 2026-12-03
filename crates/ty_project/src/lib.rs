@@ -536,9 +536,11 @@ impl Project {
         let reporter: &dyn ProgressReporter = reporter;
         let open_files = self.open_files(db);
         let check_start = ruff_db::Instant::now();
+        let initial_full_check =
+            matches!(files, ProjectFiles::Indexed(_)) && !db.has_completed_full_check();
 
         files
-            .parallel_checks(db)
+            .parallel_checks(db, initial_full_check)
             .for_each_with_project_db(db, |db, file| {
                 db.unwind_if_revision_cancelled();
 
@@ -584,6 +586,11 @@ impl Project {
                     }
                 }
             });
+
+        // A cancelled check unwinds before this point, so its retry can still start large files first.
+        if initial_full_check {
+            db.mark_full_check_completed();
+        }
 
         tracing::debug!(
             "Checking all files took {:.3}s",
@@ -1092,23 +1099,19 @@ impl<'a> ProjectFiles<'a> {
         }
     }
 
-    /// Only parallel, one-shot project checks can benefit from a size-ordered queue
-    /// without reading sources for open files or incremental checks.
-    fn use_size_ordered_queue(&self, db: &dyn Db) -> bool {
-        matches!(self, Self::Indexed(_))
-            && db.files().is_frozen()
-            && rayon::current_num_threads() > 1
-    }
-
-    /// Schedule one check per file, starting larger files first in parallel one-shot checks.
-    fn parallel_checks(&self, db: &dyn Db) -> impl ParallelIterator<Item = File> + use<> {
+    /// Start larger files first when checking the whole project for the first time.
+    fn parallel_checks(
+        &self,
+        db: &dyn Db,
+        initial_full_check: bool,
+    ) -> impl ParallelIterator<Item = File> + use<> {
         let mut files: Vec<_> = self.into_iter().collect();
-        if !self.use_size_ordered_queue(db) {
+        if !initial_full_check || rayon::current_num_threads() == 1 {
             return rayon::iter::Either::Left(files.into_par_iter());
         }
 
-        // A large file started late can leave most workers idle. Discovery has already
-        // read ordinary sources to scan for script tags. Don't load notebooks just to sort.
+        // A large file started late can leave most workers idle. Discovery scans ordinary
+        // sources for script tags, so their text is usually cached. Don't load notebooks just to sort.
         files.sort_by_cached_key(|&file| {
             db.unwind_if_revision_cancelled();
             let bytes = if ruff_db::source::is_notebook(db, file) {
