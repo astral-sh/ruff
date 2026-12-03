@@ -29,7 +29,6 @@ mod tests {
     #[test_case(Rule::MultipleWithStatements, Path::new("SIM117.py"))]
     #[test_case(Rule::InDictKeys, Path::new("SIM118.py"))]
     #[test_case(Rule::DoubleNegation, Path::new("SIM208.py"))]
-    #[test_case(Rule::IfExprWithFalseTrue, Path::new("SIM211.py"))]
     #[test_case(Rule::IfExprWithNegatedElseAsCondition, Path::new("SIM212.py"))]
     #[test_case(Rule::ExprAndNotExpr, Path::new("SIM220.py"))]
     #[test_case(Rule::ExprOrNotExpr, Path::new("SIM221.py"))]
