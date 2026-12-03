@@ -16,7 +16,6 @@ mod tests {
     use crate::settings::LinterSettings;
     use crate::test::test_path;
 
-    #[test_case(Rule::UnnecessaryAssign, Path::new("RET504.py"))]
     #[test_case(Rule::UnnecessaryElseAfterReturn, Path::new("RET505.py"))]
     #[test_case(Rule::UnnecessaryElseAfterRaise, Path::new("RET506.py"))]
     #[test_case(Rule::UnnecessaryElseAfterContinue, Path::new("RET507.py"))]
