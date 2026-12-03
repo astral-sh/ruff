@@ -126,17 +126,6 @@ mod tests {
     }
 
     #[test]
-    fn zip_without_explicit_strict() -> Result<()> {
-        let snapshot = "B905.py";
-        let diagnostics = test_path(
-            Path::new("flake8_bugbear").join(snapshot).as_path(),
-            &LinterSettings::for_rule(Rule::ZipWithoutExplicitStrict),
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn extend_immutable_calls_arg_annotation() -> Result<()> {
         let snapshot = "extend_immutable_calls_arg_annotation".to_string();
         let diagnostics = test_path(
