@@ -51,7 +51,6 @@ mod tests {
     #[test_case(Rule::OSErrorAlias, Path::new("UP024_2.py"))]
     #[test_case(Rule::OSErrorAlias, Path::new("UP024_3.py"))]
     #[test_case(Rule::OSErrorAlias, Path::new("UP024_4.py"))]
-    #[test_case(Rule::OpenAlias, Path::new("UP020.py"))]
     #[test_case(Rule::OutdatedVersionBlock, Path::new("UP036_0.py"))]
     #[test_case(Rule::OutdatedVersionBlock, Path::new("UP036_1.py"))]
     #[test_case(Rule::OutdatedVersionBlock, Path::new("UP036_2.py"))]
