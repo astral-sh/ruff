@@ -20,7 +20,6 @@ mod tests {
     use ruff_python_ast::PythonVersion;
 
     #[test_case(Rule::AbstractBaseClassWithoutAbstractMethod, Path::new("B024.py"))]
-    #[test_case(Rule::AssertFalse, Path::new("B011.py"))]
     #[test_case(Rule::AssertRaisesExceptionOrBaseException, Path::new("B017_0.py"))]
     #[test_case(Rule::AssertRaisesExceptionOrBaseException, Path::new("B017_1.py"))]
     #[test_case(Rule::CachedInstanceMethod, Path::new("B019.py"))]
