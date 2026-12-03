@@ -1092,23 +1092,16 @@ impl<'a> ProjectFiles<'a> {
         }
     }
 
-    /// Only parallel, one-shot project checks can benefit from a size-ordered queue
-    /// without reading sources for open files or incremental checks.
-    fn use_size_ordered_queue(&self, db: &dyn Db) -> bool {
-        matches!(self, Self::Indexed(_))
-            && db.files().is_frozen()
-            && rayon::current_num_threads() > 1
-    }
-
-    /// Schedule one check per file, starting larger files first in parallel one-shot checks.
+    /// Start larger files first when checking indexed files in parallel.
     fn parallel_checks(&self, db: &dyn Db) -> impl ParallelIterator<Item = File> + use<> {
         let mut files: Vec<_> = self.into_iter().collect();
-        if !self.use_size_ordered_queue(db) {
+        if !matches!(self, Self::Indexed(_)) || rayon::current_num_threads() == 1 {
             return rayon::iter::Either::Left(files.into_par_iter());
         }
 
-        // A large file started late can leave most workers idle. Discovery has already
-        // read ordinary sources to scan for script tags. Don't load notebooks just to sort.
+        // A large file started late can leave most workers idle. Both the initial walk
+        // and incremental index updates scan sources for script tags, so their text is
+        // usually cached. Skip notebooks here just as the script tag scan does.
         files.sort_by_cached_key(|&file| {
             db.unwind_if_revision_cancelled();
             let bytes = if ruff_db::source::is_notebook(db, file) {
