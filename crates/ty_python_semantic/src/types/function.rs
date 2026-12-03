@@ -515,7 +515,7 @@ impl<'db> OverloadLiteral<'db> {
         {
             return None;
         }
-        let use_def = index.use_def_map(local_scope);
+        let use_def = index.use_def_map(db, local_scope);
         let use_id = node.name.scoped_use_id(db, scope.program_file(db));
 
         let env = ProgramEnvironment::from_scope(scope);

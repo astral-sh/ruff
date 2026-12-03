@@ -66,7 +66,7 @@ pub(crate) fn check_overloaded_function<'db>(
         return;
     }
 
-    let use_def = index.use_def_map(context.scope().file_scope_id(db));
+    let use_def = index.use_def_map(db, context.scope().file_scope_id(db));
 
     let Place::Defined(DefinedPlace {
         ty: Type::FunctionLiteral(function),

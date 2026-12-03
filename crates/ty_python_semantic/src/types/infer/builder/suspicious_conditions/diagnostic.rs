@@ -1539,7 +1539,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// This preserves earlier narrowing, including constraints on captured variables.
     fn type_before_if_chain(&self, name: &ast::ExprName) -> Option<Type<'db>> {
         let db = self.db();
-        let use_def = self.index.use_def_map(self.scope().file_scope_id(db));
+        let use_def = self.index.use_def_map(db, self.scope().file_scope_id(db));
         let snapshot =
             use_def.if_chain_start_for_use(name.scoped_use_id(db, self.program_file()))?;
         let place_expr = PlaceExpr::from_expr_name(name);
