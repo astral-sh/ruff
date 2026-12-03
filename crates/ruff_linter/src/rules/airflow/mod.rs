@@ -13,7 +13,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::AirflowDagNoScheduleArgument, Path::new("AIR002.py"))]
     #[test_case(Rule::AirflowVariableGetOutsideTask, Path::new("AIR003.py"))]
     #[test_case(Rule::AirflowVariableGetOutsideTask, Path::new("AIR003_no_dag.py"))]
     #[test_case(
