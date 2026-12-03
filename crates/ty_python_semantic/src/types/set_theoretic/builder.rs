@@ -3361,7 +3361,10 @@ mod tests {
                 let env = db.program_environment();
                 let module = ProgramFile::new(&db, file, env.program(&db));
                 let value = global_symbol(&db, module, "value").place.expect_type();
-                assert_eq!(value.display(&db, &env).to_string(), expected);
+                assert_eq!(
+                    value.display(&db, &env).preserve_long_unions().to_string(),
+                    expected
+                );
             }
         }
         Ok(())
