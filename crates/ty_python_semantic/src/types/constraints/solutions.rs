@@ -795,6 +795,11 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 ControlFlow::Continue(())
             };
         };
+        // Exploring other ways to satisfy this clause can multiply the number of paths
+        // we have to explore through all subsequent clauses.
+        if !path.assignments.is_empty() && self.already_satisfied(db, env, storage, path, clause)? {
+            return self.visit_clauses(db, env, storage, path, rest);
+        }
         self.visit_owned_node(
             db,
             env,
@@ -804,6 +809,42 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             clause.node,
             &|this, storage, path| this.visit_clauses(db, env, storage, path, rest),
         )
+    }
+
+    /// Returns whether we can reach the `true` terminal of `clause` using only the
+    /// assignments already recorded on `path`.
+    ///
+    /// We can always follow an `if_uncertain` edge. We can follow a guarded edge only
+    /// if its assignment is already on the path. If this check returns `false`, we
+    /// may still be able to satisfy the clause by adding assignments.
+    fn already_satisfied(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
+        path: &PathAssignments,
+        clause: &OwnedConstraintSet<'db>,
+    ) -> ControlFlow<Break, bool> {
+        let mut pending = SmallVec::<[_; 4]>::from_slice(&[clause.node]);
+        let mut seen = FxHashSet::default();
+        while let Some(node) = pending.pop() {
+            self.limits.visit_node().map_break(Break::Limits)?;
+            match node {
+                ALWAYS_TRUE => return ControlFlow::Continue(true),
+                ALWAYS_FALSE => continue,
+                _ if !seen.insert(node) => continue,
+                _ => {}
+            }
+            let interior = clause.interior(node);
+            pending.push(interior.if_uncertain);
+            let atom = storage.intern_atomic_constraint(db, env, clause.atom(interior.constraint));
+            if path.assignments.contains_key(&atom.when_true()) {
+                pending.push(interior.if_true);
+            } else if path.assignments.contains_key(&atom.when_false()) {
+                pending.push(interior.if_false);
+            }
+        }
+        ControlFlow::Continue(false)
     }
 
     #[expect(clippy::too_many_arguments)]
