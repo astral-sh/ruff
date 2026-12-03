@@ -35,6 +35,47 @@ pub enum KnownClass {
     // To figure out where an stdlib symbol is defined, you can go into `crates/ty_vendored`
     // and grep for the symbol name in any `.pyi` file.
 
+    // Keep the variants in the same order as the match arms in `KnownClass::properties`.
+
+    // TypedDict subclasses
+    PydanticConfigDict,
+    PydanticSettingsConfigDict,
+
+    // Tuple subclasses
+    Tuple,
+    VersionInfo, // sys._version_info
+
+    // Fallback classes
+    NamedTupleFallback, // Also a tuple subclass
+    TypedDictFallback,
+    ExtensionTypedDictFallback,
+
+    // Protocols
+    Awaitable,
+    Generator,
+    AsyncGenerator,
+    Hashable,
+    SupportsIndex,
+    Iterable,
+    Iterator,
+    AsyncIterator,
+    SupportsKeysAndGetItem,
+    NamedTupleLike,
+    TyExtensionsAsyncIterable,
+    TyExtensionsAsyncIterator,
+    TyExtensionsIterable,
+    TyExtensionsIterator,
+
+    // Singletons
+    NotImplementedType,
+    // Exposed as `types.EllipsisType` on Python >=3.10;
+    // backported as `builtins.ellipsis` by typeshed on Python <=3.9
+    EllipsisType,
+    NoneType, // Part of `types` for Python >= 3.10
+    NoDefaultType,
+
+    // Classes with no flags, grouped by module
+
     // Builtins
     Bool,
     Object,
@@ -47,7 +88,6 @@ pub enum KnownClass {
     Complex,
     Str,
     List,
-    Tuple,
     Range,
     Set,
     FrozenSet,
@@ -89,18 +129,8 @@ pub enum KnownClass {
     GeneratorType,
     AsyncGeneratorType,
     CoroutineType,
-    NotImplementedType,
     BuiltinFunctionType,
-    // Exposed as `types.EllipsisType` on Python >=3.10;
-    // backported as `builtins.ellipsis` by typeshed on Python <=3.9
-    EllipsisType,
-    // Typeshed
-    NoneType, // Part of `types` for Python >= 3.10
-    SupportsKeysAndGetItem,
     // Typing
-    Awaitable,
-    Generator,
-    AsyncGenerator,
     Deprecated,
     StdlibAlias,
     SpecialForm,
@@ -115,19 +145,12 @@ pub enum KnownClass {
     ExtensionsTypeVarTuple, // must be distinct from typing.TypeVarTuple, backports new features
     TypeAliasType,
     ExtensionsTypeAliasType, // may be distinct from typing.TypeAliasType
-    NoDefaultType,
     NewType,
-    Hashable,
-    SupportsIndex,
-    Iterable,
-    Iterator,
-    AsyncIterator,
     Sequence,
     Mapping,
     MutableMapping,
     // typing_extensions
     ExtensionsTypeVar, // must be distinct from typing.TypeVar, backports new features
-    ExtensionTypedDictFallback,
     Sentinel,
     // Collections
     ChainMap,
@@ -135,15 +158,9 @@ pub enum KnownClass {
     DefaultDict,
     Deque,
     OrderedDict,
-    // sys
-    VersionInfo,
     // dataclasses
     Field,
     KwOnly,
-    // _typeshed._type_checker_internals
-    NamedTupleFallback,
-    NamedTupleLike,
-    TypedDictFallback,
     // string.templatelib
     Template,
     // pathlib
@@ -158,10 +175,6 @@ pub enum KnownClass {
     ConstraintSetSolution,
     GenericContext,
     Specialization,
-    TyExtensionsAsyncIterable,
-    TyExtensionsAsyncIterator,
-    TyExtensionsIterable,
-    TyExtensionsIterator,
     // Django
     DjangoModel,
     DjangoField,
@@ -172,8 +185,6 @@ pub enum KnownClass {
     // Pydantic
     PydanticBaseModel,
     PydanticBaseSettings,
-    PydanticConfigDict,
-    PydanticSettingsConfigDict,
     PydanticRootModel,
     PydanticStrict,
     // Pytest
@@ -490,6 +501,37 @@ impl KnownClass {
         // Keep this match exhaustive so that new known classes need to be categorized.
         // Do not merge match arms so that diffs are easy to review.
         match self {
+            Self::PydanticConfigDict => Properties::TYPED_DICT_SUBCLASS,
+            Self::PydanticSettingsConfigDict => Properties::TYPED_DICT_SUBCLASS,
+
+            Self::Tuple => Properties::TUPLE_SUBCLASS,
+            Self::VersionInfo => Properties::TUPLE_SUBCLASS,
+
+            Self::NamedTupleFallback => Properties::FALLBACK_CLASS | Properties::TUPLE_SUBCLASS,
+
+            Self::TypedDictFallback => Properties::FALLBACK_CLASS,
+            Self::ExtensionTypedDictFallback => Properties::FALLBACK_CLASS,
+
+            Self::Awaitable => Properties::PROTOCOL,
+            Self::Generator => Properties::PROTOCOL,
+            Self::AsyncGenerator => Properties::PROTOCOL,
+            Self::Hashable => Properties::PROTOCOL,
+            Self::SupportsIndex => Properties::PROTOCOL,
+            Self::Iterable => Properties::PROTOCOL,
+            Self::Iterator => Properties::PROTOCOL,
+            Self::AsyncIterator => Properties::PROTOCOL,
+            Self::SupportsKeysAndGetItem => Properties::PROTOCOL,
+            Self::NamedTupleLike => Properties::PROTOCOL,
+            Self::TyExtensionsAsyncIterable => Properties::PROTOCOL,
+            Self::TyExtensionsAsyncIterator => Properties::PROTOCOL,
+            Self::TyExtensionsIterable => Properties::PROTOCOL,
+            Self::TyExtensionsIterator => Properties::PROTOCOL,
+
+            Self::NotImplementedType => Properties::SINGLETON,
+            Self::EllipsisType => Properties::SINGLETON,
+            Self::NoneType => Properties::SINGLETON,
+            Self::NoDefaultType => Properties::SINGLETON,
+
             Self::Bool => Properties::empty(),
             Self::Object => Properties::empty(),
             Self::Bytes => Properties::empty(),
@@ -501,7 +543,6 @@ impl KnownClass {
             Self::Complex => Properties::empty(),
             Self::Str => Properties::empty(),
             Self::List => Properties::empty(),
-            Self::Tuple => Properties::TUPLE_SUBCLASS,
             Self::Range => Properties::empty(),
             Self::Set => Properties::empty(),
             Self::FrozenSet => Properties::empty(),
@@ -540,14 +581,7 @@ impl KnownClass {
             Self::GeneratorType => Properties::empty(),
             Self::AsyncGeneratorType => Properties::empty(),
             Self::CoroutineType => Properties::empty(),
-            Self::NotImplementedType => Properties::SINGLETON,
             Self::BuiltinFunctionType => Properties::empty(),
-            Self::EllipsisType => Properties::SINGLETON,
-            Self::NoneType => Properties::SINGLETON,
-            Self::SupportsKeysAndGetItem => Properties::PROTOCOL,
-            Self::Awaitable => Properties::PROTOCOL,
-            Self::Generator => Properties::PROTOCOL,
-            Self::AsyncGenerator => Properties::PROTOCOL,
             Self::Deprecated => Properties::empty(),
             Self::StdlibAlias => Properties::empty(),
             Self::SpecialForm => Properties::empty(),
@@ -561,30 +595,19 @@ impl KnownClass {
             Self::ExtensionsTypeVarTuple => Properties::empty(),
             Self::TypeAliasType => Properties::empty(),
             Self::ExtensionsTypeAliasType => Properties::empty(),
-            Self::NoDefaultType => Properties::SINGLETON,
             Self::NewType => Properties::empty(),
-            Self::Hashable => Properties::PROTOCOL,
-            Self::SupportsIndex => Properties::PROTOCOL,
-            Self::Iterable => Properties::PROTOCOL,
-            Self::Iterator => Properties::PROTOCOL,
-            Self::AsyncIterator => Properties::PROTOCOL,
             Self::Sequence => Properties::empty(),
             Self::Mapping => Properties::empty(),
             Self::MutableMapping => Properties::empty(),
             Self::ExtensionsTypeVar => Properties::empty(),
-            Self::ExtensionTypedDictFallback => Properties::FALLBACK_CLASS,
             Self::Sentinel => Properties::empty(),
             Self::ChainMap => Properties::empty(),
             Self::Counter => Properties::empty(),
             Self::DefaultDict => Properties::empty(),
             Self::Deque => Properties::empty(),
             Self::OrderedDict => Properties::empty(),
-            Self::VersionInfo => Properties::TUPLE_SUBCLASS,
             Self::Field => Properties::empty(),
             Self::KwOnly => Properties::empty(),
-            Self::NamedTupleFallback => Properties::FALLBACK_CLASS | Properties::TUPLE_SUBCLASS,
-            Self::NamedTupleLike => Properties::PROTOCOL,
-            Self::TypedDictFallback => Properties::FALLBACK_CLASS,
             Self::Template => Properties::empty(),
             Self::Path => Properties::empty(),
             Self::FunctoolsPartial => Properties::empty(),
@@ -593,10 +616,6 @@ impl KnownClass {
             Self::ConstraintSetSolution => Properties::empty(),
             Self::GenericContext => Properties::empty(),
             Self::Specialization => Properties::empty(),
-            Self::TyExtensionsAsyncIterable => Properties::PROTOCOL,
-            Self::TyExtensionsAsyncIterator => Properties::PROTOCOL,
-            Self::TyExtensionsIterable => Properties::PROTOCOL,
-            Self::TyExtensionsIterator => Properties::PROTOCOL,
             Self::DjangoModel => Properties::empty(),
             Self::DjangoField => Properties::empty(),
             Self::DjangoDateField => Properties::empty(),
@@ -604,8 +623,6 @@ impl KnownClass {
             Self::FactoryMetaClass => Properties::empty(),
             Self::PydanticBaseModel => Properties::empty(),
             Self::PydanticBaseSettings => Properties::empty(),
-            Self::PydanticConfigDict => Properties::TYPED_DICT_SUBCLASS,
-            Self::PydanticSettingsConfigDict => Properties::TYPED_DICT_SUBCLASS,
             Self::PydanticRootModel => Properties::empty(),
             Self::PydanticStrict => Properties::empty(),
             Self::PytestParametrizeMarkDecorator => Properties::empty(),
