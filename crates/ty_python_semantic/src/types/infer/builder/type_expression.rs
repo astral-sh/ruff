@@ -1402,7 +1402,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             right_type_value,
         )
         .is_err();
-        let python_version = env.python_version(db);
 
         let should_emit_error = dunder_fails
             || match (left_type_value, right_type_value) {
@@ -1466,7 +1465,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     accessed",
                 ),
                 _ => {
-                    if python_version < PythonVersion::PY314 {
+                    if env.python_version(db) < PythonVersion::PY314 {
                         diagnostic.info(format_args!(
                             "All {}s are evaluated at \
                             runtime by default on Python <3.14",

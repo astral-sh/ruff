@@ -109,8 +109,9 @@ info: Python 3.13 was assumed when inferring types because it was specified on t
 help: Put quotes around the whole union rather than just certain elements
 ```
 
-`None | None` also raises a `TypeError`, but neither operand is a string, so ty doesn't suggest
-quoting the whole union.
+ty suggests quoting the whole union only if at least one operand is a string literal or a PEP 613
+type alias bound to one. For example, `None | None` also raises a `TypeError`, but neither operand
+is a string.
 
 ```py
 # snapshot: unsupported-operator
@@ -499,8 +500,8 @@ X = list["int" | None]
 
 ### Python >=3.14
 
-Python 3.14 and later defer annotation evaluation by default, so `int | "Foo"` doesn't raise a
-`TypeError` when `f` is defined.
+Runtime errors are also less common for partially stringified annotations if the Python version
+being used is >=3.14:
 
 ```toml
 [environment]
@@ -516,8 +517,6 @@ class Foo: ...
 
 Python still evaluates the right-hand side of an ordinary assignment immediately. The unions below
 raise a `TypeError` on all Python versions, so ty correctly omits the version notes.
-
-ty suggests quoting the whole union. For example, `list["int | None"]` avoids the `TypeError`.
 
 ```py
 # snapshot: unsupported-operator
