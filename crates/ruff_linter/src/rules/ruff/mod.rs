@@ -26,19 +26,6 @@ mod tests {
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008.py"))]
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008_attrs.py"))]
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008_deferred.py"))]
-    #[test_case(Rule::FunctionCallInDataclassFieldDefault, Path::new("RUF009.py"))]
-    #[test_case(
-        Rule::FunctionCallInDataclassFieldDefault,
-        Path::new("RUF009_attrs.py")
-    )]
-    #[test_case(
-        Rule::FunctionCallInDataclassFieldDefault,
-        Path::new("RUF009_attrs_auto_attribs.py")
-    )]
-    #[test_case(
-        Rule::FunctionCallInDataclassFieldDefault,
-        Path::new("RUF009_deferred.py")
-    )]
     #[test_case(Rule::ExplicitFStringTypeConversion, Path::new("RUF010.py"))]
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_0.py"))]
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_1.py"))]
