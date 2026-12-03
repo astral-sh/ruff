@@ -197,36 +197,10 @@ impl get_size2::GetSize for VarianceVariable<'_> {}
 /// A chain of equations that each forward one reference with a fixed polarity.
 /// For example, two contravariant steps reduce to one covariant reference to
 /// `target`. Only the endpoint needs to participate in Salsa's fixed point.
-///
-/// While the path can be extended, `minimum` identifies the source variable with
-/// the smallest ID along it. We use it to recognize cycles when joining paths.
-/// A path ending at an equation that needs evaluation has no `minimum`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 struct ForwardPath<'db> {
     target: VarianceVariable<'db>,
     polarity: TypeVarVariance,
-    minimum: Option<VarianceVariable<'db>>,
-}
-
-impl<'db> ForwardPath<'db> {
-    /// Append another path of the same length. A repeated source proves a cycle
-    /// of forwarding equations, whose least solution is bivariance.
-    fn double(mut self, db: &'db dyn Db, level: u32) -> Option<Self> {
-        let Some(first) = self.minimum else {
-            return Some(self);
-        };
-        let second = self.target.forward_path(db, level)?;
-        self.target = second.target;
-        self.polarity = self.polarity.compose(second.polarity);
-        self.minimum = match second.minimum {
-            // Once both halves cover the whole cycle they must have the same
-            // minimum, even if the cycle length is odd and the endpoints differ.
-            Some(other) if first == other => return None,
-            Some(other) if first.as_id() < other.as_id() => Some(first),
-            minimum => minimum,
-        };
-        Some(self)
-    }
 }
 
 #[salsa::tracked]
@@ -240,39 +214,17 @@ impl<'db> VarianceVariable<'db> {
     }
 
     /// Follow a single reference, possibly composed with a constant polarity.
-    fn forward_step(self, db: &'db dyn Db) -> ForwardPath<'db> {
-        let end = ForwardPath {
-            target: self,
-            polarity: TypeVarVariance::Covariant,
-            minimum: None,
-        };
-        let (target, polarity) = match self.effective_equation(db) {
-            VarianceTerm::Variable(next) => (next, TypeVarVariance::Covariant),
+    fn forward_step(self, db: &'db dyn Db) -> Option<(Self, TypeVarVariance)> {
+        match self.effective_equation(db) {
+            VarianceTerm::Variable(next) => Some((next, TypeVarVariance::Covariant)),
             VarianceTerm::Compose(product) => match (product.left(db), product.right(db)) {
                 (VarianceTerm::Constant(polarity), VarianceTerm::Variable(next))
                 | (VarianceTerm::Variable(next), VarianceTerm::Constant(polarity)) => {
-                    (next, polarity)
+                    Some((next, polarity))
                 }
-                _ => return end,
+                _ => None,
             },
-            _ => return end,
-        };
-        ForwardPath {
-            target,
-            polarity,
-            minimum: Some(self),
-        }
-    }
-
-    /// Cache paths of up to `2^level` references. Each query depends only on
-    /// shorter paths, so even a cold chain uses logarithmic stack space. Later
-    /// lookups starting partway along the chain can reuse those shorter paths.
-    /// `None` means the chain feeds into a cycle of forwarding equations.
-    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-    fn forward_path(self, db: &'db dyn Db, level: u32) -> Option<ForwardPath<'db>> {
-        match level.checked_sub(1) {
-            None => Some(self.forward_step(db)),
-            Some(half) => self.forward_path(db, half)?.double(db, half),
+            _ => None,
         }
     }
 
@@ -281,13 +233,17 @@ impl<'db> VarianceVariable<'db> {
     /// without adding another query frame to every level of a nested schema.
     #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
     fn variance_target(self, db: &'db dyn Db) -> Option<ForwardPath<'db>> {
-        let mut path = self.forward_step(db);
-        let mut level = 0;
-        while path.minimum.is_some() {
-            path = path.double(db, level)?;
-            level += 1;
+        let mut target = self;
+        let mut polarity = TypeVarVariance::Covariant;
+        let mut visited = FxHashSet::default();
+        while let Some((next, step)) = target.forward_step(db) {
+            if !visited.insert(target) {
+                return None;
+            }
+            polarity = polarity.compose(step);
+            target = next;
         }
-        Some(path)
+        Some(ForwardPath { target, polarity })
     }
 
     /// Apply the path's polarity to the cached result at its endpoint. A cycle
