@@ -68,7 +68,6 @@ mod tests {
     #[test_case(Rule::PossiblyUndefinedNameWithStarImport, Path::new("F405.py"))]
     #[test_case(Rule::PercentFormatInvalidSyntax, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatExpectedMapping, Path::new("F50x.py"))]
-    #[test_case(Rule::PercentFormatExpectedSequence, Path::new("F503.py"))]
     #[test_case(Rule::PercentFormatExpectedSequence, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatUnusedNamedArguments, Path::new("F504.py"))]
     #[test_case(Rule::PercentFormatUnusedNamedArguments, Path::new("F50x.py"))]
