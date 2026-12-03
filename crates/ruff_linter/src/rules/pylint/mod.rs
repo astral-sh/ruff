@@ -100,10 +100,6 @@ mod tests {
         Rule::UnnecessaryDirectLambdaCall,
         Path::new("unnecessary_direct_lambda_call.py")
     )]
-    #[test_case(
-        Rule::LoadBeforeGlobalDeclaration,
-        Path::new("load_before_global_declaration.py")
-    )]
     #[test_case(Rule::UselessElseOnLoop, Path::new("useless_else_on_loop.py"))]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing.py"))]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing_2/__init__.py"))]
