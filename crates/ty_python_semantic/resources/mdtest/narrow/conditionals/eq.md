@@ -244,6 +244,36 @@ class OpaqueAliases(Behavior, Enum):
 reveal_type(OpaqueAliases.FIRST == OpaqueAliases.SECOND)  # revealed: bool
 ```
 
+If `code` can be any of several distinct members, `code != text` tells us nothing about `text`. If
+all names refer to one known member, we can exclude it.
+
+```py
+def compare_distinct(code: Choice, text: str):
+    if code != text:
+        reveal_type(text)  # revealed: str
+
+def compare_alias(code: RuntimeAlias, text: str):
+    if code != text:
+        reveal_type(text)  # revealed: str & ~Literal[RuntimeAlias.FIRST]
+```
+
+Here the names refer to the same member at runtime, but ty cannot prove that. We leave `text` as
+`str` to avoid building a union of exclusions that can grow expensive for large enums. Comparing
+against a specific member still excludes it.
+
+```py
+class Code(StrEnum):
+    A = "A".lower()
+    B = "a".lower()
+
+def compare_possible_alias(code: Code, text: str):
+    if code != text:
+        reveal_type(text)  # revealed: str
+
+    if text != Code.A:
+        reveal_type(text)  # revealed: str & ~Literal[Code.A]
+```
+
 Equality can transfer restrictions on enum members, but other intersection elements must stay on the
 operand where they originated:
 

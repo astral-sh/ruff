@@ -665,6 +665,27 @@ fn benchmark_optional_str_enum_comparison(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[optional_str_enum_comparison]", &code);
 }
 
+/// Regression benchmark for <https://github.com/astral-sh/ty/issues/5206>.
+///
+/// Calling `.lower()` prevents ty from ruling out aliases. Building a union of
+/// exclusions for `text` used to require comparing every pair of enum members.
+fn benchmark_str_enum_exclusions(criterion: &mut Criterion) {
+    let mut code = String::from("from enum import StrEnum\n\nclass Code(StrEnum):\n");
+    for index in 0..256 {
+        writeln!(code, "    M{index} = 'M{index}'.lower()").ok();
+    }
+    code.push_str(
+        "
+def unmatched(code: Code, text: str) -> str | None:
+    if code == text:
+        return None
+    return text
+",
+    );
+
+    benchmark_micro_case(criterion, "ty_micro[str_enum_exclusions]", &code);
+}
+
 /// Ensure explicit enum-literal unions are compared as value sets, not member pairs.
 fn benchmark_enum_literal_union_comparison(criterion: &mut Criterion) {
     const NUM_ENUM_MEMBERS: usize = 256;
@@ -3285,6 +3306,7 @@ criterion_group!(
     benchmark_many_enum_members,
     benchmark_narrowed_str_enum_comparison,
     benchmark_optional_str_enum_comparison,
+    benchmark_str_enum_exclusions,
     benchmark_enum_literal_union_comparison,
     benchmark_repeated_str_enum_comparisons,
     benchmark_cross_str_enum_comparison,

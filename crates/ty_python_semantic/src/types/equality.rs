@@ -1393,6 +1393,7 @@ fn evaluate_against_results<'db>(
     let mut all_false = true;
     let mut builder = UnionBuilder::new(db, env);
     let mut any = false;
+    let mut excluded_member = None;
 
     for result in results {
         any = true;
@@ -1410,6 +1411,30 @@ fn evaluate_against_results<'db>(
                 }
             }
             ComparisonResult::CanNarrow(narrowed) => {
+                // Suppose `text` is a `str` and `code` is a member of a `StrEnum` called
+                // `Code`, either `Code.A` or `Code.B`. Then `text != code` constrains
+                // `text` to `~Literal[Code.A] | ~Literal[Code.B]`.
+                //
+                // If we know `A` and `B` are distinct, the union of their negations
+                // simplifies to `object`, just as it does for two distinct non-enum
+                // literals. If we know they are aliases, both names resolve to the
+                // same member, so we only have a single exclusion.
+                //
+                // The expensive case is when we can't tell whether the names are
+                // aliases, for example because their values are computed at runtime.
+                // Neither simplification applies, so building the union can require
+                // comparing every pair of exclusions in a large enum. To avoid this,
+                // we conservatively stop narrowing `text` as soon as we see two
+                // different enum literals.
+                if let Type::Intersection(exclusion) = narrowed
+                    && exclusion.is_simple_negation(db)
+                    && let Some(excluded) = exclusion.iter_negative(db).next()
+                    && let Some(member) = excluded.as_enum_literal()
+                    && let Some(previous) = excluded_member.replace(member)
+                    && previous != member
+                {
+                    return ComparisonResult::Ambiguous;
+                }
                 all_true = false;
                 all_false = false;
                 builder = builder.add(narrowed);
