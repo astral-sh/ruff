@@ -3151,6 +3151,89 @@ def _(x: A | B):
         reveal_type(x)  # revealed: B
 ```
 
+## Narrowing tagged unions with nested type aliases
+
+Both an equality check and a value pattern distinguish the classes inside `Inner`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Literal
+
+class A:
+    tag: Literal["a"]
+
+class B:
+    tag: Literal["b"]
+
+class C:
+    tag: Literal["c"]
+
+type Inner = A | B
+
+def _(x: Inner | C):
+    if x.tag == "a":
+        reveal_type(x)  # revealed: A
+    else:
+        reveal_type(x)  # revealed: B | C
+```
+
+After the first pattern fails, matching an arbitrary string keeps both remaining possibilities.
+
+```py
+class Tags:
+    other: str
+
+def _(x: Inner | C):
+    match x.tag:
+        case "a":
+            reveal_type(x)  # revealed: A
+        case Tags.other:
+            reveal_type(x)  # revealed: B | C
+        case _:
+            reveal_type(x)  # revealed: B | C
+```
+
+If the comparison rebinds `x` after reading its tag, the tag tells us nothing about the new value.
+
+```py
+def tag(value: object) -> Literal["a"]:
+    return "a"
+
+def _(x: Inner | A):
+    if x.tag == tag(x := B()):
+        reveal_type(x)  # revealed: B
+```
+
+An assignment in a lambda body only binds the lambda's local `x`.
+
+```py
+def _(x: Inner | C):
+    if x.tag == tag(lambda: (x := B())):
+        reveal_type(x)  # revealed: A
+```
+
+We can also distinguish individual enum members by name, even when the union covers the whole enum.
+
+```py
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+
+type Red = Literal[Color.RED]
+
+def _(color: Red | Literal[Color.BLUE]):
+    if color.name == "RED":
+        reveal_type(color)  # revealed: Literal[Color.RED]
+    else:
+        reveal_type(color)  # revealed: Literal[Color.BLUE]
+```
+
 ## Attribute tags with non-literal comparators
 
 A boolean comparison value can match a boolean tag, but cannot match either of these other tags:
