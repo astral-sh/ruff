@@ -17,93 +17,21 @@ mod tests {
 
     #[test]
     fn defaults() -> Result<()> {
+        // The mdtest snapshot path filter rewrites the escape in this annotation, so keep
+        // the exact source spelling and fix in a file-backed snapshot.
         let diagnostics = test_path(
             Path::new("flake8_annotations/annotation_presence.py"),
-            &LinterSettings {
-                ..LinterSettings::for_rules(vec![
-                    Rule::UnannotatedParameter,
-                    Rule::UnannotatedArgs,
-                    Rule::UnannotatedKwargs,
-                    Rule::MissingReturnAnnotationForPublicFunction,
-                    Rule::MissingReturnAnnotationForPrivateFunction,
-                    Rule::MissingReturnAnnotationForSpecialMethod,
-                    Rule::MissingReturnAnnotationForStaticMethod,
-                    Rule::MissingReturnAnnotationForClassMethod,
-                    Rule::AnyType,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn ignore_fully_untyped() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_annotations/ignore_fully_untyped.py"),
-            &LinterSettings {
-                flake8_annotations: super::settings::Settings {
-                    ignore_fully_untyped: true,
-                    ..Default::default()
-                },
-                ..LinterSettings::for_rules(vec![
-                    Rule::UnannotatedParameter,
-                    Rule::UnannotatedArgs,
-                    Rule::UnannotatedKwargs,
-                    Rule::MissingReturnAnnotationForPublicFunction,
-                    Rule::MissingReturnAnnotationForPrivateFunction,
-                    Rule::MissingReturnAnnotationForSpecialMethod,
-                    Rule::MissingReturnAnnotationForStaticMethod,
-                    Rule::MissingReturnAnnotationForClassMethod,
-                    Rule::AnyType,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn suppress_dummy_args() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_annotations/suppress_dummy_args.py"),
-            &LinterSettings {
-                flake8_annotations: super::settings::Settings {
-                    suppress_dummy_args: true,
-                    ..Default::default()
-                },
-                ..LinterSettings::for_rules(vec![
-                    Rule::UnannotatedParameter,
-                    Rule::UnannotatedArgs,
-                    Rule::UnannotatedKwargs,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn suppress_none_returning() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_annotations/suppress_none_returning.py"),
-            &LinterSettings {
-                flake8_annotations: super::settings::Settings {
-                    suppress_none_returning: true,
-                    ..Default::default()
-                },
-                ..LinterSettings::for_rules(vec![
-                    Rule::UnannotatedParameter,
-                    Rule::UnannotatedArgs,
-                    Rule::UnannotatedKwargs,
-                    Rule::MissingReturnAnnotationForPublicFunction,
-                    Rule::MissingReturnAnnotationForPrivateFunction,
-                    Rule::MissingReturnAnnotationForSpecialMethod,
-                    Rule::MissingReturnAnnotationForStaticMethod,
-                    Rule::MissingReturnAnnotationForClassMethod,
-                    Rule::AnyType,
-                ])
-            },
+            &LinterSettings::for_rules(vec![
+                Rule::UnannotatedParameter,
+                Rule::UnannotatedArgs,
+                Rule::UnannotatedKwargs,
+                Rule::MissingReturnAnnotationForPublicFunction,
+                Rule::MissingReturnAnnotationForPrivateFunction,
+                Rule::MissingReturnAnnotationForSpecialMethod,
+                Rule::MissingReturnAnnotationForStaticMethod,
+                Rule::MissingReturnAnnotationForClassMethod,
+                Rule::AnyType,
+            ]),
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
