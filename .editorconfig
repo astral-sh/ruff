@@ -57,3 +57,6 @@ insert_final_newline = false
 
 [crates/ruff_linter/resources/test/fixtures/pylint/boolean_chained_comparison.py]
 trim_trailing_whitespace = false
+
+[crates/ruff_linter/resources/test/fixtures/ruff/RUF020.py]
+insert_final_newline = false
