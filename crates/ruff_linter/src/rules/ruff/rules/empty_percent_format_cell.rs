@@ -1,7 +1,7 @@
 use itertools::Itertools;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_index::Indexer;
-use ruff_python_trivia::{is_pragma_comment, is_python_whitespace};
+use ruff_python_trivia::{PragmaComment, PythonWhitespace, is_python_whitespace};
 use ruff_text_size::{TextLen, TextRange, TextSize};
 
 use crate::checkers::ast::LintContext;
@@ -19,9 +19,9 @@ use crate::{AlwaysFixableViolation, Edit, Fix};
 ///
 /// The last delimiter in a file isn't flagged, since VS Code adds an empty cell at the end of the
 /// file when running the last cell, and tools like Jupytext only read files with a delimiter as
-/// notebooks in the percent format. Neither are empty cells with a title, like `# %% Results` or
-/// `# %% # Results`, since they can serve as section headings. A pragma comment after the `%%`,
-/// like `# %%  # noqa`, isn't a title.
+/// notebooks in the percent format. Empty cells with a title, like `# %% Results` or
+/// `# %% # Results`, aren't flagged either, since they can serve as section headings. A suppression comment after the
+/// `%%`, like `# %%  # noqa` or `# %%  # ruff: ignore[empty-percent-format-cell]`, isn't a title.
 ///
 /// Editors disagree on which other comments are cell delimiters, so this rule only treats the
 /// spellings they all accept as delimiters: `# %%` and `#%%` at the start of a line, followed by
@@ -80,15 +80,13 @@ pub(crate) fn empty_percent_format_cell(context: &LintContext, source: &str, ind
         if delimiter.has_title || !source[cell].trim().is_empty() {
             continue;
         }
-        if let Some(mut diagnostic) =
-            context.report_diagnostic_if_enabled(EmptyPercentFormatCell, delimiter.range)
-        {
-            // Remove the delimiter and the blank lines of its cell, keeping the blank lines before it.
-            diagnostic.set_fix(Fix::safe_edit(Edit::deletion(
+        // Remove the delimiter and the blank lines of its cell, keeping the blank lines before it.
+        context
+            .report_diagnostic(EmptyPercentFormatCell, delimiter.range)
+            .set_fix(Fix::safe_edit(Edit::deletion(
                 delimiter.range.start(),
                 next.range.start(),
             )));
-        }
     }
 }
 
@@ -101,26 +99,45 @@ struct CellDelimiter {
 
 impl CellDelimiter {
     fn parse(source: &str, indexer: &Indexer, range: TextRange) -> Option<Self> {
-        let text = source[range].trim_end_matches(is_python_whitespace);
+        let text = source[range].trim_whitespace_end();
         let after_marker = text
             .strip_prefix("# %%")
             .or_else(|| text.strip_prefix("#%%"))?;
-        let start = range.start();
         // Editors disagree on `%%` followed by text, like Jupytext's `# %%time` for cell magics.
-        if after_marker.starts_with(|char: char| !is_python_whitespace(char))
-            // Jupytext doesn't strip a byte order mark before the first line.
-            || start > TextSize::default() && !source[TextRange::up_to(start)].ends_with(['\n', '\r'])
-            // A comment after a line continuation belongs to the continued line.
-            || indexer.preceded_by_continuations(start, source).is_some()
-            // Jupytext doesn't split cells inside f-strings.
-            || indexer.interpolated_string_ranges().innermost(start).is_some()
+        if after_marker.starts_with(|char: char| !is_python_whitespace(char)) {
+            return None;
+        }
+
+        let start = range.start();
+        // Only comments at the start of a line are delimiters. Jupytext doesn't strip a byte order
+        // mark before the first line.
+        if start > TextSize::default() && !source[TextRange::up_to(start)].ends_with(['\n', '\r']) {
+            return None;
+        }
+        // A comment after a line continuation belongs to the continued line.
+        if indexer.preceded_by_continuations(start, source).is_some() {
+            return None;
+        }
+        // Jupytext doesn't split cells inside f-strings.
+        if indexer
+            .interpolated_string_ranges()
+            .innermost(start)
+            .is_some()
         {
             return None;
         }
-        let title = after_marker.trim_start_matches(is_python_whitespace);
+
+        let title = after_marker.trim_whitespace_start();
+        // A suppression comment isn't a title, but other pragmas can start words, like `nosec` in
+        // `# nosecone geometry`.
+        let has_title = !title.is_empty()
+            && !matches!(
+                PragmaComment::from_comment(title),
+                Some(PragmaComment::Noqa | PragmaComment::Ruff)
+            );
         Some(Self {
             range: TextRange::at(start, text.text_len()),
-            has_title: !title.is_empty() && !is_pragma_comment(title),
+            has_title,
         })
     }
 }

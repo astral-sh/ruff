@@ -47,12 +47,18 @@ isn't flagged. This also keeps tools like Jupytext reading the file as a noteboo
 # %% Load
 data = [1, 2, 3]
 
+# error: [empty-percent-format-cell]
+# %%
+
 # %%
 ```
 
-## Empty cell before an untitled delimiter
+## Empty first cell and empty cell before an untitled delimiter
 
 ```py
+# error: [empty-percent-format-cell]
+# %%
+
 # %% Load
 data = [1, 2, 3]
 
@@ -61,48 +67,6 @@ data = [1, 2, 3]
 
 # %%
 print(data)
-```
-
-## Empty first cell
-
-```py
-# error: [empty-percent-format-cell]
-# %%
-
-# %% Load
-data = [1, 2, 3]
-```
-
-## Several empty cells at the end
-
-```py
-data = [1, 2, 3]
-
-# snapshot: empty-percent-format-cell
-# %%
-
-# %%
-```
-
-```snapshot
-error[empty-percent-format-cell]: Cell delimiter starts an empty cell
- --> src/mdtest_snippet.py:4:1
-  |
-4 | # %%
-  | ^^^^
-help: Remove empty cell
-  |
-3 | # snapshot: empty-percent-format-cell
-  - # %%
-  -
-4 | # %%
-  |
-```
-
-## No delimiters
-
-```py
-data = [1, 2, 3]
 ```
 
 ## Delimiter spellings
@@ -193,14 +157,16 @@ start with `#`.
 
 # %% # Results
 
+# %% # nosecone geometry
+
 # %% Plot
 print(1)
 ```
 
-## Pragma comments after the delimiter
+## Suppression comments after the delimiter
 
-A pragma comment after `%%` isn't a title, so a suppression comment there suppresses the diagnostic
-instead of hiding it.
+A suppression comment after `%%` isn't a title, so it suppresses the diagnostic instead of hiding
+it.
 
 ```toml
 lint.preview = true
@@ -212,6 +178,8 @@ lint.select = ["empty-percent-format-cell", "RUF100"]
 data = [1, 2, 3]
 
 # %%  # ruff: ignore[empty-percent-format-cell]
+
+# %%  # noqa
 
 # %% Plot
 print(data)
@@ -270,10 +238,10 @@ run as notebooks.
 `stub.pyi`:
 
 ```pyi
+# %%
+
 # %% Types
 x: int
-
-# %%
 ```
 
 `notebook.ipynb`:
@@ -286,7 +254,7 @@ x: int
       "execution_count": null,
       "metadata": {},
       "outputs": [],
-      "source": ["# %% Setup\n", "x = 1\n", "# %%\n"]
+      "source": ["# %%\n", "\n", "# %% Setup\n", "x = 1\n"]
     }
   ],
   "metadata": {},
