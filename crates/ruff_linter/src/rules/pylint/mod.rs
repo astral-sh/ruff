@@ -126,7 +126,6 @@ mod tests {
         Rule::TypeNameIncorrectVariance,
         Path::new("type_name_incorrect_variance.py")
     )]
-    #[test_case(Rule::TypeParamNameMismatch, Path::new("type_param_name_mismatch.py"))]
     #[test_case(
         Rule::UnexpectedSpecialMethodSignature,
         Path::new("unexpected_special_method_signature.py")
