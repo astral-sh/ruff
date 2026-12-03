@@ -3094,12 +3094,20 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
         // `inner` will create a constraint set that references these newly inferable typevars.
         let mut checker = self.with_inferable_typevars(inferable);
-        // Preserve receiver typevar constraints until the complete signature relation is solved.
-        if [source, target].iter().any(|signature| {
+        // A source pack can be inferred inside a nested callback. Collect bounds across
+        // the whole signature before an eager comparison can reject that callback.
+        // If the target binds its own pack, lazy matching could specialize it to just
+        // the arguments the source accepts. The source must accept every such call.
+        let has_pack = |vars: TypeVarSet<'db>| vars.iter(db).any(|var| var.is_typevartuple(db));
+        let infer_pack = self.typevar_evaluation == TypeVarEvaluation::Eager
+            && has_pack(source_inferable)
+            && !has_pack(target_inferable);
+        let constrain_receiver = [source, target].iter().any(|signature| {
             signature
                 .receiver_constraints()
                 .is_some_and(|constraints| constraints.requires_lazy_evaluation(db, &checker))
-        }) {
+        });
+        if infer_pack || constrain_receiver {
             checker.typevar_evaluation = if self.is_eager_assignability()
                 || self.typevar_evaluation == TypeVarEvaluation::LazyWithEagerBounds
             {
@@ -3165,26 +3173,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         .and(db, self.constraints, check_parameters_and_return)
                 })
         });
-
-        // Even an eager comparison can infer a bound, for example an empty
-        // variadic tuple. Collect the remaining bounds before projecting out
-        // the signature variables so that one specialization must satisfy
-        // all parameters and the return type.
-        if checker.typevar_evaluation == TypeVarEvaluation::Eager
-            && signature_inferable != TypeVarSet::None
-            && let Ok(diagram) = when.diagram()
-            && signature_inferable
-                .iter(db)
-                .any(|var| diagram.mentions_typevar(var))
-        {
-            let mut lazy = self.clone();
-            lazy.typevar_evaluation = if self.is_eager_assignability() {
-                TypeVarEvaluation::LazyWithEagerBounds
-            } else {
-                TypeVarEvaluation::Lazy
-            };
-            return lazy.check_signature_pair(db, source, target);
-        }
 
         // But the caller does not need to consider those extra typevars. Whatever constraint set
         // we produce, we reduce it back down to the inferable set that the caller asked about.

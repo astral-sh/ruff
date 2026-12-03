@@ -1281,7 +1281,7 @@ A generic function can choose an empty `Ts` when the callback supplies only the 
 return type must use the same choices for both `T` and `Ts`.
 
 ```py
-from typing import Callable
+from typing import Callable, Protocol
 
 def collect[T, *Ts](first: T, *args: *Ts) -> tuple[T, *Ts]:
     return (first, *args)
@@ -1294,6 +1294,17 @@ def with_suffix[*Ts](*args: *tuple[*Ts, str]) -> tuple[*Ts]:
     raise NotImplementedError
 
 suffix: Callable[[str], tuple[()]] = with_suffix
+```
+
+Omitting `rest` fixes `Ts` to the empty tuple. We must still infer `Us` from both `callback` and
+`args`.
+
+```py
+def invoke[*Ts, *Us](callback: Callable[[*Us], None], args: tuple[*Us], *rest: *Ts) -> None:
+    callback(*args)
+
+both_empty: Callable[[Callable[[], None], tuple[()]], None] = invoke
+mismatch: Callable[[Callable[[], None], tuple[int]], None] = invoke  # error: [invalid-assignment]
 ```
 
 The empty tuple also contributes to inference when comparing nested callbacks.
@@ -1312,6 +1323,18 @@ A pack bound by the caller can require additional arguments.
 ```py
 def fixed[*Ts](callback: Callable[[int, *Ts], None]) -> None:
     invalid: Callable[[int], None] = callback  # error: [invalid-assignment]
+```
+
+When the target accepts any pack, the source must accept every argument list, including the empty
+one.
+
+```py
+class Callback(Protocol):
+    def __call__[*Ts](self, *args: *Ts) -> None: ...
+
+def requires_first[*Ts](first: int, *args: *Ts) -> None: ...
+
+invalid_callback: Callback = requires_first  # error: [invalid-assignment]
 ```
 
 ### Callable inference through invariant and contravariant wrappers
