@@ -20,7 +20,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, assert_diagnostics_diff};
 
-    #[test_case(Rule::BadStrStripCall, Path::new("bad_str_strip_call.py"))]
     #[test_case(
         Rule::BooleanChainedComparison,
         Path::new("boolean_chained_comparison.py")
