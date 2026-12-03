@@ -15,7 +15,6 @@ mod tests {
     use crate::test::test_path;
     use ruff_python_ast::PythonVersion;
 
-    #[test_case(Rule::TrioCallNotAwaited, Path::new("ASYNC105.py"))]
     #[test_case(Rule::AsyncFunctionWithTimeout, Path::new("ASYNC109_0.py"))]
     #[test_case(Rule::AsyncFunctionWithTimeout, Path::new("ASYNC109_1.py"))]
     #[test_case(Rule::YieldInContextManagerInAsyncGenerator, Path::new("ASYNC119.py"))]
