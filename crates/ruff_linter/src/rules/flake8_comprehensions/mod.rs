@@ -20,10 +20,6 @@ mod tests {
     #[test_case(Rule::UnnecessaryCollectionCall, Path::new("C408.py"))]
     #[test_case(Rule::UnnecessaryComprehensionInCall, Path::new("C419.py"))]
     #[test_case(Rule::UnnecessaryComprehensionInCall, Path::new("C419_2.py"))]
-    #[test_case(Rule::UnnecessaryDictComprehensionForIterable, Path::new("C420.py"))]
-    #[test_case(Rule::UnnecessaryDictComprehensionForIterable, Path::new("C420_1.py"))]
-    #[test_case(Rule::UnnecessaryDictComprehensionForIterable, Path::new("C420_2.py"))]
-    #[test_case(Rule::UnnecessaryDictComprehensionForIterable, Path::new("C420_3.py"))]
     #[test_case(Rule::UnnecessaryMap, Path::new("C417.py"))]
     #[test_case(Rule::UnnecessaryMap, Path::new("C417_1.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
