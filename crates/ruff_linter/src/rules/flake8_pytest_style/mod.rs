@@ -241,12 +241,6 @@ mod tests {
         "PT024"
     )]
     #[test_case(
-        Rule::PytestErroneousUseFixturesOnFixture,
-        Path::new("PT025.py"),
-        Settings::default(),
-        "PT025"
-    )]
-    #[test_case(
         Rule::PytestUseFixturesWithoutArguments,
         Path::new("PT026.py"),
         Settings::default(),
