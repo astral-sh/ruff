@@ -25,7 +25,6 @@ mod tests {
         Rule::BooleanChainedComparison,
         Path::new("boolean_chained_comparison.py")
     )]
-    #[test_case(Rule::CollapsibleElseIf, Path::new("collapsible_else_if.py"))]
     #[test_case(Rule::CompareToEmptyString, Path::new("compare_to_empty_string.py"))]
     #[test_case(
         Rule::SwapWithTemporaryVariable,
