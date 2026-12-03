@@ -1054,7 +1054,7 @@ fn assert_deep_condition_provenance(source: String, guarded: String) -> anyhow::
 #[test]
 fn redundant_condition_after_many_assignments() -> anyhow::Result<()> {
     let count = 2_048;
-    let mut aliases = String::from("def choose() -> bool: ...\nchoice = choose()\nempty = ()\n");
+    let mut aliases = String::from("choice = bool(input())\nempty = ()\n");
     for index in 0..count {
         // Both references in an expression and both assignments reaching a read
         // must be followed without starting another recursive walk.
