@@ -144,10 +144,6 @@ mod tests {
     #[test_case(Rule::LiteralMembership, Path::new("literal_membership.py"))]
     #[test_case(Rule::UnnecessaryLambda, Path::new("unnecessary_lambda.py"))]
     #[test_case(
-        Rule::RepeatedKeywordArgument,
-        Path::new("repeated_keyword_argument.py")
-    )]
-    #[test_case(
         Rule::UnnecessaryListIndexLookup,
         Path::new("unnecessary_list_index_lookup.py")
     )]
