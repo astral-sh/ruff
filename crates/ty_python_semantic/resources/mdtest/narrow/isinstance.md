@@ -1492,6 +1492,27 @@ def _(xs: OpenItem | list[OpenItem]):
         reveal_type(xs)  # revealed: OpenItem & ~Top[list[Unknown]]
 ```
 
+Concatenation accepts a list with any element type, even when narrowing retains another positive
+member of the intersection.
+
+```py
+def concatenate(prefix: list[int], xs: OpenItem):
+    if isinstance(xs, list):
+        reveal_type(prefix + xs)  # revealed: list[Unknown | int]
+```
+
+Another argument can still require a particular element type. Appending an integer is unsafe because
+the narrowed list might contain only strings.
+
+```py
+def append[T](xs: list[T], value: T) -> None:
+    xs.append(value)
+
+def _(xs: OpenItem):
+    if isinstance(xs, list):
+        append(xs, 1)  # error: [invalid-argument-type]
+```
+
 #### Exhaustiveness checking
 
 ```py

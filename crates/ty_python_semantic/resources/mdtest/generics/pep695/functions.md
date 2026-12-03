@@ -2663,7 +2663,7 @@ def constrained[T: (object, bool)](callback: Callable[[T], T]) -> T:
 def identity(value: int) -> int:
     return value
 
-# TODO: Report that no allowed specialization satisfies both bounds.
+# error: [invalid-argument-type] "No specialization of"
 reveal_type(constrained(identity))  # revealed: Unknown
 ```
 

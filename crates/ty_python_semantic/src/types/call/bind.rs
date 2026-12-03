@@ -62,8 +62,7 @@ use crate::types::function::{
 };
 use crate::types::generics::{
     ApplySpecialization, GenericContext, Specialization, SpecializationBuilder,
-    SpecializationError, TypeVarInference, TypeVarInferenceFallback, TypeVarInferenceSolutions,
-    walk_specialization_types,
+    SpecializationError, TypeVarInference, TypeVarInferenceSolutions, walk_specialization_types,
 };
 use crate::types::infer::{TypeContextKind, original_class_type};
 use crate::types::known_instance::{
@@ -8108,6 +8107,7 @@ impl<'db> CallInference<'_, 'db> {
                     last_argument_index: argument_indices.map(|(_, last)| last),
                     expected_ty,
                     provided_ty: actual,
+                    no_matching_specialization: false,
                     provenance: InvalidArgumentTypeProvenance::Argument,
                     parameter_source: None,
                 });
@@ -8419,27 +8419,17 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
                 .when_assignable_to_owned(db, self.env, expected_ty, vars)
                 .query(|_, when| when.is_never_satisfied(db, self.env, vars))
             {
-                return Some((expected_ty, argument_type));
+                return Some((expected_ty, argument_type, false));
             }
             // A diagnostic specialization can replace a type variable with Unknown.
-            // Don't let that hide an argument which no specialization can accept.
+            // Preserve failures that this fallback would otherwise hide.
             if expected_ty != declared_type
-                && let Some(inference) = self.inference
-                && matches!(
-                    inference.solutions(db),
-                    TypeVarInferenceSolutions::Unavailable(TypeVarInferenceFallback::Unsatisfiable)
-                )
-                && let Some(when) = relation.argument_type.inference_relation(
-                    db,
-                    self.env,
-                    declared_type,
-                    vars,
-                    ConstraintProvenance::INFERRED,
-                )
-                && when.query(|_, when| when.is_never_satisfied_bounded(db, self.env, vars))
-                    == Some(true)
+                && self
+                    .inference?
+                    .solutions(db)
+                    .rejects_argument(declared_type, relation.argument_type)
             {
-                return Some((declared_type, relation.argument_type));
+                return Some((declared_type, relation.argument_type, true));
             }
             None
         };
@@ -8463,7 +8453,7 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
             && !constructor_receiver
             && (!has_starred_annotation || matched_parameter.expected_type.is_some())
             && !is_valid_isinstance_target()
-            && let Some((expected_ty, argument_type)) = incompatible()
+            && let Some((expected_ty, argument_type, no_matching_specialization)) = incompatible()
             && !self.should_defer_typevartuple_callable_check(
                 parameter.annotated_type(),
                 expected_ty,
@@ -8478,6 +8468,7 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
                 last_argument_index: None,
                 expected_ty,
                 provided_ty: argument_type,
+                no_matching_specialization,
                 provenance: matched_parameter.provenance,
                 parameter_source: None,
             });
@@ -11158,6 +11149,8 @@ pub(crate) enum BindingError<'db> {
         last_argument_index: Option<usize>,
         expected_ty: Type<'db>,
         provided_ty: Type<'db>,
+        /// No specialization accepts this argument. The expected type still has free variables.
+        no_matching_specialization: bool,
         provenance: InvalidArgumentTypeProvenance<'db>,
         /// The callable that actually declared the parameter, when reached through a `ParamSpec`.
         parameter_source: Option<ForwardedParameterSource<'db>>,
@@ -11478,6 +11471,7 @@ impl<'db> BindingError<'db> {
                 last_argument_index,
                 expected_ty,
                 provided_ty,
+                no_matching_specialization,
                 provenance,
                 parameter_source,
             } => {
@@ -11522,14 +11516,22 @@ impl<'db> BindingError<'db> {
                         "Possible extra items in unpacked open `TypedDict` have type \
                          `{provided_ty_display}`, expected `{expected_ty_display}`"
                     ));
+                } else if *no_matching_specialization {
+                    diag.set_primary_annotation_message(format_args!(
+                        "No specialization of `{expected_ty_display}` accepts `{provided_ty_display}`"
+                    ));
                 } else {
                     diag.set_primary_annotation_message(format_args!(
                         "Expected `{expected_ty_display}`, found `{provided_ty_display}`"
                     ));
                 }
 
-                let error_context = provided_ty.assignability_error_context(db, env, *expected_ty);
-                error_context.attach_to(db, env, &mut diag);
+                // Checking against fixed type variables can blame an unrelated protocol member.
+                if !*no_matching_specialization {
+                    let error_context =
+                        provided_ty.assignability_error_context(db, env, *expected_ty);
+                    error_context.attach_to(db, env, &mut diag);
+                }
 
                 if let Some(parameter_source) = parameter_source {
                     let (name_span, parameter_span) =

@@ -1014,6 +1014,24 @@ p = partial(g, 1)
 reveal_type(p)  # revealed: partial[(b: str) -> int]
 ```
 
+### Repeatedly wrapping a callable
+
+On each iteration, the partial still accepts the same positional argument as the original function.
+It can therefore become the wrapped function on the next iteration.
+
+```py
+from collections.abc import Callable
+from functools import partial, update_wrapper
+
+def wrap(x: int, *, f: Callable[[int], int]) -> int:
+    return f(x)
+
+def repeat(f: Callable[[int], int], n: int) -> Callable[[int], int]:
+    for _ in range(n):
+        f = update_wrapper(partial(wrap, f=f), f)
+    return f
+```
+
 ## Argument unpacking and nested partials
 
 ### Starred args with fixed-length tuple

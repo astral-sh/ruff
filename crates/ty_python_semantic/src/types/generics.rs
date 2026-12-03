@@ -2444,7 +2444,14 @@ impl<'db> ApplySpecialization<'_, 'db> {
         {
             return Some(*value);
         }
-        self.get(db, paramspec)
+        // A cycle can temporarily replace a parameter list with Divergent. Leaving the
+        // original ParamSpec in the signature would constrain callers to an unrelated variable.
+        match self.get(db, paramspec)? {
+            Type::Divergent(marker) if marker.materialization_kind().is_none() => {
+                Some(Type::paramspec_value_callable(db, Parameters::unknown()))
+            }
+            value => Some(value),
+        }
     }
 
     /// Returns the type that a typevar is mapped to, or None if the typevar isn't part of this
@@ -2847,21 +2854,29 @@ pub(crate) enum TypeVarInferenceSolutions<'db> {
     /// Siblings solved without fallback are kept, but the family as a whole is incomplete.
     Incomplete(Box<[Box<[Option<SolutionType<'db>>]>]>),
     /// Only a compatibility or diagnostic mapping is available, not correlated solutions.
-    Unavailable(TypeVarInferenceFallback),
+    Unavailable(TypeVarInferenceFallback<'db>),
 }
 
-impl TypeVarInferenceSolutions<'_> {
+impl<'db> TypeVarInferenceSolutions<'db> {
+    /// Whether solving this argument alone ruled out every specialization.
+    pub(super) fn rejects_argument(&self, formal: Type<'db>, actual: Type<'db>) -> bool {
+        matches!(self, Self::Unavailable(TypeVarInferenceFallback::Unsatisfiable(rejected))
+            if rejected.contains(&(formal, actual)))
+    }
+
     /// Whether the solver returned a complete set of alternatives without fallback.
     pub(crate) fn is_complete(&self) -> bool {
         matches!(self, Self::Single | Self::Alternatives(_))
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-pub(crate) enum TypeVarInferenceFallback {
+#[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+pub(crate) enum TypeVarInferenceFallback<'db> {
     Unconstrained,
     TypeVarTuple,
-    Unsatisfiable,
+    /// Parameter and argument types that failed even when solved independently.
+    /// Keep types rather than argument indices so calls can share the inference result.
+    Unsatisfiable(Box<[(Type<'db>, Type<'db>)]>),
     BudgetExceeded,
 }
 
@@ -2869,7 +2884,7 @@ pub(crate) enum TypeVarInferenceFallback {
 /// `SolutionPaths`; merged-only callers use `()` and never allocate an alternative family.
 struct PendingInference<'db, T> {
     merged_types: FxHashMap<BoundTypeVarIdentity<'db>, Type<'db>>,
-    solutions: Result<T, TypeVarInferenceFallback>,
+    solutions: Result<T, TypeVarInferenceFallback<'db>>,
 }
 
 /// The available solutions of a constraint set, or evidence for why it is unsatisfiable.
@@ -3052,7 +3067,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
             })
             .unwrap_or_else(|()| {
                 self.compatibility_inference_with(
-                    TypeVarInferenceFallback::Unsatisfiable,
+                    TypeVarInferenceFallback::Unsatisfiable(Box::default()),
                     &mut choose_solution,
                 )
             });
@@ -3099,6 +3114,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         ) -> Option<PathBoundSolution<'db>>,
     ) -> TypeVarInference<'db> {
         let db = self.db;
+        let mut rejected = Vec::new();
         for (formal, actual) in argument_relations {
             // Once a relation exceeds the budget, later arguments can't restore the mapping.
             if matches!(self.types, LegacyTypeMappings::BudgetExceeded) {
@@ -3111,8 +3127,13 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
             };
             let analysis = self.analyze_constraint_set(when);
             if matches!(&analysis, ConstraintSetAnalysis::Unsatisfiable(failures) if failures.is_empty())
-                && let Type::Union(actual_union) = actual.resolve_type_alias(db)
             {
+                if !self.accepts_each_materialization(formal, actual) {
+                    rejected.push((formal, actual));
+                }
+                let Type::Union(actual_union) = actual.resolve_type_alias(db) else {
+                    continue;
+                };
                 // An invalid member must reject the whole call, but other members can still
                 // provide useful diagnostic evidence, such as `int` in `list[int] | None`.
                 // Do not merge separate solutions of an already-rejected declaration: for
@@ -3134,16 +3155,45 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
             self.project_for_legacy_fallback(&analysis);
         }
 
-        let inference =
-            self.compatibility_inference_with(TypeVarInferenceFallback::Unsatisfiable, &mut choose);
+        let inference = self.compatibility_inference_with(
+            TypeVarInferenceFallback::Unsatisfiable(rejected.into_boxed_slice()),
+            &mut choose,
+        );
         self.finish_inference(inference, SolutionBudget::default())
+    }
+
+    /// For `list[T]`, every list supplies its own `T`. Requiring one fixed `T` for all
+    /// of `Top[list[Unknown]]` would reject even list concatenation after an `isinstance`
+    /// check. Other arguments can still fix `T`, so we always check the specialized type.
+    fn accepts_each_materialization(&self, formal: Type<'db>, actual: Type<'db>) -> bool {
+        let db = self.db;
+        let Some((class, specialization)) = formal.class_specialization(db, self.env) else {
+            return false;
+        };
+        let is_top = |ty: Type<'db>| {
+            ty.specialization_of(db, self.env, class)
+                .and_then(|s| s.materialization_kind(db))
+                == Some(MaterializationKind::Top)
+        };
+        let materialized = match actual.resolve_type_alias(db) {
+            Type::Intersection(intersection) => intersection.iter_positive(db).any(is_top),
+            ty => is_top(ty),
+        };
+        materialized
+            && specialization.types(db).iter().all(|ty| {
+                ty.as_typevar().is_some_and(|var| {
+                    var.is_inferable(db, self.inferable)
+                        && var.typevar(db).bound_or_constraints(db, self.env).is_none()
+                })
+            })
+            && specialization.types(db).iter().all_unique()
     }
 
     /// Builds a recovery mapping from the already accumulated per-relation solutions. This must
     /// not rerun the call-wide solver or present a merged legacy mapping as a correlated solution.
     fn compatibility_inference_with<T>(
         &mut self,
-        reason: TypeVarInferenceFallback,
+        reason: TypeVarInferenceFallback<'db>,
         choose: &mut impl FnMut(
             BoundTypeVarInstance<'db>,
             Option<&CandidateTypeVarSolution<'db>>,
@@ -3153,7 +3203,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
             .solve_hash_map_with(self.generic_context, &mut |typevar, bounds| {
                 choose(typevar, bounds).and_then(PathBoundSolution::as_type)
             });
-        if reason == TypeVarInferenceFallback::Unsatisfiable {
+        if matches!(reason, TypeVarInferenceFallback::Unsatisfiable(_)) {
             self.remove_expanding_cycles(&mut merged_types);
         }
         PendingInference {
@@ -5611,7 +5661,9 @@ mod tests {
         );
         assert_eq!(
             diagnostic.solutions(db),
-            &TypeVarInferenceSolutions::Unavailable(TypeVarInferenceFallback::Unsatisfiable)
+            &TypeVarInferenceSolutions::Unavailable(TypeVarInferenceFallback::Unsatisfiable(
+                Box::default()
+            ))
         );
         assert_eq!(
             diagnostic.merged_types(db),

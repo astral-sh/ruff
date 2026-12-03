@@ -5943,6 +5943,48 @@ factory_object: FactoryObject = factory
 factory_module: FactoryModule = factory
 ```
 
+## Conflicting bounds in a generic protocol
+
+`label` matches with `U = bytes`. Only `transform` prevents a match, so the diagnostic should avoid
+blaming `label` when explaining why inference failed.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Protocol
+
+class Transformer[T, U](Protocol):
+    def label(self) -> U: ...
+    def transform(self, value: T) -> T: ...
+
+class Concrete:
+    def label(self) -> bytes:
+        return b"label"
+
+    def transform(self, value: int) -> str:
+        return str(value)
+
+def accept[T, U](obj: Transformer[T, U]) -> None: ...
+
+accept(Concrete())  # snapshot: invalid-argument-type
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to function `accept` is incorrect
+  --> src/mdtest_snippet.py:16:8
+   |
+16 | accept(Concrete())  # snapshot: invalid-argument-type
+   |        ^^^^^^^^^^ No specialization of `Transformer[T@accept, U@accept]` accepts `Concrete`
+info: Function defined here
+  --> src/mdtest_snippet.py:14:5
+   |
+14 | def accept[T, U](obj: Transformer[T, U]) -> None: ...
+   |     ^^^^^^       ---------------------- Parameter declared here
+```
+
 ## Generic protocol inference from module objects
 
 A module attribute can determine a protocol's type argument when the module itself is passed to a
