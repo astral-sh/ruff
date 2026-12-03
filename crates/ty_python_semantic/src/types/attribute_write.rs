@@ -237,43 +237,54 @@ pub(super) fn attribute_setattr_member<'db>(
     })
 }
 
-/// Whether the selected setter returns `Never`, including through a type alias.
+/// Whether any selected setter call blocks the write by returning `Never`.
 pub(super) fn setattr_returns_never<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     result: &Result<Bindings<'db>, CallDunderError<'db>>,
 ) -> bool {
     match result {
-        Ok(bindings) => bindings.return_type(db, env),
-        Err(error) => error.fallback_return_type(db, env),
+        Ok(bindings) => bindings.has_non_returning_case(db, env),
+        Err(CallDunderError::PossiblyUnbound { bindings, .. }) => {
+            bindings.has_non_returning_case(db, env)
+        }
+        Err(error) => error
+            .fallback_return_type(db, env)
+            .resolve_type_alias(db)
+            .is_never(),
     }
-    .resolve_type_alias(db)
-    .is_never()
 }
 
-/// Whether or not an attribute write is blocked by the receiver's `__setattr__` method.
-pub(super) fn instance_attribute_write_is_blocked<'db>(
+/// Some generated setters determine writability independently of their signature.
+/// Otherwise, the caller must check whether the selected setter returns `Never`.
+pub(super) fn instance_attribute_write_override<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     object_ty: Type<'db>,
     member: &InstanceAttributeWriteMember<'_>,
     attribute: &str,
     frozen_dataclass_dispatch: Option<FrozenDataclassDispatch<'db>>,
-    returns_never: bool,
-) -> bool {
+) -> Option<bool> {
     match pydantic::setattr_behavior(db, env, object_ty, attribute) {
-        Some(pydantic::SetAttrBehavior::Frozen) => {
-            !(matches!(member, InstanceAttributeWriteMember::Explicit { .. })
-                && pydantic::is_private_attribute(attribute))
-        }
-        Some(pydantic::SetAttrBehavior::NonFrozen) => false,
-        Some(pydantic::SetAttrBehavior::CustomSetAttr) | None => {
-            matches!(
-                frozen_dataclass_dispatch,
-                Some(FrozenDataclassDispatch::FrozenField)
-            ) || returns_never
-        }
+        Some(pydantic::SetAttrBehavior::Frozen) => Some(
+            matches!(member, InstanceAttributeWriteMember::Explicit { .. })
+                && pydantic::is_private_attribute(attribute),
+        ),
+        Some(pydantic::SetAttrBehavior::NonFrozen) => Some(true),
+        Some(pydantic::SetAttrBehavior::CustomSetAttr) | None => matches!(
+            frozen_dataclass_dispatch,
+            Some(FrozenDataclassDispatch::FrozenField)
+        )
+        .then_some(false),
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SetAttrRole {
+    /// The setter must accept the write.
+    Fallback,
+    /// A declaration supplies the write type. Only a non-returning setter can veto it.
+    DeclaredMember,
 }
 
 /// The member that governs a write through a class object.
@@ -1705,34 +1716,19 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
         let frozen_dataclass_dispatch = instance_setattr_dispatch(db, env, object_ty, member_name);
-        let setattr_member =
-            attribute_setattr_member(db, env, object_ty, receiver, frozen_dataclass_dispatch);
-        // The fallback checks the call after accounting for unsolved type variables.
-        let returns_never = if matches!(member, InstanceAttributeWriteMember::SetAttr) {
-            false
-        } else {
-            let result = Type::try_call_dunder_member_impl(
-                db,
-                env,
-                setattr_member.into(),
-                &mut CallArguments::positional([Type::string_literal(db, member_name), value_ty]),
-                TypeContext::default(),
-            );
-            setattr_returns_never(db, env, &result)
-        };
-        if instance_attribute_write_is_blocked(
+        let writable = instance_attribute_write_override(
             db,
             env,
             object_ty,
             member,
             member_name,
             frozen_dataclass_dispatch,
-            returns_never,
-        ) {
+        );
+        if writable == Some(false) {
             return self.never();
         }
 
-        match member {
+        let writes = match member {
             InstanceAttributeWriteMember::ClassVar => self.never(),
             InstanceAttributeWriteMember::Explicit { member, fallback } => {
                 let member_result = self.check_explicit_attribute_write(db, member, value_ty);
@@ -1753,10 +1749,20 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             InstanceAttributeWriteMember::Instance(fallback) => {
                 self.check_fallback_attribute_write(db, fallback, value_ty)
             }
-            InstanceAttributeWriteMember::SetAttr => {
-                self.check_setattr_attribute_write(db, setattr_member, member_name, value_ty)
-            }
-        }
+            InstanceAttributeWriteMember::SetAttr => self.always(),
+        };
+        writes.and(db, self.constraints, || {
+            let role = if matches!(member, InstanceAttributeWriteMember::SetAttr) {
+                SetAttrRole::Fallback
+            } else if writable == Some(true) {
+                return self.always();
+            } else {
+                SetAttrRole::DeclaredMember
+            };
+            let setter =
+                attribute_setattr_member(db, env, object_ty, receiver, frozen_dataclass_dispatch);
+            self.check_setattr_attribute_write(db, setter, member_name, value_ty, role)
+        })
     }
 
     fn check_class_attribute_write(
@@ -1840,71 +1846,131 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         self.check_callable_write_parameter(db, setter_ty, 1, descriptor_ty, value_ty)
     }
 
-    /// Check an unresolved protocol write against the bound `__setattr__` method.
+    /// Check the bound `__setattr__` call for a protocol write.
     fn check_setattr_attribute_write(
         &self,
         db: &'db dyn Db,
         setattr_member: PlaceAndQualifiers<'db>,
         member_name: &str,
         value: Type<'db>,
+        role: SetAttrRole,
     ) -> ConstraintSet<'db, 'c> {
+        let declared = role == SetAttrRole::DeclaredMember;
         let Some(setter) = setattr_member.place.ignore_possibly_undefined() else {
-            return self.never();
+            return self.when(declared);
         };
         let name = Type::string_literal(db, member_name);
         let env = self.env;
-        let check = |value| self.check_setattr_signature(db, setter, name, value);
 
-        // Calling the setter with an unsolved type variable can fail or select a
-        // fallback overload. Collect bounds first. We check the call once the
-        // protocol's type arguments are known.
-        if self.inferable != TypeVarSet::None
+        // Calling the setter before inference can fail or select a fallback. A generic
+        // callback assignment can finish without ever making a concrete call.
+        let inferable = self.inferable != TypeVarSet::None
             && [value, setter].into_iter().any(|ty| {
                 may_contain_typevar_matching(db, env, ty, |var| {
                     var.is_inferable(db, self.inferable)
                 })
-            })
-        {
-            return check(value);
+            });
+        if !inferable {
+            let result = Type::try_call_dunder_member_impl(
+                db,
+                env,
+                setattr_member.into(),
+                &mut CallArguments::positional([name, value]),
+                TypeContext::default(),
+            );
+            if setattr_returns_never(db, env, &result) {
+                return self.never();
+            }
+            if declared {
+                return self.always();
+            }
+            if !matches!(result, Ok(_) | Err(CallDunderError::PossiblyUnbound { .. })) {
+                return self.never();
+            }
         }
 
-        let Ok(bindings) = setter.try_call(db, env, &CallArguments::positional([name, value]))
-        else {
-            return self.never();
-        };
-        if bindings.has_non_returning_case(db, env) {
-            return self.never();
-        }
-
-        // Separate overloads can cover the required writes even when the call
-        // binder selected a broader fallback for the whole argument.
-        check(value).or(db, self.constraints, || {
-            expand_type(db, env, value).when_some_and(db, self.constraints, |variants| {
-                variants.into_iter().when_all(db, self.constraints, check)
-            })
-        })
+        self.check_setattr_signatures(db, setter, name, value, role, inferable)
     }
 
-    /// Apply the active relation to the required positional call. Unlike a concrete call,
-    /// this distinguishes subtyping from assignability and can constrain an outer type variable.
-    /// For example, writing `T` to an `int` setter contributes the upper bound `T <= int`.
-    fn check_setattr_signature(
+    /// Comparing signatures enforces strict subtyping and collects bounds. For example,
+    /// writing `T` to an `int` setter contributes the upper bound `T <= int`.
+    fn check_setattr_signatures(
         &self,
         db: &'db dyn Db,
         setter: Type<'db>,
         name: Type<'db>,
         value: Type<'db>,
+        role: SetAttrRole,
+        inferable: bool,
     ) -> ConstraintSet<'db, 'c> {
-        let parameters = Parameters::standard(
-            [name, value].map(|ty| Parameter::positional_only(None).with_annotated_type(ty)),
-        );
-        let required = Type::single_callable(db, Signature::new(parameters, Type::object()));
-        // Solve the setter's own type variables together across the whole signature.
+        let env = self.env;
+        let declared = role == SetAttrRole::DeclaredMember;
         let mut checker = self.clone();
         if checker.typevar_evaluation == TypeVarEvaluation::Eager {
             checker.typevar_evaluation = TypeVarEvaluation::LazyWithEagerBounds;
         }
-        checker.check_type_pair(db, setter, required)
+        let required = |value| {
+            let parameters = Parameters::standard(
+                [name, value].map(|ty| Parameter::positional_only(None).with_annotated_type(ty)),
+            );
+            Signature::new(parameters, Type::object())
+        };
+        let variants = || expand_type(db, env, value.expand_top_level_aliases(db, env));
+        let Some(callables) = setter
+            .try_upcast_to_callable_with_policy(db, env, UpcastPolicy::from(self.relation))
+            .filter(|callables| {
+                callables
+                    .signatures(db)
+                    .any(|signature| signature.returns_never(db))
+            })
+        else {
+            if declared {
+                return self.always();
+            }
+            let check = |value| {
+                checker.check_type_pair(db, setter, Type::single_callable(db, required(value)))
+            };
+            return check(value).or(db, self.constraints, || {
+                variants().when_some_and(db, self.constraints, |variants| {
+                    variants.into_iter().when_all(db, self.constraints, check)
+                })
+            });
+        };
+
+        callables.iter().when_all(db, self.constraints, |callable| {
+            // Work backwards so an earlier match takes precedence. For concrete writes
+            // the binder already ruled out a non-returning call, including ambiguous
+            // calls with gradual arguments.
+            let check = |value, mut accepts: ConstraintSet<'db, 'c>| {
+                let required = required(value);
+                for signature in callable.signatures(db).overloads.iter().rev() {
+                    let rejects = signature.returns_never(db);
+                    if rejects && !inferable {
+                        continue;
+                    }
+                    let matches = checker.check_signature_pair(db, signature, &required);
+                    accepts = if rejects {
+                        matches
+                            .negate(db, self.constraints)
+                            .and(db, self.constraints, || accepts)
+                    } else {
+                        matches.or(db, self.constraints, || accepts)
+                    };
+                }
+                accepts
+            };
+
+            // Separate overloads can cover the write only if no overload matches the
+            // whole argument. A matching `Never` overload takes precedence over expansion.
+            let fallback = self.when(declared).or(db, self.constraints, || {
+                variants().when_some_and(db, self.constraints, |variants| {
+                    variants
+                        .into_iter()
+                        .when_all(db, self.constraints, |variant| check(variant, self.never()))
+                })
+            });
+            check(value, fallback)
+        })
     }
 
     fn check_callable_write_parameter(

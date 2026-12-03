@@ -69,7 +69,7 @@ The class returns `int` from `__getattr__` and accepts `int` in `__setattr__`. R
 lower bound on `T`, and writing `x` gives the matching upper bound.
 
 ```py
-from typing import Protocol, TypeVar, overload
+from typing import Generic, Protocol, TypeVar, overload
 from typing_extensions import Never
 
 T = TypeVar("T")
@@ -110,6 +110,73 @@ class Restricted(C):
 
 reveal_type(read(Restricted()))  # revealed: int
 write(Restricted(), "bad")  # error: [invalid-argument-type]
+```
+
+Assigning `write` to a callback must enforce the same restriction, even if we never call it.
+
+```py
+from collections.abc import Callable
+
+write_int: Callable[[Restricted, int], None] = write
+write_str: Callable[[Restricted, str], None] = write  # error: [invalid-assignment]
+
+class Declared(Restricted):
+    x: int
+
+declared: Callable[[Declared, int], None] = write
+```
+
+We can also infer a type variable on the receiver. The rejecting overload takes precedence over the
+generic fallback. It also rejects the combined union, even though each member is accepted
+separately.
+
+```py
+class Selective(Generic[T]):
+    def __getattr__(self, name: str) -> T:
+        raise AttributeError(name)
+
+    @overload
+    def __setattr__(self, name: str, value: bool) -> None: ...
+    @overload
+    def __setattr__(self, name: str, value: bytes) -> None: ...
+    @overload
+    def __setattr__(self, name: str, value: int | bytes) -> Never: ...
+    @overload
+    def __setattr__(self, name: str, value: T) -> None: ...
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+def make(value: T) -> Selective[T]:
+    return Selective[T]()
+
+strings: Callable[[str], Mutable[str]] = make
+integers: Callable[[int], Mutable[int]] = make  # error: [invalid-assignment]
+combined: Callable[[bool | bytes], Mutable[bool | bytes]] = make  # error: [invalid-assignment]
+```
+
+Separate overloads can also cover a union in the protocol setter while we infer `T`.
+
+```py
+class AcceptsString(Protocol[T]):
+    @property
+    def x(self) -> T: ...
+    @x.setter
+    def x(self, value: T | str) -> None: ...
+
+class Split(C):
+    @overload
+    def __setattr__(self, name: str, value: int) -> None: ...
+    @overload
+    def __setattr__(self, name: str, value: str) -> None: ...
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+I = TypeVar("I", bound=int)
+
+def replace(obj: AcceptsString[I], value: I) -> I:
+    previous = obj.x
+    obj.x = value
+    return previous
+
+reveal_type(replace(Split(), 1))  # revealed: int
 ```
 
 The setter can also have its own type parameter. For a write of `list[list[int]]`, the first union

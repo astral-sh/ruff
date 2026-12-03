@@ -3743,6 +3743,8 @@ class Instance:
     @overload
     def __setattr__(self, name: str, value: str) -> None: ...
     @overload
+    def __setattr__(self, name: str, value: bytes) -> None: ...
+    @overload
     def __setattr__(self, name: str, value: Any) -> None: ...
     def __setattr__(self, name: str, value: Any) -> None: ...
 
@@ -3750,7 +3752,8 @@ inline: WritableX[int | str] = Instance()
 aliased: WritableX[Value] = Instance()
 static_assert(is_subtype_of(Instance, WritableX[int | str]))
 static_assert(is_subtype_of(Instance, WritableX[Value]))
-static_assert(not is_subtype_of(Instance, WritableX[bytes]))
+static_assert(is_subtype_of(Instance, WritableX[Value | bytes]))
+static_assert(not is_subtype_of(Instance, WritableX[float]))
 ```
 
 If a fallback overload accepts the whole union, the call selects that overload before trying
@@ -3778,8 +3781,8 @@ combined: WritableX[Value] = WithFallback()  # error: [invalid-assignment]
 static_assert(not is_subtype_of(WithFallback, WritableX[Value]))
 ```
 
-The overload for `x` accepts `Any`, so assignment succeeds. Strict subtyping fails because the `int`
-overload applies only to `y`.
+The overload for `x` accepts `Any`, so assignment succeeds. Neither `int` overload establishes
+strict subtyping. One applies only to `y`, and the other raises.
 
 ```py
 class InstanceWithOverloadedSetAttr:
@@ -3790,7 +3793,8 @@ class InstanceWithOverloadedSetAttr:
     def __setattr__(self, attr: Literal["x"], value: Any) -> None: ...
     @overload
     def __setattr__(self, attr: Literal["y"], value: int) -> None: ...
-    # error: [incompatible-method-override]
+    @overload
+    def __setattr__(self, attr: str, value: int) -> Never: ...
     def __setattr__(self, attr: str, value: object) -> None: ...
 
 static_assert(is_assignable_to(InstanceWithOverloadedSetAttr, WritableX[int]))
@@ -3862,6 +3866,19 @@ class RejectsTrue:
 
 static_assert(is_subtype_of(RejectsTrue, WritableX[Literal[False]]))
 static_assert(not is_subtype_of(RejectsTrue, WritableX[bool]))
+```
+
+Declaring the attribute does not change which writes raise.
+
+```py
+class Declared(RejectsTrue):
+    x: bool
+
+def assign_flag(value: bool) -> None:
+    RejectsTrue().x = value  # error: [invalid-assignment]
+    Declared().x = value  # error: [invalid-assignment]
+
+static_assert(not is_subtype_of(Declared, WritableX[bool]))
 ```
 
 A variadic setter can accept both arguments through `*args`. When the annotation unpacks a tuple,

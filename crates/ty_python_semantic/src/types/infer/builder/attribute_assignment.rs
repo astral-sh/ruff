@@ -8,7 +8,7 @@ use crate::types::attribute_write::{
     AttributeWriteRequirement, ClassAttributeWriteMember, DescriptorSetterDomain,
     ExplicitAttributeWriteRequirement, FallbackAttributeWriteRequirement,
     InstanceAttributeWriteMember, ProtocolMemberWriteRequirement, attribute_setattr_member,
-    attribute_write_requirement, descriptor_setter_domain, instance_attribute_write_is_blocked,
+    attribute_write_requirement, descriptor_setter_domain, instance_attribute_write_override,
     instance_setattr_dispatch, property_setter_returns_never, setattr_returns_never,
 };
 use crate::types::call::{Bindings, CallArguments, CallDiagnosticOverride, CallError};
@@ -584,17 +584,17 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
             (setattr_result, value_ty)
         };
 
-        let assignment_blocked = instance_attribute_write_is_blocked(
+        let writable = instance_attribute_write_override(
             db,
             env,
             object_ty,
             member,
             self.attribute,
             frozen_dataclass_dispatch,
-            setattr_returns_never(db, env, &setattr_result),
-        );
+        )
+        .unwrap_or_else(|| !setattr_returns_never(db, env, &setattr_result));
 
-        if assignment_blocked {
+        if !writable {
             if emit_diagnostics {
                 let pydantic_setattr =
                     pydantic::setattr_behavior(db, env, object_ty, self.attribute);

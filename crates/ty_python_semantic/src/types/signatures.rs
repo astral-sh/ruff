@@ -967,6 +967,11 @@ impl<'db> PartialApplication<'db> {
 }
 
 impl<'db> Signature<'db> {
+    /// Whether a call that selects this signature unconditionally fails to return.
+    pub(super) fn returns_never(&self, db: &'db dyn Db) -> bool {
+        self.return_ty.resolve_type_alias(db).is_never()
+    }
+
     pub(crate) fn new(parameters: Parameters<'db>, return_ty: Type<'db>) -> Self {
         Self {
             generic_context: None,
@@ -3019,7 +3024,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     }
 
     /// Implementation of subtyping and assignability for signature.
-    fn check_signature_pair(
+    pub(super) fn check_signature_pair(
         &self,
         db: &'db dyn Db,
         source: &Signature<'db>,
