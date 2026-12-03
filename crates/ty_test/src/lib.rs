@@ -427,6 +427,7 @@ fn run_test(
             all_diagnostics,
             Applicability::Unsafe,
             &token_source.token(),
+            None,
         )
         .expect("to succeed because fixing is never cancelled");
 
