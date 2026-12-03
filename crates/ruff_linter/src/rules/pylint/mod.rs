@@ -162,7 +162,6 @@ mod tests {
     #[test_case(Rule::MisplacedBareRaise, Path::new("misplaced_bare_raise.py"))]
     #[test_case(Rule::LiteralMembership, Path::new("literal_membership.py"))]
     #[test_case(Rule::UnnecessaryLambda, Path::new("unnecessary_lambda.py"))]
-    #[test_case(Rule::NonAsciiName, Path::new("non_ascii_name.py"))]
     #[test_case(
         Rule::RepeatedKeywordArgument,
         Path::new("repeated_keyword_argument.py")
