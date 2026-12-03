@@ -1,9 +1,89 @@
 use anyhow::Result;
 use lsp_types::{Documentation, MarkupKind, Position};
 use ruff_db::system::SystemPath;
+use serde_json::json;
 use ty_server::ClientOptions;
 
 use crate::TestServerBuilder;
+
+#[test]
+fn folderless_auto_import_limits_unconfigured_projects() -> Result<()> {
+    let source = "\
+Pat
+folderless_wid
+ExternalWid
+FolderlessSiblingSym
+folderless_shad
+SharedWid
+TypeIs
+";
+    let site_packages = SystemPath::new(if cfg!(windows) {
+        "venv/Lib/site-packages"
+    } else {
+        "venv/lib/python3.13/site-packages"
+    });
+    for (config_file, extra_paths) in [(false, false), (true, false), (false, true)] {
+        let configured = config_file || extra_paths;
+        let builder = TestServerBuilder::new()?;
+        let venv = builder.file_path("venv");
+        let python_home = builder.file_path("base/bin");
+        let mut builder = builder
+            .with_env_var("VIRTUAL_ENV", venv.as_str())
+            .with_file(
+                "venv/pyvenv.cfg",
+                format!("home = {python_home}\nversion = 3.13\n"),
+            )?
+            .with_files([
+                ("main.py", source),
+                ("sibling.py", "class FolderlessSiblingSymbol: pass"),
+                ("folderless_shadow.py", ""),
+                ("extra/shared_types.py", "class SharedWidget: pass"),
+            ])?
+            .with_file(
+                site_packages.join("folderless_widgets/__init__.py"),
+                "class ExternalWidget: pass",
+            )?
+            .with_file(site_packages.join("folderless_shadow.py"), "")?
+            .with_file(site_packages.join("typing_extensions.py"), "")?;
+        if config_file {
+            builder = builder.with_file("ty.toml", "")?;
+        }
+        if extra_paths {
+            builder = builder.with_raw_initialization_options(json!({
+                "configuration": { "environment": { "extra-paths": ["extra"] } }
+            }));
+        }
+        let mut server = builder.build().wait_until_workspaces_are_initialized();
+        server.open_text_document("main.py", source, 1);
+
+        let expected_imports = [
+            ("from pathlib import Path", true),
+            ("import folderless_widgets", true),
+            ("from folderless_widgets import ExternalWidget", configured),
+            ("from sibling import FolderlessSiblingSymbol", configured),
+            ("import folderless_shadow", configured),
+            ("from shared_types import SharedWidget", extra_paths),
+            ("from typing_extensions import TypeIs", configured),
+        ];
+        for (line, (prefix, (import, expected))) in source.lines().zip(expected_imports).enumerate()
+        {
+            let completions = server.completion_request(
+                &server.file_uri("main.py"),
+                Position::new(u32::try_from(line)?, u32::try_from(prefix.len())?),
+            );
+            let has_import = completions
+                .iter()
+                .filter_map(|item| item.additional_text_edits.as_deref())
+                .flatten()
+                .any(|edit| edit.new_text.lines().any(|line| line == import));
+            assert_eq!(
+                has_import, expected,
+                "{import} with config_file={config_file} and extra_paths={extra_paths}"
+            );
+        }
+    }
+    Ok(())
+}
 
 /// Tests that auto-import is enabled by default.
 #[test]

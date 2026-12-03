@@ -71,6 +71,33 @@ pub(crate) fn list_root_modules<'db>(
     ModuleSearchCursor::with_configured_search_paths(&context).list_modules()
 }
 
+/// Lists top-level library modules using the usual resolution order for discovered names.
+#[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
+pub(crate) fn list_library_modules<'db>(
+    db: &'db dyn Db,
+    resolver_environment: ResolverEnvironment<'db>,
+) -> Box<[Module<'db>]> {
+    let context = ResolverContext::new(db, resolver_environment, ModuleResolveMode::Typing);
+    let search = ModuleSearchCursor::with_configured_search_paths(&context);
+    let paths = resolver_environment.search_paths(db);
+    let roots = paths
+        .stdlib(ModuleResolveMode::Typing)
+        .into_iter()
+        .chain(&paths.site_packages);
+    let mut modules = search
+        .list_modules_in(roots.map(|path| Cow::Owned(search.root_directory(path))))
+        .modules
+        .into_vec();
+
+    // A name found in site-packages may resolve to a module in the working directory.
+    modules.retain(|module| {
+        module
+            .search_path(db)
+            .is_some_and(|path| path.is_standard_library() || path.is_site_packages())
+    });
+    modules.into_boxed_slice()
+}
+
 /// Lists immediate submodules of a resolved module.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn list_submodules<'db>(db: &'db dyn Db, module: Module<'db>) -> ModuleListing<'db> {
@@ -195,11 +222,21 @@ impl<'a, 'db> ModuleSearchCursor<'a, 'db> {
     /// The symlink policy does not affect ordinary module resolution
     /// (which will always traverse a finite set of directories regardless of symlinks).
     fn list_modules(&self) -> ModuleListing<'db> {
+        self.list_modules_in(self.directories_allowed_for_enumeration())
+    }
+
+    fn list_modules_in<'dir>(
+        &self,
+        directories: impl Iterator<Item = Cow<'dir, ModuleDirectory<'db>>>,
+    ) -> ModuleListing<'db>
+    where
+        'db: 'dir,
+    {
         let context = self.context;
         let db = context.db;
         let mut has_directory_by_name = BTreeMap::<_, bool>::new();
 
-        for directory in self.directories_allowed_for_enumeration() {
+        for directory in directories {
             for entry in directory.entries(db) {
                 if let Some(name) = self.enumerable_module_name(&entry) {
                     *has_directory_by_name
@@ -304,13 +341,11 @@ impl<'a, 'db> ModuleSearchCursor<'a, 'db> {
         &self,
     ) -> impl Iterator<Item = Cow<'_, ModuleDirectory<'db>>> {
         match &self.position {
-            Position::Root(paths) => Either::Left(paths.iter(self.context).map(|path| {
-                Cow::Owned(ModuleDirectory::new(
-                    self.context,
-                    path.to_module_path(),
-                    Some(true),
-                ))
-            })),
+            Position::Root(paths) => Either::Left(
+                paths
+                    .iter(self.context)
+                    .map(|path| Cow::Owned(self.root_directory(path))),
+            ),
             Position::Prefix(resolver) => Either::Right(
                 resolver
                     .candidates(self.context)
@@ -321,6 +356,10 @@ impl<'a, 'db> ModuleSearchCursor<'a, 'db> {
                     .map(|candidate| Cow::Borrowed(&candidate.directory)),
             ),
         }
+    }
+
+    fn root_directory(&self, path: &SearchPath) -> ModuleDirectory<'db> {
+        ModuleDirectory::new(self.context, path.to_module_path(), Some(true))
     }
 
     /// Returns the candidate module name supplied by the given directory entry

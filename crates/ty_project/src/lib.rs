@@ -289,6 +289,18 @@ impl Project {
         Program::from_settings(db, self.program_settings(db))
     }
 
+    /// Whether IDE features should avoid recursive module discovery for this file.
+    ///
+    /// An unconfigured folderless project can infer its root from the working directory.
+    pub fn limits_module_discovery(self, db: &dyn Db, file: ProgramFile<'_>) -> bool {
+        matches!(self.indexing_mode(db), ProjectIndexing::Disabled)
+            && file.program(db) == self.program(db)
+            && !self
+                .metadata(db)
+                .has_project_configuration_or_explicit_roots()
+            && Script::for_file(db, file.file(db)).is_none()
+    }
+
     /// Extract dependency information for the resolved Python environment. Unrelated settings and
     /// source ranges do not invalidate import inference when the extracted information is equal.
     #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
