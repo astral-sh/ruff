@@ -1,9 +1,10 @@
 //! Variance inference separates constructing equations from evaluating them. Recursive types
 //! contribute named variables, so references such as `P[list[T]]` do not expand indefinitely.
 //!
-//! Ordinary evaluation follows equations on an explicit stack. A caller checking several
-//! related types can reuse completed solutions. Even a cold lookup avoids allocating a Rust
-//! stack frame for every equation in a chain.
+//! Ordinary evaluation follows equations on an explicit stack. Related methods share
+//! completed answers in a [`VarianceEvaluator`]. Independent lookups share intermediate
+//! results through Salsa at [`CacheLevel`] boundaries. Both keep the Rust stack bounded
+//! even when there are no cached answers.
 //!
 //! Ordinary evaluation honors explicit protocol declarations. To validate a declaration, we
 //! instead solve the equations in that parameter's strongly connected component, starting at
@@ -15,8 +16,9 @@
 //! later dependencies, even though ordinary evaluation can stop there.
 
 use std::collections::VecDeque;
+use std::hash::BuildHasher;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use salsa::plumbing::AsId;
 use smallvec::SmallVec;
 
@@ -82,19 +84,6 @@ impl<'db> VarianceTerm<'db> {
         }
     }
 
-    /// A single reference, optionally composed with a fixed polarity.
-    fn reference(self, db: &'db dyn Db) -> Option<(VarianceVariable<'db>, TypeVarVariance)> {
-        match self {
-            Self::Variable(next) => Some((next, TypeVarVariance::Covariant)),
-            Self::Compose(product) => match (product.left(db), product.right(db)) {
-                (Self::Constant(polarity), Self::Variable(next))
-                | (Self::Variable(next), Self::Constant(polarity)) => Some((next, polarity)),
-                _ => None,
-            },
-            Self::Constant(_) | Self::Join(_) => None,
-        }
-    }
-
     /// Share the results for this expression's named references with other callers.
     pub(crate) fn evaluate(self, db: &'db dyn Db) -> TypeVarVariance {
         self.evaluate_with(db, |variable| variable.effective_variance(db))
@@ -109,7 +98,8 @@ impl<'db> VarianceTerm<'db> {
         match self {
             Self::Constant(value) => value,
             Self::Variable(variable) => lookup(variable),
-            _ => VarianceEvaluator::default().solve(db, self, |variable| lookup(variable).into()),
+            _ => VarianceEvaluator::default()
+                .solve_local(db, self, |variable| lookup(variable).into()),
         }
     }
 
@@ -132,6 +122,67 @@ impl<'db> VarianceTerm<'db> {
     }
 }
 
+/// Separate lookups can start at every node of the same branching graph. Share
+/// answers when paths cross a common block of variable IDs. For example, paths
+/// from 4 and 5 to 6 can both use the answer for 6 in the block 4..=7.
+///
+/// A single jump between distant IDs can cover most of the graph. Within a block
+/// we also share at progressively rarer IDs, as in a skip list. Block boundaries
+/// help parallel paths through a diamond, where a path could otherwise bypass
+/// every high-ranked variable on its sibling.
+///
+/// Each nested query increases at least one coordinate and never decreases the
+/// other. This bounds query nesting by the sum of the bit widths, even on a cold
+/// graph. ID allocation affects reuse but never the inferred variance.
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue,
+)]
+struct CacheLevel {
+    bits: u32,
+    rank: u32,
+}
+
+impl CacheLevel {
+    /// Return the next level, or `None` to evaluate this reference locally.
+    fn nested(self, root: VarianceVariable<'_>, variable: VarianceVariable<'_>) -> Option<Self> {
+        let different = root.as_id().index() ^ variable.as_id().index();
+        let next = Self {
+            bits: self.bits.max(different.bit_width()),
+            rank: self
+                .rank
+                .max(FxBuildHasher.hash_one(variable).trailing_zeros()),
+        };
+        (next != self).then_some(next)
+    }
+}
+
+/// If a recursive join skipped an operand, a later lookup may need the intermediate
+/// answers that made it short-circuit. Subsequent lookups can still share acyclic
+/// results, but must keep recursive work on the stack with those answers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+struct VarianceSolution {
+    variance: TypeVarVariance,
+    entry_sensitive: bool,
+}
+
+#[derive(Clone, Copy)]
+struct SharedLookup<'db> {
+    root: VarianceVariable<'db>,
+    level: CacheLevel,
+    acyclic_only: bool,
+}
+
+impl<'db> SharedLookup<'db> {
+    fn solve(self, db: &'db dyn Db) -> Option<VarianceSolution> {
+        VarianceEvaluator::default().solve(
+            db,
+            VarianceTerm::Variable(self.root),
+            Some(self),
+            |variable| variable.effective_equation(db),
+        )
+    }
+}
+
 /// Evaluate related expressions, such as the methods of a class, with a shared set of solutions.
 #[derive(Default)]
 pub(crate) struct VarianceEvaluator<'db> {
@@ -145,18 +196,33 @@ impl<'db> VarianceEvaluator<'db> {
         if let VarianceTerm::Constant(value) = root {
             return value;
         }
-        self.solve(db, root, |variable| variable.effective_equation(db))
+        self.solve_local(db, root, |variable| variable.effective_equation(db))
     }
 
-    /// Solve the supplied equations on an explicit stack.
+    fn solve_local(
+        &mut self,
+        db: &'db dyn Db,
+        root: VarianceTerm<'db>,
+        equation: impl Fn(VarianceVariable<'db>) -> VarianceTerm<'db>,
+    ) -> TypeVarVariance {
+        self.solve(db, root, None, equation)
+            .expect("only a shared lookup can defer to its caller")
+            .variance
+    }
+
+    /// Solve the supplied equations on an explicit stack. In a shared query we can
+    /// delegate to higher cache levels and return `None` if our caller needs to
+    /// evaluate a cycle locally. Otherwise, the entire solve stays on this stack.
+    ///
     /// Finish each operand before starting the next so that an invariant join or a
     /// bivariant composition can skip the rest, even when the first operand is recursive.
     fn solve(
         &mut self,
         db: &'db dyn Db,
         root: VarianceTerm<'db>,
+        shared: Option<SharedLookup<'db>>,
         equation: impl Fn(VarianceVariable<'db>) -> VarianceTerm<'db>,
-    ) -> TypeVarVariance {
+    ) -> Option<VarianceSolution> {
         enum Step<'db> {
             Evaluate(VarianceTerm<'db>),
             Join(TypeVarVariance, &'db [VarianceTerm<'db>]),
@@ -170,6 +236,13 @@ impl<'db> VarianceEvaluator<'db> {
             },
         }
 
+        // After a recursive join short-circuits, later operands may need the
+        // intermediate answers that made it stop. If we have them on this stack,
+        // only nested queries must stop at a back edge. If we got just the final
+        // variance from another query, we must stop at a back edge ourselves.
+        let mut acyclic_only = shared.is_some_and(|lookup| lookup.acyclic_only);
+        let mut entry_sensitive = false;
+
         // As in Tarjan's algorithm, track the earliest open equation each result depends on.
         // An open equation is either still being evaluated or waiting for a cycle to settle.
         // Independent results can enter the shared cache immediately and survive retries.
@@ -178,6 +251,12 @@ impl<'db> VarianceEvaluator<'db> {
         // Only a back edge needs an approximation. Start at the least variance and
         // retry the equation if the value we used for that edge was too low.
         let mut recursive = FxHashMap::default();
+        // Index of the outermost equation that must stay on this stack. Unlike
+        // `earliest`, this survives retries. Even a dependency that disappears
+        // on a later pass may have influenced which operands we evaluated.
+        let mut local_from: Option<usize> = None;
+        // A direct self-reference always enters at the same equation.
+        let mut multiple_entries = false;
         let mut stack = SmallVec::<[_; 4]>::new();
         stack.push(Step::Evaluate(root));
         let mut value = TypeVarVariance::Bivariant;
@@ -190,15 +269,56 @@ impl<'db> VarianceEvaluator<'db> {
                         continue;
                     }
                     if let Some((index, _, &result)) = open.get_full(&variable) {
+                        if acyclic_only {
+                            return None;
+                        }
+                        // A nested query can cross its caller's stack on the way back
+                        // to its own root. Let the caller choose where to enter the cycle
+                        // before opening any more operands. If the entire path consists
+                        // of compositions, every member stays bivariant from every entry.
+                        if index == 0
+                            && open.len() > 1
+                            && shared.is_some_and(|lookup| lookup.level != CacheLevel::default())
+                        {
+                            return stack
+                                .iter()
+                                .all(|step| !matches!(step, Step::Join(..)))
+                                .then_some(VarianceSolution {
+                                    variance: TypeVarVariance::Bivariant,
+                                    entry_sensitive,
+                                });
+                        }
                         let (dependency, known) = result.unwrap_or_else(|| {
                             let assumed = recursive
                                 .entry(variable)
                                 .or_insert(TypeVarVariance::Bivariant);
                             (index, *assumed)
                         });
+                        multiple_entries |= index + 1 < open.len();
+                        let start = local_from.get_or_insert(dependency);
+                        *start = (*start).min(dependency);
                         earliest = earliest.min(dependency);
                         value = known;
                         continue;
+                    }
+                    if local_from.is_none()
+                        && let Some(lookup) = shared
+                        && variable != lookup.root
+                        && let Some(level) = lookup.level.nested(lookup.root, variable)
+                    {
+                        if let Some(known) =
+                            variable.shared_variance(db, level, acyclic_only || entry_sensitive)
+                        {
+                            acyclic_only |= known.entry_sensitive;
+                            entry_sensitive |= known.entry_sensitive;
+                            value = known.variance;
+                            self.solved.insert(variable, value);
+                            continue;
+                        }
+                        if acyclic_only {
+                            return None;
+                        }
+                        local_from = Some(open.len());
                     }
                     let term = equation(variable);
                     if let VarianceTerm::Constant(constant) = term {
@@ -239,6 +359,10 @@ impl<'db> VarianceEvaluator<'db> {
                     // No member depends on an earlier assumption. All the values
                     // since this equation was opened are now safe to reuse.
                     if earliest == index {
+                        if local_from.is_some_and(|local| local >= index) {
+                            local_from = None;
+                            multiple_entries = false;
+                        }
                         for (member, result) in open.drain(index..) {
                             let (_, variance) =
                                 result.expect("all equations in the component have finished");
@@ -253,11 +377,18 @@ impl<'db> VarianceEvaluator<'db> {
                 }
                 Step::Join(prefix, rest) => {
                     value = prefix.join(value);
-                    if value != TypeVarVariance::Invariant
-                        && let Some((&next, rest)) = rest.split_first()
-                    {
-                        stack.push(Step::Join(value, rest));
-                        stack.push(Step::Evaluate(next));
+                    if let Some((&next, rest)) = rest.split_first() {
+                        if value != TypeVarVariance::Invariant {
+                            stack.push(Step::Join(value, rest));
+                            stack.push(Step::Evaluate(next));
+                        } else if multiple_entries && !matches!(next, VarianceTerm::Constant(_)) {
+                            // Entering this cycle elsewhere could reach the skipped operand
+                            // before the prefix becomes invariant. The only constant
+                            // in a sum is its last term and cannot open a new equation.
+                            // Compositions skipped at their settled value are safe because
+                            // a bivariant left operand stays bivariant at every lower value.
+                            entry_sensitive = true;
+                        }
                     }
                 }
                 Step::Evaluate(VarianceTerm::Compose(product)) => {
@@ -273,7 +404,10 @@ impl<'db> VarianceEvaluator<'db> {
                 Step::ComposeRight(left) => value = left.compose(value),
             }
         }
-        value
+        Some(VarianceSolution {
+            variance: value,
+            entry_sensitive,
+        })
     }
 }
 
@@ -326,101 +460,45 @@ pub(crate) struct VarianceVariable<'db> {
 
 impl get_size2::GetSize for VarianceVariable<'_> {}
 
-/// A sequence of references, each optionally composed with a constant polarity.
-/// A branch ends the sequence because its other operands may affect the result.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-enum VariancePath<'db> {
-    Resolved(TypeVarVariance),
-    Branch,
-    Continue {
-        next: VarianceVariable<'db>,
-        polarity: TypeVarVariance,
-        minimum: VarianceVariable<'db>,
-    },
-}
-
 #[salsa::tracked]
 impl<'db> VarianceVariable<'db> {
-    /// Cache the requested result in Salsa. Independent lookups can start at every
-    /// link in a chain such as `class B[T]: item: A[T]`. Share those paths so we
-    /// do not walk every suffix from scratch. Branches stay on the evaluator's stack.
+    /// Share an answer across ordinary lookups. When the caller skipped part of
+    /// a recursive join, defer at the first back edge. Until then all completed
+    /// operands have their exact values, so a different entry cannot expose a
+    /// skipped operand. This keeps earlier cycle histories out of the cache key.
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+    fn shared_variance(
+        self,
+        db: &'db dyn Db,
+        level: CacheLevel,
+        acyclic_only: bool,
+    ) -> Option<VarianceSolution> {
+        SharedLookup {
+            root: self,
+            level,
+            acyclic_only,
+        }
+        .solve(db)
+    }
+
     #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| TypeVarVariance::Bivariant, heap_size=ruff_memory_usage::heap_size)]
     fn effective_variance(self, db: &'db dyn Db) -> TypeVarVariance {
-        let equation = self.effective_equation(db);
-        if let VarianceTerm::Constant(value) = equation {
-            return value;
+        SharedLookup {
+            root: self,
+            level: CacheLevel::default(),
+            acyclic_only: false,
         }
-        if let Some((next, polarity)) = equation.reference(db) {
-            let mut power = 0;
-            loop {
-                match next.path(db, power) {
-                    VariancePath::Resolved(value) => return polarity.compose(value),
-                    VariancePath::Branch => break,
-                    VariancePath::Continue { .. } => power += 1,
-                }
-            }
-        }
-
-        // Enter a branching cycle at the original root. Skipping a reference here
-        // could change which operands we open before the cycle settles.
-        VarianceEvaluator::default().evaluate(db, VarianceTerm::Variable(self))
+        .solve(db)
+        .map_or_else(
+            || VarianceEvaluator::default().evaluate(db, VarianceTerm::Variable(self)),
+            |solution| solution.variance,
+        )
     }
 
     fn effective_equation(self, db: &'db dyn Db) -> VarianceTerm<'db> {
         match self.origin(db) {
             VarianceOrigin::ProtocolParameter(_, declared) => declared.into(),
             _ => self.equation(db),
-        }
-    }
-
-    /// Cache paths of length `2^power` so that separate lookups along a chain can
-    /// reuse its suffixes. Combining two half paths keeps query nesting logarithmic.
-    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _| VariancePath::Resolved(TypeVarVariance::Bivariant), heap_size=ruff_memory_usage::heap_size)]
-    fn path(self, db: &'db dyn Db, power: u32) -> VariancePath<'db> {
-        if power == 0 {
-            let equation = self.effective_equation(db);
-            if let VarianceTerm::Constant(value) = equation {
-                return VariancePath::Resolved(value);
-            }
-            let Some((next, polarity)) = equation.reference(db) else {
-                return VariancePath::Branch;
-            };
-            return VariancePath::Continue {
-                next,
-                polarity,
-                minimum: self,
-            };
-        }
-
-        let left = self.path(db, power - 1);
-        let VariancePath::Continue {
-            next,
-            polarity,
-            minimum,
-        } = left
-        else {
-            return left;
-        };
-        match next.path(db, power - 1) {
-            VariancePath::Resolved(value) => VariancePath::Resolved(polarity.compose(value)),
-            VariancePath::Branch => VariancePath::Branch,
-            VariancePath::Continue {
-                next,
-                polarity: right,
-                minimum: other,
-            } => {
-                // Equal minima mean the two halves visited the same variable. A cycle
-                // of pure references has least value bivariance. Once each half spans
-                // the entire cycle, both necessarily contain its smallest variable.
-                if minimum == other {
-                    return VariancePath::Resolved(TypeVarVariance::Bivariant);
-                }
-                VariancePath::Continue {
-                    next,
-                    polarity: polarity.compose(right),
-                    minimum: std::cmp::min_by_key(minimum, other, AsId::as_id),
-                }
-            }
         }
     }
 

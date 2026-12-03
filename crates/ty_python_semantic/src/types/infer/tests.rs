@@ -695,6 +695,121 @@ fn forwarding_variance_after_breaking_cycle() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Each wrapper looks up the same branching type with the same type parameter.
+/// There is at most one enclosing block per bit of a variable ID, so two wrappers
+/// must share the lookup regardless of the order in which Salsa allocates IDs.
+#[test]
+fn branching_variance_reuses_intermediate_answers() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY313)
+        .build()?;
+    let mut source = String::from(
+        "from typing import TypedDict\n\
+         class Box[T]: ...\n\
+         class Left(TypedDict): value: int\n\
+         class Right(TypedDict): value: str\n\
+         class Branch(TypedDict):\n    left: Left\n    right: Right\n",
+    );
+    for i in 0..=u32::BITS {
+        writeln!(source, "class Wrapper{i}(TypedDict): item: Branch")?;
+    }
+    db.write_file("src/main.pyi", &source)?;
+
+    for i in 0..=u32::BITS {
+        let term = class_variance_term(&db, &format!("Wrapper{i}"), "Box");
+        assert_eq!(term.evaluate(&db), TypeVarVariance::Bivariant);
+        let events = db.take_salsa_events();
+        let query = "VarianceVariable < 'db >::shared_variance_";
+        let computed = find_will_execute_event_by_name(&db, query, None, &events).is_some();
+        if i == 0 {
+            assert!(computed, "the first wrapper should cache the branch");
+        } else if !computed {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("every wrapper recomputed the shared branch")
+}
+
+/// Changing a shared leaf must invalidate both direct and transitive lookups.
+#[test]
+fn branching_variance_tracks_shared_leaf() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY313)
+        .build()?;
+    db.write_dedented(
+        "src/main.pyi",
+        r#"
+        from items import Item
+
+        class Pair[T]:
+            def get(self) -> tuple[Item[T], T]: ...
+
+        class Batch[T]:
+            def split(self) -> tuple[Pair[T], T]: ...
+        "#,
+    )?;
+    let readonly = "class Item[T]:\n    def get(self) -> T: ...\n";
+    let mutable = "class Item[T]:\n    value: T\n";
+    for (item, expected) in [
+        (readonly, TypeVarVariance::Covariant),
+        (mutable, TypeVarVariance::Invariant),
+        (readonly, TypeVarVariance::Covariant),
+    ] {
+        db.write_file("src/items.pyi", item)?;
+        for name in ["Batch", "Pair"] {
+            let term = class_variance_term(&db, name, name);
+            assert_eq!(term.evaluate(&db), expected, "{name}");
+        }
+    }
+    Ok(())
+}
+
+fn visited_marker(db: &mut TestDb, parameter_owner: &str) -> anyhow::Result<bool> {
+    let events = db.take_salsa_events();
+    let VarianceTerm::Variable(marker) = class_variance_term(db, "Marker", parameter_owner) else {
+        anyhow::bail!("expected a class reference");
+    };
+    let query = "VarianceVariable < 'db >::equation_";
+    Ok(find_will_execute_event_by_name(db, query, Some(marker.as_id()), &events).is_some())
+}
+
+/// Entering the cycle through `Inner` makes the list invariant before reaching
+/// `Marker`. When `Root` then needs `Outer`, it must retain that solution.
+/// Starting at `Outer` in a fresh database reaches `Marker` while the list
+/// is still provisionally bivariant.
+#[test]
+fn shared_variance_preserves_cycle_entry() -> anyhow::Result<()> {
+    for (entry, visits_marker) in [("Root", false), ("Outer", true)] {
+        let mut db = TestDbBuilder::new()
+            .with_python_version(PythonVersion::PY313)
+            .build()?;
+        db.write_dedented(
+            "src/main.pyi",
+            r#"
+            class Marker: ...
+
+            class Root[T]:
+                def get(self) -> Outer[Wrapper[T]]: ...
+
+            class Wrapper[T]:
+                def get(self) -> Inner[T]: ...
+
+            class Inner[T]:
+                def get(self) -> tuple[list[Outer[T]], Marker]: ...
+
+            class Outer[T]:
+                def get(self) -> tuple[Inner[T], T]: ...
+            "#,
+        )?;
+        assert_eq!(
+            class_variance_term(&db, entry, entry).evaluate(&db),
+            TypeVarVariance::Invariant,
+        );
+        assert_eq!(visited_marker(&mut db, "Inner")?, visits_marker, "{entry}");
+    }
+    Ok(())
+}
+
 /// On the first pass, `Child` sees a provisional bivariant `Recursive`. Once we
 /// find the covariant use of `T_co`, we must revisit `Child`. Both aliases then
 /// become invariant, so a later tuple element can stay unevaluated.
@@ -730,15 +845,10 @@ fn recursive_variance_short_circuits_join() -> anyhow::Result<()> {
             ],
         );
 
-        let events = db.take_salsa_events();
-        let VarianceTerm::Variable(marker) = class_variance_term(&db, "Marker", "Producer") else {
-            anyhow::bail!("expected a class reference");
-        };
-        let query = "VarianceVariable < 'db >::equation_";
         assert_eq!(
-            find_will_execute_event_by_name(&db, query, Some(marker.as_id()), &events).is_some(),
+            visited_marker(&mut db, "Producer")?,
             visits_marker,
-            "{elements}",
+            "{elements}"
         );
     }
     Ok(())
