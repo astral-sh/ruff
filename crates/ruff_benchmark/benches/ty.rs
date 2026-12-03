@@ -1949,6 +1949,22 @@ fn benchmark_union_construction(criterion: &mut Criterion) {
         &type_form,
     );
 
+    // Looking up one inherited method binds the same function to each subclass. Building
+    // the union of bound methods should avoid caching a comparison for every receiver pair.
+    let mut methods = String::from("class Base:\n    def link(self) -> None: ...\n");
+    for index in 0..NUM_CLASSES {
+        writeln!(methods, "class C{index}(Base): ...").ok();
+    }
+    let instances = (0..NUM_CLASSES)
+        .map(|index| format!("C{index}()"))
+        .join(", ");
+    writeln!(
+        methods,
+        "def lookup():\n    for item in [{instances}]:\n        _ = item.link"
+    )
+    .ok();
+    benchmark_micro_case(criterion, "ty_micro[inherited_method_union_256]", &methods);
+
     // Each assignment extends a previously inferred union by one literal. The final union is unused,
     // but rescanning the growing prefix at each assignment would still make construction quadratic.
     let mut split = String::from("from typing import Literal\nU1 = Literal[0] | Literal[1]\n");
