@@ -4,7 +4,6 @@ use lsp_types::{
     TextDocumentIdentifier,
 };
 use ruff_db::system::SystemPath;
-use serde_json::json;
 use ty_server::ClientOptions;
 
 use crate::{TestServer, TestServerBuilder};
@@ -74,7 +73,7 @@ fn ipython_command_in_an_untitled_notebook() -> anyhow::Result<()> {
     let cell: lsp_types::Uri =
         "vscode-notebook-cell:Untitled-1.ipynb?jupyter-notebook#W0sdW50aXRsZWQ%3D".parse()?;
     server.send_notification::<lsp_types::DidOpenNotebookDocumentNotification>(
-        serde_json::from_value(json!({
+        serde_json::from_value(serde_json::json!({
             "notebookDocument": {
                 "uri": notebook,
                 "notebookType": "jupyter-notebook",
@@ -97,7 +96,7 @@ fn ipython_command_in_an_untitled_notebook() -> anyhow::Result<()> {
     // In this edit VS Code increments the cell version and reuses the notebook version.
     let start = Position::new(0, 0);
     server.send_notification::<lsp_types::DidChangeNotebookDocumentNotification>(
-        serde_json::from_value(json!({
+        serde_json::from_value(serde_json::json!({
             "notebookDocument": { "uri": notebook, "version": 2 },
             "change": {
                 "cells": {
