@@ -42,6 +42,7 @@ crates/ruff_linter/src/rules/pyflakes/snapshots/ruff_linter__rules__pyflakes__te
 crates/ruff_linter/src/rules/pylint/snapshots/ruff_linter__rules__pylint__tests__boolean-chained-comparison_boolean_chained_comparison.py.snap whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/pyupgrade/snapshots/ruff_linter__rules__pyupgrade__tests__UP032_0.py.snap whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/pyupgrade/snapshots/ruff_linter__rules__pyupgrade__tests__UP034.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/pyupgrade/snapshots/ruff_linter__rules__pyupgrade__tests__UP036_4.py.snap whitespace=-blank-at-eol
 
 # E101 exercises spaces before tabs in indentation.
 crates/ruff_linter/resources/mdtest/pycodestyle/mixed-spaces-and-tabs.md whitespace=-space-before-tab
