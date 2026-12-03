@@ -95,6 +95,8 @@ pub(super) struct SolutionWalker<'db, 'budget> {
     /// Different paths often share atoms. Cache only facts that are independent
     /// of the path, and compute them lazily so pruned paths do no extra work.
     candidate_subjects: FxHashMap<AtomicConstraintId, [Option<BoundTypeVarInstance<'db>>; 2]>,
+
+    /// Whether each lower bound contains a type variable after expanding type aliases.
     symbolic_lowers: FxHashMap<Type<'db>, bool>,
 
     /// Nodes that we have already explored. We can't cache this only on the node ID, since the
