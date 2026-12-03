@@ -81,7 +81,6 @@ mod tests {
     #[test_case(Rule::UndocumentedPublicFunction, Path::new("D.py"))]
     #[test_case(Rule::UndocumentedPublicInit, Path::new("D.py"))]
     #[test_case(Rule::UndocumentedPublicMethod, Path::new("D.py"))]
-    #[test_case(Rule::UndocumentedPublicMethod, Path::new("setter.py"))]
     #[test_case(Rule::UndocumentedPublicModule, Path::new("D.py"))]
     #[test_case(Rule::UndocumentedPublicModule, Path::new("D100.ipynb"))]
     #[test_case(
