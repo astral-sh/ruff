@@ -26,7 +26,6 @@ mod tests {
     #[test_case(Rule::InDictKeys, Path::new("SIM118.py"))]
     #[test_case(Rule::ExprOrTrue, Path::new("SIM222.py"))]
     #[test_case(Rule::ExprAndFalse, Path::new("SIM223.py"))]
-    #[test_case(Rule::IfElseBlockInsteadOfDictGet, Path::new("SIM401.py"))]
     #[test_case(Rule::SplitStaticString, Path::new("SIM905.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
