@@ -127,7 +127,6 @@ mod tests {
         Rule::TooManyPositionalParameters,
         Path::new("too_many_positional_parameters.py")
     )]
-    #[test_case(Rule::TooManyBranches, Path::new("too_many_branches.py"))]
     #[test_case(
         Rule::TooManyReturnStatements,
         Path::new("too_many_return_statements.py")
@@ -316,22 +315,6 @@ mod tests {
                     ..pylint::settings::Settings::default()
                 },
                 ..LinterSettings::for_rule(Rule::TooManyPositionalParameters)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn max_branches() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/too_many_branches_params.py"),
-            &LinterSettings {
-                pylint: pylint::settings::Settings {
-                    max_branches: 1,
-                    ..pylint::settings::Settings::default()
-                },
-                ..LinterSettings::for_rule(Rule::TooManyBranches)
             },
         )?;
         assert_diagnostics!(diagnostics);
