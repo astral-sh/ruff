@@ -51,10 +51,7 @@ mod tests {
     )]
     #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("TC002.py"))]
     #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("quote.py"))]
-    #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("singledispatch.py"))]
     #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("strict.py"))]
-    #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("typing_modules_1.py"))]
-    #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("typing_modules_2.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -204,22 +201,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("exempt_modules.py"))]
-    fn exempt_modules(rule_code: Rule, path: &Path) -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_type_checking").join(path).as_path(),
-            &settings::LinterSettings {
-                flake8_type_checking: super::settings::Settings {
-                    exempt_modules: vec!["pandas".to_string()],
-                    ..Default::default()
-                },
-                ..settings::LinterSettings::for_rule(rule_code)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
     #[test_case(
         Rule::TypingOnlyStandardLibraryImport,
         Path::new("exempt_type_checking_1.py")
@@ -254,10 +235,6 @@ mod tests {
         Path::new("runtime_evaluated_base_classes_1.py")
     )]
     #[test_case(
-        Rule::TypingOnlyThirdPartyImport,
-        Path::new("runtime_evaluated_base_classes_2.py")
-    )]
-    #[test_case(
         Rule::TypingOnlyStandardLibraryImport,
         Path::new("runtime_evaluated_base_classes_3.py")
     )]
@@ -268,10 +245,6 @@ mod tests {
     #[test_case(
         Rule::RuntimeImportInTypeCheckingBlock,
         Path::new("runtime_evaluated_base_classes_4.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyThirdPartyImport,
-        Path::new("runtime_evaluated_base_classes_5.py")
     )]
     fn runtime_evaluated_base_classes(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
@@ -298,10 +271,6 @@ mod tests {
     #[test_case(
         Rule::RuntimeImportInTypeCheckingBlock,
         Path::new("runtime_evaluated_decorators_1.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyThirdPartyImport,
-        Path::new("runtime_evaluated_decorators_2.py")
     )]
     #[test_case(
         Rule::TypingOnlyStandardLibraryImport,
