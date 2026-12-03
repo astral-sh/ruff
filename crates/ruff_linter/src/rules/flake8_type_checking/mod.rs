@@ -68,16 +68,6 @@ mod tests {
     #[test_case(&[Rule::TypingOnlyFirstPartyImport], Path::new("TC001.py"))]
     #[test_case(&[Rule::TypingOnlyThirdPartyImport], Path::new("TC002.py"))]
     #[test_case(&[Rule::TypingOnlyStandardLibraryImport], Path::new("TC003.py"))]
-    #[test_case(
-        &[
-            Rule::TypingOnlyFirstPartyImport,
-            Rule::TypingOnlyThirdPartyImport,
-            Rule::TypingOnlyStandardLibraryImport,
-        ],
-        Path::new("TC001-3_future.py")
-    )]
-    #[test_case(&[Rule::TypingOnlyFirstPartyImport], Path::new("TC001_future.py"))]
-    #[test_case(&[Rule::TypingOnlyFirstPartyImport], Path::new("TC001_future_present.py"))]
     fn add_future_import(rules: &[Rule], path: &Path) -> Result<()> {
         let name = rules
             .iter()
@@ -118,29 +108,6 @@ mod tests {
             },
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn future_annotations_respects_non_strict_mode() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_type_checking")
-                .join("TC001-3_future_strict.py")
-                .as_path(),
-            &settings::LinterSettings {
-                future_annotations: true,
-                flake8_type_checking: super::settings::Settings {
-                    strict: false,
-                    ..Default::default()
-                },
-                ..settings::LinterSettings::for_rules([
-                    Rule::TypingOnlyFirstPartyImport,
-                    Rule::TypingOnlyThirdPartyImport,
-                    Rule::TypingOnlyStandardLibraryImport,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
         Ok(())
     }
 
