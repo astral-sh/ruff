@@ -31,6 +31,7 @@ mod tests {
     #[test_case(Rule::ConsecutiveGlobalOrNonlocalStatements, Path::new("FURB154.py"))]
     #[test_case(Rule::HardcodedStringCharset, Path::new("FURB156.py"))]
     #[test_case(Rule::VerboseDecimalConstructor, Path::new("FURB157.py"))]
+    #[test_case(Rule::FromisoformatReplaceZ, Path::new("FURB162.py"))]
     #[test_case(Rule::UnnecessaryFromFloat, Path::new("FURB164.py"))]
     #[test_case(Rule::SingleItemMembershipTest, Path::new("FURB171_0.py"))]
     #[test_case(Rule::SingleItemMembershipTest, Path::new("FURB171_1.py"))]
@@ -42,7 +43,6 @@ mod tests {
     #[test_case(Rule::SlicedIntegerBaseConversion, Path::new("FURB116.py"))]
     #[test_case(Rule::SliceToRemovePrefixOrSuffix, Path::new("FURB188.py"))]
     #[test_case(Rule::SubclassBuiltin, Path::new("FURB189.py"))]
-    #[test_case(Rule::FromisoformatReplaceZ, Path::new("FURB162.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
