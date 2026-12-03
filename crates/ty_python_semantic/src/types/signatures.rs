@@ -3092,33 +3092,87 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
         let inferable = self.inferable.merge(db, signature_inferable);
 
-        // `inner` will create a constraint set that references these newly inferable typevars.
         let mut checker = self.with_inferable_typevars(inferable);
-        // A source pack can be inferred inside a nested callback. Collect bounds across
-        // the whole signature before an eager comparison can reject that callback.
-        // If the target binds its own pack, lazy matching could specialize it to just
-        // the arguments the source accepts. The source must accept every such call.
-        let has_pack = |vars: TypeVarSet<'db>| vars.iter(db).any(|var| var.is_typevartuple(db));
-        let infer_pack = self.typevar_evaluation == TypeVarEvaluation::Eager
-            && has_pack(source_inferable)
-            && !has_pack(target_inferable);
-        let constrain_receiver = [source, target].iter().any(|signature| {
+        let lazy_evaluation = if self.is_eager_assignability()
+            || self.typevar_evaluation == TypeVarEvaluation::LazyWithEagerBounds
+        {
+            TypeVarEvaluation::LazyWithEagerBounds
+        } else {
+            TypeVarEvaluation::Lazy
+        };
+
+        // Preserve receiver typevar constraints until the complete signature relation is solved.
+        if [source, target].iter().any(|signature| {
             signature
                 .receiver_constraints()
                 .is_some_and(|constraints| constraints.requires_lazy_evaluation(db, &checker))
-        });
-        if infer_pack || constrain_receiver {
-            checker.typevar_evaluation = if self.is_eager_assignability()
-                || self.typevar_evaluation == TypeVarEvaluation::LazyWithEagerBounds
-            {
-                TypeVarEvaluation::LazyWithEagerBounds
-            } else {
-                TypeVarEvaluation::Lazy
-            };
+        }) {
+            checker.typevar_evaluation = lazy_evaluation;
         }
+
+        // When an eager comparison infers a pack, solve the source variables together.
+        // The target must work for every choice of its own variables. Leave any bounds
+        // already being collected by an enclosing inference in that inference's scope.
+        let mut locals = signature_inferable;
+        let mut collect_source_bounds = |checker: &mut Self| {
+            if checker.typevar_evaluation == TypeVarEvaluation::Eager {
+                locals = source_inferable;
+                checker.inferable = self.inferable.merge(db, locals);
+                checker.typevar_evaluation = lazy_evaluation;
+            }
+        };
+
+        let mut when = if let Some(pack) =
+            source
+                .parameters
+                .empty_source_pack(db, &target.parameters, inferable)
+        {
+            collect_source_bounds(&mut checker);
+            // Substitute throughout the signature and retain the bound for enclosing inference.
+            let empty = Type::empty_tuple(db, env);
+            let context = GenericContext::from_typevar_instances(db, env, [pack]);
+            let specialized = source.apply_specialization(db, context.specialize(db, &[empty]));
+            ConstraintSet::constrain_typevar_equivalence_bound(
+                db,
+                env,
+                self.constraints,
+                self.provenance,
+                checker.inferable,
+                pack,
+                empty,
+            )
+            .and(db, self.constraints, || {
+                checker.check_signature_with_receivers(db, &specialized, target)
+            })
+        } else {
+            checker.check_signature_with_receivers(db, source, target)
+        };
+
+        // A nested callback can infer a pack bound by this signature. Only then do
+        // we need to revisit the enclosing comparison to collect its other bounds.
+        if checker.typevar_evaluation == TypeVarEvaluation::Eager
+            && signature_inferable != TypeVarSet::None
+            && let Ok(diagram) = when.diagram()
+            && signature_inferable
+                .iter(db)
+                .any(|var| var.is_typevartuple(db) && diagram.mentions_typevar(var))
+        {
+            collect_source_bounds(&mut checker);
+            when = checker.check_signature_with_receivers(db, source, target);
+        }
+
+        when.reduce_inferable(db, env, self.constraints, locals, checker.inferable)
+    }
+
+    fn check_signature_with_receivers(
+        &self,
+        db: &'db dyn Db,
+        source: &Signature<'db>,
+        target: &Signature<'db>,
+    ) -> ConstraintSet<'db, 'c> {
         let check_parameters_and_return = || {
-            let result = checker.check_signature_pair_inner(db, source, target);
-            if matches!(checker.relation, TypeRelation::Redundancy { .. })
+            let result = self.check_signature_pair_inner(db, source, target);
+            if matches!(self.relation, TypeRelation::Redundancy { .. })
                 && source.parameters.is_gradual()
                 && target.parameters.is_gradual()
             {
@@ -3130,27 +3184,27 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         .clone()
                         .with_parameters(signature.parameters.without_variadics())
                 };
-                return result.and(db, checker.constraints, || {
-                    checker.check_signature_pair_inner(db, &fixed(source), &fixed(target))
+                return result.and(db, self.constraints, || {
+                    self.check_signature_pair_inner(db, &fixed(source), &fixed(target))
                 });
             }
             if matches!(
-                checker.typevar_evaluation,
+                self.typevar_evaluation,
                 TypeVarEvaluation::Lazy | TypeVarEvaluation::LazyWithEagerBounds
             ) && target.parameters.is_gradual()
                 && !source.parameters.is_top()
-                && try_constraint!(checker.try_is_never_satisfied(db, result))
+                && try_constraint!(self.try_is_never_satisfied(db, result))
             {
                 // Preserve return-type inference for an incompatible object-variadic callback.
                 // A compatible prefix contributes its own inference bounds in the comparison above.
                 let parameters = source.parameters.expand_starred_variadic_annotations(db);
                 if parameters.has_unrestricted_variadics(db) {
-                    return checker.check_signature_return_pair(db, source, target);
+                    return self.check_signature_return_pair(db, source, target);
                 }
             }
             result
         };
-        let when = checker.with_signature_recursion_guard(source, target, || {
+        self.with_signature_recursion_guard(source, target, || {
             // A target that permits no calls imposes no receiver requirements. Still compare
             // return types so that their constraints contribute to inference.
             if target.parameters.is_top() {
@@ -3158,7 +3212,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             }
 
             source
-                .receiver_constraints_when_satisfied(db, &checker)
+                .receiver_constraints_when_satisfied(db, self)
                 .and(db, self.constraints, || {
                     // Once its receiver is eligible, a source accepting every argument list
                     // accepts every call permitted by the target, regardless of the target's
@@ -3168,17 +3222,13 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         return check_parameters_and_return();
                     }
 
-                    target
-                        .receiver_constraints_when_satisfied(db, &checker)
-                        .and(db, self.constraints, check_parameters_and_return)
+                    target.receiver_constraints_when_satisfied(db, self).and(
+                        db,
+                        self.constraints,
+                        check_parameters_and_return,
+                    )
                 })
-        });
-
-        // But the caller does not need to consider those extra typevars. Whatever constraint set
-        // we produce, we reduce it back down to the inferable set that the caller asked about.
-        // If we introduced new inferable typevars, those will be existentially quantified away
-        // before returning.
-        when.reduce_inferable(db, env, self.constraints, signature_inferable, inferable)
+        })
     }
 
     fn with_signature_recursion_guard(
@@ -3401,47 +3451,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let mut source_parameters = source.parameters.expand_starred_variadic_annotations(db);
         let mut target_parameters = target.parameters.expand_starred_variadic_annotations(db);
 
-        let variadic_pack = |parameters: &Parameters<'db>| {
-            let (index, parameter) = parameters.variadic()?;
-            let pack = parameter.annotated_type().as_typevar()?;
-            (parameter.has_starred_annotation() && pack.is_typevartuple(db))
-                .then_some((index, pack))
-        };
-
-        // If the target supplies no extra positional arguments, the source pack must be
-        // empty. Count fixed parameters on both sides of the pack. Specialize the whole
-        // signature because the pack can also occur in other parameters or the return type.
-        let env = self.env;
-        let mut result = self.always();
-        let specialized;
-        let source = if self.inferable != TypeVarSet::None
-            && let Some((_, pack)) = variadic_pack(&source_parameters)
-            && pack.is_inferable(db, self.inferable)
-            && target_parameters.variadic().is_none()
-            && target_parameters.positional().count()
-                <= source_parameters
-                    .iter()
-                    .filter(|p| p.is_positional())
-                    .count()
-        {
-            let empty = Type::empty_tuple(db, env);
-            result = ConstraintSet::constrain_typevar_equivalence_bound(
-                db,
-                env,
-                self.constraints,
-                self.provenance,
-                self.inferable,
-                pack,
-                empty,
-            );
-            let context = GenericContext::from_typevar_instances(db, env, [pack]);
-            specialized = source.apply_specialization(db, context.specialize(db, &[empty]));
-            source_parameters = specialized.parameters.clone();
-            &specialized
-        } else {
-            source
-        };
-
         // Expanding `*args: *tuple[*tuple[int, ...], str]` creates a synthetic positional `str`
         // parameter immediately after the variadic `int` parameter. Check whether either
         // signature contains such a positional suffix.
@@ -3492,8 +3501,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             target_parameters = target_parameters.with_homogeneous_variadic_suffix_in_prefix(db);
         }
 
-        let target_typevartuple =
-            variadic_pack(&target_parameters).filter(|&(_, pack)| self.collects(db, pack));
+        let target_typevartuple = target_parameters
+            .variadic_pack(db)
+            .filter(|&(_, pack)| self.collects(db, pack));
 
         // Fast path: if the target accepts positional calls that the source cannot accept, reject
         // without checking return types or individual parameter types. The full parameter
@@ -3574,6 +3584,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 return self.never();
             }
         }
+
+        let env = self.env;
+        let mut result = self.always();
 
         // Avoid returning early after checking the return types in case there is a `ParamSpec` type
         // variable in either signature to ensure that the `ParamSpec` binding is still applied even
@@ -5868,6 +5881,38 @@ impl<'db> Parameters<'db> {
                     .map(|p_name| p_name == name)
                     .unwrap_or(false)
         })
+    }
+
+    fn variadic_pack(&self, db: &'db dyn Db) -> Option<(usize, BoundTypeVarInstance<'db>)> {
+        let (index, parameter) = self.variadic()?;
+        let pack = parameter.annotated_type().as_typevar()?;
+        (parameter.has_starred_annotation() && pack.is_typevartuple(db)).then_some((index, pack))
+    }
+
+    /// The target supplies no arguments for the pack if its positional arguments
+    /// fit within the fixed prefix and suffix of the source.
+    fn empty_source_pack(
+        &self,
+        db: &'db dyn Db,
+        target: &Self,
+        inferable: TypeVarSet<'db>,
+    ) -> Option<BoundTypeVarInstance<'db>> {
+        if inferable == TypeVarSet::None {
+            return None;
+        }
+        let (_, variadic) = self.variadic()?;
+        if !variadic.has_starred_annotation() {
+            return None;
+        }
+        let source = self.expand_starred_variadic_annotations(db);
+        let (_, pack) = source.variadic_pack(db)?;
+        if !pack.is_inferable(db, inferable) {
+            return None;
+        }
+        let target = target.expand_starred_variadic_annotations(db);
+        (target.variadic().is_none()
+            && target.positional().count() <= source.iter().filter(|p| p.is_positional()).count())
+        .then_some(pack)
     }
 
     /// Return the variadic parameter (`*args`), if any, and its index, or `None`.

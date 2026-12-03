@@ -1014,6 +1014,16 @@ both_empty: Callable[[Callable[[], None], tuple[()]], None] = invoke
 mismatch: Callable[[Callable[[], None], tuple[int]], None] = invoke  # error: [invalid-assignment]
 ```
 
+Passing an empty tuple supplies one argument. A callback that takes no arguments cannot accept it.
+
+```py
+def forward(callback: Callable[[*Ts], None], *args: *Ts) -> None:
+    callback(*args)
+
+one_argument: Callable[[Callable[..., None], int], None] = forward
+one_tuple: Callable[[Callable[[], None], tuple[()]], None] = forward  # error: [invalid-assignment]
+```
+
 The empty tuple also contributes to inference when comparing nested callbacks.
 
 ```py
@@ -1023,6 +1033,18 @@ def infer(register: Callable[[Callable[[*Ts], None]], None]) -> tuple[*Ts]:
 def register(callback: Callable[[], None]) -> None: ...
 
 reveal_type(infer(register))  # revealed: tuple[()]
+```
+
+When the nested callback fixes `Ts`, the enclosing signature must still use the same `T` for the
+argument and return type.
+
+```py
+def keep(value: T, register: Callable[[Callable[[*Ts], None]], None]) -> T:
+    return value
+
+Register = Callable[[Callable[[], None]], None]
+same: Callable[[int, Register], int] = keep
+different: Callable[[int, Register], str] = keep  # error: [invalid-assignment]
 ```
 
 A pack bound by the caller can require additional arguments.
@@ -1042,6 +1064,32 @@ class Callback(Protocol):
 def requires_first(first: int, *args: *Ts) -> None: ...
 
 invalid_callback: Callback = requires_first  # error: [invalid-assignment]
+```
+
+The target can also bind a pack in a nested callback. Calling the callback without arguments would
+be unsafe because it might require an argument.
+
+```py
+class RegisterCallback(Protocol):
+    def __call__(self, callback: Callable[[*Ts], None], /) -> None: ...
+
+def call_without_args(callback: Callable[[], None]) -> None:
+    callback()
+
+invalid_register: RegisterCallback = call_without_args  # error: [invalid-assignment]
+```
+
+A target can bind its own pack inside a single argument. The source can still infer an empty
+variadic tail, but returning the argument always produces a tuple.
+
+```py
+class ToString(Protocol):
+    def __call__(self, value: tuple[*Us], /) -> str: ...
+
+def identity(value: T, *args: *Ts) -> T:
+    return value
+
+invalid_return: ToString = identity  # error: [invalid-assignment]
 ```
 
 ### Forwarding dictionaries containing callable unions
