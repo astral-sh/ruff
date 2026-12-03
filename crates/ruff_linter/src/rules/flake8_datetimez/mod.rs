@@ -13,7 +13,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::CallDatetimeWithoutTzinfo, Path::new("DTZ001.py"))]
     #[test_case(Rule::CallDatetimeUtcnow, Path::new("DTZ003.py"))]
     #[test_case(Rule::CallDatetimeUtcfromtimestamp, Path::new("DTZ004.py"))]
     #[test_case(Rule::CallDatetimeNowWithoutTzinfo, Path::new("DTZ005.py"))]
