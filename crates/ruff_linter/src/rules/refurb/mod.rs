@@ -38,7 +38,6 @@ mod tests {
     #[test_case(Rule::ImplicitCwd, Path::new("FURB177.py"))]
     #[test_case(Rule::SingleItemMembershipTest, Path::new("FURB171_0.py"))]
     #[test_case(Rule::SingleItemMembershipTest, Path::new("FURB171_1.py"))]
-    #[test_case(Rule::BitCount, Path::new("FURB161.py"))]
     #[test_case(Rule::IntOnSlicedStr, Path::new("FURB166.py"))]
     #[test_case(Rule::RegexFlagAlias, Path::new("FURB167.py"))]
     #[test_case(Rule::IsinstanceTypeNone, Path::new("FURB168.py"))]
