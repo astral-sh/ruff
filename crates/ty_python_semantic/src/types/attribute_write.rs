@@ -16,12 +16,13 @@ use super::callable::CallableTypeKind;
 use super::class::FrozenDataclassDispatch;
 use super::constraints::{ConstraintSet, IteratorConstraintsExtension, OptionConstraintsExtension};
 use super::dedicated::pydantic;
-use super::relation::TypeRelationChecker;
+use super::relation::{TypeRelationChecker, TypeVarEvaluation};
 use super::visitor::may_contain_typevar_matching;
 use super::{
     BindingContext, ClassBase, IntersectionType, KnownClass, KnownInstanceType, MemberLookupPolicy,
-    Parameter, PropertyInstanceType, SelfBinding, Signature, Type, TypeContext, TypeMapping,
-    TypeQualifiers, TypeVarBoundOrConstraints, UnionType, UpcastPolicy,
+    Parameter, Parameters, PropertyInstanceType, SelfBinding, Signature, Type, TypeContext,
+    TypeMapping, TypeQualifiers, TypeVarBoundOrConstraints, TypeVarSet, UnionType, UpcastPolicy,
+    expand_type,
 };
 use crate::place::{
     DefinedPlace, Definedness, Place, PlaceAndQualifiers, TypeOrigin, builtins_symbol,
@@ -236,6 +237,20 @@ pub(super) fn attribute_setattr_member<'db>(
     })
 }
 
+/// Whether the selected setter returns `Never`, including through a type alias.
+pub(super) fn setattr_returns_never<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    result: &Result<Bindings<'db>, CallDunderError<'db>>,
+) -> bool {
+    match result {
+        Ok(bindings) => bindings.return_type(db, env),
+        Err(error) => error.fallback_return_type(db, env),
+    }
+    .resolve_type_alias(db)
+    .is_never()
+}
+
 /// Whether or not an attribute write is blocked by the receiver's `__setattr__` method.
 pub(super) fn instance_attribute_write_is_blocked<'db>(
     db: &'db dyn Db,
@@ -243,8 +258,8 @@ pub(super) fn instance_attribute_write_is_blocked<'db>(
     object_ty: Type<'db>,
     member: &InstanceAttributeWriteMember<'_>,
     attribute: &str,
-    setattr_result: &Result<Bindings<'db>, CallDunderError<'db>>,
     frozen_dataclass_dispatch: Option<FrozenDataclassDispatch<'db>>,
+    returns_never: bool,
 ) -> bool {
     match pydantic::setattr_behavior(db, env, object_ty, attribute) {
         Some(pydantic::SetAttrBehavior::Frozen) => {
@@ -256,10 +271,7 @@ pub(super) fn instance_attribute_write_is_blocked<'db>(
             matches!(
                 frozen_dataclass_dispatch,
                 Some(FrozenDataclassDispatch::FrozenField)
-            ) || match setattr_result {
-                Ok(bindings) => bindings.return_type(db, env).is_never(),
-                Err(error) => error.return_type(db, env).is_some_and(|ty| ty.is_never()),
-            }
+            ) || returns_never
         }
     }
 }
@@ -1695,23 +1707,27 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let frozen_dataclass_dispatch = instance_setattr_dispatch(db, env, object_ty, member_name);
         let setattr_member =
             attribute_setattr_member(db, env, object_ty, receiver, frozen_dataclass_dispatch);
-        let mut arguments =
-            CallArguments::positional([Type::string_literal(db, member_name), value_ty]);
-        let setattr_result = Type::try_call_dunder_member_impl(
-            db,
-            env,
-            setattr_member.into(),
-            &mut arguments,
-            TypeContext::default(),
-        );
+        // The fallback checks the call after accounting for unsolved type variables.
+        let returns_never = if matches!(member, InstanceAttributeWriteMember::SetAttr) {
+            false
+        } else {
+            let result = Type::try_call_dunder_member_impl(
+                db,
+                env,
+                setattr_member.into(),
+                &mut CallArguments::positional([Type::string_literal(db, member_name), value_ty]),
+                TypeContext::default(),
+            );
+            setattr_returns_never(db, env, &result)
+        };
         if instance_attribute_write_is_blocked(
             db,
             env,
             object_ty,
             member,
             member_name,
-            &setattr_result,
             frozen_dataclass_dispatch,
+            returns_never,
         ) {
             return self.never();
         }
@@ -1738,18 +1754,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 self.check_fallback_attribute_write(db, fallback, value_ty)
             }
             InstanceAttributeWriteMember::SetAttr => {
-                if !matches!(
-                    setattr_result,
-                    Ok(_) | Err(CallDunderError::PossiblyUnbound { .. })
-                ) {
-                    return self.never();
-                }
-                self.check_setattr_attribute_write(
-                    db,
-                    receiver.unwrap_or(object_ty),
-                    setattr_member,
-                    value_ty,
-                )
+                self.check_setattr_attribute_write(db, setattr_member, member_name, value_ty)
             }
         }
     }
@@ -1835,18 +1840,71 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         self.check_callable_write_parameter(db, setter_ty, 1, descriptor_ty, value_ty)
     }
 
+    /// Check an unresolved protocol write against the bound `__setattr__` method.
     fn check_setattr_attribute_write(
         &self,
         db: &'db dyn Db,
-        object_ty: Type<'db>,
         setattr_member: PlaceAndQualifiers<'db>,
-        value_ty: Type<'db>,
+        member_name: &str,
+        value: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        let Place::Defined(DefinedPlace { ty: setattr_ty, .. }) = setattr_member.place else {
+        let Some(setter) = setattr_member.place.ignore_possibly_undefined() else {
             return self.never();
         };
+        let name = Type::string_literal(db, member_name);
+        let env = self.env;
+        let check = |value| self.check_setattr_signature(db, setter, name, value);
 
-        self.check_callable_write_parameter(db, setattr_ty, 1, object_ty, value_ty)
+        // Calling the setter with an unsolved type variable can fail or select a
+        // fallback overload. Collect bounds first. We check the call once the
+        // protocol's type arguments are known.
+        if self.inferable != TypeVarSet::None
+            && [value, setter].into_iter().any(|ty| {
+                may_contain_typevar_matching(db, env, ty, |var| {
+                    var.is_inferable(db, self.inferable)
+                })
+            })
+        {
+            return check(value);
+        }
+
+        let Ok(bindings) = setter.try_call(db, env, &CallArguments::positional([name, value]))
+        else {
+            return self.never();
+        };
+        if bindings.has_non_returning_case(db, env) {
+            return self.never();
+        }
+
+        // Separate overloads can cover the required writes even when the call
+        // binder selected a broader fallback for the whole argument.
+        check(value).or(db, self.constraints, || {
+            expand_type(db, env, value).when_some_and(db, self.constraints, |variants| {
+                variants.into_iter().when_all(db, self.constraints, check)
+            })
+        })
+    }
+
+    /// Apply the active relation to the required positional call. Unlike a concrete call,
+    /// this distinguishes subtyping from assignability and can constrain an outer type variable.
+    /// For example, writing `T` to an `int` setter contributes the upper bound `T <= int`.
+    fn check_setattr_signature(
+        &self,
+        db: &'db dyn Db,
+        setter: Type<'db>,
+        name: Type<'db>,
+        value: Type<'db>,
+    ) -> ConstraintSet<'db, 'c> {
+        let parameters = Parameters::standard(
+            [name, value].map(|ty| Parameter::positional_only(None).with_annotated_type(ty)),
+        );
+        let required = Type::single_callable(db, Signature::new(parameters, Type::object()));
+        // Solve the setter's own type variables together across the whole signature.
+        let mut checker = self.clone();
+        if checker.typevar_evaluation == TypeVarEvaluation::Eager {
+            checker.typevar_evaluation = TypeVarEvaluation::LazyWithEagerBounds;
+        }
+        checker.check_type_pair(db, setter, required)
     }
 
     fn check_callable_write_parameter(

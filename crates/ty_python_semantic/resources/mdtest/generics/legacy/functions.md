@@ -63,6 +63,77 @@ reveal_type(f(True))  # revealed: Literal[True]
 reveal_type(f("string"))  # revealed: Literal["string"]
 ```
 
+## Inferring types through a writable protocol property
+
+The class returns `int` from `__getattr__` and accepts `int` in `__setattr__`. Reading `x` gives a
+lower bound on `T`, and writing `x` gives the matching upper bound.
+
+```py
+from typing import Protocol, TypeVar, overload
+from typing_extensions import Never
+
+T = TypeVar("T")
+
+class Mutable(Protocol[T]):
+    @property
+    def x(self) -> T: ...
+    @x.setter
+    def x(self, value: T) -> None: ...
+
+class C:
+    def __getattr__(self, name: str) -> int:
+        return 0
+
+    def __setattr__(self, name: str, value: int) -> None: ...
+
+def read(obj: Mutable[T]) -> T:
+    return obj.x
+
+def write(obj: Mutable[T], value: T) -> None:
+    obj.x = value
+
+reveal_type(read(C()))  # revealed: int
+write(C(), 1)
+write(C(), "bad")  # error: [invalid-argument-type]
+```
+
+An overload that accepts `int` still supplies an upper bound when the fallback rejects every other
+write.
+
+```py
+class Restricted(C):
+    @overload
+    def __setattr__(self, name: str, value: int) -> None: ...
+    @overload
+    def __setattr__(self, name: str, value: object) -> Never: ...
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+reveal_type(read(Restricted()))  # revealed: int
+write(Restricted(), "bad")  # error: [invalid-argument-type]
+```
+
+The setter can also have its own type parameter. For a write of `list[list[int]]`, the first union
+member matches with `T = list[int]` and the second with `T = int`. Either specialization accepts the
+write.
+
+```py
+from ty_extensions import static_assert
+from ty_extensions._internal import is_subtype_of
+
+class Lists:
+    def __getattr__(self, name: str) -> list[list[int]]:
+        return []
+
+    def __setattr__(self, name: str, value: list[T] | list[list[T]]) -> None: ...
+
+def assign(value: list[list[int]]) -> None:
+    Lists().x = value
+
+nested: Mutable[list[list[int]]] = Lists()
+static_assert(is_subtype_of(Lists, Mutable[list[list[int]]]))
+reveal_type(read(Lists()))  # revealed: list[list[int]]
+```
+
 ## Inferring a type variable through an identity alias
 
 The expected callback return type `Id[R]` expands to `R`, so a callback returning the caller's type

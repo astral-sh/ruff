@@ -1586,6 +1586,24 @@ impl<'db> Bindings<'db> {
         )
     }
 
+    /// Whether any possible call returns `Never`. Check before combining the results
+    /// of union members and expanded argument lists, since `Never | None` reduces to `None`.
+    pub(in crate::types) fn has_non_returning_case(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> bool {
+        let is_never = |ty: Type<'db>| ty.resolve_type_alias(db).is_never();
+        self.elements
+            .iter()
+            .any(|element| is_never(element.return_type(db, env)))
+            || self
+                .iter_flat()
+                .filter_map(CallableBinding::expanded_cases)
+                .flatten()
+                .any(|case| is_never(case.return_type))
+    }
+
     /// Returns the inferred type for the argument at the specified index.
     pub(crate) fn type_for_argument<'a>(
         &'a self,
@@ -4850,6 +4868,14 @@ impl<'db> CallableBinding<'db> {
         self.overloads.as_slice()
     }
 
+    /// The individual calls retained after successful argument expansion.
+    fn expanded_cases(&self) -> Option<&[ExpandedCallEvaluation<'db>]> {
+        match self.overload_call_result.as_ref()? {
+            OverloadCallResult::ArgumentTypeExpansion(expanded) => Some(&expanded.cases),
+            _ => None,
+        }
+    }
+
     /// Returns an iterator over all the overloads that matched for this call binding.
     pub(crate) fn matching_overloads(
         &self,
@@ -4882,10 +4908,8 @@ impl<'db> CallableBinding<'db> {
 
     fn ignored_declared_constraints(&self) -> bool {
         // The declared constraints may have been discarded for a single expanded argument list.
-        if let Some(OverloadCallResult::ArgumentTypeExpansion(expanded)) =
-            &self.overload_call_result
-        {
-            return expanded.cases.iter().any(|case| {
+        if let Some(cases) = self.expanded_cases() {
+            return cases.iter().any(|case| {
                 case.snapshot
                     .matching_overloads
                     .iter()

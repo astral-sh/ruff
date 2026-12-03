@@ -3711,6 +3711,183 @@ class InheritedConditionalAttribute(ConditionalAttribute, Protocol):
 static_assert(is_equivalent_to(InheritedConditionalAttribute, Property))
 ```
 
+## Checking writes through `__setattr__`
+
+The first two overloads cover every member of `int | str`, including when the union is behind a type
+alias. The `Any` fallback alone would only establish assignability.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, Literal, Never, Protocol, Self, overload
+from ty_extensions import static_assert
+from ty_extensions._internal import is_assignable_to, is_subtype_of
+
+class WritableX[T](Protocol):
+    @property
+    def x(self) -> object: ...
+    @x.setter
+    def x(self, value: T) -> None: ...
+
+type Value = int | str
+
+class Instance:
+    def __getattr__(self, name: str) -> object:
+        return 0
+
+    @overload
+    def __setattr__(self, name: str, value: int) -> None: ...
+    @overload
+    def __setattr__(self, name: str, value: str) -> None: ...
+    @overload
+    def __setattr__(self, name: str, value: Any) -> None: ...
+    def __setattr__(self, name: str, value: Any) -> None: ...
+
+inline: WritableX[int | str] = Instance()
+aliased: WritableX[Value] = Instance()
+static_assert(is_subtype_of(Instance, WritableX[int | str]))
+static_assert(is_subtype_of(Instance, WritableX[Value]))
+static_assert(not is_subtype_of(Instance, WritableX[bytes]))
+```
+
+If a fallback overload accepts the whole union, the call selects that overload before trying
+individual union members. Here the fallback raises, so the direct assignment and the protocol write
+both fail.
+
+```py
+class WithFallback:
+    def __getattr__(self, name: str) -> object:
+        return 0
+
+    @overload
+    def __setattr__(self, name: str, value: int) -> None: ...
+    @overload
+    def __setattr__(self, name: str, value: str) -> None: ...
+    @overload
+    def __setattr__(self, name: str, value: object) -> Never: ...
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+def assign_union(value: Value) -> None:
+    WithFallback().x = value  # error: [invalid-assignment]
+
+individual: WritableX[int] = WithFallback()
+combined: WritableX[Value] = WithFallback()  # error: [invalid-assignment]
+static_assert(not is_subtype_of(WithFallback, WritableX[Value]))
+```
+
+The overload for `x` accepts `Any`, so assignment succeeds. Strict subtyping fails because the `int`
+overload applies only to `y`.
+
+```py
+class InstanceWithOverloadedSetAttr:
+    def __getattr__(self, attr: str) -> int:
+        return 1
+
+    @overload
+    def __setattr__(self, attr: Literal["x"], value: Any) -> None: ...
+    @overload
+    def __setattr__(self, attr: Literal["y"], value: int) -> None: ...
+    # error: [incompatible-method-override]
+    def __setattr__(self, attr: str, value: object) -> None: ...
+
+static_assert(is_assignable_to(InstanceWithOverloadedSetAttr, WritableX[int]))
+static_assert(not is_subtype_of(InstanceWithOverloadedSetAttr, WritableX[int]))
+```
+
+An inherited setter annotated with `Self` expects an instance of the subclass.
+
+```py
+class Parent:
+    def __getattr__(self, name: str) -> object:
+        return self
+
+    def __setattr__(self, name: str, value: Self) -> None: ...
+
+class Child(Parent): ...
+
+child: WritableX[Child] = Child()
+parent: WritableX[Parent] = Child()  # error: [invalid-assignment]
+static_assert(not is_subtype_of(Child, WritableX[Parent]))
+```
+
+A generic setter can choose a specialization for each write.
+
+```py
+class InstanceWithGenericSetAttr:
+    def __getattr__(self, attr: str) -> int:
+        return 1
+
+    def __setattr__[T](self, attr: str, value: T) -> None: ...
+
+static_assert(is_subtype_of(InstanceWithGenericSetAttr, WritableX[int]))
+```
+
+Overloads for `True` and `False` together accept every `bool`.
+
+```py
+class Flags:
+    def __getattr__(self, name: str) -> bool:
+        return True
+
+    @overload
+    def __setattr__(self, name: str, value: Literal[True]) -> None: ...
+    @overload
+    def __setattr__(self, name: str, value: Literal[False]) -> None: ...
+    def __setattr__(self, name: str, value: bool) -> None: ...
+
+def assign(value: bool) -> None:
+    Flags().x = value
+
+flags: WritableX[bool] = Flags()
+static_assert(is_subtype_of(Flags, WritableX[bool]))
+integers: WritableX[int] = Flags()  # error: [invalid-assignment]
+```
+
+Every expanded call must allow the write. Combining the return types of these two overloads would
+hide the fact that assigning `True` raises.
+
+```py
+class RejectsTrue:
+    def __getattr__(self, name: str) -> bool:
+        return False
+
+    @overload
+    def __setattr__(self, name: str, value: Literal[True]) -> Never: ...
+    @overload
+    def __setattr__(self, name: str, value: Literal[False]) -> None: ...
+    def __setattr__(self, name: str, value: bool) -> None: ...
+
+static_assert(is_subtype_of(RejectsTrue, WritableX[Literal[False]]))
+static_assert(not is_subtype_of(RejectsTrue, WritableX[bool]))
+```
+
+A variadic setter can accept both arguments through `*args`. When the annotation unpacks a tuple,
+its second element gives the accepted value type.
+
+```py
+class Variadic:
+    def __getattr__(self, name: str) -> object:
+        return 0
+
+    def __setattr__(self, *args: object) -> None: ...
+
+variadic: WritableX[Value] = Variadic()
+
+class Unpacked:
+    def __getattr__(self, name: str) -> object:
+        return 0
+
+    def __setattr__(self, *args: *tuple[str, int]) -> None: ...
+
+Unpacked().x = 1
+unpacked: WritableX[int] = Unpacked()
+static_assert(is_subtype_of(Unpacked, WritableX[int]))
+wrong_element: WritableX[str] = Unpacked()  # error: [invalid-assignment]
+```
+
 ## Writable `__class__` members
 
 A writable `__class__: type[object]` excludes proper subclasses of `object`: their inherited setter

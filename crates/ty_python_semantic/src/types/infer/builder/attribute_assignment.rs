@@ -9,7 +9,7 @@ use crate::types::attribute_write::{
     ExplicitAttributeWriteRequirement, FallbackAttributeWriteRequirement,
     InstanceAttributeWriteMember, ProtocolMemberWriteRequirement, attribute_setattr_member,
     attribute_write_requirement, descriptor_setter_domain, instance_attribute_write_is_blocked,
-    instance_setattr_dispatch, property_setter_returns_never,
+    instance_setattr_dispatch, property_setter_returns_never, setattr_returns_never,
 };
 use crate::types::call::{Bindings, CallArguments, CallDiagnosticOverride, CallError};
 use crate::types::class::FrozenDataclassDispatch;
@@ -590,8 +590,8 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
             object_ty,
             member,
             self.attribute,
-            &setattr_result,
             frozen_dataclass_dispatch,
+            setattr_returns_never(db, env, &setattr_result),
         );
 
         if assignment_blocked {
@@ -749,11 +749,7 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
                 let setattr_member = attribute_setattr_member(db, env, object_ty, None, None);
                 let (setattr_result, value_ty) =
                     self.infer_and_try_call_setattr(setattr_member, emit_diagnostics);
-                let setattr_returns_never = match &setattr_result {
-                    Ok(bindings) => bindings.return_type(db, env).is_never(),
-                    Err(error) => error.return_type(db, env).is_some_and(|ty| ty.is_never()),
-                };
-                if setattr_returns_never {
+                if setattr_returns_never(db, env, &setattr_result) {
                     if emit_diagnostics {
                         self.report(AssignmentAttributeWriteDiagnostic::TerminalSetAttr {
                             member_exists: false,

@@ -4978,6 +4978,27 @@ class Regular: ...
 Regular.whatever = 42  # error: [missing-attribute]
 ```
 
+## A metaclass setter returning an alias of `Never`
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Never
+
+type Blocked = Never
+
+class ReadOnly(type):
+    def __setattr__(cls, name: str, value: object) -> Blocked:
+        raise AttributeError(name)
+
+class C(metaclass=ReadOnly): ...
+
+C.x = 1  # error: [invalid-assignment]
+```
+
 ## Objects of all types have a `__class__` method
 
 The type of `x.__class__` is the same as `x`'s meta-type. `x.__class__` is always the same value as
