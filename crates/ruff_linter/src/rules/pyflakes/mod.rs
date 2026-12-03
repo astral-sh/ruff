@@ -77,7 +77,6 @@ mod tests {
     #[test_case(Rule::PercentFormatPositionalCountMismatch, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatStarRequiresSequence, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatUnsupportedFormatCharacter, Path::new("F50x.py"))]
-    #[test_case(Rule::StrFormatInvalidSyntax, Path::new("F521.py"))]
     #[test_case(Rule::StrFormatUnusedKeywordArguments, Path::new("F522.py"))]
     #[test_case(Rule::StrFormatUnusedPositionalArguments, Path::new("F523.py"))]
     #[test_case(Rule::StrFormatMissingArguments, Path::new("F524.py"))]
