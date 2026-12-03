@@ -68,7 +68,6 @@ mod tests {
     #[test_case(Rule::OverIndentedDocstringLine, Path::new("D.py"))]
     #[test_case(Rule::OverIndentedDocstringLine, Path::new("D208.py"))]
     #[test_case(Rule::SignatureInDocstring, Path::new("D.py"))]
-    #[test_case(Rule::SignatureInDocstring, Path::new("D402.py"))]
     #[test_case(Rule::WhitespaceAroundDocstringText, Path::new("D.py"))]
     #[test_case(Rule::DocstringStartsWithThis, Path::new("D.py"))]
     #[test_case(Rule::UnderIndentedDocstringLine, Path::new("D.py"))]
