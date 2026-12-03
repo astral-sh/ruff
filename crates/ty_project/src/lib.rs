@@ -585,6 +585,11 @@ impl Project {
                 }
             });
 
+        // A cancelled check unwinds before this point, so its retry can still start large files first.
+        if let ProjectFiles::Indexed(indexed) = &files {
+            indexed.mark_check_completed();
+        }
+
         tracing::debug!(
             "Checking all files took {:.3}s",
             check_start.elapsed().as_secs_f64(),
@@ -1092,16 +1097,20 @@ impl<'a> ProjectFiles<'a> {
         }
     }
 
-    /// Start larger files first when checking indexed files in parallel.
+    fn use_size_ordered_queue(&self) -> bool {
+        matches!(self, Self::Indexed(indexed) if !indexed.has_completed_check())
+            && rayon::current_num_threads() > 1
+    }
+
+    /// Start larger files first on the initial parallel check of an index.
     fn parallel_checks(&self, db: &dyn Db) -> impl ParallelIterator<Item = File> + use<> {
         let mut files: Vec<_> = self.into_iter().collect();
-        if !matches!(self, Self::Indexed(_)) || rayon::current_num_threads() == 1 {
+        if !self.use_size_ordered_queue() {
             return rayon::iter::Either::Left(files.into_par_iter());
         }
 
-        // A large file started late can leave most workers idle. Both the initial walk
-        // and incremental index updates scan sources for script tags, so their text is
-        // usually cached. Skip notebooks here just as the script tag scan does.
+        // A large file started late can leave most workers idle. Discovery scans ordinary
+        // sources for script tags, so their text is usually cached. Don't load notebooks just to sort.
         files.sort_by_cached_key(|&file| {
             db.unwind_if_revision_cancelled();
             let bytes = if ruff_db::source::is_notebook(db, file) {
