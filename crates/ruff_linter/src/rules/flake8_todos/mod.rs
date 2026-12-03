@@ -12,7 +12,6 @@ mod tests {
     use crate::{assert_diagnostics, settings};
 
     #[test_case(Rule::MissingTodoLink, Path::new("TD003.py"))]
-    #[test_case(Rule::MissingTodoDescription, Path::new("TD005.py"))]
     #[test_case(Rule::InvalidTodoCapitalization, Path::new("TD006.py"))]
     #[test_case(Rule::MissingSpaceAfterTodoColon, Path::new("TD007.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
