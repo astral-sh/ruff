@@ -830,7 +830,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         let Some(bound) = bound_typevar.typevar(db).upper_bound(db, env) else {
             return ControlFlow::Continue(true);
         };
-        let mut lower_bounds = SmallVec::<[(usize, Type<'db>); 4]>::new();
+        let mut lower_bounds = SmallVec::<[(AtomicConstraintId, Type<'db>); 4]>::new();
         let mut has_lower_inference = false;
         let mut has_symbolic_lower = false;
         // Inference or mixed lower bounds determine whether a solution is chosen, but validity
@@ -846,17 +846,17 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 has_lower_inference |= data.provenance() != ConstraintProvenance::VALIDITY;
                 has_symbolic_lower |=
                     any_over_type_expanding_aliases(db, env, lower, Type::is_type_var);
-                let source_order = self
-                    .source_orders
-                    .get_index_of(&source)
-                    .unwrap_or(usize::MAX);
-                lower_bounds.push((source_order, lower));
+                lower_bounds.push((source, lower));
             }
         }
         if !has_lower_inference || !has_symbolic_lower {
             return ControlFlow::Continue(true);
         }
-        lower_bounds.sort_by_key(|(source_order, _)| *source_order);
+        lower_bounds.sort_by_cached_key(|(source, _)| {
+            self.source_orders
+                .get_index_of(source)
+                .unwrap_or(usize::MAX)
+        });
         let lower = UnionType::from_elements(db, env, lower_bounds.into_iter().map(|(_, ty)| ty));
         // Normalization can remove all type variables, as in `S | object`.
         if !any_over_type_expanding_aliases(db, env, lower, Type::is_type_var) {
