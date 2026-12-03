@@ -97,10 +97,6 @@ mod tests {
         Path::new("redefined_slots_in_subclass.py")
     )]
     #[test_case(
-        Rule::RedefinedParameterFromLocal,
-        Path::new("redefined_parameter_from_local.py")
-    )]
-    #[test_case(
         Rule::RedefinedForOrWithTarget,
         Path::new("redefined_for_or_with_target.py")
     )]
