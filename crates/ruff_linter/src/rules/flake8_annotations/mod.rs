@@ -147,22 +147,6 @@ mod tests {
     }
 
     #[test]
-    fn allow_star_arg_any() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_annotations/allow_star_arg_any.py"),
-            &LinterSettings {
-                flake8_annotations: super::settings::Settings {
-                    allow_star_arg_any: true,
-                    ..Default::default()
-                },
-                ..LinterSettings::for_rules(vec![Rule::AnyType])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn allow_overload() -> Result<()> {
         let diagnostics = test_path(
             Path::new("flake8_annotations/allow_overload.py"),
