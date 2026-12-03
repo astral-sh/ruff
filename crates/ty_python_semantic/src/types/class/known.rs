@@ -23,14 +23,10 @@ use std::{
 use ty_module_resolver::{ImportingFile, KnownModule, file_to_module};
 use ty_python_core::{SemanticIndex, Truthiness, scope::NodeWithScopeKind};
 
-/// Classes that ty recognizes by name, such as `builtins.int` and `typing.Iterable`.
+/// Classes that ty recognizes by name, such as `builtins.int` or `typing.Iterable`.
 ///
-/// Each variant documents the fully qualified name that ty looks up. Variants are
-/// grouped by module, using the newest supported Python version when the module varies.
-///
-/// Feel free to expand this enum if you ever find yourself using the same class in multiple
-/// places.
-/// Note: good candidates are any classes in `[ty_module_resolver::module::KnownModule]`
+/// Each variant documents the class's fully qualified name. The classes are
+/// grouped by module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize)]
 #[cfg_attr(test, derive(strum_macros::EnumIter))]
 pub enum KnownClass {
