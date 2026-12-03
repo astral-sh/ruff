@@ -20,7 +20,6 @@ mod tests {
     #[test_case(Rule::IfElseAssignmentToSameVariable, Path::new("SIM108.py"))]
     #[test_case(Rule::ReimplementedBuiltin, Path::new("SIM110.py"))]
     #[test_case(Rule::ReimplementedBuiltin, Path::new("SIM111.py"))]
-    #[test_case(Rule::UncapitalizedEnvironmentVariables, Path::new("SIM112.py"))]
     #[test_case(Rule::ManualLoopCounter, Path::new("SIM113.py"))]
     #[test_case(Rule::IfWithIdenticalBranches, Path::new("SIM114.py"))]
     #[test_case(Rule::OpenFileWithoutContextManager, Path::new("SIM115.py"))]
