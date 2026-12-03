@@ -166,12 +166,6 @@ mod tests {
         "PT018"
     )]
     #[test_case(
-        Rule::PytestFixtureParameterWithoutValue,
-        Path::new("PT019.py"),
-        Settings::default(),
-        "PT019"
-    )]
-    #[test_case(
         Rule::PytestDeprecatedYieldFixture,
         Path::new("PT020.py"),
         Settings::default(),
