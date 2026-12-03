@@ -4652,7 +4652,7 @@ impl<'db> CallableBinding<'db> {
                             // `typing.Self` / `type[typing.Self]`
                             let parameter =
                                 &overload.signature.parameters()[matched_parameter.index];
-                            let raw_parameter_type = parameter.annotated_type();
+                            let raw_parameter_type = matched_parameter.declared_type(parameter);
                             let parameter_type = raw_parameter_type.apply_optional_specialization(
                                 db,
                                 overload.merged_specialization(db),
@@ -6073,9 +6073,7 @@ impl<'db> ArgumentRelation<'db> {
             argument_index,
             adjusted_argument_index,
             matched_parameter,
-            declared_type: matched_parameter
-                .expected_type
-                .unwrap_or_else(|| parameter.annotated_type()),
+            declared_type: matched_parameter.declared_type(parameter),
             argument_type,
             has_starred_annotation: parameter.has_starred_annotation(),
         }
@@ -7299,8 +7297,7 @@ impl<'db> CallInference<'_, 'db> {
             for (i, param) in matched.iter().enumerate() {
                 let parameter = &self.signature.parameters()[param.index];
                 let formal = param
-                    .expected_type
-                    .unwrap_or_else(|| parameter.annotated_type())
+                    .declared_type(parameter)
                     .expand_top_level_aliases(db, env);
                 let Some(union) = formal.as_union() else {
                     continue;
@@ -8960,6 +8957,14 @@ pub struct MatchedParameter<'db> {
     provenance: InvalidArgumentTypeProvenance<'db>,
 }
 
+impl<'db> MatchedParameter<'db> {
+    /// An unpacked variadic parameter can specify a different type for each position.
+    fn declared_type(self, parameter: &Parameter<'db>) -> Type<'db> {
+        self.expected_type
+            .unwrap_or_else(|| parameter.annotated_type())
+    }
+}
+
 impl<'db> MatchedArgument<'db> {
     /// Returns an iterator over the matched parameters.
     fn iter(&self) -> impl Iterator<Item = MatchedParameter<'db>> + '_ {
@@ -9892,8 +9897,7 @@ impl<'db> Binding<'db> {
                     return false;
                 };
                 let formal = param
-                    .expected_type
-                    .unwrap_or_else(|| parameter.annotated_type())
+                    .declared_type(parameter)
                     .expand_top_level_aliases(db, env);
                 let members = actual
                     .as_union()
