@@ -85,8 +85,8 @@ pub(super) struct SolutionWalker<'db, 'budget> {
     /// since derived bounds can obscure the original evidence.
     original_node: NodeId,
     inferable: TypeVarSet<'db>,
-    /// The caller needs a specialization for these variables. A captured signature can
-    /// instead keep its own typevars bound in the result.
+    /// Start each path's capture search here. `inferable` also includes typevars
+    /// captured on other paths.
     requested_typevars: TypeVarSet<'db>,
     context: SolutionContext<'budget, 'db>,
     /// Number of valid candidates still needed, if the caller can stop early.
@@ -1363,9 +1363,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             if is_preservable_typevar(peer) {
                 try_family_solution = true;
             } else if peer.is_inferable(db, self.inferable) {
-                if bound_typevar.is_inferable(db, self.requested_typevars)
-                    || !bound_typevar.can_specialize_typevar(db, env, peer)
-                {
+                if !bound_typevar.can_specialize_typevar(db, env, peer) {
                     try_family_solution = false;
                     break;
                 }
