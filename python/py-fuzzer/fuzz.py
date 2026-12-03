@@ -97,7 +97,7 @@ class Success:
     elapsed_seconds: float
 
 
-class Failure(enum.Enum):
+class Failure(enum.StrEnum):
     ERROR = "error"
     TIMEOUT = "timeout"
 
@@ -253,27 +253,33 @@ class ReportKind(enum.Enum):
 
 
 @dataclass(slots=True, kw_only=True, frozen=True)
+class TimeoutInfo:
+    """The baseline runtime and, if the test build was retried, its retry cutoff."""
+
+    baseline_seconds: float
+    retry_seconds: float | None
+
+
+@dataclass(slots=True, kw_only=True, frozen=True)
 class DetectedFailure:
-    """A failure on the test build and the baseline's elapsed time, if recorded."""
+    """A failure on the test build with any recorded baseline runtime and retry cutoff."""
 
     kind: Failure
-    baseline_seconds: float | None
+    timeout_info: TimeoutInfo | None
 
     @classmethod
-    def read(cls, path: Path) -> DetectedFailure | None:
-        """Read a JSON failure record, returning `None` if the file does not exist."""
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return None
+    def read(cls, path: Path) -> DetectedFailure:
+        """Read the original failure from the JSON file written by `--save-failures`."""
+        data = json.loads(path.read_text(encoding="utf-8"))
+        timeout_info = data["timeout_info"]
         return cls(
-            kind=Failure(data["kind"]), baseline_seconds=data["baseline_seconds"]
+            kind=Failure(data["kind"]),
+            timeout_info=None if timeout_info is None else TimeoutInfo(**timeout_info),
         )
 
     def write(self, path: Path) -> None:
-        """Save the failure kind and baseline duration as JSON."""
-        data = {"kind": self.kind.value, "baseline_seconds": self.baseline_seconds}
-        path.write_text(json.dumps(data), encoding="utf-8")
+        """Save the failure record as JSON for a later minimization run."""
+        path.write_text(json.dumps(dataclasses.asdict(self)), encoding="utf-8")
 
     def describe(self, executable: Executable) -> str:
         """Format the recorded failure as Markdown.
@@ -284,14 +290,17 @@ class DetectedFailure:
             tool_name = "Ruff" if executable is Executable.RUFF else "ty"
             # Runs that check a single build, such as the daily Ruff job,
             # have no baseline duration to report.
-            if self.baseline_seconds is None:
+            if self.timeout_info is None:
                 return f"{tool_name} **timed out** on this seed ({CHECK_TIMEOUT_SECONDS} s cutoff)."
-            cutoff = self.baseline_seconds * TIMEOUT_RETRY_FACTOR
+            cutoff = (
+                f"{self.timeout_info.retry_seconds:.3f} s ({TIMEOUT_RETRY_FACTOR} times the baseline runtime)"
+                if self.timeout_info.retry_seconds is not None
+                else f"{CHECK_TIMEOUT_SECONDS} s"
+            )
             return (
                 f"{tool_name} **timed out** on the original input. "
-                f"The baseline build completed in {self.baseline_seconds:.3f} s. "
-                f"The test build failed to finish within {cutoff:.3f} s "
-                f"({TIMEOUT_RETRY_FACTOR} times the baseline runtime)."
+                f"The baseline build completed in {self.timeout_info.baseline_seconds:.3f} s. "
+                f"The test build failed to finish within {cutoff}."
             )
         if executable is Executable.TY:
             return "ty **panicked or overflowed** on this seed."
@@ -300,14 +309,11 @@ class DetectedFailure:
 
 @dataclass(slots=True, kw_only=True, frozen=True)
 class Bug:
-    """A bug reproducer, its minimization status, and the original input's failure.
-
-    Older saved inputs may have no recorded failure.
-    """
+    """A bug reproducer, its minimization status, and the original input's failure."""
 
     source: str
     minimization_succeeded: bool
-    failure: DetectedFailure | None
+    failure: DetectedFailure
 
 
 @dataclass(slots=True, frozen=True)
@@ -360,12 +366,14 @@ class FuzzResult:
 
 
 def find_reportable_failure(code: str, args: ResolvedCliArgs) -> DetectedFailure | None:
-    """Check the input on the test build and return any failure.
+    """Check the input on the test build and return any reportable failure.
 
     If a baseline is configured, only report failures on inputs it passes.
-    If the test build times out on such an input, retry it with a cutoff of
-    1.5 times the baseline runtime and use the outcome of the retry. This
-    filters out small slowdowns that happen to cross the initial cutoff.
+    To filter out small slowdowns that cross the initial cutoff, allow the
+    test build at least 1.5 times the baseline runtime. If the initial
+    cutoff already allows that much time, report the timeout immediately.
+    Otherwise, retry with the longer cutoff and return any failure from
+    the retry.
     """
     test = check_code(
         code, executable=args.executable, executable_path=args.test_executable_path
@@ -374,7 +382,7 @@ def find_reportable_failure(code: str, args: ResolvedCliArgs) -> DetectedFailure
         return None
 
     if args.baseline_executable_path is None:
-        return DetectedFailure(kind=test, baseline_seconds=None)
+        return DetectedFailure(kind=test, timeout_info=None)
 
     baseline = check_code(
         code, executable=args.executable, executable_path=args.baseline_executable_path
@@ -382,17 +390,31 @@ def find_reportable_failure(code: str, args: ResolvedCliArgs) -> DetectedFailure
     if isinstance(baseline, Failure):
         return None
 
-    if test is Failure.TIMEOUT:
-        test = check_code(
+    if test is Failure.ERROR:
+        return DetectedFailure(kind=test, timeout_info=None)
+
+    retry_seconds: float | None
+    retry_seconds = baseline.elapsed_seconds * TIMEOUT_RETRY_FACTOR
+    if retry_seconds > CHECK_TIMEOUT_SECONDS:
+        retry = check_code(
             code,
             executable=args.executable,
             executable_path=args.test_executable_path,
-            timeout_seconds=baseline.elapsed_seconds * TIMEOUT_RETRY_FACTOR,
+            timeout_seconds=retry_seconds,
         )
-        if isinstance(test, Success):
+        if isinstance(retry, Success):
             return None
+        if retry is Failure.ERROR:
+            return DetectedFailure(kind=retry, timeout_info=None)
+    else:
+        retry_seconds = None
 
-    return DetectedFailure(kind=test, baseline_seconds=baseline.elapsed_seconds)
+    return DetectedFailure(
+        kind=Failure.TIMEOUT,
+        timeout_info=TimeoutInfo(
+            baseline_seconds=baseline.elapsed_seconds, retry_seconds=retry_seconds
+        ),
+    )
 
 
 def fuzz_code(
@@ -418,11 +440,12 @@ def fuzz_code(
         return None
 
     bug = None
+    # With `--minimize-failures`, reuse the failure recorded in <seed>.json.
+    # A fresh check here could drop the original input from the report if
+    # an intermittent failure no longer reproduces.
     if not args.minimize_failures:
         failure = find_reportable_failure(code, args)
-    # Saved inputs already failed during detection. Keep the original source in
-    # the report if an intermittent failure stops reproducing during minimization.
-    if args.minimize_failures or failure is not None:
+    if failure is not None:
         if args.output_format is OutputFormat.GITHUB and not args.minimize_failures:
             print(
                 f"::error::{args.executable} fuzzing failed on seed {seed}", flush=True
@@ -430,7 +453,6 @@ def fuzz_code(
         bug = Bug(source=code, minimization_succeeded=False, failure=failure)
         if args.save_failures is None:
             return minimize_failure(seed, bug, args, deadline, cancelled)
-        assert failure is not None
         failure.write(args.save_failures / f"{seed}.json")
         (args.save_failures / f"{seed}.py").write_text(code, encoding="utf-8")
 
@@ -576,7 +598,7 @@ class RenderableReproducer:
     seed: Seed
     bug: Bug
     fence: str
-    failure_description: str | None
+    failure_description: str
 
 
 def render_issue_body(
@@ -665,7 +687,6 @@ def render_github_report(
     # issue body fills up.
     for result in sorted(bugs, key=operator.attrgetter("seed")):
         assert result.maybe_bug is not None
-        failure = result.maybe_bug.failure
         longest_fence = max(
             (len(run) for run in re.findall(r"`+", result.maybe_bug.source)), default=0
         )
@@ -673,9 +694,7 @@ def render_github_report(
             seed=result.seed,
             bug=result.maybe_bug,
             fence="`" * max(3, longest_fence + 1),
-            failure_description=(
-                failure.describe(result.executable) if failure is not None else None
-            ),
+            failure_description=result.maybe_bug.failure.describe(result.executable),
         )
         candidate = render([*reproducers, renderable], omitted=True)
         if len(candidate.encode("utf-8")) <= MAX_GITHUB_ISSUE_BODY_BYTES:
@@ -918,9 +937,10 @@ def parse_args() -> ResolvedCliArgs:
         action="store_true",
         help=(
             "Only report failures on inputs that pass on the baseline build "
-            "(see `--baseline-executable`). Report a timeout only if the test build "
-            f"times out at {CHECK_TIMEOUT_SECONDS} seconds and again with a cutoff "
-            f"of {TIMEOUT_RETRY_FACTOR} times the baseline runtime."
+            "(see `--baseline-executable`). If the test build times out after "
+            f"{CHECK_TIMEOUT_SECONDS} seconds and {TIMEOUT_RETRY_FACTOR} times "
+            "the baseline runtime is longer, retry with that longer cutoff "
+            "and report only failures from the retry."
         ),
     )
     parser.add_argument(
