@@ -44,7 +44,8 @@ use crate::types::known_instance::DeprecatedInstance;
 use crate::types::member::{ClassBodyDeclaration, Member, inherited_class_body_declaration};
 use crate::types::mro::{Mro, StaticMroError};
 use crate::types::relation::{
-    DisjointnessChecker, HasRelationToVisitor, IsDisjointVisitor, TypeRelation, TypeRelationChecker,
+    DisjointnessChecker, HasRelationToVisitor, IsDisjointVisitor, TypeRelation,
+    TypeRelationChecker, TypeVarEvaluation,
 };
 use crate::types::signatures::{
     CallableSignature, Parameter, Parameters, Signature, SignatureRelationVisitor,
@@ -2678,6 +2679,19 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 .relation_bases(db, target.class_literal(db))
                 .any(|base| base == ClassBase::Class(target) || unknown_base_matches(base));
             return self.when(found);
+        };
+
+        // Capture before walking the MRO so inherited uses of the same parameter agree.
+        // For example, `class Diagonal[T](dict[T, T])` has one unknown type, not two.
+        let source = if let TypeVarEvaluation::LazyForArgument(nonce) = self.typevar_evaluation
+            && let ClassType::Generic(alias) = source
+        {
+            let specialization = alias
+                .specialization(db)
+                .capture_materialization(db, self.env, nonce);
+            ClassType::Generic(GenericAlias::new(db, alias.origin(db), specialization))
+        } else {
+            source
         };
 
         let origin = target_alias.origin(db);

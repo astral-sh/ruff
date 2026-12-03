@@ -69,6 +69,7 @@ use crate::types::known_instance::{
     FieldInstance, InternedConstraintSetSolution, MethodWrapper, MethodWrapperKind,
 };
 use crate::types::protocol_class::has_all_protocol_members_defined;
+use crate::types::relation::narrowed_arguments_are_incompatible;
 use crate::types::signatures::{
     CallableSignature, Parameter, ParameterDisplayName, ParameterKind, Parameters, ParametersKind,
     PartialApplication,
@@ -6017,6 +6018,9 @@ struct ArgumentTypeChecker<'a, 'db> {
 
     inferable_typevars: TypeVarSet<'db>,
 
+    /// Check these together so independent narrowings cannot silently choose the same type.
+    narrowed_arguments: Vec<(Option<usize>, Type<'db>, Type<'db>)>,
+
     /// Type arguments inferred before argument validation begins.
     inference: Option<TypeVarInference<'db>>,
 
@@ -6161,6 +6165,7 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
             argument_matches,
             parameter_tys,
             parameter_ty_builders: Vec::new(),
+            narrowed_arguments: Vec::new(),
             call_expression_tcx,
             return_ty,
             errors,
@@ -8413,7 +8418,7 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
                 .validate(db, argument_type)
         };
 
-        let incompatible = || {
+        let mut incompatible = || {
             let vars = self.inferable_typevars;
             if argument_type
                 .when_assignable_to_owned(db, self.env, expected_ty, vars)
@@ -8421,13 +8426,25 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
             {
                 return Some((expected_ty, argument_type, false));
             }
+            if expected_ty == declared_type {
+                return None;
+            }
+            // A single specialization of the original parameter may fail for a whole
+            // family of types even though every member supplies a valid specialization.
+            if relation.argument_type.has_top_materialization(db, self.env) {
+                self.narrowed_arguments.push((
+                    adjusted_argument_index,
+                    declared_type,
+                    relation.argument_type,
+                ));
+                return None;
+            }
             // A diagnostic specialization can replace a type variable with Unknown.
             // Preserve failures that this fallback would otherwise hide.
-            if expected_ty != declared_type
-                && self
-                    .inference?
-                    .solutions(db)
-                    .rejects_argument(declared_type, relation.argument_type)
+            if self
+                .inference?
+                .solutions(db)
+                .rejects_argument(declared_type, relation.argument_type)
             {
                 return Some((declared_type, relation.argument_type, true));
             }
@@ -8650,6 +8667,43 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
                     }
                 }
             }
+        }
+
+        // Only reconsider a successful match when another narrowed argument must agree
+        // with it. In particular, normal inference can accept different members of a union
+        // with different specializations.
+        let nonces = TypeVarNonceGenerator::default();
+        let names = match self.narrowed_arguments.as_slice() {
+            [] => return,
+            [(_, formal, actual)] => {
+                if !self.inference.is_some_and(|inference| {
+                    inference
+                        .solutions(self.db)
+                        .rejects_argument(*formal, *actual)
+                }) {
+                    return;
+                }
+                Vec::new()
+            }
+            _ => self.arguments.materialization_nonces(&nonces),
+        };
+        let arguments = self
+            .narrowed_arguments
+            .iter()
+            .map(|&(index, formal, actual)| {
+                let nonce = index
+                    .and_then(|i| names.get(i).copied().flatten())
+                    .unwrap_or_else(|| nonces.next());
+                (formal, actual, nonce)
+            });
+        if narrowed_arguments_are_incompatible(
+            self.db,
+            self.env,
+            constraints,
+            self.inferable_typevars,
+            arguments,
+        ) {
+            self.errors.push(BindingError::ConflictingMaterializations);
         }
     }
 
@@ -11140,6 +11194,7 @@ pub(crate) struct SpecializationErrorContext<'db> {
 
 #[derive(Clone, Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) enum BindingError<'db> {
+    ConflictingMaterializations,
     /// The type of an argument is not assignable to the annotated type of its corresponding
     /// parameter.
     InvalidArgumentType {
@@ -11259,6 +11314,7 @@ impl BindingError<'_> {
         matches!(
             self,
             Self::InvalidArgumentType { .. }
+                | Self::ConflictingMaterializations
                 | Self::InvalidKeyType { .. }
                 | Self::UnknownArgument { .. }
                 | Self::UnknownKeywordVariadicArgument { .. }
@@ -11317,7 +11373,8 @@ impl BindingError<'_> {
                 remap(first_excess_argument_index);
             }
 
-            BindingError::CalledTopCallable(..)
+            BindingError::ConflictingMaterializations
+            | BindingError::CalledTopCallable(..)
             | BindingError::InternalCallError(..)
             | BindingError::InvalidDataclassApplication(..)
             | BindingError::InvalidDataclassArgument(..)
@@ -11434,6 +11491,7 @@ impl<'db> BindingError<'db> {
 
             // Matching errors: the overload doesn't apply to these arguments
             Self::InvalidArgumentType { .. }
+            | Self::ConflictingMaterializations
             | Self::InvalidKeyType { .. }
             | Self::MissingArguments { .. }
             | Self::UnknownArgument { .. }
@@ -11465,6 +11523,21 @@ impl<'db> BindingError<'db> {
         };
 
         match self {
+            Self::ConflictingMaterializations => {
+                let Some(builder) =
+                    context.report_lint(&INVALID_ARGUMENT_TYPE, context.get_range(node, None))
+                else {
+                    return;
+                };
+                let mut diag =
+                    builder.into_diagnostic("Cannot infer compatible type arguments for this call");
+                diag.set_primary_annotation_message(
+                    "No single specialization works for these narrowed values",
+                );
+                if let Some(compound_diag) = compound_diag {
+                    compound_diag.add_context(db, env, &mut diag);
+                }
+            }
             Self::InvalidArgumentType {
                 parameter,
                 argument_index,

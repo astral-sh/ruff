@@ -10,8 +10,8 @@ use crate::place::{DefinedPlace, Place};
 use crate::types::callable::CallableTypeKind;
 use crate::types::constraints::projection::ProjectionError;
 use crate::types::constraints::{
-    ConstraintProvenance, ConstraintSetBuilder, Construction, IteratorConstraintsExtension,
-    OptionConstraintsExtension, OwnedConstraintSet,
+    ConstraintProvenance, ConstraintSetBuilder, Construction, ConstructionBudget,
+    IteratorConstraintsExtension, OptionConstraintsExtension, OwnedConstraintSet,
 };
 use crate::types::cyclic::{HasIdentity, PairVisitor, TypeIdentity};
 use crate::types::enums::is_single_member_enum;
@@ -21,7 +21,7 @@ use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::signatures::SignatureRelationVisitor;
 use crate::types::tuple::TupleType;
 use crate::types::typed_dict::TypedDictType;
-use crate::types::typevar::{BoundTypeVarInstance, TypeVarDomain};
+use crate::types::typevar::{BoundTypeVarInstance, TypeVarDomain, TypeVarNonce};
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
     ApplyTypeMappingVisitor, CallableType, ClassBase, ClassLiteral, ClassType, CycleDetector,
@@ -244,15 +244,49 @@ pub(crate) enum TypeVarEvaluation {
     /// Derive constraints from existing bounds, preserving exclusions on source typevars
     /// and the identities of captured binders already in scope.
     LazyForSolver,
+
+    /// Check narrowed arguments together. Each argument gets its own fixed type variables
+    /// for the unknown invariant parameters of a top materialization.
+    LazyForArgument(TypeVarNonce),
 }
 
 impl TypeVarEvaluation {
     pub(super) const fn is_lazy(self) -> bool {
         matches!(
             self,
-            Self::Lazy | Self::LazyWithEagerBounds | Self::LazyForSolver
+            Self::Lazy | Self::LazyWithEagerBounds | Self::LazyForSolver | Self::LazyForArgument(_)
         )
     }
+}
+
+/// Each narrowed argument can supply its own invariant type parameters. Check that one
+/// specialization of the callable works for all the arguments together. The fresh variables
+/// are local to this check and must never appear in the inferred return type.
+pub(super) fn narrowed_arguments_are_incompatible<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    constraints: &ConstraintSetBuilder<'db>,
+    inferable: TypeVarSet<'db>,
+    arguments: impl Iterator<Item = (Type<'db>, Type<'db>, TypeVarNonce)>,
+) -> bool {
+    let budget = ConstructionBudget::default();
+    let build = constraints.with_budget(&budget);
+    let combined = arguments.when_all(db, build, |(formal, actual, nonce)| {
+        actual.has_relation_to_with_typevar_evaluation(
+            db,
+            env,
+            formal,
+            build,
+            inferable,
+            TypeRelation::Assignability,
+            TypeVarEvaluation::LazyForArgument(nonce),
+            ConstraintProvenance::INFERRED,
+        )
+    });
+    matches!(
+        combined.try_solution_count_up_to(db, env, inferable, 1, &budget),
+        Ok(Some(0))
+    )
 }
 
 impl<'db> UnionType<'db> {
@@ -701,6 +735,32 @@ impl<'db> Type<'db> {
         }
 
         is_constraint_set_subtype_of_impl(db, TypePair::new(db, env.program(db), self, target))
+    }
+
+    /// Whether a nominal argument or one of its alternatives represents a family of
+    /// specializations after narrowing.
+    pub(super) fn has_top_materialization(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> bool {
+        let is_top = |ty: Type<'db>| {
+            ty.as_nominal_instance()
+                .filter(|instance| !instance.is_exact_tuple())
+                .and_then(|instance| instance.class(db, env).into_generic_alias())
+                .is_some_and(|alias| {
+                    alias.specialization(db).materialization_kind(db)
+                        == Some(MaterializationKind::Top)
+                })
+        };
+        let narrowed = |ty: Type<'db>| match ty.resolve_type_alias(db) {
+            Type::Intersection(intersection) => intersection.iter_positive(db).any(is_top),
+            ty => is_top(ty),
+        };
+        match self.expand_top_level_aliases(db, env) {
+            Type::Union(union) => union.elements(db).iter().copied().any(narrowed),
+            ty => narrowed(ty),
+        }
     }
 
     pub(super) fn when_assignable_to<'c>(

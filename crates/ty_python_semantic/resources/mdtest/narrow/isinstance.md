@@ -1501,6 +1501,74 @@ def concatenate(prefix: list[int], xs: OpenItem):
         reveal_type(prefix + xs)  # revealed: list[Unknown | int]
 ```
 
+Every narrowed list has some element type. Making the parameter optional, accepting a base class, or
+spelling out the implicit `object` bound preserves that match.
+
+```py
+from collections.abc import MutableSequence
+from typing import overload
+
+@overload
+def optional[T](xs: list[T] | None) -> int: ...
+@overload
+def optional(xs: object) -> int | str: ...
+def optional(xs: object) -> int | str:
+    return 0 if xs is None or isinstance(xs, list) else "other"
+
+def mutable[T](xs: MutableSequence[T]) -> None: ...
+def bounded[T: object](xs: list[T]) -> None: ...
+def _(xs: OpenItem):
+    if isinstance(xs, list):
+        reveal_type(optional(xs))  # revealed: int
+        mutable(xs)
+        bounded(xs)
+```
+
+A single list can supply its own element type even when narrowing retains a union.
+
+```py
+def accept[T](xs: list[T]) -> None: ...
+def _(xs: OpenItem | list[str]):
+    if isinstance(xs, list):
+        accept(xs)
+```
+
+Narrowing can also retain an upper bound on the element type. Every list in
+`Top[list[Unknown & int]]` has an element type that satisfies the bound.
+
+```py
+from collections.abc import Iterable
+
+def integers[T: int](xs: list[T] | None) -> None: ...
+def _(xs: Iterable[int]):
+    if isinstance(xs, list):
+        integers(xs)
+```
+
+Concatenation also accepts a narrowed subclass of `list`.
+
+```py
+class MyList[T](list[T]): ...
+
+def _(prefix: list[int], xs: OpenItem):
+    if isinstance(xs, MyList):
+        reveal_type(prefix + xs)  # revealed: list[Unknown | int]
+```
+
+A subclass can use the same type parameter twice in a base class. An arbitrary dictionary need not
+have matching key and value types.
+
+```py
+class Diagonal[T](dict[T, T]): ...
+
+def diagonal[T](xs: dict[T, T] | None) -> None: ...
+def _(xs: object):
+    if isinstance(xs, Diagonal):
+        diagonal(xs)
+    if isinstance(xs, dict):
+        diagonal(xs)  # error: [invalid-argument-type]
+```
+
 Another argument can still require a particular element type. Appending an integer is unsafe because
 the narrowed list might contain only strings.
 
@@ -1511,6 +1579,32 @@ def append[T](xs: list[T], value: T) -> None:
 def _(xs: OpenItem):
     if isinstance(xs, list):
         append(xs, 1)  # error: [invalid-argument-type]
+```
+
+Two independently narrowed lists can have different element types. Extending one with the other
+requires a single element type that works for both.
+
+```py
+def extend[T](xs: list[T], ys: list[T]) -> None:
+    xs.extend(ys)
+
+def _(xs: object, ys: object):
+    if isinstance(xs, list) and isinstance(ys, list):
+        extend(xs, xs)  # ok
+        extend(xs, ys)  # error: [invalid-argument-type] "Cannot infer compatible type arguments"
+```
+
+Checking the unknown key type of a mapping preserves its known value type.
+
+```py
+from collections.abc import Mapping
+
+def first_value[K, V](mapping: Mapping[K, V]) -> V:
+    return next(iter(mapping.values()))
+
+def _(value: object):
+    if isinstance(value, Mapping):
+        reveal_type(first_value(value))  # revealed: object
 ```
 
 #### Exhaustiveness checking

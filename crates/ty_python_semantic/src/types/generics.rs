@@ -31,7 +31,7 @@ use crate::types::tuple::{
 use crate::types::type_alias::walk_type_alias_arguments;
 use crate::types::typevar::{
     BoundTypeVarIdentity, TypeVarConstraints, TypeVarDomain, TypeVarIdentity, TypeVarInstance,
-    TypeVarSet,
+    TypeVarNonce, TypeVarSet,
 };
 use crate::types::variance::VarianceInferable;
 use crate::types::visitor::{
@@ -1312,6 +1312,43 @@ impl<'db> Specialization<'db> {
         }
 
         mapped_types.map_or(Cow::Borrowed(types), Cow::Owned)
+    }
+
+    /// Represent one arbitrary member of a top materialization. For example, a value of
+    /// `Top[list[Unknown & int]]` is a `list[S]` for some fixed `S` bounded by `int`.
+    pub(super) fn capture_materialization(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        nonce: TypeVarNonce,
+    ) -> Self {
+        if self.materialization_kind(db) != Some(MaterializationKind::Top) {
+            return self;
+        }
+        let types = self.map_types(db, |_, parameter, ty| {
+            let upper = ty.top_materialization(db, env);
+            if upper == ty.bottom_materialization(db, env) {
+                return ty;
+            }
+            let captured = BoundTypeVarInstance::new(
+                db,
+                parameter.variable.typevar(db),
+                BindingContext::Synthetic(env.program(db)),
+                None,
+                nonce,
+            )
+            .map_bound_or_constraints(db, |declared| {
+                declared.or(Some(TypeVarBoundOrConstraints::UpperBound(upper)))
+            });
+            Type::TypeVar(captured)
+        });
+        Self::new(
+            db,
+            self.generic_context(db),
+            types,
+            None,
+            self.tuple_inner(db),
+        )
     }
 
     /// Intersects gradual type arguments with their type parameters' upper bounds.
@@ -2876,7 +2913,7 @@ pub(crate) enum TypeVarInferenceFallback<'db> {
     TypeVarTuple,
     /// Parameter and argument types that failed even when solved independently.
     /// Keep types rather than argument indices so calls can share the inference result.
-    Unsatisfiable(Box<[(Type<'db>, Type<'db>)]>),
+    Unsatisfiable(Box<FxOrderSet<(Type<'db>, Type<'db>)>>),
     BudgetExceeded,
 }
 
@@ -3114,7 +3151,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         ) -> Option<PathBoundSolution<'db>>,
     ) -> TypeVarInference<'db> {
         let db = self.db;
-        let mut rejected = Vec::new();
+        let mut rejected = FxOrderSet::default();
         for (formal, actual) in argument_relations {
             // Once a relation exceeds the budget, later arguments can't restore the mapping.
             if matches!(self.types, LegacyTypeMappings::BudgetExceeded) {
@@ -3128,9 +3165,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
             let analysis = self.analyze_constraint_set(when);
             if matches!(&analysis, ConstraintSetAnalysis::Unsatisfiable(failures) if failures.is_empty())
             {
-                if !self.accepts_each_materialization(formal, actual) {
-                    rejected.push((formal, actual));
-                }
+                rejected.insert((formal, actual));
                 let Type::Union(actual_union) = actual.resolve_type_alias(db) else {
                     continue;
                 };
@@ -3156,37 +3191,10 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         }
 
         let inference = self.compatibility_inference_with(
-            TypeVarInferenceFallback::Unsatisfiable(rejected.into_boxed_slice()),
+            TypeVarInferenceFallback::Unsatisfiable(Box::new(rejected)),
             &mut choose,
         );
         self.finish_inference(inference, SolutionBudget::default())
-    }
-
-    /// For `list[T]`, every list supplies its own `T`. Requiring one fixed `T` for all
-    /// of `Top[list[Unknown]]` would reject even list concatenation after an `isinstance`
-    /// check. Other arguments can still fix `T`, so we always check the specialized type.
-    fn accepts_each_materialization(&self, formal: Type<'db>, actual: Type<'db>) -> bool {
-        let db = self.db;
-        let Some((class, specialization)) = formal.class_specialization(db, self.env) else {
-            return false;
-        };
-        let is_top = |ty: Type<'db>| {
-            ty.specialization_of(db, self.env, class)
-                .and_then(|s| s.materialization_kind(db))
-                == Some(MaterializationKind::Top)
-        };
-        let materialized = match actual.resolve_type_alias(db) {
-            Type::Intersection(intersection) => intersection.iter_positive(db).any(is_top),
-            ty => is_top(ty),
-        };
-        materialized
-            && specialization.types(db).iter().all(|ty| {
-                ty.as_typevar().is_some_and(|var| {
-                    var.is_inferable(db, self.inferable)
-                        && var.typevar(db).bound_or_constraints(db, self.env).is_none()
-                })
-            })
-            && specialization.types(db).iter().all_unique()
     }
 
     /// Builds a recovery mapping from the already accumulated per-relation solutions. This must

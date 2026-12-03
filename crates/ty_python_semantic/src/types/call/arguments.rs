@@ -17,6 +17,7 @@ use crate::types::type_expansion::expand_elements;
 use crate::types::typed_dict::{
     TypedDictOpenness, UnpackedTypedDictKey, extract_unpacked_typed_dict_from_value_type,
 };
+use crate::types::typevar::{TypeVarNonce, TypeVarNonceGenerator};
 use crate::types::{Parameter, Type, TypeContext, UnionType, expand_type};
 
 /// Maximum total number of expanded argument type combinations across all arguments
@@ -45,6 +46,7 @@ pub(crate) enum Argument<'a> {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CallArguments<'a, 'db> {
     items: Vec<CallArgument<'a, 'db>>,
+    source: Option<&'a ast::Arguments>,
 }
 
 /// An argument to a call and its inferred types, when available.
@@ -594,6 +596,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
     ) -> Self {
         let mut call_arguments = Self {
             items: Vec::with_capacity(arguments.len()),
+            source: Some(arguments),
         };
 
         for arg_or_keyword in arguments.iter_source_order() {
@@ -628,7 +631,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
         arguments: &'a ast::Arguments,
         mut infer_argument_type: impl FnMut(&ast::Expr) -> Option<Type<'db>>,
     ) -> Self {
-        let call_arguments: Self = arguments
+        let mut call_arguments: Self = arguments
             .iter_source_order()
             .map(|arg_or_keyword| match arg_or_keyword {
                 ast::ArgOrKeyword::Arg(arg) => match arg {
@@ -651,6 +654,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
                 }
             })
             .collect();
+        call_arguments.source = Some(arguments);
         call_arguments.with_known_unpacking(arguments, infer_argument_type)
     }
 
@@ -751,6 +755,34 @@ impl<'a, 'db> CallArguments<'a, 'db> {
         self
     }
 
+    /// Repeated reads of the same name can share a materialization, as in `extend(xs, xs)`.
+    /// An intervening expression might rebind the name. Unpacked elements are independent.
+    pub(super) fn materialization_nonces(
+        &self,
+        nonces: &TypeVarNonceGenerator<'db>,
+    ) -> Vec<Option<TypeVarNonce>> {
+        let Some(source) = self.source else {
+            return Vec::new();
+        };
+        let mut names = FxHashMap::default();
+        source
+            .iter_source_order()
+            .map(|arg| {
+                if let ast::Expr::Name(name) = arg.value()
+                    && !matches!(
+                        arg,
+                        ast::ArgOrKeyword::Keyword(ast::Keyword { arg: None, .. })
+                    )
+                {
+                    Some(*names.entry(&name.id).or_insert_with(|| nonces.next()))
+                } else {
+                    names.clear();
+                    None
+                }
+            })
+            .collect()
+    }
+
     /// Create a [`CallArguments`] with no arguments.
     pub(crate) fn none() -> Self {
         Self::default()
@@ -830,7 +862,10 @@ impl<'a, 'db> CallArguments<'a, 'db> {
             let mut items = Vec::with_capacity(self.items.len() + 1);
             items.push(CallArgument::new(Argument::Synthetic, bound_self));
             items.extend(self.items.iter().cloned());
-            Cow::Owned(CallArguments { items })
+            Cow::Owned(CallArguments {
+                items,
+                source: self.source,
+            })
         } else {
             Cow::Borrowed(self)
         }
@@ -844,6 +879,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
     fn start_from(&self, index: usize) -> Self {
         Self {
             items: self.items[index..].to_vec(),
+            source: None,
         }
     }
 
@@ -1116,6 +1152,9 @@ impl<'a, 'db> FromIterator<(Argument<'a>, Option<Type<'db>>)> for CallArguments<
             items.push(CallArgument::new(argument, ty));
         }
 
-        Self { items }
+        Self {
+            items,
+            source: None,
+        }
     }
 }
