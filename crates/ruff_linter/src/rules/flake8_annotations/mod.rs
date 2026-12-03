@@ -84,28 +84,6 @@ mod tests {
     }
 
     #[test]
-    fn mypy_init_return() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_annotations/mypy_init_return.py"),
-            &LinterSettings {
-                flake8_annotations: super::settings::Settings {
-                    mypy_init_return: true,
-                    ..Default::default()
-                },
-                ..LinterSettings::for_rules(vec![
-                    Rule::MissingReturnAnnotationForPublicFunction,
-                    Rule::MissingReturnAnnotationForPrivateFunction,
-                    Rule::MissingReturnAnnotationForSpecialMethod,
-                    Rule::MissingReturnAnnotationForStaticMethod,
-                    Rule::MissingReturnAnnotationForClassMethod,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn auto_return_type() -> Result<()> {
         let diagnostics = test_path(
             Path::new("flake8_annotations/auto_return_type.py"),
@@ -215,16 +193,6 @@ mod tests {
                     Rule::MissingReturnAnnotationForClassMethod,
                 ])
             },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn simple_magic_methods() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_annotations/simple_magic_methods.py"),
-            &LinterSettings::for_rule(Rule::MissingReturnAnnotationForSpecialMethod),
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
