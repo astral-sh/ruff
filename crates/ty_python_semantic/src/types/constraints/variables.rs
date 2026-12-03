@@ -635,7 +635,7 @@ impl<'db> AtomicConstraint<'db> {
         }
     }
 
-    pub(super) fn operands(self) -> ConstraintOperands<'db> {
+    fn operands(self) -> ConstraintOperands<'db> {
         match self {
             Self::ConcreteLower(this) => ConstraintOperands::Concrete(this.typevar, this.bound),
             Self::ConcreteUpper(this) => ConstraintOperands::Concrete(this.typevar, this.bound),
@@ -676,7 +676,7 @@ impl<'db> AtomicConstraint<'db> {
     }
 }
 
-pub(super) enum ConstraintOperands<'db> {
+enum ConstraintOperands<'db> {
     Concrete(BoundTypeVarInstance<'db>, Type<'db>),
     TypeVarRange(TypeVarRangeBound<'db>),
     TypeVarEquivalence(TypeVarEquivalenceBound<'db>),
