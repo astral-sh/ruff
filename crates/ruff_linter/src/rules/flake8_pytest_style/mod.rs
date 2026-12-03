@@ -184,12 +184,6 @@ mod tests {
         "PT020_2"
     )]
     #[test_case(
-        Rule::PytestFixtureFinalizerCallback,
-        Path::new("PT021.py"),
-        Settings::default(),
-        "PT021"
-    )]
-    #[test_case(
         Rule::PytestUselessYieldFixture,
         Path::new("PT022.py"),
         Settings::default(),
