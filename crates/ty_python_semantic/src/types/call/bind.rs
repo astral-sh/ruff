@@ -4652,8 +4652,18 @@ impl<'db> CallableBinding<'db> {
                             // `typing.Self` / `type[typing.Self]`
                             let parameter =
                                 &overload.signature.parameters()[matched_parameter.index];
-                            let raw_parameter_type = matched_parameter.declared_type(parameter);
-                            let parameter_type = raw_parameter_type.apply_optional_specialization(
+                            // A variable-length unpack can match several tuple positions at once.
+                            // Keep the tuple annotation so overloads that differ in length or
+                            // element order remain distinguishable.
+                            let declared_type = if parameter.has_starred_annotation()
+                                && let CallArgument::Variadic(variadic) = argument
+                                && !variadic.is_fixed_sequence(db, env)
+                            {
+                                parameter.annotated_type()
+                            } else {
+                                matched_parameter.declared_type(parameter)
+                            };
+                            let parameter_type = declared_type.apply_optional_specialization(
                                 db,
                                 overload.merged_specialization(db),
                             );

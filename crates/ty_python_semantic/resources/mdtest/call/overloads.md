@@ -2476,6 +2476,40 @@ def _(pair: tuple[str, int], value: Any) -> None:
     reveal_type(f("a", value))  # revealed: Unknown
 ```
 
+### Variable-length arguments matched to unpacked tuples
+
+A variable-length argument can match unpacked tuples that differ in length or element order. In both
+cases, the element type alone cannot determine which overload applies.
+
+```toml
+[environment]
+python-version = "3.11"
+```
+
+`overloaded.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def by_length(*args: *tuple[int]) -> int: ...
+@overload
+def by_length(*args: *tuple[int, int]) -> str: ...
+@overload
+def by_order(*args: *tuple[int, str]) -> int: ...
+@overload
+def by_order(*args: *tuple[str, int]) -> str: ...
+```
+
+```py
+from typing import Any
+from overloaded import by_length, by_order
+
+def _(ints: tuple[int, ...], values: tuple[Any, ...]) -> None:
+    reveal_type(by_length(*ints))  # revealed: Unknown
+    reveal_type(by_order(*values))  # revealed: Unknown
+```
+
 ### Variable-length arguments matched to different arities
 
 A variable-length argument can match different numbers of parameters in each overload. Here, the
