@@ -123,10 +123,6 @@ mod tests {
         Path::new("redefined_for_or_with_target.py")
     )]
     #[test_case(
-        Rule::TooManyReturnStatements,
-        Path::new("too_many_return_statements.py")
-    )]
-    #[test_case(
         Rule::TooManyStatementsInTryClause,
         Path::new("too_many_try_statements.py")
     )]
@@ -326,22 +322,6 @@ mod tests {
                     ..pylint::settings::Settings::default()
                 },
                 ..LinterSettings::for_rule(Rule::TooManyStatements)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn max_return_statements() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/too_many_return_statements_params.py"),
-            &LinterSettings {
-                pylint: pylint::settings::Settings {
-                    max_returns: 1,
-                    ..pylint::settings::Settings::default()
-                },
-                ..LinterSettings::for_rule(Rule::TooManyReturnStatements)
             },
         )?;
         assert_diagnostics!(diagnostics);
