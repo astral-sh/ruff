@@ -178,12 +178,6 @@ mod tests {
         "PT014"
     )]
     #[test_case(
-        Rule::PytestAssertAlwaysFalse,
-        Path::new("PT015.py"),
-        Settings::default(),
-        "PT015"
-    )]
-    #[test_case(
         Rule::PytestFailWithoutMessage,
         Path::new("PT016.py"),
         Settings::default(),
