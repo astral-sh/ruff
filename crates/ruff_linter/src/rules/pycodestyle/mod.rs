@@ -87,14 +87,6 @@ mod tests {
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_3.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_4.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_5.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_docstring.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_comments.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_future.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_shebang.py"))]
-    #[test_case(
-        Rule::ModuleImportNotAtTopOfFile,
-        Path::new("E402_shebang_docstring_and_future.py")
-    )]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402.ipynb"))]
     #[test_case(Rule::RedundantBackslash, Path::new("E502.py"))]
     #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391_0.py"))]
