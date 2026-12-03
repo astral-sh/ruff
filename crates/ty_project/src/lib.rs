@@ -227,10 +227,6 @@ impl Project {
             settings_diagnostics,
         )
         .durability(Durability::MEDIUM)
-        // Switching from open files to all files makes diagnostic collection depend on
-        // the low-durability file set. Give the check mode the same durability so Salsa
-        // can still reuse the semantic index when the decision stays the same.
-        .check_mode_durability(Durability::LOW)
         .open_fileset_durability(Durability::LOW)
         .file_set_durability(Durability::LOW)
         .new(db)
@@ -388,7 +384,7 @@ impl Project {
     /// the project's include and exclude settings as well as the paths that were passed to `ty check <paths>`.
     /// This means, that this method is an over-approximation of `Self::files` and may return `true` for paths
     /// that won't be included when checking the project because they're ignored in a `.gitignore` file.
-    fn is_file_included(self, db: &dyn Db, path: &SystemPath) -> IncludeResult {
+    pub fn is_file_included(self, db: &dyn Db, path: &SystemPath) -> IncludeResult {
         ProjectFilesFilter::from_project(db, self)
             .is_file_included(path, GlobFilterCheckMode::Adhoc)
     }
@@ -937,60 +933,90 @@ pub(crate) fn is_project_file(db: &dyn Db, file: File) -> bool {
     project.files(db).contains(file) || project.open_files(db).contains(&file)
 }
 
-/// Whether the language server can report diagnostics for `file` when it is opened.
+/// In open-files mode, only report diagnostics while the file is open, even if
+/// we already collected them while resolving an import.
 ///
-/// Checking the path instead of enumerating [`Project::files`] keeps project discovery
-/// lazy and includes unsaved files.
-pub fn is_eligible_for_editor_diagnostics(db: &dyn Db, file: File) -> bool {
-    match file.path(db) {
-        FilePath::System(path) => db.project().is_file_included(db, path).is_included(),
-        FilePath::SystemVirtual(_) => true,
-        FilePath::Vendored(_) => false,
-    }
-}
-
-fn should_collect_diagnostics(db: &dyn Db, file: File) -> bool {
-    match file.path(db) {
-        FilePath::System(_) => should_collect_system_file_diagnostics(db, file),
-        FilePath::SystemVirtual(_) => true,
-        FilePath::Vendored(_) => false,
-    }
-}
-
-/// Cache the decision per file so changing the check mode or project settings only
-/// invalidates indexing and inference for files whose answer changes.
-#[salsa::tracked(returns(copy))]
-fn should_collect_system_file_diagnostics(db: &dyn Db, file: File) -> bool {
-    let project = db.project();
-    let included = match project.check_mode(db) {
-        CheckMode::OpenFiles => is_eligible_for_editor_diagnostics(db, file),
-        CheckMode::AllFiles => project.files(db).contains(file),
-    };
-
-    // Check the open files last so opening an included file doesn't invalidate this query.
-    // Clients can explicitly open files outside the project or give an unsaved buffer a file path.
-    included || project.open_files(db).contains(&file)
-}
-
-/// In open-files mode we can collect diagnostics before the user opens a file,
-/// but we only report them while the file is open. Call this outside Salsa queries
-/// because uv initialization progress is untracked.
+/// Call this outside Salsa queries because uv initialization progress is untracked.
 fn should_report_diagnostics(db: &dyn Db, file: File) -> bool {
     let project = db.project();
     if project.check_mode(db) == CheckMode::OpenFiles && !project.open_files(db).contains(&file) {
-        tracing::trace!("Not checking {} because it is not open", file.path(db));
-        return false;
-    }
-
-    if !db.should_collect_diagnostics(file) {
         tracing::trace!(
-            "Not checking {} because it is outside the project or vendored",
+            "Not reporting diagnostics for {} because it is not open",
             file.path(db)
         );
         return false;
     }
 
-    !db.uv_environments().is_initialization_pending(db, file)
+    should_check_file(db, file) && !db.uv_environments().is_initialization_pending(db, file)
+}
+
+fn should_check_file(db: &dyn Db, file: File) -> bool {
+    match file.path(db) {
+        FilePath::System(_) => should_check_system_file(db, file),
+        FilePath::SystemVirtual(_) => true,
+        FilePath::Vendored(path) => {
+            tracing::trace!("Not checking {path} because it is a vendored path");
+            false
+        }
+    }
+}
+
+/// Returns whether to collect diagnostics for a system file.
+///
+/// Both modes check open files. For closed files, [`CheckMode::OpenFiles`] uses the
+/// language server's inclusion rules and [`CheckMode::AllFiles`] uses the project index.
+///
+/// This query provides a per-file backdating boundary around the project-wide file sets. Updating
+/// either set can revalidate this query, but Salsa can backdate unchanged results before invalidation
+/// reaches semantic-index and type-inference queries.
+#[salsa::tracked(returns(copy))]
+fn should_check_system_file(db: &dyn Db, file: File) -> bool {
+    let project = db.project();
+    let path = file
+        .path(db)
+        .as_system_path()
+        .expect("Expected a system file");
+
+    // NOTE: The tracing messages below were added because whether a file should be checked or not
+    // can sometimes be at the root of confusing UX like "diagnostics all of a sudden stopped
+    // working." Having a trace message indicating why a particular file isn't being checked can
+    // be quite helpful for narrowing down the issue. The messages are at TRACE because they are
+    // extremely noisy.
+
+    match project.check_mode(db) {
+        CheckMode::OpenFiles => {
+            // Check the path first so we don't walk the project or depend on the open file set
+            // for included files. Opening or closing one can then reuse its index and inferred types.
+            let should_check = project.is_file_included(db, path).is_included()
+                || project.open_files(db).contains(&file);
+            if !should_check {
+                tracing::trace!(
+                    "Not checking {path} because check mode is `OpenFiles` \
+                     and it is neither included nor open"
+                );
+            }
+            should_check
+        }
+        CheckMode::AllFiles => {
+            // We also check the open file set. In theory, we shouldn't need to do this since it is
+            // accounted for by the virtual file check (for the case when a file wants to be checked
+            // but isn't saved to disk yet). However, not all clients follow the LSP convention that
+            // URIs for documents not on disk yet use the `untitled://...` scheme. That is, we assume
+            // that a `file://...` scheme corresponds to a saved file on disk, and anything else is
+            // "virtual." For example, neovim uses `file://...` even for an open buffer that does not
+            // correspond to a file saved to disk yet.
+            let should_check =
+                project.files(db).contains(file) || project.open_files(db).contains(&file);
+            if !should_check {
+                tracing::trace!(
+                    "Not checking {path} because check mode is `AllFiles` \
+                     and it is not a virtual path, in the project files \
+                     or in the open file set"
+                );
+            }
+            should_check
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1225,13 +1251,12 @@ mod tests {
     use crate::check_file_impl;
     use crate::db::Db as _;
     use crate::db::testing::TestDb;
-    use crate::{CheckMode, IncludeResult, ProjectMetadata};
+    use crate::{IncludeResult, ProjectMetadata};
     use ruff_db::files::system_path_to_file;
     use ruff_db::parsed::parsed_module;
     use ruff_db::source::source_text;
     use ruff_db::system::{DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf};
     use ruff_db::testing::assert_function_query_was_not_run;
-    use salsa::Setter as _;
     use ty_python_core::semantic_index;
     use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
@@ -1295,29 +1320,6 @@ mod tests {
         project.set_force_exclude(&mut db, true);
         project.reload_files(&mut db);
         assert!(!project.files(&db).contains(file));
-        Ok(())
-    }
-
-    #[test]
-    fn changing_check_mode_reuses_the_semantic_index() -> anyhow::Result<()> {
-        let mut db = TestDb::new(ProjectMetadata::new(
-            "test",
-            SystemPathBuf::from("/project"),
-        ));
-        let project = db.project();
-        project.set_check_mode(&mut db).to(CheckMode::OpenFiles);
-        db.write_file("/project/library.py", "return\n")?;
-        let file = system_path_to_file(&db, "/project/library.py")?;
-
-        // An import can populate the index even though the file is closed.
-        semantic_index(&db, db.program_file(file));
-        assert!(db.check_file(file).is_empty());
-        db.take_salsa_events();
-
-        project.set_check_mode(&mut db).to(CheckMode::AllFiles);
-        assert_eq!(db.check_file(file).len(), 1);
-        let events = db.take_salsa_events();
-        assert_function_query_was_not_run(&db, semantic_index, db.program_file(file), &events);
         Ok(())
     }
 

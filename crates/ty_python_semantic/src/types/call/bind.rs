@@ -11562,7 +11562,7 @@ impl<'db> BindingError<'db> {
                 if callable_ty
                     .definition(db, env)
                     .and_then(|definition| definition.file(context.db()))
-                    .is_some_and(|file| context.db().should_collect_diagnostics(file))
+                    .is_some_and(|file| context.db().should_check_file(file))
                 {
                     note_numbers_module_not_supported(
                         db,

@@ -8,12 +8,8 @@ use crate::program::{Program, ProgramSettings};
 #[salsa::db]
 pub trait Db: ModuleResolverDb {
     /// Whether indexing and type inference should collect diagnostics for this file.
-    ///
-    /// This must be true for every file whose diagnostics we report. An editor can also
-    /// collect diagnostics for closed files so opening them can reuse the same queries.
-    fn should_collect_diagnostics(&self, file: File) -> bool {
-        !file.path(self).is_vendored_path()
-    }
+    /// An editor can collect diagnostics for closed files and report them when opened.
+    fn should_check_file(&self, file: File) -> bool;
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -42,7 +38,7 @@ pub(crate) mod tests {
     use anyhow::Context;
 
     use ruff_db::Db as SourceDb;
-    use ruff_db::files::Files;
+    use ruff_db::files::{File, Files};
     use ruff_db::system::{
         DbWithTestSystem, DbWithWritableSystem as _, System, SystemPath, SystemPathBuf, TestSystem,
     };
@@ -115,7 +111,11 @@ pub(crate) mod tests {
     }
 
     #[salsa::db]
-    impl Db for TestDb {}
+    impl Db for TestDb {
+        fn should_check_file(&self, file: File) -> bool {
+            !file.path(self).is_vendored_path()
+        }
+    }
 
     #[salsa::db]
     impl ModuleResolverDb for TestDb {}

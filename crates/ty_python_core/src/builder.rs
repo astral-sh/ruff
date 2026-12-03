@@ -278,7 +278,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     resolver_environment: ResolverEnvironment<'db>,
     python_version: PythonVersion,
     source_text: OnceCell<SourceText>,
-    /// Present when the index collects information for diagnostics.
+    /// Present when the file is checked for diagnostics.
     semantic_checker: Option<SemanticSyntaxChecker>,
     /// Whether the current statement is inside a `try` statement, including its `except`, `else`,
     /// and `finally` suites. Used for semantic syntax checks independently of handler activity.
@@ -377,7 +377,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             python_version: file.python_version(db),
             source_text: OnceCell::new(),
             semantic_checker: db
-                .should_collect_diagnostics(source_file)
+                .should_check_file(source_file)
                 .then(SemanticSyntaxChecker::default),
             in_try_statement: false,
             semantic_syntax_errors: RefCell::default(),

@@ -1446,8 +1446,17 @@ def hello() -> str:
     Ok(())
 }
 
-/// Closing a file outside the project used to clear the entire set of open files.
-/// The server would then clear diagnostics for every other open file.
+/// Regression test for diagnostics disappearing in some cases.
+///
+/// The specific way this fails is when a file that was never in the "open
+/// file set" is closed. When that happens, there was a bug where the
+/// open file set was completely cleared. This in turn would result in
+/// `Project::should_check_file` returning `false` for any other open file. And
+/// that would finally result in an empty set of diagnostics being returned,
+/// which would effectively clear any existing diagnostics.
+///
+/// Moreover, since the file was no longer in the open set, there's likely
+/// other mysterious failures happening.
 ///
 /// See: <https://github.com/astral-sh/ty-vscode/issues/342>
 #[test]

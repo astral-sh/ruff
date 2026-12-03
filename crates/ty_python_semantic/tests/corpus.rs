@@ -196,7 +196,11 @@ impl ruff_db::Db for CorpusDb {
 impl ty_module_resolver::Db for CorpusDb {}
 
 #[salsa::db]
-impl ty_python_core::Db for CorpusDb {}
+impl ty_python_core::Db for CorpusDb {
+    fn should_check_file(&self, file: File) -> bool {
+        !file.path(self).is_vendored_path()
+    }
+}
 
 #[salsa::db]
 impl TestProgramDb for CorpusDb {
@@ -208,7 +212,7 @@ impl TestProgramDb for CorpusDb {
 #[salsa::db]
 impl ty_python_semantic::Db for CorpusDb {
     fn check_file(&self, file: File) -> Vec<Diagnostic> {
-        if self.should_collect_diagnostics(file) {
+        if self.should_check_file(file) {
             check_file_unwrap(self, self.program_file(file))
         } else {
             Vec::new()
