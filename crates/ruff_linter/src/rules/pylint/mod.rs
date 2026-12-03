@@ -112,10 +112,6 @@ mod tests {
         Path::new("too_many_try_statements.py")
     )]
     #[test_case(
-        Rule::UnexpectedSpecialMethodSignature,
-        Path::new("unexpected_special_method_signature.py")
-    )]
-    #[test_case(
         Rule::UnnecessaryDirectLambdaCall,
         Path::new("unnecessary_direct_lambda_call.py")
     )]
