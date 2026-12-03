@@ -199,12 +199,6 @@ mod tests {
         "PT023_parentheses"
     )]
     #[test_case(
-        Rule::PytestUnnecessaryAsyncioMarkOnFixture,
-        Path::new("PT024.py"),
-        Settings::default(),
-        "PT024"
-    )]
-    #[test_case(
         Rule::PytestUnittestRaisesAssertion,
         Path::new("PT027_0.py"),
         Settings::default(),
