@@ -34,19 +34,6 @@ use ty_python_core::{SemanticIndex, Truthiness, scope::NodeWithScopeKind};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize)]
 #[cfg_attr(test, derive(strum_macros::EnumIter))]
 pub enum KnownClass {
-    /// `_pytest.mark.structures._ParametrizeMarkDecorator`
-    PytestParametrizeMarkDecorator,
-
-    /// `_typeshed.NoneType`, a re-export of `types.NoneType` (available since Python 3.10).
-    NoneType,
-    /// `_typeshed.SupportsKeysAndGetItem`
-    SupportsKeysAndGetItem,
-
-    /// `_typeshed._type_checker_internals.NamedTupleFallback`
-    NamedTupleFallback,
-    /// `_typeshed._type_checker_internals.TypedDictFallback`
-    TypedDictFallback,
-
     /// `abc.ABCMeta`
     ABCMeta,
 
@@ -181,6 +168,9 @@ pub enum KnownClass {
     /// `pydantic_settings.main.SettingsConfigDict`
     PydanticSettingsConfigDict,
 
+    /// `_pytest.mark.structures._ParametrizeMarkDecorator`
+    PytestParametrizeMarkDecorator,
+
     /// `string.templatelib.Template`
     Template,
 
@@ -238,14 +228,18 @@ pub enum KnownClass {
     /// `types.WrapperDescriptorType`
     WrapperDescriptorType,
 
+    /// `_typeshed.NoneType`, a re-export of `types.NoneType` (available since Python 3.10).
+    NoneType,
+    /// `_typeshed.SupportsKeysAndGetItem`
+    SupportsKeysAndGetItem,
+
+    /// `_typeshed._type_checker_internals.NamedTupleFallback`
+    NamedTupleFallback,
+    /// `_typeshed._type_checker_internals.TypedDictFallback`
+    TypedDictFallback,
+
     /// `typing._Alias`
     StdlibAlias,
-    /// `typing._NoDefaultType` on Python 3.13+, otherwise `typing_extensions._NoDefaultType`.
-    NoDefaultType,
-    /// `typing._ProtocolMeta`
-    ProtocolMeta,
-    /// `typing._SpecialForm`
-    SpecialForm,
     /// `typing.AsyncGenerator`
     AsyncGenerator,
     /// `typing.AsyncIterator`
@@ -264,10 +258,16 @@ pub enum KnownClass {
     Mapping,
     /// `typing.MutableMapping`
     MutableMapping,
+    /// `typing._NoDefaultType` on Python 3.13+, otherwise `typing_extensions._NoDefaultType`.
+    NoDefaultType,
     /// `typing.ParamSpec`
     ParamSpec,
+    /// `typing._ProtocolMeta`
+    ProtocolMeta,
     /// `typing.Sequence`
     Sequence,
+    /// `typing._SpecialForm`
+    SpecialForm,
     /// `typing.SupportsIndex`
     SupportsIndex,
     /// `typing.TypeAliasType` on Python 3.12+, otherwise `typing_extensions.TypeAliasType`.
@@ -277,8 +277,6 @@ pub enum KnownClass {
     /// `typing.TypeVarTuple` on Python 3.11+, otherwise `typing_extensions.TypeVarTuple`.
     TypeVarTuple,
 
-    /// `typing_extensions._TypedDict`
-    ExtensionTypedDictFallback,
     /// `typing_extensions.deprecated`
     Deprecated,
     /// `typing_extensions.NewType`
@@ -291,6 +289,8 @@ pub enum KnownClass {
     ParamSpecKwargs,
     /// `typing_extensions.TypeAliasType`, which can be distinct from `typing.TypeAliasType`.
     ExtensionsTypeAliasType,
+    /// `typing_extensions._TypedDict`
+    ExtensionTypedDictFallback,
     /// `typing_extensions.TypeVar`, which backports newer `typing.TypeVar` features.
     ExtensionsTypeVar,
     /// `typing_extensions.TypeVarTuple`, which backports newer `typing.TypeVarTuple` features.
