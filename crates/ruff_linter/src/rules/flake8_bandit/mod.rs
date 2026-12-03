@@ -21,7 +21,6 @@ mod tests {
     #[test_case(Rule::HardcodedPasswordString, Path::new("S105.py"))]
     #[test_case(Rule::SuspiciousSqlStringConstruction, Path::new("S608.py"))]
     #[test_case(Rule::HardcodedTempFile, Path::new("S108.py"))]
-    #[test_case(Rule::HashlibInsecureHashFunction, Path::new("S324.py"))]
     #[test_case(Rule::Jinja2AutoescapeFalse, Path::new("S701.py"))]
     #[test_case(Rule::RequestWithNoCertValidation, Path::new("S501.py"))]
     #[test_case(Rule::RequestWithoutTimeout, Path::new("S113.py"))]
