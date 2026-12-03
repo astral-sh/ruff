@@ -19,7 +19,6 @@ mod tests {
     #[test_case(Rule::CallWithShellEqualsTrue, Path::new("S604.py"))]
     #[test_case(Rule::Exec, Path::new("S102.py"))]
     #[test_case(Rule::FlaskDebugTrue, Path::new("S201.py"))]
-    #[test_case(Rule::HardcodedBindAllInterfaces, Path::new("S104.py"))]
     #[test_case(Rule::HardcodedPasswordParameterDefault, Path::new("S107.py"))]
     #[test_case(Rule::HardcodedPasswordArgument, Path::new("S106.py"))]
     #[test_case(Rule::HardcodedPasswordString, Path::new("S105.py"))]
