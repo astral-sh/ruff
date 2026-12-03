@@ -47,8 +47,7 @@ pub struct MarkdownTestSuite<'s, C> {
 }
 
 impl<'s, C> MarkdownTestSuite<'s, C> {
-    /// Iterate over the tests in this Markdown file.
-    pub fn tests(&self) -> MarkdownTestIterator<'_, 's, C> {
+    pub(crate) fn tests(&self) -> MarkdownTestIterator<'_, 's, C> {
         MarkdownTestIterator {
             suite: self,
             current_file_index: 0,
@@ -137,8 +136,7 @@ impl<'m, 's, C> MarkdownTest<'m, 's, C> {
         contracted_name
     }
 
-    /// Return the full test name, including its parent headings.
-    pub fn uncontracted_name(&self) -> String {
+    pub(crate) fn uncontracted_name(&self) -> String {
         self.joined_name(false)
     }
 
