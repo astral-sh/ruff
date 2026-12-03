@@ -1351,6 +1351,24 @@ def alternatives[T]() -> None:
     static_assert(not (~(impossible | possible)).is_always_satisfied(inferable=tuple[T]))
 ```
 
+All upper bounds must admit the same specialization. The return type below requires `int ≤ A | B`.
+If the parameter requires `A ≤ str`, we can still choose `B = int`. Requiring both `A ≤ str` and
+`B ≤ str` leaves no solution.
+
+```py
+from typing import Callable
+
+def shared_specialization[X, A, B]() -> None:
+    lower = ConstraintSet.lower_bound(Callable[[str], int], X)
+    returns = ConstraintSet.upper_bound(X, Callable[[str], A | B])
+
+    accepts_a = ConstraintSet.upper_bound(X, Callable[[A], object])
+    static_assert(not (lower & returns & accepts_a).is_never_satisfied(inferable=tuple[X, A, B]))
+
+    accepts_both = ConstraintSet.upper_bound(X, Callable[[A | B], object])
+    static_assert((lower & returns & accepts_both).is_never_satisfied(inferable=tuple[X, A, B]))
+```
+
 These checks do not validate declared type-variable bounds. Solution extraction performs that
 additional validation.
 

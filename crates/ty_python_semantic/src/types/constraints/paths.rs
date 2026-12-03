@@ -11,6 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use ruff_index::{IndexVec, newtype_index};
 
+use crate::types::Type;
 use crate::types::constraints::sequents::{
     GroupedSequents, InternedSequentConstraint, Sequent, SequentGroup, SequentMap,
 };
@@ -280,14 +281,42 @@ impl PathAssignments {
     }
 
     /// Seeds the path with each reachable atomic constraint in source order.
-    pub(super) fn new(
+    pub(super) fn new<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
         constraints: impl IntoIterator<Item = AtomicConstraintId>,
-        independent_typevars: FxHashSet<TypeVarId>,
     ) -> Self {
-        let discovered = constraints
+        let discovered: FxIndexMap<_, _> = constraints
             .into_iter()
             .map(|constraint| (constraint, false))
             .collect();
+        let bound_is_concrete = |bound: Type<'db>| {
+            !bound.has_typevar(db, env)
+                && !bound.has_unspecialized_type_var(db, env)
+                && bound.bottom_materialization(db, env) == bound.top_materialization(db, env)
+        };
+
+        let mut independent_typevars = FxHashSet::default();
+        let mut dependent_typevars = FxHashSet::default();
+        for &constraint_id in discovered.keys() {
+            let constraint = storage.atomic_constraint_data(constraint_id);
+            if let Some((typevar, bound)) = constraint.as_concrete()
+                && bound_is_concrete(bound)
+            {
+                let typevar = storage.typevar_id(db, typevar);
+                independent_typevars.insert(typevar);
+            } else {
+                dependent_typevars.extend(
+                    storage
+                        .constraint_support(constraint_id.into_inner())
+                        .iter(),
+                );
+            }
+        }
+
+        independent_typevars.retain(|typevar| !dependent_typevars.contains(typevar));
+
         Self {
             discovered,
             independent_typevars,
