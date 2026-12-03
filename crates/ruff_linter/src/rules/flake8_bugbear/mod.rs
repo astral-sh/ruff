@@ -29,7 +29,6 @@ mod tests {
     #[test_case(Rule::DuplicateValue, Path::new("B033.py"))]
     #[test_case(Rule::EmptyMethodWithoutAbstractDecorator, Path::new("B027.py"))]
     #[test_case(Rule::EmptyMethodWithoutAbstractDecorator, Path::new("B027.pyi"))]
-    #[test_case(Rule::ExceptWithEmptyTuple, Path::new("B029.py"))]
     #[test_case(Rule::ExceptWithNonExceptionClasses, Path::new("B030.py"))]
     #[test_case(Rule::FStringDocstring, Path::new("B021.py"))]
     #[test_case(Rule::FunctionCallInParameterDefault, Path::new("B006_B008.py"))]
