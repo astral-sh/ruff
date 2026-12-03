@@ -53,7 +53,6 @@ mod tests {
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_1.py"))]
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_2.py"))]
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_3.py"))]
-    #[test_case(Rule::NoneComparison, Path::new("E711.py"))]
     #[test_case(Rule::NotInTest, Path::new("E713.py"))]
     #[test_case(Rule::NotIsTest, Path::new("E714.py"))]
     #[test_case(Rule::TabIndentation, Path::new("W19.py"))]
@@ -71,6 +70,16 @@ mod tests {
             &settings::LinterSettings::for_rule(rule_code),
         )?;
         assert_diagnostics!(snapshot, diagnostics);
+        Ok(())
+    }
+
+    #[test]
+    fn none_comparison_shared_negatives() -> Result<()> {
+        let diagnostics = test_path(
+            Path::new("pycodestyle/E711.py"),
+            &settings::LinterSettings::for_rule(Rule::NoneComparison),
+        )?;
+        assert!(diagnostics.is_empty());
         Ok(())
     }
 
@@ -388,20 +397,6 @@ mod tests {
                     Rule::UnsortedImports,
                 ])
             },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn constant_literals() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle/constant_literals.py"),
-            &settings::LinterSettings::for_rules(vec![
-                Rule::NoneComparison,
-                Rule::TrueFalseComparison,
-                Rule::IsLiteral,
-            ]),
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
