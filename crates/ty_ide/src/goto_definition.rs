@@ -378,6 +378,87 @@ def outer(items):
         ");
     }
 
+    /// A submodule accessed as an attribute of its package, where the package's `__init__.py`
+    /// doesn't bind the submodule's name, resolves to the submodule.
+    #[test]
+    fn goto_definition_submodule_attribute() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                "import mypackage.module_a\nx = mypackage.module_a<CURSOR>",
+            )
+            .source("mypackage/__init__.py", "")
+            .source("mypackage/module_a.py", "class Test: ...")
+            .build();
+
+        assert_snapshot!(test.goto_definition(), @"
+        info[goto-definition]: Go to definition
+         --> main.py:2:15
+          |
+        2 | x = mypackage.module_a
+          |               ^^^^^^^^ Clicking here
+        info: Found 1 definition
+         --> mypackage/module_a.py:1:1
+          |
+        1 | class Test: ...
+          | -
+        ");
+    }
+
+    /// An imported submodule takes priority over a same-named symbol in the package's
+    /// `__init__.py`, matching the type ty infers for the attribute.
+    #[test]
+    fn goto_definition_submodule_attribute_shadows_package_symbol() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                "import mypackage.module_a\nx = mypackage.module_a<CURSOR>",
+            )
+            .source("mypackage/__init__.py", "module_a = 1")
+            .source("mypackage/module_a.py", "class Test: ...")
+            .build();
+
+        assert_snapshot!(test.goto_definition(), @"
+        info[goto-definition]: Go to definition
+         --> main.py:2:15
+          |
+        2 | x = mypackage.module_a
+          |               ^^^^^^^^ Clicking here
+        info: Found 1 definition
+         --> mypackage/module_a.py:1:1
+          |
+        1 | class Test: ...
+          | -
+        ");
+    }
+
+    /// Same as [`goto_definition_submodule_attribute`], with an intermediate package in the chain.
+    #[test]
+    fn goto_definition_nested_submodule_attribute() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                "import mypackage.subpackage.module_a\nx = mypackage.subpackage.module_a<CURSOR>",
+            )
+            .source("mypackage/__init__.py", "")
+            .source("mypackage/subpackage/__init__.py", "")
+            .source("mypackage/subpackage/module_a.py", "class Test: ...")
+            .build();
+
+        assert_snapshot!(test.goto_definition(), @"
+        info[goto-definition]: Go to definition
+         --> main.py:2:26
+          |
+        2 | x = mypackage.subpackage.module_a
+          |                          ^^^^^^^^ Clicking here
+        info: Found 1 definition
+         --> mypackage/subpackage/module_a.py:1:1
+          |
+        1 | class Test: ...
+          | -
+        ");
+    }
+
     /// goto-definition on a module should go to the .py not the .pyi
     ///
     /// TODO: this currently doesn't work right! This is especially surprising

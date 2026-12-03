@@ -366,6 +366,22 @@ pub(crate) fn definitions_for_attribute<'db>(
     for ty in expanded_tys {
         // Handle modules
         if let Type::ModuleLiteral(module_literal) = ty {
+            // After `import pkg.sub`, `pkg.sub` refers to the submodule even when `pkg/__init__.py`
+            // doesn't bind `sub` (or binds it to something else). Attribute type inference gives
+            // the submodule priority, so go-to-definition does the same.
+            if let Some(Type::ModuleLiteral(submodule)) = module_literal
+                .member_lookup(db)
+                .resolve_submodule(db, name_str)
+                && let Some(submodule_file) = submodule.module(db).file(db)
+            {
+                resolved.push(ResolvedDefinition::Module(ProgramFile::new(
+                    db,
+                    submodule_file,
+                    env.program(db),
+                )));
+                continue;
+            }
+
             if let Some(module_file) = module_literal
                 .module(db)
                 .file(db)
