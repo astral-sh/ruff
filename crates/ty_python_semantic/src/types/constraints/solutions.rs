@@ -1859,9 +1859,14 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             }
         }
 
-        // Construct diagnostic lower bounds in the same stable source order as normal solutions.
-        let mut inference_constraints: Vec<_> = path.positive_constraints().collect();
-        inference_constraints.sort_by_key(|(_, source)| self.source_orders.get_index_of(source));
+        // Only constrained variables need the original evidence in source order.
+        let inference_constraints = if constrained.is_empty() {
+            Vec::new()
+        } else {
+            let mut constraints: Vec<_> = path.positive_constraints().collect();
+            constraints.sort_by_key(|(_, source)| self.source_orders.get_index_of(source));
+            constraints
+        };
         for (bound_typevar, constrained_typevar) in constrained {
             let Some(evidence) = self.candidate_evidence(
                 db,
