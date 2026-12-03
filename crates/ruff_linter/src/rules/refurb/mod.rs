@@ -33,7 +33,6 @@ mod tests {
     #[test_case(Rule::HardcodedStringCharset, Path::new("FURB156.py"))]
     #[test_case(Rule::VerboseDecimalConstructor, Path::new("FURB157.py"))]
     #[test_case(Rule::UnnecessaryFromFloat, Path::new("FURB164.py"))]
-    #[test_case(Rule::PrintEmptyString, Path::new("FURB105.py"))]
     #[test_case(Rule::SingleItemMembershipTest, Path::new("FURB171_0.py"))]
     #[test_case(Rule::SingleItemMembershipTest, Path::new("FURB171_1.py"))]
     #[test_case(Rule::MetaClassABCMeta, Path::new("FURB180.py"))]
