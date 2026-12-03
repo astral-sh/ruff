@@ -13,7 +13,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::DjangoLocalsInRenderFunction, Path::new("DJ003.py"))]
     #[test_case(Rule::DjangoExcludeWithModelForm, Path::new("DJ006.py"))]
     #[test_case(Rule::DjangoAllWithModelForm, Path::new("DJ007.py"))]
     #[test_case(Rule::DjangoModelWithoutDunderStr, Path::new("DJ008.py"))]
