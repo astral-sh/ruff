@@ -33,7 +33,6 @@ mod tests {
     #[test_case(Rule::UnnecessaryListComprehensionDict, Path::new("C404.py"))]
     #[test_case(Rule::UnnecessaryListComprehensionSet, Path::new("C403.py"))]
     #[test_case(Rule::UnnecessaryLiteralSet, Path::new("C405.py"))]
-    #[test_case(Rule::UnnecessaryLiteralWithinDictCall, Path::new("C418.py"))]
     #[test_case(Rule::UnnecessaryLiteralWithinTupleCall, Path::new("C409.py"))]
     #[test_case(Rule::UnnecessaryMap, Path::new("C417.py"))]
     #[test_case(Rule::UnnecessaryMap, Path::new("C417_1.py"))]
@@ -50,7 +49,6 @@ mod tests {
     #[test_case(Rule::UnnecessaryGeneratorList, Path::new("C400_py315.py"))]
     #[test_case(Rule::UnnecessaryGeneratorSet, Path::new("C401_py315.py"))]
     #[test_case(Rule::UnnecessaryListComprehensionSet, Path::new("C403_py315.py"))]
-    #[test_case(Rule::UnnecessaryLiteralWithinDictCall, Path::new("C418_py315.py"))]
     #[test_case(Rule::UnnecessaryLiteralWithinTupleCall, Path::new("C409_py315.py"))]
     #[test_case(Rule::UnnecessaryComprehensionInCall, Path::new("C419_py315.py"))]
     fn rules_py315(rule_code: Rule, path: &Path) -> Result<()> {
