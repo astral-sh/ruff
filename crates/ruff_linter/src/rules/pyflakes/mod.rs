@@ -160,7 +160,6 @@ mod tests {
     #[test_case(Rule::UnusedVariable, Path::new("F841_1.py"))]
     #[test_case(Rule::UnusedVariable, Path::new("F841_2.py"))]
     #[test_case(Rule::UnusedVariable, Path::new("F841_3.py"))]
-    #[test_case(Rule::UnusedAnnotation, Path::new("F842.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -3615,44 +3614,6 @@ lambda: fu
     fn variable_annotations() {
         flakes(
             r"
-        name: str
-        age: int
-        ",
-            &[],
-        );
-        flakes(
-            r"
-        name: str = 'Bob'
-        age: int = 18
-        ",
-            &[],
-        );
-        flakes(
-            r"
-        class C:
-            name: str
-            age: int
-        ",
-            &[],
-        );
-        flakes(
-            r"
-        class C:
-            name: str = 'Bob'
-            age: int = 18
-        ",
-            &[],
-        );
-        flakes(
-            r"
-        def f():
-            name: str
-            age: int
-        ",
-            &[Rule::UnusedAnnotation, Rule::UnusedAnnotation],
-        );
-        flakes(
-            r"
         def f():
             name: str = 'Bob'
             age: int = 18
@@ -3672,14 +3633,6 @@ lambda: fu
             print(name)
         ",
             &[Rule::UndefinedName],
-        );
-        flakes(
-            r"
-        from typing import Any
-        def f():
-            a: Any
-        ",
-            &[Rule::UnusedAnnotation],
         );
         flakes(
             r"
@@ -3970,22 +3923,6 @@ lambda: fu
 
     #[test]
     fn unused_annotation() {
-        // Unused annotations are fine in module and class scope.
-        flakes(
-            r"
-        x: int
-        class Cls:
-            y: int
-        ",
-            &[],
-        );
-        flakes(
-            r"
-        def f():
-            x: int
-        ",
-            &[Rule::UnusedAnnotation],
-        );
         // This should only print one UnusedVariable message.
         flakes(
             r"
