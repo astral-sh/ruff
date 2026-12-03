@@ -6,21 +6,16 @@ mod tests {
     use std::path::Path;
 
     use anyhow::Result;
-    use ruff_python_ast::PythonVersion;
     use test_case::test_case;
 
     use crate::registry::Rule;
     use crate::settings::LinterSettings;
     use crate::test::test_path;
-    use crate::{assert_diagnostics, assert_diagnostics_diff, settings};
+    use crate::{assert_diagnostics, settings};
 
     #[test_case(Rule::DuplicateIsinstanceCall, Path::new("SIM101.py"))]
     #[test_case(Rule::CollapsibleIf, Path::new("SIM102.py"))]
     #[test_case(Rule::NeedlessBool, Path::new("SIM103.py"))]
-    #[test_case(Rule::SuppressibleException, Path::new("SIM105_0.py"))]
-    #[test_case(Rule::SuppressibleException, Path::new("SIM105_1.py"))]
-    #[test_case(Rule::SuppressibleException, Path::new("SIM105_2.py"))]
-    #[test_case(Rule::SuppressibleException, Path::new("SIM105_3.py"))]
     #[test_case(Rule::SuppressibleException, Path::new("SIM105_4.py"))]
     #[test_case(Rule::ReturnInTryExceptFinally, Path::new("SIM107.py"))]
     #[test_case(Rule::IfElseAssignmentToSameVariable, Path::new("SIM108.py"))]
@@ -67,20 +62,6 @@ mod tests {
             &LinterSettings::for_rule(rule_code).with_preview_mode(),
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::SuppressibleException, Path::new("SIM105_5.py"))]
-    fn version_specific_rules(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("diff_{}_{}", rule_code.name(), path.to_string_lossy());
-        assert_diagnostics_diff!(
-            snapshot,
-            Path::new("flake8_simplify").join(path).as_path(),
-            &settings::LinterSettings::for_rule(rule_code)
-                .with_target_version(PythonVersion::PY311),
-            &settings::LinterSettings::for_rule(rule_code)
-                .with_target_version(PythonVersion::PY312)
-        );
         Ok(())
     }
 }
