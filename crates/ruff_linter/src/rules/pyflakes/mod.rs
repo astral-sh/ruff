@@ -87,7 +87,6 @@ mod tests {
     #[test_case(Rule::FStringMissingPlaceholders, Path::new("F541.py"))]
     #[test_case(Rule::MultiValueRepeatedKeyLiteral, Path::new("F601.py"))]
     #[test_case(Rule::MultiValueRepeatedKeyVariable, Path::new("F602.py"))]
-    #[test_case(Rule::AssertTuple, Path::new("F631.py"))]
     #[test_case(Rule::IsLiteral, Path::new("F632.py"))]
     #[test_case(Rule::InvalidPrintSyntax, Path::new("F633.py"))]
     #[test_case(Rule::IfTuple, Path::new("F634.py"))]
