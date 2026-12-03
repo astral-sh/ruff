@@ -731,7 +731,9 @@ impl Parser<'_> {
             RecoveryContextKind::MatchPatternClassArguments,
             |parser| {
                 let pattern_start = parser.node_start();
+                let parenthesized = parser.at(TokenKind::Lpar);
                 let pattern = parser.parse_match_pattern(AllowStarPattern::No);
+                let key_range = parser.node_range(pattern_start);
 
                 if parser.eat(TokenKind::Equal) {
                     has_seen_pattern = false;
@@ -743,6 +745,14 @@ impl Parser<'_> {
                         ..
                     }) = pattern
                     {
+                        if parenthesized {
+                            parser.add_error(
+                                ParseErrorType::OtherError(
+                                    "Keyword pattern name cannot be parenthesized".into(),
+                                ),
+                                key_range,
+                            );
+                        }
                         name
                     } else {
                         parser.add_error(
