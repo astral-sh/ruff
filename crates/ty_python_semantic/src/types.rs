@@ -11822,8 +11822,9 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
             }
             Type::TypedDict(typed_dict) => typed_dict.variance_of(db, env, typevar),
             // unions are covariant in their disjuncts
-            Type::Union(union_type) => VarianceTerm::join(
+            Type::Union(union_type) => VarianceTerm::union(
                 db,
+                typevar,
                 union_type
                     .elements(db)
                     .iter()

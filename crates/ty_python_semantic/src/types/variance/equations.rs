@@ -62,6 +62,26 @@ impl<'db> VarianceTerm<'db> {
         }
     }
 
+    /// Give repeated unions a shared equation. If A, B, and C each contain
+    /// `Schema = A | B | C`, expanding the union inline makes Salsa track cycles
+    /// between every pair of variants. Naming the union lets all three refer back
+    /// to the same query and reuse its result.
+    pub(crate) fn union(
+        db: &'db dyn Db,
+        typevar: BoundTypeVarIdentity<'db>,
+        terms: impl IntoIterator<Item = Self>,
+    ) -> Self {
+        match Self::join(db, terms) {
+            // Keep a direct occurrence such as the T in `Node | T` visible even
+            // on the first pass, when a recursive reference is provisionally
+            // bivariant. `join` puts the combined constant last.
+            Self::Join(sum) if !matches!(sum.terms(db).last(), Some(Self::Constant(_))) => {
+                Self::variable(db, VarianceOrigin::Union(sum), typevar)
+            }
+            term => term,
+        }
+    }
+
     /// Compose definition-site and use-site variance, preserving erasure in either position.
     pub(crate) fn compose_thunk(self, db: &'db dyn Db, other: impl FnOnce() -> Self) -> Self {
         if self == Self::BIVARIANT {
@@ -158,6 +178,8 @@ pub(crate) enum VarianceOrigin<'db> {
     Recursive(RecursiveType<'db>),
     Function(FunctionType<'db>),
     TypedDict(ClassType<'db>),
+    /// A union that can recur through several of its alternatives.
+    Union(VarianceSum<'db>),
 }
 
 /// One unknown in the equation graph. Generic references use the origin's formal parameters;
@@ -172,17 +194,116 @@ pub(crate) struct VarianceVariable<'db> {
 
 impl get_size2::GetSize for VarianceVariable<'_> {}
 
+/// A chain of equations that each forward one reference with a fixed polarity.
+/// For example, two contravariant steps reduce to one covariant reference to
+/// `target`. Only the endpoint needs to participate in Salsa's fixed point.
+///
+/// While the path can be extended, `minimum` identifies the source variable with
+/// the smallest ID along it. We use it to recognize cycles when joining paths.
+/// A path ending at an equation that needs evaluation has no `minimum`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+struct ForwardPath<'db> {
+    target: VarianceVariable<'db>,
+    polarity: TypeVarVariance,
+    minimum: Option<VarianceVariable<'db>>,
+}
+
+impl<'db> ForwardPath<'db> {
+    /// Append another path of the same length. A repeated source proves a cycle
+    /// of forwarding equations, whose least solution is bivariance.
+    fn double(mut self, db: &'db dyn Db, level: u32) -> Option<Self> {
+        let Some(first) = self.minimum else {
+            return Some(self);
+        };
+        let second = self.target.forward_path(db, level)?;
+        self.target = second.target;
+        self.polarity = self.polarity.compose(second.polarity);
+        self.minimum = match second.minimum {
+            // Once both halves cover the whole cycle they must have the same
+            // minimum, even if the cycle length is odd and the endpoints differ.
+            Some(other) if first == other => return None,
+            Some(other) if first.as_id() < other.as_id() => Some(first),
+            minimum => minimum,
+        };
+        Some(self)
+    }
+}
+
 #[salsa::tracked]
 impl<'db> VarianceVariable<'db> {
-    /// Honor the protocol declaration attached to this reference even when its equation infers
-    /// a different variance. References without a declaration are evaluated from their equations.
-    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| TypeVarVariance::Bivariant, heap_size=ruff_memory_usage::heap_size)]
-    fn effective_variance(self, db: &'db dyn Db) -> TypeVarVariance {
-        if let VarianceOrigin::ProtocolParameter(_, declared) = self.origin(db) {
-            declared
-        } else {
-            self.equation(db).evaluate(db)
+    /// Ordinary evaluation honors declared protocol variance.
+    fn effective_equation(self, db: &'db dyn Db) -> VarianceTerm<'db> {
+        match self.origin(db) {
+            VarianceOrigin::ProtocolParameter(_, declared) => declared.into(),
+            _ => self.equation(db),
         }
+    }
+
+    /// Follow a single reference, possibly composed with a constant polarity.
+    fn forward_step(self, db: &'db dyn Db) -> ForwardPath<'db> {
+        let end = ForwardPath {
+            target: self,
+            polarity: TypeVarVariance::Covariant,
+            minimum: None,
+        };
+        let (target, polarity) = match self.effective_equation(db) {
+            VarianceTerm::Variable(next) => (next, TypeVarVariance::Covariant),
+            VarianceTerm::Compose(product) => match (product.left(db), product.right(db)) {
+                (VarianceTerm::Constant(polarity), VarianceTerm::Variable(next))
+                | (VarianceTerm::Variable(next), VarianceTerm::Constant(polarity)) => {
+                    (next, polarity)
+                }
+                _ => return end,
+            },
+            _ => return end,
+        };
+        ForwardPath {
+            target,
+            polarity,
+            minimum: Some(self),
+        }
+    }
+
+    /// Cache paths of up to `2^level` references. Each query depends only on
+    /// shorter paths, so even a cold chain uses logarithmic stack space. Later
+    /// lookups starting partway along the chain can reuse those shorter paths.
+    /// `None` means the chain feeds into a cycle of forwarding equations.
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+    fn forward_path(self, db: &'db dyn Db, level: u32) -> Option<ForwardPath<'db>> {
+        match level.checked_sub(1) {
+            None => Some(self.forward_step(db)),
+            Some(half) => self.forward_path(db, half)?.double(db, half),
+        }
+    }
+
+    /// Resolve forwarding references before entering the next recursive query.
+    /// In particular, a field that just contains a union shares the union's query
+    /// without adding another query frame to every level of a nested schema.
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+    fn variance_target(self, db: &'db dyn Db) -> Option<ForwardPath<'db>> {
+        let mut path = self.forward_step(db);
+        let mut level = 0;
+        while path.minimum.is_some() {
+            path = path.double(db, level)?;
+            level += 1;
+        }
+        Some(path)
+    }
+
+    /// Apply the path's polarity to the cached result at its endpoint. A cycle
+    /// of forwarding equations has no independent occurrence of the parameter.
+    fn effective_variance(self, db: &'db dyn Db) -> TypeVarVariance {
+        let Some(path) = self.variance_target(db) else {
+            return TypeVarVariance::Bivariant;
+        };
+        path.polarity.compose(path.target.evaluate_equation(db))
+    }
+
+    /// Evaluate the endpoint with ordinary Salsa cycle iteration. A recursive
+    /// union stays bivariant unless a member contributes a use of the parameter.
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| TypeVarVariance::Bivariant, heap_size=ruff_memory_usage::heap_size)]
+    fn evaluate_equation(self, db: &'db dyn Db) -> TypeVarVariance {
+        self.effective_equation(db).evaluate(db)
     }
 
     /// Return the defining expression, or declared variance for an unsupported protocol.
@@ -208,6 +329,7 @@ impl<'db> VarianceVariable<'db> {
             VarianceOrigin::TypeAlias(alias) => alias.variance_equation(db, typevar),
             VarianceOrigin::Recursive(recursive) => recursive.variance_equation(db, typevar),
             VarianceOrigin::Function(function) => function.variance_equation(db, typevar),
+            VarianceOrigin::Union(sum) => VarianceTerm::Join(sum),
             VarianceOrigin::TypedDict(class) => {
                 let env = ProgramEnvironment::from_file(class.class_literal(db).program_file(db));
                 TypedDictType::new(class).variance_of_items(db, &env, typevar)
