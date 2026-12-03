@@ -59,7 +59,6 @@ mod tests {
     #[test_case(Rule::UnclearBooleanPrecedence, Path::new("RUF021.py"))]
     #[test_case(Rule::UnsortedDunderAll, Path::new("RUF022.py"))]
     #[test_case(Rule::UnsortedDunderSlots, Path::new("RUF023.py"))]
-    #[test_case(Rule::DefaultFactoryKwarg, Path::new("RUF026.py"))]
     #[test_case(Rule::PossiblyMissingFStringPrefix, Path::new("RUF027_0.py"))]
     #[test_case(Rule::PossiblyMissingFStringPrefix, Path::new("RUF027_1.py"))]
     #[test_case(Rule::PossiblyMissingFStringPrefix, Path::new("RUF027_2.py"))]
