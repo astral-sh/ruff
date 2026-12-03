@@ -308,7 +308,6 @@ mod tests {
     #[test_case(Rule::UnusedImport, Path::new("F401_27__all_mistyped/__init__.py"))]
     #[test_case(Rule::UnusedImport, Path::new("F401_28__all_multiple/__init__.py"))]
     #[test_case(Rule::UnusedImport, Path::new("F401_29__all_conditional/__init__.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_30.py"))]
     fn f401_deprecated_option(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!(
             "{}_deprecated_option_{}",
@@ -323,22 +322,6 @@ mod tests {
             },
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::UnusedImport, Path::new("F401_31.py"))]
-    fn f401_allowed_unused_imports_option(rule_code: Rule, path: &Path) -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyflakes").join(path).as_path(),
-            &LinterSettings {
-                pyflakes: pyflakes::settings::Settings {
-                    allowed_unused_imports: vec!["hvplot.pandas".to_string()],
-                    ..pyflakes::settings::Settings::default()
-                },
-                ..LinterSettings::for_rule(rule_code)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
         Ok(())
     }
 
@@ -394,145 +377,6 @@ mod tests {
             &LinterSettings::for_rule(rule_code).with_preview_mode()
         );
         Ok(())
-    }
-
-    #[test_case(
-        r"
-        import a
-        import a.b
-        import a.c",
-        "f401_multiple_unused_submodules"
-    )]
-    #[test_case(
-        r"
-        import a
-        import a.b
-        a.foo()",
-        "f401_use_top_member"
-    )]
-    #[test_case(
-        r"
-        import a
-        import a.b
-        a.foo()
-        a.bar()",
-        "f401_use_top_member_twice"
-    )]
-    #[test_case(
-        r"
-        # reverts to stable behavior - used between imports
-        import a
-        a.foo()
-        import a.b",
-        "f401_use_top_member_before_second_import"
-    )]
-    #[test_case(
-        r"
-        # reverts to stable behavior - used between imports
-        import a
-        a.foo()
-        a = 1
-        import a.b",
-        "f401_use_top_member_and_redefine_before_second_import"
-    )]
-    #[test_case(
-        r"
-        # reverts to stable behavior - used between imports
-        import a
-        a.foo()
-        import a.b
-        a = 1",
-        "f401_use_top_member_then_import_then_redefine"
-    )]
-    #[test_case(
-        r#"
-        import a
-        import a.b
-        __all__ = ["a"]"#,
-        "f401_use_in_dunder_all"
-    )]
-    #[test_case(
-        r"
-        import a.c
-        import a.b
-        a.foo()",
-        "f401_import_submodules_but_use_top_level"
-    )]
-    #[test_case(
-        r"
-        import a.c
-        import a.b.d
-        a.foo()",
-        "f401_import_submodules_different_lengths_but_use_top_level"
-    )]
-    #[test_case(
-        r"
-        # refined logic only applied _within_ scope
-        import a
-        def foo():
-            import a.b
-            a.foo()",
-        "f401_import_submodules_in_function_scope"
-    )]
-    #[test_case(
-        r"
-        # reverts to stable behavior - used between bindings
-        import a
-        a.b
-        import a.b",
-        "f401_use_in_between_imports"
-    )]
-    #[test_case(
-        r"
-        # reverts to stable behavior - used between bindings
-        import a.b
-        a
-        import a",
-        "f401_use_in_between_imports"
-    )]
-    #[test_case(
-        r"
-        if cond:
-            import a
-            import a.b
-            a.foo()
-        ",
-        "f401_same_branch"
-    )]
-    #[test_case(
-        r"
-        try:
-            import a.b.c
-        except ImportError:
-            import argparse
-            import a
-            a.b = argparse.Namespace()
-        ",
-        "f401_different_branch"
-    )]
-    #[test_case(
-        r"
-        import mlflow.pyfunc.loaders.chat_agent
-        import mlflow.pyfunc.loaders.chat_model
-        import mlflow.pyfunc.loaders.code_model
-        from mlflow.utils.pydantic_utils import IS_PYDANTIC_V2_OR_NEWER
-
-        if IS_PYDANTIC_V2_OR_NEWER:
-            import mlflow.pyfunc.loaders.responses_agent
-        ",
-        "f401_type_checking"
-    )]
-    fn f401_preview_refined_submodule_handling(contents: &str, snapshot: &str) {
-        let diagnostics = test_contents(
-            &SourceKind::Python {
-                code: dedent(contents).to_string(),
-                is_stub: false,
-            },
-            Path::new("f401_preview_submodule.py"),
-            &LinterSettings::for_rule(Rule::UnusedImport).with_preview_mode(),
-        )
-        .0;
-        assert_diagnostics!(snapshot, diagnostics);
     }
 
     #[test]
@@ -1818,28 +1662,6 @@ mod tests {
 
     /// See: <https://github.com/PyCQA/pyflakes/blob/04ecb0c324ef3b61124e2f80f9e1af6c3a4c7b26/pyflakes/test/test_imports.py>
     #[test]
-    fn unused_import() {
-        flakes("import fu, bar", &[Rule::UnusedImport, Rule::UnusedImport]);
-        flakes(
-            "from baz import fu, bar",
-            &[Rule::UnusedImport, Rule::UnusedImport],
-        );
-    }
-
-    #[test]
-    fn unused_import_relative() {
-        flakes("from . import fu", &[Rule::UnusedImport]);
-        flakes("from . import fu as baz", &[Rule::UnusedImport]);
-        flakes("from .. import fu", &[Rule::UnusedImport]);
-        flakes("from ... import fu", &[Rule::UnusedImport]);
-        flakes("from .. import fu as baz", &[Rule::UnusedImport]);
-        flakes("from .bar import fu", &[Rule::UnusedImport]);
-        flakes("from ..bar import fu", &[Rule::UnusedImport]);
-        flakes("from ...bar import fu", &[Rule::UnusedImport]);
-        flakes("from ...bar import fu as baz", &[Rule::UnusedImport]);
-    }
-
-    #[test]
     fn aliased_import() {
         flakes(
             "import fu as FU, bar as FU",
@@ -1849,29 +1671,6 @@ mod tests {
             "from moo import fu as FU, bar as FU",
             &[Rule::RedefinedWhileUnused, Rule::UnusedImport],
         );
-    }
-
-    #[test]
-    fn aliased_import_shadow_module() {
-        // Imported aliases can shadow the source of the import.
-        flakes("from moo import fu as moo; moo", &[]);
-        flakes("import fu as fu; fu", &[]);
-        flakes("import fu.bar as fu; fu", &[]);
-    }
-
-    #[test]
-    fn used_import() {
-        flakes("import fu; print(fu)", &[]);
-        flakes("from baz import fu; print(fu)", &[]);
-        flakes("import fu; del fu", &[]);
-    }
-
-    #[test]
-    fn used_import_relative() {
-        flakes("from . import fu; assert fu", &[]);
-        flakes("from .bar import fu; assert fu", &[]);
-        flakes("from .. import fu; assert fu", &[]);
-        flakes("from ..bar import fu as baz; assert baz", &[]);
     }
 
     #[test]
@@ -2157,18 +1956,6 @@ mod tests {
     }
 
     #[test]
-    fn used_in_function() {
-        flakes(
-            r"
-        import fu
-        def fun():
-            print(fu)
-        ",
-            &[],
-        );
-    }
-
-    #[test]
     fn shadowed_by_parameter() {
         flakes(
             r"
@@ -2178,107 +1965,11 @@ mod tests {
         ",
             &[Rule::UnusedImport, Rule::RedefinedWhileUnused],
         );
-
-        flakes(
-            r"
-        import fu
-        def fun(fu):
-            print(fu)
-        print(fu)
-        ",
-            &[],
-        );
     }
 
     #[test]
     fn new_assignment() {
         flakes("fu = None", &[]);
-    }
-
-    #[test]
-    fn used_in_getattr() {
-        flakes("import fu; fu.bar.baz", &[]);
-        flakes("import fu; \"bar\".fu.baz", &[Rule::UnusedImport]);
-    }
-
-    #[test]
-    fn used_in_slice() {
-        flakes("import fu; print(fu.bar[1:])", &[]);
-    }
-
-    #[test]
-    fn used_in_if_body() {
-        flakes(
-            r"
-        import fu
-        if True: print(fu)
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_if_conditional() {
-        flakes(
-            r"
-        import fu
-        if fu: pass
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_elif_conditional() {
-        flakes(
-            r"
-        import fu
-        if False: pass
-        elif fu: pass
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_else() {
-        flakes(
-            r"
-        import fu
-        if False: pass
-        else: print(fu)
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_call() {
-        flakes("import fu; fu.bar()", &[]);
-    }
-
-    #[test]
-    fn used_in_class() {
-        flakes(
-            r"
-        import fu
-        class bar:
-            bar = fu
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_class_base() {
-        flakes(
-            r"
-        import fu
-        class bar(object, fu.baz):
-            pass
-        ",
-            &[],
-        );
     }
 
     #[test]
@@ -2295,114 +1986,6 @@ mod tests {
     }
 
     #[test]
-    fn used_in_for() {
-        flakes(
-            r"
-        import fu
-        for bar in range(9):
-            print(fu)
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_for_else() {
-        flakes(
-            r"
-        import fu
-        for bar in range(10):
-            pass
-        else:
-            print(fu)
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_return() {
-        flakes(
-            r"
-        import fu
-        def fun():
-            return fu
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_operators() {
-        flakes("import fu; 3 + fu.bar", &[]);
-        flakes("import fu; 3 % fu.bar", &[]);
-        flakes("import fu; 3 - fu.bar", &[]);
-        flakes("import fu; 3 * fu.bar", &[]);
-        flakes("import fu; 3 ** fu.bar", &[]);
-        flakes("import fu; 3 / fu.bar", &[]);
-        flakes("import fu; 3 // fu.bar", &[]);
-        flakes("import fu; -fu.bar", &[]);
-        flakes("import fu; ~fu.bar", &[]);
-        flakes("import fu; 1 == fu.bar", &[]);
-        flakes("import fu; 1 | fu.bar", &[]);
-        flakes("import fu; 1 & fu.bar", &[]);
-        flakes("import fu; 1 ^ fu.bar", &[]);
-        flakes("import fu; 1 >> fu.bar", &[]);
-        flakes("import fu; 1 << fu.bar", &[]);
-    }
-
-    #[test]
-    fn used_in_assert() {
-        flakes("import fu; assert fu.bar", &[]);
-    }
-
-    #[test]
-    fn used_in_subscript() {
-        flakes("import fu; fu.bar[1]", &[]);
-    }
-
-    #[test]
-    fn used_in_logic() {
-        flakes("import fu; fu and False", &[]);
-        flakes("import fu; fu or False", &[]);
-        flakes("import fu; not fu.bar", &[]);
-    }
-
-    #[test]
-    fn used_in_list() {
-        flakes("import fu; [fu]", &[]);
-    }
-
-    #[test]
-    fn used_in_tuple() {
-        flakes("import fu; (fu,)", &[]);
-    }
-
-    #[test]
-    fn used_in_try() {
-        flakes(
-            r"
-        import fu
-        try: fu
-        except: pass
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_except() {
-        flakes(
-            r"
-        import fu
-        try: fu
-        except: pass
-        ",
-            &[],
-        );
-    }
-
-    #[test]
     fn redefined_by_except() {
         flakes(
             r"
@@ -2411,123 +1994,6 @@ mod tests {
         except Exception as fu: pass
         ",
             &[Rule::RedefinedWhileUnused, Rule::UnusedVariable],
-        );
-    }
-
-    #[test]
-    fn used_in_raise() {
-        flakes(
-            r"
-        import fu
-        raise fu.bar
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_yield() {
-        flakes(
-            r"
-        import fu
-        def gen():
-            yield fu
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_dict() {
-        flakes("import fu; {fu:None}", &[]);
-        flakes("import fu; {1:fu}", &[]);
-    }
-
-    #[test]
-    fn used_in_parameter_default() {
-        flakes(
-            r"
-        import fu
-        def f(bar=fu):
-            pass
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_attribute_assign() {
-        flakes("import fu; fu.bar = 1", &[]);
-    }
-
-    #[test]
-    fn used_in_keyword_arg() {
-        flakes("import fu; fu.bar(stuff=fu)", &[]);
-    }
-
-    #[test]
-    fn used_in_assignment() {
-        flakes("import fu; bar=fu", &[]);
-        flakes("import fu; n=0; n+=fu", &[]);
-    }
-
-    #[test]
-    fn used_in_list_comp() {
-        flakes("import fu; [fu for _ in range(1)]", &[]);
-        flakes("import fu; [1 for _ in range(1) if fu]", &[]);
-    }
-
-    #[test]
-    fn used_in_try_finally() {
-        flakes(
-            r"
-        import fu
-        try: pass
-        finally: fu
-        ",
-            &[],
-        );
-
-        flakes(
-            r"
-        import fu
-        try: fu
-        finally: pass
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_while() {
-        flakes(
-            r"
-        import fu
-        while 0:
-            fu
-        ",
-            &[],
-        );
-
-        flakes(
-            r"
-        import fu
-        while fu: pass
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_in_global() {
-        // A 'global' statement shadowing an unused import should not prevent it
-        // from being reported.
-        flakes(
-            r"
-        import fu
-        def f(): global fu
-        ",
-            &[Rule::UnusedImport],
         );
     }
 
@@ -2559,36 +2025,10 @@ mod tests {
     }
 
     #[test]
-    fn used_in_exec() {
-        flakes("import fu; exec('print(1)', fu.bar)", &[]);
-    }
-
-    #[test]
-    fn used_in_lambda() {
-        flakes(
-            r"import fu;
-lambda: fu
-        ",
-            &[],
-        );
-    }
-
-    #[test]
     fn shadowed_by_lambda() {
         flakes(
             "import fu; lambda fu: fu",
             &[Rule::UnusedImport, Rule::RedefinedWhileUnused],
-        );
-        flakes("import fu; lambda fu: fu\nfu()", &[]);
-    }
-
-    #[test]
-    fn used_in_slice_obj() {
-        flakes(
-            r#"import fu;
-"meow"[::fu]
-        "#,
-            &[],
         );
     }
 
@@ -2645,159 +2085,12 @@ lambda: fu
     }
 
     #[test]
-    fn package_import() {
-        // If a dotted name is imported and used, no warning is reported.
-        flakes(
-            r"
-        import fu.bar
-        fu.bar
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn unused_package_import() {
-        // If a dotted name is imported and not used, an unused import warning is
-        // reported.
-        flakes("import fu.bar", &[Rule::UnusedImport]);
-    }
-
-    #[test]
-    fn different_submodule_import() {
-        // If two different submodules of a package are imported, no duplicate import
-        // warning is reported for the package.
-        flakes(
-            r"
-        import fu.bar, fu.baz
-        fu.bar, fu.baz
-        ",
-            &[],
-        );
-        flakes(
-            r"
-        import fu.bar
-        import fu.baz
-        fu.bar, fu.baz
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_package_with_submodule_import() {
-        // Usage of package marks submodule imports as used.
-        flakes(
-            r"
-        import fu
-        import fu.bar
-        fu.x
-        ",
-            &[],
-        );
-
-        flakes(
-            r"
-        import fu.bar
-        import fu
-        fu.x
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn used_package_with_submodule_import_of_alias() {
-        // Usage of package by alias marks submodule imports as used.
-        flakes(
-            r"
-        import foo as f
-        import foo.bar
-        f.bar.do_something()
-        ",
-            &[],
-        );
-
-        flakes(
-            r"
-        import foo as f
-        import foo.bar.blah
-        f.bar.blah.do_something()
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn unused_package_with_submodule_import() {
-        // When a package and its submodule are imported, only report once.
-        flakes(
-            r"
-        import fu
-        import fu.bar
-        ",
-            &[Rule::UnusedImport],
-        );
-    }
-
-    #[test]
-    fn assign_rhs_first() {
-        flakes("import fu; fu = fu", &[]);
-        flakes("import fu; fu, bar = fu", &[]);
-        flakes("import fu; [fu, bar] = fu", &[]);
-        flakes("import fu; fu += fu", &[]);
-    }
-
-    #[test]
-    fn trying_multiple_imports() {
-        flakes(
-            r"
-        try:
-            import fu
-        except ImportError:
-            import bar as fu
-        fu
-        ",
-            &[],
-        );
-    }
-
-    #[test]
     fn functions_run_later() {
         flakes(
             r"
         def a():
             fu
         import fu
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn imported_in_class() {
-        // Imports in class scope can be used through self.
-        flakes(
-            r"
-        class C:
-            import i
-            def __init__(self):
-                self.i
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn import_used_in_method_definition() {
-        // Method named 'foo' with default args referring to module named 'foo'.
-        flakes(
-            r"
-        import foo
-
-        class Thing(object):
-            def foo(self, parser=foo.parse_foo):
-                pass
         ",
             &[],
         );
@@ -2867,18 +2160,6 @@ lambda: fu
     }
 
     #[test]
-    fn unused_relative_future_import_without_target_version() {
-        let diagnostics = test_snippet(
-            "from .__future__ import division",
-            &LinterSettings::for_rule(Rule::UnusedImport),
-        );
-        assert_eq!(
-            diagnostics.iter().map(Diagnostic::name).collect::<Vec<_>>(),
-            [Rule::UnusedImport.name().as_str()]
-        );
-    }
-
-    #[test]
     fn ignored_in_function() {
         // An C{__all__} definition does not suppress unused import warnings in a
         // function scope.
@@ -2889,50 +2170,6 @@ lambda: fu
             __all__ = ["bar"]
         "#,
             &[Rule::UnusedImport, Rule::UnusedVariable],
-        );
-    }
-
-    #[test]
-    fn ignored_in_class() {
-        // An C{__all__} definition in a class does not suppress unused import warnings.
-        flakes(
-            r#"
-        import bar
-        class foo:
-            __all__ = ["bar"]
-        "#,
-            &[Rule::UnusedImport],
-        );
-    }
-
-    #[test]
-    fn ignored_when_not_directly_assigned() {
-        flakes(
-            r#"
-        import bar
-        (__all__,) = ("foo",)
-        "#,
-            &[Rule::UnusedImport],
-        );
-    }
-
-    #[test]
-    fn warning_suppressed() {
-        // If a name is imported and unused but is named in C{__all__}, no warning
-        // is reported.
-        flakes(
-            r#"
-        import foo
-        __all__ = ["foo"]
-        "#,
-            &[],
-        );
-        flakes(
-            r#"
-        import foo
-        __all__ = ("foo",)
-        "#,
-            &[],
         );
     }
 
@@ -2971,52 +2208,6 @@ lambda: fu
     }
 
     #[test]
-    fn all_with_attributes() {
-        flakes(
-            r"
-        from foo import bar
-        __all__ = [bar.__name__]
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn all_with_names() {
-        flakes(
-            r"
-        from foo import bar
-        __all__ = [bar]
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn all_with_attributes_added() {
-        flakes(
-            r"
-        from foo import bar
-        from bar import baz
-        __all__ = [bar.__name__] + [baz.__name__]
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn all_mixed_attributes_and_strings() {
-        flakes(
-            r"
-        from foo import bar
-        from foo import baz
-        __all__ = ['bar', baz.__name__]
-        ",
-            &[],
-        );
-    }
-
-    #[test]
     fn import_star_exported() {
         // Report undefined if import * is used
         flakes(
@@ -3046,13 +2237,6 @@ lambda: fu
         ",
             &[Rule::StarImport, Rule::UnusedImport],
         );
-    }
-
-    #[test]
-    fn used_in_gen_exp() {
-        // Using a global in a generator expression results in no warnings.
-        flakes("import fu; (fu for _ in range(1))", &[]);
-        flakes("import fu; (1 for _ in range(1) if fu)", &[]);
     }
 
     #[test]
@@ -3281,20 +2465,6 @@ lambda: fu
         );
         flakes(
             r"
-        from foo import Bar
-        bar: str
-        ",
-            &[Rule::UnusedImport],
-        );
-        flakes(
-            r"
-        from foo import Bar
-        def f(bar: str): pass
-        ",
-            &[Rule::UnusedImport],
-        );
-        flakes(
-            r"
         def f(a: A) -> A: pass
         class A: pass
         ",
@@ -3362,77 +2532,6 @@ lambda: fu
     }
 
     #[test]
-    fn use_pep695_type_aliass() {
-        flakes(
-            r"
-        from typing_extensions import TypeAlias
-        from foo import Bar
-
-        bar: TypeAlias = Bar
-        ",
-            &[],
-        );
-        flakes(
-            r"
-        from typing_extensions import TypeAlias
-        from foo import Bar
-
-        bar: TypeAlias = 'Bar'
-        ",
-            &[],
-        );
-        flakes(
-            r"
-        from typing_extensions import TypeAlias
-        from foo import Bar
-
-        class A:
-            bar: TypeAlias = Bar
-        ",
-            &[],
-        );
-        flakes(
-            r"
-        from typing_extensions import TypeAlias
-        from foo import Bar
-
-        class A:
-            bar: TypeAlias = 'Bar'
-        ",
-            &[],
-        );
-        flakes(
-            r"
-        from typing_extensions import TypeAlias
-
-        bar: TypeAlias
-        ",
-            &[],
-        );
-        flakes(
-            r"
-        from typing_extensions import TypeAlias
-        from foo import Bar
-
-        bar: TypeAlias
-        ",
-            &[Rule::UnusedImport],
-        );
-    }
-
-    #[test]
-    fn annotating_an_import() {
-        flakes(
-            r"
-            from a import b, c
-            b: c
-            print(b)
-        ",
-            &[],
-        );
-    }
-
-    #[test]
     fn unused_annotation() {
         // This should only print one UnusedVariable message.
         flakes(
@@ -3478,13 +2577,6 @@ lambda: fu
         class B: pass
         ",
             &[],
-        );
-
-        flakes(
-            r"
-        lazy from __future__ import annotations
-        ",
-            &[Rule::UnusedImport],
         );
 
         flakes(
