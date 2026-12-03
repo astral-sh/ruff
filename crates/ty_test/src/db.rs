@@ -515,7 +515,7 @@ impl System for MdtestSystem {
         self.as_system().path_metadata(&self.normalize_path(path))
     }
 
-    fn virtual_path_byte_len(&self, path: &ruff_db::system::SystemVirtualPath) -> u64 {
+    fn virtual_path_byte_len(&self, path: &ruff_db::system::SystemVirtualPath) -> u32 {
         self.as_system().virtual_path_byte_len(path)
     }
 

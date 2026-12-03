@@ -30,6 +30,11 @@ mod directory;
 mod file_root;
 mod path;
 
+/// Converts a file or buffer length to the byte count stored in file metadata.
+pub fn cap_byte_len(byte_len: impl TryInto<u32>) -> u32 {
+    byte_len.try_into().unwrap_or(u32::MAX)
+}
+
 /// Interns a file system path and returns a salsa `File` ingredient.
 ///
 /// Returns `Err` if the path doesn't exist, isn't accessible, or if the path points to a directory.
@@ -649,7 +654,7 @@ impl VirtualFile {
         self.0.sync(db);
     }
 
-    fn update_revision_and_size(&self, db: &mut dyn Db, byte_len: u64) {
+    fn update_revision_and_size(&self, db: &mut dyn Db, byte_len: u32) {
         let file = self.0;
         tracing::debug!("Updating the revision of `{}`", file.path(db));
         let current_revision = file.revision(db);
@@ -682,10 +687,10 @@ mod private {
     impl get_size2::GetSize for RevisionAndSize {}
 
     impl RevisionAndSize {
-        pub(super) fn new(revision: FileRevision, byte_len: u64) -> Self {
+        pub(super) fn new(revision: FileRevision, capped_byte_len: u32) -> Self {
             Self {
                 revision,
-                capped_byte_len: u32::try_from(byte_len).unwrap_or(u32::MAX),
+                capped_byte_len,
             }
         }
     }
@@ -782,9 +787,7 @@ mod tests {
 
     use crate::Db as _;
     use crate::file_revision::FileRevision;
-    use crate::files::{
-        File, FileError, RevisionAndSize, system_path_to_file, vendored_path_to_file,
-    };
+    use crate::files::{File, FileError, cap_byte_len, system_path_to_file, vendored_path_to_file};
     use crate::source::source_text;
     use crate::system::{
         DbWithTestSystem as _, DbWithWritableSystem as _, SystemPath, SystemVirtualPath,
@@ -842,8 +845,7 @@ mod tests {
 
     #[test]
     fn byte_len_saturates_above_u32_max() {
-        let revision_and_size = RevisionAndSize::new(FileRevision::zero(), 1 << 32);
-        assert_eq!(revision_and_size.capped_byte_len, u32::MAX);
+        assert_eq!(cap_byte_len(1_u64 << 32), u32::MAX);
     }
 
     #[test]

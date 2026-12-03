@@ -113,7 +113,7 @@ impl System for TestSystem {
         self.system().path_metadata(path)
     }
 
-    fn virtual_path_byte_len(&self, path: &SystemVirtualPath) -> u64 {
+    fn virtual_path_byte_len(&self, path: &SystemVirtualPath) -> u32 {
         self.system().virtual_path_byte_len(path)
     }
 
@@ -401,7 +401,7 @@ impl System for InMemorySystem {
         self.memory_fs.metadata(path)
     }
 
-    fn virtual_path_byte_len(&self, path: &SystemVirtualPath) -> u64 {
+    fn virtual_path_byte_len(&self, path: &SystemVirtualPath) -> u32 {
         self.memory_fs.virtual_path_byte_len(path)
     }
 

@@ -7,6 +7,7 @@ use super::walk_directory::{
     self, DirectoryWalker, IgnoreIncremental, WalkDirectoryBuilder, WalkDirectoryConfiguration,
     WalkDirectoryVisitorBuilder, WalkState,
 };
+use crate::files::cap_byte_len;
 use crate::max_parallelism;
 use crate::system::{
     Command, CommandExecutor, DirectoryEntry, FileType, Metadata, Result, System, SystemPath,
@@ -75,7 +76,7 @@ impl System for OsSystem {
 
         Ok(Metadata {
             revision: last_modified.into(),
-            byte_len: metadata.len(),
+            byte_len: cap_byte_len(metadata.len()),
             permissions: Self::permissions(&metadata),
             file_type: metadata.file_type().into(),
         })

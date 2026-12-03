@@ -11,7 +11,7 @@ use crate::document::{DocumentKey, LanguageId};
 use crate::session::index::{Document, Index};
 use lsp_types::Uri;
 use ruff_db::file_revision::FileRevision;
-use ruff_db::files::{File, FilePath};
+use ruff_db::files::{File, FilePath, cap_byte_len};
 use ruff_db::system::walk_directory::WalkDirectoryBuilder;
 use ruff_db::system::{
     Command, CommandExecutor, DirectoryEntry, FileType, Metadata, Result, System, SystemPath,
@@ -175,7 +175,7 @@ impl System for LSPSystem {
         }
     }
 
-    fn virtual_path_byte_len(&self, path: &SystemVirtualPath) -> u64 {
+    fn virtual_path_byte_len(&self, path: &SystemVirtualPath) -> u32 {
         self.system_virtual_path_to_document(path)
             .map_or(0, |document| {
                 document_metadata(document, self.index()).byte_len()
@@ -367,7 +367,7 @@ fn document_metadata(document: &Document, index: &Index) -> Metadata {
     let (revision, byte_len) = match document {
         Document::Text(text) => (
             FileRevision::new(text.version() as u128),
-            text.contents().len() as u64,
+            cap_byte_len(text.contents().len()),
         ),
         Document::Notebook(notebook) => {
             // VS Code doesn't always bump the notebook version when the cell content changes.
@@ -378,12 +378,12 @@ fn document_metadata(document: &Document, index: &Index) -> Metadata {
             // The notification updating the cell content on paste re-used the same version as when the cell was added.
             // Because of that, hash all cell versions and the notebook versions together.
             let mut hasher = DefaultHasher::new();
-            let mut byte_len = 0;
+            let mut byte_len = 0u32;
             for cell_uri in notebook.cell_uris() {
                 if let Ok(cell) = index.document(&DocumentKey::from_uri(cell_uri)) {
                     cell.version().hash(&mut hasher);
                     if let Document::Text(text) = cell {
-                        byte_len += text.contents().len() as u64;
+                        byte_len = byte_len.saturating_add(cap_byte_len(text.contents().len()));
                     }
                 }
             }
