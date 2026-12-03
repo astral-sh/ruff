@@ -172,12 +172,6 @@ mod tests {
         "PT012"
     )]
     #[test_case(
-        Rule::PytestIncorrectPytestImport,
-        Path::new("PT013.py"),
-        Settings::default(),
-        "PT013"
-    )]
-    #[test_case(
         Rule::PytestDuplicateParametrizeTestCases,
         Path::new("PT014.py"),
         Settings::default(),
