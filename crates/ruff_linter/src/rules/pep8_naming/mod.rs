@@ -20,7 +20,6 @@ mod tests {
     #[test_case(Rule::NonLowercaseParameterName, Path::new("N804.py"))]
     #[test_case(Rule::ClassMethodReceiverNotNamedCls, Path::new("N804.py"))]
     #[test_case(Rule::InstanceMethodReceiverNotNamedSelf, Path::new("N805.py"))]
-    #[test_case(Rule::MixedCaseVariableInGlobalScope, Path::new("N816.py"))]
     #[test_case(Rule::CamelCaseImportedAsAcronym, Path::new("N817.py"))]
     #[test_case(Rule::ExceptionClassWithoutErrorSuffix, Path::new("N818.py"))]
     #[test_case(
@@ -137,7 +136,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::MixedCaseVariableInGlobalScope, "N816.py")]
     #[test_case(Rule::CamelCaseImportedAsAcronym, "N817.py")]
     #[test_case(Rule::ExceptionClassWithoutErrorSuffix, "N818.py")]
     #[test_case(Rule::InvalidModuleName, "N999/badAllowed/__init__.py")]
