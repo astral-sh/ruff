@@ -1008,6 +1008,83 @@ if value_{index}:
     Ok(())
 }
 
+#[test]
+fn redundant_condition_through_cyclic_imports() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_files([
+        (
+            "/src/a.py",
+            "from b import other\nflag: tuple[int] = other\nif flag: pass\n",
+        ),
+        (
+            "/src/b.py",
+            "from a import flag\nother: tuple[int] = flag\n",
+        ),
+    ])?;
+    assert_file_diagnostics(&db, "/src/a.py", &["A 1-element tuple is always truthy"]);
+
+    db.write_file(
+        "/src/b.py",
+        "import sys\nfrom a import flag\nother: tuple[int] = flag if sys.platform == 'linux' else (1,)\n",
+    )?;
+    assert_file_diagnostics(&db, "/src/a.py", &[]);
+    Ok(())
+}
+
+/// Only the final condition asks about environment guards, so no earlier lookup has
+/// cached the answer partway along the chain. A smaller stack keeps the inputs modest.
+fn assert_deep_condition_provenance(source: String, guarded: String) -> anyhow::Result<()> {
+    std::thread::Builder::new()
+        .stack_size(4 * 1024 * 1024)
+        .spawn(move || -> anyhow::Result<()> {
+            let mut db = setup_db();
+            let file = "/src/main.py";
+            db.write_file(file, &source)?;
+            assert_file_diagnostics(&db, file, &["A 1-element tuple is always truthy"]);
+
+            // A guard at the far end of the chain should exempt the same condition.
+            db.write_file(file, &guarded)?;
+            assert_file_diagnostics(&db, file, &[]);
+            Ok(())
+        })?
+        .join()
+        .expect("regression test thread panicked")
+}
+
+#[test]
+fn redundant_condition_after_many_assignments() -> anyhow::Result<()> {
+    let count = 2_048;
+    let mut aliases = String::from("def choose() -> bool: ...\nchoice = choose()\nempty = ()\n");
+    for index in 0..count {
+        // Both references in an expression and both assignments reaching a read
+        // must be followed without starting another recursive walk.
+        let next = index + 1;
+        writeln!(
+            aliases,
+            "if choice:\n    value_{next} = value_{index} + empty\nelse:\n    value_{next} = (1,)"
+        )?;
+    }
+    writeln!(aliases, "if value_{count}: pass")?;
+
+    assert_deep_condition_provenance(
+        format!("value_0 = (1,)\n{aliases}"),
+        format!("import sys\nvalue_0 = (1,) if sys.version_info >= (3, 0) else (2,)\n{aliases}"),
+    )
+}
+
+#[test]
+fn redundant_condition_after_many_calls() -> anyhow::Result<()> {
+    let mut calls = String::from("def noop(i: int) -> None: ...\n");
+    for index in 0..4_096 {
+        // Distinct arguments keep the calls from sharing a single predicate.
+        writeln!(calls, "noop({index})")?;
+    }
+    calls.push_str("value = (1,)\nif value: pass\n");
+
+    let guarded = format!("import sys\nif sys.version_info < (3, 0): raise RuntimeError\n{calls}");
+    assert_deep_condition_provenance(calls, guarded)
+}
+
 /// Test that a symbol known to be unbound in a scope does not still trigger cycle-causing
 /// reachability-constraint checks in that scope.
 #[test]

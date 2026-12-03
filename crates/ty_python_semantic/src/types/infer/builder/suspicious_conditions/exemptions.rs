@@ -8,15 +8,18 @@
 
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::{self as ast, helpers::any_over_expr, name::Name};
-use rustc_hash::FxHashMap;
+use ruff_text_size::Ranged;
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 use ty_module_resolver::{KnownModule, file_to_module};
 use ty_python_core::{
     BindingWithConstraintsIterator, ProgramFile,
     definition::{Definition, DefinitionKind},
+    expression::Expression,
     global_scope,
     place::{PlaceExpr, ScopedPlaceId},
     place_table,
-    predicate::{PredicateNode, ScopedPredicateId},
+    predicate::PredicateNode,
     reachability_constraints::ScopedReachabilityConstraintId,
     scope::ScopeId,
     semantic_index, use_def_map,
@@ -24,14 +27,12 @@ use ty_python_core::{
 
 use crate::{
     Db, Program, ProgramEnvironment,
-    place::{
-        ConsideredDefinitions, Provenance, RequiresExplicitReExport, place_by_id,
-        place_from_bindings,
-    },
+    place::{ConsideredDefinitions, RequiresExplicitReExport, place_by_id, place_from_bindings},
     place_load::{
         ImplicitPlaceLoad, PlaceLoadMode, PlaceLoadResolutionProcedure, PlaceLoadResolutionStep,
         PlaceLoadSourceKind,
     },
+    reachability::{CheckpointBoundary, INITIAL_CHECKPOINT_MASK, terminal_reachability},
     types::{
         Type, TypeContext,
         definition_resolution::{
@@ -266,14 +267,15 @@ impl RedundantConditionContext {
             | ast::Expr::Slice(_)
             | ast::Expr::Starred(_)
             | ast::Expr::IpyEscapeCommand(_)
-            | ast::Expr::Compare(_) => any_over_expr(condition.expression, |expression| {
-                is_special_cased_condition_expression(
-                    builder.db(),
-                    builder.program_file(),
-                    expression,
-                    |expr| builder.expression_type(expr),
-                )
-            }),
+            | ast::Expr::Compare(_) => expression_contains_environment_guard(
+                builder.db(),
+                builder.program_file(),
+                condition.expression,
+                |expr| builder.expression_type(expr),
+                |definition| {
+                    definition_contains_special_cased_condition(builder.db(), definition, None)
+                },
+            ),
         }
     }
 
@@ -324,62 +326,68 @@ impl RedundantConditionContext {
     }
 }
 
-/// Return `true` if `expression` is recognized as "tainted" by being defined
-/// (directly or indirectly) with respect to `sys.version_info`, `sys.platform`, `os.name`, or
-/// `typing.TYPE_CHECKING`.
+/// Check whether a value depends on a Python version, platform, or type-checking guard.
 ///
-/// Follow assignments and imports so aliases inherit the same exemption as the original guard.
-///
-/// As elsewhere in ty, `TYPE_CHECKING` is recognized syntactically, without resolving its origin.
-fn is_special_cased_condition_expression<'db>(
+/// Check direct guards here and let the caller decide how to follow references.
+/// When inspecting a definition, we collect its dependencies for an iterative walk.
+fn expression_contains_environment_guard<'db>(
     db: &'db dyn Db,
     file: ProgramFile<'db>,
     expression: &ast::Expr,
     mut expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
+    mut visit: impl FnMut(Definition<'db>) -> bool,
 ) -> bool {
-    match expression {
-        ast::Expr::Name(ast::ExprName { id, .. }) if id == "TYPE_CHECKING" => return true,
-        ast::Expr::Attribute(ast::ExprAttribute { value, attr, .. }) => match &**attr {
-            "TYPE_CHECKING" => return true,
-            "name" => {
-                let value_type = expression_type(value);
-                if let Type::ModuleLiteral(module) = value_type
-                    && module.module(db).is_known(db, KnownModule::Os)
-                {
-                    return true;
-                }
-                if value_type.is_never() {
-                    return true;
-                }
-            }
-            "version_info" | "platform" => {
-                let value_type = expression_type(value);
-                if let Type::ModuleLiteral(module) = value_type
-                    && module.module(db).is_known(db, KnownModule::Sys)
-                {
-                    return true;
-                }
-                if value_type.is_never() {
-                    return true;
+    any_over_expr(expression, |expr| {
+        // As elsewhere in ty, recognize TYPE_CHECKING even without resolving its origin.
+        match expr {
+            ast::Expr::Name(name) if name.id == "TYPE_CHECKING" => return true,
+            ast::Expr::Attribute(attribute) => {
+                let module = match &*attribute.attr.id {
+                    "TYPE_CHECKING" => return true,
+                    "name" => Some(KnownModule::Os),
+                    "version_info" | "platform" => Some(KnownModule::Sys),
+                    _ => None,
+                };
+                if let Some(known) = module {
+                    let receiver = expression_type(&attribute.value);
+                    if receiver.is_never()
+                        || matches!(receiver, Type::ModuleLiteral(module) if module.module(db).is_known(db, known))
+                    {
+                        return true;
+                    }
                 }
             }
-            _ => {}
-        },
-        _ => {}
-    }
+            ast::Expr::Name(_) => {}
+            _ => return false,
+        }
 
-    condition_definition_info(db, file, expression, expression_type)
-        .contains_special_cased_condition
+        condition_definition_info(db, file, expr, &mut expression_type, &mut visit)
+            .is_guarded_by(&mut visit)
+    })
+}
+
+/// Annotation hints only need the identity of a unique definition.
+pub(super) fn single_condition_definition<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+    expression: &ast::Expr,
+    expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
+) -> Option<Definition<'db>> {
+    match condition_definition_info(db, file, expression, expression_type, &mut |_| false) {
+        ConditionDefinitionInfo::Single(definition) => Some(definition),
+        ConditionDefinitionInfo::Unknown | ConditionDefinitionInfo::Multiple { .. } => None,
+    }
 }
 
 /// Resolves definitions that reach this read, falling back to member lookup for attributes without
 /// a definite assignment. The receiver type comes from the caller to avoid re-entering inference
 /// of the enclosing scope.
-pub(super) fn condition_definition_info<'db>(
+fn condition_definition_info<'db>(
     db: &'db dyn Db,
     file: ProgramFile<'db>,
     expression: &ast::Expr,
     expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
+    visit: &mut impl FnMut(Definition<'db>) -> bool,
 ) -> ConditionDefinitionInfo<'db> {
     // Walking assignment expressions also visits their targets, which have no use-site bindings.
     match expression {
@@ -387,7 +395,7 @@ pub(super) fn condition_definition_info<'db>(
         ast::Expr::Attribute(attribute) if attribute.ctx.is_load() => {}
         _ => return ConditionDefinitionInfo::default(),
     }
-    place_condition_definition_info(db, file, expression, expression_type)
+    place_condition_definition_info(db, file, expression, expression_type, visit)
 }
 
 /// Also accepts augmented-assignment targets, which have a recorded load despite their store context.
@@ -396,6 +404,7 @@ fn place_condition_definition_info<'db>(
     file: ProgramFile<'db>,
     expression: &ast::Expr,
     mut expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
+    visit: &mut impl FnMut(Definition<'db>) -> bool,
 ) -> ConditionDefinitionInfo<'db> {
     let mut info = ConditionDefinitionInfo::default();
     let index = semantic_index(db, file);
@@ -428,7 +437,7 @@ fn place_condition_definition_info<'db>(
                         .place
                         .is_definitely_bound();
                     (
-                        ConditionDefinitionInfo::from_bindings(db, bindings),
+                        ConditionDefinitionInfo::from_bindings(db, bindings, visit),
                         definitely_bound,
                     )
                 }
@@ -439,16 +448,15 @@ fn place_condition_definition_info<'db>(
                     file,
                     name,
                 }) => {
-                    info.merge(name_condition_definition_info(
-                        db,
-                        global_scope(db, file),
-                        name,
-                    ));
+                    info.merge(
+                        visit,
+                        name_condition_definition_info(db, global_scope(db, file), name),
+                    );
                     break;
                 }
                 PlaceLoadSourceKind::Implicit(_) => continue,
             };
-            info.merge(source_info);
+            info.merge(visit, source_info);
             if definitely_bound {
                 return info;
             }
@@ -456,54 +464,73 @@ fn place_condition_definition_info<'db>(
     }
 
     if let ast::Expr::Attribute(attribute) = expression {
-        info.merge(attribute_condition_definition_info(
-            db,
-            file.program(db),
-            expression_type(&attribute.value),
-            attribute.attr.id.clone(),
-        ));
+        info.merge(
+            visit,
+            attribute_condition_definition_info(
+                db,
+                file.program(db),
+                expression_type(&attribute.value),
+                attribute.attr.id.clone(),
+            ),
+        );
     }
     info
 }
 
-/// The information needed for condition exemptions and annotation hints.
-///
-/// Retaining only the unique definition and the provenance result lets both uses share a lookup
-/// without caching a potentially large list of bindings.
+/// Keep a single definition for annotation hints. Deferring its guard lookup lets us
+/// follow assignments such as `b = a` without nesting a query for each name. When
+/// several definitions contribute, visit them as we merge. This lets us collect the
+/// assignments to `x` in both arms of an `if` without recursing through either one.
+/// Cached lookups can instead summarize many bindings with a single boolean.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-pub(super) struct ConditionDefinitionInfo<'db> {
-    provenance: Provenance<'db>,
-    contains_special_cased_condition: bool,
+enum ConditionDefinitionInfo<'db> {
+    #[default]
+    Unknown,
+    Single(Definition<'db>),
+    Multiple {
+        guarded: bool,
+    },
 }
 
 impl<'db> ConditionDefinitionInfo<'db> {
-    pub(super) fn single_definition(self) -> Option<Definition<'db>> {
-        self.provenance.definition()
+    fn is_guarded_by(self, visit: &mut impl FnMut(Definition<'db>) -> bool) -> bool {
+        match self {
+            Self::Unknown => false,
+            Self::Single(definition) => visit(definition),
+            Self::Multiple { guarded } => guarded,
+        }
     }
 
-    fn merge(&mut self, other: Self) {
-        self.provenance = self.provenance.or(other.provenance);
-        self.contains_special_cased_condition |= other.contains_special_cased_condition;
+    fn contains_special_cased_condition(self, db: &'db dyn Db) -> bool {
+        self.is_guarded_by(&mut |definition| {
+            definition_contains_special_cased_condition(db, definition, None)
+        })
     }
 
-    /// Only imports can resolve to another definition. For other bindings, the guard query
-    /// already caches everything we need to follow an assignment chain.
+    fn merge(&mut self, visit: &mut impl FnMut(Definition<'db>) -> bool, other: Self) {
+        if *self == Self::Unknown {
+            *self = other;
+        } else if other != Self::Unknown && *self != other {
+            *self = Self::Multiple {
+                guarded: self.is_guarded_by(visit) || other.is_guarded_by(visit),
+            };
+        }
+    }
+
     fn from_binding(db: &'db dyn Db, definition: Definition<'db>) -> Self {
         if definition.kind(db).is_import() {
             return imported_condition_definition_info(db, definition);
         }
-
-        Self {
-            provenance: Provenance::SingleDefinition(definition),
-            contains_special_cased_condition: definition_contains_special_cased_condition(
-                db, definition,
-            ),
-        }
+        Self::Single(definition)
     }
 
     /// Follow only bindings retained at the read. Keep environment-dependent alternatives even
     /// when their predicates are false for the configured platform or Python version.
-    fn from_bindings(db: &'db dyn Db, bindings: BindingWithConstraintsIterator<'_, 'db>) -> Self {
+    fn from_bindings(
+        db: &'db dyn Db,
+        bindings: BindingWithConstraintsIterator<'_, 'db>,
+        visit: &mut impl FnMut(Definition<'db>) -> bool,
+    ) -> Self {
         let mut info = Self::default();
         for binding in bindings {
             if binding.reachability_constraint == ScopedReachabilityConstraintId::ALWAYS_FALSE {
@@ -512,29 +539,23 @@ impl<'db> ConditionDefinitionInfo<'db> {
             let Some(definition) = binding.binding.definition() else {
                 continue;
             };
-            info.merge(Self::from_binding(db, definition));
+            info.merge(visit, Self::from_binding(db, definition));
         }
         info
     }
 
-    /// Summarizes resolved definitions, following assignments to establish environment provenance.
     fn from_definitions(db: &'db dyn Db, definitions: &[ResolvedDefinition<'db>]) -> Self {
-        let contains_special_cased_condition = definitions
-            .iter()
-            .filter_map(ResolvedDefinition::definition)
-            .any(|definition| definition_contains_special_cased_condition(db, definition));
-
-        let provenance = match definitions {
-            [] => Provenance::Unknown,
-            [ResolvedDefinition::Definition(definition)] => {
-                Provenance::SingleDefinition(*definition)
-            }
-            _ => Provenance::MultipleDefinitions,
-        };
-
-        Self {
-            provenance,
-            contains_special_cased_condition,
+        match definitions {
+            [] => Self::Unknown,
+            [ResolvedDefinition::Definition(definition)] => Self::Single(*definition),
+            _ => Self::Multiple {
+                guarded: definitions
+                    .iter()
+                    .filter_map(ResolvedDefinition::definition)
+                    .any(|definition| {
+                        definition_contains_special_cased_condition(db, definition, None)
+                    }),
+            },
         }
     }
 }
@@ -616,10 +637,15 @@ fn owning_scope_condition_definition_info<'db>(
     place: ScopedPlaceId,
 ) -> (ConditionDefinitionInfo<'db>, bool) {
     let use_def = use_def_map(db, scope);
-    let mut info = ConditionDefinitionInfo::from_bindings(db, use_def.reachable_bindings(place));
+    let mut visit = |definition| definition_contains_special_cased_condition(db, definition, None);
+    let mut info =
+        ConditionDefinitionInfo::from_bindings(db, use_def.reachable_bindings(place), &mut visit);
     for declaration in use_def.reachable_declarations(place) {
         if let Some(definition) = declaration.declaration.definition() {
-            info.merge(ConditionDefinitionInfo::from_binding(db, definition));
+            info.merge(
+                &mut visit,
+                ConditionDefinitionInfo::from_binding(db, definition),
+            );
         }
     }
     let definitely_bound = place_by_id(
@@ -687,26 +713,79 @@ fn attribute_condition_definition_info<'db>(
     )
 }
 
-/// Determines whether a definition originates from an environment-dependent guard.
-///
-/// Checks both the assigned value and the predicates controlling whether the binding is reached.
-/// For example, `if sys.platform == "win32": prefix = "\n"` makes `prefix` environment-dependent
-/// even though the assigned string does not mention `sys.platform`.
-///
-/// Follows aliases recursively and recognizes stub declarations for `sys.version_info`,
-/// `sys.platform`, `os.name`, and `typing.TYPE_CHECKING`.
-///
-/// This Salsa-tracked query reads the definition's AST behind its own incremental boundary, so
-/// callers do not depend directly on another file's syntax tree. Cyclic aliases recover as `false`.
+/// A definition can be guarded directly, or inherit a guard from any name in
+/// its value. Most assignments refer to at most one other definition.
+#[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+enum EnvironmentGuard<'db> {
+    Known(bool),
+    Sources {
+        offset: u32,
+        definitions: SmallVec<[Definition<'db>; 1]>,
+    },
+}
+
+/// Follow assignments without nesting a Salsa query for every name. Cache the
+/// answer at increasingly distant source offsets so nearby reads can share the
+/// rest of the walk. Within a segment, visit each definition once, even if two
+/// names refer to the same value or imports form a cycle.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _, _| false,
+    cycle_initial = |_, _, _, _, _| false,
     heap_size = ruff_memory_usage::heap_size
 )]
 fn definition_contains_special_cased_condition<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
+    checkpoint_mask: Option<u32>,
 ) -> bool {
+    let mask = checkpoint_mask.unwrap_or(INITIAL_CHECKPOINT_MASK);
+    let mut pending = SmallVec::<[(_, _); 2]>::new();
+    pending.push((definition, CheckpointBoundary::default()));
+    let mut seen = FxHashSet::default();
+    while let Some((current, mut boundary)) = pending.pop() {
+        match definition_guard(db, current) {
+            EnvironmentGuard::Known(true) => return true,
+            EnvironmentGuard::Known(false) => continue,
+            EnvironmentGuard::Sources {
+                offset,
+                definitions,
+            } => {
+                if !seen.insert(current) {
+                    continue;
+                }
+                // Many aliases can share one large expression. Cache its answer at
+                // the first fork, even on a short path. After that, only checkpoint
+                // at widening boundaries so a chain of forks also stays shallow.
+                let next_mask = if checkpoint_mask.is_none() && definitions.len() > 1 {
+                    Some(mask)
+                } else {
+                    boundary.crossed_index(*offset, mask)
+                };
+                if let Some(next_mask) = next_mask {
+                    if definition_contains_special_cased_condition(db, current, Some(next_mask)) {
+                        return true;
+                    }
+                    continue;
+                }
+                pending.extend(definitions.iter().rev().map(|&source| (source, boundary)));
+            }
+        }
+    }
+    false
+}
+
+/// Check the assigned value and the predicates controlling whether the binding is reached.
+/// For example, `if sys.platform == "win32": prefix = "\n"` makes `prefix` environment-dependent
+/// even though the assigned string does not mention `sys.platform`.
+///
+/// Cache each step so aliases of the same expression share its analysis and reads
+/// in other files do not depend directly on the defining AST.
+#[salsa::tracked(
+    returns(ref),
+    cycle_initial = |_, _, _, _| EnvironmentGuard::Known(false),
+    heap_size = ruff_memory_usage::heap_size
+)]
+fn definition_guard<'db>(db: &'db dyn Db, definition: Definition<'db>) -> EnvironmentGuard<'db> {
     let module = parsed_module(db, definition.python_file(db)).load(db);
     let definition_kind = definition.kind(db);
     let file = definition.file(db);
@@ -723,18 +802,23 @@ fn definition_contains_special_cased_condition<'db>(
     {
         match &**id {
             "version_info" | "platform" if in_known_module(KnownModule::Sys) => {
-                return true;
+                return EnvironmentGuard::Known(true);
             }
             "name" if in_known_module(KnownModule::Os) => {
-                return true;
+                return EnvironmentGuard::Known(true);
             }
             "TYPE_CHECKING" if in_known_module(KnownModule::Typing) => {
-                return true;
+                return EnvironmentGuard::Known(true);
             }
             _ => {}
         }
     }
 
+    let mut definitions = SmallVec::new();
+    let mut collect = |source| {
+        definitions.push(source);
+        false
+    };
     let source_expression = match definition_kind {
         DefinitionKind::Assignment(assignment) => Some(assignment.value(&module)),
         DefinitionKind::AnnotatedAssignment(assignment) => assignment.value(&module),
@@ -747,39 +831,49 @@ fn definition_contains_special_cased_condition<'db>(
         }
         DefinitionKind::LoopHeader(header) => {
             let use_def = use_def_map(db, definition.scope(db));
-            return use_def
-                .loop_header(header.loop_header_id())
-                .bindings_for_place(header.place())
-                .filter(|binding| {
-                    binding.reachability_constraint()
-                        != ScopedReachabilityConstraintId::ALWAYS_FALSE
-                })
-                .filter_map(|binding| use_def.definition(binding.binding()).definition())
-                .any(|source| {
-                    ConditionDefinitionInfo::from_binding(db, source)
-                        .contains_special_cased_condition
-                });
+            return EnvironmentGuard::Known(
+                use_def
+                    .loop_header(header.loop_header_id())
+                    .bindings_for_place(header.place())
+                    .filter(|binding| {
+                        binding.reachability_constraint()
+                            != ScopedReachabilityConstraintId::ALWAYS_FALSE
+                    })
+                    .filter_map(|binding| use_def.definition(binding.binding()).definition())
+                    .any(|source| {
+                        ConditionDefinitionInfo::from_binding(db, source)
+                            .contains_special_cased_condition(db)
+                    }),
+            );
         }
         DefinitionKind::NestedBindings(nested) => {
-            return nested
-                .visible_binding_sources(
-                    db,
-                    semantic_index(db, program_file),
-                    definition.file_scope(db),
-                )
-                .any(|bindings| {
-                    ConditionDefinitionInfo::from_bindings(db, bindings)
-                        .contains_special_cased_condition
-                });
+            let mut visit =
+                |definition| definition_contains_special_cased_condition(db, definition, None);
+            return EnvironmentGuard::Known(
+                nested
+                    .visible_binding_sources(
+                        db,
+                        semantic_index(db, program_file),
+                        definition.file_scope(db),
+                    )
+                    .any(|bindings| {
+                        ConditionDefinitionInfo::from_bindings(db, bindings, &mut visit)
+                            .is_guarded_by(&mut visit)
+                    }),
+            );
         }
         DefinitionKind::AugmentedAssignment(assignment) => {
             let assignment = assignment.node(&module);
-            if place_condition_definition_info(db, program_file, &assignment.target, |expr| {
-                infer_definition_types(db, definition).expression_type(expr)
-            })
-            .contains_special_cased_condition
+            if place_condition_definition_info(
+                db,
+                program_file,
+                &assignment.target,
+                |expr| infer_definition_types(db, definition).expression_type(expr),
+                &mut collect,
+            )
+            .is_guarded_by(&mut collect)
             {
-                return true;
+                return EnvironmentGuard::Known(true);
             }
             Some(&*assignment.value)
         }
@@ -799,21 +893,28 @@ fn definition_contains_special_cased_condition<'db>(
         | DefinitionKind::TypeVarTuple(_) => None,
     };
     let Some(source_expression) = source_expression else {
-        return false;
+        return EnvironmentGuard::Known(false);
     };
 
     // A version guard can select a different function signature without changing the fact that
     // the function object is always truthy. Only definitions with a source expression above
     // inherit the provenance of their guards.
     if definition.has_folded_environment_guard(db, &module) {
-        return true;
+        return EnvironmentGuard::Known(true);
     }
     let reachability = definition_reachability(db, definition.scope(db), definition.place(db))
         .get(&definition)
         .copied()
         .unwrap_or(ScopedReachabilityConstraintId::ALWAYS_TRUE);
-    if reachability_contains_special_cased_condition(db, definition.scope(db), reachability) {
-        return true;
+    if terminal_reachability(reachability).is_none()
+        && reachability_contains_special_cased_condition(
+            db,
+            definition.scope(db),
+            reachability,
+            INITIAL_CHECKPOINT_MASK,
+        )
+    {
+        return EnvironmentGuard::Known(true);
     }
 
     // Binding inference does not always retain the source expression's types: unpacked targets
@@ -823,8 +924,11 @@ fn definition_contains_special_cased_condition<'db>(
     let mut expression_inference = None;
     let mut definition_inference = None;
 
-    any_over_expr(source_expression, |expression| {
-        is_special_cased_condition_expression(db, program_file, expression, |expr| {
+    let guarded = expression_contains_environment_guard(
+        db,
+        program_file,
+        source_expression,
+        |expr| {
             if let Some(standalone) = standalone {
                 expression_inference
                     .get_or_insert_with(|| {
@@ -836,60 +940,78 @@ fn definition_contains_special_cased_condition<'db>(
                     .get_or_insert_with(|| infer_definition_types(db, definition))
                     .expression_type(expr)
             }
-        })
-    })
+        },
+        collect,
+    );
+    if guarded || definitions.is_empty() {
+        EnvironmentGuard::Known(guarded)
+    } else {
+        EnvironmentGuard::Sources {
+            offset: source_expression.start().into(),
+            definitions,
+        }
+    }
 }
 
-/// Summarize environment provenance for a reachability node and all its descendants.
+/// Check a nonterminal reachability node and all its descendants for environment guards.
 ///
-/// Successive statements often share most of their reachability graph. Cache each node's
-/// summary so checking another definition does not traverse the shared portion again.
-/// All three branches contribute, regardless of the configured environment's truthiness.
+/// Successive statements often share a long path of earlier calls. Walk it iteratively
+/// between increasingly spaced checkpoints so later lookups can reuse the result without
+/// keeping a query on the stack for each call.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _, _, _| false,
+    cycle_initial = |_, _, _, _, _, _| false,
     heap_size = ruff_memory_usage::heap_size
 )]
 fn reachability_contains_special_cased_condition<'db>(
     db: &'db dyn Db,
     scope: ScopeId<'db>,
     reachability: ScopedReachabilityConstraintId,
+    mask: u32,
 ) -> bool {
-    if matches!(
-        reachability,
-        ScopedReachabilityConstraintId::ALWAYS_TRUE
-            | ScopedReachabilityConstraintId::ALWAYS_FALSE
-            | ScopedReachabilityConstraintId::AMBIGUOUS
-    ) {
-        return false;
-    }
+    let use_def = use_def_map(db, scope);
+    let constraints = use_def.reachability_constraints();
+    let mut pending = SmallVec::<[(_, _); 3]>::new();
+    pending.push((reachability, CheckpointBoundary::default()));
+    let mut seen: Option<FxHashSet<ScopedReachabilityConstraintId>> = None;
 
-    let node = use_def_map(db, scope)
-        .reachability_constraints()
-        .get_interior_node(reachability);
-    predicate_contains_special_cased_condition(db, scope, node.atom())
-        || [node.if_true(), node.if_ambiguous(), node.if_false()]
-            .into_iter()
-            .any(|child| reachability_contains_special_cased_condition(db, scope, child))
+    while let Some((id, mut boundary)) = pending.pop() {
+        if seen.as_mut().is_some_and(|seen| !seen.insert(id)) {
+            continue;
+        }
+        let node = constraints.get_interior_node(id);
+        if let Some(next_mask) = boundary.crossed(node.atom(), mask) {
+            if reachability_contains_special_cased_condition(db, scope, id, next_mask) {
+                return true;
+            }
+            continue;
+        }
+        if predicate_contains_special_cased_condition(db, use_def.predicates()[node.atom()].node) {
+            return true;
+        }
+
+        // All three branches contribute, regardless of the configured environment's truthiness.
+        // Only a fork can lead us back to a shared descendant in this acyclic graph.
+        let children = [node.if_true(), node.if_ambiguous(), node.if_false()];
+        for (i, &child) in children.iter().enumerate().rev() {
+            if terminal_reachability(child).is_none() && !children[..i].contains(&child) {
+                pending.push((child, boundary));
+            }
+        }
+        if pending.len() > 1 {
+            seen.get_or_insert_default();
+        }
+    }
+    false
 }
 
-/// Check whether a control-flow predicate depends on an environment guard, regardless of whether
-/// the binding is reached when the predicate is true or when it is false.
-///
-/// Predicate expressions have their own inference queries, so checking a guard does not require
-/// completing inference of the scope containing the definition. Cache the result because many
-/// definitions can share the same guard, and recover as `false` if the guard refers to the definition.
-#[salsa::tracked(
-    returns(copy),
-    cycle_initial = |_, _, _, _, _| false,
-    heap_size = ruff_memory_usage::heap_size
-)]
+/// Implicit control flow cannot contribute an environment guard. Only cache
+/// predicates whose expressions need to be inspected.
 fn predicate_contains_special_cased_condition<'db>(
     db: &'db dyn Db,
-    scope: ScopeId<'db>,
-    predicate: ScopedPredicateId,
+    predicate: PredicateNode<'db>,
 ) -> bool {
-    let expression = match use_def_map(db, scope).predicates()[predicate].node {
+    let expression = match predicate {
         PredicateNode::Expression(expression) | PredicateNode::IsNonEmptyIterable(expression) => {
             expression
         }
@@ -904,17 +1026,30 @@ fn predicate_contains_special_cased_condition<'db>(
         | PredicateNode::OrPatternAlternative(_)
         | PredicateNode::StarImportPlaceholder(_) => return false,
     };
+    predicate_expression_guard(db, expression)
+}
+
+#[salsa::tracked(
+    returns(copy),
+    cycle_initial = |_, _, _, _| false,
+    heap_size = ruff_memory_usage::heap_size
+)]
+fn predicate_expression_guard<'db>(db: &'db dyn Db, expression: Expression<'db>) -> bool {
     let file = expression.program_file(db);
     let module = parsed_module(db, expression.python_file(db)).load(db);
     let mut inference = None;
 
-    any_over_expr(expression.node_ref(db).node(&module), |subexpression| {
-        is_special_cased_condition_expression(db, file, subexpression, |expr| {
+    expression_contains_environment_guard(
+        db,
+        file,
+        expression.node_ref(db).node(&module),
+        |expr| {
             inference
                 .get_or_insert_with(|| {
                     infer_expression_types(db, expression, TypeContext::default())
                 })
                 .expression_type(expr)
-        })
-    })
+        },
+        |definition| definition_contains_special_cased_condition(db, definition, None),
+    )
 }

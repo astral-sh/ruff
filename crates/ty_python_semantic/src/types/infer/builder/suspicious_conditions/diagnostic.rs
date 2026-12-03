@@ -55,7 +55,7 @@ use crate::{
     },
 };
 
-use super::{ConditionKind, RedundantCondition, exemptions::condition_definition_info};
+use super::{ConditionKind, RedundantCondition, exemptions::single_condition_definition};
 
 impl<'db> TypeInferenceBuilder<'db, '_> {
     pub(super) fn report_redundant_condition<'ctx>(
@@ -289,14 +289,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 test_type.display(db, env)
             ));
 
-            let definition_info =
-                condition_definition_info(db, self.program_file(), test, |expr| {
-                    self.expression_type(expr)
-                });
+            let definition = single_condition_definition(db, self.program_file(), test, |expr| {
+                self.expression_type(expr)
+            });
 
             let mut first_party_annotation = None;
 
-            if let Some(single_definition) = definition_info.single_definition() {
+            if let Some(single_definition) = definition {
                 let file = single_definition.python_file(db);
                 let module = parsed_module(db, file).load(db);
 
@@ -1031,12 +1030,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 return;
             }
 
-            let definition_info =
-                condition_definition_info(db, self.program_file(), node, |expr| {
-                    self.expression_type(expr)
-                });
+            let definition = single_condition_definition(db, self.program_file(), node, |expr| {
+                self.expression_type(expr)
+            });
 
-            if let Some(single_definition) = definition_info.single_definition() {
+            if let Some(single_definition) = definition {
                 let file = single_definition.python_file(db);
                 let module = parsed_module(db, file).load(db);
                 if let Some(annotation) =

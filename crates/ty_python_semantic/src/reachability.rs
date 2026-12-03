@@ -595,7 +595,7 @@ fn accumulate_constraint<'db>(
 
 const NON_TERMINAL_CALL_CHUNK_SIZE: usize = 16;
 const REACHABILITY_CHECKPOINT_INTERVAL: u32 = 8;
-const INITIAL_CHECKPOINT_MASK: u32 = !(REACHABILITY_CHECKPOINT_INTERVAL - 1);
+pub(crate) const INITIAL_CHECKPOINT_MASK: u32 = !(REACHABILITY_CHECKPOINT_INTERVAL - 1);
 const CHECKPOINT_MASK_SHIFT: u32 = 3;
 const NARROWING_EVALUATION_CHECKPOINT_INTERVAL: usize = 8;
 
@@ -812,7 +812,7 @@ fn evaluate_finally_continuation<'db>(
     evaluate_reachability(db, use_def_map(db, scope), continuation)
 }
 
-fn terminal_reachability(id: ScopedReachabilityConstraintId) -> Option<Truthiness> {
+pub(crate) fn terminal_reachability(id: ScopedReachabilityConstraintId) -> Option<Truthiness> {
     match id {
         ScopedReachabilityConstraintId::ALWAYS_TRUE => Some(Truthiness::AlwaysTrue),
         ScopedReachabilityConstraintId::AMBIGUOUS => Some(Truthiness::Ambiguous),
@@ -821,27 +821,35 @@ fn terminal_reachability(id: ScopedReachabilityConstraintId) -> Option<Truthines
     }
 }
 
+/// Selects shared checkpoints along a path of indices, such as predicate IDs
+/// in a reachability diagram or source offsets in a chain of assignments.
 #[derive(Default, Clone, Copy)]
-struct CheckpointBoundary {
+pub(crate) struct CheckpointBoundary {
     visited: u32,
-    lower_bound: u32,
+    block: u32,
 }
 
 impl CheckpointBoundary {
-    /// Selects the first predicate below an aligned boundary. Predicate IDs decrease along
-    /// every path, so nearby walks can share a checkpoint even when simplification leaves
-    /// gaps in the IDs. Choose the boundary after a short prefix to avoid caching short paths.
-    fn crossed(&mut self, predicate: ScopedPredicateId, mask: u32) -> bool {
+    pub(crate) fn crossed(&mut self, predicate: ScopedPredicateId, mask: u32) -> Option<u32> {
         #[expect(
             clippy::cast_possible_truncation,
             reason = "ScopedPredicateId stores a u32"
         )]
         let index = predicate.index() as u32;
+        self.crossed_index(index, mask)
+    }
+
+    /// Start a checkpoint at the first index outside an aligned block, even if the path
+    /// skips some indices. Choose the boundary after a short prefix to avoid caching short paths.
+    /// Each checkpoint widens the alignment eightfold. Once the mask reaches zero, the walk
+    /// finishes locally, bounding the number of nested queries.
+    pub(crate) fn crossed_index(&mut self, index: u32, mask: u32) -> Option<u32> {
         self.visited += 1;
         if self.visited == REACHABILITY_CHECKPOINT_INTERVAL {
-            self.lower_bound = index & mask;
+            self.block = index & mask;
         }
-        index < self.lower_bound
+        (self.visited > REACHABILITY_CHECKPOINT_INTERVAL && index & mask != self.block)
+            .then_some(mask << CHECKPOINT_MASK_SHIFT)
     }
 }
 
@@ -926,14 +934,8 @@ fn evaluate_reachability_path<'db>(
             reachability
         } else {
             let node = constraints.get_interior_node(id);
-            if boundary.crossed(node.atom(), mask) {
-                // Widen the alignment eightfold at each checkpoint to keep the number of
-                // lookups logarithmic. After ten shifts the mask is zero and the walk finishes
-                // locally. This also bounds nested queries while combining uninhabited branches.
-                let next = ReachabilitySegment::Continue {
-                    id,
-                    mask: mask << CHECKPOINT_MASK_SHIFT,
-                };
+            if let Some(mask) = boundary.crossed(node.atom(), mask) {
+                let next = ReachabilitySegment::Continue { id, mask };
                 if pending.is_empty() && result.is_always_true() {
                     return next;
                 }
@@ -2378,13 +2380,13 @@ mod tests {
             let mut cold = true;
             for index in (0..length).rev() {
                 let predicate = ScopedPredicateId::new(STRIDE * index + 1);
-                if boundary.crossed(predicate, mask) {
+                if let Some(next_mask) = boundary.crossed(predicate, mask) {
                     lookups += 1;
-                    mask <<= CHECKPOINT_MASK_SHIFT;
+                    mask = next_mask;
                     cold = cached.insert((predicate, mask));
                     boundary = CheckpointBoundary::default();
                     // The next segment starts at the predicate that crossed the boundary.
-                    assert!(!boundary.crossed(predicate, mask));
+                    assert!(boundary.crossed(predicate, mask).is_none());
                 }
                 // Only the first lookup of a segment evaluates its predicates.
                 visits += usize::from(cold);
