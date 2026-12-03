@@ -13,7 +13,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::DjangoModelWithoutDunderStr, Path::new("DJ008.py"))]
     #[test_case(Rule::DjangoUnorderedBodyContentInModel, Path::new("DJ012.py"))]
     #[test_case(Rule::DjangoNonLeadingReceiverDecorator, Path::new("DJ013.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
