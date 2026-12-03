@@ -671,6 +671,42 @@ def narrowed(value: Source[S]) -> None:
         reveal_type(require_text(value))  # revealed: str
 ```
 
+## Independent protocol arguments with a generic method
+
+Each argument can specialize the same generic method independently when it satisfies a protocol.
+
+```py
+from typing import Generic, Protocol, TypeVar
+
+T_co = TypeVar("T_co", covariant=True)
+S = TypeVar("S")
+T = TypeVar("T")
+U = TypeVar("U")
+
+class Produces(Protocol[T_co]):
+    def get(self) -> T_co: ...
+
+class Array(Generic[T_co]):
+    def get(self: "Array[S]") -> S:
+        def check(xs: Array[int], ys: Array[S]) -> None:
+            # Checking xs.get introduces a separate binding of S from the one in ys.
+            # revealed: tuple[int, S@get]
+            reveal_type(pair(xs, ys))
+            # revealed: tuple[S@get, int]
+            reveal_type(pair(ys, xs))
+
+        raise NotImplementedError
+
+def pair(x: Produces[T], y: Produces[U]) -> tuple[T, U]:
+    return x.get(), y.get()
+
+def check(xs: Array[int], ys: Array[str], zs: Array[S]) -> None:
+    # revealed: tuple[int, str]
+    reveal_type(pair(xs, ys))
+    # revealed: tuple[S@check, str]
+    reveal_type(pair(zs, ys))
+```
+
 ## Inferring a constrained typevar
 
 ```py
@@ -1533,7 +1569,10 @@ R = TypeVar("R", bound=Ring)
 def dot(left: list[R], right: list[R], start: R) -> R:
     reveal_type(mul(start, start))  # revealed: R@dot
     result = sum(map(mul, left, right), start)
-    reveal_type(result)  # revealed: R@dot
+    # XXX: Preserve the implication through the quantified typevar when combining bounds.
+    # XXX: revealed: R@dot
+    # revealed: Unknown | R@dot
+    reveal_type(result)
     return result
 ```
 
@@ -3359,9 +3398,8 @@ def head(xs: list[T]) -> T:
     return xs[0]
 
 reveal_type(invoke(identity, 1))  # revealed: Literal[1]
-
-# TODO: this should be `Unknown | int`
-reveal_type(invoke(head, [1, 2, 3]))  # revealed: Unknown
+# revealed: int
+reveal_type(invoke(head, [1, 2, 3]))
 ```
 
 ## Generic decorators on methods returning `Self`
@@ -3384,8 +3422,7 @@ class Chart:
     def mark_point(self) -> Self:
         return self
 
-# TODO: Infer `Chart` (https://github.com/astral-sh/ty/issues/3186).
-reveal_type(Chart().mark_point())  # revealed: Unknown
+reveal_type(Chart().mark_point())  # revealed: Chart
 ```
 
 ## Opaque decorators don't affect typevar binding

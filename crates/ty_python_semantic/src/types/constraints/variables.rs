@@ -4,15 +4,17 @@
 use std::fmt::Display;
 use std::marker::PhantomData;
 
-use itertools::Either;
+use itertools::{Either, Itertools};
 use salsa::plumbing::AsId;
 
-use crate::types::Type;
+use crate::types::constraints::support::Support;
 use crate::types::constraints::{
     ALWAYS_FALSE, ALWAYS_TRUE, ConstraintSetStorage, ConstructionBudget, Node, NodeId,
     ProjectionError, SourceOrderId, max_constructor_and_typevar_depth, wobble_index,
 };
+use crate::types::typevar::TypeVarFreshening;
 use crate::types::typevar::{BoundTypeVarInstance, TypeVarDomain, TypeVarSet};
+use crate::types::{ApplyTypeMappingVisitor, GenericContext, Type, TypeContext, TypeMapping};
 use crate::{Db, ProgramEnvironment};
 
 /// The solver policy for handling unspecialized type variables as inference evidence.
@@ -118,6 +120,7 @@ pub(super) struct UnsatisfiableBound;
 #[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) enum Constraint<'db> {
     Atomic(AtomicConstraint<'db>),
+    Existential(ExistentialBound),
 }
 
 impl<'db> Constraint<'db> {
@@ -159,10 +162,14 @@ impl<'db> Constraint<'db> {
         &'a self,
         db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
+        storage: &'a ConstraintSetStorage<'db>,
         holds: Option<bool>,
     ) -> impl Display + 'a {
         std::fmt::from_fn(move |f| match self {
             Constraint::Atomic(atomic) => atomic.display(db, env, holds).fmt(f),
+            Constraint::Existential(existential) => {
+                existential.display(db, env, storage, holds).fmt(f)
+            }
         })
     }
 }
@@ -195,6 +202,44 @@ impl<'db> From<AtomicConstraint<'db>> for Constraint<'db> {
 }
 
 impl<'db> AtomicConstraint<'db> {
+    pub(super) fn freshen_bound_typevars(
+        self,
+        db: &'db dyn Db,
+        generic_context: GenericContext<'db>,
+        delta: u32,
+        visitor: &ApplyTypeMappingVisitor<'_, 'db>,
+    ) -> Self {
+        let mapping = TypeMapping::FreshenBoundTypeVars {
+            generic_context,
+            freshening: TypeVarFreshening::Offset(delta),
+        };
+        let typevar = |var: BoundTypeVarInstance<'db>| {
+            var.freshen_bound_typevars(db, generic_context, delta, visitor)
+        };
+        let bound = |ty: Type<'db>| {
+            ty.apply_type_mapping_impl(db, &mapping, TypeContext::default(), visitor)
+        };
+        match self {
+            Self::ConcreteLower(c) => {
+                ConcreteLowerBound::new(c.provenance, typevar(c.typevar), bound(c.bound)).into()
+            }
+            Self::ConcreteUpper(c) => {
+                ConcreteUpperBound::new(c.provenance, typevar(c.typevar), bound(c.bound)).into()
+            }
+            Self::ConcreteEquivalence(c) => {
+                ConcreteEquivalenceBound::new(c.provenance, typevar(c.typevar), bound(c.bound))
+                    .into()
+            }
+            Self::TypeVarRange(c) => {
+                TypeVarRangeBound::new(db, c.provenance, typevar(c.left), typevar(c.right)).into()
+            }
+            Self::TypeVarEquivalence(c) => {
+                TypeVarEquivalenceBound::new(db, c.provenance, typevar(c.left), typevar(c.right))
+                    .into()
+            }
+        }
+    }
+
     /// Returns the constraints that model the requirement that `bound` must be assignable to
     /// `typevar`. Union lower bounds are broken apart into separate constraints. Returns no
     /// constraints when the relationship always holds (e.g. when comparing a typevar with itself).
@@ -1159,3 +1204,81 @@ impl<'db> ProvidesTypeVarBound<'db> for TypeVarEquivalenceDirectedView<'db> {
 
 impl<'db> ProvidesTypeVarRangeBound<'db> for TypeVarEquivalenceDirectedView<'db> {}
 impl<'db> ProvidesTypeVarEquivalenceBound<'db> for TypeVarEquivalenceDirectedView<'db> {}
+
+/// Encodes an existential quantifier, `∃ locals • body`, where `locals` is a set of typevars and
+/// `body` is another BDD. This checks whether there is _any_ assignment of `locals` where `body`
+/// holds.
+///
+/// This is a constraint, so it appears as part of a larger, containing BDD, and has outgoing
+/// `if_true`, `if_false`, and `if_uncertain` edges just like any other BDD node. That means the
+/// overall interpretation of a BDD node with an existential constraint is
+///
+/// ```text
+/// (∃ locals • body)? if_true: if_uncertain: if_false
+/// ```
+///
+/// So _if_ there is any assignment of `locals` where `body` holds, `if_true ∨ if_uncertain` must
+/// also hold; if there is _no_ assignment of `locals` where `body` holds,
+/// `if_false ∨ if_uncertain` must hold.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+pub(super) struct ExistentialBound {
+    pub(super) provenance: ConstraintProvenance,
+    pub(super) locals: Support,
+    pub(super) body: NodeId,
+    pub(super) source_order: Option<SourceOrderId>,
+    // Always construct via the `new` method
+    _phantom: PhantomData<()>,
+}
+
+impl ExistentialBound {
+    pub(super) fn new(
+        storage: &ConstraintSetStorage<'_>,
+        provenance: ConstraintProvenance,
+        locals: Support,
+        body: NodeId,
+        source_order: Option<SourceOrderId>,
+    ) -> Option<Self> {
+        // If the body does not mention locals, then the existential isn't needed; it would be
+        // satisfied exactly when the body is satisfied.
+        let body_support = storage.node_support(body);
+        if body_support.is_none_or(|body_support| !locals.overlaps_with(body_support)) {
+            return None;
+        }
+
+        Some(Self {
+            provenance,
+            locals,
+            body,
+            source_order,
+            _phantom: PhantomData,
+        })
+    }
+
+    fn display<'a, 'db>(
+        &'a self,
+        db: &'db dyn Db,
+        env: &'a ProgramEnvironment<'db>,
+        storage: &'a ConstraintSetStorage<'db>,
+        holds: Option<bool>,
+    ) -> impl Display + 'a {
+        let range_prefix = match holds {
+            Some(true) => "",
+            Some(false) => "¬",
+            None => "?",
+        };
+        std::fmt::from_fn(move |f| {
+            write!(
+                f,
+                "{range_prefix}(∃ {} • {})",
+                self.locals
+                    .iter()
+                    .map(|typevar| {
+                        let bound_typevar = storage.typevar_data(typevar);
+                        bound_typevar.identity(db).display(db)
+                    })
+                    .format(", "),
+                self.body.display(db, env, storage),
+            )
+        })
+    }
+}
