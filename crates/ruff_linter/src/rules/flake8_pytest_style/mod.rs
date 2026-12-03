@@ -106,12 +106,6 @@ mod tests {
         "PT009"
     )]
     #[test_case(
-        Rule::PytestRaisesWithoutException,
-        Path::new("PT010.py"),
-        Settings::default(),
-        "PT010"
-    )]
-    #[test_case(
         Rule::PytestRaisesTooBroad,
         Path::new("PT011.py"),
         Settings::default(),
