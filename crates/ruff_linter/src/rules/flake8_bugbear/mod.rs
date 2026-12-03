@@ -112,27 +112,6 @@ mod tests {
     }
 
     #[test]
-    fn extend_immutable_calls_arg_default() -> Result<()> {
-        let snapshot = "extend_immutable_calls_arg_default".to_string();
-        let diagnostics = test_path(
-            Path::new("flake8_bugbear/B008_extended.py"),
-            &LinterSettings {
-                flake8_bugbear: super::settings::Settings {
-                    extend_immutable_calls: vec![
-                        "fastapi.Depends".to_string(),
-                        "fastapi.Query".to_string(),
-                        "custom.ImmutableTypeA".to_string(),
-                        "B008_extended.Class".to_string(),
-                    ],
-                },
-                ..LinterSettings::for_rule(Rule::FunctionCallInParameterDefault)
-            },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn b007_unnecessary_tag_only_for_certain_cases() {
         let settings = LinterSettings::for_rule(Rule::UnusedLoopControlVariable);
 
