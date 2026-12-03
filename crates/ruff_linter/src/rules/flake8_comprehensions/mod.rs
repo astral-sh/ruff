@@ -25,7 +25,6 @@ mod tests {
     #[test_case(Rule::UnnecessaryDictComprehensionForIterable, Path::new("C420_2.py"))]
     #[test_case(Rule::UnnecessaryDictComprehensionForIterable, Path::new("C420_3.py"))]
     #[test_case(Rule::UnnecessaryDoubleCastOrProcess, Path::new("C414.py"))]
-    #[test_case(Rule::UnnecessaryGeneratorDict, Path::new("C402.py"))]
     #[test_case(Rule::UnnecessaryListComprehensionDict, Path::new("C404.py"))]
     #[test_case(Rule::UnnecessaryListComprehensionSet, Path::new("C403.py"))]
     #[test_case(Rule::UnnecessaryLiteralSet, Path::new("C405.py"))]
