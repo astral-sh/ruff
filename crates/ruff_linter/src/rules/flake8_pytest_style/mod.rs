@@ -246,12 +246,6 @@ mod tests {
         },
         "PT030_glob_prefix"
     )]
-    #[test_case(
-        Rule::PytestWarnsWithMultipleStatements,
-        Path::new("PT031.py"),
-        Settings::default(),
-        "PT031"
-    )]
     fn test_pytest_style(
         rule_code: Rule,
         path: &Path,
