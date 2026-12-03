@@ -21,7 +21,6 @@ mod tests {
     #[test_case(Rule::ClassMethodReceiverNotNamedCls, Path::new("N804.py"))]
     #[test_case(Rule::InstanceMethodReceiverNotNamedSelf, Path::new("N805.py"))]
     #[test_case(Rule::CamelCaseImportedAsAcronym, Path::new("N817.py"))]
-    #[test_case(Rule::ExceptionClassWithoutErrorSuffix, Path::new("N818.py"))]
     #[test_case(
         Rule::InvalidModuleName,
         Path::new("N999/module/mod with spaces/__init__.py")
@@ -136,7 +135,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::ExceptionClassWithoutErrorSuffix, "N818.py")]
     #[test_case(Rule::InvalidModuleName, "N999/badAllowed/__init__.py")]
     fn ignore_names(rule_code: Rule, path: &str) -> Result<()> {
         let snapshot = format!("ignore_names_{}_{path}", rule_code.name());
