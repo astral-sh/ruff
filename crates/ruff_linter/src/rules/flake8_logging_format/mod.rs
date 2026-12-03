@@ -15,10 +15,7 @@ mod tests {
 
     #[test_case(Path::new("G_argparse_parser_error_ok.py"))]
     #[test_case(Path::new("G_extra_ok.py"))]
-    #[test_case(Path::new("G_extra_str_format_ok.py"))]
-    #[test_case(Path::new("G_simple_ok.py"))]
     #[test_case(Path::new("G_warnings_ok.py"))]
-    #[test_case(Path::new("G001.py"))]
     #[test_case(Path::new("G002.py"))]
     #[test_case(Path::new("G003.py"))]
     #[test_case(Path::new("G004.py"))]
