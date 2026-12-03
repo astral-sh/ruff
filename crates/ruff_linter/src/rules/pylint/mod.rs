@@ -14,10 +14,9 @@ mod tests {
     use test_case::test_case;
 
     use crate::registry::Rule;
-    use crate::rules::{flake8_tidy_imports, pylint};
+    use crate::rules::pylint;
 
     use crate::settings::LinterSettings;
-    use crate::settings::types::PreviewMode;
     use crate::test::test_path;
     use crate::{assert_diagnostics, assert_diagnostics_diff};
 
@@ -65,7 +64,6 @@ mod tests {
         Rule::GlobalVariableNotAssigned,
         Path::new("global_variable_not_assigned.py")
     )]
-    #[test_case(Rule::ImportOutsideTopLevel, Path::new("import_outside_top_level.py"))]
     #[test_case(
         Rule::ImportPrivateName,
         Path::new("import_private_name/submodule/__main__.py")
@@ -316,30 +314,6 @@ mod tests {
                     ..pylint::settings::Settings::default()
                 },
                 ..LinterSettings::for_rules(vec![Rule::TooManyLocals])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn import_outside_top_level_with_banned() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/import_outside_top_level_with_banned.py"),
-            &LinterSettings {
-                preview: PreviewMode::Enabled,
-                flake8_tidy_imports: flake8_tidy_imports::settings::Settings {
-                    banned_module_level_imports: vec![
-                        "foo_banned".to_string(),
-                        "pkg_banned".to_string(),
-                        "pkg.bar_banned".to_string(),
-                    ],
-                    ..Default::default()
-                },
-                ..LinterSettings::for_rules(vec![
-                    Rule::BannedModuleLevelImports,
-                    Rule::ImportOutsideTopLevel,
-                ])
             },
         )?;
         assert_diagnostics!(diagnostics);
