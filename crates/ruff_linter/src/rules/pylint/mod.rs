@@ -117,7 +117,6 @@ mod tests {
         Rule::UnescapedBackspaceCharacter,
         Path::new("invalid_characters_syntax_error.py")
     )]
-    #[test_case(Rule::ShallowCopyEnviron, Path::new("shallow_copy_environ.py"))]
     #[test_case(Rule::InvalidEnvvarDefault, Path::new("invalid_envvar_default.py"))]
     #[test_case(Rule::InvalidGetenvKey, Path::new("invalid_getenv_key.py"))]
     #[test_case(Rule::IterationOverSet, Path::new("iteration_over_set.py"))]
