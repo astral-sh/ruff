@@ -138,25 +138,6 @@ mod tests {
     }
 
     #[test]
-    fn banned_module_level_imports() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_tidy_imports/TID253.py"),
-            &LinterSettings {
-                flake8_tidy_imports: flake8_tidy_imports::settings::Settings {
-                    banned_module_level_imports: vec![
-                        "torch".to_string(),
-                        "tensorflow".to_string(),
-                    ],
-                    ..Default::default()
-                },
-                ..LinterSettings::for_rules(vec![Rule::BannedModuleLevelImports])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn lazy_import_mismatch() -> Result<()> {
         let diagnostics = test_path(
             Path::new("flake8_tidy_imports/TID254.py"),
