@@ -1163,6 +1163,53 @@ reveal_type(without_first(wrapped))  # revealed: (value: str) -> None
 reveal_type(without_first(Callback(original)))  # revealed: (value: str) -> None
 ```
 
+## Preserving a constrained type variable through a `ParamSpec` decorator
+
+The decorator adds `None` to the return type. Passing an `int` to the decorated function should
+therefore give `int | None`.
+
+```py
+from typing import Callable, ParamSpec, TypeVar
+
+P = ParamSpec("P")
+R = TypeVar("R")
+T = TypeVar("T", int, str)
+
+def decorate(fn: Callable[P, R]) -> Callable[P, R | None]:
+    return fn
+
+@decorate
+def identity(value: T) -> T:
+    return value
+
+# revealed: [T](value: T) -> T | None
+reveal_type(identity)
+# revealed: int | None
+reveal_type(identity(1))
+```
+
+## Only some choices of a captured type variable are valid
+
+The callback returned by `make` must accept `True`. Both `int` and `float` work, but `str` does not.
+We choose `int`, the narrower of the two remaining choices.
+
+```py
+from typing import Callable, ParamSpec, TypeVar
+
+P = ParamSpec("P")
+R = TypeVar("R")
+T = TypeVar("T", int, float, str)
+
+def make(default: T | None = None) -> Callable[[T], T]:
+    return lambda value: value if default is None else default
+
+def invoke(factory: Callable[P, Callable[[bool], R]], *args: P.args, **kwargs: P.kwargs) -> R:
+    return factory(*args, **kwargs)(True)
+
+# revealed: int
+reveal_type(invoke(make))
+```
+
 ## Registering a wrapper that forwards to its callback
 
 The first argument of `invoke` is a callback. Its remaining parameters and its return type match
