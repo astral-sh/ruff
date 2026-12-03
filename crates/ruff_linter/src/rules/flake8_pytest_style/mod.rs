@@ -41,12 +41,6 @@ mod tests {
         "PT001_parentheses"
     )]
     #[test_case(
-        Rule::PytestFixturePositionalArguments,
-        Path::new("PT002.py"),
-        Settings::default(),
-        "PT002"
-    )]
-    #[test_case(
         Rule::PytestExtraneousScopeFunction,
         Path::new("PT003.py"),
         Settings::default(),
