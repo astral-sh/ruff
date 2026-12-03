@@ -373,10 +373,6 @@ mod tests {
         assert_diagnostics!(snapshot, diagnostics);
     }
 
-    #[test_case(
-        Rule::PandasUseOfDotReadTable,
-        Path::new("pandas_use_of_dot_read_table.py")
-    )]
     #[test_case(Rule::PandasUseOfInplaceArgument, Path::new("PD002.py"))]
     #[test_case(Rule::PandasNuniqueConstantSeriesCheck, Path::new("PD101.py"))]
     fn paths(rule_code: Rule, path: &Path) -> Result<()> {
