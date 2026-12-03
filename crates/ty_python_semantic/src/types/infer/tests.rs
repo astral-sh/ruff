@@ -609,6 +609,69 @@ fn simple_assignment_does_not_enter_salsa_cycle() {
     assert_eq!(cycles, Vec::<String>::new());
 }
 
+/// Checking the first method must leave enough of the chain cached for the
+/// mixed signature and the diagnostic lookup. Exercise both an acyclic chain
+/// and a chain ending in a recursive definition after an edit.
+#[test]
+fn deep_method_variance() -> anyhow::Result<()> {
+    std::thread::Builder::new()
+        .stack_size(ruff_db::STACK_SIZE)
+        .spawn(check_deep_method_variance)?
+        .join()
+        .unwrap()
+}
+
+fn check_deep_method_variance() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let mut nodes =
+        String::from("from typing import TypedDict\nclass Node0(TypedDict): child: int\n");
+    for i in 1..=120 {
+        writeln!(
+            nodes,
+            "class Node{i}(TypedDict): child: {}Node{}{}",
+            "list[".repeat(24),
+            i - 1,
+            "]".repeat(24)
+        )?;
+    }
+    db.write_file("src/nodes.pyi", &nodes)?;
+    db.write_dedented(
+        "src/main.pyi",
+        r#"
+        from typing import Generic, Sequence, TypeVar
+        from nodes import Node60, Node120
+
+        T_co = TypeVar("T_co", covariant=True)
+
+        class Reader(Generic[T_co]):
+            def visit(self, node: Node60) -> None: ...
+            def read(self, node: Node120) -> Sequence[T_co]: ...
+
+        class Writer(Generic[T_co]):
+            def visit(self, node: Node60) -> None: ...
+            def write(self, node: Node120, value: T_co) -> None: ...
+        "#,
+    )?;
+    let check = |db: &TestDb| -> anyhow::Result<()> {
+        let file = system_path_to_file(db, "src/main.pyi")?;
+        let diagnostics = check_types(db, program_file(db, file));
+        assert_diagnostic_messages(
+            &diagnostics,
+            &["Variance of type variable `T_co` is incompatible with method `write`"],
+        );
+        let range = diagnostics[0].range().expect("expected an annotation");
+        assert_eq!(&ruff_db::source::source_text(db, file)[range], "T_co");
+        Ok(())
+    };
+    check(&db)?;
+    db.write_file(
+        "src/nodes.pyi",
+        nodes.replace("child: int", "child: 'Node0'"),
+    )?;
+    check(&db)?;
+    Ok(())
+}
+
 /// Mutually dependent loop conditions must not select different fixed points depending on which
 /// imported variable is inferred first. Both inputs are `Never`, so neither conditional assignment
 /// can execute. Regression test for <https://github.com/astral-sh/ty/issues/4577>.
@@ -1613,6 +1676,89 @@ fn inserting_a_binding_before_a_function_preserves_importer_inference() -> anyho
     assert_file_diagnostics(&db, "/src/main.py", &[]);
     let events = db.take_salsa_events();
     assert_function_query_was_not_run_by_name(&db, "infer_scope_types_impl", None, &events);
+    Ok(())
+}
+
+#[test]
+fn unchanged_method_variance_preserves_importer_inference() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let node = r#"
+        from typing import TypedDict
+
+        class Node(TypedDict):
+            value: int
+            children: list["Node"]
+    "#;
+    db.write_dedented("/src/api.py", node)?;
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        from typing import Generic, TypeVar
+        from api import Node
+
+        T_co = TypeVar("T_co", covariant=True)
+
+        class Producer(Generic[T_co]):
+            def accept(self, node: Node) -> None: ...
+        "#,
+    )?;
+    assert_file_diagnostics(&db, "/src/main.py", &[]);
+
+    // The recursive annotation is independent of `T_co`. It should not need a
+    // fixed-point iteration to establish that fact.
+    for event in db.take_salsa_events() {
+        if let salsa::EventKind::WillIterateCycle { database_key, .. } = event.kind {
+            let query = db.ingredient_debug_name(database_key.ingredient_index());
+            assert!(
+                !query.starts_with("VarianceVariable"),
+                "unexpected cycle in {query}"
+            );
+        }
+    }
+
+    // The field changes the variance equation, but `Node` remains independent of `T_co`.
+    db.write_dedented("/src/api.py", &node.replace("int", "str"))?;
+    db.clear_salsa_events();
+    assert_file_diagnostics(&db, "/src/main.py", &[]);
+    let events = db.take_salsa_events();
+    let main = system_path_to_file(&db, "/src/main.py")?;
+    let scope = global_scope(&db, program_file(&db, main));
+    assert_function_query_was_not_run(
+        &db,
+        infer_scope_types_impl,
+        InferScope::Bare(scope),
+        &events,
+    );
+    Ok(())
+}
+
+#[test]
+fn method_variance_tracks_imported_alias_changes() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file("/src/api.py", "type Payload[T] = int")?;
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        from typing import Generic, TypeVar
+        from api import Payload
+
+        T_co = TypeVar("T_co", covariant=True)
+
+        class Producer(Generic[T_co]):
+            def accept(self, value: Payload[T_co]) -> None: ...
+        "#,
+    )?;
+    assert_file_diagnostics(&db, "/src/main.py", &[]);
+
+    db.write_file("/src/api.py", "type Payload[T] = T")?;
+    assert_file_diagnostics(
+        &db,
+        "/src/main.py",
+        &["Variance of type variable `T_co` is incompatible with method `accept`"],
+    );
+
+    db.write_file("/src/api.py", "type Payload[T] = int")?;
+    assert_file_diagnostics(&db, "/src/main.py", &[]);
     Ok(())
 }
 
