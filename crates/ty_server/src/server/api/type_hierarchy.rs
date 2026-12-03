@@ -1,4 +1,5 @@
 use lsp_types::{SymbolKind, TypeHierarchyItem};
+use rustc_hash::FxHashSet;
 use ty_project::{ProjectDatabase, SemanticDb as _};
 
 use crate::PositionEncoding;
@@ -43,6 +44,14 @@ pub(crate) fn hierarchy_handler(
                 .into_iter()
                 .filter_map(|item| convert_to_lsp_item(db, item, encoding)),
         );
+    }
+    // A folderless project can search the requested file directly while another
+    // project finds it through module discovery.
+    if matches!(hierarchy_kind, TypeHierarchyKind::Subtypes) && snapshot.projects().len() > 1 {
+        let mut same_file_ranges = FxHashSet::default();
+        items.retain(|item| {
+            item.uri != requested_item.uri || same_file_ranges.insert(item.selection_range)
+        });
     }
     if items.is_empty() { None } else { Some(items) }
 }

@@ -5,11 +5,13 @@ use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::name::Name;
 use ruff_text_size::{TextRange, TextSize};
+use ty_module_resolver::all_modules;
 use ty_project::parallel::ParallelIteratorExt;
 use ty_python_core::ProgramFile;
-use ty_python_semantic::TypeHierarchyClass;
 use ty_python_semantic::types::Type;
-use ty_python_semantic::{ProgramEnvironment, SemanticModel};
+use ty_python_semantic::{
+    ProgramEnvironment, SemanticModel, SubtypeSearchTarget, TypeHierarchyClass,
+};
 
 /// Represents a type hierarchy item returned by the LSP type hierarchy requests.
 #[derive(Debug, Clone)]
@@ -62,7 +64,7 @@ pub fn type_hierarchy_supertypes(
 
 /// Get the subtypes (derived classes) of a type hierarchy item.
 ///
-/// This scans all available modules and can be expensive in large projects.
+/// Searches the requested file in unconfigured folderless projects.
 pub fn type_hierarchy_subtypes(
     db: &dyn Db,
     file: ProgramFile<'_>,
@@ -72,14 +74,22 @@ pub fn type_hierarchy_subtypes(
         return vec![];
     };
 
-    ty_module_resolver::all_modules(db, file.resolver_environment(db))
+    let find_subtypes = |db: &dyn Db, candidate| {
+        let env = ProgramEnvironment::from_file(file);
+        ty_python_semantic::type_hierarchy_subtypes(db, &env, ty, &[candidate])
+            .into_iter()
+            .map(|class| type_hierarchy_class_to_item(db, class))
+            .collect::<Vec<_>>()
+    };
+
+    if db.project().limits_module_discovery(db, file) {
+        return find_subtypes(db, SubtypeSearchTarget::File(file.file(db)));
+    }
+
+    all_modules(db, file.resolver_environment(db))
         .into_par_iter()
         .map_with_db(db, |db, module| {
-            let env = ProgramEnvironment::from_file(file);
-            ty_python_semantic::type_hierarchy_subtypes(db, &env, ty, &[module])
-                .into_iter()
-                .map(|class| type_hierarchy_class_to_item(db, class))
-                .collect::<Vec<_>>()
+            find_subtypes(db, SubtypeSearchTarget::Module(module))
         })
         .flat_map_iter(|items| items)
         .collect()

@@ -19,6 +19,14 @@ pub fn list_modules<'db>(
     &resolve::list_root_modules(db, resolver_environment).modules
 }
 
+/// List top-level modules from the standard library and the environment's site-packages.
+pub fn list_library_modules<'db>(
+    db: &'db dyn Db,
+    resolver_environment: ResolverEnvironment<'db>,
+) -> &'db [Module<'db>] {
+    resolve::list_library_modules(db, resolver_environment)
+}
+
 #[cfg(test)]
 mod tests {
     #![expect(
