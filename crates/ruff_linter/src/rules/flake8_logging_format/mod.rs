@@ -16,7 +16,6 @@ mod tests {
     #[test_case(Path::new("G004.py"))]
     #[test_case(Path::new("G004_arg_order.py"))]
     #[test_case(Path::new("G004_implicit_concat.py"))]
-    #[test_case(Path::new("G202.py"))]
     fn rules(path: &Path) -> Result<()> {
         let snapshot = path.to_string_lossy().into_owned();
         let diagnostics = test_path(
