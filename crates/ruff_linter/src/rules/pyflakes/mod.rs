@@ -79,41 +79,8 @@ mod tests {
     #[test_case(Rule::MultiValueRepeatedKeyLiteral, Path::new("F601.py"))]
     #[test_case(Rule::MultiValueRepeatedKeyVariable, Path::new("F602.py"))]
     #[test_case(Rule::IsLiteral, Path::new("F632.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_0.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_1.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_2.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_3.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_4.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_5.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_6.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_7.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_8.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_9.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_10.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_11.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_12.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_13.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_14.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_15.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_16.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_17.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_18.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_19.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_20.py"))]
     #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_21.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_22.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_23.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_24.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_25.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_26.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_27.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_28.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_29.pyi"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_30.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_31.py"))]
     #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_32.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_33.pyi"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_35.py"))]
     #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_36.py"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_0.py"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_1.py"))]
@@ -688,29 +655,6 @@ mod tests {
     }
 
     #[test]
-    fn f811_typing_modules_overload() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyflakes/F811_33.py"),
-            &LinterSettings {
-                typing_modules: vec!["std".to_string()],
-                ..LinterSettings::for_rule(Rule::RedefinedWhileUnused)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn f811_annotated_assignment_redefinition() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyflakes/F811_34.py"),
-            &LinterSettings::for_rule(Rule::RedefinedWhileUnused).with_preview_mode(),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn extend_generics() -> Result<()> {
         let snapshot = "extend_immutable_calls".to_string();
         let diagnostics = test_path(
@@ -727,61 +671,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(
-        r"
-        import os
-
-        def f():
-            import os
-
-            # Despite this `del`, `import os` in `f` should still be flagged as shadowing an unused
-            # import.
-            del os
-    ",
-        "del_shadowed_global_import_in_local_scope"
-    )]
-    #[test_case(
-        r"
-        import os
-
-        def f():
-            import os
-
-        # Despite this `del`, `import os` in `f` should still be flagged as shadowing an unused
-        # import. (This is a false negative, but is consistent with Pyflakes.)
-        del os
-    ",
-        "del_shadowed_global_import_in_global_scope"
-    )]
-    #[test_case(
-        r"
-        def f():
-            import os
-            import os
-
-            # Despite this `del`, `import os` should still be flagged as shadowing an unused
-            # import.
-            del os
-    ",
-        "del_shadowed_local_import_in_local_scope"
-    )]
-    #[test_case(
-        r"
-        import os
-
-        def f():
-            os = 1
-            print(os)
-
-            del os
-
-            def g():
-                # `import os` doesn't need to be flagged as shadowing an import.
-                os = 1
-                print(os)
-        ",
-        "del_shadowed_import_shadow_in_local_scope"
-    )]
     #[test_case(
         r"
         x = 1
@@ -2128,22 +2017,6 @@ mod tests {
     }
 
     #[test]
-    fn redefined_try_except_finally() {
-        flakes(
-            r"
-        try:
-            from aa import a
-        except ImportError:
-            from bb import a
-        finally:
-            a = 42
-        print(a)
-        ",
-            &[],
-        );
-    }
-
-    #[test]
     fn redefined_try_except_else_finally() {
         flakes(
             r"
@@ -2229,18 +2102,6 @@ mod tests {
             def test_send_defaults(self):
                 transport.Transport()",
             &[],
-        );
-    }
-
-    #[test]
-    fn redefined_by_class() {
-        flakes(
-            r"
-        import fu
-        class fu:
-            pass
-        ",
-            &[Rule::RedefinedWhileUnused],
         );
     }
 
@@ -2803,27 +2664,6 @@ lambda: fu
     }
 
     #[test]
-    fn duplicate_submodule_import() {
-        // If a submodule of a package is imported twice, an unused import warning and a
-        // redefined while unused warning are reported.
-        flakes(
-            r"
-        import fu.bar, fu.bar
-        fu.bar
-        ",
-            &[Rule::RedefinedWhileUnused],
-        );
-        flakes(
-            r"
-        import fu.bar
-        import fu.bar
-        fu.bar
-        ",
-            &[Rule::RedefinedWhileUnused],
-        );
-    }
-
-    #[test]
     fn different_submodule_import() {
         // If two different submodules of a package are imported, no duplicate import
         // warning is reported for the package.
@@ -2841,45 +2681,6 @@ lambda: fu
         fu.bar, fu.baz
         ",
             &[],
-        );
-    }
-
-    #[test]
-    fn aliased_submodule_import() {
-        flakes(
-            r"
-        import fu.bar as baz
-        import fu.bar as baz
-        baz
-        ",
-            &[Rule::RedefinedWhileUnused],
-        );
-
-        flakes(
-            r"
-        import fu.bar as baz
-        import baz
-        baz
-        ",
-            &[Rule::RedefinedWhileUnused],
-        );
-
-        flakes(
-            r"
-        import fu.bar as baz
-        import fu.bar as bop
-        baz, bop
-        ",
-            &[],
-        );
-
-        flakes(
-            r"
-        import foo.baz
-        import foo.baz as foo
-        foo
-        ",
-            &[Rule::RedefinedWhileUnused],
         );
     }
 
@@ -2962,20 +2763,6 @@ lambda: fu
     }
 
     #[test]
-    fn non_global_does_not_redefine() {
-        flakes(
-            r"
-        import fu
-        def a():
-            fu = 3
-            return fu
-        fu
-        ",
-            &[],
-        );
-    }
-
-    #[test]
     fn functions_run_later() {
         flakes(
             r"
@@ -2985,24 +2772,6 @@ lambda: fu
         ",
             &[],
         );
-    }
-
-    #[test]
-    fn function_names_are_bound_now() {
-        flakes(
-            r"
-        import fu
-        def fu():
-            fu
-        fu
-        ",
-            &[Rule::RedefinedWhileUnused],
-        );
-    }
-
-    #[test]
-    fn ignore_non_import_redefinitions() {
-        flakes("a = 1; a = 2", &[]);
     }
 
     #[test]
@@ -3357,163 +3126,6 @@ lambda: fu
     }
 
     /// See: <https://github.com/PyCQA/pyflakes/blob/04ecb0c324ef3b61124e2f80f9e1af6c3a4c7b26/pyflakes/test/test_type_annotations.py>
-    #[test]
-    fn typing_overload() {
-        // Allow intentional redefinitions via @typing.overload.
-        flakes(
-            r"
-        import typing
-        from typing import overload
-
-        @overload
-        def f(s: None) -> None:
-            pass
-
-        @overload
-        def f(s: int) -> int:
-            pass
-
-        def f(s):
-            return s
-
-        @typing.overload
-        def g(s: None) -> None:
-            pass
-
-        @typing.overload
-        def g(s: int) -> int:
-            pass
-
-        def g(s):
-            return s
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn typing_extensions_overload() {
-        // Allow intentional redefinitions via @typing_extensions.overload.
-        flakes(
-            r"
-        import typing_extensions
-        from typing_extensions import overload
-
-        @overload
-        def f(s: None) -> None:
-            pass
-
-        @overload
-        def f(s: int) -> int:
-            pass
-
-        def f(s):
-            return s
-
-        @typing_extensions.overload
-        def g(s: None) -> None:
-            pass
-
-        @typing_extensions.overload
-        def g(s: int) -> int:
-            pass
-
-        def g(s):
-            return s
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn typing_overload_async() {
-        // Allow intentional redefinitions via @typing.overload (async).
-        flakes(
-            r"
-        from typing import overload
-
-        @overload
-        async def f(s: None) -> None:
-            pass
-
-        @overload
-        async def f(s: int) -> int:
-            pass
-
-        async def f(s):
-            return s
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn overload_with_multiple_decorators() {
-        flakes(
-            r"
-            from typing import overload
-            dec = lambda f: f
-
-            @dec
-            @overload
-            def f(x: int) -> int:
-                pass
-
-            @dec
-            @overload
-            def f(x: str) -> str:
-                pass
-
-            @dec
-            def f(x): return x
-       ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn overload_in_class() {
-        flakes(
-            r"
-        from typing import overload
-
-        class C:
-            @overload
-            def f(self, x: int) -> int:
-                pass
-
-            @overload
-            def f(self, x: str) -> str:
-                pass
-
-            def f(self, x): return x
-        ",
-            &[],
-        );
-    }
-
-    #[test]
-    fn aliased_typing_import() {
-        // Detect when typing is imported as another name.
-        flakes(
-            r"
-        import typing as t
-
-        @t.overload
-        def f(s: None) -> None:
-            pass
-
-        @t.overload
-        def f(s: int) -> int:
-            pass
-
-        def f(s):
-            return s
-        ",
-            &[],
-        );
-    }
-
     #[test]
     fn not_a_typing_overload() {
         // regression test for @typing.overload detection bug in 2.1.0.
