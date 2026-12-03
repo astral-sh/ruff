@@ -6353,14 +6353,15 @@ mod tests {
         let CandidateSolutions::Constrained(paths) = compute(bounded).unwrap() else {
             panic!("expected one candidate per path");
         };
-        let [a, b, c, d] = choices;
-        for (path, (w, x, y, z)) in paths.iter().zip_eq(itertools::iproduct!(d, c, b, a)) {
-            let expected = UnionType::from_elements(db, &env, [w, x, y, z, int(8)]);
+        let combinations = itertools::iproduct!(choices[3], choices[2], choices[1], choices[0]);
+        for (path, (first, second, third, fourth)) in paths.iter().zip_eq(combinations) {
+            let expected =
+                UnionType::from_elements(db, &env, [first, second, third, fourth, int(8)]);
             let [solution] = &*path.typevars else {
                 panic!("expected a single solution for T");
             };
             assert_eq!(solution.evidence_lower, Some(expected));
-            if w == string {
+            if first == string {
                 let SolutionValidity::Invalid(violations) = &path.validity else {
                     panic!("str violates the declared upper bound of int");
                 };

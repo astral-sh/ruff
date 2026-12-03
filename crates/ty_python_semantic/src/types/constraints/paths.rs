@@ -575,7 +575,9 @@ impl PathAssignments {
         let mut constraints = Vec::with_capacity(self.assignments.len());
         if self.sequents.is_empty() && orders.len() <= 2 * self.assignments.len() {
             constraints.extend(orders.iter().enumerate().filter_map(|(order, &id)| {
-                self.assignment_holds(id.when_true()).then_some((id, order))
+                // Only the exact constraint supplies this evidence, including its provenance.
+                self.positive_assignment_indices.get(id)?.as_ref()?;
+                Some((id, order))
             }));
         } else {
             for (id, source) in self.positive_constraints() {
