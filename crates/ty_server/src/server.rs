@@ -7,7 +7,7 @@ use crate::session::{ClientName, InitializationOptions, Session, warn_about_unkn
 use anyhow::Context;
 use lsp_server::{Connection, ErrorCode, Message, Response};
 use lsp_types::{
-    ClientCapabilities, InitializeParams, MessageType, Uri, WorkspaceFolders,
+    ClientCapabilities, InitializeParams, MessageType, RootPath, Uri, WorkspaceFolders,
     WorkspaceFoldersInitializeParams,
 };
 use ruff_db::system::System;
@@ -57,11 +57,14 @@ impl Server {
     ) -> crate::Result<Self> {
         let (id, init_value) = connection.initialize_start()?;
 
+        #[expect(deprecated, reason = "Read the workspace root from legacy clients")]
         let InitializeParams {
             initialization_options,
             capabilities: client_capabilities,
             workspace_folders_initialize_params:
                 WorkspaceFoldersInitializeParams { workspace_folders },
+            root_uri,
+            root_path,
             client_info,
             ..
         } = serde_json::from_value(init_value)
@@ -126,11 +129,13 @@ impl Server {
             warn_about_unknown_options(&client, None, unknown_options);
         }
 
+        let legacy_root = legacy_workspace_root(workspace_folders.as_ref(), root_uri, root_path);
         let workspace_uris = match workspace_folders {
             Some(WorkspaceFolders::WorkspaceFolderList(folders)) if !folders.is_empty() => folders
                 .into_iter()
                 .map(|folder| (folder.uri, false))
                 .collect(),
+            _ if let Some(uri) = legacy_root => vec![(uri, false)],
             _ => {
                 let current_dir = native_system.current_directory();
                 let uri = Uri::from_file_path(current_dir.as_std_path()).map_err(|()| {
@@ -188,6 +193,26 @@ impl Server {
     }
 }
 
+fn legacy_workspace_root(
+    workspace_folders: Option<&WorkspaceFolders>,
+    root_uri: Option<Uri>,
+    root_path: Option<RootPath>,
+) -> Option<Uri> {
+    // An explicit empty list or null also takes precedence over legacy roots.
+    if workspace_folders.is_some() {
+        return None;
+    }
+
+    root_uri
+        .filter(|uri| {
+            uri.scheme() == "file" && uri.to_file_path().is_ok_and(|path| path.to_str().is_some())
+        })
+        .or_else(|| match root_path {
+            Some(RootPath::String(path)) => Uri::from_file_path(path).ok(),
+            _ => None,
+        })
+}
+
 type PanicHook = Box<dyn Fn(&PanicHookInfo<'_>) + 'static + Sync + Send>;
 
 struct ServerPanicHookHandler {
@@ -243,5 +268,50 @@ impl Drop for ServerPanicHookHandler {
         if let Some(hook) = self.hook.take() {
             std::panic::set_hook(hook);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_workspace_roots_use_legacy_fields_only_when_folders_are_omitted() -> crate::Result<()>
+    {
+        let base = if cfg!(windows) {
+            "C:/workspace"
+        } else {
+            "/workspace"
+        };
+        let root_path = RootPath::String(base.to_string());
+        let path_uri = Uri::from_file_path(base).unwrap();
+        let root_uri = Uri::from_file_path(format!("{base}/other")).unwrap();
+
+        for (uri, expected) in [
+            (Some(root_uri.clone()), &root_uri),
+            (Some("untitled:/workspace".parse()?), &path_uri),
+            (Some(format!("{path_uri}/%FF").parse()?), &path_uri),
+            (None, &path_uri),
+        ] {
+            assert_eq!(
+                legacy_workspace_root(None, uri, Some(root_path.clone())).as_ref(),
+                Some(expected),
+            );
+        }
+
+        for folders in [
+            WorkspaceFolders::WorkspaceFolderList(Vec::new()),
+            WorkspaceFolders::Null,
+        ] {
+            assert_eq!(
+                legacy_workspace_root(
+                    Some(&folders),
+                    Some(root_uri.clone()),
+                    Some(root_path.clone())
+                ),
+                None,
+            );
+        }
+        Ok(())
     }
 }
