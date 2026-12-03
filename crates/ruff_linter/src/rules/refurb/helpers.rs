@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use ruff_python_ast::PythonVersion;
 use ruff_python_ast::{
-    self as ast, Expr, ExprList, ExprName, ExprTuple, name::Name, token::parenthesized_range,
+    self as ast, Expr, ExprList, ExprName, ExprTuple, Stmt, name::Name, token::parenthesized_range,
 };
 use ruff_python_codegen::Generator;
 use ruff_python_semantic::{ResolvedReference, ScopeId, SemanticModel, TypingOnlyBindingsStatus};
@@ -497,14 +497,30 @@ pub(crate) fn binding_names(for_target: &Expr) -> Vec<&ExprName> {
     names
 }
 
+/// Return the [`TextRange`] of the outermost enclosing `for` or `while` loop
+/// within the current scope, if any.
+pub(crate) fn enclosing_loop_range<'a>(
+    statements: impl Iterator<Item = &'a Stmt>,
+) -> Option<TextRange> {
+    statements
+        .skip(1)
+        .take_while(|stmt| !matches!(stmt, Stmt::FunctionDef(_) | Stmt::ClassDef(_)))
+        .filter(|stmt| matches!(stmt, Stmt::For(_) | Stmt::While(_)))
+        .last()
+        .map(Ranged::range)
+}
+
 /// Return `true` if any target name in a `for` loop is used outside the loop
-/// (or declared `global`/`nonlocal`, or optionally overwrites an outer binding).
+/// (or declared `global`/`nonlocal`, referenced in `__all__`, used via a
+/// shadowed annotation binding, or optionally overwrites an outer binding).
 pub(crate) fn loop_variables_are_used_outside_loop(
     binding_names: &[&ExprName],
     loop_range: TextRange,
     semantic: &SemanticModel,
     scope_id: ScopeId,
+    source: &str,
     check_outer_bindings: bool,
+    enclosing_loop_range: Option<TextRange>,
 ) -> bool {
     let find_binding_id = |name: &ExprName, offset: TextSize| {
         semantic.simulate_runtime_load_at_location_in_scope(
@@ -521,6 +537,16 @@ pub(crate) fn loop_variables_are_used_outside_loop(
         |name: &ExprName| find_binding_id(name, loop_range.start()).is_some();
 
     let name_is_used_later = |name: &ExprName| {
+        if let Some(outer_range) = enclosing_loop_range {
+            if semantic.unresolved_references().any(|unresolved| {
+                outer_range.contains_range(unresolved.range())
+                    && !loop_range.contains_range(unresolved.range())
+                    && unresolved.name(source) == name.id.as_str()
+            }) {
+                return true;
+            }
+        }
+
         let Some(binding_id) = find_binding_id(name, loop_range.end()) else {
             return false;
         };
@@ -534,10 +560,27 @@ pub(crate) fn loop_variables_are_used_outside_loop(
             let reference = semantic.reference(reference_id);
 
             if reference.start() > loop_range.end()
+                || reference.in_dunder_all_definition()
                 || (!loop_range.contains_range(reference.range())
                     && reference.scope_id() != scope_id)
             {
                 return true;
+            }
+        }
+
+        let scope = &semantic.scopes[scope_id];
+        if let Some(loop_binding_id) = scope
+            .shadowed_bindings(binding_id)
+            .find(|id| semantic.binding(*id).range() == name.range())
+        {
+            for shadowed_id in scope.shadowed_bindings(loop_binding_id).skip(1) {
+                if semantic.binding(shadowed_id).kind.is_annotation()
+                    && semantic
+                        .unresolved_references()
+                        .any(|unresolved| unresolved.annotation_binding_id() == Some(shadowed_id))
+                {
+                    return true;
+                }
             }
         }
 

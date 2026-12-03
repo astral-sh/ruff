@@ -211,3 +211,28 @@ def _():
     s = set()
     for s in [set()]:
         s.add(s)
+
+
+def add_batches(batches):
+    x: int
+    s = set()
+    for i, batch in enumerate(batches):
+        if i and x:
+            pass
+        for x in batch:
+            s.add(x)
+
+
+__all__ = ["exported_x"]
+
+s_all = set()
+for exported_x in (1, 2):
+    s_all.add(exported_x)
+
+
+def _(outer_items):
+    for _ in outer_items:
+        def inner(batches):
+            s = set()
+            for x in batches:
+                s.add(x)

@@ -2,12 +2,12 @@ use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::{Expr, ExprName, Stmt, StmtFor};
 use ruff_python_semantic::analyze::typing;
 use ruff_python_semantic::{Binding, ScopeId};
-use ruff_text_size::Ranged;
+use ruff_text_size::{Ranged, TextRange};
 
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::rules::refurb::helpers::{
-    IterLocation, binding_names, loop_variables_are_used_outside_loop,
+    IterLocation, binding_names, enclosing_loop_range, loop_variables_are_used_outside_loop,
     parenthesize_loop_iter_if_necessary,
 };
 use crate::{AlwaysFixableViolation, Applicability, Edit, Fix};
@@ -93,7 +93,16 @@ pub(crate) fn for_loop_writes_binding(checker: &Checker, binding: &Binding) {
         return;
     }
 
-    for_loop_writes(checker, for_stmt, binding.scope, &binding_names);
+    let enclosing_loop_range = binding
+        .source
+        .and_then(|source| enclosing_loop_range(semantic.statements(source)));
+    for_loop_writes(
+        checker,
+        for_stmt,
+        binding.scope,
+        &binding_names,
+        enclosing_loop_range,
+    );
 }
 
 /// FURB122
@@ -105,7 +114,7 @@ pub(crate) fn for_loop_writes_stmt(checker: &Checker, for_stmt: &StmtFor) {
 
     let scope_id = checker.semantic().scope_id;
 
-    for_loop_writes(checker, for_stmt, scope_id, &[]);
+    for_loop_writes(checker, for_stmt, scope_id, &[], None);
 }
 
 /// FURB122
@@ -114,6 +123,7 @@ fn for_loop_writes(
     for_stmt: &StmtFor,
     scope_id: ScopeId,
     binding_names: &[&ExprName],
+    enclosing_loop_range: Option<TextRange>,
 ) {
     if !for_stmt.orelse.is_empty() {
         return;
@@ -155,8 +165,15 @@ fn for_loop_writes(
         return;
     }
 
-    if loop_variables_are_used_outside_loop(binding_names, for_stmt.range, semantic, scope_id, true)
-    {
+    if loop_variables_are_used_outside_loop(
+        binding_names,
+        for_stmt.range,
+        semantic,
+        scope_id,
+        checker.source(),
+        true,
+        enclosing_loop_range,
+    ) {
         return;
     }
 

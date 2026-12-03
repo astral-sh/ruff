@@ -6,7 +6,7 @@ use ruff_python_semantic::analyze::typing;
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::rules::refurb::helpers::{
-    IterLocation, binding_names, loop_variables_are_used_outside_loop,
+    IterLocation, binding_names, enclosing_loop_range, loop_variables_are_used_outside_loop,
     parenthesize_loop_iter_if_necessary,
 };
 use crate::{AlwaysFixableViolation, Applicability, Edit, Fix};
@@ -125,16 +125,15 @@ pub(crate) fn for_loop_set_mutations(checker: &Checker, for_stmt: &StmtFor) {
         return;
     }
 
-    let is_nested_in_loop = semantic
-        .current_statements()
-        .skip(1)
-        .any(|stmt| matches!(stmt, Stmt::For(_) | Stmt::While(_)));
+    let enclosing_loop_range = enclosing_loop_range(semantic.current_statements());
     if loop_variables_are_used_outside_loop(
         &binding_names,
         for_stmt.range,
         semantic,
         semantic.scope_id,
-        is_nested_in_loop,
+        checker.source(),
+        enclosing_loop_range.is_some(),
+        enclosing_loop_range,
     ) {
         return;
     }
