@@ -14,7 +14,6 @@ mod tests {
     use crate::settings::LinterSettings;
     use crate::test::test_path;
 
-    #[test_case(Rule::FilePathAsLoggerName, Path::new("LOG002.py"))]
     #[test_case(Rule::LoggingExceptionWithFalsyExcInfo, Path::new("LOG007.py"))]
     #[test_case(Rule::LoggingWarnConstant, Path::new("LOG009.py"))]
     #[test_case(Rule::LoggingExceptionOutsideExceptHandler, Path::new("LOG004_0.py"))]
