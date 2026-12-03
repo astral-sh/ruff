@@ -2646,6 +2646,25 @@ def constrained_typed_dict_pattern_is_exhaustive(value: U) -> int:
             return 1
 ```
 
+Even with `Any` in the union, a failed `Mapping()` pattern rules out all mappings, including
+`Movie`. After `dict()` fails, we exclude `Movie` separately because it isn't a subtype of `dict`.
+
+```py
+from typing import Any
+
+def after_mapping(value: Movie | Any) -> None:
+    match value:
+        case Mapping():
+            return
+    reveal_type(value)  # revealed: Any & ~Top[Mapping[Unknown, object]]
+
+def after_dict(value: Movie | Any) -> None:
+    match value:
+        case dict():
+            return
+    reveal_type(value)  # revealed: Any & ~Movie & ~Top[dict[Unknown, Unknown]]
+```
+
 ## Required `TypedDict` keys
 
 A mapping pattern is exhaustive for a `TypedDict` when every key in the pattern names a required
