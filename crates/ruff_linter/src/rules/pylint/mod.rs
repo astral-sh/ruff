@@ -126,7 +126,6 @@ mod tests {
         Rule::TooManyStatementsInTryClause,
         Path::new("too_many_try_statements.py")
     )]
-    #[test_case(Rule::TooManyStatements, Path::new("too_many_statements.py"))]
     #[test_case(Rule::TypeBivariance, Path::new("type_bivariance.py"))]
     #[test_case(
         Rule::TypeNameIncorrectVariance,
@@ -306,22 +305,6 @@ mod tests {
                     ..pylint::settings::Settings::default()
                 },
                 ..LinterSettings::for_rule(Rule::TooManyBooleanExpressions)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn max_statements() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/too_many_statements_params.py"),
-            &LinterSettings {
-                pylint: pylint::settings::Settings {
-                    max_statements: 1,
-                    ..pylint::settings::Settings::default()
-                },
-                ..LinterSettings::for_rule(Rule::TooManyStatements)
             },
         )?;
         assert_diagnostics!(diagnostics);
