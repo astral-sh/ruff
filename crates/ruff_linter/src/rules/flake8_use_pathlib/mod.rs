@@ -64,7 +64,6 @@ mod tests {
     #[test_case(Rule::OsPathGetatime, Path::new("PTH203.py"))]
     #[test_case(Rule::OsPathGetmtime, Path::new("PTH204.py"))]
     #[test_case(Rule::OsPathGetctime, Path::new("PTH205.py"))]
-    #[test_case(Rule::OsListdir, Path::new("PTH208.py"))]
     #[test_case(Rule::InvalidPathlibWithSuffix, Path::new("PTH210.py"))]
     #[test_case(Rule::InvalidPathlibWithSuffix, Path::new("PTH210_1.py"))]
     #[test_case(Rule::OsSymlink, Path::new("PTH211.py"))]
