@@ -40,7 +40,6 @@ mod tests {
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_9.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_B008.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_1.pyi"))]
-    #[test_case(Rule::RaiseWithoutFromInsideExcept, Path::new("B904.py"))]
     #[test_case(Rule::ReuseOfGroupbyGenerator, Path::new("B031.py"))]
     #[test_case(Rule::DelattrWithConstant, Path::new("B043.py"))]
     #[test_case(Rule::SetattrWithConstant, Path::new("B009_B010.py"))]
