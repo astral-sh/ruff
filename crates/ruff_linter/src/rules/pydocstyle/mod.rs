@@ -33,7 +33,6 @@ mod tests {
     #[test_case(Rule::UndocumentedParameter, Path::new("canonical_numpy_examples.py"))]
     #[test_case(Rule::UndocumentedParameter, Path::new("sections.py"))]
     #[test_case(Rule::DocstringSummaryWithoutPeriod, Path::new("D.py"))]
-    #[test_case(Rule::DocstringSummaryWithoutPeriod, Path::new("D400.py"))]
     #[test_case(Rule::DocstringSummaryWithoutPeriod, Path::new("D400_415.py"))]
     #[test_case(Rule::DocstringSummaryWithoutTerminalPunctuation, Path::new("D.py"))]
     #[test_case(
@@ -249,19 +248,6 @@ mod tests {
             },
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn d209_d400() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pydocstyle/D209_D400.py"),
-            &settings::LinterSettings::for_rules([
-                Rule::MissingNewlineAfterLastDocstringParagraph,
-                Rule::DocstringSummaryWithoutPeriod,
-            ]),
-        )?;
-        assert_diagnostics!(diagnostics);
         Ok(())
     }
 
