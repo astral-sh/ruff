@@ -6527,6 +6527,52 @@ mod tests {
     }
 
     #[test]
+    fn first_valid_candidate_can_fit_when_the_full_search_exceeds_the_budget() {
+        let db = &setup_db();
+        let env = db.program_environment();
+        let builder = ConstraintSetBuilder::new();
+        let build = builder.unlimited();
+        let int = known_instance(db, KnownClass::Int);
+        let t = create_typevar(db, "T")
+            .map_bound_or_constraints(db, |_| Some(TypeVarBoundOrConstraints::UpperBound(int)));
+
+        // Three independent choices of lower bounds give eight valid paths. The estimate
+        // for visiting all eight exceeds the budget, but the first path fits.
+        let lower = |n| {
+            create_constraint_set_with_bounds(db, &env, build, t, Some(Type::int_literal(n)), None)
+        };
+        let set = [0, 2, 4]
+            .into_iter()
+            .when_all(db, build, |n| lower(n).or(db, build, || lower(n + 1)));
+        let collect = |search| {
+            CandidateSolutions::compute(
+                db,
+                &env,
+                set,
+                TypeVarSet::All,
+                SolutionLimits::bounded(
+                    SolutionBudget {
+                        visits: 40,
+                        ..SolutionBudget::default()
+                    },
+                    build.budget,
+                ),
+                UnspecializedTypeVarPolicy::Ignore,
+                search,
+            )
+        };
+        assert_eq!(
+            collect(CandidateSearch::All(ReportDiagnostics::Yes)),
+            Err(ProjectionError::TraversalBudgetExceeded)
+        );
+        assert_matches!(
+            collect(CandidateSearch::FirstValid(1)),
+            Ok(CandidateSolutions::Constrained(paths))
+                if paths.len() == 1 && matches!(paths[0].validity, SolutionValidity::Valid)
+        );
+    }
+
+    #[test]
     fn satisfiability_respects_visit_budget() {
         let db = setup_db();
         let db = &db;
