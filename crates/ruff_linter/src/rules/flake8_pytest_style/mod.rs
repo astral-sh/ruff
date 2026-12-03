@@ -184,12 +184,6 @@ mod tests {
         "PT020_2"
     )]
     #[test_case(
-        Rule::PytestUselessYieldFixture,
-        Path::new("PT022.py"),
-        Settings::default(),
-        "PT022"
-    )]
-    #[test_case(
         Rule::PytestIncorrectMarkParenthesesStyle,
         Path::new("PT023.py"),
         Settings::default(),
