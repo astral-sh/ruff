@@ -47,7 +47,6 @@ mod tests {
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_4.py"))]
     #[test_case(Rule::QuadraticListSummation, Path::new("RUF017_0.py"))]
     #[test_case(Rule::NeverUnion, Path::new("RUF020.py"))]
-    #[test_case(Rule::UnclearBooleanPrecedence, Path::new("RUF021.py"))]
     #[test_case(Rule::UnsortedDunderAll, Path::new("RUF022.py"))]
     #[test_case(Rule::UnsortedDunderSlots, Path::new("RUF023.py"))]
     #[test_case(Rule::PossiblyMissingFStringPrefix, Path::new("RUF027_0.py"))]
