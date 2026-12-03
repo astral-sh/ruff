@@ -486,7 +486,7 @@ impl KnownClass {
     // Inline this large match so the compiler can optimize each predicate for the one flag it tests.
     #[expect(clippy::inline_always)]
     #[inline(always)]
-    const fn properties(self) -> Properties {
+    fn properties(self) -> Properties {
         // Keep this match exhaustive so that new known classes need to be categorized.
         // Do not merge match arms so that diffs are easy to review.
         match self {
@@ -582,7 +582,7 @@ impl KnownClass {
             Self::VersionInfo => Properties::TUPLE_SUBCLASS,
             Self::Field => Properties::empty(),
             Self::KwOnly => Properties::empty(),
-            Self::NamedTupleFallback => Properties::FALLBACK_CLASS,
+            Self::NamedTupleFallback => Properties::FALLBACK_CLASS | Properties::TUPLE_SUBCLASS,
             Self::NamedTupleLike => Properties::PROTOCOL,
             Self::TypedDictFallback => Properties::FALLBACK_CLASS,
             Self::Template => Properties::empty(),
@@ -614,18 +614,18 @@ impl KnownClass {
 
     /// Return `true` if this class is a subclass of `enum.Enum` *and* has enum members, i.e.
     /// if it is an "actual" enum, not `enum.Enum` itself or a similar custom enum class.
-    pub(crate) const fn is_enum_subclass_with_members(self) -> bool {
+    pub(crate) fn is_enum_subclass_with_members(self) -> bool {
         self.properties()
             .contains(Properties::ENUM_SUBCLASS_WITH_MEMBERS)
     }
 
     /// Return `true` if this class is a (true) subclass of `typing.TypedDict`.
-    pub(crate) const fn is_typed_dict_subclass(self) -> bool {
+    pub(crate) fn is_typed_dict_subclass(self) -> bool {
         self.properties().contains(Properties::TYPED_DICT_SUBCLASS)
     }
 
     /// Return `true` if this class is `tuple` itself or a subclass of `tuple`.
-    pub(crate) const fn is_tuple_subclass(self) -> bool {
+    pub(crate) fn is_tuple_subclass(self) -> bool {
         self.properties().contains(Properties::TUPLE_SUBCLASS)
     }
 
@@ -641,7 +641,7 @@ impl KnownClass {
     ///    on, but it causes problems if we attempt to infer the types of their bases
     ///    too soon.
     /// 2. It's probably more performant.
-    pub(crate) const fn is_protocol(self) -> bool {
+    pub(crate) fn is_protocol(self) -> bool {
         self.properties().contains(Properties::PROTOCOL)
     }
 
@@ -650,7 +650,7 @@ impl KnownClass {
     /// classes need special treatment in some places. For example, implicit usages of `Self` should not
     /// be eagerly replaced with the fallback class itself. Instead, `Self` should eventually be treated
     /// as referring to the destination type (e.g. the actual `NamedTuple`).
-    pub(crate) const fn is_fallback_class(self) -> bool {
+    pub(crate) fn is_fallback_class(self) -> bool {
         self.properties().contains(Properties::FALLBACK_CLASS)
     }
 
@@ -1235,7 +1235,7 @@ impl KnownClass {
     /// Is this class a singleton class?
     ///
     /// A singleton class is a class where it is known that only one instance can ever exist at runtime.
-    pub(crate) const fn is_singleton(self) -> bool {
+    pub(crate) fn is_singleton(self) -> bool {
         self.properties().contains(Properties::SINGLETON)
     }
 
