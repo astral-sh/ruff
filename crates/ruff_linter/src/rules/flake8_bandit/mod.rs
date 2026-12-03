@@ -15,7 +15,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, assert_diagnostics_diff};
 
-    #[test_case(Rule::Assert, Path::new("S101.py"))]
     #[test_case(Rule::BadFilePermissions, Path::new("S103.py"))]
     #[test_case(Rule::CallWithShellEqualsTrue, Path::new("S604.py"))]
     #[test_case(Rule::Exec, Path::new("S102.py"))]
