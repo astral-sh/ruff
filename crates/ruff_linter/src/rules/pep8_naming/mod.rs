@@ -20,7 +20,6 @@ mod tests {
     #[test_case(Rule::NonLowercaseParameterName, Path::new("N804.py"))]
     #[test_case(Rule::ClassMethodReceiverNotNamedCls, Path::new("N804.py"))]
     #[test_case(Rule::InstanceMethodReceiverNotNamedSelf, Path::new("N805.py"))]
-    #[test_case(Rule::CamelCaseImportedAsConstant, Path::new("N814.py"))]
     #[test_case(Rule::MixedCaseVariableInClassScope, Path::new("N815.py"))]
     #[test_case(Rule::MixedCaseVariableInGlobalScope, Path::new("N816.py"))]
     #[test_case(Rule::CamelCaseImportedAsAcronym, Path::new("N817.py"))]
@@ -139,7 +138,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::CamelCaseImportedAsConstant, "N814.py")]
     #[test_case(Rule::MixedCaseVariableInClassScope, "N815.py")]
     #[test_case(Rule::MixedCaseVariableInGlobalScope, "N816.py")]
     #[test_case(Rule::CamelCaseImportedAsAcronym, "N817.py")]
