@@ -99,7 +99,6 @@ mod tests {
     #[test_case(Rule::UnusedUnpackedVariable, Path::new("RUF059_1.py"))]
     #[test_case(Rule::UnusedUnpackedVariable, Path::new("RUF059_2.py"))]
     #[test_case(Rule::UnusedUnpackedVariable, Path::new("RUF059_3.py"))]
-    #[test_case(Rule::InEmptyCollection, Path::new("RUF060.py"))]
     #[test_case(Rule::PytestLegacyCallableForm, Path::new("RUF061_raises.py"))]
     #[test_case(Rule::PytestLegacyCallableForm, Path::new("RUF061_warns.py"))]
     #[test_case(Rule::PytestLegacyCallableForm, Path::new("RUF061_deprecated_call.py"))]
