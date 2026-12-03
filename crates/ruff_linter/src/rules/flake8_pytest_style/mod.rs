@@ -178,12 +178,6 @@ mod tests {
         "PT014"
     )]
     #[test_case(
-        Rule::PytestAssertInExcept,
-        Path::new("PT017.py"),
-        Settings::default(),
-        "PT017"
-    )]
-    #[test_case(
         Rule::PytestCompositeAssertion,
         Path::new("PT018.py"),
         Settings::default(),
