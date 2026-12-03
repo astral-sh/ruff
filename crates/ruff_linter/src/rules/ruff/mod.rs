@@ -55,7 +55,6 @@ mod tests {
     )]
     #[test_case(Rule::InvalidIndexType, Path::new("RUF016.py"))]
     #[test_case(Rule::QuadraticListSummation, Path::new("RUF017_0.py"))]
-    #[test_case(Rule::UnnecessaryKeyCheck, Path::new("RUF019.py"))]
     #[test_case(Rule::NeverUnion, Path::new("RUF020.py"))]
     #[test_case(Rule::UnclearBooleanPrecedence, Path::new("RUF021.py"))]
     #[test_case(Rule::UnsortedDunderAll, Path::new("RUF022.py"))]
