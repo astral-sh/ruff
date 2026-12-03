@@ -1310,6 +1310,27 @@ impl<'db> SpecializationFields<'db> {
             MappedArguments::Many(changed)
         }
     }
+
+    fn with_mapped_arguments(
+        &self,
+        db: &'db dyn Db,
+        mapped: MappedArguments<'db>,
+        materialization_kind: Option<MaterializationKind>,
+        tuple_inner: Option<TupleType<'db>>,
+    ) -> Specialization<'db> {
+        let types = match mapped {
+            MappedArguments::Unchanged => Cow::Borrowed(self.types.as_ref()),
+            MappedArguments::One(ref ty) => Cow::Borrowed(std::slice::from_ref(ty)),
+            MappedArguments::Many(types) => Cow::Owned(types),
+        };
+        Specialization::new(
+            db,
+            self.generic_context,
+            types,
+            materialization_kind,
+            tuple_inner,
+        )
+    }
 }
 
 /// Visit specialization arguments and the generic declaration.
@@ -1657,18 +1678,7 @@ impl<'db> Specialization<'db> {
             return self;
         }
 
-        let types = match mapped {
-            MappedArguments::Unchanged => Cow::Borrowed(original.types.as_ref()),
-            MappedArguments::One(ref ty) => Cow::Borrowed(std::slice::from_ref(ty)),
-            MappedArguments::Many(types) => Cow::Owned(types),
-        };
-        Self::new(
-            db,
-            original.generic_context,
-            types,
-            new_materialization_kind,
-            tuple_inner,
-        )
+        original.with_mapped_arguments(db, mapped, new_materialization_kind, tuple_inner)
     }
 
     /// Applies an optional specialization to this specialization.
