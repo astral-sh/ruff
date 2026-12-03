@@ -2444,6 +2444,38 @@ def _(arg: list[Any]):
     reveal_type(f4(*arg))  # revealed: Unknown
 ```
 
+### Overloads with unpacked variadic annotations
+
+Both overloads accept a string followed by an integer. The first overload covers the call because
+the second argument matches the `int` element of its unpacked tuple. If that argument has type
+`Any`, the second overload can still apply.
+
+```toml
+[environment]
+python-version = "3.11"
+```
+
+`overloaded.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def f(*args: *tuple[str, int]) -> int: ...
+@overload
+def f(*args: *tuple[str, object]) -> object: ...
+```
+
+```py
+from typing import Any
+from overloaded import f
+
+def _(pair: tuple[str, int], value: Any) -> None:
+    reveal_type(f("a", 1))  # revealed: int
+    reveal_type(f(*pair))  # revealed: int
+    reveal_type(f("a", value))  # revealed: Unknown
+```
+
 ### Variable-length arguments matched to different arities
 
 A variable-length argument can match different numbers of parameters in each overload. Here, the
