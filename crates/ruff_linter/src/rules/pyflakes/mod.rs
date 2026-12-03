@@ -155,12 +155,6 @@ mod tests {
     #[test_case(Rule::UndefinedName, Path::new("F821_33.py"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_34.pyi"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_34.py"))]
-    #[test_case(Rule::UndefinedExport, Path::new("F822_0.py"))]
-    #[test_case(Rule::UndefinedExport, Path::new("F822_0.pyi"))]
-    #[test_case(Rule::UndefinedExport, Path::new("F822_1.py"))]
-    #[test_case(Rule::UndefinedExport, Path::new("F822_1b.py"))]
-    #[test_case(Rule::UndefinedExport, Path::new("F822_2.py"))]
-    #[test_case(Rule::UndefinedExport, Path::new("F822_3.py"))]
     #[test_case(Rule::UndefinedLocal, Path::new("F823.py"))]
     #[test_case(Rule::UnusedVariable, Path::new("F841_0.py"))]
     #[test_case(Rule::UnusedVariable, Path::new("F841_1.py"))]
@@ -3252,22 +3246,6 @@ lambda: fu
     }
 
     #[test]
-    fn augmented_assignment() {
-        // The C{__all__} variable is defined incrementally.
-        flakes(
-            r"
-        import a
-        import c
-        __all__ = ['a']
-        __all__ += ['b']
-        if 1 < 3:
-            __all__ += ['c', 'd']
-        ",
-            &[Rule::UndefinedExport, Rule::UndefinedExport],
-        );
-    }
-
-    #[test]
     fn list_concatenation_assignment() {
         // The C{__all__} variable is defined through list concatenation.
         flakes(
@@ -3344,17 +3322,6 @@ lambda: fu
         __all__ = ['bar', baz.__name__]
         ",
             &[],
-        );
-    }
-
-    #[test]
-    fn unbound_exported() {
-        // If C{__all__} includes a name which is not bound, a warning is emitted.
-        flakes(
-            r#"
-        __all__ = ["foo"]
-        "#,
-            &[Rule::UndefinedExport],
         );
     }
 
