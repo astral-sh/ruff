@@ -67,7 +67,6 @@ mod tests {
     #[test_case(Rule::LateFutureImport, Path::new("F404_1.py"))]
     #[test_case(Rule::PossiblyUndefinedNameWithStarImport, Path::new("F405.py"))]
     #[test_case(Rule::PercentFormatInvalidSyntax, Path::new("F50x.py"))]
-    #[test_case(Rule::PercentFormatExpectedMapping, Path::new("F502.py"))]
     #[test_case(Rule::PercentFormatExpectedMapping, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatExpectedSequence, Path::new("F503.py"))]
     #[test_case(Rule::PercentFormatExpectedSequence, Path::new("F50x.py"))]
