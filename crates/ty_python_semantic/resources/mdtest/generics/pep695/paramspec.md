@@ -3376,6 +3376,40 @@ def invoke[**P, R](factory: Callable[P, Callable[[bool], R]], *args: P.args, **k
 reveal_type(invoke(make))
 ```
 
+### A parameter list captured in one union member
+
+`as_callback` passes callables through and wraps constants in zero-argument functions. When
+`Registry` uses it to adapt an `Echo`, the resulting callback can return both `str` and `bytes`. We
+should be able to record either result.
+
+Matching `Callable[P, str]` lets `P` capture the parameter list that binds `T`. The other union
+member, `Callable[..., R]`, has no such binder. Both choices of `T` must contribute to `R` on that
+path. Otherwise, `record` expects a type variable local to `Echo.__call__`.
+
+```py
+from typing import Callable, overload
+
+class Echo:
+    def __call__[T: (str, bytes)](self, value: T) -> T:
+        return value
+
+@overload
+def as_callback[**Q, V](value: Callable[Q, V]) -> Callable[Q, V]: ...
+@overload
+def as_callback[V](value: V) -> Callable[[], V]: ...
+def as_callback(value: object) -> Callable[..., object]:
+    return value if callable(value) else lambda: value
+
+class Registry[**P, R]:
+    def __init__(self, adapt: Callable[[Echo], Callable[P, str] | Callable[..., R]]) -> None: ...
+    def record(self, value: R) -> None: ...
+
+registry = Registry(as_callback)
+registry.record("text")  # ok
+registry.record(b"data")  # ok
+registry.record(42)  # error: [invalid-argument-type]
+```
+
 ### Chained decorators with generic functions
 
 ```py
