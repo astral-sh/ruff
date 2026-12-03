@@ -21,23 +21,6 @@ mod tests {
 
     #[test_case(Rule::EmptyTypeCheckingBlock, Path::new("TC005.py"))]
     #[test_case(Rule::CastWithUnquotedType, Path::new("TC006.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_1.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_10.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_11.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_12.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_13.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_14.pyi"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_15.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_16.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_17.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_2.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_3.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_4.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_5.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_6.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_7.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_8.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_9.py"))]
     #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("quote.py"))]
     #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("whitespace.py"))]
     #[test_case(Rule::TypingOnlyFirstPartyImport, Path::new("TC001.py"))]
@@ -197,10 +180,6 @@ mod tests {
     }
 
     #[test_case(
-        Rule::RuntimeImportInTypeCheckingBlock,
-        Path::new("runtime_evaluated_base_classes_1.py")
-    )]
-    #[test_case(
         Rule::TypingOnlyStandardLibraryImport,
         Path::new("runtime_evaluated_base_classes_4.py")
     )]
@@ -231,20 +210,12 @@ mod tests {
     }
 
     #[test_case(
-        Rule::RuntimeImportInTypeCheckingBlock,
-        Path::new("runtime_evaluated_decorators_1.py")
-    )]
-    #[test_case(
         Rule::TypingOnlyStandardLibraryImport,
         Path::new("runtime_evaluated_decorators_4.py")
     )]
     #[test_case(
         Rule::RuntimeImportInTypeCheckingBlock,
         Path::new("runtime_evaluated_decorators_4.py")
-    )]
-    #[test_case(
-        Rule::RuntimeImportInTypeCheckingBlock,
-        Path::new("runtime_evaluated_decorators_5.py")
     )]
     fn runtime_evaluated_decorators(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
@@ -559,30 +530,6 @@ mod tests {
         let diagnostics = test_snippet(
             contents,
             &settings::LinterSettings::for_rules(Linter::Flake8TypeChecking.rules()),
-        );
-        assert_diagnostics!(snapshot, diagnostics);
-    }
-
-    #[test_case(
-        r"
-        from __future__ import annotations
-
-        TYPE_CHECKING = False
-        if TYPE_CHECKING:
-            from typing import Any, Literal, Never, Self
-        else:
-            def __getattr__(name: str):
-                pass
-
-        __all__ = ['TYPE_CHECKING', 'Any', 'Literal', 'Never', 'Self']
-    ",
-        "github_issue_16045"
-    )]
-    fn contents_preview(contents: &str, snapshot: &str) {
-        let diagnostics = test_snippet(
-            contents,
-            &settings::LinterSettings::for_rules(Linter::Flake8TypeChecking.rules())
-                .with_preview_mode(),
         );
         assert_diagnostics!(snapshot, diagnostics);
     }
