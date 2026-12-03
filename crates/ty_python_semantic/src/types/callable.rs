@@ -1,4 +1,5 @@
 use crate::ProgramEnvironment;
+use crate::types::{DivergentFlags, RecursiveTypeNormalizer};
 use rustc_hash::FxHashSet;
 use smallvec::{SmallVec, smallvec_inline};
 
@@ -246,14 +247,12 @@ impl<'db> Type<'db> {
             }
             Type::Callable(callable) => Some(CallableTypes::one(callable)),
 
-            Type::Dynamic(_) => Some(CallableTypes::one(CallableType::function_like(
-                db,
-                Signature::dynamic(self),
-            ))),
-            Type::Divergent(_) => Some(CallableTypes::one(CallableType::function_like(
-                db,
-                Signature::dynamic(self),
-            ))),
+            Type::Dynamic(_) | Type::Divergent(_) => {
+                Some(CallableTypes::one(CallableType::function_like(
+                    db,
+                    Signature::dynamic(self.project_divergent(DivergentFlags::RETURN)),
+                )))
+            }
 
             Type::Recursive(recursive) => recursive
                 .unfold(db, env)
@@ -1054,11 +1053,20 @@ impl<'db> CallableType<'db> {
         div: Type<'db>,
         nested: bool,
     ) -> Option<Self> {
+        self.normalize_recursive(db, &mut RecursiveTypeNormalizer::new(env, div), nested)
+    }
+
+    pub(super) fn normalize_recursive(
+        self,
+        db: &'db dyn Db,
+        normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
+        nested: bool,
+    ) -> Option<Self> {
         Some(
             self.with_signatures(
                 db,
                 self.signatures(db)
-                    .recursive_type_normalized_impl(db, env, div, nested)?,
+                    .normalize_recursive(db, normalizer, nested)?,
             ),
         )
     }

@@ -727,6 +727,60 @@ fn aliased_receiver_type_is_independent_of_file_order() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// An import can enter an inference cycle through an implicit attribute before we check
+/// the assignment that defines it. See <https://github.com/astral-sh/ty/issues/5120>.
+#[test]
+fn implicit_attribute_diagnostics_are_independent_of_file_order() -> anyhow::Result<()> {
+    for order in [["src/a.py", "src/b.py"], ["src/b.py", "src/a.py"]] {
+        let mut db = setup_db();
+        db.write_dedented(
+            "src/a.py",
+            "
+            class Base:
+                args = ['-v']
+
+                def count(self, axis: int = 0) -> int:
+                    return 0
+
+            class C(Base):
+                def setup(self):
+                    self.items = [1.0]
+                    self.items.append(self.items[0])
+                    self.result = self.items[0] / None
+
+                def info(self):
+                    count = self.count
+                    self.count = lambda: count()  # ty: ignore[invalid-assignment]
+                    self.count = count  # ty: ignore[invalid-assignment]
+
+                def remove_option(self, option: str):
+                    if option.startswith('-') and option in self.args:
+                        self.args = [arg for arg in self.args if arg != option]
+            ",
+        )?;
+        db.write_dedented(
+            "src/b.py",
+            "
+            from typing import assert_type, reveal_type
+            from a import C
+
+            reveal_type(C().count)
+            C().result
+            assert_type(C().args, list[str])
+            ",
+        )?;
+
+        for file in order {
+            if file == "src/a.py" {
+                assert_file_diagnostics(&db, file, &["Unsupported `/` operation"]);
+            } else {
+                assert_revealed_type(&db, file, "((axis: int = 0) -> int) | (() -> int)");
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn loop_predicate_tracks_changes_to_bool_method() -> anyhow::Result<()> {
     let mut db = setup_db();

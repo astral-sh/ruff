@@ -47,8 +47,7 @@ class Slotted:
     def update(self):
         self.data = {"a": self.data["a"]}
 
-# not a great type, but we do know that it's a dictionary with string keys!
-reveal_type(Slotted().data)  # revealed: dict[str, Unknown] | dict[str, Divergent]
+reveal_type(Slotted().data)  # revealed: dict[str, Unknown]
 ```
 
 ## Slots storing their own descriptors

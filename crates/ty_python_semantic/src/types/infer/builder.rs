@@ -31,8 +31,9 @@ use super::{
     CollectionUseConstraints, DeferredAndUndecorated, DefinitionInference,
     DefinitionInferenceExtra, DefinitionTypes, ExpressionInference, ExpressionInferenceExtra,
     FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference, InferenceRegion,
-    OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra, infer_deferred_types,
-    infer_definition_types, infer_expression_types, infer_unpack_types,
+    OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra, divergent_collection,
+    has_collection_uses, infer_deferred_types, infer_definition_types, infer_expression_types,
+    infer_unpack_types, single_assignment_definition,
 };
 use crate::diagnostic::format_enumeration;
 use crate::place::{
@@ -50,7 +51,9 @@ use crate::reachability::{
 };
 use crate::types::abstract_methods::{AbstractMethods, decorator_preserves_concreteness};
 use crate::types::add_inferred_python_version_hint_to_diagnostic;
-use crate::types::annotation_target::{is_valid_annotation_target, receiver_method_scope};
+use crate::types::annotation_target::{
+    is_instance_attribute_assignment, is_valid_annotation_target, receiver_method_scope,
+};
 use crate::types::attribute_write::{
     AssignmentAttributeMembers, assignment_attribute_members, nested_class_instance_override,
 };
@@ -1821,7 +1824,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let type_context = match resolved_place {
             Place::Defined(place) if !qualifier_only => TypeContext::from(place.ty),
-            Place::Undefined if !place.is_symbol() => self.fallback_member_type_context(node),
+            Place::Undefined if !place.is_symbol() => {
+                self.fallback_member_type_context(node, binding)
+            }
             _ => TypeContext::default(),
         };
 
@@ -1838,9 +1843,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     /// For a member binding without a live place declaration, obtain its type context from
     /// normal attribute or subscript lookup on its receiver.
-    fn fallback_member_type_context(&mut self, node: AnyNodeRef<'_>) -> TypeContext<'db> {
+    fn fallback_member_type_context(
+        &mut self,
+        node: AnyNodeRef<'_>,
+        binding: Definition<'db>,
+    ) -> TypeContext<'db> {
         let db = self.db();
-        if let AnyNodeRef::ExprAttribute(ast::ExprAttribute { value, attr, .. }) = node {
+        if let AnyNodeRef::ExprAttribute(target @ ast::ExprAttribute { value, attr, .. }) = node {
             let value_type = self.try_expression_type(value).unwrap_or_else(|| {
                 self.infer_maybe_standalone_expression(value, TypeContext::default())
             });
@@ -1855,6 +1864,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 // type that could guide inference of the right-hand side.
                 && (origin.is_declared() || !member.qualifiers.contains(TypeQualifiers::FINAL))
             {
+                // A collection assigned to the receiver contributes to the implicit attribute,
+                // even when other assignments do too. Its inferred context hides later uses.
+                if !origin.is_declared()
+                    && member
+                        .qualifiers
+                        .contains(TypeQualifiers::IMPLICIT_INSTANCE_ATTRIBUTE)
+                    && has_collection_uses(self.index, binding)
+                    && is_instance_attribute_assignment(db, self.index, self.scope(), target)
+                {
+                    return TypeContext::default();
+                }
                 return TypeContext::from_origin(ty, origin);
             }
         } else if let AnyNodeRef::ExprSubscript(
@@ -4900,7 +4920,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
             let node = target.into();
             let add = AddBinding {
-                type_context: self.fallback_member_type_context(node),
+                type_context: self.fallback_member_type_context(node, definition),
                 declaration: None,
                 binding: definition,
                 node,
@@ -5487,8 +5507,19 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let target_ty = self
             .infer_augment_assignment(assignment)
             .unwrap_or_else(|recovery_ty| recovery_ty);
-        self.add_binding(assignment.target.as_ref().into(), definition)
-            .insert(self, target_ty);
+        let mut binding = self.add_binding(assignment.target.as_ref().into(), definition);
+        // An update can add alternatives to an inferred attribute (e.g. `int += float`).
+        // Checking against its provisional type would discard those alternatives.
+        if let ast::Expr::Attribute(attr) = assignment.target.as_ref()
+            && let Type::Union(result) = target_ty
+            && let Some(inferred) = binding.type_context.expected_type()
+            && binding.type_context == TypeContext::from_origin(inferred, TypeOrigin::Inferred)
+            && result.elements(self.db()).contains(&inferred)
+            && is_instance_attribute_assignment(self.db(), self.index, self.scope(), attr)
+        {
+            binding.type_context = TypeContext::default();
+        }
+        binding.insert(self, target_ty);
     }
 
     fn infer_augment_assignment(
@@ -8786,9 +8817,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             && let InferenceRegion::Expression(current_expr, _) = self.region
             && current_expr.node_ref(self.db()).index() == *collection_expr.node_index()
             && let Some(assignment) = current_expr.assigned_to(self.db())
-            && let Ok(collection_def) =
-                DefinitionNodeKey::from_assignment(assignment.node(self.module())).exactly_one()
-            && let Some(collection_def) = self.index.try_definition(collection_def)
+            && let Some(collection_def) =
+                single_assignment_definition(self.index, assignment.node(self.module()))
         {
             // For unannotated collection literals, collect any constraints created by later uses
             // of this definition in the scope.
@@ -8797,21 +8827,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             {
                 let statement_use_types = infer_statement_types(self.db(), statement);
 
-                if let Some(divergent) = statement_use_types
-                    .expression_type(use_expression)
-                    .as_divergent()
-                {
-                    // Infer `collection[Divergent]` for the initial cycle result.
-                    let divergent_instance = class.apply_specialization(db, |generic_context| {
-                        generic_context.repeat_specialization(self.db(), Type::Divergent(divergent))
-                    });
-
-                    builder
-                        .infer(
-                            *identity_instance,
-                            Type::instance(db, env, divergent_instance),
-                        )
-                        .ok()?;
+                let receiver = statement_use_types.expression_type(use_expression);
+                if receiver.is_divergent() {
+                    let instance = divergent_collection(db, env, class, receiver);
+                    builder.infer(*identity_instance, instance).ok()?;
                 } else if let Some(constraints) =
                     statement_use_types.collection_use_constraints(collection_def)
                 {

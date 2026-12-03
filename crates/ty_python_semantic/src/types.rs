@@ -2521,13 +2521,24 @@ fn object_type_form(db: &dyn Db) -> Type<'_> {
 /// `U` as a nested type. If `U` branches the same way, each layer doubles the
 /// work unless we reuse the result.
 ///
-/// Share this state only through unions, tuples and generic arguments. Start
+/// Share this state through unions, tuples, generic arguments and callable returns. Start
 /// fresh inside a function, where revisiting that function would trigger its
 /// recursion guard and could change the result for the same union.
 struct RecursiveTypeNormalizer<'env, 'db> {
     env: &'env ProgramEnvironment<'db>,
     div: Type<'db>,
     nested_unions: FxHashMap<UnionType<'db>, Option<Type<'db>>>,
+    recursion: ArgumentRecursion,
+}
+
+/// How the outermost constructor in a union alternative depends on this cycle.
+#[derive(PartialEq, Eq)]
+enum ArgumentRecursion {
+    None,
+    /// An argument is an unresolved component of the recursive value.
+    Projected,
+    /// An argument embeds the recursive value or wraps a component again.
+    Nested,
 }
 
 impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
@@ -2536,6 +2547,7 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
             env,
             div,
             nested_unions: FxHashMap::default(),
+            recursion: ArgumentRecursion::None,
         }
     }
 
@@ -2546,12 +2558,49 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
         ty: Type<'db>,
         parent_is_nested: bool,
     ) -> Option<Type<'db>> {
-        let result = ty.normalize_recursive(db, self, true);
+        self.normalize_component(db, ty, parent_is_nested, DivergentFlags::ELEMENT)
+    }
+
+    fn normalize_component(
+        &mut self,
+        db: &'db dyn Db,
+        mut ty: Type<'db>,
+        parent_is_nested: bool,
+        kind: DivergentFlags,
+    ) -> Option<Type<'db>> {
         if parent_is_nested {
-            result
-        } else {
-            Some(result.unwrap_or(self.div))
+            return ty.normalize_recursive(db, self, true);
         }
+
+        // After `xs = [1]`, appending `xs[0]` constrains the element type to
+        // `T = int | T`. Discard the projection only when there is other evidence.
+        // Appending `[xs[0]]` adds nesting and still propagates divergence above.
+        let projection = self.div.project_divergent(kind);
+        debug_assert_ne!(projection, self.div);
+        // A pending predicate can hide the identity of the value we projected from.
+        // Give its projection this cycle's identity when normalizing the constructor.
+        let projections = [
+            projection,
+            Type::pending_narrowing().project_divergent(kind),
+        ];
+        if let Type::Union(union) = ty
+            && union.elements(db).iter().any(|ty| projections.contains(ty))
+        {
+            ty = union.filter(db, |ty| !projections.contains(ty));
+            if ty.is_never() {
+                ty = projection;
+            }
+        }
+        if projections.contains(&ty) {
+            if self.recursion == ArgumentRecursion::None {
+                self.recursion = ArgumentRecursion::Projected;
+            }
+            return Some(projection);
+        }
+        Some(ty.normalize_recursive(db, self, true).unwrap_or_else(|| {
+            self.recursion = ArgumentRecursion::Nested;
+            self.div
+        }))
     }
 }
 
@@ -2609,15 +2658,21 @@ impl<'db> Type<'db> {
         matches!(self, Type::Divergent(_))
     }
 
-    const fn as_divergent(self) -> Option<DivergentType> {
-        match self {
-            Type::Divergent(divergent) => Some(divergent),
-            _ => None,
+    /// Remember which part of the recursive value we read first. For example,
+    /// `xs[0].flip()` still depends on the element of `xs`. Treating a call like
+    /// `f()` as an element read could hide nesting in `[f()]`.
+    fn project_divergent(mut self, kind: DivergentFlags) -> Self {
+        if let Type::Divergent(marker) = &mut self
+            && marker.materialization.is_none()
+            && marker.flags.is_empty()
+        {
+            marker.flags = kind;
         }
+        self
     }
 
     /// Returns `true` if both types reference the same recursive query, or both represent
-    /// pending narrowing, regardless of materialization state.
+    /// pending narrowing, regardless of projection or materialization.
     fn same_divergent_marker(self, other: Type<'db>) -> bool {
         match (self, other) {
             (Type::Divergent(left), Type::Divergent(right)) => left.same_marker(right),
@@ -4168,7 +4223,7 @@ impl<'db> Type<'db> {
                 .to_intersection(db, env)
                 .recursive_type_normalized_impl(db, env, div, nested),
             Type::Callable(callable) => callable
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .normalize_recursive(db, normalizer, nested)
                 .map(Type::Callable),
             Type::ProtocolInstance(protocol) => protocol
                 .recursive_type_normalized_impl(db, env, div, nested)
@@ -7831,9 +7886,11 @@ impl<'db> Type<'db> {
 
             // Dynamic types are callable, and the return type is the same dynamic type. Similarly,
             // `Never` is always callable and returns `Never`.
-            Type::Dynamic(_) | Type::Divergent(_) | Type::Never => {
-                Binding::single(self, Signature::dynamic(self)).into()
-            }
+            Type::Dynamic(_) | Type::Divergent(_) | Type::Never => Binding::single(
+                self,
+                Signature::dynamic(self.project_divergent(DivergentFlags::RETURN)),
+            )
+            .into(),
 
             Type::Union(union) => {
                 let elements = union.elements(db);
@@ -12226,6 +12283,10 @@ bitflags! {
         /// The cycle comes from type alias inference. Value inference can also diverge,
         /// for example when an assignment feeds into the next iteration of a loop.
         const FROM_TYPE_ALIAS = 1 << 0;
+        /// The marker refers to an element of the query result.
+        const ELEMENT = 1 << 1;
+        /// The marker refers to the return type of the query result.
+        const RETURN = 1 << 2;
     }
 }
 

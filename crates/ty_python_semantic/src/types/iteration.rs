@@ -1,9 +1,9 @@
 use crate::Db;
 use crate::ProgramEnvironment;
 use crate::types::{
-    AwaitError, Bindings, CallArguments, CallDunderError, KnownClass, LintDiagnosticGuard,
-    LintDiagnosticGuardBuilder, LiteralValueTypeKind, Type, TypeContext, TypeVarBoundOrConstraints,
-    UnionType,
+    AwaitError, Bindings, CallArguments, CallDunderError, DivergentFlags, KnownClass,
+    LintDiagnosticGuard, LintDiagnosticGuardBuilder, LiteralValueTypeKind, Type, TypeContext,
+    TypeVarBoundOrConstraints, UnionType,
     call::CallErrorKind,
     context::InferContext,
     diagnostic::NOT_ITERABLE,
@@ -386,9 +386,9 @@ impl<'db> Type<'db> {
                 Type::EnumComplement(complement) => {
                     non_async_special_case(db, env, complement.remaining_literal_union(db, env))
                 }
-                // N.B. This special case isn't strictly necessary, it's just an obvious optimization
-                Type::Dynamic(_) => Some(Cow::Owned(TupleSpec::homogeneous(ty))),
-                Type::Divergent(_) => Some(Cow::Owned(TupleSpec::homogeneous(ty))),
+                Type::Dynamic(_) | Type::Divergent(_) => Some(Cow::Owned(TupleSpec::homogeneous(
+                    ty.project_divergent(DivergentFlags::ELEMENT),
+                ))),
 
                 Type::FunctionLiteral(_)
                 | Type::GenericAlias(_)
