@@ -212,6 +212,14 @@ fn check_inherited_conflicts<'db>(
     };
 
     let sparse_owners = LazyCell::new(|| InheritedMemberIndex::new(db, &contracts));
+    // A base can be a candidate for many names, especially when it generates members.
+    // Reuse its lookup inputs, but avoid preparing them for bases the index rules out.
+    let name_filters = LazyCell::new(|| {
+        contracts
+            .iter()
+            .map(|&other| LazyCell::new(move || inherited_name_filter(db, env, other)))
+            .collect_vec()
+    });
     for (index, candidate_owner) in contracts[..mro_len].iter().copied().enumerate() {
         if first_dynamic_base.is_some_and(|position| index >= position) {
             break;
@@ -270,7 +278,8 @@ fn check_inherited_conflicts<'db>(
                 indexed_owners = possible
                     .filter(|&other| {
                         other != index
-                            && inherited_name_filter(db, env, contracts[other])
+                            && name_filters[other]
+                                .as_ref()
                                 .is_some_and(|accepts| accepts(name))
                     })
                     .collect();
