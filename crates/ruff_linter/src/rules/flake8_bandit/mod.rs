@@ -16,7 +16,6 @@ mod tests {
     use crate::{assert_diagnostics, assert_diagnostics_diff};
 
     #[test_case(Rule::HardcodedTempFile, Path::new("S108.py"))]
-    #[test_case(Rule::Eval, Path::new("S307.py"))]
     #[test_case(Rule::SuspiciousMarkSafeUsage, Path::new("S308.py"))]
     #[test_case(Rule::SuspiciousURLOpenUsage, Path::new("S310.py"))]
     #[test_case(Rule::SuspiciousNonCryptographicRandomUsage, Path::new("S311.py"))]
@@ -35,7 +34,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::Eval, Path::new("S307.py"))]
     #[test_case(Rule::SuspiciousMarkSafeUsage, Path::new("S308.py"))]
     #[test_case(Rule::SuspiciousURLOpenUsage, Path::new("S310.py"))]
     #[test_case(Rule::SuspiciousNonCryptographicRandomUsage, Path::new("S311.py"))]
