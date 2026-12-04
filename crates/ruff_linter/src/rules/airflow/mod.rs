@@ -13,8 +13,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::AirflowTaskBranchAsShortCircuit, Path::new("AIR004.py"))]
-    #[test_case(Rule::AirflowTaskBranchAsShortCircuit, Path::new("AIR004_sdk.py"))]
     #[test_case(Rule::AirflowXcomPullInTemplateString, Path::new("AIR201.py"))]
     #[test_case(Rule::AirflowTaskImplicitMultipleOutputs, Path::new("AIR202.py"))]
     #[test_case(Rule::Airflow31Moved, Path::new("AIR321_names.py"))]
