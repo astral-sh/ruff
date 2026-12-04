@@ -56,6 +56,10 @@ Write every mdtest paragraph, code comment, piece of documentation, PR descripti
 
 Base public-facing text on the final code, complete final diff, relevant issue, and verified evidence. Explain the observable behavior or problem before implementation details. Use established technical terminology and the actual names of types, functions, files, and invariants.
 
+Start a struct's doc comment by saying what the struct represents. Start a method's doc comment by saying what the method does. Explain the contract and key invariants so a new caller can use the struct or method without reading existing call sites.
+
+Use an inline comment at the call site to explain why a particular caller needs that behavior. Include that motivation in the doc comment only if it matters to every user. For example, a method's doc comment might guarantee that it returns definitions in source order. The reason a diagnostic highlights the first definition belongs with the code that builds the diagnostic.
+
 Do not mention discarded alternatives, intermediate edits, private instructions, tool usage, branch or draft status, local test commands, or session history unless the reader needs that information to understand the final result. Do not describe reverted changes as part of the final change.
 
 Preserve useful human-written comments unless the code change makes them inaccurate. Before finishing, reread each changed artifact as someone with no access to the Codex session and remove or explain anything that would surprise or confuse that reader.
