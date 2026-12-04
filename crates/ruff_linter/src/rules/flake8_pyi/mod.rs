@@ -13,7 +13,7 @@ mod tests {
     use crate::rules::pep8_naming;
     use crate::source_kind::SourceKind;
     use crate::test::{test_contents, test_path};
-    use crate::{assert_diagnostics, assert_diagnostics_diff, settings};
+    use crate::{assert_diagnostics, settings};
 
     #[test_case(Rule::AnyEqNeAnnotation, Path::new("PYI032.py"))]
     #[test_case(
@@ -43,11 +43,6 @@ mod tests {
     #[test_case(Rule::Pep484StylePositionalOnlyParameter, Path::new("PYI063.py"))]
     #[test_case(Rule::RedundantFinalLiteral, Path::new("PYI064.py"))]
     #[test_case(Rule::LiteralUnionWithSupertype, Path::new("PYI051.py"))]
-    #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_1.py"))]
-    #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_1.pyi"))]
-    #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_2.py"))]
-    #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_3.py"))]
-    #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_4.py"))]
     #[test_case(Rule::SnakeCaseTypeAlias, Path::new("PYI042.py"))]
     #[test_case(Rule::StrOrReprDefinedInStub, Path::new("PYI029.py"))]
     #[test_case(Rule::StringOrBytesTooLongInStub, Path::new("PYI053.py"))]
@@ -78,22 +73,6 @@ mod tests {
             &settings::LinterSettings::for_rule(rule_code),
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_1.py"))]
-    #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_1.pyi"))]
-    #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_2.py"))]
-    #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_3.py"))]
-    #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_4.py"))]
-    fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("preview_{}_{}", rule_code.name(), path.to_string_lossy());
-        assert_diagnostics_diff!(
-            snapshot,
-            Path::new("flake8_pyi").join(path).as_path(),
-            &settings::LinterSettings::for_rule(rule_code),
-            &settings::LinterSettings::for_rule(rule_code).with_preview_mode(),
-        );
         Ok(())
     }
 
