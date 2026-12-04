@@ -1519,7 +1519,7 @@ impl<'db> UnionBuilder<'db> {
                 return;
             }
 
-            if self.is_incomparable_for_union(ty, element_type) {
+            if !self.cycle_recovery && self.is_incomparable_for_union(ty, element_type) {
                 continue;
             }
 
