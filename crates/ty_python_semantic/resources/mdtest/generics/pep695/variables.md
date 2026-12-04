@@ -1659,6 +1659,27 @@ class Child[T = Child.Item](Parent[T]): ...
 reveal_type(Child[int]())  # revealed: Child[int]
 ```
 
+### Exhaustive narrowing of an inherited default
+
+`Child.Other` supplies the default for `Root`. Every member of the union is an instance of `Root` or
+`int`, since `Child` inherits from `Root`.
+
+```py
+from typing import TypeAlias
+
+class Root[T = Child.Other]:
+    Item: TypeAlias = "Root[int] | int"
+    Other: TypeAlias = "Item | Child[str]"
+    value: T
+
+class Child[T = Root](Root[T]): ...
+
+def f(x: Root) -> int:
+    reveal_type(x.value)  # revealed: Root[int] | int | Child[str]
+    if isinstance(x.value, (Root, int)):
+        return 1
+```
+
 ### A generic default with an inherited type argument
 
 A bare `Parent` defaults to `Child`, which takes its own default from `Root.Item`.
