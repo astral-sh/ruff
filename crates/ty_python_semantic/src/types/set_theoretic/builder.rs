@@ -2283,6 +2283,10 @@ impl<'db> InnerIntersectionBuilder<'db> {
     ///         reveal_type(color)  # Never
     /// ```
     fn has_empty_enum_complement(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+        if self.negative.is_empty() {
+            return false;
+        }
+
         for positive in &self.positive {
             let Type::NominalInstance(instance) = positive.resolve_type_alias(db) else {
                 continue;
@@ -2341,7 +2345,8 @@ impl<'db> InnerIntersectionBuilder<'db> {
         }
 
         // `T & Never` -> `Never`
-        if new_positive.resolve_type_alias(db).is_never() {
+        let resolved = new_positive.resolve_type_alias(db);
+        if resolved.is_never() {
             *self = Self::default();
             self.positive.insert(Type::Never);
             return;
@@ -2356,9 +2361,9 @@ impl<'db> InnerIntersectionBuilder<'db> {
         if self.positive.iter().any(Type::is_pending_narrowing) {
             return;
         }
-        if new_positive.resolve_type_alias(db).is_divergent() {
+        if resolved.is_divergent() {
             *self = Self::default();
-            self.positive.insert(new_positive.resolve_type_alias(db));
+            self.positive.insert(resolved);
             return;
         }
         // `Divergent & T` -> `Divergent`
@@ -2366,8 +2371,16 @@ impl<'db> InnerIntersectionBuilder<'db> {
             return;
         }
 
+        // With no other elements there is nothing to simplify against.
+        if self.positive.is_empty() && self.negative.is_empty() {
+            if !resolved.is_object() {
+                self.positive.insert(new_positive);
+            }
+            return;
+        }
+
         // A runtime class value of `TypeForm[T]` has type `type[T]`.
-        match new_positive.resolve_type_alias(db) {
+        match resolved {
             Type::TypeForm(typeform) => {
                 if let Ok(narrowed) = SubclassOfType::try_from_instance(
                     db,
@@ -2575,9 +2588,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
                         }
                     }
                 }
-                for index in to_remove.into_iter().rev() {
-                    self.negative.swap_remove_index(index);
-                }
+                self.negative.swap_remove_indices(&to_remove);
 
                 self.positive.insert(new_positive);
             }
@@ -2757,9 +2768,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
                         }
                     }
                 }
-                for index in to_remove.into_iter().rev() {
-                    self.negative.swap_remove_index(index);
-                }
+                self.negative.swap_remove_indices(&to_remove);
 
                 let mut to_remove = SmallVec::<[usize; 1]>::new();
                 for (index, existing_positive) in self.positive.iter().enumerate() {
@@ -2932,12 +2941,16 @@ impl<'db> InnerIntersectionBuilder<'db> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use super::NegativeIntersectionElements::{Multiple, Shared};
     use super::{
-        IntersectionBuilder, IntersectionPolarity, MAX_NON_RECURSIVE_UNION_LITERALS,
-        MAX_RECURSIVE_UNION_LITERALS, RecursivelyDefined, Type, UnionBuilder, UnionType,
-        simplify_intersection_pair, simplify_intersection_pair_impl,
+        IntersectionBuilder, IntersectionPolarity, IntersectionType,
+        MAX_NON_RECURSIVE_UNION_LITERALS, MAX_RECURSIVE_UNION_LITERALS, RecursivelyDefined, Type,
+        UnionBuilder, UnionType, simplify_intersection_pair, simplify_intersection_pair_impl,
     };
 
+    use crate::FxOrderSet;
     use crate::db::tests::{TestDb, setup_db};
     use crate::place::{global_symbol, known_module_symbol};
     use crate::types::enums::enum_member_literals;
@@ -3372,6 +3385,43 @@ mod tests {
 
         let intersection = IntersectionBuilder::new(db, &env).build();
         assert_eq!(intersection, Type::object());
+    }
+
+    #[test]
+    fn build_intersection_shares_exclusion_prefixes() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let mut ty = Type::object();
+        for i in 0..70 {
+            ty = IntersectionBuilder::new(&db, &env)
+                .add_positive(ty)
+                .add_negative(Type::int_literal(i))
+                .build();
+        }
+
+        // Building the exclusions in one flat set must find the same interned intersection.
+        let intern = |n| {
+            let flat = (0..n).map(Type::int_literal).collect();
+            IntersectionType::new(&db, FxOrderSet::default(), Multiple(Arc::new(flat)))
+        };
+        let full = intern(70);
+        assert_eq!(ty, Type::Intersection(full));
+
+        // Appending eight exclusions merges several chunks. The original sixteen exclusions
+        // should still share their allocation with the earlier intersection.
+        assert!(matches!(
+            (intern(16).negative(&db), intern(24).negative(&db)),
+            (Multiple(prefix), Shared(chunks)) if Arc::ptr_eq(prefix, &chunks[0])
+        ));
+
+        // Removing elements across chunks must preserve the usual swap-remove order.
+        let mut exclusions = full.negative(&db).clone();
+        assert!(!exclusions.insert(Type::int_literal(1)));
+        exclusions.swap_remove_indices(&[1, 65]);
+        let mut expected: Vec<_> = (0..70).map(Type::int_literal).collect();
+        expected.swap_remove(65);
+        expected.swap_remove(1);
+        assert!(exclusions.iter().eq(&expected));
     }
 
     #[test]
