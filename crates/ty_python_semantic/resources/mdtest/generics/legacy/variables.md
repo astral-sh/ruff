@@ -1653,6 +1653,90 @@ def f(x: Root) -> int:
         return 1
 ```
 
+### An excluded subclass with a bare generic base
+
+`Leaf` has no default of its own. Looking up its bases can still require the default for `Child`,
+which refers back to the exclusion through `Leaf.Item`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeAlias, TypeVar
+from ty_extensions import Not
+
+T = TypeVar("T", default="Leaf.Item")
+U = TypeVar("U", default="Leaf.Item")
+V = TypeVar("V")
+
+class Parent(Generic[T]):
+    Item: TypeAlias = "Not[Leaf[int] | int]"
+
+class Child(Parent[U]): ...
+class Leaf(Child, Generic[V]): ...
+
+reveal_type(Child())  # revealed: Child[~Leaf[int] & ~int]
+```
+
+### An exclusion inherited through multiple subclasses
+
+`Leaf.Item` is the alias defined on `Root`. The explicit argument in `Child[int]` lets us keep both
+exclusions even while we are inferring the default for `Parent`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeAlias, TypeVar
+from ty_extensions import Not
+
+T = TypeVar("T")
+P = TypeVar("P", default="Leaf.Item")
+C = TypeVar("C", default="Parent.Item")
+L = TypeVar("L", default="Parent.Item")
+
+class Root(Generic[T]):
+    Item: TypeAlias = "Not[Child[int] | int]"
+
+class Parent(Root[P]): ...
+class Child(Parent[C]): ...
+class Leaf(Child[L]): ...
+
+reveal_type(Parent())  # revealed: Parent[~Child[int] & ~int]
+```
+
+### A default that excludes a constrained subclass
+
+The default for `Parent` excludes both `Leaf[int]` and `int`. Checking the constraints on `Leaf`
+leads back to the same alias through `Parent.Item`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeAlias, TypeVar
+from ty_extensions import Not
+
+T = TypeVar("T", default="Child.Item")
+U = TypeVar("U", default="Parent.Item")
+V = TypeVar("V", "Parent.Item", int)
+
+class Parent(Generic[T]):
+    Item: TypeAlias = "Not[Leaf[int] | int]"
+
+class Child(Parent[U]): ...
+class Leaf(Child, Generic[V]): ...
+
+leaf: Leaf[int]  # Check the constraints before inferring the default.
+reveal_type(Parent())  # revealed: Parent[~Leaf[int] & ~int]
+```
+
 ### A generic default with an inherited type argument
 
 A bare `Parent` defaults to `Child`, which takes its own default from `Root.Item`.

@@ -1680,6 +1680,62 @@ def f(x: Root) -> int:
         return 1
 ```
 
+### An excluded subclass with a bare generic base
+
+`Leaf` has no default of its own. Looking up its bases can still require the default for `Child`,
+which refers back to the exclusion through `Leaf.Item`.
+
+```py
+from typing import TypeAlias
+from ty_extensions import Not
+
+class Parent[T = Leaf.Item]:
+    Item: TypeAlias = "Not[Leaf[int] | int]"
+
+class Child[T = Leaf.Item](Parent[T]): ...
+class Leaf[T](Child): ...
+
+reveal_type(Child())  # revealed: Child[~Leaf[int] & ~int]
+```
+
+### An exclusion inherited through multiple subclasses
+
+`Leaf.Item` is the alias defined on `Root`. The explicit argument in `Child[int]` lets us keep both
+exclusions even while we are inferring the default for `Parent`.
+
+```py
+from typing import TypeAlias
+from ty_extensions import Not
+
+class Root[T]:
+    Item: TypeAlias = "Not[Child[int] | int]"
+
+class Parent[T = Leaf.Item](Root[T]): ...
+class Child[T = Parent.Item](Parent[T]): ...
+class Leaf[T = Parent.Item](Child[T]): ...
+
+reveal_type(Parent())  # revealed: Parent[~Child[int] & ~int]
+```
+
+### A default that excludes a constrained subclass
+
+The default for `Parent` excludes both `Leaf[int]` and `int`. Checking the constraints on `Leaf`
+leads back to the same alias through `Parent.Item`.
+
+```py
+from typing import TypeAlias
+from ty_extensions import Not
+
+class Parent[T = Child.Item]:
+    Item: TypeAlias = "Not[Leaf[int] | int]"
+
+class Child[T = Parent.Item](Parent[T]): ...
+class Leaf[T: (Parent.Item, int)](Child): ...
+
+leaf: Leaf[int]  # Check the constraints before inferring the default.
+reveal_type(Parent())  # revealed: Parent[~Leaf[int] & ~int]
+```
+
 ### A generic default with an inherited type argument
 
 A bare `Parent` defaults to `Child`, which takes its own default from `Root.Item`.

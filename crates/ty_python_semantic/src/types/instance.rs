@@ -12,8 +12,8 @@ use itertools::Itertools;
 use super::class::ClassInstanceFlags;
 use super::protocol_class::{ProtocolInterface, ProtocolInterfaceView, StructuralMemberPriority};
 use super::{
-    BoundTypeVarIdentity, BoundTypeVarInstance, ClassType, DivergentType, KnownClass,
-    MaterializationKind, SubclassOfType, Type, TypeAliasType, TypeVarVariance,
+    BoundTypeVarIdentity, BoundTypeVarInstance, ClassType, DivergentType, GenericAlias, KnownClass,
+    MaterializationKind, StaticClassLiteral, SubclassOfType, Type, TypeAliasType, TypeVarVariance,
 };
 use crate::place::PlaceAndQualifiers;
 use crate::types::constraints::projection::ProjectionError;
@@ -239,22 +239,43 @@ pub(super) fn walk_nominal_instance_type<'db, V: super::visitor::TypeVisitor<'db
     }
 }
 
+/// Yield the statically defined classes in the MRO. An unknown base could
+/// stand for any of them, so keep it as `None` instead of skipping it.
+fn ancestor_origins<'db>(
+    db: &'db dyn Db,
+    bases: &'db [ClassBase<'db>],
+) -> impl Iterator<Item = Option<StaticClassLiteral<'db>>> {
+    bases.iter().filter_map(|base| match *base {
+        ClassBase::Class(class) => class.static_class_literal(db).map(Some),
+        ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => Some(None),
+        ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => None,
+    })
+}
+
 /// Whether the unspecialized MRO rules out `target` as a proper base of `source`.
-///
-/// Specialization changes the arguments of a base, not its class identity. If the
-/// MRO is invalid or incomplete, leave the decision to the full relation.
 fn excludes_ancestor<'db>(
     db: &'db dyn Db,
-    source: super::StaticClassLiteral<'db>,
-    target: super::StaticClassLiteral<'db>,
+    source: StaticClassLiteral<'db>,
+    target: StaticClassLiteral<'db>,
 ) -> bool {
     source.try_mro_ancestors(db, None).is_ok_and(|bases| {
-        bases.iter().all(|base| match base {
-            ClassBase::Class(class) => class.class_literal(db) != ClassLiteral::Static(target),
-            ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => false,
-            ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => true,
-        })
+        ancestor_origins(db, bases).all(|base| base.is_some_and(|base| base != target))
     })
+}
+
+/// We can compare the same specialization against many exclusions. Resolve
+/// its base classes once, so each comparison only has to check class identities.
+/// If the MRO is incomplete or cyclic, defer to the full pair comparison.
+#[salsa::tracked(
+    returns(as_ref),
+    cycle_result=|_, _, _| None,
+    heap_size=ruff_memory_usage::heap_size,
+)]
+fn exclusion_ancestors<'db>(
+    db: &'db dyn Db,
+    alias: GenericAlias<'db>,
+) -> Option<Box<[StaticClassLiteral<'db>]>> {
+    ancestor_origins(db, alias.relation_ancestors(db).ok()?).collect()
 }
 
 impl<'db> NominalInstanceType<'db> {
@@ -283,6 +304,41 @@ impl<'db> NominalInstanceType<'db> {
         }
     }
 
+    fn static_class_and_origin(
+        self,
+        db: &'db dyn Db,
+    ) -> Option<(ClassType<'db>, StaticClassLiteral<'db>)> {
+        let NominalInstanceInner::NonTuple(class) = self.0 else {
+            return None;
+        };
+        let class = class.class(db);
+        Some((class, class.static_class_literal(db)?))
+    }
+
+    /// Can we keep both exclusions without comparing their type arguments?
+    ///
+    /// Use the same specialized bases as [`TypeRelationChecker::check_class_pair`].
+    /// For example, simplifying `~Child[int] & ~int` can itself be part of inferring
+    /// the default for `Child`. Looking up the unspecialized MRO would ask for that
+    /// default even though we already have the argument `int`.
+    pub(super) fn has_unrelated_class_for_exclusion(self, db: &'db dyn Db, other: Self) -> bool {
+        let (Some((left, left_origin)), Some((right, right_origin))) = (
+            self.static_class_and_origin(db),
+            other.static_class_and_origin(db),
+        ) else {
+            return false;
+        };
+        let excludes = |class, origin, target| match class {
+            ClassType::NonGeneric(_) => excludes_ancestor(db, origin, target),
+            ClassType::Generic(alias) => exclusion_ancestors(db, alias)
+                .as_ref()
+                .is_some_and(|bases| !bases.contains(&target)),
+        };
+        left_origin != right_origin
+            && excludes(left, left_origin, right_origin)
+            && excludes(right, right_origin, left_origin)
+    }
+
     /// Can neither instance be redundant with the other in a union, regardless of
     /// their type arguments? Only ordinary instances are decided by class ancestry.
     ///
@@ -292,22 +348,13 @@ impl<'db> NominalInstanceType<'db> {
     /// check: an unknown base does not make an instance redundant in a union.
     /// Object and exact tuples have dedicated rules and are excluded here.
     pub(super) fn has_unrelated_class(self, db: &'db dyn Db, other: Self) -> bool {
-        let (NominalInstanceInner::NonTuple(left), NominalInstanceInner::NonTuple(right)) =
-            (self.0, other.0)
-        else {
-            return false;
-        };
-        let (Some(left), Some(right)) = (
-            left.class(db).static_class_literal(db),
-            right.class(db).static_class_literal(db),
+        let (Some((_, left)), Some((_, right))) = (
+            self.static_class_and_origin(db),
+            other.static_class_and_origin(db),
         ) else {
             return false;
         };
-        if left == right {
-            return false;
-        }
-
-        excludes_ancestor(db, left, right) && excludes_ancestor(db, right, left)
+        left != right && excludes_ancestor(db, left, right) && excludes_ancestor(db, right, left)
     }
 
     /// Returns the class literal for this instance.
