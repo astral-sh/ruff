@@ -1480,32 +1480,45 @@ impl<'db> IntersectionType<'db> {
             }
             Type::Intersection(IntersectionType::new(db, positive, negative))
         } else {
-            let mut builder =
-                IntersectionBuilder::new(db, visitor.env).preserve_positive_aliases(true);
-            for positive in self.positive(db) {
-                builder.add_positive_in_place(positive.apply_type_mapping_impl(
-                    db,
-                    type_mapping,
-                    tcx,
-                    visitor,
-                ));
-            }
-            // Regular promotion should remove negative contributions from intersections,
-            // so we don't preserve them here when regular promotion is enabled.
+            // If specialization leaves a set of nominal exclusions unchanged, keep the
+            // original intersection. Comparing the exclusions again can ask for a type
+            // parameter default that we are still inferring. Positive bounds can need
+            // normalization even when unchanged, e.g. when mapping an enum complement.
+            let new_builder =
+                || IntersectionBuilder::new(db, visitor.env).preserve_positive_aliases(true);
+            let mut builder = if matches!(type_mapping, TypeMapping::ApplySpecialization(_))
+                && self.positive(db).is_empty()
+            {
+                None
+            } else {
+                Some(
+                    new_builder().positive_elements(
+                        self.iter_positive(db)
+                            .map(|ty| ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor)),
+                    ),
+                )
+            };
+
+            // Regular promotion removes negative contributions from intersections.
             if !matches!(
                 type_mapping,
                 TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular)
             ) {
-                for negative in self.negative(db) {
-                    builder.add_negative_in_place(negative.apply_type_mapping_impl(
-                        db,
-                        &type_mapping.flip(),
-                        tcx,
-                        visitor,
-                    ));
+                for (index, ty) in self.iter_negative(db).enumerate() {
+                    let mapped = ty.apply_type_mapping_impl(db, &type_mapping.flip(), tcx, visitor);
+                    if builder.is_none() && ty.is_nominal_instance() && mapped == ty {
+                        continue;
+                    }
+                    // The first change also needs to be compared with the skipped exclusions.
+                    let builder = builder.get_or_insert_with(|| {
+                        self.iter_negative(db)
+                            .take(index)
+                            .fold(new_builder(), IntersectionBuilder::add_negative)
+                    });
+                    builder.add_negative_in_place(mapped);
                 }
             }
-            builder.build()
+            builder.map_or(Type::Intersection(self), IntersectionBuilder::build)
         }
     }
 

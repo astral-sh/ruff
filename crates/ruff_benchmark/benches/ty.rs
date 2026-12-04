@@ -2370,17 +2370,22 @@ fn benchmark_isinstance_self_narrowing(criterion: &mut Criterion) {
 /// Reaching each class pattern excludes every preceding class. Rechecking all
 /// pairs of exclusions at every case makes the whole function cubic.
 fn benchmark_class_pattern_fallthrough(criterion: &mut Criterion) {
-    let mut code = String::new();
-    for i in 0..128 {
-        writeln!(code, "class C{i}: ...").ok();
-    }
-    code.push_str("def dispatch(x: object) -> int:\n    match x:\n");
-    for i in 0..128 {
-        writeln!(code, "        case C{i}(): return {i}").ok();
-    }
-    code.push_str("        case _: return -1\n");
+    for (name, params) in [
+        ("class_pattern_fallthrough", ""),
+        ("generic_class_pattern_fallthrough", "[T]"),
+    ] {
+        let mut code = String::new();
+        for i in 0..128 {
+            writeln!(code, "class C{i}{params}: ...").ok();
+        }
+        code.push_str("def dispatch(x: object) -> int:\n    match x:\n");
+        for i in 0..128 {
+            writeln!(code, "        case C{i}(): return {i}").ok();
+        }
+        code.push_str("        case _: return -1\n");
 
-    benchmark_micro_case(criterion, "ty_micro[class_pattern_fallthrough]", &code);
+        benchmark_micro_case(criterion, &format!("ty_micro[{name}]"), &code);
+    }
 }
 
 const NUM_LITERAL_FALLTHROUGH_ARMS: usize = 40;

@@ -1643,6 +1643,20 @@ reveal_type(Box())  # revealed: Box[Unknown]
 reveal_type(NestedBox())  # revealed: NestedBox[Unknown]
 ```
 
+### A default that excludes an earlier type parameter
+
+Substituting for `T` keeps the exclusion of `str` and can make the second exclusion redundant.
+
+```py
+from ty_extensions import Not
+
+class Box[T, U = Not[str | T]]: ...
+
+def check(x: Box[bytes], y: Box[str]):
+    reveal_type(x)  # revealed: Box[bytes, ~str & ~bytes]
+    reveal_type(y)  # revealed: Box[str, ~str]
+```
+
 ### A default that refers to the subclass through an inherited alias
 
 Both classes use the alias that `Child` inherits from `Root` as their default.
@@ -1678,6 +1692,134 @@ def f(x: Root) -> int:
     reveal_type(x.value)  # revealed: Root[int] | int | Child[str]
     if isinstance(x.value, (Root, int)):
         return 1
+```
+
+### An excluded subclass with a bare generic base
+
+`Leaf` has no default of its own. Looking up its bases can still require the default for `Child`,
+which refers back to the exclusion through `Leaf.Item`.
+
+```py
+from typing import TypeAlias
+from ty_extensions import Not
+
+class Parent[T = Leaf.Item]:
+    Item: TypeAlias = "Not[Leaf[int] | int]"
+
+class Child[T = Leaf.Item](Parent[T]): ...
+class Leaf[T](Child): ...
+
+reveal_type(Child())  # revealed: Child[~Leaf[int] & ~int]
+```
+
+### An exclusion inherited through multiple subclasses
+
+`Leaf.Item` is the alias defined on `Root`. The explicit argument in `Child[int]` lets us keep both
+exclusions even while we are inferring the default for `Parent`.
+
+```py
+from typing import TypeAlias
+from ty_extensions import Not
+
+class Root[T]:
+    Item: TypeAlias = "Not[Child[int] | int]"
+    value: T
+
+class Parent[T = Leaf.Item](Root[T]): ...
+class Child[T = Parent.Item](Parent[T]): ...
+class Leaf[T = Parent.Item](Child[T]): ...
+
+reveal_type(Parent())  # revealed: Parent[~Child[int] & ~int]
+
+def check(p: Parent):
+    p.value = 1  # error: [invalid-assignment]
+```
+
+### A default that excludes a constrained subclass
+
+The default for `Parent` excludes both `Leaf[int]` and `int`. Checking the constraints on `Leaf`
+leads back to the same alias through `Parent.Item`.
+
+```py
+from typing import TypeAlias
+from ty_extensions import Not
+
+class Parent[T = Child.Item]:
+    Item: TypeAlias = "Not[Leaf[int] | int]"
+
+class Child[T = Parent.Item](Parent[T]): ...
+class Leaf[T: (Parent.Item, int)](Child): ...
+
+leaf: Leaf[int]  # Check the constraints before inferring the default.
+reveal_type(Parent())  # revealed: Parent[~Leaf[int] & ~int]
+```
+
+### A default that excludes a subclass
+
+The default for `Root` excludes every `Leaf[int]`, including every `Peer`. The wildcard case always
+runs, and assigning a `Leaf[int]` to `value` is an error.
+
+```py
+from typing import TypeAlias
+from ty_extensions import Not
+
+class Root[T = Leaf.Item]:
+    Item: TypeAlias = "Not[Leaf[int] | Root[bytes]]"
+    value: T
+
+class Child[T = Child.Item](Root): ...
+class Leaf[T = Root](Child[T]): ...
+class Peer(Leaf[int]): ...
+
+def check(leaf: Leaf[int], p: Root) -> str:
+    reveal_type(p.value)  # revealed: ~Leaf[int] & ~Root[bytes]
+    match p.value:
+        case Peer():
+            pass
+        case _:
+            p.value = leaf  # error: [invalid-assignment]
+            return ""
+```
+
+### A recursive alias in an inherited default
+
+Looking up `Leaf.Other` leads back to the same alias inside `list`. We retain that reference in the
+default. The exclusion of `Peer` is redundant because `Peer` inherits from `Leaf[int]`.
+
+```py
+from typing import TypeAlias
+from ty_extensions import Not
+
+class Root[T = Leaf.Other]:
+    Item: TypeAlias = "Not[Leaf[int] | Peer | str]"
+    type Other = Child.Item | list[Leaf.Other]
+    value: T
+
+class Child[T = Leaf.Item](Root[T]): ...
+class Leaf[T = Root.Item](Child): ...
+class Peer(Leaf[int]): ...
+
+def check(p: Root):
+    reveal_type(p.value)  # revealed: list[Other] | (~Leaf[int] & ~Peer & ~str)
+```
+
+### A recursive alias and a default that refers to a subclass
+
+Looking up `Peer.Item` leads back to the default for `Leaf`. Simplifying the resulting unions should
+terminate even when `Tree` refers to itself.
+
+```py
+from typing import TypeAlias
+from ty_extensions import Not
+
+class Root[T = Leaf.Item]:
+    Item: TypeAlias = "Not[Child[int] | Leaf[bytes] | int]"
+    type Tree = Peer.Item | list[Tree]
+    value: T
+
+class Child[T = Leaf.Item](Root): ...
+class Leaf[T = Peer.Item](Child[T]): ...
+class Peer(Leaf[int]): ...
 ```
 
 ### A generic default with an inherited type argument

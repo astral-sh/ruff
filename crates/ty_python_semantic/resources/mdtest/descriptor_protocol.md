@@ -1599,6 +1599,31 @@ def descriptor_value(descriptor: Descriptor) -> None:
         C().value
 ```
 
+### Exclusions on an attribute with an intersection type
+
+Reading a plain attribute preserves its exclusions, so we can assign the value back to the
+attribute. A descriptor can return a value of a type excluded from the descriptor itself.
+
+```py
+from typing import ClassVar
+from ty_extensions import Intersection, Not
+
+class Marker: ...
+
+class Descriptor:
+    def __get__(self, instance: object, owner: type) -> int:
+        return 1
+
+class Owner:
+    value: Intersection[Marker, Not[int]]
+    descriptor: ClassVar[Intersection[Descriptor, Not[int]]]
+
+def check(owner: Owner):
+    reveal_type(owner.value)  # revealed: Marker & ~int
+    owner.value = owner.value
+    reveal_type(owner.descriptor)  # revealed: int
+```
+
 ### Intersection receivers preserve their complete owner type
 
 A descriptor can require its owner to satisfy both classes in an intersection.
