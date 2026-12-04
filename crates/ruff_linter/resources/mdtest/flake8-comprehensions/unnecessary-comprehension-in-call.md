@@ -92,6 +92,51 @@ help: Remove unnecessary comprehension
 note: This is an unsafe fix and may change runtime behavior
 ```
 
+## Stable and preview behavior
+
+Stable mode accepts list comprehensions passed to `sum`, `min`, or `max`. Preview reports them and also reports set comprehensions passed to `min` or `max`.
+
+```py
+sum([x.val for x in bar])  # error(preview): [unnecessary-comprehension-in-call]
+# snapshot(preview): unnecessary-comprehension-in-call
+min([x.val for x in bar])
+# snapshot(preview): unnecessary-comprehension-in-call
+max([x.val for x in bar])
+min({x.id for x in bar})  # error(preview): [unnecessary-comprehension-in-call]
+max({x.id for x in bar})  # error(preview): [unnecessary-comprehension-in-call]
+```
+
+```snapshot
+error[C419]: Unnecessary list comprehension
+ --> src/mdtest_snippet.py:3:5
+  |
+3 | min([x.val for x in bar])
+  |     ^^^^^^^^^^^^^^^^^^^^
+help: Remove unnecessary comprehension
+  |
+2 | # snapshot(preview): unnecessary-comprehension-in-call
+  - min([x.val for x in bar])
+3 + min(x.val for x in bar)
+4 | # snapshot(preview): unnecessary-comprehension-in-call
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[C419]: Unnecessary list comprehension
+ --> src/mdtest_snippet.py:5:5
+  |
+5 | max([x.val for x in bar])
+  |     ^^^^^^^^^^^^^^^^^^^^
+help: Remove unnecessary comprehension
+  |
+4 | # snapshot(preview): unnecessary-comprehension-in-call
+  - max([x.val for x in bar])
+5 + max(x.val for x in bar)
+6 | min({x.id for x in bar})  # error(preview): [unnecessary-comprehension-in-call]
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
 ## Additional calls in preview
 
 ```toml
@@ -100,16 +145,11 @@ lint.select = ["C419"]
 lint.preview = true
 ```
 
-In preview, list comprehensions passed to `sum`, `min`, and `max` are checked too, including `sum`
-with a start value.
+Preview also reports `sum` with a start value. Its fix keeps the generator parenthesized when another argument follows.
 
 ```py
 # snapshot: unnecessary-comprehension-in-call
 sum([x.val for x in bar])
-# snapshot: unnecessary-comprehension-in-call
-min([x.val for x in bar])
-# snapshot: unnecessary-comprehension-in-call
-max([x.val for x in bar])
 # snapshot: unnecessary-comprehension-in-call
 sum([x.val for x in bar], 0)
 ```
@@ -133,44 +173,14 @@ note: This is an unsafe fix and may change runtime behavior
 error[C419]: Unnecessary list comprehension
  --> src/mdtest_snippet.py:4:5
   |
-4 | min([x.val for x in bar])
+4 | sum([x.val for x in bar], 0)
   |     ^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary comprehension
   |
 3 | # snapshot: unnecessary-comprehension-in-call
-  - min([x.val for x in bar])
-4 + min(x.val for x in bar)
-5 | # snapshot: unnecessary-comprehension-in-call
-  |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[C419]: Unnecessary list comprehension
- --> src/mdtest_snippet.py:6:5
-  |
-6 | max([x.val for x in bar])
-  |     ^^^^^^^^^^^^^^^^^^^^
-help: Remove unnecessary comprehension
-  |
-5 | # snapshot: unnecessary-comprehension-in-call
-  - max([x.val for x in bar])
-6 + max(x.val for x in bar)
-7 | # snapshot: unnecessary-comprehension-in-call
-  |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[C419]: Unnecessary list comprehension
- --> src/mdtest_snippet.py:8:5
-  |
-8 | sum([x.val for x in bar], 0)
-  |     ^^^^^^^^^^^^^^^^^^^^
-help: Remove unnecessary comprehension
-  |
-7 | # snapshot: unnecessary-comprehension-in-call
   - sum([x.val for x in bar], 0)
-8 + sum((x.val for x in bar), 0)
-9 | sum(x.val for x in bar)
+4 + sum((x.val for x in bar), 0)
+5 | sum(x.val for x in bar)
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -368,25 +378,16 @@ note: This is an unsafe fix and may change runtime behavior
 
 <!-- fmt:on -->
 
-## Accepted calls in stable mode
+## Accepted calls
 
-Generator expressions are already lazy. Stable mode leaves `sum`, `min`, and `max` unchanged. A set
-comprehension removes duplicate values before `sum` receives them, so replacing it with a generator
-can change the result.
+Generator expressions are already lazy. A set comprehension removes duplicate values before `sum`
+receives them, so replacing it with a generator can change the result.
 
 ```py
 all(x.id for x in bar)
 all(x.id for x in bar)
 any(x.id for x in bar)
 all((x.id for x in bar))
-# we don't lint on these in stable yet
-sum([x.val for x in bar])
-min([x.val for x in bar])
-max([x.val for x in bar])
-
-min({x.id for x in bar})
-max({x.id for x in bar})
-
 # should not be linted...
 sum({x.id for x in bar})
 ```
