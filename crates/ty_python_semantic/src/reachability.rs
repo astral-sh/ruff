@@ -1040,17 +1040,66 @@ pub(crate) fn narrow_type_by_constraint<'db>(
     .narrow(id, base_ty)
 }
 
-fn apply_accumulated_narrowing<'db>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    base_ty: Type<'db>,
-    accumulated: Option<NarrowingConstraint<'db>>,
-) -> Type<'db> {
-    match accumulated {
-        Some(constraint) => NarrowingConstraint::intersection(base_ty)
-            .merge_constraint_and(constraint)
-            .evaluate_constraint_type(db, env),
-        None => base_ty,
+/// A successful merge can leave alternatives on both paths. A checkpoint
+/// must preserve these groups until we know which later constraints to apply.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+enum Narrowed<'db> {
+    Single(Type<'db>),
+    Split(NarrowingGroups<'db>),
+}
+
+#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+struct NarrowingGroups<'db> {
+    #[returns(copy)]
+    types: [Type<'db>; 3],
+}
+
+impl get_size2::GetSize for NarrowingGroups<'_> {}
+
+impl<'db> Narrowed<'db> {
+    fn from_groups(db: &'db dyn Db, groups: [Type<'db>; 3]) -> Self {
+        let mut live = groups.into_iter().filter(|ty| !ty.is_never());
+        match (live.next(), live.next()) {
+            (None, _) => Self::Single(Type::Never),
+            (Some(ty), None) => Self::Single(ty),
+            _ => Self::Split(NarrowingGroups::new(db, groups)),
+        }
+    }
+
+    fn into_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+        match self {
+            Self::Single(ty) => ty,
+            Self::Split(groups) => UnionType::from_elements(db, env, groups.types(db)),
+        }
+    }
+
+    fn apply(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        later: Option<NarrowingConstraint<'db>>,
+    ) -> Self {
+        let Some(later) = later else {
+            return self;
+        };
+        let narrow = |ty, constraint| {
+            NarrowingConstraint::intersection(ty)
+                .merge_constraint_and(constraint)
+                .evaluate_constraint_type(db, env)
+        };
+        match self {
+            Self::Single(ty) => Self::Single(narrow(ty, later)),
+            Self::Split(groups) => Self::from_groups(
+                db,
+                groups.types(db).map(|ty| {
+                    if ty.is_never() {
+                        ty
+                    } else {
+                        narrow(ty, later.clone())
+                    }
+                }),
+            ),
+        }
     }
 }
 
@@ -1098,7 +1147,7 @@ enum ProjectedNarrowingEntry<'db> {
     /// A nonterminal suffix. Constant suffixes use the graph's existing terminal IDs instead.
     Checkpoint {
         constraint: ScopedNarrowingConstraint,
-        ty: Type<'db>,
+        ty: Narrowed<'db>,
         condition: Option<(ScopedPredicateId, bool)>,
     },
 }
@@ -1164,17 +1213,22 @@ enum ProjectedNarrowingCheckpoint<'db> {
     Unreachable,
     Unconstrained,
     Narrowed {
-        ty: Type<'db>,
+        ty: Narrowed<'db>,
         condition: Option<(ScopedPredicateId, bool)>,
     },
 }
 
 impl<'db> ProjectedNarrowingCheckpoint<'db> {
-    fn ty(self, base_ty: Type<'db>) -> Type<'db> {
+    fn into_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        base_ty: Type<'db>,
+    ) -> Type<'db> {
         match self {
             Self::Unreachable => Type::Never,
             Self::Unconstrained => base_ty,
-            Self::Narrowed { ty, .. } => ty,
+            Self::Narrowed { ty, .. } => ty.into_type(db, env),
         }
     }
 }
@@ -1186,13 +1240,14 @@ impl<'db> ProjectedNarrowingCheckpoint<'db> {
 /// when simplifying a join requires their predicates.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, id, _, _, _, _, _| ProjectedNarrowingCheckpoint::Narrowed { ty: Type::divergent(id), condition: None },
+    cycle_initial = |_, id, _, _, _, _, _| ProjectedNarrowingCheckpoint::Narrowed { ty: Narrowed::Single(Type::divergent(id)), condition: None },
     cycle_fn = |db: &'db dyn Db, cycle, previous: &ProjectedNarrowingCheckpoint<'db>, result: ProjectedNarrowingCheckpoint<'db>, scope: ScopeId<'db>, _, _, base_ty| {
         match result {
-            ProjectedNarrowingCheckpoint::Narrowed { ty, condition } => ProjectedNarrowingCheckpoint::Narrowed {
-                ty: ty.cycle_normalized(db, &ProgramEnvironment::from_scope(scope), previous.ty(base_ty), cycle),
-                condition,
-            },
+            ProjectedNarrowingCheckpoint::Narrowed { ty, condition } => {
+                let env = ProgramEnvironment::from_scope(scope);
+                let ty = ty.into_type(db, &env).cycle_normalized(db, &env, previous.into_type(db, &env, base_ty), cycle);
+                ProjectedNarrowingCheckpoint::Narrowed { ty: Narrowed::Single(ty), condition }
+            }
             _ => result,
         }
     },
@@ -1243,7 +1298,7 @@ pub(crate) struct NarrowingProjector<'a, 'db> {
     project_cache: ProjectionCache,
     other_projections: FxHashMap<Type<'db>, ProjectionCache>,
     graph: ProjectedNarrowingGraph<'db>,
-    narrowed_cache: FxHashMap<(ProjectedNarrowingNodeId, Type<'db>), Type<'db>>,
+    narrowed_cache: FxHashMap<(ProjectedNarrowingNodeId, Type<'db>), Narrowed<'db>>,
 }
 
 impl<'a, 'db> NarrowingProjector<'a, 'db> {
@@ -1312,6 +1367,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
 
         let root = self.project(constraint, true);
         self.narrow_projected(root, base_ty)
+            .into_type(self.db, self.env)
     }
 
     /// Narrows a projected constraint while reusing suffix results for its original binding type.
@@ -1321,12 +1377,12 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         &mut self,
         root: ProjectedNarrowingNodeId,
         base_ty: Type<'db>,
-    ) -> Type<'db> {
+    ) -> Narrowed<'db> {
         if root == ProjectedNarrowingNodeId::ALWAYS_TRUE {
-            return base_ty;
+            return Narrowed::Single(base_ty);
         }
         if root == ProjectedNarrowingNodeId::ALWAYS_FALSE {
-            return Type::Never;
+            return Narrowed::Single(Type::Never);
         }
         self.graph.record_reference(root);
 
@@ -1773,7 +1829,7 @@ struct ProjectedNarrowingContext<'a, 'db> {
     base_ty: Type<'db>,
     graph: &'a ProjectedNarrowingGraph<'db>,
     /// Caches each shared suffix for the binding type being narrowed.
-    join_cache: &'a mut FxHashMap<(ProjectedNarrowingNodeId, Type<'db>), Type<'db>>,
+    join_cache: &'a mut FxHashMap<(ProjectedNarrowingNodeId, Type<'db>), Narrowed<'db>>,
 }
 
 impl<'db> ProjectedNarrowingContext<'_, 'db> {
@@ -1782,7 +1838,7 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
     }
 
     /// Evaluates one projected join from its boundary and caches its narrowed suffix type.
-    fn narrow_join(&mut self, id: ProjectedNarrowingNodeId) -> Type<'db> {
+    fn narrow_join(&mut self, id: ProjectedNarrowingNodeId) -> Narrowed<'db> {
         let key = (id, self.base_ty);
         if let Some(cached) = self.join_cache.get(&key) {
             return *cached;
@@ -1798,58 +1854,47 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
         &mut self,
         id: ProjectedNarrowingNodeId,
         accumulated: Option<NarrowingConstraint<'db>>,
-    ) -> Type<'db> {
+    ) -> Narrowed<'db> {
         let db = self.db;
         if self.is_join(id) {
             // Preserve replacement narrowing order at a join: evaluate the shared suffix once,
             // then apply the constraints accumulated before the join to its narrowed type.
             let suffix_ty = self.narrow_join(id);
-            return apply_accumulated_narrowing(db, self.env, suffix_ty, accumulated);
+            return suffix_ty.apply(db, self.env, accumulated);
         }
 
         self.narrow_uncached(id, accumulated)
     }
 
-    /// Decide whether to combine alternatives before later constraints can introduce
-    /// their own alternatives. In particular, a later `TypeGuard` can replace the type.
-    fn narrow_repeated_condition(
+    /// Look for pairs before later constraints can introduce new alternatives.
+    /// If there are too few pairs, the caller narrows each path in the usual order.
+    fn try_narrow_filtered_split(
         &mut self,
         node: ProjectedNarrowingNode,
         split: ConditionalSplit<'db>,
-        accumulated: Option<&NarrowingConstraint<'db>>,
-    ) -> Option<Type<'db>> {
-        if accumulated.is_some_and(|constraint| !constraint.depends_on_input()) {
+        accumulated: &NarrowingConstraint<'db>,
+    ) -> Option<Narrowed<'db>> {
+        if !accumulated.depends_on_input() {
             return None;
         }
         let (branch, when_true) = node.single_branch()?;
         let (positive, negative) = &self.graph.predicate_constraints_cache[&node.atom];
         let condition = if when_true { positive } else { negative };
-        let tested = self.narrow(branch, condition.clone());
-        if accumulated.is_some() && !ConditionalSplit::is_wide(self.db, tested) {
+        let tested = self
+            .narrow(branch, condition.clone())
+            .into_type(self.db, self.env);
+        if !ConditionalSplit::is_wide(self.db, tested) {
             return None;
         }
-        let bypass = self.narrow(node.if_uncertain, None);
-        if let Some(ty) = split.join(self.db, self.env, tested, bypass) {
-            return Some(apply_accumulated_narrowing(
-                self.db,
-                self.env,
-                ty,
-                accumulated.cloned(),
-            ));
-        }
-
-        // Without later constraints we already have the ordinary branch results.
-        // Otherwise let the caller apply the constraints on each path before
-        // joining them. That can make the union much smaller.
-        if accumulated.is_some() {
-            return None;
-        }
-        let (left, right) = if when_true {
-            (tested, bypass)
-        } else {
-            (bypass, tested)
-        };
-        Some(UnionType::from_two_elements(self.db, self.env, left, right))
+        let bypass = self
+            .narrow(node.if_uncertain, None)
+            .into_type(self.db, self.env);
+        let groups = split.groups(self.db, self.env, tested, bypass)?;
+        Some(Narrowed::from_groups(self.db, groups).apply(
+            self.db,
+            self.env,
+            Some(accumulated.clone()),
+        ))
     }
 
     /// Recursively evaluates an unshared projected path while accumulating narrowing constraints.
@@ -1857,55 +1902,95 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
         &mut self,
         id: ProjectedNarrowingNodeId,
         accumulated: Option<NarrowingConstraint<'db>>,
-    ) -> Type<'db> {
+    ) -> Narrowed<'db> {
         let db = self.db;
         if id == ProjectedNarrowingNodeId::ALWAYS_FALSE {
-            return Type::Never;
+            return Narrowed::Single(Type::Never);
         }
 
         if id == ProjectedNarrowingNodeId::ALWAYS_TRUE {
-            apply_accumulated_narrowing(db, self.env, self.base_ty, accumulated)
+            Narrowed::Single(self.base_ty).apply(db, self.env, accumulated)
         } else {
             let node = match self.graph.node(id) {
                 ProjectedNarrowingEntry::Predicate(node) => node,
                 ProjectedNarrowingEntry::Checkpoint { ty, .. } => {
-                    return apply_accumulated_narrowing(db, self.env, ty, accumulated);
+                    return ty.apply(db, self.env, accumulated);
                 }
             };
-            let (pos_constraint, neg_constraint) =
-                self.graph.predicate_constraints_cache[&node.atom].clone();
-
-            if node.if_true == ProjectedNarrowingNodeId::ALWAYS_FALSE
-                && node.if_uncertain == ProjectedNarrowingNodeId::ALWAYS_FALSE
-            {
-                let false_accumulated = accumulate_constraint(accumulated, neg_constraint);
-                self.narrow(node.if_false, false_accumulated)
-            } else if node.if_false == ProjectedNarrowingNodeId::ALWAYS_FALSE
-                && node.if_uncertain == ProjectedNarrowingNodeId::ALWAYS_FALSE
-            {
-                let true_accumulated = accumulate_constraint(accumulated, pos_constraint);
-                self.narrow(node.if_true, true_accumulated)
-            } else {
-                if let Some(&split) = self.graph.repeated_conditions.get(&id)
-                    && let Some(ty) =
-                        self.narrow_repeated_condition(node, split, accumulated.as_ref())
-                {
-                    return ty;
+            let (positive, negative) = &self.graph.predicate_constraints_cache[&node.atom];
+            if node.if_uncertain == ProjectedNarrowingNodeId::ALWAYS_FALSE {
+                if node.if_true == ProjectedNarrowingNodeId::ALWAYS_FALSE {
+                    return self.narrow(
+                        node.if_false,
+                        accumulate_constraint(accumulated, negative.clone()),
+                    );
                 }
+                if node.if_false == ProjectedNarrowingNodeId::ALWAYS_FALSE {
+                    return self.narrow(
+                        node.if_true,
+                        accumulate_constraint(accumulated, positive.clone()),
+                    );
+                }
+            }
+            self.narrow_branches(
+                node,
+                self.graph.repeated_conditions.get(&id).copied(),
+                accumulated,
+            )
+        }
+    }
 
-                let true_accumulated = accumulate_constraint(accumulated.clone(), pos_constraint);
-                let true_ty = self.narrow(node.if_true, true_accumulated);
+    /// Keep the temporaries used to combine branches off the stack on single-path nodes.
+    fn narrow_branches(
+        &mut self,
+        node: ProjectedNarrowingNode,
+        split: Option<ConditionalSplit<'db>>,
+        accumulated: Option<NarrowingConstraint<'db>>,
+    ) -> Narrowed<'db> {
+        let db = self.db;
+        if let (Some(split), Some(later)) = (split, accumulated.as_ref())
+            && let Some(ty) = self.try_narrow_filtered_split(node, split, later)
+        {
+            return ty;
+        }
 
-                let uncertain_ty = self.narrow(node.if_uncertain, accumulated.clone());
+        let (pos_constraint, neg_constraint) =
+            self.graph.predicate_constraints_cache[&node.atom].clone();
+        let unfiltered = accumulated.is_none();
+        let true_accumulated = accumulate_constraint(accumulated.clone(), pos_constraint);
+        let true_ty = self
+            .narrow(node.if_true, true_accumulated)
+            .into_type(db, self.env);
 
-                let false_accumulated = accumulate_constraint(accumulated, neg_constraint);
-                let false_ty = self.narrow(node.if_false, false_accumulated);
+        let uncertain_ty = self
+            .narrow(node.if_uncertain, accumulated.clone())
+            .into_type(db, self.env);
 
-                let true_or_uncertain =
-                    UnionType::from_two_elements(db, self.env, true_ty, uncertain_ty);
-                UnionType::from_two_elements(db, self.env, true_or_uncertain, false_ty)
+        let false_accumulated = accumulate_constraint(accumulated, neg_constraint);
+        let false_ty = self
+            .narrow(node.if_false, false_accumulated)
+            .into_type(db, self.env);
+
+        // Without later constraints, the ordinary traversal already computed
+        // both paths. Look for pairs on the way back up to keep the stack small.
+        if unfiltered && let Some(split) = split {
+            let tested = if node.if_true == ProjectedNarrowingNodeId::ALWAYS_FALSE {
+                false_ty
+            } else {
+                true_ty
+            };
+            if let Some(groups) = split.groups(db, self.env, tested, uncertain_ty) {
+                return Narrowed::from_groups(db, groups);
             }
         }
+
+        let true_or_uncertain = UnionType::from_two_elements(db, self.env, true_ty, uncertain_ty);
+        Narrowed::Single(UnionType::from_two_elements(
+            db,
+            self.env,
+            true_or_uncertain,
+            false_ty,
+        ))
     }
 }
 

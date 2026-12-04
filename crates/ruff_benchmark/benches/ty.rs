@@ -2290,6 +2290,51 @@ fn benchmark_repeated_guard_checkpoints(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[repeated_guard_checkpoints]", &code);
 }
 
+/// Each record can be tagged or untagged. The 17 resulting pairs exceed the merge
+/// threshold of 16. Binary values only take the tagged path and text values only
+/// take the other path. Joining those paths before filtering compares every binary
+/// alternative with every text alternative, even though only text reaches `return x`.
+fn benchmark_filtered_repeated_guard(criterion: &mut Criterion) {
+    let mut code = String::from(
+        "from typing import Union, final
+
+class Ready: ...
+class Tagged: ...
+class Record(tuple): ...
+",
+    );
+    let mut members = Vec::new();
+    for i in 0..64 {
+        writeln!(code, "class Binary{i}(bytes, Tagged): ...").unwrap();
+        writeln!(code, "@final\nclass Text{i}(str): ...").unwrap();
+        members.push(format!("Binary{i}"));
+        members.push(format!("Text{i}"));
+    }
+    for i in 0..17 {
+        writeln!(code, "class Record{i}(Record): ...").unwrap();
+        members.push(format!("Record{i}"));
+    }
+    writeln!(code, "Event = Union[{}]", members.join(", ")).unwrap();
+
+    // Save the predicate before narrowing. A fresh `isinstance(x, str)` at the
+    // end would itself need the unfiltered type of `x`.
+    code.push_str(
+        "
+def dispatch(x: Event | None):
+    text = isinstance(x, str)
+    if x is None: return
+    if isinstance(x, Record):
+        if isinstance(x, Ready): return
+    if isinstance(x, Tagged):
+        if isinstance(x, Ready): return
+    if text:
+        return x
+",
+    );
+
+    benchmark_micro_case(criterion, "ty_micro[filtered_repeated_guard]", &code);
+}
+
 /// Nested tests of overlapping subclasses produce the same repeated condition
 /// as a guarded match. Reading `x` at the end forces ty to narrow both paths.
 fn benchmark_nested_isinstance(criterion: &mut Criterion) {
@@ -3600,6 +3645,7 @@ criterion_group!(
     benchmark_guarded_match_fallback,
     benchmark_discarded_typeis_predicate,
     benchmark_repeated_guard_checkpoints,
+    benchmark_filtered_repeated_guard,
     benchmark_nested_isinstance,
     benchmark_discarded_guarded_match,
     benchmark_mapping_class_pattern_fallthrough,

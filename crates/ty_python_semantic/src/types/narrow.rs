@@ -1234,13 +1234,13 @@ impl<'db> ConditionalSplit<'db> {
     /// Combine `S & ~P` with `S & P` only when both occur in the narrowed paths.
     /// Reconstructing the type before the test can be much more expensive than
     /// either path, even when there are no pairs to combine.
-    pub(crate) fn join(
+    pub(crate) fn groups(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         tested: Type<'db>,
         bypass: Type<'db>,
-    ) -> Option<Type<'db>> {
+    ) -> Option<[Type<'db>; 3]> {
         let (negative, positive) = if self.tested_excludes {
             (tested, bypass)
         } else {
@@ -1286,26 +1286,27 @@ impl<'db> ConditionalSplit<'db> {
         // can erase the base class, so removing the subclass from the positive
         // alternative wouldn't necessarily recover the common type.
         let mut merged = Vec::with_capacity(negative.len());
-        let mut pairs = 0;
+        let mut unmatched_negative = Vec::new();
         for &ty in negative {
             if let Some(common) = remove_covered_exclusions(db, env, ty, |t| t == self.excluded)
                 && common.is_subtype_of(db, env, self.condition)
                 && take_counterpart(common).is_some()
             {
                 merged.push(common);
-                pairs += 1;
             } else {
-                merged.push(ty);
+                unmatched_negative.push(ty);
             }
         }
-        if pairs <= Self::MAX_PAIRS {
+        if merged.len() <= Self::MAX_PAIRS {
             return None;
         }
-        Some(UnionType::from_elements(
-            db,
-            env,
-            merged.into_iter().chain(remaining.into_values().flatten()),
-        ))
+        // Keep the two unmatched paths separate. A later constraint can discard
+        // one of them before we need to compare alternatives across paths.
+        Some([
+            UnionType::from_elements(db, env, unmatched_negative),
+            UnionType::from_elements(db, env, merged),
+            UnionType::from_elements(db, env, remaining.into_values().flatten()),
+        ])
     }
 }
 
