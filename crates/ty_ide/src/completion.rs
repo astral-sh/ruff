@@ -1608,6 +1608,12 @@ impl<'m> ContextCursor<'m> {
     /// Returns None if no context-based exclusions can
     /// be identified. Meaning that all keywords are valid.
     fn valid_keywords(&self) -> Option<FxHashSet<&'static str>> {
+        // A top-level `case` pattern can't contain expressions such as `lambda` or `await`, and
+        // `for` or `if` can't start a pattern. The only keywords that can are the values `None`,
+        // `True` and `False`.
+        if self.match_case_context().is_some() {
+            return Some(FxHashSet::from_iter(["None", "True", "False"]));
+        }
         if self.is_in_decorator_name() {
             return Some(FxHashSet::from_iter(["lambda"]));
         }
@@ -9789,17 +9795,16 @@ match a<CURSOR>
 
     #[test]
     fn no_statement_keywords_in_match_case() {
-        completion_test_builder(
-            "\
-match m:
-    case a<CURSOR>
-",
-        )
-        .build()
-        .contains("lambda")
-        .contains("await")
-        .contains("False")
-        .not_contains("raise");
+        for case in ["case a<CURSOR>", "case True | F<CURSOR>"] {
+            completion_test_builder(&format!("match m:\n    {case}\n"))
+                .build()
+                .contains("False")
+                .not_contains("lambda")
+                .not_contains("await")
+                .not_contains("for")
+                .not_contains("if")
+                .not_contains("raise");
+        }
     }
 
     #[test]
