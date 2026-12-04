@@ -1,7 +1,35 @@
+# `logging-too-few-arguments` (`PLE1206`)
+
+```toml
+target-version = "py315"
+lint.select = ["PLE1206"]
+lint.pylint.allow-dunder-method-names = ["__special_custom_magic__"]
+```
+
+## Logging format arguments
+
+Ruff checks the number of positional arguments against the placeholders in a logging format string.
+It recognizes qualified logging functions and functions imported directly from `logging`.
+
+```py
 import logging
 
-logging.warning("Hello %s %s", "World!")  # [logging-too-few-args]
+# snapshot: logging-too-few-arguments
+logging.warning("Hello %s %s", "World!")
+```
 
+```snapshot
+error[PLE1206]: Not enough arguments for `logging` format string
+ --> src/mdtest_snippet.py:4:1
+  |
+4 | logging.warning("Hello %s %s", "World!")
+  | ^^^^^^^^^^^^^^^
+```
+
+Calls with matching arguments or unsupported argument forms are accepted. A similarly named
+function from another module is also accepted.
+
+```py
 # do not handle calls with kwargs (like pylint)
 logging.warning("Hello %s", "World!", "again", something="else")
 
@@ -30,8 +58,19 @@ warning.warning("Hello %s %s", "World!")
 
 from logging import error, info, warning
 
-warning("Hello %s %s", "World!")  # [logging-too-few-args]
+# snapshot: logging-too-few-arguments
+warning("Hello %s %s", "World!")
+```
 
+```snapshot
+error[PLE1206]: Not enough arguments for `logging` format string
+  --> src/mdtest_snippet.py:34:1
+   |
+34 | warning("Hello %s %s", "World!")
+   | ^^^^^^^
+```
+
+```py
 # do not handle calls with kwargs (like pylint)
 warning("Hello %s", "World!", "again", something="else")
 
@@ -52,3 +91,4 @@ error("%(objects)d modifications: %(modifications)d errors: %(errors)d")
 info(msg="Hello %s")
 
 info(msg="Hello %s %s")
+```

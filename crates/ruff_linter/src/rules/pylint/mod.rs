@@ -52,10 +52,6 @@ mod tests {
         Path::new("invalid_characters_syntax_error.py")
     )]
     #[test_case(
-        Rule::LoggingTooFewArguments,
-        Path::new("logging_too_few_arguments.py")
-    )]
-    #[test_case(
         Rule::LoggingTooManyArguments,
         Path::new("logging_too_many_arguments.py")
     )]
