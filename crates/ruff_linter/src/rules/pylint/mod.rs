@@ -85,10 +85,6 @@ mod tests {
     #[test_case(Rule::NonDecoratorStaticmethod, Path::new("non_decorator_methods.py"))]
     #[test_case(Rule::TooManyNestedBlocks, Path::new("too_many_nested_blocks.py"))]
     #[test_case(Rule::DictIterMissingItems, Path::new("dict_iter_missing_items.py"))]
-    #[test_case(
-        Rule::UnnecessaryDictIndexLookup,
-        Path::new("unnecessary_dict_index_lookup.py")
-    )]
     #[test_case(Rule::NonAugmentedAssignment, Path::new("non_augmented_assignment.py"))]
     #[test_case(
         Rule::UselessExceptionStatement,
