@@ -1234,10 +1234,16 @@ impl<'db> ConditionalSplit<'db> {
             return None;
         }
         let satisfies = |ty: Type<'db>| ty.is_subtype_of(db, env, self.condition);
-        // Stop counting as soon as the number of qualifying alternatives exceeds the limit.
+
+        // Only count alternatives that could take both paths. A wide union can
+        // contain many alternatives that satisfy the condition but cannot split.
         elements
             .iter()
-            .filter(|&&ty| satisfies(ty))
+            .filter(|&&ty| {
+                satisfies(ty)
+                    && !ty.is_disjoint_from(db, env, self.tested)
+                    && !ty.is_disjoint_from(db, env, self.bypass)
+            })
             .nth(MAX_ALTERNATIVES_TO_SPLIT)?;
 
         // The tested path can include exclusions from before the split. It

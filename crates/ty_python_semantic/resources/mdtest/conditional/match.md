@@ -897,6 +897,63 @@ def different_guards(x: object):
     reveal_type(classify(x))  # revealed: str | int
 ```
 
+The sixteen exception types already exclude `ReadyText`, but none can match `TextHandler`. They
+shouldn't count toward the split limit. A tagged string can also be a handler, so we still need the
+split on `TextHandler` to diagnose the missing argument.
+
+```py
+Errors = (
+    ArithmeticError
+    | AssertionError
+    | AttributeError
+    | BufferError
+    | EOFError
+    | ImportError
+    | LookupError
+    | MemoryError
+    | NameError
+    | OSError
+    | ReferenceError
+    | RuntimeError
+    | StopIteration
+    | SyntaxError
+    | TypeError
+    | ValueError
+)
+
+class ReadyText(str): ...
+class TaggedText(str): ...
+class TextHandler(str, Handler): ...
+
+def dispatch_text(x: Errors | str | None):
+    if x is None:
+        return
+    match x:
+        case TaggedText() if isinstance(x, ReadyText):
+            return
+        case TextHandler() if isinstance(x, ReadyText):
+            return
+    if isinstance(x, TaggedText) and callable(x):
+        x()  # error: [missing-argument] "data"
+```
+
+The same reasoning applies when we negate the second test. Every exception passes
+`not isinstance(x, TextHandler)`, so none of them can split.
+
+```py
+def dispatch_unhandled_text(x: Errors | str | None):
+    if x is None:
+        return
+    if isinstance(x, TaggedText):
+        if isinstance(x, ReadyText):
+            return
+    if not isinstance(x, TextHandler):
+        if isinstance(x, ReadyText):
+            return
+    if isinstance(x, TaggedText) and callable(x):
+        x()  # error: [missing-argument] "data"
+```
+
 ## Reachability after guarded enum patterns
 
 An enum member matched by an always-true guarded case cannot reach the same pattern in a later case.
