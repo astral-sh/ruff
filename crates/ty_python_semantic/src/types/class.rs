@@ -44,11 +44,9 @@ use crate::types::known_instance::DeprecatedInstance;
 use crate::types::member::{ClassBodyDeclaration, Member, inherited_class_body_declaration};
 use crate::types::mro::{Mro, StaticMroError};
 use crate::types::relation::{
-    DisjointnessChecker, HasRelationToVisitor, IsDisjointVisitor, TypeRelation, TypeRelationChecker,
+    DisjointnessChecker, RelationVisitors, TypeRelation, TypeRelationChecker,
 };
-use crate::types::signatures::{
-    CallableSignature, Parameter, Parameters, Signature, SignatureRelationVisitor,
-};
+use crate::types::signatures::{CallableSignature, Parameter, Parameters, Signature};
 use crate::types::tuple::{Tuple, TupleLength, TupleSpec};
 use crate::types::typevar::TypeVarSet;
 use crate::types::variance::VarianceOrigin;
@@ -1599,18 +1597,12 @@ impl<'db> ClassType<'db> {
         relation: TypeRelation,
     ) -> bool {
         let constraints = ConstraintSetBuilder::new();
-        let relation_visitor = HasRelationToVisitor::default(&constraints);
-        let disjointness_visitor = IsDisjointVisitor::default(&constraints);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints.unlimited());
         let materialization_visitor = ApplyTypeMappingVisitor::new(env);
         let checker = TypeRelationChecker::new(
-            env,
             relation,
-            constraints.unlimited(),
             TypeVarSet::None,
-            &relation_visitor,
-            &disjointness_visitor,
-            &signature_relation_visitor,
+            &visitors,
             &materialization_visitor,
         );
         checker
@@ -1812,12 +1804,8 @@ impl<'db> ClassType<'db> {
             db,
             other,
             &DisjointnessChecker::new(
-                env,
-                constraints.unlimited(),
                 TypeVarSet::None,
-                &HasRelationToVisitor::default(constraints),
-                &IsDisjointVisitor::default(constraints),
-                &SignatureRelationVisitor::default(),
+                &RelationVisitors::new(constraints.unlimited()),
                 &ApplyTypeMappingVisitor::new(env),
             ),
         )

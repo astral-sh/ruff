@@ -413,14 +413,14 @@ impl OwnedConstraintSetInner<'_> {
 ///
 /// [POPL2015]: https://doi.org/10.1145/2676726.2676991
 #[derive(Clone, Copy)]
-pub enum ConstraintSet<'db, 'c> {
+pub(crate) enum ConstraintSet<'db, 'c> {
     Valid(ConstraintDiagram<'db, 'c>),
     /// No partial diagram or inference evidence may be used.
     BudgetExceeded,
 }
 
 #[derive(Clone, Copy)]
-pub struct ConstraintDiagram<'db, 'c> {
+pub(crate) struct ConstraintDiagram<'db, 'c> {
     /// The BDD representing this constraint set
     node: NodeId,
 
