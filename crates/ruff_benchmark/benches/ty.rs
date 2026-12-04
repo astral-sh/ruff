@@ -1012,8 +1012,8 @@ def lookup(key: Literal[{members}]) -> str | None:
     benchmark_micro_case(criterion, "ty_micro[narrow_literal_union_512]", &code);
 }
 
-/// Each match rebuilds the same narrowed union. With `False` first, the builder
-/// used to compare it with every remaining string in every function.
+/// Each match rules out the same two strings. Reuse the narrowed union across
+/// functions and avoid comparing `False` with every remaining string.
 fn benchmark_narrow_mixed_literal_union(criterion: &mut Criterion) {
     let members = (0..256).map(|i| format!("'key{i}'")).join(", ");
     let mut code = format!("from typing import Literal\n\nKey = Literal[False, {members}]\n");

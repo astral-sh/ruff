@@ -956,6 +956,17 @@ fn pattern_fallthrough_type<'db>(
             false,
             ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(value.file(db))),
         ) {
+            // Reuse the same narrowing across matches by caching the pair before
+            // distributing the intersection. For a subject like `str | None`, each
+            // failed pattern can add another exclusion. Caching the dependencies of
+            // every intermediate intersection would then take quadratic space.
+            if let Type::LiteralValue(literal) = value_ty.resolve_type_alias(db)
+                && literal.is_concrete_builtin()
+                && let subject @ Type::Union(union) = subject_ty.resolve_type_alias(db)
+                && union.is_wide_builtin_literal_union(db)
+            {
+                return IntersectionType::from_two_elements(db, env, subject, constraint);
+            }
             return IntersectionBuilder::new(db, env)
                 .add_positive(subject_ty)
                 .add_positive(constraint)
