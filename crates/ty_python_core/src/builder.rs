@@ -1610,13 +1610,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         if self.scopes[scope].kind() == ScopeKind::Class && place.is_symbol() {
             return;
         }
-        for associated_place in self.place_tables[scope]
-            .associated_place_ids(place)
-            .iter()
-            .copied()
-        {
-            self.use_def_maps[scope].delete_binding(associated_place.into());
-        }
+        self.use_def_maps[scope]
+            .delete_associated_bindings(self.place_tables[scope].associated_place_ids(place));
     }
 
     fn delete_binding(&mut self, place: ScopedPlaceId) {

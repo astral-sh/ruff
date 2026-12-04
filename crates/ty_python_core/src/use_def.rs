@@ -2732,23 +2732,17 @@ impl PendingReachability {
             MergePlaces::Checkpoint(mut places) => {
                 let mut next = 0;
                 while next < current_states.len() {
-                    // Either arena can fill during this merge. From that place onward we
-                    // must resume the full merge, even for otherwise covered checkpoints.
+                    // Only merging a distinct place can fill an arena. Recheck before
+                    // skipping any more places covered by an earlier checkpoint.
                     let can_use_coverage = !reachability_constraints.is_saturated()
                         && !narrowing_constraints.is_saturated();
-                    let Some((index, incoming, covered)) =
-                        places.next_place(next, can_use_coverage)
+                    let Some((id, incoming, covered)) =
+                        places.next_distinct(current_states, next, can_use_coverage)
                     else {
                         break;
                     };
-                    let current = &mut current_states[I::new(index)];
-                    next = index + 1;
-                    if incoming
-                        .as_ref()
-                        .is_some_and(|other| current.shares_state_with(other))
-                    {
-                        continue;
-                    }
+                    let current = &mut current_states[id];
+                    next = id.index() + 1;
                     if covered {
                         // An earlier checkpoint contributed this place. Keep the destination's
                         // pending constraints before resuming at the join.
@@ -2763,7 +2757,7 @@ impl PendingReachability {
                     }
                     self.merge_distinct_place(
                         current,
-                        incoming,
+                        incoming.cloned(),
                         branch,
                         &mut last_singleton_merge,
                         narrowing_constraints,
@@ -3594,10 +3588,32 @@ impl<'db> UseDefMapBuilder<'db> {
         }
     }
 
+    pub(super) fn delete_associated_bindings(&mut self, members: &[ScopedMemberId]) {
+        if members.is_empty() {
+            return;
+        }
+        // Associated members are already in ID order. Record them as one batch.
+        let place_count = self.places.symbols.len() + self.places.members.len();
+        CheckpointChanges::touch_members(&mut self.places.changes, members, place_count);
+        for &member in members {
+            self.delete_recorded_binding(member.into());
+        }
+    }
+
     pub(super) fn delete_binding(&mut self, place: ScopedPlaceId) {
+        let place_count = self.places.symbols.len() + self.places.members.len();
+        CheckpointChanges::touch(&mut self.places.changes, place, place_count);
+        self.delete_recorded_binding(place);
+    }
+
+    /// The caller has already recorded this place in the checkpoint change log.
+    fn delete_recorded_binding(&mut self, place: ScopedPlaceId) {
         let def_id = self.push_definition(DefinitionEntry::Deleted);
         let pending = self.pending_reachability.current;
-        let place_state = &mut self.places[place];
+        let place_state = match place {
+            ScopedPlaceId::Symbol(id) => &mut self.places.symbols[id],
+            ScopedPlaceId::Member(id) => &mut self.places.members[id],
+        };
         let place_state = self.pending_reachability.materialize(
             place_state,
             pending,
