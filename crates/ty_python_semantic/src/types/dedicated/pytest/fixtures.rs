@@ -1939,6 +1939,7 @@ fn end_of_scope_definition<'db>(
 #[cfg(test)]
 mod tests {
     use insta::assert_snapshot;
+    use itertools::Itertools;
     use ruff_db::diagnostic::render::{FullRenderer, Renderer};
     use ruff_db::diagnostic::{
         Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, Severity, SubDiagnostic,
@@ -2908,8 +2909,7 @@ class TestExample(Base):
 
         let fixture = test.function_definition("/src/fixtures.py", "implementation");
         let stub = test.global_definition("/src/fixtures.pyi", "implementation");
-        let stub_exposures = fixture_exposures_for_definition(&test.db, stub);
-        assert_single_exposure(&stub_exposures, "public_name", stub, fixture, None);
+        assert_single_exposure(&test.db, "public_name", stub, fixture, None);
     }
 
     #[test]
@@ -4295,25 +4295,16 @@ def test_use(helper): ...
         let alias = test.global_definition("/src/reexports.py", "helper");
         let imported_alias = test.global_definition("/src/test_example.py", "helper");
 
-        let fixture_exposures = fixture_exposures_for_definition(&test.db, fixture);
-        let fixture_exposure =
-            assert_single_exposure(&fixture_exposures, "resource", fixture, fixture, None);
+        let fixture_exposure = assert_single_exposure(&test.db, "resource", fixture, fixture, None);
         assert_eq!(
             fixture_exposure.name_source(&test.db),
             FixtureNameSource::Binding(fixture)
         );
 
-        let alias_exposures = fixture_exposures_for_definition(&test.db, alias);
-        assert_single_exposure(&alias_exposures, "helper", alias, fixture, Some(fixture));
+        assert_single_exposure(&test.db, "helper", alias, fixture, Some(fixture));
 
-        let imported_exposures = fixture_exposures_for_definition(&test.db, imported_alias);
-        assert_single_exposure(
-            &imported_exposures,
-            "helper",
-            imported_alias,
-            fixture,
-            Some(alias),
-        );
+        let imported_exposure =
+            assert_single_exposure(&test.db, "helper", imported_alias, fixture, Some(alias));
 
         let test_use = test.function("test_use");
         let request = test_use.parameter_definition("helper");
@@ -4322,7 +4313,7 @@ def test_use(helper): ...
             panic!("fixture request should have one binding");
         };
         assert_eq!(binding.fixture(), fixture);
-        assert_eq!(binding.exposures(), imported_exposures);
+        assert_eq!(binding.exposures(), [imported_exposure]);
     }
 
     #[test]
@@ -4352,9 +4343,8 @@ def test_use(resource): ...
 
         let fixture = test.function_definition("/src/fixtures.py", "implementation");
         let alias = test.global_definition("/src/test_example.py", "helper");
-        let alias_exposures = fixture_exposures_for_definition(&test.db, alias);
         let alias_exposure =
-            assert_single_exposure(&alias_exposures, "resource", alias, fixture, Some(fixture));
+            assert_single_exposure(&test.db, "resource", alias, fixture, Some(fixture));
 
         let FixtureNameSource::Explicit {
             fixture: declaring_fixture,
@@ -4373,7 +4363,7 @@ def test_use(resource): ...
         let [binding] = bindings else {
             panic!("explicit fixture request should have one binding");
         };
-        assert_eq!(binding.exposures(), alias_exposures);
+        assert_eq!(binding.exposures(), [alias_exposure]);
     }
 
     #[test]
@@ -4556,16 +4546,18 @@ resource = None
         }
     }
 
-    fn assert_single_exposure<'a, 'db>(
-        exposures: &'a [FixtureExposure<'db>],
+    #[track_caller]
+    fn assert_single_exposure<'db>(
+        db: &'db TestDb,
         name: &str,
         local_binding: Definition<'db>,
         fixture: Definition<'db>,
         source_binding: Option<Definition<'db>>,
-    ) -> &'a FixtureExposure<'db> {
-        let [exposure] = exposures else {
-            panic!("expected exactly one fixture exposure, got {exposures:#?}");
-        };
+    ) -> FixtureExposure<'db> {
+        let exposure = fixture_exposures_for_definition(db, local_binding)
+            .into_iter()
+            .exactly_one()
+            .expect("expected exactly one fixture exposure");
         assert_eq!(exposure.name(), name);
         assert_eq!(exposure.local_binding(), local_binding);
         assert_eq!(exposure.fixture(), fixture);
