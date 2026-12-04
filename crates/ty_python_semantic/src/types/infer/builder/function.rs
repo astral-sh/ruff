@@ -12,6 +12,7 @@ use crate::{
         constraints::ConstraintSetBuilder,
         context::InferContext,
         cyclic::ActiveRecursionDetector,
+        dedicated,
         diagnostic::{
             ABSTRACT_AND_FINAL_METHOD, ASSERT_TYPE_UNSPELLABLE_SUBTYPE, DISJOINT_CAST,
             FINAL_ON_NON_METHOD, INVALID_ARGUMENT_TYPE, INVALID_PARAMETER_DEFAULT,
@@ -1237,7 +1238,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             let ty = if let Some(default_expr) = default_expr {
                 let default_ty = default_type(default_expr);
                 UnionType::from_two_elements(db, env, Type::unknown(), default_ty)
-            } else if let Some(ty) = self.special_first_method_parameter_type(parameter) {
+            } else if let Some(ty) = self.implicit_parameter_type(*function, parameter, definition)
+            {
                 ty
             } else {
                 Type::unknown()
@@ -1332,18 +1334,28 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
+    /// Infers the type of a required, unannotated parameter supplied implicitly at runtime.
+    fn implicit_parameter_type(
+        &self,
+        function: &ast::StmtFunctionDef,
+        parameter: &ast::Parameter,
+        definition: Definition<'db>,
+    ) -> Option<Type<'db>> {
+        self.special_first_method_parameter_type(function, parameter)
+            .or_else(|| dedicated::pytest::fixture_parameter_type(self.db(), function, definition))
+    }
+
     /// Special case for unannotated `cls` and `self` arguments to class methods and instance methods.
     fn special_first_method_parameter_type(
-        &mut self,
+        &self,
+        function: &ast::StmtFunctionDef,
         parameter: &ast::Parameter,
     ) -> Option<Type<'db>> {
         let env = self.program_environment();
         let db = self.db();
         let scope = self.scope().file_scope_id(db);
-        let function = self.index.scope(scope).node().as_function()?;
-        let function_node = function.node(self.module());
 
-        if function_node
+        if function
             .parameters
             .iter_non_variadic_params()
             .next()
@@ -1354,10 +1366,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let class_definition = self.index.class_definition_of_method(db, scope)?;
         let method_definition = self.index.expect_single_definition(db, function);
-        let receiver_kind =
-            MethodReceiverKind::from_function(db, method_definition, function_node)?;
+        let receiver_kind = MethodReceiverKind::from_function(db, method_definition, function)?;
         let class_literal = original_class_type(db, class_definition)?;
         let typing_self = typing_self(db, self.scope(), Some(method_definition), class_literal);
+
         match receiver_kind {
             MethodReceiverKind::Class => typing_self.map(|typing_self| {
                 SubclassOfType::from(db, env, SubclassOfInner::TypeVar(typing_self))
