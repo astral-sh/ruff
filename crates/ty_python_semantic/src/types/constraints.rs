@@ -3816,6 +3816,7 @@ struct CandidateTypeVarSolver<'db> {
     upper: UpperBound<'db>,
     has_declared_evidence: bool,
     has_declared_lower_evidence: bool,
+    has_original_evidence: bool,
 }
 
 impl<'db> CandidateTypeVarSolver<'db> {
@@ -3912,6 +3913,7 @@ impl<'db> CandidateTypeVarSolver<'db> {
             mut upper,
             has_declared_evidence,
             has_declared_lower_evidence,
+            ..
         } = self;
 
         // Classify the original evidence bounds before aggregation, as gradual and static argument
@@ -4434,6 +4436,8 @@ struct SolutionDependencies<'db> {
     /// For each `T ≤ R` with T as the current variable, the index of R in this path.
     successors: FxOrderMap<BoundTypeVarInstance<'db>, usize>,
     predecessors: usize,
+    /// The path supplies evidence directly, apart from the relations represented by these edges.
+    has_original_evidence: bool,
     /// Keep each lower clause's provenance and source order for substitution. Combining
     /// the clauses into a union can absorb a reference to another variable.
     lower: Box<[(ConstraintProvenance, Type<'db>)]>,
@@ -4506,8 +4510,8 @@ impl<'db> CandidateSolution<'db> {
             .collect();
         let mut ready: Vec<_> = (0..incoming.len()).filter(|&i| incoming[i] == 0).collect();
         while let Some(i) = ready.pop() {
-            let successors = &self.dependencies[i].successors;
-            if successors.is_empty() {
+            let node = &self.dependencies[i];
+            if node.successors.is_empty() {
                 continue;
             }
             let bounds = self.bounds_for_choice(db, env, i, selected, true);
@@ -4515,12 +4519,26 @@ impl<'db> CandidateSolution<'db> {
                 let (free, skipped) = ty.free_typevars(db, env);
                 !skipped && !free.iter(db).any(|v| v.is_inferable(db, bounds.inferable))
             };
-            if !(bounds.has_lower_inference() || bounds.has_upper_inference())
+            let has_lower = bounds.has_lower_inference();
+            if !(has_lower || bounds.has_upper_inference())
                 || !independent(bounds.effective_lower(db, env, EvidenceSource::All))
                 || !bounds
                     .upper
                     .iter_clauses(EvidenceSource::All)
                     .all(independent)
+            {
+                continue;
+            }
+            // Given S ≤ T ≤ int, deferring S ≤ T still leaves the derived S ≤ int.
+            // Choosing S = int on that evidence alone would force T = int, even if an
+            // argument gives us bool ≤ T. Leave S ≤ T intact when only T has direct evidence.
+            // If neither does, we can still use their shared upper bound.
+            if !has_lower
+                && !node.has_original_evidence
+                && node
+                    .successors
+                    .values()
+                    .any(|&j| self.dependencies[j].has_original_evidence)
             {
                 continue;
             }
@@ -4532,7 +4550,7 @@ impl<'db> CandidateSolution<'db> {
             if !matches!(outcome, PathBoundSolution::Solved(_)) {
                 continue;
             }
-            for &j in successors.values() {
+            for &j in node.successors.values() {
                 incoming[j] -= 1;
                 if incoming[j] == 0 {
                     ready.push(j);
