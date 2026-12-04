@@ -1189,6 +1189,23 @@ fn benchmark_disjoint_mixins(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[disjoint_mixins]", &code);
 }
 
+/// Each mixin has few enough fields to use the name index, but every dataclass can
+/// supply generated members. Preparing each base's lookup again for every field is costly.
+fn benchmark_dataclass_mixins(criterion: &mut Criterion) {
+    const MIXINS: usize = 64;
+
+    let mut code = "from dataclasses import dataclass\n".to_string();
+    for mixin in 0..MIXINS {
+        writeln!(code, "@dataclass\nclass M{mixin}:").unwrap();
+        for field in 0..20 {
+            writeln!(code, "    f_{mixin}_{field}: int").unwrap();
+        }
+    }
+    let bases = (0..MIXINS).map(|mixin| format!("M{mixin}")).join(", ");
+    writeln!(code, "class Combined({bases}): ...").unwrap();
+    benchmark_micro_case(criterion, "ty_micro[dataclass_mixins]", &code);
+}
+
 /// Each call copies the same schema and overrides a different field. Interning a new
 /// schema for each override retains a quadratic number of fields.
 fn benchmark_typed_dict_copy_with_overrides(criterion: &mut Criterion) {
@@ -3555,6 +3572,7 @@ criterion_group!(
     benchmark_many_enum_members_2,
     benchmark_many_protocol_members_mismatch,
     benchmark_disjoint_mixins,
+    benchmark_dataclass_mixins,
     benchmark_typed_dict_copy_with_overrides,
     benchmark_typed_dict_get_many_groups,
     benchmark_inherited_recursive_protocol,
