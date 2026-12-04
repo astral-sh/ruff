@@ -24,7 +24,7 @@ use crate::reachability::ReachabilityConstraintsExtension;
 use crate::types::definition_resolution::{ImportAliasResolution, resolve_definition};
 use crate::types::{
     BoundTypeVarInstance, GenericContext, KnownInstanceType, SpecialFormType, Type, TypeVarKind,
-    binding_type,
+    binding_type, definition_expression_type,
 };
 use crate::{Db, FxOrderSet, ProgramEnvironment};
 
@@ -85,8 +85,8 @@ pub(super) fn type_expression_assignment<'db>(
 /// Return `None` in these cases:
 ///
 /// - The assignment is ineligible: for example, an unpacking assignment,
-///   an ordinary annotated variable, an unannotated assignment of a
-///   string literal, or an assignment whose right-hand side is a call.
+///   an ordinary annotated variable, or an unannotated assignment whose
+///   right-hand side is a string literal or a call.
 /// - An implicit name or attribute assignment forwards a class, special form, type variable,
 ///   PEP 695 alias, or module. References such as `List = list` use their existing value type
 ///   instead of re-inferring the assignment's right-hand side as an alias.
@@ -97,45 +97,30 @@ fn legacy_type_alias_definition<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> Option<LegacyTypeAliasDefinition<'db>> {
-    let module;
-    let (value, annotation) = match definition.kind(db) {
-        DefinitionKind::Assignment(assignment) if assignment.unpack().is_none() => {
-            module = parsed_module(db, definition.python_file(db)).load(db);
-            let value = assignment.value(&module);
-            // The parser represents a missing right-hand side as an invalid name.
-            if value.is_string_literal_expr()
-                || value.as_name_expr().is_some_and(ast::ExprName::is_invalid)
-            {
-                return None;
-            }
-            (value, None)
-        }
-        DefinitionKind::AnnotatedAssignment(assignment) => {
-            module = parsed_module(db, definition.python_file(db)).load(db);
-            (
-                assignment.value(&module)?,
-                Some(assignment.annotation(&module)),
-            )
+    let assignment = match definition.kind(db) {
+        DefinitionKind::Assignment(assignment) if assignment.unpack().is_none() => assignment,
+        DefinitionKind::AnnotatedAssignment(assignment) if assignment.has_value() => {
+            let module = parsed_module(db, definition.python_file(db)).load(db);
+            let annotation = assignment.annotation(&module);
+            // An explicit alias remains an alias even if its right-hand side is invalid.
+            // Annotations using the alias get the fallback from checking the right-hand
+            // side as a type expression, even if the runtime value is a class.
+            return definition_expression_type(db, definition, annotation)
+                .is_typealias_special_form()
+                .then_some(LegacyTypeAliasDefinition {
+                    definition,
+                    is_implicit: false,
+                });
         }
         _ => return None,
     };
-    if !matches!(
-        value,
-        ast::Expr::Name(_)
-            | ast::Expr::Attribute(_)
-            | ast::Expr::Subscript(_)
-            | ast::Expr::BinOp(_)
-            | ast::Expr::StringLiteral(_)
-    ) {
-        return None;
-    }
-    if let Some(annotation) = annotation {
-        return crate::types::definition_expression_type(db, definition, annotation)
-            .is_typealias_special_form()
-            .then_some(LegacyTypeAliasDefinition {
-                definition,
-                is_implicit: false,
-            });
+    let module = parsed_module(db, definition.python_file(db)).load(db);
+    let value = assignment.value(&module);
+    match value {
+        // The parser represents a missing right-hand side as an invalid name.
+        ast::Expr::Name(name) if !name.is_invalid() => {}
+        ast::Expr::Attribute(_) | ast::Expr::Subscript(_) | ast::Expr::BinOp(_) => {}
+        _ => return None,
     }
     if matches!(value, ast::Expr::Name(_) | ast::Expr::Attribute(_)) {
         // For `Items = list[T]; Forwarded = Items`, reuse Items's definition, including
@@ -225,7 +210,7 @@ pub(super) fn non_alias_assignment<'db>(
     if let ast::Expr::Subscript(subscript) = value
         && is_dotted_name(&subscript.value)
     {
-        let base = crate::types::definition_expression_type(db, definition, &subscript.value);
+        let base = definition_expression_type(db, definition, &subscript.value);
         if matches!(
             base,
             Type::ClassLiteral(_)
@@ -313,8 +298,7 @@ fn forwarding_alias_definition<'db>(
         }
         ast::Expr::Attribute(attribute) if attribute.ctx.is_load() => {
             let env = ProgramEnvironment::from_definition(definition);
-            let receiver =
-                crate::types::definition_expression_type(db, definition, &attribute.value);
+            let receiver = definition_expression_type(db, definition, &attribute.value);
             match receiver.member(db, &env, &attribute.attr).place {
                 Place::Defined(place) if place.is_definitely_defined() => {
                     place.provenance.definition()
