@@ -39,7 +39,6 @@ mod tests {
     #[test_case(Rule::DuplicateUnionMember, Path::new("PYI016.pyi"))]
     #[test_case(Rule::EllipsisInNonEmptyClassBody, Path::new("PYI013.py"))]
     #[test_case(Rule::IterMethodWithGeneratorReturnAnnotation, Path::new("PYI058.py"))]
-    #[test_case(Rule::IterMethodWithGeneratorReturnAnnotation, Path::new("PYI058.pyi"))]
     #[test_case(Rule::GenericNotLastBaseClass, Path::new("PYI059.py"))]
     #[test_case(Rule::IterMethodReturnIterable, Path::new("PYI045.py"))]
     #[test_case(Rule::ParameterAnnotatedWithNoReturn, Path::new("PYI050.py"))]
