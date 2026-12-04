@@ -2346,6 +2346,19 @@ fn can_resume_intersection<'db>(
         return false;
     }
 
+    // Distributing over a union can give many positive types the same exclusions.
+    // Check the exclusions against each other once, then only check how they
+    // interact with the positives in each branch.
+    let comparison = if positive.is_empty() {
+        ExclusionComparison::Pairwise
+    } else {
+        let exclusions = IntersectionType::new(db, FxOrderSet::default(), negative.clone());
+        if !can_resume_intersection(db, program, exclusions) {
+            return false;
+        }
+        ExclusionComparison::SetMembership
+    };
+
     // Checking the previous prefix would require one stack frame per exclusion on a cache
     // miss. Clear the lowest set bit to bound the depth (e.g. 39 -> 38 -> 36 -> 32 -> 0).
     let len = negative.len();
@@ -2363,8 +2376,13 @@ fn can_resume_intersection<'db>(
         positive: positive.clone(),
         negative: checked,
     };
-    for ty in negative.iter().skip(prefix_len) {
-        builder.add_negative(db, &env, *ty);
+    for (index, ty) in negative.iter().enumerate().skip(prefix_len) {
+        builder.add_negative_impl(db, &env, *ty, comparison);
+        // Each step can add at most one exclusion. Only continue if it added the
+        // one we checked. For example, `LiteralString & ~AlwaysFalsy` excludes `""`.
+        if builder.negative.len() != index + 1 || !builder.negative.contains(ty) {
+            return false;
+        }
     }
     builder.positive == *positive && builder.negative == *negative
 }
@@ -3662,6 +3680,37 @@ mod tests {
                 Type::Never
             );
         }
+    }
+
+    #[test]
+    fn check_shared_exclusions_against_each_positive() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let program = env.program(&db);
+        let exclusions = std::iter::once(Type::AlwaysFalsy)
+            .chain((0..16).map(|i| Type::string_literal(&db, i.to_string().as_str())))
+            .collect();
+        let exclusions = Multiple(Arc::new(exclusions));
+        let with_positive = |positive| {
+            IntersectionType::new(&db, [positive].into_iter().collect(), exclusions.clone())
+        };
+
+        let strings = with_positive(KnownClass::Str.to_instance(&db, &env));
+        assert!(super::can_resume_intersection(&db, program, strings));
+
+        // The same exclusions need simplification for LiteralString, where
+        // excluding falsy values means excluding the empty string.
+        let literals = with_positive(Type::literal_string());
+        assert!(!super::can_resume_intersection(&db, program, literals));
+        let Type::Intersection(result) = IntersectionBuilder::new(&db, &env)
+            .add_positive(Type::Intersection(literals))
+            .build()
+        else {
+            panic!("expected an intersection");
+        };
+        let negative = result.negative(&db);
+        assert!(negative.contains(&Type::string_literal(&db, "")));
+        assert!(!negative.contains(&Type::AlwaysFalsy));
     }
 
     #[test]
