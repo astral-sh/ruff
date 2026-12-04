@@ -426,3 +426,31 @@ help: Remove `print`
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Escaping joined messages
+
+Ruff joins the printed arguments and escapes quotation marks in the replacement assertion message.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: assert-with-print-message
+assert True, print("This print", 'is not "intentional"', """and "should" be 'removed'""")
+```
+
+```snapshot
+error[RUF030]: `print()` call in `assert` statement is likely unintentional
+ --> src/mdtest_snippet.py:2:14
+  |
+2 | assert True, print("This print", 'is not "intentional"', """and "should" be 'removed'""")
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove `print`
+  |
+1 | # snapshot: assert-with-print-message
+  - assert True, print("This print", 'is not "intentional"', """and "should" be 'removed'""")
+2 + assert True, "This print is not \"intentional\" and \"should\" be 'removed'"
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
