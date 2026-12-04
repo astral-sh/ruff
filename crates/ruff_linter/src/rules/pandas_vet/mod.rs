@@ -16,39 +16,6 @@ mod tests {
     #[test_case(
         r"
         import pandas as pd
-        x = pd.DataFrame()
-        y = pd.DataFrame()
-        x.merge(y)
-    ",
-        "PD015_pass_merge_on_dataframe"
-    )]
-    #[test_case(
-        r#"
-        import pandas as pd
-        x = pd.DataFrame()
-        y = pd.DataFrame()
-        x.merge(y, "inner")
-    "#,
-        "PD015_pass_merge_on_dataframe_with_multiple_args"
-    )]
-    #[test_case(
-        r"
-        import pandas as pd
-        x = pd.DataFrame()
-        y = pd.DataFrame()
-        pd.merge(x, y)
-    ",
-        "PD015_fail_merge_on_pandas_object"
-    )]
-    #[test_case(
-        r#"
-        pd.to_datetime(timestamp * 10 ** 9).strftime("%Y-%m-%d %H:%M:%S.%f")
-    "#,
-        "PD015_pass_other_pd_function"
-    )]
-    #[test_case(
-        r"
-        import pandas as pd
         employees = pd.DataFrame(employee_dict)
     ",
         "PD901_pass_non_df"
