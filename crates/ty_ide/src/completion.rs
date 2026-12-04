@@ -13,6 +13,7 @@ use ruff_python_ast::str::Quote;
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_ast::{self as ast, AnyNodeRef, AnyStringFlags, StringFlags};
 use ruff_python_literal::escape::{AsciiEscape, Escape, UnicodeEscape};
+use ruff_python_stdlib::keyword::is_keyword;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{
@@ -143,9 +144,9 @@ pub fn completion<'db>(
                     // any value and binds it to `N`. Only classes and modules start patterns
                     // that compare against something (`case Color.RED:`, `case Color():` or
                     // `case colors.Color.RED:`), so don't offer other unimported names there.
-                    // Enum members from other modules are still imported by
-                    // `add_match_case_completions`.
+                    // Enum members from other modules are still imported by `add_match_case_completions`.
                     let in_case_pattern = context.cursor.is_in_case_pattern();
+
                     add_unimported_completions(
                         db,
                         program_file,
@@ -653,8 +654,6 @@ impl<'db> CompletionBuilder<'db> {
         self
     }
 
-    /// Refers to a symbol from `module_name` as `action` says: inserts the action's symbol text
-    /// and adds its import edit, if any.
     fn import_action(
         self,
         module_name: &'db ModuleName,
@@ -1100,17 +1099,20 @@ impl<'m> ContextCursor<'m> {
         }
     }
 
-    /// Returns the `match` statement and case whose top-level pattern contains the cursor.
+    /// Returns the `match` statement and the case whose pattern contains the cursor, at any
+    /// depth, rather than the case's guard or body.
     ///
     /// ```python
-    /// match color:
-    ///     case Color.RED: ...
-    ///     case <CURSOR>          # Some
-    ///     case "a" | <CURSOR>    # Some, with `alternative_index` 1
-    ///     case x if <CURSOR>     # None: in a guard
-    ///     case [<CURSOR>]        # None: in a nested pattern
+    /// match value:
+    ///     case <CURSOR>              # Some
+    ///     case [1, <CURSOR>]         # Some
+    ///     case Point(x=<CURSOR>)     # Some
+    ///     case {"key": <CURSOR>}     # Some
+    ///     case<CURSOR>               # None: still the `case` keyword
+    ///     case x if <CURSOR>         # None: in a guard
+    ///     case x: <CURSOR>           # None: in the body
     /// ```
-    fn match_case_context(&self) -> Option<MatchCaseContext<'m>> {
+    fn case_at_cursor(&self) -> Option<(&'m ast::StmtMatch, &'m ast::MatchCase)> {
         let last_token = self.tokens_before.last()?;
         let covering_node = self.covering_node(last_token.range());
         let mut ancestors = covering_node.ancestors();
@@ -1124,22 +1126,32 @@ impl<'m> ContextCursor<'m> {
             return None;
         };
 
-        // `case<CURSOR>`: the cursor is still on the `case` keyword.
-        if last_token.kind() == TokenKind::Case && last_token.end() == self.offset {
-            return None;
-        }
+        let in_pattern = match last_token.kind() {
+            // `case <CURSOR>` starts the pattern, but `case<CURSOR>` is still the keyword.
+            TokenKind::Case => last_token.end() < self.offset,
 
-        // For an empty slot (`case <CURSOR>`, `case "a" | <CURSOR>`), the parser puts the missing
-        // pattern's empty range before the space, so it doesn't contain the cursor. Check the
-        // preceding `case` or `|` instead, and that it belongs to the pattern, not a guard
-        // (`case x if a | <CURSOR>`). Otherwise, the cursor must be in the pattern
-        // (`case Color.R<CURSOR>`).
-        let in_empty_slot = matches!(last_token.kind(), TokenKind::Case | TokenKind::Vbar)
-            && last_token.end() <= case.pattern.end();
+            // Any other token of the pattern, such as `[`, `,`, `|` or a partly typed name. A
+            // missing pattern after `[` or `|` gets an empty range right after that token, so the
+            // token still falls within the enclosing pattern's range. A `|` in a guard
+            // (`case x if a | <CURSOR>`) falls outside it.
+            _ => case.pattern.range().contains_range(last_token.range()),
+        };
 
-        if !in_empty_slot && !case.pattern.range().contains_inclusive(self.offset) {
-            return None;
-        }
+        in_pattern.then_some((match_stmt, case))
+    }
+
+    /// Returns the `match` statement and case whose top-level pattern contains the cursor.
+    ///
+    /// ```python
+    /// match color:
+    ///     case Color.RED: ...
+    ///     case <CURSOR>          # Some
+    ///     case "a" | <CURSOR>    # Some, with `alternative_index` 1
+    ///     case x if <CURSOR>     # None: in a guard
+    ///     case [<CURSOR>]        # None: in a nested pattern
+    /// ```
+    fn match_case_context(&self) -> Option<MatchCaseContext<'m>> {
+        let (match_stmt, case) = self.case_at_cursor()?;
 
         // Find the pattern being typed. In an OR pattern, the last alternative starting before the
         // cursor.
@@ -1155,6 +1167,8 @@ impl<'m> ContextCursor<'m> {
             pattern => (pattern, None),
         };
 
+        // Only a value slot can hold one of the subject's values. A sequence, mapping or class
+        // pattern means the cursor is in a nested pattern.
         if !matches!(
             pattern,
             ast::Pattern::MatchValue(_)
@@ -1171,41 +1185,9 @@ impl<'m> ContextCursor<'m> {
         })
     }
 
-    /// Whether the cursor is in a `case` pattern, at any depth, rather than in the case's guard
-    /// or body.
-    ///
-    /// ```python
-    /// match value:
-    ///     case <CURSOR>              # true
-    ///     case [1, <CURSOR>]         # true
-    ///     case Point(x=<CURSOR>)     # true
-    ///     case {"key": <CURSOR>}     # true
-    ///     case x if <CURSOR>         # false: in a guard
-    ///     case x: <CURSOR>           # false: in the body
-    /// ```
+    /// Whether the cursor is in a `case` pattern, at any depth. See [`Self::case_at_cursor`].
     fn is_in_case_pattern(&self) -> bool {
-        let Some(last_token) = self.tokens_before.last() else {
-            return false;
-        };
-
-        let covering_node = self.covering_node(last_token.range());
-
-        let Some(case) = covering_node.ancestors().find_map(|node| match node {
-            ast::AnyNodeRef::MatchCase(case) => Some(case),
-            _ => None,
-        }) else {
-            return false;
-        };
-
-        match last_token.kind() {
-            // `case <CURSOR>` starts the pattern, but `case<CURSOR>` is still the keyword.
-            TokenKind::Case => last_token.end() < self.offset,
-
-            // Any other token of the pattern, such as `[`, `,`, `|` or a partly typed name. A
-            // missing pattern after `[` or `|` gets an empty range right after that token, so the
-            // token still falls within the enclosing pattern's range.
-            _ => case.pattern.range().contains_range(last_token.range()),
-        }
+        self.case_at_cursor().is_some()
     }
 
     /// Returns the subscript whose complete slice is this string.
@@ -2538,6 +2520,7 @@ fn add_keyword_completions<'db>(
         if completions.contains_name(name) {
             continue;
         }
+
         completions.add(CompletionBuilder::keyword(name).ty(ty).builtin(true));
     }
 
@@ -2583,17 +2566,14 @@ fn add_match_case_completions<'db>(
     let db = completions.db;
     let file = completions.program_file;
     let values = model.match_case_completions(ctx.match_stmt, ctx.case, ctx.alternative_index);
-    // Built when the first enum member from another module needs to be imported.
     let mut importer = None;
+
     for (position, value) in values.into_iter().enumerate() {
-        // `None`, `True` and `False` replace the keyword completions of the same name (see
-        // `add_keyword_completions`), so they keep the keyword kind.
-        let is_keyword = value.ty.is_none(db)
-            || value.ty == Type::bool_literal(true)
-            || value.ty == Type::bool_literal(false);
+        let kind = is_keyword(&value.label).then_some(CompletionKind::Keyword);
+
         let mut builder = CompletionBuilder::new(value.label)
             .ty(value.ty)
-            .kind(is_keyword.then_some(CompletionKind::Keyword))
+            .kind(kind)
             .context_specific(true)
             .match_case_rank(MatchCaseRank {
                 already_matched: value.already_matched,
@@ -2613,7 +2593,7 @@ fn add_match_case_completions<'db>(
                     module_name.as_str(),
                     top_level.as_str(),
                 ));
-                // Adding an import needs auto-import, so fall back to the bare name.
+
                 if action.import().is_some() && !auto_import {
                     None
                 } else {
@@ -2623,8 +2603,7 @@ fn add_match_case_completions<'db>(
             } else {
                 None
             };
-            // `top_level_text` names the enum class (or the class enclosing it); append the rest
-            // of the member path, such as `.RED` in `Color.RED`.
+
             if let Some(mut insert) = top_level_text {
                 for name in rest {
                     insert.push('.');
