@@ -7325,13 +7325,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 ty
             }
 
-            _ => self.infer_expression_cache_miss(expression, tcx),
+            _ => self.infer_and_cache_expression(expression, tcx),
         }
     }
 
-    // Keep the speculative builder off the stack when inferring without a cache.
+    // Keep the speculative builder off the stack when the expression cache is disabled.
     #[inline(never)]
-    fn infer_expression_cache_miss(
+    fn infer_and_cache_expression(
         &mut self,
         expression: &ast::Expr,
         tcx: TypeContext<'db>,
