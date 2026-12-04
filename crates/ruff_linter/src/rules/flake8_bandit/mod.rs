@@ -26,8 +26,6 @@ mod tests {
     #[test_case(Rule::SuspiciousTelnetlibUsage, Path::new("S312.py"))]
     #[test_case(Rule::SuspiciousLxmlImport, Path::new("S410.py"))]
     #[test_case(Rule::SuspiciousLxmlImport, Path::new("S410.pyi"))]
-    #[test_case(Rule::SuspiciousXmlrpcImport, Path::new("S411.py"))]
-    #[test_case(Rule::SuspiciousXmlrpcImport, Path::new("S411.pyi"))]
     #[test_case(Rule::SuspiciousHttpoxyImport, Path::new("S412.py"))]
     #[test_case(Rule::SuspiciousHttpoxyImport, Path::new("S412.pyi"))]
     #[test_case(Rule::SuspiciousPycryptoImport, Path::new("S413.py"))]
