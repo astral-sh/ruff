@@ -71,6 +71,59 @@ pub(super) fn has_in_place_operator<'db>(
         .is_none_or(|member| !member.is_undefined())
 }
 
+/// An upper bound on the result of each step when distributing an operator over a union.
+/// Only use this for operations that handle every pair directly, without calling user-defined
+/// methods or emitting diagnostics. In particular, integer division can report division by zero
+/// and exponentiation can produce a float.
+#[derive(Clone, Copy)]
+pub(super) struct LiteralResultBound {
+    pub(super) class: KnownClass,
+    inner_len: usize,
+}
+
+impl LiteralResultBound {
+    pub(super) fn new<'db>(
+        db: &'db dyn Db,
+        op: ast::Operator,
+        outer: UnionType<'db>,
+        other: Type<'db>,
+    ) -> Option<Self> {
+        if !matches!(other, Type::Union(_) | Type::TypeAlias(_)) {
+            return None;
+        }
+
+        let literal_class = |ty: &Type<'db>| ty.as_literal_value_kind()?.known_class();
+        let mut elements = outer.elements(db).iter();
+        let class = literal_class(elements.next()?)?;
+        if !matches!(
+            (class, op),
+            (KnownClass::Str | KnownClass::Bytes, ast::Operator::Add)
+                | (
+                    KnownClass::Int,
+                    ast::Operator::Add
+                        | ast::Operator::Sub
+                        | ast::Operator::Mult
+                        | ast::Operator::BitAnd
+                        | ast::Operator::BitOr
+                        | ast::Operator::BitXor
+                        | ast::Operator::LShift
+                        | ast::Operator::RShift
+                )
+        ) {
+            return None;
+        }
+
+        let inner = other.resolve_type_alias(db).as_union()?.elements(db);
+        elements
+            .chain(inner)
+            .all(|ty| literal_class(ty) == Some(class))
+            .then_some(Self {
+                class,
+                inner_len: inner.len(),
+            })
+    }
+}
+
 /// Repeated conditional concatenation can double the number of tuple alternatives at each step.
 const MAX_TUPLE_ADDITION_ALTERNATIVES: usize = 32;
 /// Repeated doubling (`x = x + x`) can grow a single tuple without introducing any union.
@@ -105,14 +158,23 @@ impl<'db> BinaryInferenceState<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         union: UnionType<'db>,
+        bound: Option<LiteralResultBound>,
         mut transform: impl FnMut(Type<'db>, &mut Self) -> Result<Type<'db>, E>,
     ) -> Result<Type<'db>, E> {
         let mut result = UnionBuilder::new(db, env);
         let mut tuple_alternatives = 0;
         for element in union.elements(db) {
             let mapped = transform(*element, self)?;
-            tuple_alternatives += Self::tuple_alternative_count(db, mapped);
             result.add_in_place(mapped);
+            if let Some(bound) = bound {
+                // Many pairs can produce the same literal. Only stop once the builder
+                // covers every remaining result. None of these results can be tuples.
+                if result.covers_literal_group(bound.class, bound.inner_len) {
+                    break;
+                }
+                continue;
+            }
+            tuple_alternatives += Self::tuple_alternative_count(db, mapped);
             // This count can include redundant alternatives. Rebuild only when widening
             // might be needed, so unrelated custom-operator results accumulate normally.
             if self.used_tuple_addition && tuple_alternatives >= MAX_TUPLE_ADDITION_ALTERNATIVES {
@@ -521,30 +583,42 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 unreachable!("semantic operation on an unbound recursive variable")
             }
             (Type::Union(lhs_union), rhs, _) => state
-                .try_map_union(db, env, lhs_union, |lhs_element, state| {
-                    self.infer_binary_expression_type_impl(
-                        node,
-                        lhs_element,
-                        rhs,
-                        op,
-                        visitor,
-                        state,
-                    )
-                    .ok_or(())
-                })
+                .try_map_union(
+                    db,
+                    env,
+                    lhs_union,
+                    LiteralResultBound::new(db, op, lhs_union, rhs),
+                    |lhs_element, state| {
+                        self.infer_binary_expression_type_impl(
+                            node,
+                            lhs_element,
+                            rhs,
+                            op,
+                            visitor,
+                            state,
+                        )
+                        .ok_or(())
+                    },
+                )
                 .ok(),
             (lhs, Type::Union(rhs_union), _) => state
-                .try_map_union(db, env, rhs_union, |rhs_element, state| {
-                    self.infer_binary_expression_type_impl(
-                        node,
-                        lhs,
-                        rhs_element,
-                        op,
-                        visitor,
-                        state,
-                    )
-                    .ok_or(())
-                })
+                .try_map_union(
+                    db,
+                    env,
+                    rhs_union,
+                    LiteralResultBound::new(db, op, rhs_union, lhs),
+                    |rhs_element, state| {
+                        self.infer_binary_expression_type_impl(
+                            node,
+                            lhs,
+                            rhs_element,
+                            op,
+                            visitor,
+                            state,
+                        )
+                        .ok_or(())
+                    },
+                )
                 .ok(),
 
             (Type::Recursive(recursive), rhs, _) => {

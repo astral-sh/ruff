@@ -879,6 +879,22 @@ impl<'db> UnionBuilder<'db> {
         self.elements.is_empty()
     }
 
+    /// Whether adding a separately built union of up to `count` literals of this class
+    /// would leave the result unchanged.
+    pub(in crate::types) fn covers_literal_group(&self, class: KnownClass, count: usize) -> bool {
+        match self.elements.as_slice() {
+            [UnionElement::Type(Type::NominalInstance(instance))] => {
+                instance.has_known_class(self.db, class)
+            }
+            // A long concatenation can produce `LiteralString`. It covers all string literals,
+            // but a large enough group can widen to plain `str` before we add it here.
+            [UnionElement::Type(ty)] if *ty == Type::literal_string() => {
+                class == KnownClass::Str && count <= self.literal_limit()
+            }
+            _ => false,
+        }
+    }
+
     /// Collapse the union to a single type: `object`.
     fn collapse_to_object(&mut self) {
         self.checks = None;
