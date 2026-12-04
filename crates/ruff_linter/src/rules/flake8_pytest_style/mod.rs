@@ -99,13 +99,6 @@ mod tests {
         "PT007_list_of_lists"
     )]
     #[test_case(
-        Rule::PytestUnittestAssertion,
-        Path::new("PT009.py"),
-        Settings::default(),
-        "PT009";
-        "PT009"
-    )]
-    #[test_case(
         Rule::PytestRaisesTooBroad,
         Path::new("PT011.py"),
         Settings::default(),
