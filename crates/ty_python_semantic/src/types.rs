@@ -3465,6 +3465,19 @@ impl<'db> Type<'db> {
         matches!(self, Type::FunctionLiteral(..))
     }
 
+    /// Returns the function decorated with `@dataclass_transform` and its dataclass defaults.
+    fn dataclass_transformer_function(
+        self,
+        db: &'db dyn Db,
+    ) -> Option<(FunctionType<'db>, DataclassParams<'db>)> {
+        let function = match self {
+            Type::FunctionLiteral(function) => function,
+            Type::BoundMethod(method) => method.function(db)?,
+            _ => return None,
+        };
+        Some((function, function.dataclass_params(db)?))
+    }
+
     fn as_string_literal(self) -> Option<StringLiteralType<'db>> {
         match self {
             Type::LiteralValue(literal) => literal.as_string(),
