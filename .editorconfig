@@ -21,3 +21,6 @@ max_line_length = 100
 
 [crates/ruff_linter/resources/test/fixtures/pygrep_hooks/PGH004_1.py]
 insert_final_newline = false
+
+[crates/ruff_linter/resources/test/fixtures/flake8_simplify/SIM108.py]
+trim_trailing_whitespace = false
