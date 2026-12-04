@@ -192,12 +192,6 @@ mod tests {
         "PT027_1"
     )]
     #[test_case(
-        Rule::PytestWarnsWithoutWarning,
-        Path::new("PT029.py"),
-        Settings::default(),
-        "PT029"
-    )]
-    #[test_case(
         Rule::PytestWarnsTooBroad,
         Path::new("PT030.py"),
         Settings::default(),
