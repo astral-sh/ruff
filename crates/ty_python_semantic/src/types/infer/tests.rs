@@ -468,6 +468,9 @@ fn concatenated_bytes_literal_size_limit() -> anyhow::Result<()> {
             assert_type(len(value), Literal[{limit}])
             value += b"x"
             assert_type(value, bytes)
+
+            def concatenate(left: Literal[b"{prefix}", b"a"], right: Literal[b"xx", b"y"]):
+                assert_type(left + right, bytes)
             "#,
         prefix = "x".repeat(limit - 1),
     );
@@ -483,10 +486,13 @@ fn truncated_string_literals_become_literal_string() -> anyhow::Result<()> {
     let mut db = setup_db();
     let content = format!(
         r#"
-            from typing_extensions import LiteralString, assert_type
+            from typing_extensions import Literal, LiteralString, assert_type
 
             assert_type("{y}", LiteralString)
             assert_type("a" + "{z}", LiteralString)
+
+            def concatenate(left: Literal["{z}", "a"], right: Literal["x", "y"]):
+                assert_type(left + right, LiteralString)
             "#,
         y = "a".repeat(TypeInferenceBuilder::MAX_STRING_LITERAL_SIZE + 1),
         z = "a".repeat(TypeInferenceBuilder::MAX_STRING_LITERAL_SIZE),
