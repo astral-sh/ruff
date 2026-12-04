@@ -1494,7 +1494,7 @@ fn first_public_binding<'db>(db: &'db TestDb, file: File, name: &str) -> Definit
 }
 
 #[test]
-fn mro_ancestors_do_not_force_type_parameter_defaults() -> anyhow::Result<()> {
+fn implicit_bases_do_not_force_type_parameter_defaults() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_dedented(
         "/src/main.py",

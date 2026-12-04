@@ -9,7 +9,8 @@ use crate::types::class::{DynamicClassLiteral, DynamicEnumLiteral};
 use crate::types::class_base::ClassBase;
 use crate::types::generics::Specialization;
 use crate::types::{
-    ClassLiteral, ClassType, KnownInstanceType, SpecialFormType, StaticClassLiteral, Type,
+    ClassLiteral, ClassType, KnownClass, KnownInstanceType, SpecialFormType, StaticClassLiteral,
+    Type,
 };
 
 use itertools::{Either, Itertools};
@@ -89,21 +90,17 @@ impl<'db> Mro<'db> {
         }
 
         let env = &ProgramEnvironment::from_scope(class_literal.body_scope(db));
-        // C3 compares classes by identity, and the iterator supplies the class itself.
-        // Resolving its type parameter defaults here can recursively request the same MRO.
-        let class = class_literal.apply_specialization(db, |context| {
-            specialization.unwrap_or_else(|| context.identity_specialization(db))
-        });
 
-        match original_bases {
-            // `builtins.object` is the special case:
-            // the only class in Python that has an MRO with length <2
-            [] if class.is_object(db) => Ok(Box::new([])),
+        // We can determine the implicit bases without specializing the class. Resolving
+        // a type parameter default here can recursively request the same MRO.
+        if original_bases.is_empty() {
+            // Only `builtins.object` has no ancestors.
+            if class_literal.is_known(db, KnownClass::Object) {
+                return Ok(Box::new([]));
+            }
 
-            // All other classes in Python have an MRO with length >=2.
-            // Even if a class has no explicit base classes,
-            // it will implicitly inherit from `object` at runtime;
-            // `object` will appear in the class's `__bases__` list and `__mro__`:
+            // Even if a class has no explicit base classes, it implicitly inherits from
+            // `object` at runtime.
             //
             // ```pycon
             // >>> class Foo: ...
@@ -113,15 +110,16 @@ impl<'db> Mro<'db> {
             // >>> Foo.__mro__
             // (<class '__main__.Foo'>, <class 'object'>)
             // ```
-            [] => {
-                // e.g. `class Foo[T]: ...` implicitly has `Generic` inserted into its bases
-                if class.has_pep_695_type_params(db) {
-                    Ok(Box::new([ClassBase::Generic, ClassBase::object(db, env)]))
-                } else {
-                    Ok(Box::new([ClassBase::object(db, env)]))
-                }
+            //
+            // A class such as `class Foo[T]: ...` also implicitly inherits from `Generic`.
+            if class_literal.has_pep_695_type_params(db) {
+                return Ok(Box::new([ClassBase::Generic, ClassBase::object(db, env)]));
             }
+            return Ok(Box::new([ClassBase::object(db, env)]));
+        }
 
+        let class = class_literal.apply_optional_specialization(db, specialization);
+        match original_bases {
             // Fast path for a class that has only a single explicit base.
             //
             // This *could* theoretically be handled by the final branch below,
@@ -208,8 +206,7 @@ impl<'db> Mro<'db> {
                     maybe_add_generic(&mut resolved_bases, original_bases, &[]);
                 }
 
-                let self_base = ClassBase::Class(class);
-                let mut seqs = vec![vec![self_base]];
+                let mut seqs = vec![vec![ClassBase::Class(class)]];
                 for base in &resolved_bases {
                     if base.has_cyclic_mro(db) {
                         return Err(StaticMroErrorKind::InheritanceCycle.into_mro_error(db, env));
@@ -227,7 +224,7 @@ impl<'db> Mro<'db> {
                 };
                 if one_parent_order {
                     let mut seen = FxHashSet::default();
-                    seen.insert(self_base.mro_identity(db));
+                    seen.insert(ClassBase::Class(class).mro_identity(db));
                     if seqs[1]
                         .iter()
                         .all(|base| seen.insert(base.mro_identity(db)))
@@ -239,16 +236,7 @@ impl<'db> Mro<'db> {
                 // supply each base with the specialization used for member lookup.
                 seqs.push(resolved_bases.clone());
 
-                if let Some(mut mro) = c3_merge(db, seqs) {
-                    // A cycle through a dynamic base can put the class after the first
-                    // entry. Its specialization is then visible to member lookup.
-                    if mro[0] != self_base
-                        && let Some(entry) = mro.0.iter_mut().find(|base| **base == self_base)
-                    {
-                        *entry = ClassBase::Class(
-                            class_literal.apply_optional_specialization(db, specialization),
-                        );
-                    }
+                if let Some(mro) = c3_merge(db, seqs) {
                     return Ok(mro.0.into_vec().into_iter().skip(1).collect());
                 }
 
