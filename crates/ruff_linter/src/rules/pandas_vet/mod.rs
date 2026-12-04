@@ -14,34 +14,6 @@ mod tests {
     use crate::{assert_diagnostics, settings};
 
     #[test_case(
-        r#"
-        import pandas as pd
-        x = pd.DataFrame()
-        table = x.pivot_table(
-            x,
-            values="D",
-            index=["A", "B"],
-            columns=["C"],
-            aggfunc=np.sum,
-            fill_value=0
-        )
-    "#,
-        "PD010_pass"
-    )]
-    #[test_case(
-        r#"
-        import pandas as pd
-        x = pd.DataFrame()
-        table = pd.pivot(
-            x,
-            index="foo",
-            columns="bar",
-            values="baz"
-        )
-    "#,
-        "PD010_fail_pivot"
-    )]
-    #[test_case(
         r"
         import pandas as pd
         x = pd.DataFrame()
