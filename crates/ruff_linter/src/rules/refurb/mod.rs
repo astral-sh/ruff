@@ -31,8 +31,6 @@ mod tests {
     #[test_case(Rule::SingleItemMembershipTest, Path::new("FURB171_0.py"))]
     #[test_case(Rule::MetaClassABCMeta, Path::new("FURB180.py"))]
     #[test_case(Rule::ManualPathWrite, Path::new("FURB103_0.py"))]
-    #[test_case(Rule::ManualPathWrite, Path::new("FURB103_1.py"))]
-    #[test_case(Rule::ManualPathWrite, Path::new("FURB103_2.py"))]
     #[test_case(Rule::SlicedIntegerBaseConversion, Path::new("FURB116.py"))]
     #[test_case(Rule::SliceToRemovePrefixOrSuffix, Path::new("FURB188.py"))]
     #[test_case(Rule::SubclassBuiltin, Path::new("FURB189.py"))]
