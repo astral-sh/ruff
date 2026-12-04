@@ -2310,11 +2310,18 @@ impl PendingReachability {
         narrowing: &mut NarrowingConstraintsBuilder,
     ) -> ScopedNarrowingConstraint {
         let constraint = self.apply_narrowing_between(start, fork, input, narrowing);
-        self.constraints[start].narrowing_prefix = Some(NarrowingPrefix {
-            fork,
-            input,
-            constraint,
-        });
+        let prefix = &mut self.constraints[start].narrowing_prefix;
+        // Many bindings can share the unconstrained prefix. If narrowed and
+        // unconstrained bindings alternate, evicting it repeats the walk at every fork.
+        if input == ScopedNarrowingConstraint::ALWAYS_TRUE
+            || prefix.is_none_or(|cached| cached.input != ScopedNarrowingConstraint::ALWAYS_TRUE)
+        {
+            *prefix = Some(NarrowingPrefix {
+                fork,
+                input,
+                constraint,
+            });
+        }
         constraint
     }
 
@@ -4308,6 +4315,33 @@ impl<'db> UseDefMapBuilder<'db> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narrowed_input_preserves_the_unconstrained_prefix() {
+        let mut pending = PendingReachability::default();
+        let mut narrowing = NarrowingConstraintsBuilder::default();
+        let root = pending.current;
+        let always = ScopedReachabilityConstraintId::ALWAYS_TRUE;
+        let input = narrowing.add_atom(ScopedPredicateId::new(0));
+        let gate = narrowing.add_atom(ScopedPredicateId::new(1));
+        pending.push(always, gate, always);
+        let fork = pending.current;
+
+        let unconstrained = ScopedNarrowingConstraint::ALWAYS_TRUE;
+        pending.narrowing_at_fork(root, fork, input, &mut narrowing);
+        assert_eq!(
+            pending.narrowing_at_fork(root, fork, unconstrained, &mut narrowing),
+            gate
+        );
+        assert_eq!(
+            pending.narrowing_at_fork(root, fork, input, &mut narrowing),
+            narrowing.add_and_constraint(input, gate)
+        );
+        assert_eq!(
+            pending.constraints[root].narrowing_prefix.unwrap().input,
+            unconstrained
+        );
+    }
 
     #[test]
     fn cached_narrowing_preserves_the_input_and_gate_order_at_the_limit() {
