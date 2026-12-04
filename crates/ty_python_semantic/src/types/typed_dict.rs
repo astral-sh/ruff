@@ -545,10 +545,11 @@ impl<'db> TypedDictType<'db> {
 
     pub(crate) fn items(self, db: &'db dyn Db) -> &'db TypedDictSchema<'db> {
         // Field annotations can recursively inspect this schema while the class fields are still
-        // being collected, e.g. through `typing.Self` in a `TypedDict` field.
+        // being collected, e.g. through `typing.Self` in a `TypedDict` field. As in
+        // `fields_inner`, keep the provisional schema if this query becomes a cycle head.
         #[salsa::tracked(
             returns(ref),
-            cycle_initial=|_, _, _, _| TypedDictSchema::default(),
+            cycle_initial=|_, _, previous: Option<&_>, _| previous.cloned().unwrap_or_default(),
             heap_size=ruff_memory_usage::heap_size
         )]
         fn class_based_items<'db>(db: &'db dyn Db, class: ClassType<'db>) -> TypedDictSchema<'db> {
@@ -1444,7 +1445,7 @@ impl<'db> VarianceInferable<'db> for TypedDictType<'db> {
 
 #[salsa::tracked(
     returns(ref),
-    cycle_initial = |_, _, _, _|TypedDictSchema::default(),
+    cycle_initial = |_, _, previous: Option<&_>, _| previous.cloned().unwrap_or_default(),
     heap_size = ruff_memory_usage::heap_size
 )]
 pub(super) fn deferred_functional_typed_dict_schema<'db>(
