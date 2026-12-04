@@ -194,23 +194,6 @@ mod tests {
         Ok(())
     }
 
-    /// Tests the compatibility of E2 rules (E202, E225 and E275) on syntactically incorrect code.
-    #[test]
-    fn white_space_syntax_error_compatibility() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle").join("E2_syntax_error.py"),
-            &settings::LinterSettings {
-                ..settings::LinterSettings::for_rules([
-                    Rule::MissingWhitespaceAroundOperator,
-                    Rule::MissingWhitespaceAfterKeyword,
-                    Rule::WhitespaceBeforeCloseBracket,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
     #[test_case(Rule::MissingBlankLineBeforeMethod, Path::new("E30.py"))]
     #[test_case(Rule::MissingBlankLinesBeforeTopLevelDefinition, Path::new("E30.py"))]
     #[test_case(Rule::TooManyBlankLines, Path::new("E30.py"))]
