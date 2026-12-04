@@ -116,7 +116,7 @@ impl<'db> SemanticModel<'db> {
 
         if index.visible_ancestor_scopes(scope).any(|(scope, _)| {
             index
-                .place_table(scope)
+                .place_table(self.db, scope)
                 .symbol_by_name(name)
                 .is_some_and(|symbol| symbol.is_bound() || symbol.is_declared())
         }) {
@@ -453,7 +453,7 @@ impl<'db> SemanticModel<'db> {
         // Require an expression use ID to exclude plain stores. Names in parsed string annotations
         // have no use IDs, so check them after inference instead.
         if self.in_string_annotation_expr.is_none() {
-            index.try_expression_use_id(expression)?;
+            index.try_expression_use_id(self.db, expression)?;
         }
 
         let env = self.program_environment();
@@ -828,7 +828,7 @@ impl<'db> SemanticModel<'db> {
         let Some(scope) = index.try_expression_scope_id(receiver) else {
             return Vec::new();
         };
-        let Some(use_id) = index.try_expression_use_id(receiver.into()) else {
+        let Some(use_id) = index.try_expression_use_id(self.db, receiver.into()) else {
             return Vec::new();
         };
         DefinitionResolution::from_bindings(
@@ -856,7 +856,7 @@ impl<'db> SemanticModel<'db> {
             }
             DefinitionKind::StarImport(import) => {
                 let Some(symbol) = semantic_index(self.db, file)
-                    .place_table(definition.file_scope(self.db))
+                    .place_table(self.db, definition.file_scope(self.db))
                     .place(definition.place(self.db))
                     .as_symbol()
                 else {
@@ -876,7 +876,10 @@ impl<'db> SemanticModel<'db> {
         };
         let target_file = ProgramFile::new(self.db, target_file, env.program(self.db));
         let index = semantic_index(self.db, target_file);
-        let Some(id) = index.place_table(FileScopeId::global()).symbol_id(name) else {
+        let Some(id) = index
+            .place_table(self.db, FileScopeId::global())
+            .symbol_id(name)
+        else {
             return;
         };
         let resolution = DefinitionResolution::from_bindings(

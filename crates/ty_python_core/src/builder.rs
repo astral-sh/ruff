@@ -73,7 +73,7 @@ use crate::use_def::{
     ScopedEnclosingSnapshotId, StubParameter, StubParameters, UseDefMapBuilder, UseDefMaps,
 };
 use crate::{
-    AncestorsIter, EvaluationMode, LoopHeader, LoopHeaderId, NarrowingAliasPredicate,
+    AncestorsIter, EvaluationMode, LoopHeader, LoopHeaderId, NarrowingAliasPredicate, NodeData,
     PossiblyNarrowedPlaces, SemanticIndex,
 };
 use crate::{Db, Statement, StatementNodeKey};
@@ -244,6 +244,51 @@ impl ConditionFlowSnapshot {
     }
 }
 
+struct NodeDataBuilder<'db> {
+    ast_ids: AstIdsBuilder<'db>,
+    expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
+    unpacks_by_target: FxHashMap<ExpressionNodeKey, Unpack<'db>>,
+    statements_by_node: FxHashMap<StatementNodeKey, Statement<'db>>,
+    // A map from a constraining use of a collection initializer to its definition.
+    collections_by_use: FxHashMap<ExpressionNodeKey, Definition<'db>>,
+    // A map from a collection initializer definition to statements containing a constraining use.
+    uses_by_collection: FxHashMap<Definition<'db>, Vec<(Statement<'db>, ExpressionNodeKey)>>,
+    /// Alias metadata for predicate leaf names in the current file.
+    alias_predicates: FxHashMap<ExpressionNodeKey, NarrowingAliasPredicate<'db>>,
+}
+
+impl<'db> NodeDataBuilder<'db> {
+    fn new(ast_ids: AstIdsBuilder<'db>) -> Self {
+        Self {
+            ast_ids,
+            expressions_by_node: FxHashMap::default(),
+            unpacks_by_target: FxHashMap::default(),
+            statements_by_node: FxHashMap::default(),
+            collections_by_use: FxHashMap::default(),
+            uses_by_collection: FxHashMap::default(),
+            alias_predicates: FxHashMap::default(),
+        }
+    }
+
+    fn finish(self) -> NodeData<'db> {
+        let uses_by_collection = FrozenMap::from_entries(
+            self.uses_by_collection
+                .into_iter()
+                .map(|(definition, uses)| (definition, uses.into_boxed_slice()))
+                .collect(),
+        );
+        NodeData {
+            ast_ids: self.ast_ids.finish(),
+            expressions_by_node: self.expressions_by_node,
+            unpacks_by_target: FrozenMap::from(self.unpacks_by_target),
+            statements_by_node: self.statements_by_node,
+            collections_by_use: FrozenMap::from(self.collections_by_use),
+            uses_by_collection,
+            narrowing_alias_predicates: FrozenMap::from(self.alias_predicates),
+        }
+    }
+}
+
 pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     // Builder state
     db: &'db dyn Db,
@@ -286,25 +331,18 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     in_try_statement: bool,
 
     // Semantic Index fields
+    nodes: NodeDataBuilder<'db>,
     scopes: IndexVec<FileScopeId, Scope>,
     scope_ids_by_scope: IndexVec<FileScopeId, ScopeId<'db>>,
     place_tables: IndexVec<FileScopeId, PlaceTableBuilder>,
-    ast_ids: AstIdsBuilder<'db>,
     deferred_parameters: Vec<(DefinitionNodeKey, (FileScopeId, u32))>,
     use_def_maps: UseDefMaps<'db>,
     scopes_by_node: FxHashMap<NodeWithScopeKey, FileScopeId>,
-    expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
-    unpacks_by_target: FxHashMap<ExpressionNodeKey, Unpack<'db>>,
     condition_flow_snapshots_by_node: FxHashMap<ExpressionNodeKey, ConditionFlowSnapshots>,
-    statements_by_node: FxHashMap<StatementNodeKey, Statement<'db>>,
     imported_modules: FxHashSet<ModuleName>,
     seen_submodule_imports: FxHashSet<String>,
     // A map from a lambda expression to its enclosing statement.
     enclosing_lambda_statements: FxHashMap<ExpressionNodeKey, Statement<'db>>,
-    // A map from a constraining use of a collection initializer to its definition.
-    collections_by_use: FxHashMap<ExpressionNodeKey, Definition<'db>>,
-    // A map from a collection initializer definition to statements containing a constraining use.
-    uses_by_collection: FxHashMap<Definition<'db>, Vec<(Statement<'db>, ExpressionNodeKey)>>,
     /// Hashset of all [`FileScopeId`]s that correspond to [generator functions].
     ///
     /// [generator functions]: https://docs.python.org/3/glossary.html#term-generator
@@ -323,9 +361,6 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     /// Maps alias variable names to their narrowing expressions (same-scope only).
     /// TODO: cross-scope alias narrowing support
     narrowing_aliases: NarrowingAliases<'ast>,
-
-    /// Alias metadata for predicate leaf names in the current file.
-    alias_predicates: FxHashMap<ExpressionNodeKey, NarrowingAliasPredicate<'db>>,
 }
 
 impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
@@ -353,19 +388,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
             scopes: IndexVec::new(),
             place_tables: IndexVec::new(),
-            ast_ids: AstIdsBuilder::with_node_count(module_ref.node_count()),
+            nodes: NodeDataBuilder::new(AstIdsBuilder::with_node_count(module_ref.node_count())),
             deferred_parameters: Vec::new(),
             scope_ids_by_scope: IndexVec::new(),
             use_def_maps: UseDefMaps::default(),
 
             scopes_by_node: FxHashMap::default(),
-            expressions_by_node: FxHashMap::default(),
-            unpacks_by_target: FxHashMap::default(),
             condition_flow_snapshots_by_node: FxHashMap::default(),
-            statements_by_node: FxHashMap::default(),
             enclosing_lambda_statements: FxHashMap::default(),
-            collections_by_use: FxHashMap::default(),
-            uses_by_collection: FxHashMap::default(),
 
             seen_submodule_imports: FxHashSet::default(),
             imported_modules: FxHashSet::default(),
@@ -385,7 +415,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             in_try_statement: false,
             semantic_syntax_errors: RefCell::default(),
             narrowing_aliases: NarrowingAliases::default(),
-            alias_predicates: FxHashMap::default(),
         };
 
         builder.push_scope_with_parent(NodeWithScopeRef::Module, None);
@@ -421,6 +450,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
     fn expect_single_definition(&self, key: impl Into<DefinitionNodeKey>) -> Definition<'db> {
         *self
+            .nodes
             .ast_ids
             .definition(key.into())
             .expect("missing definition")
@@ -1147,6 +1177,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         collection_use: &ast::Expr,
     ) -> Option<Definition<'db>> {
         let use_id = self
+            .nodes
             .ast_ids
             .try_scoped_use(self.current_scope(), collection_use)?;
         let definition = self.unannotated_collection_initializer_binding(use_id)?;
@@ -1299,6 +1330,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 return;
             };
             if self
+                .nodes
                 .ast_ids
                 .try_scoped_use(self.current_scope(), leaf)
                 .is_none()
@@ -1331,7 +1363,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 None,
                 ExpressionKind::Normal,
             );
-            self.alias_predicates.insert(
+            self.nodes.alias_predicates.insert(
                 ExpressionNodeKey::from(leaf),
                 NarrowingAliasPredicate {
                     expression: aliased_expression,
@@ -1345,7 +1377,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     fn add_alias_narrowed_places(&self, expr: &ast::Expr, places: &mut PossiblyNarrowedPlaces) {
         Self::walk_narrowing_alias_predicate(expr, &mut |leaf| {
             let key = ExpressionNodeKey::from(leaf);
-            if let Some(alias_predicate) = self.alias_predicates.get(&key) {
+            if let Some(alias_predicate) = self.nodes.alias_predicates.get(&key) {
                 let aliased_node = alias_predicate
                     .expression
                     .node_ref(self.db)
@@ -1459,7 +1491,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         }
         let scope = self.current_scope();
         let use_id = self.use_def_maps[scope].record_use(place_id);
-        self.ast_ids.record_place_use(expr, scope, use_id, place_id);
+        self.nodes
+            .ast_ids
+            .record_place_use(expr, scope, use_id, place_id);
         use_id
     }
 
@@ -1588,11 +1622,13 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             // Loop headers are retrieved through the loop token.
             DefinitionNodeRef::LoopHeader(_) => {}
             DefinitionNodeRef::ImportStar(_) => {
-                self.ast_ids
+                self.nodes
+                    .ast_ids
                     .record_star_import_definition(node.key(), definition);
             }
             _ => {
                 let previous = self
+                    .nodes
                     .ast_ids
                     .record_single_definition(node.key(), definition);
                 debug_assert!(
@@ -2924,7 +2960,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         match pattern {
             ast::Pattern::MatchAs(pattern) => {
                 if let Some(name) = &pattern.name
-                    && let Some(definition) = self.ast_ids.definition(name.into())
+                    && let Some(definition) = self.nodes.ast_ids.definition(name.into())
                 {
                     let use_def = self.current_use_def_map();
                     bindings.extend(use_def.symbol_binding_definition_ids(symbol).filter(
@@ -3002,7 +3038,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             assigned_to.map(|assigned_to| AstNodeRef::new(self.module, assigned_to)),
             expression_kind,
         );
-        self.expressions_by_node
+        self.nodes
+            .expressions_by_node
             .insert(expression_node.into(), expression);
         expression
     }
@@ -3050,7 +3087,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             ))
         };
 
-        self.statements_by_node
+        self.nodes
+            .statements_by_node
             .insert(statement_node.into(), statement);
 
         statement
@@ -3083,7 +3121,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         ..
                     }) => (name, &None, default),
                 };
-                self.ast_ids.record_expression(name, self.current_scope());
+                self.nodes
+                    .ast_ids
+                    .record_expression(name, self.current_scope());
                 let symbol = self.add_symbol(name.id.clone());
                 // TODO create Definition for PEP 695 typevars
                 // note that the "bound" on the typevar is a totally different thing than whether
@@ -3392,7 +3432,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     AstNodeRef::new(self.module, target),
                     UnpackValue::new(unpackable.kind(), value),
                 );
-                self.unpacks_by_target.insert(target.into(), unpack);
+                self.nodes.unpacks_by_target.insert(target.into(), unpack);
                 Some(unpackable.as_current_assignment(Some(unpack)))
             }
             ast::Expr::Name(_)
@@ -3424,19 +3464,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
         assert_eq!(&self.current_assignments, &[]);
 
-        let ast_ids = self.ast_ids.finish();
-
         let mut semantic_syntax_errors = self.semantic_syntax_errors.into_inner();
         semantic_syntax_errors.shrink_to_fit();
         // Node indices follow source order, while semantic visitation may not.
         self.annotations.sort_unstable();
-        let uses_by_collection = FrozenMap::from_entries(
-            self.uses_by_collection
-                .into_iter()
-                .map(|(definition, uses)| (definition, uses.into_boxed_slice()))
-                .collect(),
-        );
-
         let mut interned_place_tables: FxHashMap<u64, SmallVec<[Arc<PlaceTable>; 1]>> =
             FxHashMap::default();
         let place_tables = self
@@ -3468,20 +3499,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .collect();
 
         SemanticIndex {
+            nodes: self.nodes.finish(),
             deferred_parameters: FrozenMap::from_entries(self.deferred_parameters),
             place_tables,
             scopes: self.scopes.into(),
             prefetching_completed: AtomicBool::new(false),
-            expressions_by_node: self.expressions_by_node,
-            unpacks_by_target: FrozenMap::from(self.unpacks_by_target),
-            statements_by_node: self.statements_by_node,
             scope_ids_by_scope: self.scope_ids_by_scope.into(),
-            ast_ids,
             scopes_by_node: self.scopes_by_node,
             use_def_maps: self.use_def_maps.finish(),
             enclosing_lambda_statements: FrozenMap::from(self.enclosing_lambda_statements),
-            collections_by_use: FrozenMap::from(self.collections_by_use),
-            uses_by_collection,
             imported_modules: FrozenSet::from(self.imported_modules),
             has_future_annotations: self.has_future_annotations,
             enclosing_snapshots,
@@ -3489,7 +3515,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             generator_functions: FrozenSet::from(self.generator_functions),
             async_comprehensions: FrozenSet::from(self.async_comprehensions),
             annotations: self.annotations.into_boxed_slice(),
-            narrowing_alias_predicates: FrozenMap::from(self.alias_predicates),
         }
     }
 
@@ -3515,7 +3540,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             expr,
             ast::Expr::Name(_) | ast::Expr::Attribute(_) | ast::Expr::Subscript(_)
         ) {
-            self.ast_ids.record_expression(expr, self.current_scope());
+            self.nodes
+                .ast_ids
+                .record_expression(expr, self.current_scope());
         }
 
         match expr {
@@ -3538,7 +3565,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     // Names have no children. Borrow the AST name and clone it only when it
                     // becomes a new symbol in this scope.
                     if !access.is_use() {
-                        self.ast_ids.record_expression(expr, self.current_scope());
+                        self.nodes
+                            .ast_ids
+                            .record_expression(expr, self.current_scope());
                     }
                     let can_raise = self.name_access_can_raise(name, access);
                     self.record_exception_checkpoint_if(can_raise);
@@ -3583,7 +3612,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     // must exist before we register the parent/member associations.
                     walk_expr(self, expr);
                     if place.is_none() || !access.is_use() {
-                        self.ast_ids.record_expression(expr, self.current_scope());
+                        self.nodes
+                            .ast_ids
+                            .record_expression(expr, self.current_scope());
                     }
                     self.record_exception_checkpoint();
                     let Some(place) = place else { return };
@@ -4047,7 +4078,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 // done on the `Identifier` node as opposed to `ExprName` because that's what the
                 // AST uses.
                 let use_id = self.current_use_def_map_mut().record_use(symbol.into());
-                self.ast_ids.record_other_use(name, use_id);
+                self.nodes.ast_ids.record_other_use(name, use_id);
 
                 self.add_definition(symbol.into(), function_def);
                 self.mark_symbol_used(symbol);
@@ -4118,7 +4149,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     }
 
                     let (symbol_name, is_reexported) = if let Some(asname) = &alias.asname {
-                        self.ast_ids.record_expression(asname, self.current_scope());
+                        self.nodes
+                            .ast_ids
+                            .record_expression(asname, self.current_scope());
                         (asname.id.clone(), asname.id == alias.name.id)
                     } else {
                         (Name::new(alias.name.id.split('.').next().unwrap()), false)
@@ -4218,7 +4251,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     self.record_exception_checkpoint();
 
                     if &alias.name == "*" {
-                        self.ast_ids.register_star_import(alias.into());
+                        self.nodes.ast_ids.register_star_import(alias.into());
 
                         if found_star {
                             continue;
@@ -4311,7 +4344,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     }
 
                     let (symbol_name, is_reexported) = if let Some(asname) = &alias.asname {
-                        self.ast_ids.record_expression(asname, self.current_scope());
+                        self.nodes
+                            .ast_ids
+                            .record_expression(asname, self.current_scope());
                         // It's re-exported if it's `from ... import x as x`
                         (&asname.id, asname.id == alias.name.id)
                     } else {
@@ -4794,6 +4829,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         }
                         let context_expr = &item.context_expr;
                         let expression = self
+                            .nodes
                             .expressions_by_node
                             .get(&ExpressionNodeKey::from(context_expr))
                             .copied()
@@ -4954,7 +4990,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         })?;
                         Some((
                             place,
-                            self.ast_ids
+                            self.nodes
+                                .ast_ids
                                 .try_scoped_use(self.current_scope(), expression),
                         ))
                     })
@@ -4981,7 +5018,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     .and_then(|place| self.current_place_table().place_id((&place).into()));
                 let places = self.current_place_table();
                 let scope = self.current_scope();
-                let ast_ids = &self.ast_ids;
+                let ast_ids = &self.nodes.ast_ids;
                 let mut sequence_subject_targets =
                     SmallVec::<[(ScopedPlaceId, ScopedUseId, ExpressionNodeKey); 2]>::new();
                 let mut subject_elements: Vec<&ast::Expr> = match subject.as_ref() {
@@ -5346,7 +5383,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 names,
             }) => {
                 for name in names {
-                    self.ast_ids.record_expression(name, self.current_scope());
+                    self.nodes
+                        .ast_ids
+                        .record_expression(name, self.current_scope());
                     let symbol_id = self.add_symbol(name.id.clone());
                     let symbol = self.current_place_table().symbol(symbol_id);
                     // Check whether the variable has already been accessed in this scope.
@@ -5400,7 +5439,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 names,
             }) => {
                 for name in names {
-                    self.ast_ids.record_expression(name, self.current_scope());
+                    self.nodes
+                        .ast_ids
+                        .record_expression(name, self.current_scope());
                     let symbol_id = self.add_symbol(name.id.clone());
                     let symbol = self.current_place_table().symbol(symbol_id);
                     // Check whether the variable has already been accessed in this scope.
@@ -5582,7 +5623,7 @@ pub(super) fn stub_parameters<'db>(
     let module = parsed_module(db, scope.python_file(db)).load(db);
     let function = scope.node(db).expect_function().node(&module);
     let table =
-        crate::semantic_index(db, scope.program_file(db)).place_table(scope.file_scope_id(db));
+        crate::semantic_index(db, scope.program_file(db)).place_table(db, scope.file_scope_id(db));
     parameter_nodes(&function.parameters)
         .map(|node| {
             let parameter = node.parameter();
@@ -5642,12 +5683,14 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
                 continue;
             }
 
-            self.uses_by_collection
+            self.nodes
+                .uses_by_collection
                 .entry(collection_def)
                 .or_default()
                 .push((standalone_statement, use_expression));
 
-            self.collections_by_use
+            self.nodes
+                .collections_by_use
                 .insert(use_expression, collection_def);
         }
     }
@@ -5690,7 +5733,7 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
 
         let use_id =
             self.use_def_maps[current_scope].record_multi_use(member_places.into_iter().flatten());
-        self.ast_ids.record_other_use(keyword, use_id);
+        self.nodes.ast_ids.record_other_use(keyword, use_id);
     }
 
     fn visit_expr(&mut self, expr: &'ast ast::Expr) {

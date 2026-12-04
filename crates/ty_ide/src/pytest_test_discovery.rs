@@ -36,7 +36,7 @@ fn discover_pytest_tests<'db>(
             continue;
         };
         let name = index
-            .place_table(binding.file_scope(db))
+            .place_table(db, binding.file_scope(db))
             .symbol(symbol)
             .name();
         let range = match binding.kind(db) {

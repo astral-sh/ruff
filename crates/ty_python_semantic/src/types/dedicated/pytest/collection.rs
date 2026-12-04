@@ -103,7 +103,7 @@ pub fn pytest_tests_in_file<'db>(
             .use_def_map(db, scope)
             .all_end_of_scope_symbol_bindings()
         {
-            let name = index.place_table(scope).symbol(symbol).name();
+            let name = index.place_table(db, scope).symbol(symbol).name();
             if !name.starts_with("test") && name != "runTest" {
                 continue;
             }

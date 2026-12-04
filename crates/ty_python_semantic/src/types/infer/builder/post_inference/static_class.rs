@@ -100,7 +100,7 @@ fn check_class_slots<'db>(
     };
 
     let scope_id = class.body_scope(db).file_scope_id(db);
-    let table = index.place_table(scope_id);
+    let table = index.place_table(db, scope_id);
     let use_def = index.use_def_map(db, scope_id);
 
     for name in slot_names {
@@ -111,6 +111,7 @@ fn check_class_slots<'db>(
         for binding in use_def.end_of_scope_symbol_bindings(symbol) {
             if let Some(definition) = binding.binding.definition()
                 && !index.is_in_type_checking_block(
+                    db,
                     scope_id,
                     definition.kind(db).full_range(context.module()),
                 )
@@ -1075,7 +1076,7 @@ pub(crate) fn check_static_class_definitions<'db>(
         if !field_order_violations.is_empty() {
             let body_scope = class.body_scope(db).file_scope_id(db);
             let use_def_map = index.use_def_map(db, body_scope);
-            let place_table = index.place_table(body_scope);
+            let place_table = index.place_table(db, body_scope);
 
             for (default_name, default_field, name, field) in field_order_violations {
                 if !own_fields.contains_key(default_name)
@@ -1171,7 +1172,7 @@ fn check_inferred_classvars<'db>(
     let env = context.program_environment();
     let body_scope = class.body_scope(db);
     let scope_id = body_scope.file_scope_id(db);
-    let table = index.place_table(scope_id);
+    let table = index.place_table(db, scope_id);
     let use_def = index.use_def_map(db, scope_id);
     for (symbol_id, bindings) in use_def.all_end_of_scope_symbol_bindings() {
         let symbol = table.symbol(symbol_id);
@@ -1302,7 +1303,7 @@ fn metaclass_namespace_members<'db>(
         let body_scope = metaclass.body_scope(db);
         let metaclass_index = semantic_index(db, body_scope.program_file(db));
         let body_scope_id = body_scope.file_scope_id(db);
-        let metaclass_table = metaclass_index.place_table(body_scope_id);
+        let metaclass_table = metaclass_index.place_table(db, body_scope_id);
         let metaclass_use_def = metaclass_index.use_def_map(db, body_scope_id);
 
         for (symbol_id, _) in metaclass_use_def.all_end_of_scope_symbol_declarations() {
@@ -1312,7 +1313,7 @@ fn metaclass_namespace_members<'db>(
         }
 
         for function_scope in attribute_scopes(db, body_scope) {
-            for member in metaclass_index.place_table(function_scope).members() {
+            for member in metaclass_index.place_table(db, function_scope).members() {
                 if let Some(name) = member.as_instance_attribute() {
                     // A method-scope member may only be declared, as in `cls.attr: int`.
                     // Only an assignment such as `cls.attr: int = 1` writes a value onto the
@@ -1360,7 +1361,7 @@ fn check_class_namespace_against_metaclass_members<'db>(
     };
 
     let scope = class.body_scope(db).file_scope_id(db);
-    let table = index.place_table(scope);
+    let table = index.place_table(db, scope);
     let use_def = index.use_def_map(db, scope);
 
     let Some(metaclass) = metaclass.to_class_type(db) else {
@@ -1568,7 +1569,7 @@ fn check_class_final_without_value<'db>(
     let body_scope = class.body_scope(db);
     let body_scope_id = body_scope.file_scope_id(db);
     let use_def = index.use_def_map(db, body_scope_id);
-    let place_table = index.place_table(body_scope_id);
+    let place_table = index.place_table(db, body_scope_id);
 
     // In dataclasses (and similar code-generated classes), Final fields without
     // defaults are initialized by the synthesized __init__. In protocols, the

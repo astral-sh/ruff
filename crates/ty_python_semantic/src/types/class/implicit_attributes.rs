@@ -71,7 +71,7 @@ impl<'db> StaticClassLiteral<'db> {
         let index = semantic_index(db, scope.program_file(db));
         ClassMemberSources {
             scope,
-            table: index.shared_place_table(scope.file_scope_id(db)),
+            table: index.shared_place_table(db, scope.file_scope_id(db)),
             implicit_names: collect_implicit_attribute_names(db, scope, true).into(),
         }
     }
@@ -235,7 +235,7 @@ impl<'db> StaticClassLiteral<'db> {
                     // In `self.SOME_CONSTANT: Final = 1`, infer the type from the right-hand side.
                     Place::bound(infer_expression_type(
                         db,
-                        index.expression(value),
+                        index.expression(db, value),
                         TypeContext::default(),
                     ))
                 } else {
@@ -387,7 +387,7 @@ fn implicit_attribute_binding_type<'db>(
                 // self.name = <value>
                 Some(infer_expression_type(
                     db,
-                    index.expression(assignment.value(&module)),
+                    index.expression(db, assignment.value(&module)),
                     TypeContext::default(),
                 ))
             }
@@ -402,7 +402,7 @@ fn implicit_attribute_binding_type<'db>(
                 // for self.name in <iterable>:
                 let iterable_ty = infer_expression_type(
                     db,
-                    index.expression(for_stmt.iterable(&module)),
+                    index.expression(db, for_stmt.iterable(&module)),
                     TypeContext::default(),
                 );
                 // TODO: Potential diagnostics resulting from the iterable are not reported.
@@ -423,7 +423,7 @@ fn implicit_attribute_binding_type<'db>(
                 // with <context_manager> as self.name:
                 let context_ty = infer_expression_type(
                     db,
-                    index.expression(with_item.context_expr(&module)),
+                    index.expression(db, with_item.context_expr(&module)),
                     TypeContext::default(),
                 );
                 Some(if with_item.is_async() {
@@ -443,7 +443,7 @@ fn implicit_attribute_binding_type<'db>(
                 // [... for self.name in <iterable>]
                 let iterable_ty = infer_expression_type(
                     db,
-                    index.expression(comprehension.iterable(&module)),
+                    index.expression(db, comprehension.iterable(&module)),
                     TypeContext::default(),
                 );
                 // TODO: Potential diagnostics resulting from the iterable are not reported.
@@ -538,7 +538,7 @@ fn collect_implicit_attribute_names<'db>(
     let mut names = Vec::new();
 
     for function_scope_id in attribute_scopes(db, class_body_scope) {
-        let table = index.place_table(function_scope_id);
+        let table = index.place_table(db, function_scope_id);
         if defined_only {
             names.extend(table.defined_instance_attribute_names().map(Name::new));
         } else {

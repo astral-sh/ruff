@@ -3916,7 +3916,7 @@ impl<'db> StaticClassLiteral<'db> {
         let attribute_names = attribute_scopes(db, self.body_scope(db))
             .flat_map(|function_scope_id| {
                 index
-                    .place_table(function_scope_id)
+                    .place_table(db, function_scope_id)
                     .members()
                     .filter_map(|member| member.as_instance_attribute())
                     .filter(|name| *name != init_name && *name != new_name)

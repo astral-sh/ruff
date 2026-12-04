@@ -10,6 +10,7 @@ use rustc_hash::FxHashSet;
 use ty_python_core::definition::{DefinitionCategory, DefinitionKind};
 use ty_python_core::place::ScopedPlaceId;
 use ty_python_core::scope::{FileScopeId, ScopeKind};
+use ty_python_core::symbol::Symbol;
 use ty_python_core::{ProgramFile, SemanticIndex, semantic_index};
 
 /// Returns `true` for definition kinds that create user-facing bindings we consider for
@@ -55,6 +56,7 @@ fn should_consider_definition(kind: &DefinitionKind<'_>) -> bool {
 /// A module-level walrus, or one declared `global` or `nonlocal` in its containing
 /// function, is not a local binding and must not receive an unused-binding diagnostic.
 fn comprehension_named_expression_is_local(
+    db: &dyn Db,
     index: &SemanticIndex<'_>,
     comprehension_scope: FileScopeId,
     name: &str,
@@ -66,11 +68,9 @@ fn comprehension_named_expression_is_local(
         .is_some_and(|(scope_id, scope)| {
             matches!(scope.kind(), ScopeKind::Function | ScopeKind::Lambda)
                 && index
-                    .place_table(scope_id)
-                    .symbol_id(name)
-                    .is_some_and(|symbol_id| {
-                        index.place_table(scope_id).symbol(symbol_id).is_local()
-                    })
+                    .place_table(db, scope_id)
+                    .symbol_by_name(name)
+                    .is_some_and(Symbol::is_local)
         })
 }
 
@@ -138,7 +138,7 @@ pub fn unused_bindings(db: &dyn Db, file: ProgramFile<'_>) -> Box<[UnusedBinding
             });
         let function_is_overload_declaration =
             function_scope_is_overload_declaration(db, index, file_scope_id);
-        let place_table = index.place_table(file_scope_id);
+        let place_table = index.place_table(db, file_scope_id);
         let use_def_map = index.use_def_map(db, file_scope_id);
         // Loop headers are synthesized before the loop body definitions they point to;
         // track used IDs as we go.
@@ -199,7 +199,7 @@ pub fn unused_bindings(db: &dyn Db, file: ProgramFile<'_>) -> Box<[UnusedBinding
             // Treat them as externally managed to avoid false positives here.
             let is_local_comprehension_named_expression = scope_kind == ScopeKind::Comprehension
                 && matches!(kind, DefinitionKind::NamedExpression(_))
-                && comprehension_named_expression_is_local(index, file_scope_id, name);
+                && comprehension_named_expression_is_local(db, index, file_scope_id, name);
             if (symbol.is_global() || symbol.is_nonlocal())
                 && !is_local_comprehension_named_expression
             {

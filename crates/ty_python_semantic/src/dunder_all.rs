@@ -179,7 +179,7 @@ impl<'db> DunderAllNamesCollector<'db> {
     /// This function panics if `expr` was not marked as a standalone expression during semantic indexing.
     fn standalone_expression_type(&self, expr: &ast::Expr) -> Type<'db> {
         let db = self.db;
-        let expression = semantic_index(db, self.file).expression(expr);
+        let expression = semantic_index(db, self.file).expression(db, expr);
         infer_expression_types(db, expression, TypeContext::default()).expression_type(expr)
     }
 

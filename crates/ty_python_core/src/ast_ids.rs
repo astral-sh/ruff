@@ -308,7 +308,7 @@ impl<'db> AstIds<'db> {
         packed_index(node, page.use_mask, page.first_use)
     }
 
-    fn scope_at(&self, node: ast::NodeIndex) -> Option<FileScopeId> {
+    pub(super) fn scope_at(&self, node: ast::NodeIndex) -> Option<FileScopeId> {
         let page_index = node.as_u32()? as usize / NODES_PER_PAGE;
         let end = self.pages.get(page_index)?.scope_count as usize;
         // A range started on an earlier page may extend across the boundary.
@@ -321,12 +321,11 @@ impl<'db> AstIds<'db> {
         (range.start <= node).then_some(range.scope)
     }
 
-    pub(super) fn expression_scope(&self, node: &impl HasTrackedScope) -> Option<FileScopeId> {
-        self.scope_at(node.node_index().load())
-    }
-
-    pub(super) fn place_use(&self, expr: ast::ExprRef<'_>) -> Option<PlaceUse> {
-        let node = ExpressionNodeKey::from(expr).index();
+    pub(super) fn place_use(
+        &self,
+        node: ast::NodeIndex,
+        expr: ast::ExprRef<'_>,
+    ) -> Option<PlaceUse> {
         let index = self.use_index(node)?;
         let ordinal = self.places_plus_one.get(index).checked_sub(1)?;
         let place = match expr {
@@ -343,19 +342,21 @@ impl<'db> AstIds<'db> {
         })
     }
 
-    fn use_id(&self, key: impl Into<ExpressionNodeKey>) -> ScopedUseId {
-        self.try_use_id(key)
-            .expect("the flow builder should have recorded this use")
-    }
-
-    pub(super) fn try_use_id(&self, key: impl Into<ExpressionNodeKey>) -> Option<ScopedUseId> {
-        self.use_index(key.into().index())
-            .map(|index| self.use_ids.get(index))
+    pub(super) fn try_use_id(&self, node: ast::NodeIndex) -> Option<ScopedUseId> {
+        self.use_index(node).map(|index| self.use_ids.get(index))
     }
 }
 
-fn ast_ids<'db>(db: &'db dyn Db, file: ProgramFile<'db>) -> &'db AstIds<'db> {
-    semantic_index(db, file).ast_ids()
+fn scoped_use_id<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+    key: impl Into<ExpressionNodeKey>,
+) -> ScopedUseId {
+    let node = key.into().index();
+    semantic_index(db, file)
+        .ast_ids_for_node(db, node)
+        .try_use_id(node)
+        .expect("the flow builder should have recorded this use")
 }
 
 /// Uniquely identifies a use of a name in a [`crate::FileScopeId`].
@@ -370,8 +371,7 @@ pub trait HasScopedUseId {
 
 impl HasScopedUseId for ast::Identifier {
     fn scoped_use_id(&self, db: &dyn Db, file: ProgramFile<'_>) -> ScopedUseId {
-        let ast_ids = ast_ids(db, file);
-        ast_ids.use_id(self)
+        scoped_use_id(db, file, self)
     }
 }
 
@@ -398,15 +398,13 @@ impl HasScopedUseId for ast::ExprSubscript {
 
 impl HasScopedUseId for ast::Keyword {
     fn scoped_use_id(&self, db: &dyn Db, file: ProgramFile<'_>) -> ScopedUseId {
-        let ast_ids = ast_ids(db, file);
-        ast_ids.use_id(self)
+        scoped_use_id(db, file, self)
     }
 }
 
 impl HasScopedUseId for ast::ExprRef<'_> {
     fn scoped_use_id(&self, db: &dyn Db, file: ProgramFile<'_>) -> ScopedUseId {
-        let ast_ids = ast_ids(db, file);
-        ast_ids.use_id(*self)
+        scoped_use_id(db, file, *self)
     }
 }
 
@@ -431,7 +429,7 @@ pub(crate) mod node_key {
     pub struct ExpressionNodeKey(NodeKey);
 
     impl ExpressionNodeKey {
-        pub(super) fn index(self) -> ast::NodeIndex {
+        pub(crate) fn index(self) -> ast::NodeIndex {
             self.0.index()
         }
     }

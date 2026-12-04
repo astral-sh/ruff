@@ -1747,7 +1747,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // Record the constraints for the object of the subscript assignment, if the object is an
         // unannotated collection initializer.
         if is_valid_assignment
-            && let Some(collection_def) = self.index.unannotated_collection_initializer(object)
+            && let Some(collection_def) = self.index.unannotated_collection_initializer(db, object)
             && let Some((class_literal, _)) = object_ty.class_specialization(db, env)
         {
             let identity_instance =

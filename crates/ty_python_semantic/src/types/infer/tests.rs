@@ -2742,7 +2742,7 @@ fn dependency_implicit_instance_attribute() -> anyhow::Result<()> {
         let x_rhs_node = &ast.syntax().body[1].as_assign_stmt().unwrap().value;
 
         let index = semantic_index(db, program_file(db, file_main));
-        index.expression(x_rhs_node.as_ref())
+        index.expression(db, x_rhs_node.as_ref())
     }
 
     let mut db = setup_db();
@@ -2840,7 +2840,7 @@ fn dependency_own_instance_member() -> anyhow::Result<()> {
         let x_rhs_node = &ast.syntax().body[1].as_assign_stmt().unwrap().value;
 
         let index = semantic_index(db, program_file(db, file_main));
-        index.expression(x_rhs_node.as_ref())
+        index.expression(db, x_rhs_node.as_ref())
     }
 
     let mut db = setup_db();
@@ -2942,7 +2942,7 @@ fn dependency_implicit_class_member() -> anyhow::Result<()> {
         let x_rhs_node = &ast.syntax().body[2].as_assign_stmt().unwrap().value;
 
         let index = semantic_index(db, program_file(db, file_main));
-        index.expression(x_rhs_node.as_ref())
+        index.expression(db, x_rhs_node.as_ref())
     }
 
     let mut db = setup_db();
@@ -3075,7 +3075,7 @@ fn call_type_doesnt_rerun_when_only_callee_changed() -> anyhow::Result<()> {
 
     let module = parsed_module(&db, program_file(&db, bar).python_file(&db)).load(&db);
     let call = &*module.syntax().body[1].as_assign_stmt().unwrap().value;
-    let foo_call = semantic_index(&db, program_file(&db, bar)).expression(call);
+    let foo_call = semantic_index(&db, program_file(&db, bar)).expression(&db, call);
 
     assert_function_query_was_run(
         &db,
@@ -3106,7 +3106,7 @@ fn call_type_doesnt_rerun_when_only_callee_changed() -> anyhow::Result<()> {
 
     let module = parsed_module(&db, program_file(&db, bar).python_file(&db)).load(&db);
     let call = &*module.syntax().body[1].as_assign_stmt().unwrap().value;
-    let foo_call = semantic_index(&db, program_file(&db, bar)).expression(call);
+    let foo_call = semantic_index(&db, program_file(&db, bar)).expression(&db, call);
 
     assert_function_query_was_not_run(
         &db,

@@ -508,7 +508,7 @@ pub(crate) fn explicit_global_symbol<'db>(
     symbol_impl(
         db,
         index.scope_id(global),
-        Some(index.place_table(global)),
+        Some(index.place_table(db, global)),
         name,
         RequiresExplicitReExport::No,
         ConsideredDefinitions::AllReachable,

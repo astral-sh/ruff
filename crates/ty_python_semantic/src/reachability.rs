@@ -2545,7 +2545,10 @@ class TargetB:
                     })
                     .collect();
                 let constraints = NarrowingConstraints::from_test_nodes(nodes);
-                let x = index.place_table(function_scope).symbol_id("x").unwrap();
+                let x = index
+                    .place_table(&db, function_scope)
+                    .symbol_id("x")
+                    .unwrap();
                 let env = db.program_environment();
                 let evaluator = use_def.narrowing_evaluator(ScopedNarrowingConstraint::ALWAYS_TRUE);
                 let mut projector = NarrowingProjector::new(

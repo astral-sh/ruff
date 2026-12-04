@@ -111,7 +111,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // Quoting a nested test identifies which part of the enclosing condition is redundant.
         let should_quote_test_expression = || {
             !matches!(test, ast::Expr::Name(_) | ast::Expr::Attribute(_))
-                || !self.index.is_boolean_test_root(test)
+                || !self.index.is_boolean_test_root(db, test)
         };
 
         let annotate_inferred_type = |diagnostic: &mut LintDiagnosticGuard| {
@@ -1507,10 +1507,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         let db = self.db();
         let env = self.program_environment();
-        let places = self.index.place_table(self.scope().file_scope_id(db));
+        let places = self.index.place_table(db, self.scope().file_scope_id(db));
 
         let predicate = Predicate {
-            node: PredicateNode::Expression(self.index.expression(test)),
+            node: PredicateNode::Expression(self.index.expression(db, test)),
             is_positive: false,
         };
 

@@ -26,7 +26,7 @@ pub(crate) fn check_final_without_value<'db>(
     }
 
     let use_def = index.use_def_map(db, file_scope_id);
-    let place_table = index.place_table(file_scope_id);
+    let place_table = index.place_table(db, file_scope_id);
     let env = context.program_environment();
 
     for (symbol_id, declarations) in use_def.all_end_of_scope_symbol_declarations() {

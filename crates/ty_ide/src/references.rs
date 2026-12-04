@@ -351,6 +351,7 @@ pub(crate) fn has_any_external_visible_definitions(
                         && definition.place(db).as_symbol().is_some_and(|symbol_id| {
                             ty_python_core::semantic_index(db, definition.program_file(db))
                                 .symbol_resolves_to_global_scope(
+                                    db,
                                     symbol_id,
                                     definition.file_scope(db),
                                 )

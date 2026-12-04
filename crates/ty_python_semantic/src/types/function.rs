@@ -509,7 +509,7 @@ impl<'db> OverloadLiteral<'db> {
         if node.decorator_list.is_empty()
             && index.scope(local_scope).kind().is_function_like()
             && index
-                .place_table(local_scope)
+                .place_table(db, local_scope)
                 .symbol_by_name(node.name.as_str())
                 .is_some_and(|symbol| symbol.is_local() && !symbol.is_reassigned())
         {
@@ -1895,8 +1895,11 @@ impl<'db> FunctionType<'db> {
         let function = scope.node(db).expect_function();
 
         // Do not perform return type inference for functions in `if TYPE_CHECKING` blocks.
-        if index.is_in_type_checking_block(scope.file_scope_id(db), function.node(&module).range())
-        {
+        if index.is_in_type_checking_block(
+            db,
+            scope.file_scope_id(db),
+            function.node(&module).range(),
+        ) {
             return Type::unknown();
         }
 

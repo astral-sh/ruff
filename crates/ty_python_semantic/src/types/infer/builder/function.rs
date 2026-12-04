@@ -170,7 +170,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // In a stub body, every symbol comes from a parameter. Repeated names can produce
         // assignment diagnostics when a later parameter rebinds an earlier one.
         if is_stub_body(&function.body)
-            && self.index.place_table(scope).symbols().len() == parameters.len()
+            && self.index.place_table(db, scope).symbols().len() == parameters.len()
         {
             for parameter in parameters.iter_non_variadic_params() {
                 self.infer_parameter_definition(parameter, None);
@@ -1799,6 +1799,7 @@ impl KnownFunction {
                 } else if builder.context.is_lint_enabled(&DISJOINT_CAST)
                     && !builder.file().is_stub(db)
                     && !builder.index.is_in_type_checking_block(
+                        db,
                         builder.scope().file_scope_id(db),
                         call_expression.range(),
                     )

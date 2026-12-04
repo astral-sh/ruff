@@ -1103,8 +1103,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 
     fn is_in_type_checking_block(&self, scope: ScopeId<'db>, node: impl Ranged) -> bool {
+        let db = self.db();
         self.index
-            .is_in_type_checking_block(scope.file_scope_id(self.db()), node.range())
+            .is_in_type_checking_block(db, scope.file_scope_id(db), node.range())
     }
 
     /// Returns whether the current scope is the body of a dataclass or dataclass-transform class.
@@ -1745,7 +1746,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         );
 
         let file_scope_id = binding.file_scope(db);
-        let place_table = self.index.place_table(file_scope_id);
+        let place_table = self.index.place_table(db, file_scope_id);
         let use_def = self.index.use_def_map(db, file_scope_id);
         let place_id = binding.place(db);
         let place = place_table.place(place_id);
@@ -1904,7 +1905,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         scope: FileScopeId,
         symbol: ScopedSymbolId,
     ) -> Option<(FileScopeId, ScopedSymbolId)> {
-        let scoped_symbol = self.index.place_table(scope).symbol(symbol);
+        let db = self.db();
+        let scoped_symbol = self.index.place_table(db, scope).symbol(symbol);
 
         if scope.is_global() || scoped_symbol.is_local() {
             return None;
@@ -1916,7 +1918,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             // the global scope, return `None` so the caller can fall back to the local scope.
             return self
                 .index
-                .place_table(global_scope)
+                .place_table(db, global_scope)
                 .symbol_id(scoped_symbol.name())
                 .map(|symbol| (global_scope, symbol));
         }
@@ -1930,7 +1932,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             if !enclosing.kind().is_function_like() {
                 continue;
             }
-            let place_table = self.index.place_table(enclosing_scope);
+            let place_table = self.index.place_table(db, enclosing_scope);
             let Some(enclosing_symbol) = place_table.symbol_id(scoped_symbol.name()) else {
                 // This ancestor scope doesn't have a binding. Keep going.
                 continue;
@@ -1968,7 +1970,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         !file_scope_id.is_global()
             && self
                 .index
-                .symbol_is_global_in_scope(symbol_id, file_scope_id)
+                .symbol_is_global_in_scope(self.db(), symbol_id, file_scope_id)
     }
 
     fn add_declaration(
@@ -2005,7 +2007,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             let scope = self.scope().file_scope_id(self.db());
             let place = self
                 .index
-                .place_table(scope)
+                .place_table(db, scope)
                 .place(declaration.place(self.db()));
 
             if let PlaceExprRef::Symbol(symbol) = &place
@@ -2066,7 +2068,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 let env = self.program_environment();
                 let file_scope_id = self.scope().file_scope_id(self.db());
                 if file_scope_id.is_global() {
-                    let place_table = self.index.place_table(file_scope_id);
+                    let place_table = self.index.place_table(db, file_scope_id);
                     let place = place_table.place(definition.place(self.db()));
                     if let Some(module_type_implicit_declaration) = place
                         .as_symbol()
@@ -3178,24 +3180,24 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         }
 
-        let shared_value = self.index.expression(value.as_ref());
+        let db = self.db();
+        let shared_value = self.index.expression(db, value.as_ref());
 
         if self.region.collects_bindings() {
             // The statement owns every binding created while evaluating its shared value,
             // including assignment expressions in lambda defaults.
-            let inference = infer_expression_types(self.db(), shared_value, TypeContext::default());
+            let inference = infer_expression_types(db, shared_value, TypeContext::default());
             if let Some(extra) = &inference.extra {
                 self.bindings.extend(extra.bindings.iter().copied());
             }
         }
 
         for target in targets {
-            if let Some(unpack) = self.index.try_unpack(target) {
-                let inference =
-                    infer_expression_types(self.db(), shared_value, TypeContext::default());
+            if let Some(unpack) = self.index.try_unpack(db, target) {
+                let inference = infer_expression_types(db, shared_value, TypeContext::default());
                 self.extend_expression_without_bindings(inference);
 
-                let unpacked = infer_unpack_types(self.db(), unpack);
+                let unpacked = infer_unpack_types(db, unpack);
                 self.context.extend(unpacked.context_result());
                 self.infer_unpacked_assignment_target(target, value, unpacked);
             } else {
@@ -3751,7 +3753,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 let previous_typevar_binding_context =
                     self.typevar_binding_context.replace(definition);
 
-                let value_ty = if let Some(standalone_expression) = self.index.try_expression(value)
+                let value_ty = if let Some(standalone_expression) =
+                    self.index.try_expression(self.db(), value)
                 {
                     let inference = infer_expression_types(self.db(), standalone_expression, tcx);
                     match assignment.owner() {
@@ -5827,7 +5830,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             range: _,
             names,
         } = global;
-        let global_place_table = self.index.place_table(FileScopeId::global());
+        let global_place_table = self.index.place_table(self.db(), FileScopeId::global());
         for name in names {
             if let Some(symbol_id) = global_place_table.symbol_id(name) {
                 let symbol = global_place_table.symbol(symbol_id);
@@ -7102,7 +7105,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 
     fn infer_maybe_standalone_statement(&mut self, statement: &ast::Stmt) {
-        if let Some(standalone_statement) = self.index.try_statement(statement) {
+        if let Some(standalone_statement) = self.index.try_statement(self.db(), statement) {
             self.infer_standalone_statement_impl(standalone_statement);
         } else {
             self.infer_statement(statement);
@@ -7125,7 +7128,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     #[track_caller]
     fn infer_expression(&mut self, expression: &ast::Expr, tcx: TypeContext<'db>) -> Type<'db> {
         debug_assert!(
-            !self.index.is_standalone_expression(expression),
+            !self.index.is_standalone_expression(self.db(), expression),
             "Calling `self.infer_expression` on a standalone-expression \
             is not allowed because it can lead to double-inference. \
             Use `self.infer_standalone_expression` instead."
@@ -7151,7 +7154,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         expression: &ast::Expr,
         tcx: TypeContext<'db>,
     ) -> Type<'db> {
-        if let Some(standalone_expression) = self.index.try_expression(expression) {
+        if let Some(standalone_expression) = self.index.try_expression(self.db(), expression) {
             self.infer_standalone_expression_impl(expression, standalone_expression, tcx)
         } else {
             self.infer_expression(expression, tcx)
@@ -7258,7 +7261,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         expression: &ast::Expr,
         tcx: TypeContext<'db>,
     ) -> Type<'db> {
-        let standalone_expression = self.index.expression(expression);
+        let standalone_expression = self.index.expression(self.db(), expression);
         self.infer_standalone_expression_impl(expression, standalone_expression, tcx)
     }
 
@@ -7475,7 +7478,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         if let Some(tcx) = tcx.expected_type()
-            && let Some(collection_def) = self.index.unannotated_collection_initializer(expression)
+            && let Some(collection_def) = self
+                .index
+                .unannotated_collection_initializer(db, expression)
         {
             self.collection_use_constraints
                 .entry(collection_def)
@@ -8798,7 +8803,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             // For unannotated collection literals, collect any constraints created by later uses
             // of this definition in the scope.
             for (statement, use_expression) in
-                self.index.constraining_collection_uses(collection_def)
+                self.index.constraining_collection_uses(db, collection_def)
             {
                 let statement_use_types = infer_statement_types(self.db(), statement);
 
@@ -9468,8 +9473,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             //  but only if the target is a name. We should report a diagnostic here if the target isn't a name:
             //  `[... for a.x in not_iterable]
             let (iterable_type, element_type) = if is_first {
-                let result =
-                    infer_expression_types(builder.db(), builder.index.expression(iter), tcx);
+                let result = infer_expression_types(db, builder.index.expression(db, iter), tcx);
                 (
                     result.expression_type(iter),
                     builder
@@ -9513,7 +9517,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let target = comprehension.target(self.module());
 
         let mut infer_iterable_type = || {
-            let expression = self.index.expression(iterable);
+            let expression = self.index.expression(db, iterable);
             let result = infer_expression_types(self.db(), expression, TypeContext::default());
             let iterable_type = result.expression_type(iterable);
             let element_type = if comprehension.is_async() {
@@ -10178,7 +10182,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         !matches!(self.expression_type(receiver), Type::TypedDict(_))
             && self
                 .index
-                .unannotated_collection_initializer(receiver)
+                .unannotated_collection_initializer(self.db(), receiver)
                 .is_none()
     }
 
@@ -10256,7 +10260,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let collection_initializer_class = if arguments.is_empty()
             && self
                 .index
-                .try_expression(call_expression)
+                .try_expression(db, call_expression)
                 .and_then(|expression| expression.assigned_to(self.db()))
                 .is_some()
             && let Some(name) = func.as_name_expr()
@@ -10818,7 +10822,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if let ast::Expr::Attribute(attribute @ ast::ExprAttribute { value, .. }) = func.as_ref() {
             let value_type = self.expression_type(value);
 
-            if let Some(collection_def) = self.index.unannotated_collection_initializer(value)
+            if let Some(collection_def) = self.index.unannotated_collection_initializer(db, value)
                 && let Some((collection_literal, _)) = value_type.class_specialization(db, env)
             {
                 let identity_instance =
@@ -11171,7 +11175,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let env = self.program_environment();
         for (enclosing_scope_file_id, constraint_key) in constraint_keys {
             let use_def = self.index.use_def_map(db, *enclosing_scope_file_id);
-            let place_table = self.index.place_table(*enclosing_scope_file_id);
+            let place_table = self.index.place_table(db, *enclosing_scope_file_id);
             let place = operand
                 .filter(|op| op.scope == *enclosing_scope_file_id)
                 .map_or_else(|| place_table.place_id(expr).unwrap(), |op| op.place);
@@ -11516,11 +11520,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     /// Retrieve the lexical operand produced for this expression in the current scope.
     fn indexed_source_place(&self, expr: ast::ExprRef<'_>) -> Option<SourcePlace<'db>> {
+        let db = self.db();
         if !self.in_string_annotation()
-            && let Some(operand) = self.index.expression_place_use(expr)
+            && let Some(operand) = self.index.expression_place_use(db, expr)
             && self.index.scope_id(operand.scope) == self.scope()
         {
-            let place = self.index.place_table(operand.scope).place(operand.place);
+            let place = self
+                .index
+                .place_table(db, operand.scope)
+                .place(operand.place);
             Some(SourcePlace::Indexed(place, operand))
         } else {
             None
@@ -14176,7 +14184,7 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
             if !self.is_local || previous_definition.is_some() {
                 let place = builder
                     .index
-                    .place_table(file_scope_id)
+                    .place_table(db, file_scope_id)
                     .place(self.binding.place(db));
                 if let Some(diag_builder) = builder.context.report_lint(
                     &INVALID_ASSIGNMENT,

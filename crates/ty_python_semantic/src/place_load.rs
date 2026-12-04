@@ -479,7 +479,10 @@ impl<'db> Iterator for PlaceLoadResolutionProcedure<'db, '_> {
                         bindings,
                         enclosing_scope,
                     } = snapshot;
-                    let global_place_table = self.context.index.place_table(FileScopeId::global());
+                    let global_place_table = self
+                        .context
+                        .index
+                        .place_table(self.context.db, FileScopeId::global());
                     let has_explicit_global = self
                         .loaded_symbol_name()
                         .and_then(|name| global_place_table.symbol_id(name))
@@ -618,7 +621,7 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
 
     fn decide_resolution_path(&mut self) -> PlaceLoadResolutionNode<'db> {
         let file_scope = self.context.scope;
-        let place_table = self.context.index.place_table(file_scope);
+        let place_table = self.context.index.place_table(self.context.db, file_scope);
 
         let mut symbol_is_local = false;
         let place_expr = self.place_expr;
@@ -678,7 +681,10 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
                 break;
             }
 
-            let enclosing_place_table = self.context.index.place_table(enclosing_file_scope);
+            let enclosing_place_table = self
+                .context
+                .index
+                .place_table(self.context.db, enclosing_file_scope);
             let place_expr = self.place_expr;
             let enclosing_place_id = enclosing_place_table.place_id(place_expr);
             let enclosing_place = enclosing_place_id.map(|id| enclosing_place_table.place(id));
@@ -1181,7 +1187,7 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
         {
             return Some(id);
         }
-        self.index.place_table(self.scope).symbol_id(name)
+        self.index.place_table(self.db, self.scope).symbol_id(name)
     }
 
     fn symbol_has_scope_declaration(
@@ -1194,7 +1200,7 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
         };
 
         for (id, _) in self.index.ancestor_scopes(file_scope) {
-            let table = self.index.place_table(id);
+            let table = self.index.place_table(self.db, id);
             let symbol_id = if id == self.scope {
                 self.local_symbol(symbol.name())
             } else {
@@ -1235,7 +1241,7 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
         Option<(FileScopeId, ConstraintKey)>,
     )> {
         let scope = self.scope;
-        let table = self.index.place_table(scope);
+        let table = self.index.place_table(self.db, scope);
         let use_def = self.index.use_def_map(self.db, scope);
 
         match self.mode {
@@ -1297,7 +1303,7 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
         self,
         place_expr: PlaceExprRef,
     ) -> Option<PlaceExprPrefixLoads<'db>> {
-        let table = self.index.place_table(self.scope);
+        let table = self.index.place_table(self.db, self.scope);
 
         PlaceExprPrefixLoads::from_iter(
             self.index.scope_id(self.scope),
@@ -1347,7 +1353,10 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
     }
 
     fn skips_non_global_scopes(self, symbol: ScopedSymbolId) -> bool {
-        !self.scope.is_global() && self.index.symbol_is_global_in_scope(symbol, self.scope)
+        !self.scope.is_global()
+            && self
+                .index
+                .symbol_is_global_in_scope(self.db, symbol, self.scope)
     }
 
     fn dunder_class_cell_definition(self) -> Option<Definition<'db>> {

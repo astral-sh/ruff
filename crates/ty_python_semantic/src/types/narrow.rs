@@ -1805,7 +1805,7 @@ impl<'db, 'ast> NarrowingConstraintsBuilder<'db, 'ast> {
             ast::Expr::Name(name) => {
                 let index = semantic_index(db, expression.program_file(db));
                 let constraints = self.evaluate_simple_expr(expression_node, is_positive);
-                if let Some(alias_predicate) = index.narrowing_alias_predicate(expression_node)
+                if let Some(alias_predicate) = index.narrowing_alias_predicate(db, expression_node)
                     && self.is_valid_alias(name, expression, alias_predicate, is_positive)
                 {
                     let aliased_constraints =
@@ -1901,7 +1901,7 @@ impl<'db, 'ast> NarrowingConstraintsBuilder<'db, 'ast> {
         // to a different binding, such as a global with the same name in a class body.
         let unbound_is_terminal = scope.node(db).scope_kind().is_function_like()
             && index
-                .place_table(scope.file_scope_id(db))
+                .place_table(db, scope.file_scope_id(db))
                 .symbol_by_name(name.id.as_str())
                 .is_some_and(Symbol::is_local);
 

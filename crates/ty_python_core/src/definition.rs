@@ -1684,7 +1684,7 @@ impl NestedBindingsDefinitionKind {
             .filter_map(move |declaration| {
                 debug_assert!(declaration.is_bound);
                 let symbol = index
-                    .place_table(declaration.file_scope_id)
+                    .place_table(db, declaration.file_scope_id)
                     .symbol_id(&self.name)?;
                 let use_def = index.use_def_map(db, declaration.file_scope_id);
                 let bindings = match self.execution {
@@ -1723,13 +1723,13 @@ impl NestedBindingsDefinitionKind {
         index: &'index SemanticIndex<'db>,
         scope: FileScopeId,
     ) -> impl Iterator<Item = BindingWithConstraintsIterator<'index, 'db>> + 'index {
-        let symbol_id = index.place_table(scope).symbol_id(&self.name);
+        let symbol_id = index.place_table(db, scope).symbol_id(&self.name);
         let sees_global = symbol_id
-            .is_some_and(|symbol_id| index.symbol_resolves_to_global_scope(symbol_id, scope));
+            .is_some_and(|symbol_id| index.symbol_resolves_to_global_scope(db, symbol_id, scope));
         let sees_nonlocal = !sees_global
             && symbol_id.is_some_and(|symbol_id| {
                 !(index.scope(scope).kind().is_class()
-                    && index.place_table(scope).symbol(symbol_id).is_local())
+                    && index.place_table(db, scope).symbol(symbol_id).is_local())
             });
 
         self.binding_sources(db, index)

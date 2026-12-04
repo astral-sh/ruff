@@ -98,7 +98,7 @@ fn iterable_factory_definition<'db>(
 ) -> Option<Definition<'db>> {
     let call = *iterable_node.as_expr_call()?;
     let db = context.db();
-    let expression = semantic_index(db, context.program_file()).try_expression(call)?;
+    let expression = semantic_index(db, context.program_file()).try_expression(db, call)?;
     let inference = infer_expression_types(db, expression, TypeContext::default());
     let bindings = inference
         .expression_type(call.func.as_ref())

@@ -195,7 +195,7 @@ pub(crate) fn scoped_definitions_for_name<'db>(
     // Search through the scope hierarchy: start from the current scope and
     // traverse up through parent scopes to find definitions
     for (scope_id, _scope) in index.visible_ancestor_scopes(file_scope) {
-        let place_table = index.place_table(scope_id);
+        let place_table = index.place_table(db, scope_id);
 
         let Some(symbol_id) = place_table.symbol_id(name_str) else {
             continue; // Name not found in this scope, try parent scope

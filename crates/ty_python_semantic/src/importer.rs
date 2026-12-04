@@ -357,7 +357,7 @@ impl<'a> Importer<'a> {
             let root = action.symbol_text().split('.').next()?;
             let mut existing_import = false;
             let available = index.visible_ancestor_scopes(scope).all(|(scope, _)| {
-                let places = index.place_table(scope);
+                let places = index.place_table(self.db, scope);
                 let Some(symbol_id) = places.symbol_id(root) else {
                     return true;
                 };

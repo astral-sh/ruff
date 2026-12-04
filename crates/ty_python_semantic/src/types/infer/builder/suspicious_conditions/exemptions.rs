@@ -819,7 +819,7 @@ fn definition_contains_special_cased_condition<'db>(
     // Binding inference does not always retain the source expression's types: unpacked targets
     // share a source, and a comprehension's first iterable belongs to the enclosing scope.
     // Read those types from the standalone expression query, without re-entering scope inference.
-    let standalone = semantic_index(db, program_file).try_expression(source_expression);
+    let standalone = semantic_index(db, program_file).try_expression(db, source_expression);
     let mut expression_inference = None;
     let mut definition_inference = None;
 

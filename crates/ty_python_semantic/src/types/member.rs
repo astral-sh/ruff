@@ -162,7 +162,7 @@ pub(super) fn inherited_class_body_declaration<'db>(
     let index = semantic_index(db, scope.program_file(db));
     let scope_id = scope.file_scope_id(db);
     index.scope(scope_id).node().as_class()?;
-    let table = index.place_table(scope_id);
+    let table = index.place_table(db, scope_id);
     let env = ProgramEnvironment::from_scope(scope);
 
     // If the class has no declaration for this name, the bases are the only
