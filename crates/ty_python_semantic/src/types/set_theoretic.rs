@@ -38,6 +38,15 @@ pub struct UnionType<'db> {
 // can avoid a quadratic number of pairwise comparisons.
 const WIDE_UNION: usize = 8;
 
+// Keep the two caches in sync. A literal pattern can narrow a union while
+// leaving `bool` intact, so the normalization input must handle it too.
+fn is_builtin_literal_or_bool<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    match ty {
+        Type::LiteralValue(literal) => literal.is_concrete_builtin(),
+        _ => ty.is_bool(db),
+    }
+}
+
 #[salsa::interned(heap_size=ruff_memory_usage::heap_size)]
 struct OrderedUnionInput<'db> {
     #[returns(copy)]
@@ -110,7 +119,14 @@ impl<'db> UnionType<'db> {
         let mut iter_elements = elements.into_iter();
         if iter_elements.size_hint().0 >= WIDE_UNION {
             let elements = iter_elements.map(Into::into).collect();
-            return Self::from_wide_elements(db, env, elements);
+            return OrderedUnionInput::new(
+                db,
+                env.program(db),
+                Self::compact_wide_elements(db, elements),
+                true,
+                RecursivelyDefined::No,
+            )
+            .normalize(db);
         }
 
         if let Some(first) = iter_elements.next() {
@@ -130,35 +146,34 @@ impl<'db> UnionType<'db> {
         }
     }
 
-    fn from_wide_elements(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        mut elements: Vec<Type<'db>>,
-    ) -> Type<'db> {
-        if elements.iter().all(|ty| match ty {
-            Type::Never => true,
-            Type::LiteralValue(literal) => literal.is_concrete_builtin(),
-            _ => false,
-        }) {
-            // Different intersections can leave the same literals with `Never` in
-            // different positions. Only the surviving members affect normalization.
-            elements.retain(|ty| *ty != Type::Never);
-            if elements.len() >= WIDE_UNION {
-                // The survivors are often already in normalized order. Intern them
-                // together so the cache key can share the result's allocation. The
-                // builder still has to flatten this input and merge or widen literals.
-                let literals = Self::new(db, elements.into_boxed_slice(), RecursivelyDefined::No);
-                elements = vec![Type::Union(literals)];
-            }
+    fn compact_wide_elements(db: &'db dyn Db, mut elements: Vec<Type<'db>>) -> Box<[Type<'db>]> {
+        if !elements
+            .iter()
+            .all(|ty| *ty == Type::Never || is_builtin_literal_or_bool(db, *ty))
+        {
+            return elements.into_boxed_slice();
         }
-        OrderedUnionInput::new(
-            db,
-            env.program(db),
-            elements.into_boxed_slice(),
-            true,
-            RecursivelyDefined::No,
-        )
-        .normalize(db)
+
+        // Different intersections can leave the same members with `Never` in
+        // different positions. Only the surviving members affect normalization.
+        elements.retain(|ty| *ty != Type::Never);
+        if elements.len() < WIDE_UNION {
+            return elements.into_boxed_slice();
+        }
+
+        // Repeated copies of a single type (in particular, `bool`) collapse to
+        // one member. There is no resulting union to share the input with.
+        if let [first, rest @ ..] = elements.as_slice()
+            && rest.iter().all(|ty| ty == first)
+        {
+            return Box::new([*first]);
+        }
+
+        // The survivors are often already in normalized order. Intern them
+        // together so the cache key can share the result's allocation. The
+        // builder still has to flatten this input and merge or widen literals.
+        let union = Self::new(db, elements.into_boxed_slice(), RecursivelyDefined::No);
+        Box::new([Type::Union(union)])
     }
 
     /// Normalize the types of a place across bindings, declarations, or narrowing alternatives.
@@ -293,10 +308,9 @@ impl<'db> UnionType<'db> {
     ) -> bool {
         let elements = self.elements(db);
         elements.len() >= WIDE_UNION
-            && elements.iter().all(|ty| match ty {
-                Type::LiteralValue(literal) => literal.is_concrete_builtin(),
-                _ => ty.is_bool(db),
-            })
+            && elements
+                .iter()
+                .all(|ty| is_builtin_literal_or_bool(db, *ty))
             && exclusions
                 .iter_negative(db)
                 .filter_map(Type::as_literal_value)
