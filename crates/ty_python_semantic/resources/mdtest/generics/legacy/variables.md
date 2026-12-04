@@ -1599,6 +1599,29 @@ T = TypeVar("T", default=Default)  # error: [invalid-type-form]
 reveal_type(f())  # revealed: str | Unknown
 ```
 
+### A default that excludes an earlier type parameter
+
+Substituting for `T` keeps the exclusion of `str` and can make the second exclusion redundant.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeVar
+from ty_extensions import Not
+
+T = TypeVar("T")
+U = TypeVar("U", default=Not[str | T])
+
+class Box(Generic[T, U]): ...
+
+def check(x: Box[bytes], y: Box[str]):
+    reveal_type(x)  # revealed: Box[bytes, ~str & ~bytes]
+    reveal_type(y)  # revealed: Box[str, ~str]
+```
+
 ### A default that refers to the subclass through an inherited alias
 
 Both classes use the alias that `Child` inherits from `Root` as their default.
@@ -1701,12 +1724,16 @@ L = TypeVar("L", default="Parent.Item")
 
 class Root(Generic[T]):
     Item: TypeAlias = "Not[Child[int] | int]"
+    value: T
 
 class Parent(Root[P]): ...
 class Child(Parent[C]): ...
 class Leaf(Child[L]): ...
 
 reveal_type(Parent())  # revealed: Parent[~Child[int] & ~int]
+
+def check(p: Parent):
+    p.value = 1  # error: [invalid-assignment]
 ```
 
 ### A default that excludes a constrained subclass
@@ -1735,6 +1762,101 @@ class Leaf(Child, Generic[V]): ...
 
 leaf: Leaf[int]  # Check the constraints before inferring the default.
 reveal_type(Parent())  # revealed: Parent[~Leaf[int] & ~int]
+```
+
+### A default that excludes a subclass
+
+The default for `Root` excludes every `Leaf[int]`, including every `Peer`. The wildcard case always
+runs, and assigning a `Leaf[int]` to `value` is an error.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeAlias, TypeVar
+from ty_extensions import Not
+
+R = TypeVar("R", default="Leaf.Item")
+C = TypeVar("C", default="Root.Item")
+L = TypeVar("L", default="Root")
+
+class Root(Generic[R]):
+    Item: TypeAlias = "Not[Leaf[int] | Root[bytes]]"
+    value: R
+
+class Child(Root, Generic[C]): ...
+class Leaf(Child[L]): ...
+class Peer(Leaf[int]): ...
+
+def check(leaf: Leaf[int], p: Root) -> str:
+    reveal_type(p.value)  # revealed: ~Leaf[int] & ~Root[bytes]
+    match p.value:
+        case Peer():
+            pass
+        case _:
+            p.value = leaf  # error: [invalid-assignment]
+            return ""
+```
+
+### A recursive alias in an inherited default
+
+Looking up `Leaf.Other` leads back to the same alias inside `list`. We retain that reference in the
+default.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeAlias, TypeVar
+from ty_extensions import Not
+
+R = TypeVar("R", default="Leaf.Other")
+C = TypeVar("C", default="Leaf.Item")
+L = TypeVar("L", default="Root.Item")
+
+class Root(Generic[R]):
+    Item: TypeAlias = "Not[Leaf[int] | Peer | str]"
+    type Other = Child.Item | list[Leaf.Other]
+    value: R
+
+class Child(Root[C]): ...
+class Leaf(Child, Generic[L]): ...
+class Peer(Leaf[int]): ...
+
+def check(p: Root):
+    reveal_type(p.value)  # revealed: (~Leaf[int] & ~str) | list[Other]
+```
+
+### A recursive alias and a default that refers to a subclass
+
+Looking up `Peer.Item` leads back to the default for `Leaf`. Simplifying the resulting unions should
+terminate even when `Tree` refers to itself.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeAlias, TypeVar
+from ty_extensions import Not
+
+R = TypeVar("R", default="Leaf.Item")
+C = TypeVar("C", default="Leaf.Item")
+L = TypeVar("L", default="Peer.Item")
+
+class Root(Generic[R]):
+    Item: TypeAlias = "Not[Child[int] | Leaf[bytes] | int]"
+    type Tree = Peer.Item | list[Tree]
+    value: R
+
+class Child(Root, Generic[C]): ...
+class Leaf(Child[L]): ...
+class Peer(Leaf[int]): ...
 ```
 
 ### A generic default with an inherited type argument

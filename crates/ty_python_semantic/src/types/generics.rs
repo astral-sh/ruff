@@ -1159,9 +1159,13 @@ impl<'db> GenericContext<'db> {
             let ty = if let Some(ty) = ty {
                 ty
             } else if let Some(default) = typevar.default_type(db) {
-                // Typevars are only allowed to refer to earlier typevars in their defaults.
-                // This is statically enforced for PEP 695 contexts, and explicitly required
-                // for legacy contexts.
+                // Defaults can only refer to earlier type parameters. For the first
+                // parameter there is nothing to substitute, and walking its default
+                // can expand a recursive alias that we are still inferring.
+                if expanded.is_empty() {
+                    expanded.push(default);
+                    continue;
+                }
                 let specialization = ApplySpecialization::Partial {
                     generic_context: self,
                     types: &expanded,
