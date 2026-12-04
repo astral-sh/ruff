@@ -332,3 +332,70 @@ class C:
 def function():
     """01234567"""
 ```
+
+## Printable characters
+
+```toml
+lint.preview = false
+target-version = "py315"
+lint.select = ["FURB156"]
+```
+
+Ruff replaces a hardcoded charset with the corresponding `string` constant and adds the import.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: hardcoded-string-charset
+_ = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c'
+```
+
+```snapshot
+error[FURB156]: Use of hardcoded string charset
+ --> src/mdtest_snippet.py:2:5
+  |
+2 | _ = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c'
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace hardcoded charset with `string.printable`
+  |
+1 | # snapshot: hardcoded-string-charset
+  - _ = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c'
+2 + import string
+3 + _ = string.printable
+4 | _ = (
+  |
+```
+
+<!-- fmt:on -->
+
+Implicitly concatenated literals are recognized too. The fix replaces both literals while keeping
+the surrounding parentheses.
+
+```py
+_ = (
+    # snapshot: hardcoded-string-charset
+    '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&'
+    "'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c"
+)
+```
+
+```snapshot
+error[FURB156]: Use of hardcoded string charset
+ --> src/mdtest_snippet.py:5:5
+  |
+5 | /     '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&'
+6 | |     "'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c"
+  | |________________________________________________^
+help: Replace hardcoded charset with `string.printable`
+  |
+1 | # snapshot: hardcoded-string-charset
+2 + import string
+3 | _ = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c'
+4 | _ = (
+5 |     # snapshot: hardcoded-string-charset
+  -     '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&'
+  -     "'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c"
+6 +     string.printable
+7 | )
+  |
+```
