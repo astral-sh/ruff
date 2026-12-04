@@ -15,9 +15,10 @@ use crate::types::{
 use compact_str::ToCompactString;
 use ruff_db::diagnostic::{Annotation, Span};
 use ruff_db::parsed::parsed_module;
+use ruff_db::source::source_text;
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
-use ruff_python_ast::token::TokenKind;
+use ruff_python_trivia::first_non_trivia_token;
 use ruff_text_size::{Ranged, TextRange};
 use std::borrow::Cow;
 use ty_module_resolver::{SearchPath, file_to_module};
@@ -70,13 +71,13 @@ fn async_generator_stub_declaration<'db>(
     if !node.is_async || !function_has_stub_body(node) {
         return None;
     }
-    // Start at `async`, excluding any decorators from the declaration's range.
-    let start = module
-        .tokens(db)
-        .in_range(TextRange::new(node.start(), node.name.start()))
-        .iter()
-        .rfind(|token| token.kind() == TokenKind::Async)?
-        .start();
+    // The function starts at `async` unless it has decorators. Skip the trivia after
+    // the last decorator without requesting the entire token stream of an imported stub.
+    let start = if let Some(decorator) = node.decorator_list.last() {
+        first_non_trivia_token(decorator.end(), &source_text(db, definition.file(db)))?.start()
+    } else {
+        node.start()
+    };
     let end = node
         .returns
         .as_ref()

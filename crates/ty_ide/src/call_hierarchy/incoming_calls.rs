@@ -1,5 +1,5 @@
 use crate::call_hierarchy::{CalleeLeaf, module_detail};
-use crate::goto::{Definitions, GotoTarget, find_goto_target};
+use crate::goto::{Definitions, GotoTarget, find_hierarchy_target};
 use crate::references::has_any_external_visible_definitions;
 use crate::{CallHierarchyItem, Db, SymbolKind};
 use rayon::prelude::*;
@@ -7,7 +7,6 @@ use ruff_db::files::File;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::helpers::is_dunder;
 use ruff_python_ast::name::Name;
-use ruff_python_ast::token::Tokens;
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{self as ast, AnyNodeRef};
 use ruff_python_trivia::NameMatcher;
@@ -33,7 +32,7 @@ pub fn incoming_calls(db: &dyn Db, file: ProgramFile<'_>, offset: TextSize) -> V
     let module = parsed_module(db, file.python_file(db)).load(db);
     let source_file = file.file(db);
     let model = SemanticModel::new(db, file);
-    let Some(goto_target) = find_goto_target(&model, &module, offset) else {
+    let Some(goto_target) = find_hierarchy_target(&model, &module, offset) else {
         return Vec::new();
     };
 
@@ -182,7 +181,6 @@ fn call_sites_for_file(
         db,
         model: &model,
         module: &module,
-        tokens: module.tokens(db),
         target_definitions,
         target_role,
         needle,
@@ -198,7 +196,6 @@ struct CallSitesFinder<'a, 'db> {
     db: &'db dyn Db,
     model: &'a SemanticModel<'db>,
     module: &'a ParsedModuleRef,
-    tokens: &'a Tokens,
     target_definitions: &'a Definitions<'db>,
     /// Property accessor role the user originally queried (the definition the
     /// cursor was on), or `None` when the queried symbol is not a property
@@ -280,9 +277,7 @@ impl<'a> CallSitesFinder<'a, '_> {
     }
 
     fn check_call_site(&mut self, leaf: CalleeLeaf<'a>, scope_node: AnyNodeRef<'a>) {
-        let Some((goto_target, call_site_range)) =
-            leaf.resolve(self.model, self.tokens, &self.ancestors)
-        else {
+        let Some((goto_target, call_site_range)) = leaf.resolve(&self.ancestors) else {
             return;
         };
 
@@ -324,9 +319,7 @@ impl<'a> CallSitesFinder<'a, '_> {
         // Strip the trailing self-push so the slice mirrors what `ExprCall` and
         // `Decorator` pass to `resolve_callee` (they resolve before descending).
         let ancestors_without_self = &self.ancestors[..self.ancestors.len() - 1];
-        let Some((goto_target, call_site_range)) =
-            leaf.resolve(self.model, self.tokens, ancestors_without_self)
-        else {
+        let Some((goto_target, call_site_range)) = leaf.resolve(ancestors_without_self) else {
             return;
         };
 
