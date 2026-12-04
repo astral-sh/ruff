@@ -514,3 +514,44 @@ def bounded[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, X]() -> None:
     # revealed: Literal[False]
     reveal_type(choices.is_never_satisfied(inferable=tuple[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R]))
 ```
+
+## Inferring a callback return union from many literals
+
+Each letter must belong to `A` or `B`. Depending on the constraint order, inference can run out of
+budget exploring those choices before the lists fix `A` and `B`.
+
+```py
+from typing import Callable, Literal
+
+type Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"]
+
+def identity[T](x: T) -> T:
+    return x
+
+def infer[A, B](callback: Callable[[Letters], A | B], a: list[A], b: list[B]) -> tuple[A, B]:
+    raise NotImplementedError
+
+def check(ints: list[int], strs: list[str]):
+    # TODO: sometimes: revealed tuple[Unknown, Unknown]
+    # revealed: tuple[int, str]
+    reveal_type(infer(identity, ints, strs))
+```
+
+## Union order in an inferred constructor result
+
+The arguments fix `A` to `int` and `B` to `str | None`. The constraint order can affect the order in
+which we display the elements of `A | B`.
+
+```py
+class Box[T]:
+    value: T
+
+    def __init__[A, B](self: "Box[A | B]", left: "Box[A]", right: "Box[B]") -> None: ...
+
+def combine(left: Box[int], right: Box[str | None]):
+    # TODO: sometimes: revealed Box[int | str | None]
+    # TODO: sometimes: revealed Box[int | None | str]
+    # TODO: sometimes: revealed Box[str | None | int]
+    # revealed: Box[None | str | int]
+    reveal_type(Box(left, right))
+```

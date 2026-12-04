@@ -2156,15 +2156,14 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
         let env = self.env;
         let upper_elements = || std::iter::once(target).chain(intersection.iter_negative(db));
-        // Match inferable variables and structural types in place when they can supply additional
-        // evidence. A solver implication can use caller-fixed variables as opaque types in the
-        // rewritten bound.
+        // The rewrite holds for each specialization of the typevars in the target and the
+        // exclusions. When deriving an implication, splitting a union target into separate
+        // checks would lose specializations where several arms together cover the source.
+        // Keep matching structural types in place so their members can supply inference evidence.
         if upper_elements().any(|ty| {
             any_over_type_expanding_aliases(db, env, ty, |nested| match nested {
                 Type::TypeVar(variable) => {
-                    !preserve_exclusions
-                        || variable.domain(db) != TypeVarDomain::Type
-                        || variable.is_inferable(db, self.inferable)
+                    !preserve_exclusions || variable.domain(db) != TypeVarDomain::Type
                 }
                 Type::ProtocolInstance(_) | Type::TypedDict(_) => true,
                 _ => false,

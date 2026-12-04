@@ -345,6 +345,21 @@ impl Default for OwnedConstraintSet<'_> {
 }
 
 impl<'db> OwnedConstraintSet<'db> {
+    fn nonterminal(&self) -> &OwnedConstraintSetInner<'db> {
+        self.inner.as_deref().expect("nonterminal diagram")
+    }
+
+    fn interior(&self, node: NodeId) -> InteriorNodeData {
+        let inner = self.nonterminal();
+        inner.nodes[inner.retained_node_index(node)]
+    }
+
+    fn atom(&self, id: ConstraintId) -> AtomicConstraint<'db> {
+        let inner = self.nonterminal();
+        let Constraint::Atomic(atom) = inner.constraints[inner.retained_constraint_index(id)];
+        atom
+    }
+
     pub(crate) fn always() -> Self {
         Self {
             node: ALWAYS_TRUE,
@@ -1181,7 +1196,11 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
             .calculate_source_orders(self.source_order)
             .into_iter()
             .fold(None, |source_order, constraint| {
-                if storage.constraint_mentions_typevars(db, constraint.into_inner(), to_remove) {
+                if storage.support_mentions_typevars(
+                    db,
+                    storage.constraint_support(constraint.into_inner()),
+                    to_remove,
+                ) {
                     return source_order;
                 }
                 let constraint_source_order = storage.atomic_constraint_source_order(constraint);
@@ -1761,6 +1780,16 @@ impl<'db> ConstraintSetStorage<'db> {
         self.constraints.insert(data)
     }
 
+    fn lookup_atomic_constraint(
+        &mut self,
+        atom: AtomicConstraint<'db>,
+    ) -> Option<AtomicConstraintId> {
+        self.ensure_overlay_identity_caches();
+        self.constraints
+            .lookup(&Constraint::Atomic(atom))
+            .map(AtomicConstraintId)
+    }
+
     fn intern_atomic_constraint(
         &mut self,
         db: &'db dyn Db,
@@ -2020,13 +2049,13 @@ impl<'db> ConstraintSetStorage<'db> {
         self.support_data(self.constraint_support_id(constraint))
     }
 
-    fn constraint_mentions_typevars(
+    fn support_mentions_typevars(
         &self,
         db: &'db dyn Db,
-        constraint: ConstraintId,
+        support: &Support,
         typevars: TypeVarSet<'db>,
     ) -> bool {
-        self.constraint_support(constraint)
+        support
             .iter()
             .any(|typevar| self.typevar_data(typevar).is_inferable(db, typevars))
     }
@@ -3097,49 +3126,27 @@ impl NodeId {
         Some(interior.constraint)
     }
 
-    /// Checks whether this BDD represents a single conjunction (of an arbitrary number of
-    /// positive or negative constraints).
-    fn is_single_conjunction(self, storage: &mut ConstraintSetStorage<'_>) -> bool {
-        // A BDD can be viewed as an encoding of the formula's DNF representation (OR of ANDs).
-        // Each path from the root node to the `always` terminals represents one of the disjoints.
-        // The constraints that we encounter on the path represent the conjoints. That means that a
-        // BDD can only represent a single conjunction if there is precisely one path from the root
-        // node to the `always` terminal.
-        //
-        // We can take advantage of local reductions. We never create an interior node whose true
-        // and false branches both lead to `never` while the uncertain branch also contributes
-        // nothing. That means that if we ever encounter a node with both true and false branches
-        // pointing to something other than `never`, that node must have at least two paths to the
-        // `always` terminal.
-        let mut current = self.node();
-        loop {
-            match current {
-                Node::AlwaysTrue => return true,
-                Node::AlwaysFalse => return false,
-                Node::Interior(interior) => {
-                    let data = storage.interior_node_data(interior.node());
-
-                    // If both if_true and if_false point to non-never, there are multiple paths to
-                    // `always`, so this cannot be a simple conjunction.
-                    if data.if_true != ALWAYS_FALSE && data.if_false != ALWAYS_FALSE {
-                        return false;
-                    }
-
-                    // The uncertain branch must also be never for a simple conjunction, since it
-                    // contributes to all paths.
-                    if data.if_uncertain != ALWAYS_FALSE {
-                        return false;
-                    }
-
-                    // Follow the non-never branch.
-                    current = if data.if_true != ALWAYS_FALSE {
-                        data.if_true.node()
-                    } else {
-                        data.if_false.node()
-                    };
-                }
-            }
+    // TODO(#29027): Once projection goes away, we only need to recognize conjunctions of
+    // positive atoms for direct propagation. We can stop at the first negative atom.
+    fn single_conjunction(
+        self,
+        storage: &ConstraintSetStorage<'_>,
+    ) -> Option<SmallVec<[Assignment<AtomicConstraintId>; 4]>> {
+        let mut atoms = SmallVec::new();
+        let mut node = self;
+        while let Node::Interior(_) = node.node() {
+            let interior = storage.interior_node_data(node);
+            let atom = interior.constraint.as_atomic(storage)?;
+            let (assignment, next) =
+                match (interior.if_true, interior.if_uncertain, interior.if_false) {
+                    (next, ALWAYS_FALSE, ALWAYS_FALSE) => (atom.when_true(), next),
+                    (ALWAYS_FALSE, ALWAYS_FALSE, next) => (atom.when_false(), next),
+                    _ => return None,
+                };
+            atoms.push(assignment);
+            node = next;
         }
+        (node == ALWAYS_TRUE).then_some(atoms)
     }
 
     /// Look for a counterexample by falsifying each atom. When the false branch
@@ -3553,6 +3560,28 @@ impl NodeId {
         constraints
     }
 
+    fn atoms_by_source_order(
+        self,
+        storage: &ConstraintSetStorage<'_>,
+        source_orders: &FxIndexSet<AtomicConstraintId>,
+    ) -> impl Iterator<Item = AtomicConstraintId> + use<> {
+        // Distinct nodes can test the same constraint, and the source order can include
+        // constraints that were simplified out of the diagram. Record each reachable
+        // constraint once at its source position. `PathAssignments` needs this order
+        // when constructing non-commutative sequent pairs.
+        let mut constraints: SmallVec<[_; 8]> = SmallVec::from_elem(None, source_orders.len());
+        self.for_each_unique_constraint(storage, &mut |constraint| {
+            if let Some(constraint) = constraint.as_atomic(storage) {
+                let index = source_orders
+                    .get_index_of(&constraint)
+                    .expect("every BDD constraint should have a source-order entry");
+                constraints[index] = Some(constraint);
+            }
+        });
+
+        constraints.into_iter().flatten()
+    }
+
     /// Invokes a closure for each unique BDD node that appears anywhere in a BDD.
     ///
     /// This treats the BDD as a DAG and does not revisit shared subgraphs. Use this when the
@@ -3626,7 +3655,7 @@ impl NodeId {
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         source_orders: &FxIndexSet<AtomicConstraintId>,
-    ) -> PathAssignments {
+    ) -> PathAssignments<'db> {
         match self.node() {
             Node::AlwaysFalse | Node::AlwaysTrue => PathAssignments::default(),
             Node::Interior(interior) => interior.path_assignments(db, env, storage, source_orders),
@@ -5346,8 +5375,8 @@ impl InteriorNode {
             // bound that mentions one of them. Removed constraints are still added to `path`, so
             // the sequent map can propagate any derived constraints that do not mention the
             // quantified typevars.
-            &mut |storage: &ConstraintSetStorage<'_>, constraint| {
-                storage.constraint_mentions_typevars(db, constraint, bound_typevars)
+            &mut |storage: &ConstraintSetStorage<'_>, support: &Support| {
+                storage.support_mentions_typevars(db, support, bound_typevars)
             },
         )
         .continue_ok()
@@ -5365,7 +5394,7 @@ impl InteriorNode {
         should_remove: F,
     ) -> ControlFlow<ProjectionError, Projection<'db>>
     where
-        F: FnMut(&ConstraintSetStorage<'_>, ConstraintId) -> bool,
+        F: FnMut(&ConstraintSetStorage<'_>, &Support) -> bool,
     {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         enum Disposition {
@@ -5380,7 +5409,7 @@ impl InteriorNode {
 
         impl<F> PathVisitor for AbstractVisitor<'_, F>
         where
-            F: FnMut(&ConstraintSetStorage<'_>, ConstraintId) -> bool,
+            F: FnMut(&ConstraintSetStorage<'_>, &Support) -> bool,
         {
             type Result = (NodeId, Option<SourceOrderId>);
             type Interior = (Disposition, ConstraintId);
@@ -5395,7 +5424,7 @@ impl InteriorNode {
                 &mut self,
                 _db: &'db dyn Db,
                 _storage: &mut ConstraintSetStorage<'db>,
-                _path: &PathAssignments,
+                _path: &PathAssignments<'_>,
             ) -> ControlFlow<Self::Break, Self::Result> {
                 ControlFlow::Continue((ALWAYS_TRUE, None))
             }
@@ -5404,7 +5433,7 @@ impl InteriorNode {
                 &mut self,
                 _db: &'db dyn Db,
                 _storage: &mut ConstraintSetStorage<'db>,
-                _path: &PathAssignments,
+                _path: &PathAssignments<'_>,
             ) -> ControlFlow<Self::Break, Self::Result> {
                 ControlFlow::Continue((ALWAYS_FALSE, None))
             }
@@ -5413,7 +5442,7 @@ impl InteriorNode {
                 &mut self,
                 _db: &'db dyn Db,
                 _storage: &mut ConstraintSetStorage<'db>,
-                _path: &PathAssignments,
+                _path: &PathAssignments<'_>,
             ) -> ControlFlow<Self::Break, Self::Result> {
                 ControlFlow::Continue((ALWAYS_FALSE, None))
             }
@@ -5425,7 +5454,8 @@ impl InteriorNode {
                 interior: InteriorNode,
             ) -> ControlFlow<Self::Break, Self::Interior> {
                 let interior = storage.interior_node_data(interior.node());
-                let disposition = if (self.should_remove)(storage, interior.constraint) {
+                let support = storage.constraint_support(interior.constraint);
+                let disposition = if (self.should_remove)(storage, support) {
                     Disposition::Remove
                 } else {
                     Disposition::Keep
@@ -5433,30 +5463,50 @@ impl InteriorNode {
                 ControlFlow::Continue((disposition, interior.constraint))
             }
 
-            fn visit_edge<'db>(
+            fn retain_diagram(&mut self, storage: &ConstraintSetStorage<'_>, node: NodeId) -> bool {
+                // If C does not mention X, then ∃X. (P ∧ C) = (∃X. P) ∧ C. Enumerating
+                // all satisfying paths through C here can take exponential time.
+                storage.node_support(node).is_some_and(|support| {
+                    support.is_complete() && !(self.should_remove)(storage, support)
+                })
+            }
+
+            fn visit_edge(
                 &mut self,
-                _db: &'db dyn Db,
-                storage: &mut ConstraintSetStorage<'db>,
+                storage: &mut ConstraintSetStorage<'_>,
                 interior: &Self::Interior,
                 subtree: Self::Result,
-                path: &PathAssignments,
+                path: &PathAssignments<'_>,
                 new_range: Range<usize>,
+                retained: &[usize],
             ) -> ControlFlow<Self::Break, Self::Result> {
+                let (mut result, mut result_source_order) = subtree;
+                // Either premise could be projected away, even when we keep this edge's
+                // constraint. Attach the conclusion where both premises hold.
+                for &index in retained {
+                    let (diagram, atoms) = path.projected_diagram(index);
+                    result = continue_if_ok(result.and(storage, diagram, self.construction))?;
+                    for &atom in atoms {
+                        let order = storage.atomic_constraint_source_order(atom);
+                        result_source_order =
+                            storage.ordered_source_order(result_source_order, Some(order));
+                    }
+                }
                 let (disposition, _) = interior;
                 match disposition {
-                    // If we are keeping this node, we don't need to add any derived facts to the
-                    // result; we can always re-derive them later.
-                    Disposition::Keep => ControlFlow::Continue(subtree),
+                    // We can re-derive the individual assignments when keeping this node.
+                    Disposition::Keep => ControlFlow::Continue((result, result_source_order)),
 
                     // If we are removing this node, we have to check if there are any derived facts
                     // that depend on the constraint we're about to remove. If so, we need to
                     // "remember" them by AND-ing them in with the corresponding branch.
                     Disposition::Remove => {
-                        let (mut result, mut result_source_order) = subtree;
                         for (assignment, _) in &path.assignments[new_range] {
                             // Don't add back any derived facts if they are ones that we would have
                             // removed!
-                            if (self.should_remove)(storage, assignment.constraint().into_inner()) {
+                            let support =
+                                storage.constraint_support(assignment.constraint().into_inner());
+                            if (self.should_remove)(storage, support) {
                                 continue;
                             }
                             let (assignment, assignment_source_order) =
@@ -5531,13 +5581,24 @@ impl InteriorNode {
         }
 
         let source_orders = storage.calculate_source_orders(source_order);
-        let mut path = self.path_assignments(db, env, storage, &source_orders);
+        let mut path = self
+            .path_assignments(db, env, storage, &source_orders)
+            .for_projection();
         let mut visitor = AbstractVisitor {
             should_remove,
             construction,
         };
-        let (node, derived_source_order) =
-            path.visit(db, env, storage, inferable, self.node(), &mut visitor)?;
+        let (node, derived_source_order) = path.visit(
+            db,
+            env,
+            storage,
+            inferable,
+            self.node(),
+            &mut visitor,
+            construction,
+            None,
+            &[],
+        )?;
         let derived_source_order =
             path.projection_source_order(storage, source_order, derived_source_order);
         // Comparing lower and upper callable bounds can capture a generic signature in
@@ -5581,49 +5642,9 @@ impl InteriorNode {
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         source_orders: &FxIndexSet<AtomicConstraintId>,
-    ) -> PathAssignments {
-        // Distinct nodes can test the same constraint, and the source order can include
-        // constraints that were simplified out of the diagram. Record each reachable
-        // constraint once at its source position. `PathAssignments` needs this order
-        // when constructing non-commutative sequent pairs.
-        let mut constraints: SmallVec<[_; 8]> = SmallVec::from_elem(None, source_orders.len());
-        self.node()
-            .for_each_unique_constraint(storage, &mut |constraint| {
-                if let Some(constraint) = constraint.as_atomic(storage) {
-                    let index = source_orders
-                        .get_index_of(&constraint)
-                        .expect("every BDD constraint should have a source-order entry");
-                    constraints[index] = Some(constraint);
-                }
-            });
-
-        let bound_is_concrete = |bound: Type<'db>| {
-            !bound.has_typevar(db, env)
-                && !bound.has_unspecialized_type_var(db, env)
-                && bound.bottom_materialization(db, env) == bound.top_materialization(db, env)
-        };
-
-        let mut independent_typevars = FxHashSet::default();
-        let mut dependent_typevars = FxHashSet::default();
-        for &constraint_id in constraints.iter().flatten() {
-            let constraint = storage.atomic_constraint_data(constraint_id);
-            if let Some((typevar, bound)) = constraint.as_concrete()
-                && bound_is_concrete(bound)
-            {
-                let typevar = storage.typevar_id(db, typevar);
-                independent_typevars.insert(typevar);
-            } else {
-                dependent_typevars.extend(
-                    storage
-                        .constraint_support(constraint_id.into_inner())
-                        .iter(),
-                );
-            }
-        }
-
-        independent_typevars.retain(|typevar| !dependent_typevars.contains(typevar));
-
-        PathAssignments::new(constraints.into_iter().flatten(), independent_typevars)
+    ) -> PathAssignments<'db> {
+        let constraints = self.node().atoms_by_source_order(storage, source_orders);
+        PathAssignments::new(db, env, storage, constraints)
     }
 }
 
@@ -5864,7 +5885,7 @@ trait PathVisitor {
         &mut self,
         db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &PathAssignments,
+        path: &PathAssignments<'_>,
     ) -> ControlFlow<Self::Break, Self::Result>;
 
     /// Called when we reach the end of an unsatisfied path. `path` will contain all of the
@@ -5874,7 +5895,7 @@ trait PathVisitor {
         &mut self,
         db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &PathAssignments,
+        path: &PathAssignments<'_>,
     ) -> ControlFlow<Self::Break, Self::Result>;
 
     /// Called when we determine that a path is impossible, either because its assignments
@@ -5885,7 +5906,7 @@ trait PathVisitor {
         &mut self,
         db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &PathAssignments,
+        path: &PathAssignments<'_>,
     ) -> ControlFlow<Self::Break, Self::Result>;
 
     /// Called on the way down as we enter each interior node. You can create a
@@ -5899,17 +5920,20 @@ trait PathVisitor {
         interior_node: InteriorNode,
     ) -> ControlFlow<Self::Break, Self::Interior>;
 
+    /// Whether to pass an implied diagram intact to `visit_edge` instead of walking its paths.
+    fn retain_diagram(&mut self, storage: &ConstraintSetStorage<'_>, node: NodeId) -> bool;
+
     /// Called once for each edge in the BDD. You are given the [`Result`][Self::Result] value
     /// of the subtree that the edge points to, as well as the origin and derived assignments that
-    /// are added by the edge.
-    fn visit_edge<'db>(
+    /// are added by the edge. `retained` indexes the implied diagrams that were kept intact.
+    fn visit_edge(
         &mut self,
-        db: &'db dyn Db,
-        storage: &mut ConstraintSetStorage<'db>,
+        storage: &mut ConstraintSetStorage<'_>,
         interior_value: &Self::Interior,
         subtree: Self::Result,
-        path: &PathAssignments,
+        path: &PathAssignments<'_>,
         new_range: Range<usize>,
+        retained: &[usize],
     ) -> ControlFlow<Self::Break, Self::Result>;
 
     /// Called on the way back up as we leave each interior node in the BDD. Combines the
