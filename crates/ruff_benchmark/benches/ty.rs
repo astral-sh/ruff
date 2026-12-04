@@ -996,6 +996,22 @@ fn benchmark_string_literal_union_comparison(criterion: &mut Criterion) {
     }
 }
 
+/// Each failed comparison removes a member of the annotated literal union.
+fn benchmark_narrow_literal_union(criterion: &mut Criterion) {
+    let members = (0..=512).map(|i| format!("'key{i}'")).join(", ");
+    let condition = (0..512).map(|i| format!("key == 'key{i}'")).join(" or ");
+    let code = format!(
+        "from typing import Literal
+
+def lookup(key: Literal[{members}]) -> str | None:
+    if {condition}:
+        return key
+    return None
+"
+    );
+    benchmark_micro_case(criterion, "ty_micro[narrow_literal_union_512]", &code);
+}
+
 /// Micro-benchmark that tests our performance when slicing and unpacking
 /// a very large tuple that has many varied literal strings inside it.
 ///
@@ -3496,6 +3512,7 @@ criterion_group!(
     benchmark_string_literal_concatenation,
     benchmark_integer_literal_arithmetic,
     benchmark_string_literal_union_comparison,
+    benchmark_narrow_literal_union,
     benchmark_many_enum_members_2,
     benchmark_many_protocol_members_mismatch,
     benchmark_typed_dict_copy_with_overrides,

@@ -2190,13 +2190,30 @@ impl<'db> IntersectionBuilder<'db> {
 
     pub(crate) fn build(self) -> Type<'db> {
         let db = self.db;
-        UnionType::from_elements(
-            db,
-            &self.env,
-            self.intersections
-                .into_iter()
-                .map(|inner| inner.build(db, &self.env)),
-        )
+        // Each comparison against a literal union can leave a different subset of its
+        // members. The union builder groups built-in literals cheaply, so avoid caching
+        // a full array of normalization inputs for every step of the narrowing.
+        let only_literals = self.intersections.len() >= WIDE_UNION
+            && self.intersections.iter().all(|inner| {
+                inner.negative.is_empty()
+                    && match inner.positive.iter().exactly_one() {
+                        Ok(Type::Never) => true,
+                        Ok(Type::LiteralValue(literal)) => literal.is_concrete_builtin(),
+                        _ => false,
+                    }
+            });
+        let elements = self
+            .intersections
+            .into_iter()
+            .map(|inner| inner.build(db, &self.env));
+        if only_literals {
+            let mut builder = UnionBuilder::new(db, &self.env);
+            for element in elements {
+                builder.add_in_place(element);
+            }
+            return builder.build();
+        }
+        UnionType::from_elements(db, &self.env, elements)
     }
 }
 
