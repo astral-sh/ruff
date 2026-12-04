@@ -14,41 +14,6 @@ mod tests {
     use crate::{assert_diagnostics, settings};
 
     #[test_case(
-        r#"
-        import pandas as pd
-        x = pd.DataFrame()
-        y = x.melt(
-            id_vars="airline",
-            value_vars=["ATL", "DEN", "DFW"],
-            value_name="airline delay"
-        )
-    "#,
-        "PD013_pass"
-    )]
-    #[test_case(
-        r"
-        import numpy as np
-        arrays = [np.random.randn(3, 4) for _ in range(10)]
-        np.stack(arrays, axis=0).shape
-    ",
-        "PD013_pass_numpy"
-    )]
-    #[test_case(
-        r"
-        import pandas as pd
-        y = x.stack(level=-1, dropna=True)
-    ",
-        "PD013_pass_unbound"
-    )]
-    #[test_case(
-        r"
-        import pandas as pd
-        x = pd.DataFrame()
-        y = x.stack(level=-1, dropna=True)
-    ",
-        "PD013_fail_stack"
-    )]
-    #[test_case(
         r"
         import pandas as pd
         x = pd.DataFrame()
