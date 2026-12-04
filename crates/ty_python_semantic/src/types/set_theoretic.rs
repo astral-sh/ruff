@@ -259,6 +259,14 @@ impl<'db> UnionType<'db> {
         builder.build()
     }
 
+    pub(super) fn is_wide_builtin_literal_union(self, db: &'db dyn Db) -> bool {
+        let elements = self.elements(db);
+        elements.len() >= WIDE_UNION
+            && elements.iter().all(
+                |ty| matches!(ty, Type::LiteralValue(literal) if literal.is_concrete_builtin()),
+            )
+    }
+
     /// Returns `true` if the union contains exactly the provided type as a member.
     ///
     /// Note that this method constructs and Salsa-memoizes an index for large unions to avoid
