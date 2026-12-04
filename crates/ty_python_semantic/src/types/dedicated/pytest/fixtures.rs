@@ -103,18 +103,28 @@ pub(crate) fn fixture_parameter_type<'db>(
         return None;
     }
 
-    let bindings = resolve_fixture_bindings(db, parameter);
-    if bindings.is_empty() {
-        return None;
-    }
+    fixture_for_parameter(db, parameter).map(|(_, ty)| ty)
+}
 
-    Some(UnionType::from_elements(
+/// Returns the requested fixture name and value type, or `None` if no fixture matches.
+pub(super) fn fixture_for_parameter<'db>(
+    db: &'db dyn Db,
+    parameter: Definition<'db>,
+) -> Option<(Name, Type<'db>)> {
+    let bindings = resolve_fixture_bindings(db, parameter);
+
+    // All matching exposures share the requested name.
+    let name = bindings.first()?.exposures().first()?.name().clone();
+
+    let ty = UnionType::from_elements(
         db,
         &ProgramEnvironment::from_definition(parameter),
         bindings
             .iter()
             .map(|binding| fixture_value_type(db, binding.declaration)),
-    ))
+    );
+
+    Some((name, ty))
 }
 
 /// Returns whether `function` might request pytest fixtures.
@@ -122,7 +132,7 @@ pub(crate) fn fixture_parameter_type<'db>(
 /// Both tests and fixtures can request fixtures. A decorator can mark a function
 /// with any name as a fixture, so we keep all decorated functions as candidates
 /// without resolving their decorators.
-fn may_request_fixtures(function: &ast::StmtFunctionDef) -> bool {
+pub(super) fn may_request_fixtures(function: &ast::StmtFunctionDef) -> bool {
     function.name.starts_with("test") || !function.decorator_list.is_empty()
 }
 
@@ -1021,6 +1031,54 @@ impl<'db> FixtureRequest<'db> {
     }
 }
 
+/// A function that can request fixtures through its parameters.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum FixtureRequester {
+    /// A test collected by pytest, excluding `unittest.TestCase` methods.
+    Test,
+    /// A fixture that requests its parameters from other fixtures.
+    ///
+    /// ```py
+    /// @pytest.fixture
+    /// def database(): ...
+    ///
+    /// @pytest.fixture
+    /// def service(database): ...  # `database` is a fixture request.
+    /// ```
+    Fixture,
+}
+
+impl FixtureRequester {
+    /// Classifies the function without resolving any of its parameters.
+    pub(super) fn classify<'db>(
+        db: &'db dyn Db,
+        definition: Definition<'db>,
+        function: &ast::StmtFunctionDef,
+    ) -> Option<Self> {
+        if !matches!(
+            definition.scope(db).scope(db).kind(),
+            ScopeKind::Module | ScopeKind::Class
+        ) {
+            return None;
+        }
+
+        if !function.decorator_list.is_empty() && fixture_declaration(db, definition).is_some() {
+            return Some(Self::Fixture);
+        }
+
+        // Pytest collects `unittest.TestCase` methods but does not inject fixtures into them.
+        // https://docs.pytest.org/en/9.0.x/how-to/unittest.html#pytest-features-in-unittest-testcase-subclasses
+        if function.name.starts_with("test")
+            && pytest_test_for_binding(db, definition)
+                .is_some_and(|test| test.kind() == PytestTestKind::Pytest)
+        {
+            return Some(Self::Test);
+        }
+
+        None
+    }
+}
+
 /// Function-level information shared by all possible fixture requests in a signature.
 struct FixtureRequestContext<'db, 'ast> {
     function_definition: Definition<'db>,
@@ -1029,7 +1087,7 @@ struct FixtureRequestContext<'db, 'ast> {
     module: &'ast ParsedModuleRef,
     index: &'db ty_python_core::SemanticIndex<'db>,
     class_scope: Option<FileScopeId>,
-    is_fixture_dependency: bool,
+    requester: FixtureRequester,
     mock_patch_count: usize,
 }
 
@@ -1045,27 +1103,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
     ) -> Option<Self> {
         let function_definition = index.expect_single_definition(db, function_ref);
         let function = function_ref.node(module);
-
-        // Parameters on fixture declarations request their values from other fixtures:
-        //
-        // ```py
-        // @pytest.fixture
-        // def database(): ...
-        //
-        // @pytest.fixture
-        // def service(database): ...  # `database` is a fixture request.
-        // ```
-        let is_fixture_dependency = !function.decorator_list.is_empty()
-            && fixture_declaration(db, function_definition).is_some();
-
-        // Pytest collects `unittest.TestCase` methods but does not inject fixtures into them.
-        // https://docs.pytest.org/en/9.0.x/how-to/unittest.html#pytest-features-in-unittest-testcase-subclasses
-        if !is_fixture_dependency
-            && pytest_test_for_binding(db, function_definition)
-                .is_none_or(|test| test.kind() != PytestTestKind::Pytest)
-        {
-            return None;
-        }
+        let requester = FixtureRequester::classify(db, function_definition, function)?;
 
         let function_type =
             infer_definition_types(db, function_definition).function_type(function_definition)?;
@@ -1077,7 +1115,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
             module,
             index,
             class_scope,
-            is_fixture_dependency,
+            requester,
             mock_patch_count: mock_patch_count(db, function_definition, function),
         })
     }
@@ -1132,7 +1170,9 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
             return None;
         }
 
-        if !self.is_fixture_dependency && self.directly_parametrized(db, parameter_name.as_str()) {
+        if self.requester == FixtureRequester::Test
+            && self.directly_parametrized(db, parameter_name.as_str())
+        {
             return None;
         }
 
