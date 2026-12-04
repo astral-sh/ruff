@@ -1454,8 +1454,8 @@ def overwritten_target(value: object):
 ## Comparing exclusions that depend on the narrowed type
 
 To decide whether `~tuple[Child]` is redundant, we need to know whether `Child` implements
-`HasValue`. That depends on the type of `self.value`, which in turn depends on the narrowed type
-of `x`. We keep both exclusions.
+`HasValue`. That depends on the type of `self.value`, which in turn depends on the narrowed type of
+`x`. We keep both exclusions.
 
 The integer check adds enough exclusions to exercise cycle recovery when we compare several
 exclusions together. Narrowing to `tuple` removes the integers from the revealed type.

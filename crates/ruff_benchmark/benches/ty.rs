@@ -2370,22 +2370,37 @@ fn benchmark_isinstance_self_narrowing(criterion: &mut Criterion) {
 /// Reaching each class pattern excludes every preceding class. Rechecking all
 /// pairs of exclusions at every case makes the whole function cubic.
 fn benchmark_class_pattern_fallthrough(criterion: &mut Criterion) {
-    for (name, params) in [
-        ("class_pattern_fallthrough", ""),
-        ("generic_class_pattern_fallthrough", "[T]"),
-    ] {
-        let mut code = String::new();
-        for i in 0..128 {
-            writeln!(code, "class C{i}{params}: ...").ok();
-        }
-        code.push_str("def dispatch(x: object) -> int:\n    match x:\n");
-        for i in 0..128 {
-            writeln!(code, "        case C{i}(): return {i}").ok();
-        }
-        code.push_str("        case _: return -1\n");
-
-        benchmark_micro_case(criterion, &format!("ty_micro[{name}]"), &code);
+    let mut code = String::new();
+    for i in 0..128 {
+        writeln!(code, "class C{i}: ...").ok();
     }
+    code.push_str("def dispatch(x: object) -> int:\n    match x:\n");
+    for i in 0..128 {
+        writeln!(code, "        case C{i}(): return {i}").ok();
+    }
+    code.push_str("        case _: return -1\n");
+
+    benchmark_micro_case(criterion, "ty_micro[class_pattern_fallthrough]", &code);
+}
+
+/// Comparing generic class exclusions can retain a cached query for every pair
+/// of specializations.
+fn benchmark_generic_class_pattern_fallthrough(criterion: &mut Criterion) {
+    let mut code = String::new();
+    for i in 0..128 {
+        writeln!(code, "class C{i}[T]: ...").ok();
+    }
+    code.push_str("def dispatch(x: object) -> int:\n    match x:\n");
+    for i in 0..128 {
+        writeln!(code, "        case C{i}(): return {i}").ok();
+    }
+    code.push_str("        case _: return -1\n");
+
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[generic_class_pattern_fallthrough]",
+        &code,
+    );
 }
 
 /// Each failed parent check replaces an earlier subclass exclusion. Removing an
@@ -3620,6 +3635,7 @@ criterion_group!(
     benchmark_large_isinstance_narrowing,
     benchmark_isinstance_self_narrowing,
     benchmark_class_pattern_fallthrough,
+    benchmark_generic_class_pattern_fallthrough,
     benchmark_replacing_class_exclusions,
     benchmark_literal_match_fallthrough,
     benchmark_int_match_fallthrough,
