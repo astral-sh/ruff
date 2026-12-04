@@ -34,3 +34,29 @@ def func():
     """\ \
     """
 ```
+
+An even number of backslashes allows the one-line rewrite while preserving the escape spelling.
+
+```py
+def func():
+    # snapshot: unnecessary-multiline-docstring
+    """\\
+    """
+```
+
+```snapshot
+error[D200]: One-line docstring should fit on one line
+  --> src/mdtest_snippet.py:11:5
+   |
+11 | /     """\\
+12 | |     """
+   | |_______^
+help: Reformat to one line
+   |
+10 |     # snapshot: unnecessary-multiline-docstring
+   -     """\\
+   -     """
+11 +     """\\"""
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
