@@ -693,3 +693,80 @@ help: Rewrite `x` as a `def`
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Escaped f-strings in multiline lambdas
+
+The suggested function preserves the f-string escape and the original multiline expression layout ([#18475](https://github.com/astral-sh/ruff/issues/18475)).
+
+<!-- fmt:off -->
+
+```py
+# snapshot: lambda-assignment
+foo_tooltip = (
+    lambda x, data: f"\nfoo: {data['foo'][int(x)]}"
+    if data["foo"] is not None
+    else ""
+)
+```
+
+```snapshot
+error[E731]: Do not assign a `lambda` expression, use a `def`
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | / foo_tooltip = (
+3 | |     lambda x, data: f"\nfoo: {data['foo'][int(x)]}"
+4 | |     if data["foo"] is not None
+5 | |     else ""
+6 | | )
+  | |_^
+help: Rewrite `foo_tooltip` as a `def`
+  |
+1 | # snapshot: lambda-assignment
+  - foo_tooltip = (
+  -     lambda x, data: f"\nfoo: {data['foo'][int(x)]}"
+2 + def foo_tooltip(x, data):
+3 +     return (f"\nfoo: {data['foo'][int(x)]}"
+4 |     if data["foo"] is not None
+  -     else ""
+  - )
+5 +     else "")
+6 | # snapshot: lambda-assignment
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+```py
+# snapshot: lambda-assignment
+foo_tooltip = (
+    lambda x, data: f"\nfoo: {data['foo'][int(x)]}" +
+    more
+
+)
+```
+
+```snapshot
+error[E731]: Do not assign a `lambda` expression, use a `def`
+  --> src/mdtest_snippet.py:8:1
+   |
+ 8 | / foo_tooltip = (
+ 9 | |     lambda x, data: f"\nfoo: {data['foo'][int(x)]}" +
+10 | |     more
+11 | |
+12 | | )
+   | |_^
+help: Rewrite `foo_tooltip` as a `def`
+   |
+7  | # snapshot: lambda-assignment
+   - foo_tooltip = (
+   -     lambda x, data: f"\nfoo: {data['foo'][int(x)]}" +
+   -     more
+   -
+   - )
+8  + def foo_tooltip(x, data):
+9  +     return (f"\nfoo: {data['foo'][int(x)]}" +
+10 +     more)
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->

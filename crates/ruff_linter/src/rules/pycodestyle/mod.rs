@@ -26,7 +26,6 @@ mod tests {
     // E741 is disapplied for `.pyi` files (see #13119 for rationale);
     // this fixture tests that we emit no errors there
     #[test_case(Rule::AmbiguousVariableName, Path::new("E741.pyi"))]
-    #[test_case(Rule::LambdaAssignment, Path::new("E731.py"))]
     #[test_case(Rule::BlankLineWithWhitespace, Path::new("W29.py"))]
     #[test_case(Rule::BlankLineWithWhitespace, Path::new("W293.py"))]
     #[test_case(Rule::InvalidEscapeSequence, Path::new("W605_0.py"))]
