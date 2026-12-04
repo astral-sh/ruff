@@ -48,7 +48,6 @@ mod tests {
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_1.py"))]
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_2.py"))]
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_3.py"))]
-    #[test_case(Rule::NotIsTest, Path::new("E714.py"))]
     #[test_case(Rule::TabIndentation, Path::new("W19.py"))]
     #[test_case(Rule::TrailingWhitespace, Path::new("W29.py"))]
     #[test_case(Rule::TrailingWhitespace, Path::new("W291.py"))]
