@@ -16,8 +16,7 @@ use crate::lint::{Level, LintMetadata, LintRegistryBuilder, LintStatus};
 use crate::place::{DefinedPlace, Place, imported_symbol, place_from_bindings};
 use crate::suppression::FileSuppressionId;
 use crate::types::abstract_methods::AbstractMethods;
-use crate::types::call::bind::CallableDescription;
-use crate::types::call::{Bindings, CallDiagnosticOverride, CallError};
+use crate::types::call::{Bindings, CallDiagnosticOverride, CallError, bind::CallableDescription};
 use crate::types::class::{
     CodeGeneratorKind, DisjointBase, DisjointBaseKind, ExpandedClassBaseEntry, MethodDecorator,
 };
@@ -206,6 +205,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
     registry.register_lint(&UNDEFINED_REVEAL);
     registry.register_lint(&UNKNOWN_ARGUMENT);
     registry.register_lint(&PYDANTIC_DISCARDED_EXTRA_ARGUMENT);
+    registry.register_lint(&PYTEST_FIXTURE_TYPE_MISMATCH);
     registry.register_lint(&POSITIONAL_ONLY_PARAMETER_AS_KWARG);
     registry.register_lint(&MISSING_ATTRIBUTE);
     registry.register_lint(&MISSING_UNION_ATTRIBUTE);
@@ -1753,6 +1753,15 @@ declare_lint! {
             "This rule has been split into multiple focussed rules with different severities.",
         ),
         default_level: Level::Error,
+    }
+}
+
+declare_lint! {
+    #[doc = include_str!("../../resources/lint_docs/pytest-fixture-type-mismatch.md")]
+    pub(crate) static PYTEST_FIXTURE_TYPE_MISMATCH = {
+        summary: "detects pytest fixture values that are incompatible with annotated parameter types",
+        status: LintStatus::stable("1.1.1"),
+        default_level: Level::Warn,
     }
 }
 
