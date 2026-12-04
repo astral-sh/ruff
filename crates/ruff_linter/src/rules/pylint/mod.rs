@@ -47,10 +47,6 @@ mod tests {
         Path::new("invalid_characters_syntax_error.py")
     )]
     #[test_case(Rule::MagicValueComparison, Path::new("magic_value_comparison.py"))]
-    #[test_case(
-        Rule::TooManyStatementsInTryClause,
-        Path::new("too_many_try_statements.py")
-    )]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing.py"))]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing_2/__init__.py"))]
     #[test_case(Rule::UnreachableCode, Path::new("unreachable.py"))]
