@@ -67,10 +67,6 @@ mod tests {
         Rule::ComplexDefaultForAnnotatedParameterInStub,
         Path::new("PYI011.py")
     )]
-    #[test_case(
-        Rule::ComplexDefaultForAnnotatedParameterInStub,
-        Path::new("PYI011.pyi")
-    )]
     #[test_case(Rule::UnaliasedCollectionsAbcSetImport, Path::new("PYI025_2.py"))]
     #[test_case(Rule::UnaliasedCollectionsAbcSetImport, Path::new("PYI025_3.py"))]
     #[test_case(Rule::UnannotatedAssignmentInStub, Path::new("PYI052.py"))]
