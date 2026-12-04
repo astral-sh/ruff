@@ -2074,10 +2074,11 @@ enum PendingNodeKind {
     Fork,
 }
 
-/// Narrowing from the node that stores this prefix through `fork`, starting at `ALWAYS_TRUE`.
+/// Narrowing from the node that stores this prefix through `fork`, starting at `input`.
 #[derive(Clone, Copy, Debug)]
 struct NarrowingPrefix {
     fork: PendingReachabilityId,
+    input: ScopedNarrowingConstraint,
     constraint: ScopedNarrowingConstraint,
 }
 
@@ -2300,19 +2301,39 @@ impl PendingReachability {
         &pending.state
     }
 
-    /// Combines the narrowing gates after `ancestor` through `target` into one constraint.
+    /// Remember the result so a later fork on the same path can extend it.
+    fn narrowing_at_fork(
+        &mut self,
+        start: PendingReachabilityId,
+        fork: PendingReachabilityId,
+        input: ScopedNarrowingConstraint,
+        narrowing: &mut NarrowingConstraintsBuilder,
+    ) -> ScopedNarrowingConstraint {
+        let constraint = self.apply_narrowing_between(start, fork, input, narrowing);
+        self.constraints[start].narrowing_prefix = Some(NarrowingPrefix {
+            fork,
+            input,
+            constraint,
+        });
+        constraint
+    }
+
+    /// Applies the narrowing gates after `ancestor` through `target` to `input`.
     ///
     /// `ancestor` must be an ancestor of `target`.
-    fn narrowing_constraint_between(
+    fn apply_narrowing_between(
         &mut self,
         ancestor: PendingReachabilityId,
         target: PendingReachabilityId,
+        input: ScopedNarrowingConstraint,
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
     ) -> ScopedNarrowingConstraint {
         let mut unapplied = SmallVec::<[PendingReachabilityId; 4]>::new();
         let mut current = target;
-        let mut constraint = ScopedNarrowingConstraint::ALWAYS_TRUE;
-        let prefix = self.constraints[ancestor].narrowing_prefix;
+        let mut constraint = input;
+        let prefix = self.constraints[ancestor]
+            .narrowing_prefix
+            .filter(|prefix| prefix.input == input);
         while current != ancestor {
             // The previous fork need not be on this path. Only reuse its
             // conjunction if the walk actually reaches it.
@@ -2534,9 +2555,18 @@ impl PendingReachability {
                 // of that test is possible.
                 PendingNarrowing::Join(self.current, tip)
             } else {
-                let current =
-                    self.narrowing_constraint_between(common_ancestor, self.current, narrowing);
-                let incoming = self.narrowing_constraint_between(common_ancestor, tip, narrowing);
+                let current = self.apply_narrowing_between(
+                    common_ancestor,
+                    self.current,
+                    ScopedNarrowingConstraint::ALWAYS_TRUE,
+                    narrowing,
+                );
+                let incoming = self.apply_narrowing_between(
+                    common_ancestor,
+                    tip,
+                    ScopedNarrowingConstraint::ALWAYS_TRUE,
+                    narrowing,
+                );
                 PendingNarrowing::Constraint(narrowing.add_or_constraint(current, incoming))
             };
             let parent = &self.constraints[common_ancestor];
@@ -2570,8 +2600,9 @@ impl PendingReachability {
 
     /// Materializes a place on the incoming branch, reusing narrowing up to its last fork.
     ///
-    /// When all bindings start at `ALWAYS_TRUE`, they follow the same sequence of ANDs.
-    /// Computing that prefix once preserves the order even at the constraint limit.
+    /// In a short-circuit expression, a place narrowed by one operand can reach many
+    /// later forks with that same initial constraint. Extend its previous result instead
+    /// of walking back to that operand for every fork.
     fn materialize_branch<'a>(
         &mut self,
         pending: &'a mut PendingPlaceState,
@@ -2584,15 +2615,18 @@ impl PendingReachability {
         let bindings = pending.state.bindings().as_slice();
         // Both cursors lie on the path to the tip, so their indices give their order.
         if start.index() < fork.index()
-            && !bindings.is_empty()
-            && bindings.iter().all(|binding| {
-                binding.narrowing_constraint() == ScopedNarrowingConstraint::ALWAYS_TRUE
-            })
+            && let Some((first, rest)) = bindings.split_first()
+            && rest
+                .iter()
+                .all(|binding| binding.narrowing_constraint() == first.narrowing_constraint())
         {
-            let constraint = self.narrowing_constraint_between(start, fork, narrowing_constraints);
-            self.constraints[start].narrowing_prefix = Some(NarrowingPrefix { fork, constraint });
-            Rc::make_mut(&mut pending.state)
-                .record_narrowing_constraint(narrowing_constraints, constraint);
+            let constraint = self.narrowing_at_fork(
+                start,
+                fork,
+                first.narrowing_constraint(),
+                narrowing_constraints,
+            );
+            Rc::make_mut(&mut pending.state).map_narrowing_constraints(|_| constraint);
             pending.narrowing = fork;
         }
         self.materialize_ref(
@@ -4268,5 +4302,49 @@ impl<'db> UseDefMapBuilder<'db> {
         }
 
         interned_ids_by_snapshot
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_narrowing_preserves_the_input_and_gate_order_at_the_limit() {
+        let mut pending = PendingReachability::default();
+        let mut narrowing = NarrowingConstraintsBuilder::default();
+        let always = ScopedReachabilityConstraintId::ALWAYS_TRUE;
+        let root = pending.current;
+        let input = narrowing.add_atom(ScopedPredicateId::new(0));
+        let first = narrowing.add_atom(ScopedPredicateId::new(1));
+        let second = narrowing.add_atom(ScopedPredicateId::new(2));
+
+        // Two bindings at the same node can start with different constraints.
+        pending.push(always, first, always);
+        let fork = pending.current;
+        let prefix = pending.narrowing_at_fork(root, fork, input, &mut narrowing);
+        assert_eq!(prefix, narrowing.add_and_constraint(input, first));
+        assert_eq!(
+            pending.apply_narrowing_between(
+                root,
+                fork,
+                ScopedNarrowingConstraint::ALWAYS_TRUE,
+                &mut narrowing,
+            ),
+            first
+        );
+
+        // Once the arena fills, regrouping the conjunction can discard a different
+        // operand. Extending the cache must still apply the gates from left to right.
+        let mut index = 3;
+        while !narrowing.is_saturated() {
+            narrowing.add_atom(ScopedPredicateId::new(index));
+            index += 1;
+        }
+        pending.push(always, second, always);
+        assert_eq!(
+            pending.narrowing_at_fork(root, pending.current, input, &mut narrowing),
+            narrowing.add_and_constraint(prefix, second)
+        );
     }
 }

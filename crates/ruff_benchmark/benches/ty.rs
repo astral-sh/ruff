@@ -2966,6 +2966,20 @@ fn benchmark_nested_mapping_pattern_exhaustiveness(criterion: &mut Criterion) {
     );
 }
 
+/// Each field check narrows a different place. Under an exception handler, the
+/// short-circuit paths must merge those places across successively longer prefixes.
+fn benchmark_narrowed_fields_in_try(criterion: &mut Criterion) {
+    let mut code = String::from(
+        "def missing(row: dict[str, str | None]) -> bool:\n    try:\n        return (row['field0'] is None\n",
+    );
+    for field in 1..256 {
+        writeln!(code, "            or row['field{field}'] is None").unwrap();
+    }
+    code.push_str("        )\n    except KeyError:\n        return True\n");
+
+    benchmark_micro_case(criterion, "ty_micro[narrowed_fields_in_try]", &code);
+}
+
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/3120>.
 ///
 /// Sequential (`TypeIs`) narrowing on a large `Literal` union, combined with
@@ -3421,6 +3435,7 @@ criterion_group!(
     benchmark_nested_class_pattern_capture,
     benchmark_nested_class_pattern_exhaustiveness,
     benchmark_nested_mapping_pattern_exhaustiveness,
+    benchmark_narrowed_fields_in_try,
     benchmark_typeis_narrowing,
     benchmark_repeated_statement_calls,
     benchmark_diagnostic_range_reachability,
