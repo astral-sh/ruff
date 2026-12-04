@@ -12732,6 +12732,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 
     /// Consume the results already collected by this builder without inferring its region.
+    // Keep result construction off the stack while infer_region recurses.
+    #[inline(never)]
     fn into_expression_inference(self) -> ExpressionInference<'db> {
         let region = self.region;
         self.into_expression_cache_entry()
@@ -13198,6 +13200,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     pub(super) fn finish_scope(mut self) -> ScopeInference<'db> {
         self.infer_region();
+        self.into_scope_inference()
+    }
+
+    // As in into_expression_inference, allocate this frame after infer_region returns.
+    #[inline(never)]
+    fn into_scope_inference(self) -> ScopeInference<'db> {
         let return_type = self.inferred_return_type();
 
         let Self {
