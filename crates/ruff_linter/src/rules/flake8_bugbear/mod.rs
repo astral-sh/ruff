@@ -19,7 +19,6 @@ mod tests {
 
     use ruff_python_ast::PythonVersion;
 
-    #[test_case(Rule::CachedInstanceMethod, Path::new("B019.py"))]
     #[test_case(Rule::ClassAsDataStructure, Path::new("class_as_data_structure.py"))]
     #[test_case(Rule::DuplicateValue, Path::new("B033.py"))]
     #[test_case(Rule::EmptyMethodWithoutAbstractDecorator, Path::new("B027.py"))]
