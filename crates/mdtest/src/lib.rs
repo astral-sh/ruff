@@ -334,18 +334,18 @@ fn is_update_inline_snapshots_enabled() -> bool {
 }
 
 fn apply_snapshot_filters(rendered: &str) -> std::borrow::Cow<'_, str> {
-    // Normalize displayed file paths across platforms, but preserve backslashes in Python
-    // source, diagnostic messages, and fixes so snapshots assert their exact spelling.
-    if !rendered.contains('\\') {
-        return std::borrow::Cow::Borrowed(rendered);
-    }
-
     static LOCATION_PATH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?m)^[ \t]*(?:-->|:::)[ \t]+(.+?):\d+(?::\d+)?$").unwrap()
     });
     static SOURCE_OR_FIX_LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"^[ \t]*(?:\d+[ \t]*[|+-]|[+-][ \t])").unwrap()
     });
+
+    // Normalize displayed file paths across platforms, but preserve backslashes in Python
+    // source, diagnostic messages, and fixes so snapshots assert their exact spelling.
+    if !rendered.contains('\\') {
+        return std::borrow::Cow::Borrowed(rendered);
+    }
 
     let paths: Vec<_> = LOCATION_PATH
         .captures_iter(rendered)
