@@ -3651,7 +3651,18 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             // `Literal[abc.ABC]` is a subtype of `abc.ABCMeta` because the `abc.ABC` class object
             // is an instance of its metaclass `abc.ABCMeta`.
             (Type::ClassLiteral(source_class), _) => {
-                self.check_type_pair(db, source_class.metaclass_instance_type(db, env), target)
+                let instance = source_class.metaclass_instance_type(db, env);
+                // During a cycle, the temporary `type[Unknown]` would make every class
+                // redundant with `type`. Dropping the class now can leave a spurious
+                // alternative like `list[type]` in the recovered type.
+                if matches!(self.relation, TypeRelation::Redundancy { pure: false })
+                    && instance == SubclassOfType::subclass_of_unknown()
+                    && let Some(class) = source_class.as_static()
+                    && class.has_provisional_metaclass(db)
+                {
+                    return self.never();
+                }
+                self.check_type_pair(db, instance, target)
             }
             (Type::GenericAlias(source_alias), _) => self.check_type_pair(
                 db,

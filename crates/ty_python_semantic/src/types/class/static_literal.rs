@@ -1331,6 +1331,11 @@ impl<'db> StaticClassLiteral<'db> {
             })
     }
 
+    pub(in crate::types) fn has_provisional_metaclass(self, db: &'db dyn Db) -> bool {
+        self.try_metaclass(db)
+            .is_err_and(|error| matches!(error.kind, MetaclassErrorKind::Cycle))
+    }
+
     /// Return the selected metaclass or protocol fallback, or an error if it cannot be inferred.
     pub(in crate::types) fn try_metaclass(
         self,
