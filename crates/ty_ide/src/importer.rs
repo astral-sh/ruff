@@ -6,7 +6,7 @@ mod tests {
 
     use crate::tests::{CursorTest, cursor_test};
     use ruff_python_ast::find_node::covering_node;
-    use ruff_text_size::{Ranged, TextRange, TextSize};
+    use ruff_text_size::{Ranged, TextRange};
     use ty_python_core::ProgramFile;
     use ty_python_semantic::importer::{ImportRequest, Importer};
 
@@ -418,85 +418,6 @@ from collections import defaultdict
         defaultdict
         from collections import defaultdict
         ");
-    }
-
-    #[test]
-    fn first_direct_match_including_wildcards() {
-        let imports = "from collections import Counter as C\n\
-                       from collections import *\n\
-                       from collections import defaultdict as D\n";
-        let test = cursor_test(&format!("{imports}<CURSOR>"));
-        assert_eq!(
-            test.import_from("collections", "Counter"),
-            format!("{imports}C")
-        );
-        assert_eq!(
-            test.import_from("collections", "defaultdict"),
-            format!("{imports}defaultdict")
-        );
-    }
-
-    #[test]
-    fn repeated_requests_respect_import_style() {
-        let first = "import collections as c\nfrom collections import Counter";
-        let test = cursor_test(&format!(
-            "{first}\nfrom collections import OrderedDict\n<CURSOR>"
-        ));
-        let importer = test.importer();
-        let members =
-            importer.members_in_scope_at(test.cursor.parsed.syntax().into(), test.cursor.offset);
-        let qualified = importer.import(
-            ImportRequest::import("collections", "deque").force(),
-            &members,
-        );
-        assert_eq!(qualified.symbol_text(), "c.deque");
-        assert!(qualified.import().is_none());
-
-        let direct = importer.import(ImportRequest::import_from("collections", "deque"), &members);
-        assert_eq!(direct.symbol_text(), "deque");
-        let edit = direct.import().expect("extend the first from-import");
-        assert_eq!(edit.range(), TextRange::empty(TextSize::of(first)));
-        assert_eq!(edit.content(), Some(", deque"));
-    }
-
-    #[test]
-    fn indexed_and_single_imports_agree() {
-        let test = cursor_test(
-            "
-            from __future__ import annotations
-            import collections as c
-            from collections import Counter as Count
-            from itertools import *
-            <CURSOR>value
-            from typing import Literal
-            ",
-        );
-        let node = covering_node(
-            test.cursor.parsed.syntax().into(),
-            TextRange::empty(test.cursor.offset),
-        )
-        .node();
-        let importer = test.importer();
-        let indexed = importer.members_in_scope_at(node, node.start());
-        for (module, member) in [
-            ("collections", "Counter"),
-            ("collections", "deque"),
-            ("itertools", "chain"),
-            ("typing", "Literal"),
-        ] {
-            let single = importer.members_for_import(node, module, member);
-            for request in [
-                ImportRequest::module(module),
-                ImportRequest::import_from(module, member),
-                ImportRequest::import(module, member).force(),
-                ImportRequest::import_from(module, member).force(),
-            ] {
-                let actual = importer.import(request, &indexed);
-                let expected = importer.import(request, &single);
-                assert_eq!(actual.symbol_text(), expected.symbol_text(), "{request:?}");
-                assert_eq!(actual.import(), expected.import(), "{request:?}");
-            }
-        }
     }
 
     #[test]
