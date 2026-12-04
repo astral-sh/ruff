@@ -25,9 +25,9 @@ use crate::types::typevar::{BoundTypeVarInstance, TypeVarDomain};
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
     ApplyTypeMappingVisitor, CallableType, ClassBase, ClassLiteral, ClassType, CycleDetector,
-    IntersectionType, KnownBoundMethodType, KnownClass, KnownInstanceType, LiteralValueTypeKind,
-    MaterializationKind, MemberLookupPolicy, PropertyInstanceType, ProtocolInstanceType,
-    SubclassOfInner, SubclassOfType, TypeVarBoundOrConstraints, UnionType, UpcastPolicy,
+    IntersectionType, KnownBoundMethodType, KnownClass, KnownInstanceType, MaterializationKind,
+    MemberLookupPolicy, PropertyInstanceType, ProtocolInstanceType, SubclassOfInner,
+    SubclassOfType, TypeVarBoundOrConstraints, UnionType, UpcastPolicy,
 };
 use crate::{
     Db, Program,
@@ -4771,14 +4771,8 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
             (Type::KnownInstance(known_instance), Type::NominalInstance(instance))
             | (Type::NominalInstance(instance), Type::KnownInstance(known_instance)) => {
                 nontrivial_check(self, || {
-                    let KnownInstanceType::FunctoolsPartial(partial) = known_instance else {
-                        return self.when(!known_instance.is_instance_of(
-                            db,
-                            env,
-                            instance.class(db, env),
-                        ));
-                    };
-                    let fallback = partial.instance_fallback(db, env);
+                    // A known instance has an exact runtime class.
+                    let fallback = known_instance.instance_fallback(db, env);
                     let Some(class) = fallback.nominal_class(db, env) else {
                         return self.never();
                     };
@@ -4794,42 +4788,21 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
             (Type::LiteralValue(literal), Type::NominalInstance(instance))
             | (Type::NominalInstance(instance), Type::LiteralValue(literal)) => {
                 nontrivial_check(self, || {
-                    let positive_relation_holds = match literal.kind() {
-                        LiteralValueTypeKind::Int(_) => KnownClass::Int.when_subclass_of(
-                            db,
-                            env,
-                            instance.class(db, env),
-                            self.constraints.builder,
-                        ),
-                        LiteralValueTypeKind::Bool(_) => KnownClass::Bool.when_subclass_of(
-                            db,
-                            env,
-                            instance.class(db, env),
-                            self.constraints.builder,
-                        ),
-                        LiteralValueTypeKind::LiteralString | LiteralValueTypeKind::String(_) => {
-                            KnownClass::Str.when_subclass_of(
-                                db,
-                                env,
-                                instance.class(db, env),
-                                self.constraints.builder,
-                            )
-                        }
-                        LiteralValueTypeKind::Bytes(_) => KnownClass::Bytes.when_subclass_of(
-                            db,
-                            env,
-                            instance.class(db, env),
-                            self.constraints.builder,
-                        ),
-                        LiteralValueTypeKind::Enum(enum_literal) => self
-                            .as_relation_checker(TypeRelation::Subtyping)
-                            .check_type_pair(
-                                db,
-                                enum_literal.enum_class_instance(db, env),
-                                Type::NominalInstance(instance),
-                            ),
+                    let relation = match literal.kind().known_class() {
+                        None => TypeRelation::Subtyping, // Enum literal
+                        Some(class) => match instance.class(db, env) {
+                            target @ ClassType::NonGeneric(_) => {
+                                return self.when(!class.is_subclass_of(db, env, target));
+                            }
+                            // An exact MRO lookup misses that `str` is also assignable to
+                            // `Sequence[object]` and `Sequence[Any]`.
+                            ClassType::Generic(_) => TypeRelation::Assignability,
+                        },
                     };
-                    positive_relation_holds.negate(db, self.constraints)
+                    let fallback = literal.fallback_instance(db, env);
+                    self.as_relation_checker(relation)
+                        .check_type_pair(db, fallback, Type::NominalInstance(instance))
+                        .negate(db, self.constraints)
                 })
             }
 

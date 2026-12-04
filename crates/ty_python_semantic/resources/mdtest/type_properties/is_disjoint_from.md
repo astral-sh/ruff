@@ -389,6 +389,7 @@ static_assert(is_disjoint_from(None, int & ~str))
 Literal types are disjoint when their values or runtime types cannot overlap.
 
 ```pyi
+from typing import Any, Sequence
 from typing_extensions import Literal, LiteralString
 from ty_extensions import static_assert, AlwaysFalsy, AlwaysTruthy
 from ty_extensions._internal import TypeOf, is_disjoint_from
@@ -427,6 +428,7 @@ static_assert(not is_disjoint_from(Literal[1], Literal[1]))
 static_assert(not is_disjoint_from(Literal["a"], Literal["a"]))
 static_assert(not is_disjoint_from(Literal["a"], LiteralString))
 static_assert(not is_disjoint_from(Literal["a"], str))
+static_assert(not is_disjoint_from(Literal["a"], Sequence[Any]))
 
 # TODO: No errors
 # error: [static-assert-error]
@@ -1305,6 +1307,7 @@ static_assert(not is_disjoint_from(TypeOf[OrderedDict], Callable[..., Any]))
 Empty and non-empty ranges are disjoint, but both overlap the general `range` type.
 
 ```py
+from typing import Any, Sequence
 from ty_extensions import static_assert
 from ty_extensions._internal import TypeOf, is_disjoint_from
 
@@ -1312,6 +1315,7 @@ static_assert(is_disjoint_from(TypeOf[range(0)], TypeOf[range(1)]))
 static_assert(is_disjoint_from(TypeOf[range(1)], TypeOf[range(0)]))
 static_assert(not is_disjoint_from(TypeOf[range(0)], range))
 static_assert(not is_disjoint_from(TypeOf[range(1)], range))
+static_assert(not is_disjoint_from(TypeOf[range(1)], Sequence[Any]))
 ```
 
 ## Custom enum classes
