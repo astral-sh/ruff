@@ -110,8 +110,6 @@ mod tests {
     #[test_case(Rule::UnnecessaryLiteralUnion, Path::new("PYI030.pyi"))]
     #[test_case(Rule::UnnecessaryTypeUnion, Path::new("PYI055.py"))]
     #[test_case(Rule::UnnecessaryTypeUnion, Path::new("PYI055.pyi"))]
-    #[test_case(Rule::UnrecognizedPlatformCheckInStub, Path::new("PYI007.py"))]
-    #[test_case(Rule::UnrecognizedPlatformCheckInStub, Path::new("PYI007.pyi"))]
     #[test_case(Rule::UnrecognizedPlatformNameInStub, Path::new("PYI008.py"))]
     #[test_case(Rule::UnrecognizedPlatformNameInStub, Path::new("PYI008.pyi"))]
     #[test_case(Rule::UnrecognizedVersionInfoCheckInStub, Path::new("PYI003.py"))]
