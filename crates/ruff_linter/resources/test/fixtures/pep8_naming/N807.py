@@ -34,3 +34,12 @@ def __getattr__(name):
 # https://peps.python.org/pep-0562/
 def __dir__():
     pass
+
+
+def __reduce_ex__(protocol):
+    return __import__, (__name__, None, None, ("",))
+
+
+def nested_reducer():
+    def __reduce_ex__(protocol):
+        pass

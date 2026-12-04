@@ -63,8 +63,10 @@ pub(crate) fn dunder_function_name(
     if !visibility::is_magic(name) {
         return;
     }
-    // Allowed under PEP 562 (https://peps.python.org/pep-0562/).
-    if matches!(scope.kind, ScopeKind::Module) && (name == "__getattr__" || name == "__dir__") {
+    // Modules can customize attribute access under PEP 562 and provide a pickle reduction.
+    if matches!(scope.kind, ScopeKind::Module)
+        && matches!(name, "__getattr__" | "__dir__" | "__reduce_ex__")
+    {
         return;
     }
     // Ignore any explicitly-allowed names.
