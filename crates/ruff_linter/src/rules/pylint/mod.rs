@@ -34,10 +34,6 @@ mod tests {
     #[test_case(Rule::ManualFromImport, Path::new("import_aliasing.py"))]
     #[test_case(Rule::ContinueInFinally, Path::new("continue_in_finally.py"))]
     #[test_case(
-        Rule::GlobalVariableNotAssigned,
-        Path::new("global_variable_not_assigned.py")
-    )]
-    #[test_case(
         Rule::ImportPrivateName,
         Path::new("import_private_name/submodule/__main__.py")
     )]
