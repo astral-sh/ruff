@@ -4,9 +4,7 @@ use std::sync::Arc;
 use anyhow::anyhow;
 use camino::Utf8Path;
 
-use mdtest::{
-    Failures, FileFailures, MarkdownEdit, TestFile, TestOutcome, attempt_test, matcher, parser,
-};
+use mdtest::{Failures, MarkdownEdit, TestFile, TestOutcome, attempt_test, matcher, parser};
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::files::{File, system_path_to_file};
 use ruff_db::source::source_text;
@@ -178,10 +176,7 @@ fn run_test(
                 )
             }) {
                 Ok(()) => None,
-                Err(line_failures) => Some(FileFailures {
-                    backtick_offsets: test_file.to_code_block_backtick_offsets(),
-                    by_line: line_failures,
-                }),
+                Err(by_line) => Some(test_file.failures(by_line)),
             };
 
             all_diagnostics.extend(diagnostics);

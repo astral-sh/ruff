@@ -276,10 +276,10 @@ pub type Failures = Vec<FileFailures>;
 /// The failures for a single file in a test by line number.
 pub struct FileFailures {
     /// Positional information about the code block(s) to reconstruct absolute line numbers.
-    pub backtick_offsets: Vec<BacktickOffsets>,
+    backtick_offsets: Vec<BacktickOffsets>,
 
     /// The failures by lines in the file.
-    pub by_line: matcher::FailuresByLine,
+    by_line: matcher::FailuresByLine,
 }
 
 /// File in a test.
@@ -291,11 +291,16 @@ pub struct TestFile<'a> {
 }
 
 impl TestFile<'_> {
-    pub fn to_code_block_backtick_offsets(&self) -> Vec<BacktickOffsets> {
-        self.code_blocks
-            .iter()
-            .map(parser::CodeBlock::backtick_offsets)
-            .collect()
+    /// Associate failures in this run with the file's code blocks for reporting in Markdown.
+    pub fn failures(&self, by_line: matcher::FailuresByLine) -> FileFailures {
+        FileFailures {
+            backtick_offsets: self
+                .code_blocks
+                .iter()
+                .map(parser::CodeBlock::backtick_offsets)
+                .collect(),
+            by_line,
+        }
     }
 }
 
@@ -697,10 +702,7 @@ impl AttemptTestError<'_> {
 
         by_line.push(OneIndexed::from_zero_indexed(0), messages);
 
-        FileFailures {
-            backtick_offsets: self.test_file.to_code_block_backtick_offsets(),
-            by_line,
-        }
+        self.test_file.failures(by_line)
     }
 }
 
