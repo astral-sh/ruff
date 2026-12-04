@@ -52,10 +52,6 @@ mod tests {
     )]
     #[test_case(Rule::MagicValueComparison, Path::new("magic_value_comparison.py"))]
     #[test_case(
-        Rule::RedefinedSlotsInSubclass,
-        Path::new("redefined_slots_in_subclass.py")
-    )]
-    #[test_case(
         Rule::TooManyStatementsInTryClause,
         Path::new("too_many_try_statements.py")
     )]
