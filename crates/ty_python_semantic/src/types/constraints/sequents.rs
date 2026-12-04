@@ -486,6 +486,9 @@ impl<'db> SequentMap<'db> {
             && left.typevar.is_same_typevar_as(db, right.typevar)
         {
             let incomparable = match (left.bound, right.bound) {
+                (Type::LiteralValue(left), Type::LiteralValue(right)) => {
+                    left.is_disjoint_from(db, right)
+                }
                 // The cheap disjointness check never rules out a pair of callables.
                 // Their parameter lists can still rule out both subtype relations.
                 (Type::Callable(left), Type::Callable(right)) => left
