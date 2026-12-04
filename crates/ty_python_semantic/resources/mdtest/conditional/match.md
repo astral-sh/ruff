@@ -745,29 +745,56 @@ def ambiguous_guard(value: int | str, flag: bool) -> None:
 
 ## Repeated guards on the match subject
 
-An object can belong to multiple classes. After both cases fail, either the subject matched neither
-class or it failed the shared guard. When the guard fails, it no longer matters which classes
-matched.
+When `Handler()` matches but its guard fails, a `Handler` can reach the last case. Keeping that
+alternative lets us diagnose the missing argument.
 
 ```py
 class Ready: ...
 class A: ...
-class B: ...
+
+class Handler:
+    def __call__(self, data: bytes) -> None: ...
 
 def dispatch(x: object):
     match x:
         case A() if isinstance(x, Ready):
             return
-        case B() if isinstance(x, Ready):
+        case Handler() if isinstance(x, Ready):
             return
-    reveal_type(x)  # revealed: (~A & ~B) | ~Ready
+        case _ if callable(x):
+            x()  # error: [missing-argument] "data"
 ```
 
-When the subject is already narrowed, the first case can leave the failed guard split on `A`. Later
-cases should preserve the existing exclusion without splitting the failed guard again.
+The distinction can also help overload resolution. Once we know the path has the requested type,
+each remaining alternative matches either the `bytes` or the `str` overload of `dirname`.
 
 ```py
+import os
+from typing import TypeVar
+
+T = TypeVar("T", bound=str | bytes)
+
+def parent(x: object, kind: type[T]):
+    match x:
+        case bytes() if isinstance(x, Ready):
+            return
+        case str() if isinstance(x, Ready):
+            return
+        case _ if isinstance(x, kind):
+            reveal_type(os.path.dirname(x))  # revealed: bytes | str
+```
+
+In a longer match, splitting every failed guard by every class would give exponentially many
+alternatives. A `Ready` subject must have missed every pattern. For other subjects, once we rule out
+the first five classes, the remaining type should no longer depend on the later patterns. Both paths
+retain the exclusion from before the match.
+
+```py
+from ty_extensions import Intersection, Not
+from typing_extensions import assert_type
+
 class Excluded: ...
+class B: ...
 class C: ...
 class D: ...
 class E: ...
@@ -795,8 +822,11 @@ def already_narrowed(x: object):
             return
         case H() if isinstance(x, Ready):
             return
-    # revealed: (~Excluded & ~A & ~B & ~C & ~D & ~E & ~F & ~G & ~H) | (A & ~Excluded & ~Ready) | (~Excluded & ~A & ~Ready)
-    reveal_type(x)
+
+    if isinstance(x, Ready):
+        assert_type(x, Intersection[Ready, Not[Excluded | A | B | C | D | E | F | G | H]])
+    elif not isinstance(x, (A, B, C, D, E)):
+        assert_type(x, Not[Excluded | A | B | C | D | E | Ready])
 ```
 
 Keep the alternatives separate when they can materialize independently. Here the two paths can use
@@ -804,23 +834,36 @@ different element types for the list.
 
 ```py
 from typing import Any
-from ty_extensions import Intersection, Not
 
-def takes_lists(x: Intersection[list[int], B] | Intersection[list[str], Not[B]]) -> None: ...
+def takes_lists(x: Intersection[list[int], G] | Intersection[list[str], Not[G]]) -> None: ...
 def gradual(x: list[Any]):
     match x:
         case A() if isinstance(x, Ready):
             return
         case B() if isinstance(x, Ready):
             return
+        case C() if isinstance(x, Ready):
+            return
+        case D() if isinstance(x, Ready):
+            return
+        case E() if isinstance(x, Ready):
+            return
+        case F() if isinstance(x, Ready):
+            return
+        case G() if isinstance(x, Ready):
+            return
     takes_lists(x)
 ```
 
-Here the first pattern can exclude `A`, and the second guard can also exclude `A`. The guards
-themselves are different. Keeping the split on `B` lets overload resolution succeed.
+A `Child` can reach the sixth case only if it is not `Ready`. So even though that case tests a
+different guard, many alternatives still exclude `Ready`. Keep the split on `B` when the guards
+change so that each alternative matches one of the overloads.
 
 ```py
 from typing import overload
+
+class Child(A): ...
+class Other: ...
 
 @overload
 def classify(x: B) -> int: ...
@@ -833,7 +876,17 @@ def different_guards(x: object):
     match x:
         case A() if isinstance(x, Ready):
             return
-        case B() if isinstance(x, A):
+        case C() if isinstance(x, Ready):
+            return
+        case D() if isinstance(x, Ready):
+            return
+        case E() if isinstance(x, Ready):
+            return
+        case F() if isinstance(x, Ready):
+            return
+        case Child() if isinstance(x, Other):
+            return
+        case B() if isinstance(x, Ready):
             return
     reveal_type(classify(x))  # revealed: str | int
 ```

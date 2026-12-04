@@ -1176,33 +1176,62 @@ impl<'db> NarrowingInput<'db> {
     }
 }
 
-impl<'db> Type<'db> {
-    fn is_non_generic_class_instance(self, db: &'db dyn Db) -> bool {
-        self.as_nominal_instance()
-            .is_some_and(|instance| !instance.is_definition_generic(db))
+/// The constraints for a class pattern with a guard that excludes one class
+/// when it fails. Both tests must narrow by intersection.
+#[derive(Clone, Copy)]
+pub(crate) struct GuardedClassPattern<'db> {
+    class: Type<'db>,
+    matched: Type<'db>,
+    guard_class: Type<'db>,
+}
+
+impl<'db> GuardedClassPattern<'db> {
+    pub(crate) fn from_constraints(
+        db: &'db dyn Db,
+        matched: &NarrowingConstraint<'db>,
+        missed: &NarrowingConstraint<'db>,
+        failed_guard: &NarrowingConstraint<'db>,
+    ) -> Option<Self> {
+        Some(Self {
+            class: missed.excluded_class(db)?,
+            matched: matched.intersected_type()?,
+            guard_class: failed_guard.excluded_class(db)?,
+        })
     }
 
-    /// In a chain of cases with the same guard, all but one alternative already
-    /// exclude the guard class. The remaining alternative excludes the classes
-    /// tested so far. Only that alternative needs to split again.
+    /// For a subject S, pattern P, and guard G, the next case sees
+    /// `(S & ~P) | (S & P & ~G)`. The first path already covers every value
+    /// outside P, so this is equivalent to `(S & ~P) | (S & ~G)`.
     ///
-    /// With unrelated guards, dropping positive pattern tests can instead *cause*
-    /// exponential growth by hiding the fact that two patterns are disjoint.
-    pub(crate) fn can_factor_guard_failure(self, db: &'db dyn Db, guard: Type<'db>) -> bool {
-        let Type::Union(union) = self else {
-            return false;
-        };
+    /// In a run of cases with the same guard, most alternatives already
+    /// exclude G. Keep them intact and apply the identity only to the one
+    /// alternative that missed all the earlier patterns.
+    pub(crate) fn fallthrough(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        subject: Type<'db>,
+    ) -> Option<Type<'db>> {
+        // Splitting on the pattern helps overload resolution and callable
+        // narrowing, but can double the number of guard failures at each case.
+        // Allow up to 16 previous failures to split, plus the unmatched path.
+        const MAX_GUARD_FAILURES_TO_SPLIT: usize = 16;
 
-        let mut seen_unmatched = false;
-        for ty in union.elements(db) {
+        let union = subject.as_union()?;
+        if union.elements(db).len() <= MAX_GUARD_FAILURES_TO_SPLIT + 1 {
+            return None;
+        }
+
+        let mut unmatched = None;
+        for &ty in union.elements(db) {
             let Type::Intersection(arm) = ty else {
-                return false;
+                return None;
             };
-            if !arm.negative(db).contains(&guard) {
-                if seen_unmatched || !arm.positive(db).is_empty() {
-                    return false;
+            if !arm.negative(db).contains(&self.guard_class) {
+                if unmatched.is_some() || !arm.positive(db).is_empty() {
+                    return None;
                 }
-                seen_unmatched = true;
+                unmatched = Some(ty);
             }
 
             // Keep gradual alternatives separate. For example, the occurrences
@@ -1211,26 +1240,53 @@ impl<'db> Type<'db> {
                 .positive(db)
                 .iter()
                 .chain(arm.negative(db))
-                .all(|ty| ty.is_non_generic_class_instance(db))
+                .all(|ty| is_non_generic_class_instance(db, *ty))
             {
-                return false;
+                return None;
             }
         }
-        seen_unmatched
+        let unmatched = unmatched?;
+
+        // The positive constraint may include exclusions from before the
+        // match. It must still cover every incoming instance of this class.
+        if self.matched != self.class
+            && !IntersectionType::from_two_elements(db, env, subject, self.class).is_subtype_of(
+                db,
+                env,
+                self.matched,
+            )
+        {
+            return None;
+        }
+
+        let missed = IntersectionType::from_positive_and_negative(db, env, unmatched, self.class);
+        let failed =
+            IntersectionType::from_positive_and_negative(db, env, unmatched, self.guard_class);
+        let fallthrough = UnionType::from_two_elements(db, env, missed, failed);
+        Some(union.map(
+            db,
+            env,
+            |&ty| if ty == unmatched { fallthrough } else { ty },
+        ))
     }
+}
+
+fn is_non_generic_class_instance<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    ty.as_nominal_instance()
+        .is_some_and(|instance| !instance.is_definition_generic(db))
 }
 
 impl<'db> NarrowingConstraint<'db> {
     /// A replacement (such as a `TypeGuard`) or generic filter cannot be moved
     /// across the pattern test like an ordinary intersection.
-    pub(crate) fn intersected_type(&self) -> Option<Type<'db>> {
+    fn intersected_type(&self) -> Option<Type<'db>> {
         match self.0 {
             NarrowingConstraintKind::Intersection(NarrowingOperation::Intersection(ty)) => Some(ty),
             _ => None,
         }
     }
 
-    pub(crate) fn excluded_class(&self, db: &'db dyn Db) -> Option<Type<'db>> {
+    fn excluded_class(&self, db: &'db dyn Db) -> Option<Type<'db>> {
         let Type::Intersection(exclusion) = self.intersected_type()? else {
             return None;
         };
@@ -1238,7 +1294,7 @@ impl<'db> NarrowingConstraint<'db> {
             return None;
         }
         let &class = exclusion.negative(db).iter().exactly_one().ok()?;
-        class.is_non_generic_class_instance(db).then_some(class)
+        is_non_generic_class_instance(db, class).then_some(class)
     }
 
     /// Create an "intersection" constraint: the previous type will be

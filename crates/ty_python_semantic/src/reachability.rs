@@ -194,6 +194,7 @@
 //! [bdd]: https://en.wikipedia.org/wiki/Binary_decision_diagram
 
 use crate::ProgramEnvironment;
+use crate::types::narrow::GuardedClassPattern;
 use std::cell::RefCell;
 
 use crate::{
@@ -1097,6 +1098,10 @@ struct ProjectedNarrowingGraph<'db> {
     referenced: Vec<bool>,
     joins: Vec<bool>,
     node_cache: FxHashMap<ProjectedNarrowingNode, ProjectedNarrowingNodeId>,
+    /// Keep the original edges. Only evaluate the input to a repeated guard if
+    /// its node survives projection and narrowing reaches it.
+    guard_failures:
+        FxHashMap<ProjectedNarrowingNode, (ProjectedNarrowingNodeId, GuardedClassPattern<'db>)>,
     or_cache:
         FxHashMap<(ProjectedNarrowingNodeId, ProjectedNarrowingNodeId), ProjectedNarrowingNodeId>,
     predicate_constraints_cache: FxHashMap<
@@ -1290,11 +1295,6 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         }
         self.graph.record_reference(root);
 
-        self.evaluate_suffix(root, base_ty)
-    }
-
-    /// Inspect an already projected suffix without counting a new incoming edge.
-    fn evaluate_suffix(&mut self, root: ProjectedNarrowingNodeId, base_ty: Type<'db>) -> Type<'db> {
         ProjectedNarrowingContext {
             db: self.db,
             env: self.env,
@@ -1516,15 +1516,13 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         .then_some(*missed)
     }
 
-    /// Given incoming values S, a class pattern P and a guard G, the next case sees
-    /// `(S & ~P) | (S & P & ~G)`. The first path already covers every value outside
-    /// P, so we can use `(S & ~P) | (S & ~G)`. This keeps earlier failures of the
-    /// same guard from splitting again on P.
-    fn guard_failure_input(
+    /// Recognize the two paths to the next case. Either the pattern missed, or
+    /// it matched and the guard failed. Both must start with the same input.
+    fn guard_failure(
         &mut self,
         node: &NarrowingNode,
         failed_guard: &NarrowingConstraint<'db>,
-    ) -> Option<ProjectedNarrowingNodeId> {
+    ) -> Option<(ProjectedNarrowingNodeId, GuardedClassPattern<'db>)> {
         type Id = ScopedNarrowingConstraint;
         if node.if_false.is_terminal() {
             return None;
@@ -1542,40 +1540,23 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
 
         // An exclusion can also come from a failed pattern. Only combine
         // consecutive cases whose guards impose the same negative constraint.
-        let db = self.db;
-        let guard_class = failed_guard.excluded_class(db)?;
         let previous = self.constraints.get_interior_node(matched.if_true);
         self.skipped_class_pattern(previous)?;
+        let (Some(positive), Some(negative)) = self.predicate_constraints(missed.atom) else {
+            return None;
+        };
+        let pattern =
+            GuardedClassPattern::from_constraints(self.db, &positive, &negative, failed_guard)?;
         if self.predicate_constraints(previous.atom).1.as_ref() != Some(failed_guard) {
             return None;
         }
 
-        let (positive, negative) = self.predicate_constraints(missed.atom);
-        let class = negative?.excluded_class(db)?;
-        let positive = positive?.intersected_type()?;
-
+        // This is the same join that `add_node` needs for the false branch.
         let incoming = self.or(
             self.projected_node(node.if_false),
             self.projected_node(node.if_uncertain),
         );
-        // `add_node` already handles an unconstrained incoming path.
-        if incoming.is_terminal() {
-            return None;
-        }
-        let subject = self.evaluate_suffix(incoming, self.base_ty);
-        if !subject.can_factor_guard_failure(db, guard_class) {
-            return None;
-        }
-
-        // The positive pattern constraint may already include exclusions from
-        // before the match. Check that it still covers every incoming P.
-        if positive != class
-            && !IntersectionType::from_two_elements(db, self.env, subject, class)
-                .is_subtype_of(db, self.env, positive)
-        {
-            return None;
-        }
-        Some(incoming)
+        (!incoming.is_terminal()).then_some((incoming, pattern))
     }
 
     /// Projects one constraint node into the graph for this place.
@@ -1723,16 +1704,18 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                             Truthiness::Uninhabited => if_uncertain,
                         }
                     } else {
-                        let if_false = neg_constraint
-                            .as_ref()
-                            .and_then(|guard| self.guard_failure_input(node, guard))
-                            .unwrap_or(if_false);
-                        self.add_node(ProjectedNarrowingNode {
+                        let projected = ProjectedNarrowingNode {
                             atom: node.atom,
                             if_true,
                             if_uncertain,
                             if_false,
-                        })
+                        };
+                        if let Some(guard) = neg_constraint.as_ref()
+                            && let Some(failure) = self.guard_failure(node, guard)
+                        {
+                            self.graph.guard_failures.insert(projected, failure);
+                        }
+                        self.add_node(projected)
                     };
                     self.project_cache.insert(id, projected);
                 }
@@ -1829,6 +1812,12 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
                 let true_accumulated = accumulate_constraint(accumulated, pos_constraint);
                 self.narrow(node.if_true, true_accumulated)
             } else {
+                if let Some(&(incoming, pattern)) = self.graph.guard_failures.get(&node)
+                    && let Some(ty) = pattern.fallthrough(db, self.env, self.narrow_join(incoming))
+                {
+                    return apply_accumulated_narrowing(db, self.env, ty, accumulated);
+                }
+
                 let true_accumulated = accumulate_constraint(accumulated.clone(), pos_constraint);
                 let true_ty = self.narrow(node.if_true, true_accumulated);
 

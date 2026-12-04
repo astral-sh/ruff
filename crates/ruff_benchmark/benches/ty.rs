@@ -2175,6 +2175,47 @@ fn benchmark_guarded_class_match(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
 }
 
+/// The version check rules out every event before the final use of `x`.
+/// Projecting the guards should not construct the type that falls through the match.
+/// The conditional returns keep narrowing checkpoints off the expensive paths.
+fn benchmark_discarded_guarded_match(criterion: &mut Criterion) {
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[discarded_guarded_match]",
+        "
+        import sys
+
+        class Ready: pass
+        class Event: pass
+        class C0(Event): pass
+        class C1(Event): pass
+        class C2(Event): pass
+        class C3(Event): pass
+        class C4(Event): pass
+        class C5(Event): pass
+        class C6(Event): pass
+        class C7(Event): pass
+        class C8(Event): pass
+
+        def dispatch(x: object, verbose: bool):
+            ready = isinstance(x, Ready)
+            if isinstance(x, Event):
+                match x:
+                    case C0() if ready: return 0
+                    case C1() if ready: return 1
+                    case C2() if ready: return 20 if verbose else 2
+                    case C3() if ready: return 3
+                    case C4() if ready: return 4
+                    case C5() if ready: return 50 if verbose else 5
+                    case C6() if ready: return 6
+                    case C7() if ready: return 7
+                    case C8() if ready: return 8
+                if sys.version_info >= (3, 10): return
+            return x
+        ",
+    );
+}
+
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/5187>.
 ///
 /// Each class can have a subclass that implements `Mapping`. Computing what reaches the
@@ -3424,6 +3465,7 @@ criterion_group!(
     benchmark_large_union_narrowing,
     benchmark_class_or_pattern_captures,
     benchmark_guarded_class_match,
+    benchmark_discarded_guarded_match,
     benchmark_mapping_class_pattern_fallthrough,
     benchmark_large_isinstance_narrowing,
     benchmark_literal_match_fallthrough,
