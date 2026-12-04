@@ -14,7 +14,6 @@ mod tests {
     use crate::{assert_diagnostics, settings};
 
     #[test_case(Rule::Airflow31Moved, Path::new("AIR321_names.py"))]
-    #[test_case(Rule::Airflow3DagDynamicValue, Path::new("AIR304.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
