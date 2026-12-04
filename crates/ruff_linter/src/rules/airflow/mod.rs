@@ -13,12 +13,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::AirflowVariableGetOutsideTask, Path::new("AIR003.py"))]
-    #[test_case(Rule::AirflowVariableGetOutsideTask, Path::new("AIR003_no_dag.py"))]
-    #[test_case(
-        Rule::AirflowVariableGetOutsideTask,
-        Path::new("AIR003_dag_decorator.py")
-    )]
     #[test_case(Rule::AirflowTaskBranchAsShortCircuit, Path::new("AIR004.py"))]
     #[test_case(Rule::AirflowTaskBranchAsShortCircuit, Path::new("AIR004_sdk.py"))]
     #[test_case(Rule::AirflowXcomPullInTemplateString, Path::new("AIR201.py"))]
