@@ -152,24 +152,34 @@ impl CheckpointChanges {
             return;
         };
         append(changes);
-        // Repeated reads can touch a place many times without another checkpoint.
-        // Compact once the log reaches the size of the scope. If we keep tracking,
-        // the sparse size limit below leaves room for more writes before compacting again.
-        if changes.symbols.len() + changes.members.len() >= place_count
-            && !changes.compact(place_count)
-        {
-            *log = None;
+        // Repeated reads or invalidations can fill the log before the next
+        // checkpoint. At this size a temporary flag per place lets us discard
+        // duplicates in linear time. Only the checkpoint needs the IDs sorted.
+        if changes.symbols.len() + changes.members.len() >= place_count {
+            let mut seen = vec![false; place_count];
+            changes
+                .symbols
+                .retain(|id| !std::mem::replace(&mut seen[id.index()], true));
+            seen.fill(false);
+            changes
+                .members
+                .retain(|id| !std::mem::replace(&mut seen[id.index()], true));
+            if !changes.is_sparse(place_count) {
+                *log = None;
+            }
         }
     }
 
-    /// Deduplicate the log and return whether an update is cheaper than a full snapshot.
-    /// Keep symbols and members separate so a batch of member invalidations stays
-    /// sorted even when interleaved with symbol accesses.
+    /// Deduplicate in replay order and check whether to store a sparse update.
     fn compact(&mut self, place_count: usize) -> bool {
         self.symbols.sort_unstable();
         self.symbols.dedup();
         self.members.sort_unstable();
         self.members.dedup();
+        self.is_sparse(place_count)
+    }
+
+    fn is_sparse(&self, place_count: usize) -> bool {
         // A sparse entry also stores the place ID. Prefer a full checkpoint
         // when the entries would cost as much as copying both place tables.
         let touched = self.symbols.len() + self.members.len();
@@ -297,14 +307,31 @@ impl UseDefMapBuilder<'_> {
             Vec::new()
         };
         let mut runs = checkpoints.0.into_iter();
-        let first = runs.next()?;
+        let mut first = runs.next()?;
         if runs.as_slice().is_empty() && first.updates.is_empty() {
             return Some(self.restore(first.first));
         }
 
-        // Merge in source order. Keep the original path separate from the
-        // accumulator so each update reconstructs the next incoming branch.
-        let normal_exit = self.restore(first.first.clone());
+        // If only the next run can use the first checkpoint, move its places
+        // into the accumulator to avoid copying them on mutation. Any covered
+        // place present in that next run still shares its state with the
+        // accumulator and will be skipped. The empty tables retain coverage
+        // for places missing from both checkpoints.
+        let initial = if first.updates.is_empty()
+            && coverage
+                .first()
+                .is_none_or(|run| matches!(run.consumers.as_slice(), [] | [1]))
+        {
+            FlowSnapshot {
+                symbol_states: std::mem::take(&mut first.first.symbol_states),
+                member_states: std::mem::take(&mut first.first.member_states),
+                ..first.first
+            }
+        } else {
+            // Updates and later sibling runs still need the original states.
+            first.first.clone()
+        };
+        let normal_exit = self.restore(initial);
         let mut symbols = Vec::new();
         let mut members = Vec::new();
         for (index, run) in std::iter::once(first).chain(runs).enumerate() {
