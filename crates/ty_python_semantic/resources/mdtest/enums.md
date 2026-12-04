@@ -1850,8 +1850,8 @@ reveal_type(SeparateAnnotation.ALIAS.value)  # revealed: Literal[1]
 reveal_type(SeparateAnnotation.NEXT.value)  # revealed: Literal[2]
 ```
 
-`auto()` values are computed at runtime by the enum metaclass, so we skip validation against both
-`_value_` annotations and custom `__init__` signatures:
+The enum metaclass computes `auto()` values at runtime. For standalone `auto()`, we skip validation
+against both `_value_` annotations and custom `__init__` signatures.
 
 ```py
 from enum import Enum, auto
@@ -2204,6 +2204,139 @@ class Child(Base):
 reveal_type(Child.A.value)  # revealed: Literal[42]
 ```
 
+### `auto()` in tuple values
+
+Since Python 3.11.1, the enum resolves direct `auto()` elements before calling the member
+constructor. Each generated value contributes to subsequent numbering. Other elements, including
+nested tuples, are left alone.
+
+```toml
+[environment]
+python-version = "3.11"
+```
+
+```py
+from enum import Enum, auto
+
+class Numbers(Enum):
+    FIRST = auto(), 100
+    MORE = auto(), auto(), (auto(),)
+    NEXT = auto()
+
+reveal_type(Numbers.FIRST.value)  # revealed: tuple[Literal[1], Literal[100]]
+reveal_type(Numbers.MORE.value)  # revealed: tuple[Literal[2], Literal[3], tuple[auto]]
+reveal_type(Numbers.NEXT.value)  # revealed: Literal[4]
+```
+
+We check every argument to `__init__`, including values supplied by a custom generator.
+
+```py
+class Item(Enum):
+    def __init__(self, number: int, label: str) -> None: ...
+
+    FIRST = auto(), "first"  # ok
+    SECOND = auto(), 2  # error: [invalid-assignment]
+
+class Named(Enum):
+    @staticmethod
+    def _generate_next_value_(name, start, count, last_values) -> str:
+        return name
+
+    def __init__(self, number: int, label: str) -> None: ...
+
+    FIRST = 1, auto()  # ok
+    SECOND = auto(), "second"  # error: [invalid-assignment]
+```
+
+Even with a `str` mixin, the default generator passes an integer to `__new__`.
+
+```py
+class Code(str, Enum):
+    def __new__(cls, number: int, label: str):
+        obj = str.__new__(cls, label)
+        obj._value_ = label
+        return obj
+
+    FIRST = auto(), "first"  # ok
+    SECOND = 2, auto()  # error: [invalid-assignment]
+```
+
+### Reusing generated values in tuples
+
+References to earlier members read their generated values. Chained assignments share the same
+`auto()` object, so the generator runs only once.
+
+```py
+from enum import Enum, auto, member
+
+class Numbers(Enum):
+    FIRST = auto()
+    OTHER, PAIR = FIRST, (FIRST, auto())
+    WRAPPED = member((FIRST, auto()))
+    LEFT = RIGHT = auto(), 100
+    NEXT = auto()
+    ALIAS = PAIR
+
+reveal_type(Numbers.OTHER.name)  # revealed: Literal["FIRST"]
+reveal_type(Numbers.PAIR.value)  # revealed: tuple[Literal[1], Literal[2]]
+reveal_type(Numbers.WRAPPED.value)  # revealed: tuple[Literal[1], Literal[3]]
+reveal_type(Numbers.RIGHT.name)  # revealed: Literal["LEFT"]
+reveal_type(Numbers.NEXT.value)  # revealed: Literal[5]
+reveal_type(Numbers.ALIAS.name)  # revealed: Literal["PAIR"]
+```
+
+Unpacking the same tuple into individual members also reuses each generated value, in either
+assignment order.
+
+```py
+class Shared(Enum):
+    PAIR = A, B = auto(), auto()
+    C, D = OTHER = auto(), auto()
+    NEXT = auto()
+
+reveal_type(Shared.A.value)  # revealed: Literal[1]
+reveal_type(Shared.B.value)  # revealed: Literal[2]
+reveal_type(Shared.OTHER.value)  # revealed: tuple[Literal[3], Literal[4]]
+reveal_type(Shared.NEXT.value)  # revealed: Literal[5]
+```
+
+### Conditional references to generated values
+
+Both branches generate one new value. The condition determines its position in the tuple.
+
+```py
+from enum import Enum, auto
+
+def f(flag: bool):
+    class Numbers(Enum):
+        FIRST = auto()
+        PAIR, ZERO = ((FIRST, auto()) if flag else (auto(), FIRST)), 0
+        NEXT = auto()
+        LAST = (FIRST, auto()) if True else (auto(), FIRST)
+
+    reveal_type(Numbers.PAIR.value)  # revealed: tuple[Literal[1], Literal[2]] | tuple[Literal[2], Literal[1]]
+    reveal_type(Numbers.NEXT.value)  # revealed: Literal[3]
+    reveal_type(Numbers.LAST.value)  # revealed: tuple[Literal[1], Literal[4]]
+```
+
+### Multiple `auto()` calls in the first flag
+
+The flag generator returns 1 whenever there are no preceding members. This applies to every `auto()`
+in the first member.
+
+```py
+from enum import Flag, auto
+from typing import Literal
+
+class Bits(Flag):
+    def __new__(cls, a: Literal[1], b: Literal[1]):
+        obj = object.__new__(cls)
+        obj._value_ = a | b
+        return obj
+
+    FIRST = auto(), auto()  # ok
+```
+
 ### `auto()` before Python 3.11
 
 With integer values, `auto()` adds one to the last declared value. A descending sequence can
@@ -2227,6 +2360,15 @@ reveal_type(Descending.NEXT.name)  # revealed: Literal["FIVE"]
 
 Functional = Enum("Functional", {"FIVE": 5, "FOUR": 4, "NEXT": auto()})
 reveal_type(Functional.NEXT.value)  # revealed: Literal[5]
+```
+
+Before Python 3.11, `auto()` inside a tuple remains an `auto` object.
+
+```py
+class Pair(Enum):
+    FIRST = auto(), 100
+
+reveal_type(Pair.FIRST.value)  # revealed: tuple[auto, Literal[100]]
 ```
 
 ### `auto()` after an alias
@@ -3272,6 +3414,29 @@ reveal_type(AfterFalse.B.value)  # revealed: Literal[1]
 
 AfterTrue = Enum("AfterTrue", {"A": True, "B": auto()})
 reveal_type(AfterTrue.B.value)  # revealed: Literal[2]
+```
+
+### Conditional `auto()` in tuple values
+
+Both alternatives for `FIRST` generate one value. In `PAIR`, the second `auto()` can produce 2 or 3,
+depending on whether the first element was generated.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from enum import Enum, auto, member
+
+type First = tuple[auto, int] | tuple[int, auto]
+
+def f(first: member[First], flag: bool):
+    pair = (auto() if flag else 42, auto())
+    Numbers = Enum("Numbers", {"FIRST": first, "PAIR": pair, "NEXT": auto()})
+    reveal_type(Numbers.FIRST.value)  # revealed: tuple[Literal[1], int] | tuple[int, Literal[1]]
+    reveal_type(Numbers.PAIR.value)  # revealed: tuple[Literal[2, 42], int]
+    reveal_type(Numbers.NEXT.value)  # revealed: int
 ```
 
 ### `auto()` in tuple/list entries
