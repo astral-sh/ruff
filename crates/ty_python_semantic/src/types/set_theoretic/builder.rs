@@ -3692,7 +3692,7 @@ mod tests {
             .collect();
         let exclusions = Multiple(Arc::new(exclusions));
         let with_positive = |positive| {
-            IntersectionType::new(&db, [positive].into_iter().collect(), exclusions.clone())
+            IntersectionType::new(&db, FxOrderSet::from_iter([positive]), exclusions.clone())
         };
 
         let strings = with_positive(KnownClass::Str.to_instance(&db, &env));
