@@ -233,7 +233,7 @@ pub(crate) fn module_docstring(db: &dyn Db, file: PythonFile<'_>) -> Option<Stri
 pub(crate) fn stylist(db: &dyn Db, file: PythonFile<'_>) -> Stylist<'static> {
     let parsed = parsed_module(db, file).load(db);
     let source = source_text(db, file.file(db));
-    Stylist::from_tokens(parsed.tokens(), &source).into_owned()
+    Stylist::from_tokens(parsed.tokens(db), &source).into_owned()
 }
 
 pub fn check_file_unwrap(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {

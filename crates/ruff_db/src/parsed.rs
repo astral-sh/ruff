@@ -3,12 +3,13 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwapOption;
 use get_size2::{GetSize, GetSizeTracker};
+use ruff_python_ast::token::Tokens;
 use ruff_python_ast::{
     AnyRootNodeRef, HasNodeIndex, ModExpression, ModModule, NodeIndex, NodeIndexError,
     PythonVersion, StringLiteral,
 };
 use ruff_python_parser::{
-    Mode, ParseError, ParseErrorType, ParseOptions, Parsed, parse_cells_unchecked,
+    Mode, ParseError, ParseErrorType, ParseOptions, Parsed, ParsedSyntax, parse_cells_unchecked,
     parse_string_annotation, parse_unchecked,
 };
 
@@ -16,11 +17,11 @@ use crate::files::File;
 use crate::source::{read_source_text, source_text};
 use crate::{Db, PythonFile};
 
-/// Returns the parsed AST of `file`, including its token stream.
+/// Returns the parsed module for `file`.
 ///
 /// The query uses Ruff's error-resilient parser. That means that the parser always succeeds to produce an
 /// AST even if the file contains syntax errors. The parse errors
-/// are then accessible through [`Parsed::errors`].
+/// are then accessible through [`ParsedSyntax::errors`].
 ///
 /// The query is only cached when the [`source_text()`] hasn't changed. This is because
 /// comparing two ASTs is a non-trivial operation and every offset change is directly
@@ -247,6 +248,11 @@ impl ParsedModuleRef {
         self.python_version
     }
 
+    /// Returns the tokens for this module.
+    pub fn tokens(&self, _db: &dyn Db) -> &Tokens {
+        &self.indexed.tokens
+    }
+
     /// Number of indexed nodes in the root AST.
     pub fn node_count(&self) -> usize {
         self.indexed.node_count()
@@ -259,7 +265,7 @@ impl ParsedModuleRef {
 }
 
 impl std::ops::Deref for ParsedModuleRef {
-    type Target = Parsed<ModModule>;
+    type Target = ParsedSyntax<ModModule>;
 
     fn deref(&self) -> &Self::Target {
         &self.indexed.parsed
@@ -291,15 +297,17 @@ impl Drop for ParsedModuleGuard {
 mod indexed {
     use std::sync::Arc;
 
+    use ruff_python_ast::token::Tokens;
     use ruff_python_ast::visitor::source_order::*;
     use ruff_python_ast::*;
-    use ruff_python_parser::Parsed;
+    use ruff_python_parser::{Parsed, ParsedSyntax};
 
     /// A wrapper around the AST that allows access to AST nodes by index.
     #[derive(Debug, get_size2::GetSize)]
     pub struct IndexedModule {
         index: IndexedNodes,
-        pub parsed: Parsed<ModModule>,
+        pub parsed: ParsedSyntax<ModModule>,
+        pub(super) tokens: Tokens,
     }
 
     /// Compact storage for the address and [`RootNodeKind`] of every indexed AST node.
@@ -640,8 +648,10 @@ mod indexed {
                 overflowed: false,
             };
 
+            let (parsed, tokens) = parsed.into_parts();
             let mut inner = Arc::new(IndexedModule {
                 parsed,
+                tokens,
                 index: IndexedNodes::default(),
             });
 

@@ -798,18 +798,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             if let (Some(first_elt), Some(last_elt)) =
                                 (tuple.elts.first(), tuple.elts.last())
                             {
-                                let first_range = parenthesized_range(
-                                    first_elt.into(),
-                                    tuple.into(),
-                                    self.module().tokens(),
-                                )
-                                .unwrap_or(first_elt.range());
-                                let last_range = parenthesized_range(
-                                    last_elt.into(),
-                                    tuple.into(),
-                                    self.module().tokens(),
-                                )
-                                .unwrap_or(last_elt.range());
+                                let tokens = self.module().tokens(db);
+                                let first_range =
+                                    parenthesized_range(first_elt.into(), tuple.into(), tokens)
+                                        .unwrap_or(first_elt.range());
+                                let last_range =
+                                    parenthesized_range(last_elt.into(), tuple.into(), tokens)
+                                        .unwrap_or(last_elt.range());
                                 diagnostic.set_fix(Fix::unsafe_edits(
                                     Edit::range_replacement(
                                         "tuple[".to_string(),
@@ -981,12 +976,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         && SemanticModel::new(db, self.program_file())
                             .definitely_has_builtin_binding("dict", dict.into())
                     {
-                        let key_range =
-                            parenthesized_range(key.into(), dict.into(), self.module().tokens())
-                                .unwrap_or(key.range());
-                        let value_range =
-                            parenthesized_range(value.into(), dict.into(), self.module().tokens())
-                                .unwrap_or(value.range());
+                        let tokens = self.module().tokens(db);
+                        let key_range = parenthesized_range(key.into(), dict.into(), tokens)
+                            .unwrap_or(key.range());
+                        let value_range = parenthesized_range(value.into(), dict.into(), tokens)
+                            .unwrap_or(value.range());
                         diagnostic.help("Replace with `dict[...]`");
                         diagnostic.set_fix(Fix::unsafe_edits(
                             Edit::range_replacement(
@@ -1044,7 +1038,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         let element_range = parenthesized_range(
                             single_element.into(),
                             set.into(),
-                            self.module().tokens(),
+                            self.module().tokens(db),
                         )
                         .unwrap_or(single_element.range());
                         diagnostic.help("Replace with `set[...]`");

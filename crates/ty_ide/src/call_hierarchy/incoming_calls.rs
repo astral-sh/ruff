@@ -182,7 +182,7 @@ fn call_sites_for_file(
         db,
         model: &model,
         module: &module,
-        tokens: module.tokens(),
+        tokens: module.tokens(db),
         target_definitions,
         target_role,
         needle,

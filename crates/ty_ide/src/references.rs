@@ -267,7 +267,7 @@ fn references_for_keyword_arguments_in_file(
 
     let mut finder = KeywordArgumentReferencesFinder(LocalReferencesFinder {
         model: &model,
-        tokens: module.tokens(),
+        tokens: module.tokens(db),
         search,
         references: &mut references,
         mode,
@@ -325,7 +325,7 @@ fn references_for_file(
         search,
         references: &mut references,
         mode,
-        tokens: module.tokens(),
+        tokens: module.tokens(db),
         fixture_match_cache: FxHashMap::default(),
         ancestors: Vec::new(),
     };

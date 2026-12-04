@@ -58,7 +58,7 @@ fn explicit_fixture_name_at_offset<'db>(
     offset: TextSize,
 ) -> Option<FixtureReferenceTarget<'db>> {
     let token = module
-        .tokens()
+        .tokens(model.db())
         .at_offset(offset)
         .find(|token| token.kind() == TokenKind::String)?;
     let covering = covering_node(module.syntax().into(), token.range());

@@ -67,7 +67,7 @@ pub fn folding_ranges(
         source: source.as_str(),
         ranges: vec![],
         active_block_fold_start_lines: vec![],
-        tokens: parsed.tokens(),
+        tokens: parsed.tokens(db),
         range_filter,
     };
     walk_node(&mut visitor, AnyNodeRef::from(parsed.syntax()));
@@ -77,8 +77,8 @@ pub fn folding_ranges(
     );
 
     // Add remaining ranges not covered by the AST visitor.
-    let own_line_comment_ranges: Vec<_> = parsed
-        .tokens()
+    let own_line_comment_ranges: Vec<_> = visitor
+        .tokens
         .iter()
         .filter_map(|token| {
             if token.kind() == TokenKind::Comment

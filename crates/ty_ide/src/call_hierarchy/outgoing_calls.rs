@@ -60,7 +60,7 @@ pub fn outgoing_calls(db: &dyn Db, file: ProgramFile<'_>, offset: TextSize) -> V
         let mut finder = OutgoingCallsFinder {
             db,
             model: &model,
-            tokens: module.tokens(),
+            tokens: module.tokens(db),
             by_callee: &mut groups,
             ancestors: Vec::new(),
         };

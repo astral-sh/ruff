@@ -72,7 +72,7 @@ fn async_generator_stub_declaration<'db>(
     }
     // Start at `async`, excluding any decorators from the declaration's range.
     let start = module
-        .tokens()
+        .tokens(db)
         .in_range(TextRange::new(node.start(), node.name.start()))
         .iter()
         .rfind(|token| token.kind() == TokenKind::Async)?

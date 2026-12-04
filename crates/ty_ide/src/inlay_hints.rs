@@ -447,7 +447,7 @@ impl<'a, 'db> InlayHintVisitor<'a, 'db> {
             db,
             model: SemanticModel::new(db, file),
             importer: Importer::new(db, file, ast),
-            tokens: ast.tokens(),
+            tokens: ast.tokens(db),
             hints: Vec::new(),
             pending_return_hint: None,
             assignment: None,
