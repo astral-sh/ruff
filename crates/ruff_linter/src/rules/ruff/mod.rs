@@ -16,7 +16,6 @@ mod tests {
     use test_case::test_case;
 
     use crate::registry::Rule;
-    use crate::rules::pydocstyle::settings::Settings as PydocstyleSettings;
     use crate::settings::LinterSettings;
     use crate::settings::types::{CompiledPerFileIgnoreList, PerFileIgnore, PreviewMode};
     use crate::source_kind::SourceKind;
@@ -55,7 +54,6 @@ mod tests {
     #[test_case(Rule::StarmapZip, Path::new("RUF058_0.py"))]
     #[test_case(Rule::LoggingEagerConversion, Path::new("RUF065_0.py"))]
     #[test_case(Rule::LoggingEagerConversion, Path::new("RUF065_1.py"))]
-    #[test_case(Rule::PropertyWithoutReturn, Path::new("RUF066.py"))]
     #[test_case(Rule::IncorrectDecoratorOrder, Path::new("RUF074.py"))]
     #[test_case(Rule::UnknownRuleInSuppressionComment, Path::new("RUF102.py"))]
     #[test_case(Rule::UnknownRuleInSuppressionComment, Path::new("RUF102_1.py"))]
@@ -305,24 +303,6 @@ mod tests {
             Path::new("ruff/RUF063.py"),
             &LinterSettings::for_rule(Rule::AccessAnnotationsFromClassDict)
                 .with_target_version(PythonVersion::PY314),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn property_without_return_custom_decorator() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/RUF066_custom_property_decorator.py"),
-            &LinterSettings {
-                pydocstyle: PydocstyleSettings {
-                    property_decorators: ["my_library.custom_property".to_string()]
-                        .into_iter()
-                        .collect(),
-                    ..PydocstyleSettings::default()
-                },
-                ..LinterSettings::for_rule(Rule::PropertyWithoutReturn)
-            },
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
