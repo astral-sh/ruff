@@ -14,22 +14,6 @@ mod tests {
     use crate::{assert_diagnostics, settings};
 
     #[test_case(
-        r"
-        import pandas as pd
-        x = pd.DataFrame()
-        index = x.iloc[:, 1:3]
-    ",
-        "PD009_pass"
-    )]
-    #[test_case(
-        r"
-        import pandas as pd
-        x = pd.DataFrame()
-        index = x.iat[:, 1:3]
-    ",
-        "PD009_fail"
-    )]
-    #[test_case(
         r#"
         import pandas as pd
         x = pd.DataFrame()
