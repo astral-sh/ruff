@@ -74,7 +74,9 @@ pub mod program_file;
 pub use program::Program;
 pub use program_file::ProgramFile;
 
-/// Returns the semantic index for `file`.
+/// Returns the semantic index for `file`. The file owns the scope graph and function
+/// signatures. Lookups inside independent functions in unchecked Python files can
+/// build the rest of the body's index on demand.
 ///
 /// Prefer using [`place_table`] when working with symbols from a single scope.
 #[salsa::tracked(returns(ref), no_eq, heap_size=ruff_memory_usage::heap_size)]
@@ -84,6 +86,15 @@ pub fn semantic_index<'db>(db: &'db dyn Db, file: ProgramFile<'db>) -> SemanticI
     let module = parsed_module(db, file.python_file(db)).load(db);
 
     SemanticIndexBuilder::new(db, file, &module).build()
+}
+
+/// Index the local bindings and control flow of a single independent function.
+#[salsa::tracked(returns(ref), no_eq, heap_size=ruff_memory_usage::heap_size)]
+fn deferred_function_body<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> FunctionBodyIndex<'db> {
+    let file = scope.program_file(db);
+    let base = semantic_index(db, file);
+    let module = parsed_module(db, file.python_file(db)).load(db);
+    SemanticIndexBuilder::build_deferred_body(db, file, &module, base, scope.file_scope_id(db))
 }
 
 /// Returns the place table for a specific `scope`.
@@ -113,7 +124,7 @@ pub fn use_def_map<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> Arc<UseDefMap<'
         return Arc::clone(map);
     }
 
-    let parameters = builder::stub_parameters(db, scope);
+    let parameters = builder::deferred_parameters(db, scope);
     Arc::new(UseDefMap::for_stub_parameters(parameters.iter().copied()))
 }
 
@@ -244,7 +255,12 @@ fn receiver_attribute_locations<'db>(
     let index = semantic_index(db, scope.program_file(db));
     let mut locations = Vec::new();
     for method in attribute_scopes(db, scope) {
-        for (id, member) in index.place_table(db, method).members().enumerate() {
+        // Deferred methods can read attributes, but never define them. Their local
+        // member IDs are assigned only when the body is indexed.
+        if index.use_def_maps[method].is_none() {
+            continue;
+        }
+        for (id, member) in index.outline_place_table(method).members().enumerate() {
             if let Some(name) = member.as_instance_attribute() {
                 locations.push((Name::new(name), method, ScopedMemberId::from_usize(id)));
             }
@@ -257,7 +273,7 @@ fn receiver_attribute_locations<'db>(
     locations.into_boxed_slice()
 }
 
-/// Returns the first matching receiver member in each method scope that uses this name.
+/// Returns the first matching receiver member in each method scope that can define it.
 pub fn receiver_attribute_places<'db, 's>(
     db: &'db dyn Db,
     scope: ScopeId<'db>,
@@ -286,7 +302,16 @@ pub enum EnclosingSnapshotResult<'map, 'db> {
     NoLongerInEagerContext,
 }
 
-/// Semantic information keyed by AST nodes.
+/// A deferred body owns one contiguous range of nodes in the source-order AST.
+/// The function header, including parameters and annotations, stays in the file index.
+#[derive(Debug, get_size2::GetSize)]
+struct DeferredBody {
+    scope: FileScopeId,
+    first: NodeIndex,
+    last: NodeIndex,
+}
+
+/// Data keyed by AST nodes, built either with the file or with an independent body.
 #[derive(Debug, get_size2::GetSize, salsa::SalsaValue)]
 struct NodeData<'db> {
     /// Map from a standalone expression to its [`Expression`] ingredient.
@@ -316,6 +341,13 @@ struct NodeData<'db> {
     narrowing_alias_predicates: FrozenMap<ExpressionNodeKey, NarrowingAliasPredicate<'db>>,
 }
 
+#[derive(Debug, get_size2::GetSize, salsa::SalsaValue)]
+struct FunctionBodyIndex<'db> {
+    place_table: Arc<PlaceTable>,
+    use_def_map: Arc<UseDefMap<'db>>,
+    nodes: NodeData<'db>,
+}
+
 /// The canonical scope graph and the data built while visiting the file.
 #[derive(Debug, get_size2::GetSize, salsa::SalsaValue)]
 pub struct SemanticIndex<'db> {
@@ -325,6 +357,8 @@ pub struct SemanticIndex<'db> {
     /// avoids duplicating ranges and scopes already available from the AST and the recorded expression scopes.
     annotations: Box<[NodeIndex]>,
 
+    /// Disjoint ranges sorted by their first AST node.
+    deferred_bodies: Box<[DeferredBody]>,
     /// List of all place tables in this file, indexed by scope.
     place_tables: FrozenIndexVec<FileScopeId, Arc<PlaceTable>>,
 
@@ -343,8 +377,8 @@ pub struct SemanticIndex<'db> {
     /// Map from the file-local [`FileScopeId`] to the salsa-ingredient [`ScopeId`].
     scope_ids_by_scope: FrozenIndexVec<FileScopeId, ScopeId<'db>>,
 
-    /// A missing map belongs to a stub function whose only bindings are parameters.
-    /// The per-scope [`use_def_map`] query builds its map on first access.
+    /// Deferred stubs and function bodies have no map in the file index.
+    /// Their first lookup builds the map for that scope.
     use_def_maps: FrozenIndexVec<FileScopeId, Option<Arc<UseDefMap<'db>>>>,
 
     /// The scope and position of each parameter whose definition is created on demand.
@@ -379,16 +413,56 @@ pub struct NarrowingAliasPredicate<'db> {
 }
 
 impl<'db> SemanticIndex<'db> {
-    // Centralize the choice of index for node lookups. For now every node
-    // belongs to the file index.
+    /// Find the first body after this function's header. Deferred bodies never nest,
+    /// so a deferred function's own body must be the first such entry.
+    fn deferred_body(&self, scope: FileScopeId) -> Option<&DeferredBody> {
+        let header = self.scopes[scope].node().as_function()?.index();
+        let i = self
+            .deferred_bodies
+            .partition_point(|body| body.first <= header);
+        self.deferred_bodies
+            .get(i)
+            .filter(|body| body.scope == scope)
+    }
+
     #[inline]
-    fn nodes_for(&self, _db: &'db dyn Db, _node: NodeIndex) -> &NodeData<'db> {
+    fn body(&self, db: &'db dyn Db, scope: FileScopeId) -> Option<&FunctionBodyIndex<'db>> {
+        // Only Python source files defer bodies. In these files, a missing
+        // use-def map always identifies a deferred body. Stub files can also
+        // omit maps for parameter-only functions, but never defer bodies.
+        if self.deferred_bodies.is_empty() || self.use_def_maps[scope].is_some() {
+            return None;
+        }
+        debug_assert!(self.deferred_body(scope).is_some());
+        Some(deferred_function_body(db, self.scope_id(scope)))
+    }
+
+    #[inline]
+    fn nodes_for(&self, db: &'db dyn Db, node: NodeIndex) -> &NodeData<'db> {
+        if self.deferred_bodies.is_empty() {
+            return &self.nodes;
+        }
+        self.nodes_for_partial_index(db, node)
+    }
+
+    fn nodes_for_partial_index(&self, db: &'db dyn Db, node: NodeIndex) -> &NodeData<'db> {
+        let bodies = &self.deferred_bodies;
+        let i = bodies.partition_point(|body| body.last < node);
+        if let Some(body) = bodies.get(i).filter(|body| body.first <= node) {
+            return &deferred_function_body(db, self.scope_id(body.scope)).nodes;
+        }
         &self.nodes
     }
 
     #[inline]
     fn ast_ids_for_node(&self, db: &'db dyn Db, node: NodeIndex) -> &AstIds<'db> {
         &self.nodes_for(db, node).ast_ids
+    }
+
+    /// Places visible without indexing the body, including receiver attribute names.
+    /// For local IDs, use [`Self::place_table`] and [`Self::use_def_map`] together.
+    pub fn outline_place_table(&self, scope: FileScopeId) -> &PlaceTable {
+        &self.place_tables[scope]
     }
 
     /// Returns the recorded use of an expression, if it loads a tracked place.
@@ -415,14 +489,19 @@ impl<'db> SemanticIndex<'db> {
     ///
     /// Use the Salsa cached [`place_table()`] query if you only need the
     /// place table for a single scope.
+    #[inline]
     #[track_caller]
-    pub fn place_table(&self, _db: &'db dyn Db, scope_id: FileScopeId) -> &PlaceTable {
-        &self.place_tables[scope_id]
+    pub fn place_table(&self, db: &'db dyn Db, scope_id: FileScopeId) -> &PlaceTable {
+        self.body(db, scope_id)
+            .map_or_else(|| &self.place_tables[scope_id], |body| &body.place_table)
     }
 
     /// Shares the existing place table with another per-scope query result.
-    pub fn shared_place_table(&self, _db: &'db dyn Db, scope_id: FileScopeId) -> Arc<PlaceTable> {
-        Arc::clone(&self.place_tables[scope_id])
+    pub fn shared_place_table(&self, db: &'db dyn Db, scope_id: FileScopeId) -> Arc<PlaceTable> {
+        self.body(db, scope_id).map_or_else(
+            || Arc::clone(&self.place_tables[scope_id]),
+            |body| Arc::clone(&body.place_table),
+        )
     }
 
     /// Returns alias metadata for an alias Name node in a predicate, if one exists.
@@ -449,12 +528,16 @@ impl<'db> SemanticIndex<'db> {
             .unwrap_or_else(|| use_def_map(db, self.scope_id(scope_id)))
     }
 
+    /// Resolve a deferred body before using its local IDs. Only parameter-only
+    /// stubs can lack a map here, and they have no boolean tests or guarded ranges.
     fn scope_use_def_map(
         &self,
-        _db: &'db dyn Db,
+        db: &'db dyn Db,
         scope: FileScopeId,
     ) -> Option<&Arc<UseDefMap<'db>>> {
-        self.use_def_maps[scope].as_ref()
+        self.use_def_maps[scope]
+            .as_ref()
+            .or_else(|| self.body(db, scope).map(|body| &body.use_def_map))
     }
 
     /// Returns the modules imported anywhere in this file, including their parent packages.
@@ -686,10 +769,16 @@ impl<'db> SemanticIndex<'db> {
     /// Returns all potentially constraining uses of the given unannotated collection initializer.
     pub fn constraining_collection_uses(
         &self,
-        _db: &'db dyn Db,
+        db: &'db dyn Db,
         collection_def: Definition<'db>,
     ) -> impl Iterator<Item = (Statement<'db>, ExpressionNodeKey)> {
-        self.nodes
+        let nodes = if self.deferred_bodies.is_empty() {
+            &self.nodes
+        } else {
+            self.body(db, collection_def.scope(db).file_scope_id(db))
+                .map_or(&self.nodes, |body| &body.nodes)
+        };
+        nodes
             .uses_by_collection
             .get(&collection_def)
             .into_iter()
@@ -785,7 +874,7 @@ impl<'db> SemanticIndex<'db> {
     }
 
     /// Returns the definitions for a node, creating its function's parameter definitions
-    /// on first access if this is a deferred stub parameter.
+    /// on first access if the parameter was deferred.
     pub fn try_definitions(
         &self,
         db: &'db dyn Db,
@@ -796,7 +885,7 @@ impl<'db> SemanticIndex<'db> {
             .definitions(key)
             .or_else(|| {
                 let &(scope, position) = self.deferred_parameters.get(&key)?;
-                let parameters = builder::stub_parameters(db, self.scope_id(scope));
+                let parameters = builder::deferred_parameters(db, self.scope_id(scope));
                 Some(std::slice::from_ref(
                     &parameters[position as usize].definition,
                 ))

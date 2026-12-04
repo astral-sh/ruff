@@ -261,6 +261,7 @@ use smallvec::SmallVec;
 use thin_vec::ThinVec;
 
 use crate::ast_ids::ScopedUseId;
+use crate::builder::ScopeTables;
 use crate::definition::{Definition, DefinitionCategory, DefinitionState};
 use crate::frozen::{FrozenMap, PackedIds};
 use crate::member::ScopedMemberId;
@@ -1021,22 +1022,22 @@ struct StubParameterLayout {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
-pub(super) struct StubParameter<'db> {
+pub(super) struct ParameterBinding<'db> {
     pub(super) symbol: ScopedSymbolId,
     pub(super) definition: Definition<'db>,
     pub(super) annotated: bool,
 }
 
 #[derive(Debug)]
-pub(super) enum StubParameters<'db> {
-    Eager(Vec<StubParameter<'db>>),
+pub(super) enum ParameterBindings<'db> {
+    Stub(Vec<ParameterBinding<'db>>),
     Deferred,
 }
 
 impl StubParameterLayout {
     /// Returns the annotation pattern in definition order. A repeated symbol shadows an
     /// earlier parameter, so the annotation pattern alone cannot describe that scope.
-    fn key(parameters: &[StubParameter<'_>]) -> Option<SmallVec<[bool; 8]>> {
+    fn key(parameters: &[ParameterBinding<'_>]) -> Option<SmallVec<[bool; 8]>> {
         let mut key = SmallVec::with_capacity(parameters.len());
         for (index, parameter) in parameters.iter().enumerate() {
             if parameter.symbol.index() != index {
@@ -1051,7 +1052,7 @@ impl StubParameterLayout {
     /// The function also keeps its own reachability information for source ranges.
     fn instantiate<'db>(
         &self,
-        parameters: Vec<StubParameter<'db>>,
+        parameters: Vec<ParameterBinding<'db>>,
         reachability: ScopeReachability,
     ) -> UseDefMap<'db> {
         UseDefMap {
@@ -1076,7 +1077,7 @@ impl StubParameterLayout {
 /// when we enter its first child or need its builder after leaving the scope.
 #[derive(Default)]
 pub(super) struct UseDefMaps<'db> {
-    scopes: IndexVec<FileScopeId, ScopeMap<'db>>,
+    scopes: ScopeTables<ScopeMap<'db>>,
     leaf: Option<UseDefMapBuilder<'db>>,
     interner: UseDefMapInterner,
 }
@@ -1088,13 +1089,32 @@ enum ScopeMap<'db> {
 }
 
 impl<'db> UseDefMaps<'db> {
+    /// A deferred body keeps its original scope ID and has no mutable parent scopes.
+    pub(super) fn for_body(scope: FileScopeId) -> Self {
+        Self {
+            scopes: ScopeTables::body(scope, ScopeMap::Leaf),
+            leaf: Some(UseDefMapBuilder::new(ScopeKind::Function)),
+            interner: UseDefMapInterner::default(),
+        }
+    }
+
+    /// A deferred body has no nested scopes, so its builder stays in the leaf slot.
+    pub(super) fn finish_body(mut self) -> Arc<UseDefMap<'db>> {
+        let builder = self.leaf.expect("expected a function body");
+        Arc::new(builder.finish(&mut self.interner))
+    }
+
     pub(super) fn push(&mut self, kind: ScopeKind) {
         if let Some(parent) = self.leaf.take() {
-            let scope = self.scopes.last_mut().expect("expected a parent scope");
+            let scope = self
+                .scopes
+                .values
+                .last_mut()
+                .expect("expected a parent scope");
             debug_assert!(matches!(scope, ScopeMap::Leaf));
             *scope = ScopeMap::Building(Box::new(parent));
         }
-        self.scopes.push(ScopeMap::Leaf);
+        self.scopes.values.push(ScopeMap::Leaf);
         self.leaf = Some(UseDefMapBuilder::new(kind));
     }
 
@@ -1122,6 +1142,7 @@ impl<'db> UseDefMaps<'db> {
 
     pub(super) fn finish(mut self) -> FrozenIndexVec<FileScopeId, Option<Arc<UseDefMap<'db>>>> {
         self.scopes
+            .values
             .into_iter()
             .map(|scope| match scope {
                 ScopeMap::Leaf => unreachable!("all scopes have been popped"),
@@ -1159,10 +1180,10 @@ impl UseDefMapInterner {
     /// have annotations. The first occurrence and signatures with duplicate names build
     /// their binding and declaration tables from the individual parameters.
     fn finish<'db>(&mut self, mut builder: UseDefMapBuilder<'db>) -> Option<Arc<UseDefMap<'db>>> {
-        let parameters = match builder.stub_parameters.take() {
+        let parameters = match builder.parameter_bindings.take() {
             None => return Some(Arc::new(builder.finish(self))),
-            Some(StubParameters::Deferred) => return None,
-            Some(StubParameters::Eager(parameters)) => parameters,
+            Some(ParameterBindings::Deferred) => return None,
+            Some(ParameterBindings::Stub(parameters)) => parameters,
         };
         let shape = StubParameterLayout::key(&parameters);
         if let Some(layout) = shape
@@ -1258,7 +1279,7 @@ pub enum ApplicableConstraints<'map, 'db> {
 
 impl<'db> UseDefMap<'db> {
     pub(super) fn for_stub_parameters(
-        parameters: impl IntoIterator<Item = StubParameter<'db>>,
+        parameters: impl IntoIterator<Item = ParameterBinding<'db>>,
     ) -> Self {
         let mut builder = UseDefMapBuilder::new(ScopeKind::Function);
         builder.record_stub_parameters(parameters);
@@ -2770,7 +2791,7 @@ pub(super) struct SingleSymbolSnapshot {
 
 #[derive(Debug)]
 pub(super) struct UseDefMapBuilder<'db> {
-    pub(super) stub_parameters: Option<StubParameters<'db>>,
+    pub(super) parameter_bindings: Option<ParameterBindings<'db>>,
     /// Append-only history of declarations and bindings, including their usage state.
     all_definitions: IndexVec<ScopedDefinitionId, DefinitionEntry<'db>>,
 
@@ -2860,7 +2881,7 @@ pub(super) struct UseDefMapBuilder<'db> {
 impl<'db> UseDefMapBuilder<'db> {
     pub(super) fn new(scope_kind: ScopeKind) -> Self {
         Self {
-            stub_parameters: None,
+            parameter_bindings: None,
             all_definitions: IndexVec::from_iter([DefinitionEntry::Undefined]),
             predicates: PredicatesBuilder::default(),
             predicate_narrowing_targets: Vec::new(),
@@ -3998,8 +4019,11 @@ impl<'db> UseDefMapBuilder<'db> {
 
     /// Records deferred stub parameters in definition order so duplicate names retain
     /// their earlier bindings and declarations during construction.
-    fn record_stub_parameters(&mut self, parameters: impl IntoIterator<Item = StubParameter<'db>>) {
-        for StubParameter {
+    fn record_stub_parameters(
+        &mut self,
+        parameters: impl IntoIterator<Item = ParameterBinding<'db>>,
+    ) {
+        for ParameterBinding {
             symbol,
             definition,
             annotated,

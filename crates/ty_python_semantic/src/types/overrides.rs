@@ -319,7 +319,7 @@ fn declared_instance_attribute_names<'db>(
     let mut names = Vec::new();
     for scope in attribute_scopes(db, class_scope) {
         let mut attributes = index
-            .place_table(db, scope)
+            .outline_place_table(scope)
             .declared_instance_attributes()
             .peekable();
         // Avoid building a stub method's use-def map when it declares no attributes.

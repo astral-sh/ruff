@@ -56,7 +56,7 @@ fn prefetch_root(
         let children: Vec<_> = index
             .independent_child_scopes(root)
             .map(|id| {
-                let places = index.place_table(db, id);
+                let places = index.outline_place_table(id);
                 (places.symbols().len() + places.members().len(), id)
             })
             .collect();

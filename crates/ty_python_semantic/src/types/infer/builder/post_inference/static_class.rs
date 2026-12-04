@@ -1313,7 +1313,10 @@ fn metaclass_namespace_members<'db>(
         }
 
         for function_scope in attribute_scopes(db, body_scope) {
-            for member in metaclass_index.place_table(db, function_scope).members() {
+            for member in metaclass_index
+                .outline_place_table(function_scope)
+                .members()
+            {
                 if let Some(name) = member.as_instance_attribute() {
                     // A method-scope member may only be declared, as in `cls.attr: int`.
                     // Only an assignment such as `cls.attr: int = 1` writes a value onto the

@@ -1895,11 +1895,12 @@ impl<'db> FunctionType<'db> {
         let function = scope.node(db).expect_function();
 
         // Do not perform return type inference for functions in `if TYPE_CHECKING` blocks.
-        if index.is_in_type_checking_block(
-            db,
-            scope.file_scope_id(db),
-            function.node(&module).range(),
-        ) {
+        // The declaration is recorded in its enclosing scope. Looking it up there
+        // keeps this check from materializing the body before we know we need it.
+        let enclosing = index
+            .parent_scope_id(scope.file_scope_id(db))
+            .expect("function has an enclosing scope");
+        if index.is_in_type_checking_block(db, enclosing, function.node(&module).range()) {
             return Type::unknown();
         }
 

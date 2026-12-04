@@ -971,6 +971,8 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    mod deferred_bodies;
+
     use ruff_db::Db as _;
     use ruff_db::files::{FileRootKind, system_path_to_file};
     use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
