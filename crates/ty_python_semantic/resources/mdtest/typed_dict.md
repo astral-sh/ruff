@@ -2548,6 +2548,253 @@ class NamedNode(Parent):
 static_assert(not is_assignable_to(Tree, Other | NamedNode | Parent))
 ```
 
+## Simplifying unions in recursive `TypedDict` fields
+
+Checking whether `Other` is redundant in `Node.parent` requires its fields, which lead back to
+`Node.parent`. We must keep both alternatives. In particular, `Other.next` can be `None`.
+
+Check only the importing module so that looking up `parent` triggers inference of both schemas.
+
+```toml
+[environment]
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing_extensions import TypedDict
+
+class Other(TypedDict, closed=True):
+    next: Node | None
+
+class Node(TypedDict, closed=True):
+    next: Node | int
+    parent: Other | Mapping[str, int]
+```
+
+`/packages/functional.py`:
+
+```py
+from collections.abc import Mapping
+from typing_extensions import TypedDict
+
+Other = TypedDict("Other", {"next": "Node | None"}, closed=True)
+Node = TypedDict("Node", {"next": "Node | int", "parent": Other | Mapping[str, int]}, closed=True)
+```
+
+Here, deciding whether `Other` is redundant also requires its extra items type. Looking up that type
+before collecting the fields used to make ty alternate between keeping and dropping `Other`.
+
+`/packages/extra.py`:
+
+```py
+from collections.abc import Mapping
+from typing_extensions import ReadOnly, TypedDict
+
+Other = TypedDict("Other", {"next": "Node | None"}, extra_items=ReadOnly[object])
+Node = TypedDict("Node", {"next": "Node | Mapping[str, None]", "parent": Other | Mapping[str, object]}, closed=True)
+```
+
+`app.py`:
+
+```py
+import extra
+import functional
+import model
+
+def f(a: model.Node, b: functional.Node, c: extra.Node):
+    reveal_type(a["parent"])  # revealed: Other | Mapping[str, int]
+    reveal_type(b["parent"])  # revealed: Other | Mapping[str, int]
+    reveal_type(c["parent"])  # revealed: Other | Mapping[str, object]
+    reveal_type(c["next"])  # revealed: Node | Mapping[str, None]
+```
+
+## Inherited fields that refer back to the subclass
+
+The comparison can also reach the schema through a tuple. Looking up `next` first used to make the
+two unions alternate until ty panicked.
+
+```toml
+[environment]
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+
+from typing_extensions import ReadOnly, TypedDict
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    parent: tuple[Node] | tuple[None]
+
+class Linked(Base):
+    next: tuple[Linked] | tuple[None]
+
+class Node(Linked): ...
+```
+
+`app.py`:
+
+```py
+from model import Node
+
+def f(node: Node):
+    reveal_type(node["next"])  # revealed: tuple[Linked] | tuple[None]
+    reveal_type(node["parent"])  # revealed: tuple[Node] | tuple[None]
+```
+
+## Narrowing a recursive mapping to `dict`
+
+Every `Linked` is a `Mapping[str, Value]`, but we still need to remember that `parent` can be a
+`Linked`. Otherwise, narrowing it to `dict` would allow us to delete its required key.
+
+```toml
+[environment]
+python-version = "3.12"
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing_extensions import ReadOnly, TypedDict
+
+type Value = Node | Mapping[str, object]
+
+class Linked(TypedDict, extra_items=ReadOnly[Value]):
+    parent: Linked | Mapping[str, Value]
+
+class Node(Linked): ...
+```
+
+`app.py`:
+
+```py
+from collections.abc import Mapping
+from model import Node, Value
+
+def f(node: Node):
+    parent = node["parent"]
+    reveal_type(parent)  # revealed: Linked | Mapping[str, Value]
+    mapping: Mapping[str, Value] = parent  # ok
+    if isinstance(parent, dict):
+        parent.clear()  # error: [missing-union-attribute]
+```
+
+## Narrowing a recursive protocol union to `dict`
+
+The same restriction applies when a protocol also accepts the `TypedDict`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from __future__ import annotations
+
+from typing import Literal, Mapping, Protocol, Self
+from typing_extensions import TypedDict
+
+type Value = Base[int] | P
+
+class P(Protocol):
+    def __getitem__(self, key: Literal["parent"], /) -> Value: ...
+
+class Base[T](TypedDict, closed=True):
+    parent: Node[T] | Mapping[str, Value] | P
+    next: Self | Mapping[str, Value]
+
+class Node[T](Base[T]): ...
+
+def f(node: Node[int]):
+    parent = node["parent"]
+    if isinstance(parent, dict):
+        parent.clear()  # error: [missing-union-attribute]
+```
+
+## Inferring the value type of a recursive mapping
+
+Here, `Linked` is itself a `Mapping[str, Value]`. We should infer the value type when passing
+`parent` to a generic function or copying it into a dictionary.
+
+```toml
+[environment]
+python-version = "3.12"
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing_extensions import TypedDict
+
+type Value = Mapping[str, Value] | Node
+
+class Linked(TypedDict, closed=True):
+    next: Node | Mapping[str, Node]
+    parent: Linked | Mapping[str, Value]
+
+class Node(Linked): ...
+```
+
+`app.py`:
+
+```py
+from collections.abc import Mapping
+from model import Node, Value
+
+def first[T](m: Mapping[str, T]) -> T:
+    return next(iter(m.values()))
+
+def f(node: Node) -> dict[str, Value]:
+    parent = node["parent"]
+    if isinstance(parent, dict):
+        parent.clear()  # error: [missing-union-attribute]
+    first(parent) + 1  # error: [unsupported-operator]
+    {**parent}.setdefault("key", 42)  # error: [no-matching-overload]
+    return dict(parent)
+```
+
+## Comparing `Self` with a recursive `TypedDict` subclass
+
+Simplifying `Node.tag` requires comparing `Leaf` with `Self`, which in turn requires the fields of
+`Node` itself.
+
+```py
+from __future__ import annotations
+
+from typing_extensions import Self, TypedDict
+
+class Base(TypedDict):
+    value: Self | Leaf
+
+class Linked(Base):
+    target: Leaf | None
+
+class Node(Linked, closed=True):
+    tag: Leaf | Self
+    children: list[Leaf]
+
+class Leaf(Node): ...
+
+def f(leaf: Leaf):
+    reveal_type(leaf["tag"])  # revealed: Leaf
+    reveal_type(leaf["children"])  # revealed: list[Leaf]
+```
+
 ## Recursively-specialized generic `TypedDict`s
 
 ```toml

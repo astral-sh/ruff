@@ -7684,6 +7684,75 @@ class Bar(Protocol):
 static_assert(is_equivalent_to(Foo, Bar))
 ```
 
+### Simplifying unions of mutually recursive protocols
+
+Reading `a.x` first used to change which protocols ty considered redundant. In particular, `A.x` can
+be a `B`, which need not implement either `P` or `Q`. We must reject assigning `a` to `B` and accept
+assigning it to a union that explicitly includes `A`. The two types of `extra` are structurally
+equivalent. Their own recursive fields should have no bearing on this comparison.
+
+```toml
+[environment]
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+
+from typing import Protocol, TypedDict
+
+class X(TypedDict):
+    key: X | None
+
+class Y(TypedDict):
+    key: Y | None
+
+class P(Protocol):
+    extra: X
+
+    @property
+    def x(self) -> Q: ...
+    @property
+    def y(self) -> A | int | P | B: ...
+
+class Q(Protocol):
+    extra: X
+
+    @property
+    def x(self) -> P: ...
+    @property
+    def y(self) -> Q: ...
+
+class A(Protocol):
+    extra: X
+
+    @property
+    def x(self) -> B | P | Q: ...
+    @property
+    def y(self) -> A: ...
+
+class B(Protocol):
+    extra: Y
+
+    @property
+    def x(self) -> P | Q: ...
+    @property
+    def y(self) -> P | B: ...
+```
+
+`app.py`:
+
+```py
+from model import A, B, P
+
+def check(a: A) -> None:
+    _ = a.x
+    b: B = a  # error: [invalid-assignment]
+    union: P | A | B = a
+```
+
 ### Recursively-specialized generic protocols
 
 ```toml

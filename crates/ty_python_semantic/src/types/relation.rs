@@ -1,6 +1,6 @@
 use crate::ProgramEnvironment;
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::hash::BuildHasher;
 
 use itertools::Itertools;
@@ -1063,11 +1063,12 @@ impl<'db> Type<'db> {
         let program = env.program(db);
         // Order only the storage key. A hash collision simply means that the two
         // directions get separate keys, since Salsa still compares the full types.
-        if FxBuildHasher.hash_one(self) <= FxBuildHasher.hash_one(other) {
+        let redundancy = if FxBuildHasher.hash_one(self) <= FxBuildHasher.hash_one(other) {
             RedundancyPair::new(db, program, self, other).first_redundant_with_second(db)
         } else {
             RedundancyPair::new(db, program, other, self).second_redundant_with_first(db)
-        }
+        };
+        redundancy == Redundancy::Yes
     }
 
     /// Return `true` if `self` is redundant with `other` under the pure redundancy relation.
@@ -1475,6 +1476,8 @@ pub(super) struct RelationVisitors<'a, 'c, 'db> {
     disjoint_pairs: PairVisitor<'db, IsDisjoint, ConstraintSet<'db, 'c>>,
 
     pub(super) signatures: SignatureRelationVisitor<'db>,
+    /// Only redundancy checks need to know whether they depended on a provisional schema.
+    recursive_schema: Option<(RedundancyPair<'db>, Cell<bool>)>,
     /// Recursive schemas often compare a source against the same union many times.
     /// Keep the last reusable union per source and mode to bound memory when targets vary.
     typed_dict_unions: RefCell<TypedDictUnionCache<'db, 'c>>,
@@ -1487,6 +1490,7 @@ impl<'a, 'c, 'db> RelationVisitors<'a, 'c, 'db> {
             pairs: TypePairVisitor::new(ConstraintSet::always(constraints.builder)),
             disjoint_pairs: PairVisitor::new(ConstraintSet::never(constraints.builder)),
             signatures: SignatureRelationVisitor::default(),
+            recursive_schema: None,
             typed_dict_unions: RefCell::default(),
         }
     }
@@ -2329,6 +2333,21 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         target: Type<'db>,
         work: impl FnOnce() -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c> {
+        // A redundancy check can reach a recursive schema through a container, a
+        // callable signature, or a bound like `Self`. Only remember the failure if
+        // looking up that schema actually participates in the cycle.
+        if let Some((pair, recursive)) = &self.visitors.recursive_schema
+            && !recursive.get()
+            && [source, target].into_iter().any(|ty| {
+                let Type::TypedDict(TypedDictType::Class(class)) = ty else {
+                    return false;
+                };
+                schema_in_cycle(db, *pair, class.class_literal(db))
+            })
+        {
+            recursive.set(true);
+        }
+
         let collect_context = self.is_context_collection_enabled();
         self.visitors
             .pairs
@@ -5193,6 +5212,40 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
     }
 }
 
+/// Does reading this schema require a provisional result? Salsa supplies the
+/// fallback even when another query is the cycle head. Just encountering a
+/// `TypedDict` during a comparison doesn't tell us whether its fields are final.
+///
+/// Include the comparison in the query key. A schema can participate in a cycle
+/// while simplifying its own fields and be final by the time we compare two
+/// unrelated protocols that refer to it.
+#[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| true, heap_size=ruff_memory_usage::heap_size)]
+fn schema_in_cycle<'db>(
+    db: &'db dyn Db,
+    _pair: RedundancyPair<'db>,
+    class: ClassLiteral<'db>,
+) -> bool {
+    // Only inspect the declaration. Forcing the specialized fields here can
+    // expand `Node[list[T]] | None` indefinitely when checking `Node[T]`.
+    let typed_dict = TypedDictType::Class(class.identity_specialization(db));
+    // Collect the fields first. Looking up the extra items type can itself
+    // reenter the comparison for a functional `TypedDict`.
+    typed_dict.items(db);
+    typed_dict.openness(db);
+    false
+}
+
+/// During iteration we keep the more conservative of two results, in this order.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, get_size2::GetSize, salsa::SalsaValue,
+)]
+enum Redundancy {
+    Yes,
+    No,
+    /// Preserve this failure even if the comparison becomes a cycle head.
+    NoWithRecursiveSchema,
+}
+
 /// Union simplification usually asks about both directions of a pair. Share the
 /// operands, but keep the answers lazy and independent, including during cycles.
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
@@ -5213,7 +5266,7 @@ impl<'db> RedundancyPair<'db> {
         cycle_fn=redundancy_cycle_recover,
         heap_size=ruff_memory_usage::heap_size,
     )]
-    fn first_redundant_with_second(self, db: &'db dyn Db) -> bool {
+    fn first_redundant_with_second(self, db: &'db dyn Db) -> Redundancy {
         self.check(db, self.first(db), self.second(db))
     }
 
@@ -5223,37 +5276,65 @@ impl<'db> RedundancyPair<'db> {
         cycle_fn=redundancy_cycle_recover,
         heap_size=ruff_memory_usage::heap_size,
     )]
-    fn second_redundant_with_first(self, db: &'db dyn Db) -> bool {
+    fn second_redundant_with_first(self, db: &'db dyn Db) -> Redundancy {
         self.check(db, self.second(db), self.first(db))
     }
 
-    fn check(self, db: &'db dyn Db, source: Type<'db>, target: Type<'db>) -> bool {
+    fn check(self, db: &'db dyn Db, source: Type<'db>, target: Type<'db>) -> Redundancy {
         let env = ProgramEnvironment::from_program(self.program(db));
-        source
-            .has_relation_to(
-                db,
-                &env,
-                target,
-                ConstraintSetBuilder::new().unlimited(),
-                TypeVarSet::None,
-                TypeRelation::Redundancy { pure: false },
-            )
-            .is_always_satisfied(db, &env, TypeVarSet::None)
+        let builder = ConstraintSetBuilder::new();
+        let visitors = RelationVisitors {
+            recursive_schema: Some((self, Cell::new(false))),
+            ..RelationVisitors::new(builder.unlimited())
+        };
+        let visitor = ApplyTypeMappingVisitor::new(&env);
+        let checker = TypeRelationChecker::new(
+            TypeRelation::Redundancy { pure: false },
+            TypeVarSet::None,
+            &visitors,
+            &visitor,
+        );
+        let redundant = checker
+            .check_type_pair(db, source, target)
+            .is_always_satisfied(db, &env, TypeVarSet::None);
+        let recursive_schema = visitors
+            .recursive_schema
+            .is_some_and(|(_, recursive)| recursive.get());
+
+        // A provisional schema can appear to satisfy a protocol or a mapping.
+        // Dropping the `TypedDict` then hides its required keys if the union is
+        // later narrowed to `dict`.
+        let keep_typed_dict = recursive_schema
+            && source.is_typed_dict()
+            && !target.is_object()
+            && matches!(target, Type::ProtocolInstance(_) | Type::NominalInstance(_));
+        if redundant && !keep_typed_dict {
+            Redundancy::Yes
+        } else if recursive_schema {
+            Redundancy::NoWithRecursiveSchema
+        } else {
+            Redundancy::No
+        }
     }
 }
 
 fn redundancy_cycle_initial(
     _db: &dyn Db,
     _id: salsa::Id,
-    _previous: Option<&bool>,
+    previous: Option<&Redundancy>,
     _pair: RedundancyPair<'_>,
-) -> bool {
-    true
+) -> Redundancy {
+    // Restarting at `Yes` can discard a field on every iteration and prevent
+    // convergence. Other comparisons, including recursive protocols, rely on
+    // the optimistic initial value.
+    match previous {
+        Some(Redundancy::NoWithRecursiveSchema) => Redundancy::NoWithRecursiveSchema,
+        _ => Redundancy::Yes,
+    }
 }
 
-// Comparing inferred signatures can depend on the union being simplified. Preserve
-// failed redundancy checks during a cycle so changes to that union cannot make the
-// comparison alternate between true and false. Keeping an extra alternative is safe.
+// Keep failed comparisons for the rest of the cycle. Inferred signatures can
+// depend on the union being simplified and make the comparison alternate.
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "Salsa passes the previous value by reference"
@@ -5261,9 +5342,9 @@ fn redundancy_cycle_initial(
 fn redundancy_cycle_recover(
     _db: &dyn Db,
     _cycle: &salsa::Cycle,
-    previous: &bool,
-    current: bool,
+    previous: &Redundancy,
+    current: Redundancy,
     _pair: RedundancyPair<'_>,
-) -> bool {
-    *previous && current
+) -> Redundancy {
+    (*previous).max(current)
 }
