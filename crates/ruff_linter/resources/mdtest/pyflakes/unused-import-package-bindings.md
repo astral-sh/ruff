@@ -35,18 +35,40 @@ import fu.baz
 fu.bar, fu.baz
 ```
 
-### Package before submodule
+### Package and submodule imports
+
+#### Package before submodule
+
+Stable mode accepts both imports when the package is used. In preview, using the package does not
+mark the separately imported submodule as used.
 
 ```py
 import fu
+
+# snapshot(preview): unused-import
 import fu.bar
 
 fu.x
 ```
 
-### Submodule before package
+```snapshot
+error[F401]: `fu.bar` imported but unused
+ --> src/mdtest_snippet.py:4:8
+  |
+4 | import fu.bar
+  |        ^^^^^^
+help: Remove unused import: `fu.bar`
+  |
+3 | # snapshot(preview): unused-import
+  - import fu.bar
+4 |
+  |
+```
+
+#### Submodule before package
 
 ```py
+# error(preview): [unused-import] "`fu.bar` imported but unused"
 import fu.bar
 import fu
 
