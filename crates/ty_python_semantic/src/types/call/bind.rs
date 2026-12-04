@@ -186,10 +186,6 @@ fn generic_contexts_mentioned_in_type<'db>(
             self.env
         }
 
-        fn should_visit_lazy_type_attributes(&self) -> bool {
-            false
-        }
-
         fn visit_callable_type(&self, db: &'db dyn Db, callable: CallableType<'db>) {
             for signature in &callable.signatures(db).overloads {
                 self.visit_signature(db, signature);
@@ -8516,7 +8512,7 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
         let parameters_contain_typevartuple = declared_callables.iter().any(|callable| {
             callable.signatures(db).iter().any(|signature| {
                 signature.parameters().iter().any(|parameter| {
-                    any_over_type(db, self.env, parameter.annotated_type(), false, |ty| {
+                    any_over_type(db, self.env, parameter.annotated_type(), |ty| {
                         matches!(
                             ty,
                             Type::TypeVar(typevar) if typevar.is_typevartuple(db)
@@ -9233,10 +9229,6 @@ pub(crate) fn inferable_typevar_occurrences<'db>(
             self.env
         }
 
-        fn should_visit_lazy_type_attributes(&self) -> bool {
-            false
-        }
-
         fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
             walk_type_alias_arguments(db, alias, self);
         }
@@ -9901,7 +9893,7 @@ impl<'db> Binding<'db> {
                             ambiguous.insert(var);
                             arms.push(nested);
                         }
-                    } else if any_over_type(db, env, formal, false, |part| {
+                    } else if any_over_type(db, env, formal, |part| {
                         // In tuple[T | list[T]], look for a list among the bindings for T.
                         nested_members(db, env, part, var).is_some_and(|nested| {
                             hint.elements(db)
@@ -9924,7 +9916,7 @@ impl<'db> Binding<'db> {
                 }
                 // Branch[Unknown] doesn't supply an element type yet. Let the
                 // other arguments and the expected return type fill it in.
-                if any_over_type(db, env, actual, false, |ty| ty.is_unknown()) {
+                if any_over_type(db, env, actual, |ty| ty.is_unknown()) {
                     return false;
                 }
                 param.expected_type = Some(UnionType::from_elements(db, env, arms));
