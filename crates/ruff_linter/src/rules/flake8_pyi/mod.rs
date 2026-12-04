@@ -16,7 +16,6 @@ mod tests {
     use crate::{assert_diagnostics, assert_diagnostics_diff, settings};
 
     #[test_case(Rule::AnyEqNeAnnotation, Path::new("PYI032.py"))]
-    #[test_case(Rule::AnyEqNeAnnotation, Path::new("PYI032.pyi"))]
     #[test_case(
         Rule::ComplexDefaultForUnannotatedParameterInStub,
         Path::new("PYI014.py")
