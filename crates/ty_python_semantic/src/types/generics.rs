@@ -5224,14 +5224,11 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
             // The nominal path below only handles a single class instance. Keep
             // gradual arguments on the existing path, since solving the relation
             // can discard evidence from an `Any` field.
-            (Type::NominalInstance(instance), Type::Union(_) | Type::TypedDict(_))
+            (Type::NominalInstance(instance), Type::Union(union))
                 if instance.has_known_class(db, KnownClass::Mapping)
-                    && actual.as_union().is_none_or(|union| {
-                        let elements = union.elements(db);
-                        elements.iter().any(Type::is_typed_dict)
-                            && elements.iter().all(|ty| {
-                                ty.is_typed_dict() || is_string_keyed_mapping(db, self.env, *ty)
-                            })
+                    && union.elements(db).iter().any(Type::is_typed_dict)
+                    && union.elements(db).iter().all(|ty| {
+                        ty.is_typed_dict() || is_string_keyed_mapping(db, self.env, *ty)
                     })
                     && !self.inferable.iter(db).any(|var| var.is_typevartuple(db))
                     && actual.is_fully_static(db, self.env) =>
