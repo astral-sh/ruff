@@ -41,14 +41,7 @@ impl<'db> ScopeId<'db> {
 
     /// Returns `true` if this scope may require type context from its parent scope.
     pub fn accepts_type_context(self, db: &'db dyn Db) -> bool {
-        matches!(
-            self.node(db),
-            NodeWithScopeKind::Lambda(_)
-                | NodeWithScopeKind::ListComprehension(_)
-                | NodeWithScopeKind::SetComprehension(_)
-                | NodeWithScopeKind::DictComprehension(_)
-                | NodeWithScopeKind::GeneratorExpression(_)
-        )
+        self.scope(db).kind().accepts_type_context()
     }
 
     pub fn scope(self, db: &'db dyn Db) -> &'db Scope {
@@ -156,6 +149,15 @@ impl Scope {
         self.node().scope_kind()
     }
 
+    /// Returns whether this is a function body with a return annotation and no nested scopes.
+    pub fn is_annotated_leaf_function(&self, module: &ParsedModuleRef) -> bool {
+        self.descendants.is_empty()
+            && self
+                .node
+                .as_function()
+                .is_some_and(|function| function.node(module).returns.is_some())
+    }
+
     pub fn visibility(&self) -> ScopeVisibility {
         self.kind().visibility()
     }
@@ -221,6 +223,16 @@ pub enum ScopeKind {
 }
 
 impl ScopeKind {
+    /// Whether a scope of this kind may need type context from its parent.
+    pub const fn accepts_type_context(self) -> bool {
+        match self {
+            Self::Lambda | Self::Comprehension => true,
+            Self::Module | Self::Class | Self::Function | Self::TypeParams | Self::TypeAlias => {
+                false
+            }
+        }
+    }
+
     pub(crate) const fn is_eager(self) -> bool {
         self.laziness().is_eager()
     }

@@ -67,7 +67,7 @@ use builder::TypeInferenceBuilder;
 pub(super) use comparisons::{RichCompareOperator, UnsupportedComparisonError};
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::expression::{Expression, ExpressionKind};
-use ty_python_core::scope::ScopeId;
+use ty_python_core::scope::{FileScopeId, ScopeId};
 use ty_python_core::statement::StatementInner;
 use ty_python_core::unpack::Unpack;
 use ty_python_core::{ExpressionNodeKey, SemanticIndex, Statement, Truthiness, semantic_index};
@@ -552,23 +552,51 @@ pub(crate) fn infer_scope_types_impl<'db>(
         tracing::trace_span!("infer_scope_types", scope=?scope.as_id(), ?python_file).entered();
 
     let module = parsed_module(db, python_file).load(db);
-
-    // Using the index here is fine because the code below depends on the AST anyway.
-    // The isolation of the query is by the return inferred types.
-    let index = semantic_index(db, program_file);
-
     let env = ProgramEnvironment::from_file(program_file);
+    TypeInferenceBuilder::for_scope(db, &env, scope, tcx, &module).finish_scope()
+}
 
-    TypeInferenceBuilder::new(
-        db,
-        &env,
-        InferenceRegion::Scope(scope, tcx),
-        python_file.file(db),
-        program_file,
-        index,
-        &module,
-    )
-    .finish_scope()
+/// Function body results used by file diagnostics and quoted-annotation lookups.
+#[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+pub(super) struct FunctionBodyCheck<'db> {
+    pub(super) diagnostics: TypeCheckDiagnostics,
+    pub(super) legacy_aliases: Box<[Definition<'db>]>,
+    string_annotations: FrozenSet<ExpressionNodeKey>,
+}
+
+/// Reuse the body check when walking string literals in a checked file. Reference
+/// searches visit ordinary strings too, often in functions unrelated to the target.
+pub(crate) fn is_string_annotation<'db>(
+    db: &'db dyn Db,
+    index: &SemanticIndex<'db>,
+    id: FileScopeId,
+    expression: ast::ExprRef<'_>,
+) -> bool {
+    let scope = index.scope_id(id);
+    if db.should_check_file(scope.file(db))
+        && index
+            .scope(id)
+            .is_annotated_leaf_function(&parsed_module(db, scope.python_file(db)).load(db))
+    {
+        return check_function_body(db, scope)
+            .is_some_and(|check| check.string_annotations.contains(&expression.into()));
+    }
+    infer_complete_scope_types(db, scope).is_string_annotation(expression)
+}
+
+/// Check a function with a return annotation and no nested scopes. Tracking the check
+/// per function lets Salsa reuse it when a dependency of a different body changes.
+/// Expression lookups can still request [`infer_complete_scope_types`] on demand.
+#[salsa::tracked(returns(as_deref), heap_size=ruff_memory_usage::heap_size)]
+pub(super) fn check_function_body<'db>(
+    db: &'db dyn Db,
+    scope: ScopeId<'db>,
+) -> Option<Box<FunctionBodyCheck<'db>>> {
+    let file = scope.program_file(db);
+    let module = parsed_module(db, file.python_file(db)).load(db);
+    let env = ProgramEnvironment::from_file(file);
+    TypeInferenceBuilder::for_scope(db, &env, scope, TypeContext::default(), &module)
+        .finish_function_check()
 }
 
 /// Infer all types for an [`Expression`] (including sub-expressions).

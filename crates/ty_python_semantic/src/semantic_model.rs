@@ -25,7 +25,7 @@ use crate::types::list_members::{MemberNames, all_members, reachable_members};
 use crate::types::{
     CycleDetector, ProgramEnvironment, SpecialFormType, Type, TypeQualifiers, binding_type,
     infer_complete_scope_types, infer_definition_types, inferred_declaration,
-    is_discarded_dict_key_assignment,
+    is_discarded_dict_key_assignment, is_string_annotation,
 };
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::place::PlaceExpr;
@@ -577,10 +577,9 @@ impl<'db> SemanticModel<'db> {
         // When looking up scopes, use the expr in the top-level AST
         // (we might be trying to enter a sub-sub-AST, so this isn't silly)
         let file_scope = index.expression_scope_id(&self.expr_ref_in_ast(expr));
-        let scope = file_scope.to_scope_id(self.db, self.program_file());
         // When querying whether the expr is a string annotation, we do however use the actual expr
         // (the inference engine should record this information even for sub-nodes)
-        if !infer_complete_scope_types(self.db, scope).is_string_annotation(expr) {
+        if !is_string_annotation(self.db, index, file_scope, expr) {
             return None;
         }
 

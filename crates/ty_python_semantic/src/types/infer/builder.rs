@@ -30,9 +30,9 @@ use ty_python_core::statement::StatementInner;
 use super::{
     CollectionUseConstraints, DeferredAndUndecorated, DefinitionInference,
     DefinitionInferenceExtra, DefinitionTypes, ExpressionInference, ExpressionInferenceExtra,
-    FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference, InferenceRegion,
-    OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra, infer_deferred_types,
-    infer_definition_types, infer_expression_types, infer_unpack_types,
+    FrozenMap, FrozenSet, FrozenValueMap, FunctionBodyCheck, FunctionDecoratorInference,
+    InferenceRegion, OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra,
+    infer_deferred_types, infer_definition_types, infer_expression_types, infer_unpack_types,
 };
 use crate::diagnostic::format_enumeration;
 use crate::place::{
@@ -669,6 +669,25 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             program_file.file(db),
             program_file,
             semantic_index(db, program_file),
+            module,
+        )
+    }
+
+    pub(super) fn for_scope(
+        db: &'db dyn Db,
+        env: &'ast ProgramEnvironment<'db>,
+        scope: ScopeId<'db>,
+        tcx: TypeContext<'db>,
+        module: &'ast ParsedModuleRef,
+    ) -> Self {
+        let file = scope.program_file(db);
+        Self::new(
+            db,
+            env,
+            InferenceRegion::Scope(scope, tcx),
+            file.file(db),
+            file,
+            semantic_index(db, file),
             module,
         )
     }
@@ -13198,6 +13217,24 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         Some(return_type.build())
+    }
+
+    /// Keep expression types through deferred inference, then drop them without
+    /// sorting and packing them into a cached scope result.
+    pub(super) fn finish_function_check(mut self) -> Option<Box<FunctionBodyCheck<'db>>> {
+        self.infer_region();
+        let diagnostics = self.context.finish().diagnostics;
+        if diagnostics.is_empty()
+            && self.legacy_aliases.is_empty()
+            && self.string_annotations.is_empty()
+        {
+            return None;
+        }
+        Some(Box::new(FunctionBodyCheck {
+            diagnostics,
+            legacy_aliases: self.legacy_aliases.into_iter().collect(),
+            string_annotations: FrozenSet::from(self.string_annotations),
+        }))
     }
 
     pub(super) fn finish_scope(mut self) -> ScopeInference<'db> {
