@@ -89,11 +89,7 @@ impl<'db> Mro<'db> {
         }
 
         let env = &ProgramEnvironment::from_scope(class_literal.body_scope(db));
-        // C3 compares classes by identity, and the iterator supplies the class itself.
-        // Resolving its type parameter defaults here can recursively request the same MRO.
-        let class = class_literal.apply_specialization(db, |context| {
-            specialization.unwrap_or_else(|| context.identity_specialization(db))
-        });
+        let class = class_literal.apply_optional_specialization(db, specialization);
 
         match original_bases {
             // `builtins.object` is the special case:
@@ -208,8 +204,7 @@ impl<'db> Mro<'db> {
                     maybe_add_generic(&mut resolved_bases, original_bases, &[]);
                 }
 
-                let self_base = ClassBase::Class(class);
-                let mut seqs = vec![vec![self_base]];
+                let mut seqs = vec![vec![ClassBase::Class(class)]];
                 for base in &resolved_bases {
                     if base.has_cyclic_mro(db) {
                         return Err(StaticMroErrorKind::InheritanceCycle.into_mro_error(db, env));
@@ -227,7 +222,7 @@ impl<'db> Mro<'db> {
                 };
                 if one_parent_order {
                     let mut seen = FxHashSet::default();
-                    seen.insert(self_base.mro_identity(db));
+                    seen.insert(ClassBase::Class(class).mro_identity(db));
                     if seqs[1]
                         .iter()
                         .all(|base| seen.insert(base.mro_identity(db)))
@@ -239,16 +234,7 @@ impl<'db> Mro<'db> {
                 // supply each base with the specialization used for member lookup.
                 seqs.push(resolved_bases.clone());
 
-                if let Some(mut mro) = c3_merge(db, seqs) {
-                    // A cycle through a dynamic base can put the class after the first
-                    // entry. Its specialization is then visible to member lookup.
-                    if mro[0] != self_base
-                        && let Some(entry) = mro.0.iter_mut().find(|base| **base == self_base)
-                    {
-                        *entry = ClassBase::Class(
-                            class_literal.apply_optional_specialization(db, specialization),
-                        );
-                    }
+                if let Some(mro) = c3_merge(db, seqs) {
                     return Ok(mro.0.into_vec().into_iter().skip(1).collect());
                 }
 
