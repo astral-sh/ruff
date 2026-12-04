@@ -3,9 +3,9 @@
 use std::ops::Add;
 
 use ruff_diagnostics::Edit;
-use ruff_python_ast::Stmt;
-use ruff_python_ast::helpers::is_docstring_stmt;
+use ruff_python_ast::helpers::{is_docstring_stmt, is_dunder};
 use ruff_python_ast::token::{TokenKind, Tokens};
+use ruff_python_ast::{Expr, Stmt};
 use ruff_python_codegen::Stylist;
 use ruff_python_trivia::is_python_whitespace;
 use ruff_python_trivia::{PythonWhitespace, textwrap::indent};
@@ -93,6 +93,11 @@ impl<'a> Insertion<'a> {
             contents.bom_start_offset()
         };
 
+        // Skip over module-level dunder declarations (e.g. `__all__` and `__version__`).
+        // PEP 8 asks for these to appear after the module docstring and before any imports
+        // (other than `from __future__` imports).
+        location = skip_dunder_declarations(body, contents, location);
+
         // Skip over commented lines, with whitespace separation. Track blank
         // lines after comments so we can preserve them between comments and
         // the first statement.
@@ -117,6 +122,21 @@ impl<'a> Insertion<'a> {
         }
 
         Insertion::own_line("", location, stylist.line_ending().as_str())
+    }
+
+    /// Advance the insertion point past any module-level dunder declarations that immediately
+    /// follow the current insertion point.
+    ///
+    /// PEP 8 places module-level dunder declarations (e.g. `__all__` and `__version__`) after the
+    /// module docstring and after any `from __future__` imports, but before all other imports.
+    /// This is used when the insertion is anchored on a `from __future__` import, which is itself
+    /// followed by those declarations in a compliant module.
+    pub fn after_dunders(mut self, body: &[Stmt], contents: &str) -> Self {
+        // An inline insertion (e.g. after a semicolon) must stay on its own line.
+        if matches!(self.placement, Placement::OwnLine) {
+            self.location = skip_dunder_declarations(body, contents, self.location);
+        }
+        self
     }
 
     /// Create an [`Insertion`] to insert (e.g.) an import after the end of the given
@@ -365,6 +385,39 @@ fn match_docstring_end(body: &[Stmt]) -> Option<TextSize> {
     Some(stmt.end())
 }
 
+/// Returns `true` if `stmt` declares a module-level dunder name, such as
+/// `__all__ = [...]` or `__version__: str = "0.1.0"`.
+fn is_dunder_declaration(stmt: &Stmt) -> bool {
+    let target = match stmt {
+        Stmt::Assign(assign) => match assign.targets.as_slice() {
+            [target] => target,
+            _ => return false,
+        },
+        Stmt::AnnAssign(assign) => &assign.target,
+        _ => return false,
+    };
+    matches!(target, Expr::Name(name) if is_dunder(name.id.as_str()))
+}
+
+/// Skip over the module-level dunder declarations that start at or after `location`,
+/// returning the location of the line that follows the last one.
+///
+/// PEP 8 places module-level dunder declarations (e.g. `__all__` and `__version__`)
+/// after the module docstring and before any imports.
+fn skip_dunder_declarations(body: &[Stmt], contents: &str, location: TextSize) -> TextSize {
+    let mut location = location;
+    for stmt in body {
+        if stmt.start() < location {
+            continue;
+        }
+        if !is_dunder_declaration(stmt) {
+            break;
+        }
+        location = contents.full_line_end(stmt.end());
+    }
+    location
+}
+
 /// If the next token is a semicolon, return its offset.
 fn match_semicolon(s: &str) -> Option<TextSize> {
     for (offset, c) in s.char_indices() {
@@ -562,6 +615,111 @@ import datetime as dt
             Insertion::own_line("", TextSize::from(46), "\n")
         );
 
+        // Module-level dunder declarations are inserted after, not before, because
+        // PEP 8 places them between the module docstring and the imports.
+        fn insert_text(contents: &str, content: &str) -> Result<String> {
+            let insertion = insert(contents)?;
+            let at = insertion.location.to_usize();
+            Ok(format!(
+                "{}{}{}{}{}",
+                &contents[..at],
+                insertion.prefix,
+                content,
+                insertion.suffix,
+                &contents[at..]
+            ))
+        }
+
+        let contents = r#"
+"""Hello, world!"""
+
+__version__ = "0.1.0"
+__all__ = ["foo"]
+
+import os
+"#
+        .trim_start();
+        assert_eq!(
+            insert_text(contents, "import itertools")?,
+            r#"
+"""Hello, world!"""
+
+__version__ = "0.1.0"
+__all__ = ["foo"]
+import itertools
+
+import os
+"#
+            .trim_start()
+        );
+
+        // Without a module docstring, the dunder declarations still come first.
+        let contents = r#"
+__all__ = ["foo"]
+
+x = 1
+"#
+        .trim_start();
+        assert_eq!(
+            insert_text(contents, "import os")?,
+            r#"
+__all__ = ["foo"]
+import os
+
+x = 1
+"#
+            .trim_start()
+        );
+
+        // Annotated declarations are dunder declarations too.
+        let contents = r#"
+__version__: str = "0.1.0"
+"#
+        .trim_start();
+        assert_eq!(
+            insert_text(contents, "import os")?,
+            r#"
+__version__: str = "0.1.0"
+import os
+"#
+            .trim_start()
+        );
+
+        // Anything other than a dunder declaration ends the skipped block.
+        let contents = r#"
+__version__ = "0.1.0"
+LIMIT = 3
+
+import os
+"#
+        .trim_start();
+        assert_eq!(
+            insert_text(contents, "import sys")?,
+            r#"
+__version__ = "0.1.0"
+import sys
+LIMIT = 3
+
+import os
+"#
+            .trim_start()
+        );
+
+        // Multiple assignment targets and non-name targets are not declarations
+        // of a single module-level dunder.
+        let contents = r#"
+__version__ = __doc__ = "0.1.0"
+"#
+        .trim_start();
+        assert_eq!(
+            insert_text(contents, "import os")?,
+            r#"
+import os
+__version__ = __doc__ = "0.1.0"
+"#
+            .trim_start()
+        );
+
         Ok(())
     }
 
@@ -588,6 +746,48 @@ if True:
             insert(contents, TextSize::from(0)),
             Insertion::indented("", TextSize::from(9), "\n", "    ")
         );
+    }
+
+    #[test]
+    fn after_dunders() -> Result<()> {
+        let contents = r#"
+"""Hello, world!"""
+from __future__ import annotations
+
+__version__ = "0.1.0"
+__all__ = ["foo"]
+
+x = 1
+"#
+        .trim_start();
+        let parsed = parse_module(contents)?;
+        let stylist = Stylist::from_tokens(parsed.tokens(), contents);
+        let body = parsed.suite();
+        let future = &body[1];
+        let insertion =
+            Insertion::end_of_statement(future, contents, &stylist).after_dunders(body, contents);
+        let at = insertion.location.to_usize();
+        assert_eq!(
+            format!(
+                "{}{}import os{}{}",
+                &contents[..at],
+                insertion.prefix,
+                insertion.suffix,
+                &contents[at..]
+            ),
+            r#"
+"""Hello, world!"""
+from __future__ import annotations
+
+__version__ = "0.1.0"
+__all__ = ["foo"]
+import os
+
+x = 1
+"#
+            .trim_start()
+        );
+        Ok(())
     }
 
     #[test]

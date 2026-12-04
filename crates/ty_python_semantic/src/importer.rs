@@ -152,6 +152,7 @@ impl<'a> Importer<'a> {
         let Some(response) = self.find(importing_file, &request, members.at) else {
             let insertion = if let Some(future) = self.find_last_future_import(members.at) {
                 Insertion::end_of_statement(future.stmt, &self.source, self.stylist)
+                    .after_dunders(self.parsed.suite(), &self.source)
             } else {
                 let range = self
                     .source

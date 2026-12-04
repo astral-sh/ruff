@@ -576,6 +576,44 @@ from __future__ import annotations
     }
 
     #[test]
+    fn module_dunder_declarations_after_docstring() {
+        // Module-level dunder declarations sit between the module docstring and the imports,
+        // so an inserted import belongs after them.
+        //
+        // Regression test for <https://github.com/astral-sh/ty/issues/5212>.
+        let test = cursor_test(
+            r#"
+"""This is a module level docstring"""
+
+__version__ = "0.1.0"
+__all__ = ["func"]
+
+import functools
+
+@functools.cache
+def func():
+    return <CURSOR>()
+        "#,
+        );
+        assert_snapshot!(
+            test.import("itertools", "chain"), @r#"
+
+        """This is a module level docstring"""
+
+        __version__ = "0.1.0"
+        __all__ = ["func"]
+        import itertools
+
+        import functools
+
+        @functools.cache
+        def func():
+            return itertools.chain()
+        "#
+        );
+    }
+
+    #[test]
     fn lazy_future_import_is_not_special() {
         // Lazy `__future__` imports must not act like real future-import anchors for insertion.
         let test = cursor_test(
