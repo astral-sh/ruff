@@ -105,7 +105,7 @@ use crate::types::generics::{
     GenericContext, Specialization, SpecializationBuilder, bind_typevar, typing_self,
 };
 use crate::types::infer::builder::binary_expressions::{
-    BinaryInferenceState, has_in_place_operator,
+    BinaryInferenceState, LiteralResultBound, has_in_place_operator,
 };
 use crate::types::infer::builder::expression_map::ExpressionMap;
 use crate::types::infer::builder::named_tuple::NamedTupleKind;
@@ -5370,28 +5370,31 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 let value_ty = infer_value_ty.infer_loud(self, TypeContext::default());
 
                 let mut operation_failed = false;
-                let Ok(result_ty) = state.try_map_union(db, env, union, |elem_type, state| {
-                    let result_ty = match self.infer_augmented_op(
-                        assignment,
-                        elem_type,
-                        value_expr,
-                        &mut |builder, tcx| {
-                            if tcx == TypeContext::default() {
-                                value_ty
-                            } else {
-                                infer_value_ty.infer_silent(builder, tcx)
+                let bound = LiteralResultBound::new(db, op, union, value_ty)
+                    .filter(|bound| !has_in_place_operator(db, env.program(db), bound.class, op));
+                let Ok(result_ty) =
+                    state.try_map_union(db, env, union, bound, |elem_type, state| {
+                        let result_ty = match self.infer_augmented_op(
+                            assignment,
+                            elem_type,
+                            value_expr,
+                            &mut |builder, tcx| {
+                                if tcx == TypeContext::default() {
+                                    value_ty
+                                } else {
+                                    infer_value_ty.infer_silent(builder, tcx)
+                                }
+                            },
+                            state,
+                        ) {
+                            Ok(ty) => ty,
+                            Err(recovery_ty) => {
+                                operation_failed = true;
+                                recovery_ty
                             }
-                        },
-                        state,
-                    ) {
-                        Ok(ty) => ty,
-                        Err(recovery_ty) => {
-                            operation_failed = true;
-                            recovery_ty
-                        }
-                    };
-                    Ok::<_, Infallible>(result_ty)
-                });
+                        };
+                        Ok::<_, Infallible>(result_ty)
+                    });
 
                 if operation_failed {
                     Err(result_ty)
@@ -7325,29 +7328,39 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 ty
             }
 
-            _ => {
-                // The expression is uncached, infer it independently and cache the inference results.
-                let mut speculative_builder = self.speculate();
-                let ty = speculative_builder.infer_expression_uncached(expression, tcx);
-                let inference = speculative_builder.into_expression_cache_entry();
-
-                let cached = if inference.is_single_expression(expression_key, ty) {
-                    self.store_expression_type(expression, ty);
-                    ExpressionCacheEntry::Small(ty)
-                } else {
-                    self.extend_expression_cache_entry(&inference);
-                    ExpressionCacheEntry::Full(Rc::new(inference))
-                };
-
-                if let Some(expression_cache) = &self.expression_cache {
-                    expression_cache
-                        .borrow_mut()
-                        .insert(expression_key, tcx, cached);
-                }
-
-                ty
-            }
+            _ => self.infer_and_cache_expression(expression, tcx),
         }
+    }
+
+    // Keep the speculative builder off the stack when the expression cache is disabled.
+    #[inline(never)]
+    fn infer_and_cache_expression(
+        &mut self,
+        expression: &ast::Expr,
+        tcx: TypeContext<'db>,
+    ) -> Type<'db> {
+        let expression_key = expression.into();
+
+        // Infer the expression independently so we can cache its inference results.
+        let mut speculative_builder = self.speculate();
+        let ty = speculative_builder.infer_expression_uncached(expression, tcx);
+        let inference = speculative_builder.into_expression_cache_entry();
+
+        let cached = if inference.is_single_expression(expression_key, ty) {
+            self.store_expression_type(expression, ty);
+            ExpressionCacheEntry::Small(ty)
+        } else {
+            self.extend_expression_cache_entry(&inference);
+            ExpressionCacheEntry::Full(Rc::new(inference))
+        };
+
+        if let Some(expression_cache) = &self.expression_cache {
+            expression_cache
+                .borrow_mut()
+                .insert(expression_key, tcx, cached);
+        }
+
+        ty
     }
 
     fn infer_expression_uncached(
@@ -7917,6 +7930,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         KnownClass::EllipsisType.to_instance(db, self.program_environment())
     }
 
+    // Keep the speculative builder for union members off the stack for other expressions.
+    #[inline(never)]
     fn infer_tuple_expression(
         &mut self,
         tuple: &ast::ExprTuple,

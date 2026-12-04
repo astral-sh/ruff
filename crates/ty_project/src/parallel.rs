@@ -1,8 +1,23 @@
 //! Helpers for parallel operations that need an independent Salsa database on each Rayon job.
 
-use rayon::iter::ParallelIterator;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 use crate::{Db, ProjectDatabase};
+
+/// Assigns items to Rayon workers in the order they appear in `items`.
+///
+/// Unlike `par_bridge`, this method uses an indexed range to prevent Rayon from creating jobs
+/// after the items have been exhausted.
+pub(super) fn schedule_in_order<T: Copy + Send + Sync>(
+    items: Vec<T>,
+) -> impl ParallelIterator<Item = T> {
+    let next = AtomicUsize::new(0);
+    (0..items.len())
+        .into_par_iter()
+        .map(move |_| items[next.fetch_add(1, Ordering::Relaxed)])
+}
 
 /// Chooses a minimum Rayon job length without starving the worker pool on smaller inputs.
 ///
