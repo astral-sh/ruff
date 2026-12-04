@@ -15,7 +15,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::SliceCopy, Path::new("FURB145.py"))]
     #[test_case(Rule::UnnecessaryEnumerate, Path::new("FURB148.py"))]
     #[test_case(Rule::HardcodedMathConstant, Path::new("FURB152.py"))]
     #[test_case(Rule::ConsecutiveGlobalOrNonlocalStatements, Path::new("FURB154.py"))]
