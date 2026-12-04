@@ -2555,6 +2555,17 @@ where
                     *range,
                 );
             }
+            // A lambda body executes in its own function scope. Expressions in the body
+            // (including named expressions and `yield`) are therefore not subject to the
+            // restrictions of the surrounding annotation or type-alias scope. Its default
+            // arguments, however, are evaluated in the enclosing scope and must still be
+            // checked.
+            Expr::Lambda(ast::ExprLambda { parameters, .. }) => {
+                if let Some(parameters) = parameters {
+                    self.visit_parameters(parameters);
+                }
+                return;
+            }
             _ => {}
         }
         ast::visitor::walk_expr(self, expr);
