@@ -212,7 +212,7 @@ fn check_inherited_conflicts<'db>(
         if first_dynamic_base.is_some_and(|position| index >= position) {
             break;
         }
-        let Some((literal, _)) = candidate_owner.static_class_literal(db) else {
+        let Some(literal) = candidate_owner.static_class_literal(db) else {
             continue;
         };
         // TODO: Include synthesized methods when checking inherited conflicts. For example,
@@ -443,7 +443,7 @@ fn check_inherited_method_conflict<'db>(
             }
         }
 
-        let Some((contract_literal, _)) = contract_owner.static_class_literal(db) else {
+        let Some(contract_literal) = contract_owner.static_class_literal(db) else {
             continue;
         };
         let contract_scope = contract_literal.body_scope(db);
@@ -601,7 +601,7 @@ fn visit_shared_inherited_names<'db>(
     other: ClassType<'db>,
     visit: impl FnMut(&'db Name),
 ) {
-    let Some((literal, specialization)) = other.static_class_literal(db) else {
+    let Some((literal, specialization)) = other.static_class_literal_and_specialization(db) else {
         // All the MRO entries are static. Extra specializations only supply attribute contracts,
         // which require a static class literal.
         return;
@@ -1812,7 +1812,8 @@ pub(super) fn effective_superclass_variable_kind<'db>(
             .find_map(|base| effective_superclass_variable_kind(db, base, name.clone()))
     };
 
-    let (superclass_literal, superclass_specialization) = superclass.static_class_literal(db)?;
+    let (superclass_literal, superclass_specialization) =
+        superclass.static_class_literal_and_specialization(db)?;
     let superclass_scope = superclass_literal.body_scope(db);
     let superclass_symbol_table = place_table(db, superclass_scope);
     let superclass_symbol_id = superclass_symbol_table.symbol_id(&name);
@@ -2347,7 +2348,7 @@ fn check_post_init_signature<'db>(
     if !configuration.check_invalid_dataclass_post_init() {
         return;
     }
-    let Some((static_class, spec)) = class.static_class_literal(db) else {
+    let Some((static_class, spec)) = class.static_class_literal_and_specialization(db) else {
         return;
     };
     let env = &context.program_environment();

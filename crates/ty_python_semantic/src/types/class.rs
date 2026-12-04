@@ -288,7 +288,7 @@ impl<'db> CodeGeneratorKind<'db> {
                 base.into_class().and_then(|class| {
                     class
                         .static_class_literal(db)
-                        .and_then(|(lit, _)| lit.dataclass_transformer_params(db))
+                        .and_then(|lit| lit.dataclass_transformer_params(db))
                         .map(|params| CodeGeneratorKind::DataclassLike(Some(params)))
                 })
             })
@@ -1317,7 +1317,11 @@ impl<'db> ClassType<'db> {
         self.class_literal(db).has_pep_695_type_params(db)
     }
 
-    /// Returns the underlying class literal for this class, ignoring any specialization.
+    /// Returns the underlying class literal.
+    ///
+    /// Note that this ignores the specialization. Only use this if you can't work with
+    /// `ClassType` directly. If you need the underlying class literal but don't want to ignore
+    /// the specialization, consider using [`Self::class_literal_and_specialization`].
     ///
     /// For a non-generic class, this returns the class literal directly.
     /// For a generic alias, this returns the alias's origin.
@@ -1328,68 +1332,35 @@ impl<'db> ClassType<'db> {
         }
     }
 
-    /// Returns the underlying class literal and specialization, if any.
+    /// Returns the statement-defined class, or `None` for dynamically created classes.
     ///
-    /// For a non-generic class, this returns the class literal directly.
-    /// For a generic alias, this returns the alias's origin.
+    /// Note that this ignores the specialization. Only use this if you can't work with
+    /// `ClassType` directly. If you need the statement-defined class but don't want to ignore
+    /// the specialization, consider using [`Self::static_class_literal_and_specialization`].
+    pub(crate) fn static_class_literal(self, db: &'db dyn Db) -> Option<StaticClassLiteral<'db>> {
+        self.class_literal(db).as_static()
+    }
+
+    /// Returns the specialization carried by a generic alias, or `None` for a non-generic class.
+    pub(crate) fn specialization(self, db: &'db dyn Db) -> Option<Specialization<'db>> {
+        self.into_generic_alias()
+            .map(|alias| alias.specialization(db))
+    }
+
+    /// Returns the class literal together with its specialization, if any.
     pub(crate) fn class_literal_and_specialization(
         self,
         db: &'db dyn Db,
     ) -> (ClassLiteral<'db>, Option<Specialization<'db>>) {
-        match self {
-            Self::NonGeneric(literal) => (literal, None),
-            Self::Generic(generic) => (
-                ClassLiteral::Static(generic.origin(db)),
-                Some(generic.specialization(db)),
-            ),
-        }
+        (self.class_literal(db), self.specialization(db))
     }
 
-    /// Returns the statement-defined class literal and specialization for this class.
-    /// For a non-generic class, this is the class itself. For a generic alias, this is the alias's origin.
-    pub(crate) fn static_class_literal(
+    /// Like [`Self::class_literal_and_specialization`], but returns `None` for dynamically created classes.
+    pub(crate) fn static_class_literal_and_specialization(
         self,
         db: &'db dyn Db,
     ) -> Option<(StaticClassLiteral<'db>, Option<Specialization<'db>>)> {
-        match self {
-            Self::NonGeneric(ClassLiteral::Static(class)) => Some((class, None)),
-            Self::NonGeneric(
-                ClassLiteral::Dynamic(_)
-                | ClassLiteral::DynamicNamedTuple(_)
-                | ClassLiteral::DynamicTypedDict(_)
-                | ClassLiteral::DynamicEnum(_),
-            ) => None,
-            Self::Generic(generic) => Some((generic.origin(db), Some(generic.specialization(db)))),
-        }
-    }
-
-    /// Returns the statement-defined class literal and specialization for this class, with an additional
-    /// specialization applied if the class is generic.
-    pub(crate) fn static_class_literal_specialized(
-        self,
-        db: &'db dyn Db,
-        additional_specialization: Option<Specialization<'db>>,
-    ) -> Option<(StaticClassLiteral<'db>, Option<Specialization<'db>>)> {
-        match self {
-            Self::NonGeneric(ClassLiteral::Static(class)) => Some((class, None)),
-            Self::NonGeneric(
-                ClassLiteral::Dynamic(_)
-                | ClassLiteral::DynamicNamedTuple(_)
-                | ClassLiteral::DynamicTypedDict(_)
-                | ClassLiteral::DynamicEnum(_),
-            ) => None,
-            Self::Generic(generic) => {
-                let origin = generic.origin(db);
-                Some((
-                    origin,
-                    Some(
-                        generic
-                            .specialization(db)
-                            .apply_optional_specialization(db, additional_specialization),
-                    ),
-                ))
-            }
-        }
+        Some((self.static_class_literal(db)?, self.specialization(db)))
     }
 
     pub(crate) fn name(self, db: &'db dyn Db) -> &'db Name {
@@ -1485,14 +1456,7 @@ impl<'db> ClassType<'db> {
     ///
     /// [method resolution order]: https://docs.python.org/3/glossary.html#term-method-resolution-order
     pub(super) fn iter_mro(self, db: &'db dyn Db) -> MroIterator<'db> {
-        match self {
-            Self::NonGeneric(class) => class.iter_mro(db),
-            Self::Generic(generic) => MroIterator::new(
-                db,
-                ClassLiteral::Static(generic.origin(db)),
-                Some(generic.specialization(db)),
-            ),
-        }
+        self.iter_mro_specialized(db, None)
     }
 
     /// Iterate over the method resolution order ("MRO") of the class, optionally applying an
@@ -1502,21 +1466,10 @@ impl<'db> ClassType<'db> {
         db: &'db dyn Db,
         additional_specialization: Option<Specialization<'db>>,
     ) -> MroIterator<'db> {
-        match self {
-            Self::NonGeneric(class) => MroIterator::new(db, class, None),
-            Self::Generic(generic) => {
-                let origin = generic.origin(db);
-                MroIterator::new(
-                    db,
-                    ClassLiteral::Static(origin),
-                    Some(
-                        generic
-                            .specialization(db)
-                            .apply_optional_specialization(db, additional_specialization),
-                    ),
-                )
-            }
-        }
+        let (class, specialization) = self.class_literal_and_specialization(db);
+        let specialization = specialization
+            .map(|spec| spec.apply_optional_specialization(db, additional_specialization));
+        MroIterator::new(db, class, specialization)
     }
 
     /// Visit this class and its explicit ancestors depth-first and left-to-right, yielding each
@@ -2274,7 +2227,7 @@ impl<'db> ClassType<'db> {
 
     /// Names assigned through a method receiver in this class, excluding inherited names.
     pub(super) fn own_instance_attribute_names(self, db: &'db dyn Db) -> &'db [Name] {
-        self.static_class_literal(db).map_or(&[], |(literal, _)| {
+        self.static_class_literal(db).map_or(&[], |literal| {
             implicit_attributes::implicit_attribute_names(db, literal.body_scope(db))
         })
     }
@@ -2340,7 +2293,7 @@ impl<'db> ClassType<'db> {
     ) -> ImplicitAttribute<'db> {
         let augmented_bindings = self
             .static_class_literal(db)
-            .map(|(class, _)| class.implicit_attribute_bindings(db, name, target_method_decorator))
+            .map(|class| class.implicit_attribute_bindings(db, name, target_method_decorator))
             .filter(|implicit| member.is_undefined() == implicit.member.is_undefined())
             .and_then(|implicit| implicit.augmented_bindings);
 
@@ -2379,7 +2332,7 @@ impl<'db> ClassType<'db> {
         // Dynamic classes don't have a generic context.
         let class_generic_context = self
             .static_class_literal(db)
-            .and_then(|(class_literal, _)| class_literal.generic_context(db));
+            .and_then(|class_literal| class_literal.generic_context(db));
 
         let lookup_type = Type::from(self);
         let instance_type = receiver
@@ -2574,7 +2527,7 @@ impl<'db> ClassType<'db> {
 
     pub(super) fn is_protocol(self, db: &'db dyn Db) -> bool {
         self.static_class_literal(db)
-            .is_some_and(|(class, _)| class.is_protocol(db))
+            .is_some_and(|class| class.is_protocol(db))
     }
 
     /// Returns a [`Span`] pointing to the definition of this class.
@@ -2899,7 +2852,7 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
                 // A divergent base is not yet known, and TypedDict has a special member lookup.
                 ClassBase::Divergent(_) | ClassBase::TypedDict(_) => return None,
             };
-            let (base, specialization) = base.static_class_literal(db)?;
+            let (base, specialization) = base.static_class_literal_and_specialization(db)?;
             let scope = base.body_scope(db);
             let Some(symbol) = place_table(db, scope).symbol_id(name) else {
                 continue;
@@ -2992,7 +2945,7 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
         let mut provenance = Provenance::Unknown;
 
         for (class, bindings) in bindings {
-            let (_, specialization) = class.class_literal_and_specialization(db);
+            let specialization = class.specialization(db);
 
             for definition in bindings.definitions(db) {
                 let inferred_ty = infer_definition_types(db, *definition)

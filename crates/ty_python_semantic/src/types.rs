@@ -3034,9 +3034,8 @@ impl<'db> Type<'db> {
             _ => self.nominal_class(db, env)?,
         };
 
-        class
-            .static_class_literal(db)
-            .and_then(|(class_literal, specialization)| Some((class_literal, specialization?)))
+        let alias = class.into_generic_alias()?;
+        Some((alias.origin(db), alias.specialization(db)))
     }
 
     /// If this type is a class instance, returns its class.
@@ -4837,7 +4836,7 @@ impl<'db> Type<'db> {
         // `Self` and other type variables because their subclasses can introduce a dictionary.
         let key = if key.name(db) == "__dict__"
             && let Type::NominalInstance(instance) = receiver
-            && let Some((class, _)) = instance.class(db, env).static_class_literal(db)
+            && let Some(class) = instance.class(db, env).static_class_literal(db)
             && class.lacks_instance_storage(db, "__dict__")
         {
             MemberLookupKey::new(
@@ -5048,7 +5047,7 @@ impl<'db> Type<'db> {
         // A non-ClassVar declaration-only member describes instance storage but does not add a
         // value to the class namespace.
         let own_class_member = if !own_class_member.is_class_var()
-            && class.static_class_literal(db).is_some_and(|(class, _)| {
+            && class.static_class_literal(db).is_some_and(|class| {
                 let scope = class.body_scope(db);
                 place_table(db, scope)
                     .symbol_id(name)
@@ -9129,10 +9128,7 @@ impl<'db> Type<'db> {
 
         let from_class_base = |base: ClassBase<'db>| {
             let class = base.into_class()?;
-            let (_, Some(specialization)) = class.static_class_literal_specialized(db, None)?
-            else {
-                return None;
-            };
+            let specialization = class.specialization(db)?;
 
             if class.is_known(db, KnownClass::Generator)
                 && let [yield_ty, send_ty, return_ty] = specialization.types(db)

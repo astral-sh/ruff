@@ -291,7 +291,7 @@ impl<'db> MemberCollector<'_, 'db> {
                     self.extend_with_type(KnownClass::Type.to_instance(db, env));
                 }
                 SubclassOfInner::Protocol(protocol) => {
-                    if let Some((class_literal, _)) = protocol
+                    if let Some(class_literal) = protocol
                         .class_origin(db)
                         .and_then(|origin| origin.static_class_literal(db))
                     {
@@ -304,7 +304,7 @@ impl<'db> MemberCollector<'_, 'db> {
                 }
                 _ => {
                     if let Some(class_type) = subclass_of_type.subclass_of().into_class(db, env)
-                        && let Some((class_literal, _)) = class_type.static_class_literal(db)
+                        && let Some(class_literal) = class_type.static_class_literal(db)
                     {
                         let static_class = ClassLiteral::Static(class_literal);
                         self.extend_with_class_members(static_class);
@@ -375,7 +375,7 @@ impl<'db> MemberCollector<'_, 'db> {
                 }
                 Type::SubclassOf(subclass_of) => {
                     if let Some(class) = subclass_of.subclass_of().into_class(db, env)
-                        && let Some((class_literal, _)) = class.static_class_literal(db)
+                        && let Some(class_literal) = class.static_class_literal(db)
                     {
                         self.extend_with_class_members(ClassLiteral::Static(class_literal));
                     }
@@ -505,7 +505,7 @@ impl<'db> MemberCollector<'_, 'db> {
         for parent in class_literal
             .iter_mro(db)
             .filter_map(ClassBase::into_class)
-            .filter_map(|class| class.static_class_literal(db).map(|(lit, _)| lit))
+            .filter_map(|class| class.static_class_literal(db))
         {
             self.extend_with_slot_members(parent);
 

@@ -475,7 +475,9 @@ impl<'db> ClassBase<'db> {
     pub(super) fn has_cyclic_mro(self, db: &'db dyn Db) -> bool {
         match self {
             ClassBase::Class(class) => {
-                let Some((class_literal, specialization)) = class.static_class_literal(db) else {
+                let Some((class_literal, specialization)) =
+                    class.static_class_literal_and_specialization(db)
+                else {
                     // Dynamic classes can't have cyclic MRO since their bases must
                     // already exist at creation time. Unlike statement classes, we do not
                     // permit dynamic classes to have forward references in their
