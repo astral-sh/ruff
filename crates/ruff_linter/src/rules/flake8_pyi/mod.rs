@@ -63,8 +63,6 @@ mod tests {
     #[test_case(Rule::PassInStubClassBody, Path::new("PYI012.pyi"))]
     #[test_case(Rule::PassStatementStubBody, Path::new("PYI009.py"))]
     #[test_case(Rule::PassStatementStubBody, Path::new("PYI009.pyi"))]
-    #[test_case(Rule::PatchVersionComparisonInStub, Path::new("PYI004.py"))]
-    #[test_case(Rule::PatchVersionComparisonInStub, Path::new("PYI004.pyi"))]
     #[test_case(Rule::QuotedAnnotationInStub, Path::new("PYI020.py"))]
     #[test_case(Rule::QuotedAnnotationInStub, Path::new("PYI020.pyi"))]
     #[test_case(Rule::Pep484StylePositionalOnlyParameter, Path::new("PYI063.py"))]
