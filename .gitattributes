@@ -33,3 +33,4 @@ crates/ruff_python_formatter/src/generated.rs -diff linguist-generated=true text
 # These retained Rust tests assert trailing spaces in source or generated fixes.
 crates/ruff_linter/src/rules/flake8_pie/snapshots/ruff_linter__rules__flake8_pie__tests__unnecessary-spread_PIE800.py.snap whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/flake8_raise/snapshots/ruff_linter__rules__flake8_raise__tests__unnecessary-paren-on-raise-exception_RSE102.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/flake8_simplify/snapshots/ruff_linter__rules__flake8_simplify__tests__if-else-assignment-to-same-variable_SIM108.py.snap whitespace=-blank-at-eol
