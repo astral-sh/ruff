@@ -2055,7 +2055,19 @@ impl<'db> IntersectionBuilder<'db> {
                     self.add_positive_impl::<L>(*pos, seen_aliases)?;
                 }
                 let negatives = other.negative(db);
-                if !self.try_add_literal_exclusions(negatives) {
+                if self.try_add_literal_exclusions(negatives) {
+                    return ControlFlow::Continue(());
+                }
+                if negatives.len() >= 16
+                    && let [inner] = &mut self.intersections[..]
+                    && inner.negative.is_empty()
+                    && inner.positive.iter().eq(other.positive(db))
+                    && can_resume_intersection(db, self.env.program(db), other)
+                {
+                    // We rebuilt the same positives. The cached check says the remaining
+                    // exclusions would also survive pairwise simplification in order.
+                    inner.negative = negatives.clone();
+                } else {
                     for neg in negatives {
                         self.add_negative_impl::<L>(*neg, seen_aliases)?;
                     }
@@ -2305,6 +2317,16 @@ fn simplify_intersection_pair<'db>(
         };
     }
 
+    // Neither exclusion can subsume the other if neither class inherits from the
+    // other. Check this before interning a pair for every two classes in a chain.
+    // Unrelated classes can still overlap through multiple inheritance.
+    if matches!(polarity, IntersectionPolarity::Negative)
+        && let (Type::NominalInstance(left), Type::NominalInstance(right)) = (first, second)
+        && left.has_unrelated_class(db, right)
+    {
+        return IntersectionSimplification::Unchanged;
+    }
+
     simplify_intersection_pair_impl(
         db,
         TypePair::new(db, env.program(db), first, second),
@@ -2376,6 +2398,56 @@ fn simplify_intersection_pair_impl<'db>(
         }
     }
     IntersectionSimplification::Unchanged
+}
+
+/// Given the same positive elements, would adding the exclusions preserve both ordered sets?
+///
+/// Substitution can produce intersections that still need simplification. Even when the
+/// elements stay the same, a change to a base class can make an exclusion redundant.
+/// Tracking the check lets each extension depend on the result for a prefix instead of
+/// recording every pairwise comparison in that prefix again.
+#[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| false, heap_size=ruff_memory_usage::heap_size)]
+fn can_resume_intersection<'db>(
+    db: &'db dyn Db,
+    program: crate::Program<'db>,
+    intersection: IntersectionType<'db>,
+) -> bool {
+    let env = ProgramEnvironment::from_program(program);
+    let positive = intersection.positive(db);
+    let negative = intersection.negative(db);
+
+    // Alias expansion and distribution depend on the surrounding builder.
+    if positive.iter().chain(negative).any(|ty| {
+        ty.is_alias_like()
+            || matches!(
+                ty,
+                Type::Union(_) | Type::Intersection(_) | Type::EnumComplement(_)
+            )
+    }) {
+        return false;
+    }
+
+    // Checking the previous prefix would require one stack frame per exclusion on a cache
+    // miss. Clear the lowest set bit to bound the depth (e.g. 39 -> 38 -> 36 -> 32 -> 0).
+    let len = negative.len();
+    let prefix_len = len & (len - 1);
+    let checked = if prefix_len == 0 {
+        NegativeIntersectionElements::default()
+    } else {
+        let prefix = IntersectionType::new(db, positive.clone(), negative.prefix(prefix_len));
+        if !can_resume_intersection(db, program, prefix) {
+            return false;
+        }
+        prefix.negative(db).clone()
+    };
+    let mut builder = InnerIntersectionBuilder {
+        positive: positive.clone(),
+        negative: checked,
+    };
+    for ty in negative.iter().skip(prefix_len) {
+        builder.add_negative(db, &env, *ty);
+    }
+    builder.positive == *positive && builder.negative == *negative
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -3615,6 +3687,10 @@ mod tests {
             (Multiple(prefix), Shared(chunks)) if Arc::ptr_eq(prefix, &chunks[0])
         ));
 
+        // A checked prefix can end at a chunk boundary or inside a chunk.
+        assert_eq!(full.negative(&db).prefix(68), *intern(68).negative(&db));
+        assert_eq!(full.negative(&db).prefix(67), *intern(67).negative(&db));
+
         // Removing elements across chunks must preserve the usual swap-remove order.
         let mut exclusions = full.negative(&db).clone();
         assert!(!exclusions.insert(Type::int_literal(1)));
@@ -3646,6 +3722,57 @@ mod tests {
         assert!(matches!(negated, Type::Intersection(intersection)
             if intersection.is_simple_negation(&db) && intersection.iter_negative(&db).eq([alias])));
         assert_eq!(negated, alias.negate(&db, &env));
+    }
+
+    #[test]
+    fn recheck_exclusions_when_a_base_class_changes() {
+        let mut db = setup_db();
+        db.write_dedented(
+            "/src/a.py",
+            "from base import Parent\nclass Child(Parent): ...\nx: Child",
+        )
+        .unwrap();
+
+        for parent in ["object", "str", "object"] {
+            db.write_dedented("/src/base.py", &format!("Parent = {parent}"))
+                .unwrap();
+            let env = db.program_environment();
+            let file = ruff_db::files::system_path_to_file(&db, "/src/a.py").unwrap();
+            let module = ProgramFile::new(&db, file, env.program(&db));
+            let child = global_symbol(&db, module, "x").place.expect_type();
+
+            // As after substitution, the stored elements may still need simplification.
+            // Excluding `str` makes `~Child` redundant only while `Child` inherits from `str`.
+            let exclusions = [KnownClass::Str.to_instance(&db, &env), child]
+                .into_iter()
+                .chain((0..15).map(Type::int_literal))
+                .collect();
+            let raw =
+                IntersectionType::new(&db, FxOrderSet::default(), Multiple(Arc::new(exclusions)));
+            assert_eq!(
+                super::can_resume_intersection(&db, env.program(&db), raw),
+                parent == "object"
+            );
+            let Type::Intersection(result) = IntersectionBuilder::new(&db, &env)
+                .add_positive(Type::Intersection(raw))
+                .build()
+            else {
+                panic!("expected an intersection");
+            };
+            assert_eq!(
+                result.iter_negative(&db).any(|ty| ty == child),
+                parent == "object"
+            );
+
+            // The same exclusions need to be checked against any additional positive.
+            assert_eq!(
+                IntersectionBuilder::new(&db, &env)
+                    .add_positive(child)
+                    .add_positive(Type::Intersection(raw))
+                    .build(),
+                Type::Never
+            );
+        }
     }
 
     #[test]
