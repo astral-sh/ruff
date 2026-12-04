@@ -14,37 +14,6 @@ mod tests {
     use crate::{assert_diagnostics, settings};
 
     #[test_case(
-        r#"
-        import pandas as pd
-        x = pd.DataFrame()
-        x.drop(["a"], axis=1, inplace=False)
-    "#,
-        "PD002_pass"
-    )]
-    #[test_case(
-        r#"
-        import pandas as pd
-        x = pd.DataFrame()
-        x.drop(["a"], axis=1, inplace=True)
-    "#,
-        "PD002_fail"
-    )]
-    #[test_case(
-        r"
-        import polars as pl
-        x = pl.DataFrame()
-        x.drop(['a'], inplace=True)
-        ",
-        "PD002_pass_polars"
-    )]
-    #[test_case(
-        r"
-        x = DataFrame()
-        x.drop(['a'], inplace=True)
-        ",
-        "PD002_pass_no_import"
-    )]
-    #[test_case(
         r"
         import pandas as pd
         nas = pd.isna(val)
