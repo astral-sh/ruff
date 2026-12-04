@@ -236,27 +236,29 @@ fn benchmark_factored_upper_bounds(criterion: &mut Criterion) {
 fn benchmark_overlapping_upper_bounds(criterion: &mut Criterion) {
     setup_rayon();
 
-    let literals = (0..28).join(", ");
-    let code = format!(
-        r#"
-        from typing import Literal, assert_type
-        from ty_extensions._internal import ConstraintSet
+    for size in [14, 28, 56] {
+        let literals = (0..size).join(", ");
+        let code = format!(
+            r#"
+            from typing import Literal, assert_type
+            from ty_extensions._internal import ConstraintSet
 
-        type Values = Literal[{literals}]
+            type Values = Literal[{literals}]
 
-        def check[X, A, B, C]() -> None:
-            bounds = ConstraintSet.range(tuple[Values], X, tuple[A | B])
-            bounds &= ConstraintSet.upper_bound(X, tuple[A | C])
-            assert_type(bounds.is_never_satisfied(inferable=tuple[X, A, B, C]), Literal[False])
-        "#
-    );
-    criterion.bench_function("ty_micro[overlapping_upper_bounds]", |b| {
-        b.iter_batched_ref(
-            || setup_micro_case(&code),
-            |Case { db }| assert_eq!(db.check().len(), 0),
-            BatchSize::SmallInput,
+            def check[X, A, B, C]() -> None:
+                bounds = ConstraintSet.range(tuple[Values], X, tuple[A | B])
+                bounds &= ConstraintSet.upper_bound(X, tuple[A | C])
+                assert_type(bounds.is_never_satisfied(inferable=tuple[X, A, B, C]), Literal[False])
+            "#
         );
-    });
+        criterion.bench_function(&format!("ty_micro[overlapping_upper_bounds/{size}]"), |b| {
+            b.iter_batched_ref(
+                || setup_micro_case(&code),
+                |Case { db }| assert_eq!(db.check().len(), 0),
+                BatchSize::SmallInput,
+            );
+        });
+    }
 }
 
 /// Bokeh's constructor combines a large literal alias with `str` in its receiver (ty#5046).

@@ -2683,8 +2683,8 @@ impl<'db> UpperBound<'db> {
                 return clause.query(|_, when| solve(when));
             }
 
-            // All clauses must agree on a single specialization. Use a fresh builder so
-            // previously interned atoms cannot dictate the variable order of the conjunction.
+            // All clauses must agree on a single specialization. Use a fresh builder and
+            // pre-seed its variable order by merging the variable orders of the clauses.
             let builder = ConstraintSetBuilder::new();
             builder
                 .storage
@@ -3235,7 +3235,7 @@ impl NodeId {
                 }
                 // Checking a typevar's declared constraints can require solving this same
                 // diagram again. Assume it is satisfiable and keep checking the other bounds.
-                cache.cycles.set(cache.cycles.get() + 1);
+                cache.cycles.update(|cycles| cycles + 1);
                 return Ok(false);
             }
             if simple_conjunction_is_satisfiable(storage, self, &mut context.limits)? {
@@ -4458,7 +4458,7 @@ impl<'db> SolutionCache<'db> {
                 return Ok(*result);
             }
             // Assume a recursive comparison holds while checking the remaining bounds.
-            self.cycles.set(self.cycles.get() + 1);
+            self.cycles.update(|cycles| cycles + 1);
             return Ok(true);
         }
 
@@ -4795,13 +4795,15 @@ impl<'db> CandidateSolutions<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Solutions<'db> {
-        let solve = Self::preliminary_solver(db, env);
-        self.solve_with(|_variance, path_bound| match solve(path_bound) {
-            PathBoundSolution::Solved(ty) if ty.is_provisional_marker() => {
-                PathBoundSolution::Unsolved
-            }
-            solution => solution,
-        })
+        let preliminary_solver = Self::preliminary_solver(db, env);
+        self.solve_with(
+            |_variance, path_bound| match preliminary_solver(path_bound) {
+                PathBoundSolution::Solved(ty) if ty.is_provisional_marker() => {
+                    PathBoundSolution::Unsolved
+                }
+                solution => solution,
+            },
+        )
     }
 
     /// Widen the inferred arguments for the next pass only when one viable path permits
@@ -6976,7 +6978,7 @@ class E: ...
             solution,
         };
 
-        let preliminary = CandidateSolutions::preliminary_solver(db, &env);
+        let preliminary_solver = CandidateSolutions::preliminary_solver(db, &env);
         for lower in [None, Some(Type::any())] {
             let mut bounds = CandidateTypeVarSolver::default();
             if let Some(lower) = lower {
@@ -6996,7 +6998,7 @@ class E: ...
                 .expect("expected a valid solution");
             let expected = PathBoundSolution::BudgetExceeded { fallback: lower };
             assert_eq!(
-                preliminary(&exhausted),
+                preliminary_solver(&exhausted),
                 lower.map_or(expected, PathBoundSolution::Solved)
             );
             assert_eq!(
@@ -7067,7 +7069,7 @@ class E: ...
             .expect("expected a valid solution");
         assert_eq!(exhausted.has_only_non_concrete_evidence, Some(true));
         assert_eq!(
-            preliminary(&exhausted),
+            preliminary_solver(&exhausted),
             PathBoundSolution::BudgetExceeded { fallback: None }
         );
         assert_eq!(
