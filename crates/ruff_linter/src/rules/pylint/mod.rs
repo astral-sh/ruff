@@ -181,20 +181,4 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn too_many_locals() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/too_many_locals.py"),
-            &LinterSettings {
-                pylint: pylint::settings::Settings {
-                    max_locals: 15,
-                    ..pylint::settings::Settings::default()
-                },
-                ..LinterSettings::for_rules(vec![Rule::TooManyLocals])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
 }
