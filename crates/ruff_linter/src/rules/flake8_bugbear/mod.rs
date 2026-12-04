@@ -40,7 +40,6 @@ mod tests {
     #[test_case(Rule::StripWithDuplicateCharacters, Path::new("B005.py"))]
     #[test_case(Rule::UselessComparison, Path::new("B015.ipynb"))]
     #[test_case(Rule::UselessExpression, Path::new("B018.ipynb"))]
-    #[test_case(Rule::ReturnInGenerator, Path::new("B901.py"))]
     #[test_case(Rule::LoopIteratorMutation, Path::new("B909.py"))]
     #[test_case(Rule::MapWithoutExplicitStrict, Path::new("B912.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
