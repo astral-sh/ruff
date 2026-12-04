@@ -105,9 +105,9 @@ pub(crate) struct PathAssignments<'db> {
     /// Positions in `assignments`, cleared when their branch is left. Fuel stays in the map so
     /// replenishment and rollback do not need to update these indices.
     positive_assignment_indices: IndexVec<AtomicConstraintId, Option<AssignmentIndex>>,
-    /// Previous fuel values, keyed by assignment index, for rolling back replenishments when
-    /// leaving a BDD branch. Keeping the maximum in `assignments` makes fuel lookups constant-time.
-    fuel_undo: Vec<(usize, u16)>,
+    /// Replenishing an assignment can also change its source if a branch assumes a previously
+    /// derived constraint directly. Restore both when leaving that branch.
+    fuel_undo: Vec<(usize, (AtomicConstraintId, u16))>,
     /// The amount of global fuel that remains across all assignments and paths.
     remaining_overall_fuel: u16,
     /// Constraints that we have discovered, mapped to whether we have processed them yet. (This
@@ -593,8 +593,8 @@ impl<'db> PathAssignments<'db> {
         self.pending_substitutions.clear();
         // A branch can replenish an assignment more than once. Restore in reverse order while
         // every referenced assignment still exists.
-        for (index, previous_fuel) in self.fuel_undo.drain(snapshot.fuel_undo..).rev() {
-            self.assignments[index].1 = previous_fuel;
+        for (index, previous) in self.fuel_undo.drain(snapshot.fuel_undo..).rev() {
+            self.assignments[index] = previous;
         }
         for assignment in self.assignments[snapshot.assignments..].keys() {
             if let Assignment::Positive(constraint) = *assignment {
@@ -680,11 +680,12 @@ impl<'db> PathAssignments<'db> {
         result
     }
 
-    /// Return the active candidate constraints in source order.
+    /// Return the active candidate constraints in source order, each with its source order
+    /// and whether the path assumes it directly.
     pub(super) fn ordered_constraints(
         &self,
         source_orders: &FxIndexSet<AtomicConstraintId>,
-    ) -> Vec<(AtomicConstraintId, usize)> {
+    ) -> Vec<(AtomicConstraintId, usize, bool)> {
         let mut constraints = Vec::with_capacity(self.assignments.len());
 
         // Without sequents, each assignment is its own source, so we can iterate
@@ -697,7 +698,7 @@ impl<'db> PathAssignments<'db> {
             constraints.extend(source_orders.iter().enumerate().filter_map(|(order, &id)| {
                 // Only the exact constraint supplies this evidence, including its provenance.
                 self.positive_assignment_indices.get(id)?.as_ref()?;
-                Some((id, order))
+                Some((id, order, true))
             }));
         } else {
             for (id, source) in self.positive_constraints() {
@@ -707,16 +708,18 @@ impl<'db> PathAssignments<'db> {
                     let order = source_orders
                         .get_index_of(&source)
                         .expect("every TDD constraint should have a source order");
-                    constraints.push((id, order));
+                    constraints.push((id, order, id == source));
                 }
             }
             // Several derived constraints can share a source. `positive_constraints` yields
             // them in a stable order, so use a stable sort to preserve that order within ties.
-            constraints.sort_by_key(|(_, order)| *order);
+            constraints.sort_by_key(|(_, order, _)| *order);
         }
         constraints
     }
 
+    /// Each positive constraint and its source. A constraint assumed directly on this path
+    /// is its own source, even if we also derived it from other constraints.
     pub(super) fn positive_constraints(
         &self,
     ) -> impl Iterator<Item = (AtomicConstraintId, AtomicConstraintId)> + '_ {
@@ -1136,6 +1139,7 @@ impl<'db> PathAssignments<'db> {
 
             Entry::Occupied(mut entry) => {
                 let index = entry.index();
+                let previous = *entry.get();
                 let (existing_source_constraint, existing_fuel) = entry.get_mut();
 
                 // If a constraint appears both as an "origin" constraint (it actually appears in
@@ -1161,7 +1165,7 @@ impl<'db> PathAssignments<'db> {
                     return Ok(());
                 }
 
-                self.fuel_undo.push((index, *existing_fuel));
+                self.fuel_undo.push((index, previous));
                 *existing_fuel = fuel.remaining;
             }
         }
@@ -1527,8 +1531,7 @@ mod tests {
     }
 
     #[test]
-    fn previously_discovered_sequents_ignore_provenance_for_contradictions()
-    -> Result<(), ProjectionError> {
+    fn provenance_of_previously_discovered_sequents() -> Result<(), ProjectionError> {
         let db = setup_db();
         let db = &db;
         let env = db.program_environment();
@@ -1558,6 +1561,8 @@ mod tests {
         let budget = &ConstructionBudget::Unlimited;
         path.add_sequents(db, &env, &mut storage, &rules, budget)?;
 
+        let [inferred_a, inferred_b] =
+            [a, b].map(|atom| storage.intern_atomic_constraint(db, &env, atom.constraint(db)));
         let [a, b, c] = [a, b, c].map(|atom| {
             let bound = atom
                 .constraint(db)
@@ -1577,6 +1582,17 @@ mod tests {
                 budget,
             )
         };
+
+        // A implies B. Assuming B directly in one branch must not make it direct evidence
+        // in a sibling branch.
+        let start = path.snapshot();
+        assert!(assume(&mut path, inferred_a)?);
+        let branch = path.snapshot();
+        assert!(assume(&mut path, inferred_b)?);
+        assert_eq!(path.assignments[&inferred_b.when_true()].0, inferred_b);
+        path.truncate(&branch);
+        assert_eq!(path.assignments[&inferred_b.when_true()].0, inferred_a);
+        path.truncate(&start);
 
         // Validating A cannot supply inference evidence for B.
         assert!(assume(&mut path, a)?);
