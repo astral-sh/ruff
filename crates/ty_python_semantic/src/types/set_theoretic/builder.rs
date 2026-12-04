@@ -2297,7 +2297,10 @@ impl<'db> IntersectionBuilder<'db> {
 /// How to compare an incoming exclusion with the existing exclusions.
 #[derive(Copy, Clone)]
 enum ExclusionComparison {
-    Pairwise,
+    /// Cache a single insertion for long sequences of nominal exclusions.
+    Memoize,
+    /// The enclosing query already caches the nominal comparisons and handles cycles.
+    WithinBatch,
     /// Exact duplicates are redundant, and distinct exclusions cannot simplify each other.
     SetMembership,
 }
@@ -2363,20 +2366,6 @@ fn simplify_intersection_pair<'db>(
         };
     }
 
-    // Neither exclusion can subsume the other if neither class inherits from the
-    // other. Check this before interning a pair for every two classes in a chain.
-    // Unrelated classes can still overlap through multiple inheritance.
-    if matches!(polarity, IntersectionPolarity::Negative)
-        && let (Type::NominalInstance(left), Type::NominalInstance(right)) = (first, second)
-        // Looking up the unspecialized MRO of a generic class can force a type
-        // parameter default that is still being inferred.
-        && !left.is_definition_generic(db)
-        && !right.is_definition_generic(db)
-        && left.has_unrelated_class(db, right)
-    {
-        return IntersectionSimplification::Unchanged;
-    }
-
     simplify_intersection_pair_impl(
         db,
         TypePair::new(db, env.program(db), first, second),
@@ -2428,14 +2417,10 @@ fn simplify_intersection_pair_impl<'db>(
             }
         }
         IntersectionPolarity::Negative => {
-            // ~S & ~T = ~T if S <: T; the narrower exclusion is redundant.
-            let first_redundant = first.is_redundant_with(db, &env, second);
-            if second.is_subtype_of(db, &env, first) {
-                return IntersectionSimplification::SecondRedundant;
-            }
-            if first_redundant {
-                return IntersectionSimplification::FirstRedundant;
-            }
+            return simplify_exclusion_pair(
+                first.is_redundant_with(db, &env, second),
+                second.is_subtype_of(db, &env, first),
+            );
         }
         IntersectionPolarity::Mixed => {
             // S & ~T = Never if S <: T, and S & ~T = S if S and T are disjoint.
@@ -2448,6 +2433,116 @@ fn simplify_intersection_pair_impl<'db>(
         }
     }
     IntersectionSimplification::Unchanged
+}
+
+/// `~S & ~T` reduces to `~T` if S is redundant with T, and to `~S` if T is a
+/// subtype of S. Preserve the order and priority of the two checks.
+fn simplify_exclusion_pair(
+    first_redundant: bool,
+    second_is_subtype: bool,
+) -> IntersectionSimplification {
+    if second_is_subtype {
+        IntersectionSimplification::SecondRedundant
+    } else if first_redundant {
+        IntersectionSimplification::FirstRedundant
+    } else {
+        IntersectionSimplification::Unchanged
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, get_size2::GetSize)]
+enum ExclusionUpdate {
+    /// An existing exclusion already implies the new one.
+    Skip,
+    Disjoint,
+    /// Drop these earlier exclusions before checking the positives.
+    Remove(SmallVec<[usize; 1]>),
+}
+
+impl ExclusionComparison {
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "Salsa supplies None during cycle recovery"
+    )]
+    fn compare<'db>(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        negatives: &NegativeIntersectionElements<'db>,
+        new: Type<'db>,
+        new_enum: Option<EnumLiteralType<'db>>,
+    ) -> ExclusionUpdate {
+        /// Adding `~C` to `~A & ~B` can discard `C`, remove earlier exclusions, or keep all
+        /// three. Cache that decision once per insertion. Caching every pair separately
+        /// retains quadratically many entries in a long chain of `isinstance` checks.
+        ///
+        /// The prefix contains only the ordered exclusions. Different branches of a union
+        /// can reuse the same removal indices and check their positives separately.
+        #[salsa::tracked(returns(clone), cycle_result=|_, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        fn compare_nominal_exclusion<'db>(
+            db: &'db dyn Db,
+            program: crate::Program<'db>,
+            prefix: IntersectionType<'db>,
+            new: Type<'db>,
+        ) -> Option<ExclusionUpdate> {
+            let env = ProgramEnvironment::from_program(program);
+            Some(ExclusionComparison::WithinBatch.compare(db, &env, prefix.negative(db), new, None))
+        }
+
+        let batch_nominal_pairs = match self {
+            Self::SetMembership => {
+                return if negatives.contains(&new) {
+                    ExclusionUpdate::Skip
+                } else {
+                    ExclusionUpdate::Remove(SmallVec::new())
+                };
+            }
+            _ if negatives.len() < NegativeIntersectionElements::MIN_SHARED_LEN
+                || !new.is_nominal_instance() =>
+            {
+                false
+            }
+            Self::WithinBatch => true,
+            Self::Memoize => {
+                let prefix = IntersectionType::new(db, FxOrderSet::default(), negatives.clone());
+                if let Some(update) = compare_nominal_exclusion(db, env.program(db), prefix, new) {
+                    return update;
+                }
+                // The batch participated in an inference cycle. Retry with the individual
+                // queries so each pair can recover from cycles independently.
+                false
+            }
+        };
+
+        let mut to_remove = SmallVec::new();
+        for (index, &old) in negatives.iter().enumerate() {
+            if let Some(new_enum) = new_enum
+                && let Some(old_enum) = old.resolve_type_alias(db).as_enum_literal()
+                && old_enum.enum_class(db) == new_enum.enum_class(db)
+            {
+                if old_enum == new_enum {
+                    return ExclusionUpdate::Skip;
+                }
+                continue;
+            }
+
+            let effect = if batch_nominal_pairs && old.is_nominal_instance() {
+                simplify_exclusion_pair(
+                    old.is_redundant_with_uncached(db, env, new),
+                    new.is_subtype_of(db, env, old),
+                )
+            } else {
+                simplify_intersection_pair(db, env, old, new, IntersectionPolarity::Negative)
+            };
+            match effect {
+                IntersectionSimplification::Unchanged => {}
+                IntersectionSimplification::SecondRedundant => return ExclusionUpdate::Skip,
+                IntersectionSimplification::FirstRedundant => to_remove.push(index),
+                IntersectionSimplification::Disjoint => return ExclusionUpdate::Disjoint,
+            }
+        }
+        ExclusionUpdate::Remove(to_remove)
+    }
 }
 
 /// The state after applying an ordered sequence of exclusions. Keep this separate
@@ -2529,8 +2624,12 @@ fn replay_exclusions<'db>(
     for ty in negative.iter().skip(prefix_len) {
         let comparison = if independent && only_appended {
             ExclusionComparison::SetMembership
+        } else if prefix_len == 0 {
+            // A removal flattens the set. Caching each intermediate prefix while
+            // rebuilding it can retain a new sequence of prefixes for every removal.
+            ExclusionComparison::WithinBatch
         } else {
-            ExclusionComparison::Pairwise
+            ExclusionComparison::Memoize
         };
         let effect = builder.add_negative_impl(db, &env, *ty, comparison);
         only_appended &= effect == ExclusionEffect::Appended;
@@ -3004,7 +3103,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
         env: &ProgramEnvironment<'db>,
         new_negative: Type<'db>,
     ) {
-        self.add_negative_impl(db, env, new_negative, ExclusionComparison::Pairwise);
+        self.add_negative_impl(db, env, new_negative, ExclusionComparison::Memoize);
     }
 
     fn add_negative_impl(
@@ -3088,54 +3187,20 @@ impl<'db> InnerIntersectionBuilder<'db> {
             }
             _ => {
                 let new_negative_enum = new_negative.resolve_type_alias(db).as_enum_literal();
-                let mut to_remove = SmallVec::<[usize; 1]>::new();
-                let negatives = match comparison {
-                    ExclusionComparison::Pairwise => &self.negative,
-                    ExclusionComparison::SetMembership => {
-                        if self.negative.contains(&new_negative) {
-                            return ExclusionEffect::Simplified;
-                        }
-                        &NegativeIntersectionElements::Empty
+                let update =
+                    comparison.compare(db, env, &self.negative, new_negative, new_negative_enum);
+                let kept_negatives = match update {
+                    ExclusionUpdate::Skip => return ExclusionEffect::Simplified,
+                    ExclusionUpdate::Disjoint => {
+                        *self = Self::default();
+                        self.positive.insert(Type::Never);
+                        return ExclusionEffect::Simplified;
+                    }
+                    ExclusionUpdate::Remove(indices) => {
+                        self.negative.swap_remove_indices(&indices);
+                        indices.is_empty()
                     }
                 };
-                for (index, existing_negative) in negatives.iter().enumerate() {
-                    if let Some(new_enum) = new_negative_enum
-                        && existing_negative
-                            .resolve_type_alias(db)
-                            .as_enum_literal()
-                            .is_some_and(|existing_enum| {
-                                existing_enum.enum_class(db) == new_enum.enum_class(db)
-                            })
-                    {
-                        if existing_negative.resolve_type_alias(db).as_enum_literal()
-                            == Some(new_enum)
-                        {
-                            return ExclusionEffect::Simplified;
-                        }
-                        continue;
-                    }
-
-                    match simplify_intersection_pair(
-                        db,
-                        env,
-                        *existing_negative,
-                        new_negative,
-                        IntersectionPolarity::Negative,
-                    ) {
-                        IntersectionSimplification::Unchanged => {}
-                        IntersectionSimplification::SecondRedundant => {
-                            return ExclusionEffect::Simplified;
-                        }
-                        IntersectionSimplification::FirstRedundant => to_remove.push(index),
-                        IntersectionSimplification::Disjoint => {
-                            *self = Self::default();
-                            self.positive.insert(Type::Never);
-                            return ExclusionEffect::Simplified;
-                        }
-                    }
-                }
-                let kept_negatives = to_remove.is_empty();
-                self.negative.swap_remove_indices(&to_remove);
 
                 let mut to_remove = SmallVec::<[usize; 1]>::new();
                 for (index, existing_positive) in self.positive.iter().enumerate() {
@@ -3323,8 +3388,9 @@ mod tests {
     use super::NegativeIntersectionElements::{Multiple, Shared};
     use super::{
         IntersectionBuilder, IntersectionPolarity, IntersectionType,
-        MAX_NON_RECURSIVE_UNION_LITERALS, MAX_RECURSIVE_UNION_LITERALS, RecursivelyDefined, Type,
-        UnionBuilder, UnionType, simplify_intersection_pair, simplify_intersection_pair_impl,
+        MAX_NON_RECURSIVE_UNION_LITERALS, MAX_RECURSIVE_UNION_LITERALS,
+        NegativeIntersectionElements, RecursivelyDefined, Type, UnionBuilder, UnionType,
+        simplify_intersection_pair, simplify_intersection_pair_impl,
     };
 
     use crate::FxOrderSet;
@@ -3848,6 +3914,60 @@ mod tests {
         expected.swap_remove(65);
         expected.swap_remove(1);
         assert!(exclusions.iter().eq(&expected));
+    }
+
+    #[test]
+    fn changing_a_transitive_base_updates_redundant_exclusions() -> anyhow::Result<()> {
+        let mut db = setup_db();
+        db.write_file("/src/base.py", "class Base: ...")?;
+        db.write_dedented(
+            "/src/main.py",
+            "
+            from base import Base
+            from middle import Middle
+
+            class Leaf[T](Middle): ...
+            leaf = Leaf[int]()
+            base = Base()
+            ",
+        )?;
+        let file = ruff_db::files::system_path_to_file(&db, "/src/main.py")?;
+
+        // Only the intermediate class changes. Excluding Base also excludes Leaf[int]
+        // exactly when Middle inherits from Base.
+        for (parent, keep_leaf) in [("object", true), ("Base", false), ("object", true)] {
+            db.write_file(
+                "/src/middle.py",
+                format!("from base import Base\nclass Middle({parent}): ..."),
+            )?;
+            let env = db.program_environment();
+            let module = ProgramFile::new(&db, file, env.program(&db));
+            let instance = |name: &str| global_symbol(&db, module, name).place.expect_type();
+            let leaf = instance("leaf");
+            let mut builder = IntersectionBuilder::new(&db, &env);
+            // Pad the prefix so the builder batches the comparison of Leaf[int] with Base.
+            let count = NegativeIntersectionElements::MIN_SHARED_LEN;
+            for i in 0..count {
+                builder = builder.add_negative(Type::int_literal(i64::try_from(i)?));
+            }
+            let Type::Intersection(result) = builder
+                .add_negative(leaf)
+                .add_negative(instance("base"))
+                .build()
+            else {
+                panic!("expected an intersection");
+            };
+            assert_eq!(result.negative(&db).contains(&leaf), keep_leaf);
+            assert_eq!(
+                result.iter_negative(&db).count(),
+                count + 1 + usize::from(keep_leaf)
+            );
+            let replayed = IntersectionBuilder::new(&db, &env)
+                .add_positive(Type::Intersection(result))
+                .build();
+            assert_eq!(replayed, Type::Intersection(result));
+        }
+        Ok(())
     }
 
     #[test]

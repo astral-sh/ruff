@@ -2370,17 +2370,39 @@ fn benchmark_isinstance_self_narrowing(criterion: &mut Criterion) {
 /// Reaching each class pattern excludes every preceding class. Rechecking all
 /// pairs of exclusions at every case makes the whole function cubic.
 fn benchmark_class_pattern_fallthrough(criterion: &mut Criterion) {
+    for (name, params) in [
+        ("class_pattern_fallthrough", ""),
+        ("generic_class_pattern_fallthrough", "[T]"),
+    ] {
+        let mut code = String::new();
+        for i in 0..128 {
+            writeln!(code, "class C{i}{params}: ...").ok();
+        }
+        code.push_str("def dispatch(x: object) -> int:\n    match x:\n");
+        for i in 0..128 {
+            writeln!(code, "        case C{i}(): return {i}").ok();
+        }
+        code.push_str("        case _: return -1\n");
+
+        benchmark_micro_case(criterion, &format!("ty_micro[{name}]"), &code);
+    }
+}
+
+/// Each failed parent check replaces an earlier subclass exclusion. Removing an
+/// exclusion flattens the set, so the next branch has fewer shared prefixes.
+fn benchmark_replacing_class_exclusions(criterion: &mut Criterion) {
     let mut code = String::new();
     for i in 0..128 {
-        writeln!(code, "class C{i}: ...").ok();
+        writeln!(code, "class Parent{i}: ...\nclass Child{i}(Parent{i}): ...").ok();
     }
-    code.push_str("def dispatch(x: object) -> int:\n    match x:\n");
-    for i in 0..128 {
-        writeln!(code, "        case C{i}(): return {i}").ok();
+    code.push_str("def dispatch(x: object):\n");
+    for class in ["Child", "Parent"] {
+        for i in 0..128 {
+            writeln!(code, "    if isinstance(x, {class}{i}): return").ok();
+        }
     }
-    code.push_str("        case _: return -1\n");
-
-    benchmark_micro_case(criterion, "ty_micro[class_pattern_fallthrough]", &code);
+    code.push_str("    return x\n");
+    benchmark_micro_case(criterion, "ty_micro[replacing_class_exclusions]", &code);
 }
 
 const NUM_LITERAL_FALLTHROUGH_ARMS: usize = 40;
@@ -3598,6 +3620,7 @@ criterion_group!(
     benchmark_large_isinstance_narrowing,
     benchmark_isinstance_self_narrowing,
     benchmark_class_pattern_fallthrough,
+    benchmark_replacing_class_exclusions,
     benchmark_literal_match_fallthrough,
     benchmark_int_match_fallthrough,
     benchmark_returning_match_cases,
