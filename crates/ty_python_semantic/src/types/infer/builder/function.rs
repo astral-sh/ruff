@@ -2370,37 +2370,31 @@ fn is_instance_truthiness<'db>(
             Truthiness::Ambiguous
         }
 
-        // Create a new intersection that maps type variables to their upper bounds,
-        // and evaluate the truthiness of the `isinstance()` check with that type.
-        // Along the way, short-circuit to `AlwaysTrue` if we find any positive element
-        // that is always true.
         Type::Intersection(intersection) => {
-            let mut effective = IntersectionBuilder::new(db, env);
-            let mut found_tvars_or_newtypes = false;
-
-            for &positive in intersection.positive(db) {
+            let positives = intersection.positive(db);
+            let mut needs_expansion = false;
+            for &positive in positives {
                 if is_instance_truthiness(db, env, positive, class).is_always_true() {
                     return Truthiness::AlwaysTrue;
-                } else if let Type::TypeVar(tvar) = positive {
-                    match tvar.require_bound_or_constraints(db, env) {
-                        TypeVarBoundOrConstraints::UpperBound(bound) => {
-                            effective.add_positive_in_place(bound);
-                        }
-                        TypeVarBoundOrConstraints::Constraints(constraints) => {
-                            effective.add_positive_in_place(constraints.as_type(db, env));
-                        }
-                    }
-                    found_tvars_or_newtypes = true;
-                } else if let Type::NewTypeInstance(newtype) = positive {
-                    found_tvars_or_newtypes = true;
-                    effective.add_positive_in_place(newtype.concrete_base_type(db));
-                } else {
-                    effective.add_positive_in_place(positive);
                 }
+                needs_expansion |= matches!(positive, Type::TypeVar(_) | Type::NewTypeInstance(_));
             }
 
-            if !found_tvars_or_newtypes {
+            // Rebuilding the intersection can compare every pair of positive elements.
+            // Only do that when we need to expand a type variable or newtype.
+            if !needs_expansion {
                 return Truthiness::Ambiguous;
+            }
+
+            let mut effective = IntersectionBuilder::new(db, env);
+            for &positive in positives {
+                effective.add_positive_in_place(match positive {
+                    Type::TypeVar(tvar) => {
+                        tvar.require_bound_or_constraints(db, env).as_type(db, env)
+                    }
+                    Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db),
+                    other => other,
+                });
             }
 
             for &negative in intersection.negative(db) {
