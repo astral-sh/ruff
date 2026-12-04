@@ -781,28 +781,34 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     }
 
     /// Checks a relation collected with all variables inferable in a disposable builder.
-    ///
-    /// On an all-negative path, the only rule that can cause a conflict is a tautology.
-    /// Every other sequent needs a positive premise, and only positive bounds contribute
-    /// to candidate solutions. In a shared builder, discovering those sequents can still
-    /// intern constraints whose order matters to later bounded searches.
     pub(super) fn is_always_satisfied_in_isolation(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
+        !self.has_all_negative_counterexample(db)
+            && self.is_always_satisfied(db, env, TypeVarSet::All)
+    }
+
+    /// Look for a counterexample when all variables are inferable.
+    /// On an all-negative path, the only rule that can cause a conflict is a tautology.
+    /// Every other sequent needs a positive premise, and only positive bounds contribute
+    /// to candidate solutions. In a shared builder, discovering those sequents can still
+    /// intern constraints whose order matters to later bounded searches.
+    pub(super) fn has_all_negative_counterexample(self, db: &'db dyn Db) -> bool {
         let diagram = self.diagram().expect("exact relation");
-        if !diagram.node.is_terminal() {
-            let storage = diagram.builder.storage.borrow();
-            if let Some(atoms) = diagram.node.all_negative_path_to_false(&storage)
-                && atoms
+        if diagram.node.is_terminal() {
+            return false;
+        }
+        let storage = diagram.builder.storage.borrow();
+        diagram
+            .node
+            .all_negative_path_to_false(&storage)
+            .is_some_and(|atoms| {
+                atoms
                     .iter()
                     .all(|&atom| !storage.atomic_constraint_data(atom).is_tautology(db))
-            {
-                return false;
-            }
-        }
-        self.is_always_satisfied(db, env, TypeVarSet::All)
+            })
     }
 
     /// Like [`Self::is_always_satisfied`], but returns `None` if the default solution budget is
