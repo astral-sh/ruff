@@ -238,11 +238,10 @@ pub fn fixture_bindings_for_parameter<'db>(
     for &plugin in plugins {
         let scope = global_scope(db, plugin);
         if let [exposure] = fixture_exposures_for_name_in_scope(db, scope, request.name.clone())
-            && request.matches(exposure)
+            && request.matches(db, exposure)
         {
             return Box::new([FixtureBinding {
-                request: request.parameter_definition,
-                fixture: exposure.fixture,
+                declaration: exposure.declaration,
                 exposures: Box::new([exposure.clone()]),
             }]);
         }
@@ -251,18 +250,17 @@ pub fn fixture_bindings_for_parameter<'db>(
     Box::default()
 }
 
-/// A pytest fixture request and the fixture selected by static fixture lookup.
+/// The fixture selected for a request and the exposures through which it was found.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub struct FixtureBinding<'db> {
-    request: Definition<'db>,
-    fixture: Definition<'db>,
+    declaration: FixtureDeclaration<'db>,
     exposures: Box<[FixtureExposure<'db>]>,
 }
 
 impl<'db> FixtureBinding<'db> {
     /// Returns the decorated function that declares the fixture.
-    pub fn fixture(&self) -> Definition<'db> {
-        self.fixture
+    pub fn fixture(&self, db: &'db dyn Db) -> Definition<'db> {
+        self.declaration.definition(db)
     }
 
     /// Returns the equally viable exposures through which the request reaches the fixture.
@@ -289,7 +287,7 @@ impl<'db> FixtureBinding<'db> {
 /// FixtureExposure {
 ///     name: "resource",
 ///     local_binding: Definition(fixtures.resource),
-///     fixture: Definition(fixtures.resource),
+///     declaration: FixtureDeclaration(fixtures.resource),
 ///     source_binding: None,
 /// }
 /// ```
@@ -313,7 +311,7 @@ impl<'db> FixtureBinding<'db> {
 /// FixtureExposure {
 ///     name: "helper",
 ///     local_binding: Definition(plugin.helper),
-///     fixture: Definition(fixtures.resource),
+///     declaration: FixtureDeclaration(fixtures.resource),
 ///     source_binding: Some(Definition(fixtures.resource)),
 /// }
 /// ```
@@ -750,16 +748,15 @@ fn pytest_legacy_tmpdir_plugin<'db>(
 /// An eligible fixture parameter and the context needed to resolve its request.
 #[derive(Debug)]
 struct FixtureRequest<'db> {
-    parameter_definition: Definition<'db>,
     function_definition: Definition<'db>,
     name: Name,
 }
 
 impl<'db> FixtureRequest<'db> {
-    fn matches(&self, exposure: &FixtureExposure<'db>) -> bool {
+    fn matches(&self, db: &'db dyn Db, exposure: &FixtureExposure<'db>) -> bool {
         // A fixture request must match the public name of the fixture,
         // and a fixture definition cannot fulfill a request for itself.
-        self.name == exposure.name && self.function_definition != exposure.fixture
+        self.name == exposure.name && self.function_definition != exposure.fixture(db)
     }
 }
 
@@ -879,7 +876,6 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
         }
 
         Some(FixtureRequest {
-            parameter_definition: definition,
             function_definition: self.function_definition,
             name: parameter_name.clone(),
         })
@@ -1046,13 +1042,19 @@ fn mock_patch_count<'db>(
 }
 
 /// A decorated fixture function.
-#[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
 pub(super) struct FixtureDeclaration<'db> {
-    // The definition for the fixture function.
+    /// The definition of the fixture function.
+    #[returns(copy)]
     definition: Definition<'db>,
-    // The way in which the fixture exposes a name.
+    /// How the fixture exposes a name.
+    #[tracked]
+    #[returns(ref)]
     name: FixtureName,
 }
+
+// The Salsa heap is tracked separately.
+impl get_size2::GetSize for FixtureDeclaration<'_> {}
 
 /// A fixture made available through one Python binding.
 ///
@@ -1081,7 +1083,7 @@ pub struct FixtureExposure<'db> {
     /// The local Python binding that exposes the fixture (`test_resource` in the example above).
     local_binding: Definition<'db>,
     /// The decorated function that declares the fixture (`resource` in the example above).
-    fixture: Definition<'db>,
+    declaration: FixtureDeclaration<'db>,
     /// The immediately preceding binding (`helper` in the example above), if any.
     ///
     /// This is `None` for a direct fixture declaration. For a stub backed by a runtime
@@ -1092,12 +1094,13 @@ pub struct FixtureExposure<'db> {
 impl<'db> FixtureExposure<'db> {
     /// Exposes a declaration under its explicit fixture name or local Python binding name.
     fn new(
+        db: &'db dyn Db,
         symbol_name: &Name,
         local_binding: Definition<'db>,
-        declaration: &FixtureDeclaration<'db>,
+        declaration: FixtureDeclaration<'db>,
         source_binding: Option<Definition<'db>>,
     ) -> Option<Self> {
-        let name = match &declaration.name {
+        let name = match declaration.name(db) {
             FixtureName::Default => symbol_name.clone(),
             FixtureName::Explicit { name, .. } => name.clone(),
             FixtureName::Unknown => return None,
@@ -1105,7 +1108,7 @@ impl<'db> FixtureExposure<'db> {
         Some(Self {
             name,
             local_binding,
-            fixture: declaration.definition,
+            declaration,
             source_binding,
         })
     }
@@ -1121,8 +1124,8 @@ impl<'db> FixtureExposure<'db> {
     }
 
     /// Returns the decorated function that declares the fixture.
-    pub fn fixture(&self) -> Definition<'db> {
-        self.fixture
+    pub fn fixture(&self, db: &'db dyn Db) -> Definition<'db> {
+        self.declaration.definition(db)
     }
 
     /// Returns the binding from which this exposure was imported, if any.
@@ -1132,15 +1135,14 @@ impl<'db> FixtureExposure<'db> {
 
     /// Returns the binding or decorator from which this exposure gets its public name.
     pub fn name_source(&self, db: &'db dyn Db) -> FixtureNameSource<'db> {
-        let Some(declaration) = fixture_declaration(db, self.fixture) else {
-            return FixtureNameSource::Binding(self.local_binding);
-        };
-
-        match &declaration.name {
-            FixtureName::Explicit { range, .. } => FixtureNameSource::Explicit {
-                fixture: self.fixture,
-                declaration: range.map(|range| FileRange::new(self.fixture.file(db), range)),
-            },
+        match self.declaration.name(db) {
+            FixtureName::Explicit { range, .. } => {
+                let fixture = self.fixture(db);
+                FixtureNameSource::Explicit {
+                    fixture,
+                    declaration: range.map(|range| FileRange::new(fixture.file(db), range)),
+                }
+            }
             FixtureName::Default | FixtureName::Unknown => {
                 FixtureNameSource::Binding(self.local_binding)
             }
@@ -1174,7 +1176,7 @@ struct FixtureNameCandidate<'db> {
 
 /// How a fixture decorator determines the fixture's public name.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-enum FixtureName {
+pub(super) enum FixtureName {
     /// Uses the Python binding name at the exposure site.
     Default,
     /// Uses a statically known explicit name.
@@ -1300,7 +1302,7 @@ fn bindings_in_search_scope<'db>(
 
     let mut seen_names = FxHashSet::default();
     let mut winning_name: Option<&Name> = None;
-    let mut fixtures: FxIndexMap<Definition<'db>, Vec<FixtureExposure<'db>>> =
+    let mut fixtures: FxIndexMap<FixtureDeclaration<'db>, Vec<FixtureExposure<'db>>> =
         FxIndexMap::default();
 
     for scope in search_scopes {
@@ -1312,7 +1314,7 @@ fn bindings_in_search_scope<'db>(
             }
 
             for exposure in &name_candidate.exposures {
-                if !request.matches(exposure) {
+                if !request.matches(db, exposure) {
                     continue;
                 }
 
@@ -1333,7 +1335,7 @@ fn bindings_in_search_scope<'db>(
                     }
                     Some(Ordering::Equal) => {}
                 }
-                let exposures = fixtures.entry(exposure.fixture).or_default();
+                let exposures = fixtures.entry(exposure.declaration).or_default();
                 if !exposures.contains(exposure) {
                     exposures.push(exposure.clone());
                 }
@@ -1343,9 +1345,8 @@ fn bindings_in_search_scope<'db>(
 
     fixtures
         .into_iter()
-        .map(|(fixture, exposures)| FixtureBinding {
-            request: request.parameter_definition,
-            fixture,
+        .map(|(declaration, exposures)| FixtureBinding {
+            declaration,
             exposures: exposures.into_boxed_slice(),
         })
         .collect()
@@ -1394,7 +1395,7 @@ fn conftest_files<'db>(
 }
 
 /// Returns a fixture declaration for a function with a recognized fixture decorator.
-#[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
+#[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 pub(super) fn fixture_declaration<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
@@ -1466,7 +1467,7 @@ pub(super) fn fixture_declaration<'db>(
             inference.expression_type(expression)
         })
     });
-    Some(FixtureDeclaration { definition, name })
+    Some(FixtureDeclaration::new(db, definition, name))
 }
 
 /// Returns fixture exposures contributed by a symbol definition.
@@ -1511,7 +1512,8 @@ fn exposures_contributed_by_definition<'db>(
             let Some(declaration) = fixture_declaration(db, definition) else {
                 return Vec::new();
             };
-            let Some(exposure) = FixtureExposure::new(symbol_name, definition, declaration, None)
+            let Some(exposure) =
+                FixtureExposure::new(db, symbol_name, definition, declaration, None)
             else {
                 return Vec::new();
             };
@@ -1689,11 +1691,11 @@ fn fixture_exposures_from_import<'db>(
     source_exposures
         .iter()
         .filter_map(|source| {
-            let declaration = fixture_declaration(db, source.fixture).as_ref()?;
             FixtureExposure::new(
+                db,
                 local_name,
                 importing_definition,
-                declaration,
+                source.declaration,
                 Some(source.local_binding),
             )
         })
@@ -1980,7 +1982,7 @@ mod tests {
     use ty_python_core::semantic_index;
 
     use super::{
-        FixtureBinding, FixtureExposure, FixtureNameSource, end_of_scope_definition,
+        FixtureExposure, FixtureNameSource, end_of_scope_definition,
         fixture_bindings_for_parameter, fixture_exposures_for_definition,
         pytest_global_plugin_files, pytest_registered_plugin_files_from,
     };
@@ -4350,7 +4352,7 @@ def test_use(helper): ...
         let [binding] = bindings else {
             panic!("fixture request should have one binding");
         };
-        assert_eq!(binding.fixture(), fixture);
+        assert_eq!(binding.fixture(&test.db), fixture);
         assert_eq!(binding.exposures(), [imported_exposure]);
     }
 
@@ -4520,7 +4522,7 @@ resource = None
             assert_eq!(
                 fixtures
                     .iter()
-                    .map(FixtureBinding::fixture)
+                    .map(|binding| binding.fixture(&self.test.db))
                     .collect::<Vec<_>>(),
                 [self.test.function_definition(path, name)],
             );
@@ -4554,7 +4556,7 @@ resource = None
                 ),
             );
             for binding in fixtures {
-                let fixture = binding.fixture();
+                let fixture = binding.fixture(db);
                 let module = parsed_module(db, fixture.python_file(db)).load(db);
                 resolved.annotate(Annotation::secondary(
                     fixture.focus_range(db, &module).into(),
@@ -4598,7 +4600,7 @@ resource = None
             .expect("expected exactly one fixture exposure");
         assert_eq!(exposure.name(), name);
         assert_eq!(exposure.local_binding(), local_binding);
-        assert_eq!(exposure.fixture(), fixture);
+        assert_eq!(exposure.fixture(db), fixture);
         assert_eq!(exposure.source_binding(), source_binding);
         exposure
     }
