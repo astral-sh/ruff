@@ -44,7 +44,7 @@ use std::hint::cold_path;
 use std::ops::ControlFlow;
 
 use super::generic_gradual_intersections::{GenericIntersection, generic_gradual_intersection};
-use super::{RecursivelyDefined, WIDE_UNION};
+use super::{RecursivelyDefined, WIDE_UNION, positive_literal_string_index};
 use crate::types::enums::EnumComplement;
 use crate::types::function::FunctionLiteral;
 use crate::types::set_theoretic::expand_intersection_typevars_and_newtypes;
@@ -2345,18 +2345,6 @@ impl<'db> InnerIntersectionBuilder<'db> {
         self.positive.contains(&Type::Never)
     }
 
-    /// Truthiness narrowing applies to every `LiteralString`, regardless of its literal flags.
-    fn positive_literal_string_index(&self, db: &'db dyn Db) -> Option<usize> {
-        self.positive
-            .get_index_of(&Type::literal_string())
-            .or_else(|| {
-                self.positive.iter().position(|ty| {
-                    ty.resolve_type_alias(db).as_literal_value_kind()
-                        == Some(LiteralValueTypeKind::LiteralString)
-                })
-            })
-    }
-
     /// Remove the actual stored element when its resolved value satisfies a simplification rule.
     fn remove_positive(&mut self, db: &'db dyn Db, ty: Type<'db>) -> bool {
         if self.positive.swap_remove(&ty) {
@@ -2530,11 +2518,13 @@ impl<'db> InnerIntersectionBuilder<'db> {
 
         match new_positive.resolve_type_alias(db) {
             // `LiteralString & AlwaysTruthy` -> `LiteralString & ~Literal[""]`
-            Type::AlwaysTruthy if self.positive_literal_string_index(db).is_some() => {
+            Type::AlwaysTruthy if positive_literal_string_index(db, &self.positive).is_some() => {
                 self.add_negative(db, env, Type::string_literal(db, ""));
             }
             // `LiteralString & AlwaysFalsy` -> `Literal[""]`
-            Type::AlwaysFalsy if let Some(index) = self.positive_literal_string_index(db) => {
+            Type::AlwaysFalsy
+                if let Some(index) = positive_literal_string_index(db, &self.positive) =>
+            {
                 self.positive.swap_remove_index(index);
                 self.add_positive(db, env, Type::string_literal(db, ""));
             }
@@ -2822,7 +2812,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
                 self.add_positive(db, env, Type::bool_literal(false));
             }
             // `LiteralString & ~AlwaysTruthy` -> `LiteralString & Literal[""]`
-            Type::AlwaysTruthy if self.positive_literal_string_index(db).is_some() => {
+            Type::AlwaysTruthy if positive_literal_string_index(db, &self.positive).is_some() => {
                 self.add_positive(db, env, Type::string_literal(db, ""));
             }
             // `bool & ~AlwaysFalsy` -> `bool & Literal[True]`
@@ -2834,7 +2824,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
                 self.add_positive(db, env, Type::bool_literal(true));
             }
             // `LiteralString & ~AlwaysFalsy` -> `LiteralString & ~Literal[""]`
-            Type::AlwaysFalsy if self.positive_literal_string_index(db).is_some() => {
+            Type::AlwaysFalsy if positive_literal_string_index(db, &self.positive).is_some() => {
                 self.add_negative(db, env, Type::string_literal(db, ""));
             }
             _ => {

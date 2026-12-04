@@ -1164,6 +1164,20 @@ pub(crate) fn walk_intersection_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
     }
 }
 
+/// Truthiness narrowing applies to every `LiteralString`, regardless of its literal flags.
+fn positive_literal_string_index<'db>(
+    db: &'db dyn Db,
+    positive: &FxOrderSet<Type<'db>>,
+) -> Option<usize> {
+    positive.get_index_of(&Type::literal_string()).or_else(|| {
+        positive.iter().position(|ty| {
+            ty.resolve_type_alias(db)
+                .as_literal_value()
+                .is_some_and(LiteralValueType::is_literal_string)
+        })
+    })
+}
+
 #[salsa::tracked]
 impl<'db> IntersectionType<'db> {
     /// Returns whether a direct positive or negative element is a type alias.
@@ -1189,6 +1203,17 @@ impl<'db> IntersectionType<'db> {
             builder.add_negative_in_place(negative.resolve_type_alias(db));
         }
         builder.build()
+    }
+
+    /// Narrowing a `LiteralString` to truthy values excludes the empty string. That
+    /// exclusion proves truthiness even when the intersection also has other bounds.
+    pub(super) fn is_nonempty_literal_string(self, db: &'db dyn Db) -> bool {
+        !self.negative(db).is_empty()
+            && positive_literal_string_index(db, self.positive(db)).is_some()
+            && self.iter_negative(db).any(|ty| {
+                ty.resolve_string_literal(db)
+                    .is_some_and(|s| s.value(db).is_empty())
+            })
     }
 
     /// Return the literal if this intersection consists of a dynamic type and a literal,
