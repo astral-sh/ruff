@@ -2586,15 +2586,31 @@ Other = TypedDict("Other", {"next": "Node | None"}, closed=True)
 Node = TypedDict("Node", {"next": "Node | int", "parent": Other | Mapping[str, int]}, closed=True)
 ```
 
+Here, deciding whether `Other` is redundant also requires its extra items type. Looking up that type
+before collecting the fields used to make ty alternate between keeping and dropping `Other`.
+
+`/packages/extra.py`:
+
+```py
+from collections.abc import Mapping
+from typing_extensions import ReadOnly, TypedDict
+
+Other = TypedDict("Other", {"next": "Node | None"}, extra_items=ReadOnly[object])
+Node = TypedDict("Node", {"next": "Node | Mapping[str, None]", "parent": Other | Mapping[str, object]}, closed=True)
+```
+
 `app.py`:
 
 ```py
+import extra
 import functional
 import model
 
-def f(a: model.Node, b: functional.Node):
+def f(a: model.Node, b: functional.Node, c: extra.Node):
     reveal_type(a["parent"])  # revealed: Other | Mapping[str, int]
     reveal_type(b["parent"])  # revealed: Other | Mapping[str, int]
+    reveal_type(c["parent"])  # revealed: Other | Mapping[str, object]
+    reveal_type(c["next"])  # revealed: Node | Mapping[str, None]
 ```
 
 ## Inherited fields that refer back to the subclass

@@ -2333,6 +2333,21 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         target: Type<'db>,
         work: impl FnOnce() -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c> {
+        // A redundancy check can reach a recursive schema through a container, a
+        // callable signature, or a bound like `Self`. Only remember the failure if
+        // looking up that schema actually participates in the cycle.
+        if let Some((pair, recursive)) = &self.visitors.recursive_schema
+            && !recursive.get()
+            && [source, target].into_iter().any(|ty| {
+                let Type::TypedDict(TypedDictType::Class(class)) = ty else {
+                    return false;
+                };
+                schema_in_cycle(db, *pair, class.class_literal(db))
+            })
+        {
+            recursive.set(true);
+        }
+
         let collect_context = self.is_context_collection_enabled();
         self.visitors
             .pairs
@@ -2545,18 +2560,6 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             self.check_type_pair(db, source, choice)
         });
         (!try_constraint!(self.try_is_never_satisfied(db, when))).then_some(when)
-    }
-
-    /// A comparison can reach a schema through a container, a callable signature,
-    /// or a bound like `Self`. Only check for a cycle where we need the fields.
-    fn record_schema_dependency(&self, db: &'db dyn Db, typed_dict: TypedDictType<'db>) {
-        if let Some((pair, recursive)) = &self.visitors.recursive_schema
-            && !recursive.get()
-            && let TypedDictType::Class(class) = typed_dict
-            && schema_in_cycle(db, *pair, class.class_literal(db))
-        {
-            recursive.set(true);
-        }
     }
 
     /// Return a constraint set indicating the conditions under which `self.relation` holds between `source` and `target`.
@@ -3356,9 +3359,6 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
             (_, Type::ProtocolInstance(target_proto)) => {
                 self.with_recursion_guard(db, source, target, || {
-                    if let Type::TypedDict(typed_dict) = source {
-                        self.record_schema_dependency(db, typed_dict);
-                    }
                     self.check_type_satisfies_protocol(db, source, source, target_proto)
                 })
             }
@@ -3368,21 +3368,12 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
             (Type::TypedDict(source_td), Type::TypedDict(target_td)) => {
                 self.with_recursion_guard(db, source, target, || {
-                    self.record_schema_dependency(db, source_td);
-                    self.record_schema_dependency(db, target_td);
                     self.check_typeddict_pair(db, source_td, target_td)
                 })
             }
 
             (Type::TypedDict(typed_dict), _) => {
                 self.with_recursion_guard(db, source, target, || {
-                    // An implicitly open schema falls back to `Mapping[str, object]`
-                    // without looking up any fields. Keep that lookup lazy.
-                    if self.visitors.recursive_schema.is_some()
-                        && !typed_dict.openness(db).is_implicitly_open()
-                    {
-                        self.record_schema_dependency(db, typed_dict);
-                    }
                     let dict_value_type =
                         try_constraint!(typed_dict.dict_value_type_if(db, |field_ty, extra_ty| {
                             let result = if self.relation.is_assignability() {
@@ -5237,6 +5228,8 @@ fn schema_in_cycle<'db>(
     // Only inspect the declaration. Forcing the specialized fields here can
     // expand `Node[list[T]] | None` indefinitely when checking `Node[T]`.
     let typed_dict = TypedDictType::Class(class.identity_specialization(db));
+    // Collect the fields first. Looking up the extra items type can itself
+    // reenter the comparison for a functional `TypedDict`.
     typed_dict.items(db);
     typed_dict.openness(db);
     false
