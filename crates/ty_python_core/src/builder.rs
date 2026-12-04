@@ -1397,6 +1397,22 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.current_use_def_map_mut().restore(state)
     }
 
+    /// Save the exit of an `if` or `match` branch for the eventual merge and resume the
+    /// unmatched path, if any. Even a terminal branch must restore the unmatched path.
+    ///
+    /// The merge ignores statically unreachable exits. Keeping them until then could
+    /// retain a growing copy of the place tables for every branch in a dispatch chain.
+    fn finish_branch(&mut self, exits: &mut Vec<FlowSnapshot>, unmatched: Option<FlowSnapshot>) {
+        let reachable =
+            self.current_use_def_map().reachability != ScopedReachabilityConstraintId::ALWAYS_FALSE;
+        let exit = unmatched.map(|state| self.flow_restore(state));
+        if reachable {
+            // A final catch-all stays current as the merge base. Keep its place at
+            // the end of the merge as well to preserve the order of constraint joins.
+            exits.push(exit.unwrap_or_else(|| self.flow_snapshot()));
+        }
+    }
+
     fn flow_merge(&mut self, state: FlowSnapshot) {
         self.current_use_def_map_mut().merge(state);
     }
@@ -4571,9 +4587,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 });
 
                 for (clause_test, clause_body) in elif_else_clauses {
-                    // Save this branch for the merge and resume the path where no test
-                    // has succeeded yet.
-                    post_clauses.push(self.flow_restore(falsy));
+                    self.finish_branch(&mut post_clauses, Some(falsy));
 
                     self.record_negated_narrowing_constraint(last_predicate, last_narrowing_id);
                     self.record_negated_reachability_constraint(last_reachability_constraint);
@@ -4993,8 +5007,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     }
                 }
 
-                let mut no_case_matched = self.flow_snapshot();
-
                 let has_catchall = cases
                     .last()
                     .is_some_and(|case| case.guard.is_none() && case.pattern.is_wildcard());
@@ -5003,6 +5015,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 let mut previous_pattern: Option<PatternPredicate<'_>> = None;
 
                 for (i, case) in cases.iter().enumerate() {
+                    let is_catchall = has_catchall && i == cases.len() - 1;
+                    // Keep pattern bindings on the successful path. A final catch-all
+                    // serves as the base for the merge and has no unmatched path.
+                    let no_case_matched = (!is_catchall).then(|| self.flow_snapshot());
                     let match_pattern_predicate = self.create_pattern_predicate(
                         subject_expr,
                         &case.pattern,
@@ -5022,11 +5038,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     {
                         self.extend_match_subject_bindings(&case.pattern, *symbol, bindings);
                     }
-                    // unlike in [Stmt::If], we don't reset [no_case_matched]
-                    // here because the effects of visiting a pattern is binding
-                    // symbols, and this doesn't occur unless the pattern
-                    // actually matches
-                    let is_catchall = has_catchall && i == cases.len() - 1;
                     let (match_predicate, match_narrowing_id) = self
                         .add_pattern_narrowing_constraint(
                             match_pattern_predicate,
@@ -5071,13 +5082,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                     self.visit_body(&case.body);
 
-                    post_case_snapshots.push(self.flow_snapshot());
-
-                    if i != cases.len() - 1 || !has_catchall {
-                        // We need to restore the state after each case, but not after the last
-                        // one. The last one will just become the state that we merge the other
-                        // snapshots into.
-                        self.flow_restore(no_case_matched.clone());
+                    self.finish_branch(&mut post_case_snapshots, no_case_matched);
+                    if !is_catchall {
                         self.record_negated_narrowing_constraint(
                             match_predicate,
                             match_narrowing_id,
@@ -5092,8 +5098,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         debug_assert!(match_success_guard_failure.is_none());
                         debug_assert!(case.guard.is_none());
                     }
-
-                    no_case_matched = self.flow_snapshot();
                 }
 
                 for post_clause_state in post_case_snapshots {

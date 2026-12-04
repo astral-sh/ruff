@@ -88,6 +88,29 @@ def _(flag: bool, flag2: bool):
     reveal_type(y)  # revealed: Literal[0, 1, 2]
 ```
 
+## Returning branches
+
+A returning branch cannot change the bindings seen by later clauses or after the statement.
+
+```py
+def _(first: bool, second: bool, third: bool):
+    value = 0
+    if first:
+        value = 1
+        return value
+    elif second:
+        reveal_type(value)  # revealed: Literal[0]
+        value = 2
+    elif third:
+        value = 3
+        return value
+    else:
+        reveal_type(value)  # revealed: Literal[0]
+        value = 4
+
+    reveal_type(value)  # revealed: Literal[2, 4]
+```
+
 ## Nested if statement
 
 ```py
