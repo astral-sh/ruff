@@ -317,10 +317,20 @@ impl Files {
     /// Refreshing the state of every file is expensive. It requires iterating over all known files and
     /// issuing a system call to get the latest status of each file.
     pub fn sync_all(db: &mut dyn Db) {
+        Self::sync_all_impl(db, false);
+    }
+
+    /// Like [`Self::sync_all`], but invalidate file contents even if the
+    /// filesystem reports the same modification time.
+    pub fn refresh_all(db: &mut dyn Db) {
+        Self::sync_all_impl(db, true);
+    }
+
+    fn sync_all_impl(db: &mut dyn Db, force: bool) {
         tracing::debug!("Syncing all files");
         let inner = Arc::clone(&db.files().inner);
         for entry in inner.system_by_path.iter_mut() {
-            File::sync_system_path(db, entry.key(), Some(*entry.value()));
+            File::sync_system_path_impl(db, entry.key(), Some(*entry.value()), force);
         }
     }
 }
@@ -497,6 +507,15 @@ impl File {
     /// Private method providing the implementation for [`Self::sync_path`] and [`Self::sync`] for
     /// system paths.
     fn sync_system_path(db: &mut dyn Db, path: &SystemPath, file: Option<File>) -> SyncPathResult {
+        Self::sync_system_path_impl(db, path, file, false)
+    }
+
+    fn sync_system_path_impl(
+        db: &mut dyn Db,
+        path: &SystemPath,
+        file: Option<File>,
+        force: bool,
+    ) -> SyncPathResult {
         let Some(file) = file.or_else(|| db.files().try_system(db, path)) else {
             return SyncPathResult {
                 status_changed: true,
@@ -528,7 +547,7 @@ impl File {
             clear_override = true;
         }
 
-        if file.revision(db) != revision {
+        if force || file.revision(db) != revision {
             tracing::debug!("Updating the revision of `{}`", file.path(db));
             file.set_revision(db).to(revision);
             clear_override = true;

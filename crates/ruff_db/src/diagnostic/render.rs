@@ -7,14 +7,11 @@ use annotate_snippets::{
     Level as AnnotateLevel, Snippet as AnnotateSnippet,
 };
 use ruff_notebook::{Notebook, NotebookIndex};
-use ruff_source_file::{LineIndex, OneIndexed, SourceCode};
+use ruff_source_file::{OneIndexed, SourceCode};
 use ruff_text_size::{TextLen, TextRange, TextSize};
+use rustc_hash::FxHashMap;
 
-use crate::{
-    Db,
-    files::File,
-    source::{SourceText, line_index, source_text},
-};
+use crate::{Db, source::source_text};
 
 use super::{
     Annotation, Diagnostic, DiagnosticSource, DisplayDiagnosticConfig, SubDiagnostic, UnifiedFile,
@@ -117,7 +114,7 @@ impl std::io::Write for FmtAdapter<'_> {
 /// representation specifically intended for diagnostic rendering.
 ///
 /// The lifetime `'a` refers to the shorter of the lifetimes between the file
-/// resolver and the diagnostic itself. (The resolved types borrow data from
+/// context and the diagnostic itself. (The resolved types borrow data from
 /// both.)
 #[derive(Debug)]
 struct Resolved<'a> {
@@ -127,14 +124,14 @@ struct Resolved<'a> {
 impl<'a> Resolved<'a> {
     /// Creates a new resolved set of diagnostics.
     fn new(
-        resolver: &'a dyn FileResolver,
+        context: RenderContext<'a>,
         diag: &'a Diagnostic,
         config: &DisplayDiagnosticConfig,
     ) -> Resolved<'a> {
         let mut diagnostics = vec![];
-        diagnostics.push(ResolvedDiagnostic::from_diagnostic(resolver, config, diag));
+        diagnostics.push(ResolvedDiagnostic::from_diagnostic(context, config, diag));
         for sub in &diag.inner.subs {
-            diagnostics.push(ResolvedDiagnostic::from_sub_diagnostic(resolver, sub));
+            diagnostics.push(ResolvedDiagnostic::from_sub_diagnostic(context, sub));
         }
         Resolved { diagnostics }
     }
@@ -154,7 +151,7 @@ impl<'a> Resolved<'a> {
 /// A single resolved diagnostic.
 ///
 /// The lifetime `'a` refers to the shorter of the lifetimes between the file
-/// resolver and the diagnostic itself. (The resolved types borrow data from
+/// context and the diagnostic itself. (The resolved types borrow data from
 /// both.)
 #[derive(Debug)]
 struct ResolvedDiagnostic<'a> {
@@ -170,7 +167,7 @@ struct ResolvedDiagnostic<'a> {
 impl<'a> ResolvedDiagnostic<'a> {
     /// Resolve a single diagnostic.
     fn from_diagnostic(
-        resolver: &'a dyn FileResolver,
+        context: RenderContext<'a>,
         config: &DisplayDiagnosticConfig,
         diag: &'a Diagnostic,
     ) -> ResolvedDiagnostic<'a> {
@@ -182,11 +179,11 @@ impl<'a> ResolvedDiagnostic<'a> {
                 let path = ann
                     .span
                     .file
-                    .relative_path(resolver)
+                    .relative_path(context)
                     .to_str()
-                    .unwrap_or_else(|| ann.span.file.path(resolver));
-                let diagnostic_source = ann.span.file.diagnostic_source(resolver);
-                ResolvedAnnotation::new(path, &diagnostic_source, ann, resolver)
+                    .unwrap_or_else(|| ann.span.file.path(context));
+                let diagnostic_source = ann.span.file.diagnostic_source(context);
+                ResolvedAnnotation::new(path, &diagnostic_source, ann, context)
             })
             .collect();
 
@@ -223,7 +220,7 @@ impl<'a> ResolvedDiagnostic<'a> {
 
     /// Resolve a single sub-diagnostic.
     fn from_sub_diagnostic(
-        resolver: &'a dyn FileResolver,
+        context: RenderContext<'a>,
         diag: &'a SubDiagnostic,
     ) -> ResolvedDiagnostic<'a> {
         let annotations: Vec<_> = diag
@@ -234,11 +231,11 @@ impl<'a> ResolvedDiagnostic<'a> {
                 let path = ann
                     .span
                     .file
-                    .relative_path(resolver)
+                    .relative_path(context)
                     .to_str()
-                    .unwrap_or_else(|| ann.span.file.path(resolver));
-                let diagnostic_source = ann.span.file.diagnostic_source(resolver);
-                ResolvedAnnotation::new(path, &diagnostic_source, ann, resolver)
+                    .unwrap_or_else(|| ann.span.file.path(context));
+                let diagnostic_source = ann.span.file.diagnostic_source(context);
+                ResolvedAnnotation::new(path, &diagnostic_source, ann, context)
             })
             .collect();
         ResolvedDiagnostic {
@@ -387,7 +384,7 @@ impl<'a> ResolvedAnnotation<'a> {
         path: &'a str,
         diagnostic_source: &DiagnosticSource,
         ann: &'a Annotation,
-        resolver: &'a dyn FileResolver,
+        context: RenderContext<'a>,
     ) -> Option<ResolvedAnnotation<'a>> {
         let source = diagnostic_source.as_source_code();
         let (range, line_start, line_end) = match (ann.span.range(), ann.message.is_some()) {
@@ -422,7 +419,7 @@ impl<'a> ResolvedAnnotation<'a> {
             message: ann.get_message(),
             is_primary: ann.is_primary,
             hide_snippet: ann.hide_snippet,
-            notebook_index: resolver.notebook_index(&ann.span.file),
+            notebook_index: context.notebook_index(&ann.span.file),
         })
     }
 }
@@ -518,8 +515,8 @@ impl<'r> RenderableSnippets<'r> {
     ///
     /// The lifetime parameter `'r` refers to the lifetime of the resolved
     /// annotation given (since the renderable snippet returned borrows from
-    /// the resolved annotation's `Input`). This is no longer than the lifetime
-    /// of the resolver that produced the resolved annotation.
+    /// the resolved annotation's source). This is no longer than the lifetime
+    /// of the context that produced the resolved annotation.
     ///
     /// # Panics
     ///
@@ -594,7 +591,7 @@ impl<'r> RenderableSnippet<'r> {
     ///
     /// The lifetime of the snippet returned is only tied to the lifetime of
     /// the borrowed resolved annotation given (which is no longer than the
-    /// lifetime of the resolver that produced the resolved annotation).
+    /// lifetime of the context that produced the resolved annotation).
     ///
     /// # Panics
     ///
@@ -703,7 +700,7 @@ impl<'r> RenderableAnnotation<'r> {
     /// pointing to by the given annotation begins.
     ///
     /// The lifetime of the resolved annotation does not matter. The `'r`
-    /// lifetime parameter here refers to the lifetime of the resolver that
+    /// lifetime parameter here refers to the lifetime of the context that
     /// created the given `ResolvedAnnotation`.
     fn new(snippet_start: TextSize, ann: &'_ ResolvedAnnotation<'r>) -> RenderableAnnotation<'r> {
         // An annotation can start at byte zero even when a leading BOM was stripped from the
@@ -735,122 +732,80 @@ impl<'r> RenderableAnnotation<'r> {
     }
 }
 
-/// A trait that facilitates the retrieval of source code from a `Span`.
-///
-/// At present, this is tightly coupled with a Salsa database. In the future,
-/// it is intended for this resolver to become an abstraction providing a
-/// similar API. We define things this way for now to keep the Salsa coupling
-/// at "arm's" length, and to make it easier to do the actual de-coupling in
-/// the future.
-///
-/// For example, at time of writing (2025-03-07), the plan is (roughly) for
-/// Ruff to grow its own interner of file paths so that a `Span` can store an
-/// interned ID instead of a (roughly) `Arc<Path>`. This interner is planned
-/// to be entirely separate from the Salsa interner used by ty, and so,
-/// callers will need to pass in a different "resolver" for turning `Span`s
-/// into actual file paths/contents. The infrastructure for this isn't fully in
-/// place, but this type serves to demarcate the intended abstraction boundary.
-pub trait FileResolver {
-    /// Returns the path associated with the file given.
-    fn path(&self, file: File) -> &str;
-
-    /// Returns the input contents associated with the file given.
-    fn input(&self, file: File) -> Input;
-
-    /// Returns the [`NotebookIndex`] associated with the file given, if it's a Jupyter notebook.
-    fn notebook_index(&self, file: &UnifiedFile) -> Option<NotebookIndex>;
-
-    /// Returns whether the file given is a Jupyter notebook.
-    fn is_notebook(&self, file: &UnifiedFile) -> bool;
-
-    /// Returns the current working directory.
-    fn current_directory(&self) -> &Path;
+/// Inputs for rendering a batch of diagnostics. Interned spans use their
+/// originating database. Standalone spans own their source text and can
+/// supply notebook cell indexes separately.
+#[derive(Clone, Copy)]
+pub struct RenderContext<'a> {
+    db: Option<&'a dyn Db>,
+    cwd: &'a Path,
+    notebook_indexes: Option<&'a FxHashMap<String, NotebookIndex>>,
 }
 
-impl<T> FileResolver for T
-where
-    T: Db,
-{
-    fn path(&self, file: File) -> &str {
-        file.path(self).as_str()
+impl Default for RenderContext<'_> {
+    fn default() -> Self {
+        Self::standalone(Path::new("."))
     }
+}
 
-    fn input(&self, file: File) -> Input {
-        Input {
-            text: source_text(self, file),
-            line_index: line_index(self, file),
+impl<'a, T: Db> From<&'a T> for RenderContext<'a> {
+    fn from(db: &'a T) -> Self {
+        Self::from(db as &dyn Db)
+    }
+}
+
+impl<'a> From<&'a dyn Db> for RenderContext<'a> {
+    fn from(db: &'a dyn Db) -> Self {
+        Self::standalone(db.system().current_directory().as_std_path()).with_db(db)
+    }
+}
+
+impl<'a> RenderContext<'a> {
+    pub fn standalone(cwd: &'a Path) -> Self {
+        Self {
+            db: None,
+            cwd,
+            notebook_indexes: None,
         }
     }
 
-    fn notebook_index(&self, file: &UnifiedFile) -> Option<NotebookIndex> {
+    pub fn with_db(mut self, db: &'a dyn Db) -> Self {
+        self.db = Some(db);
+        self
+    }
+
+    pub fn with_notebook_indexes(mut self, indexes: &'a FxHashMap<String, NotebookIndex>) -> Self {
+        self.notebook_indexes = Some(indexes);
+        self
+    }
+
+    pub(super) fn db(self) -> &'a dyn Db {
+        self.db
+            .expect("rendering an interned file requires its originating database")
+    }
+
+    fn notebook_index(self, file: &UnifiedFile) -> Option<NotebookIndex> {
         match file {
-            UnifiedFile::Ty(file) => self
-                .input(*file)
-                .text
+            UnifiedFile::Ty(file) => source_text(self.db(), *file)
                 .as_notebook()
                 .map(Notebook::index)
                 .cloned(),
-            UnifiedFile::Ruff(_) => unimplemented!("Expected an interned ty file"),
+            UnifiedFile::Ruff(file) => self.notebook_indexes?.get(file.name()).cloned(),
         }
     }
 
-    fn is_notebook(&self, file: &UnifiedFile) -> bool {
+    fn is_notebook(self, file: &UnifiedFile) -> bool {
         match file {
-            UnifiedFile::Ty(file) => self.input(*file).text.as_notebook().is_some(),
-            UnifiedFile::Ruff(_) => unimplemented!("Expected an interned ty file"),
+            UnifiedFile::Ty(file) => source_text(self.db(), *file).is_notebook(),
+            UnifiedFile::Ruff(file) => self
+                .notebook_indexes
+                .is_some_and(|indexes| indexes.contains_key(file.name())),
         }
     }
 
-    fn current_directory(&self) -> &Path {
-        self.system().current_directory().as_std_path()
+    pub(super) fn current_directory(self) -> &'a Path {
+        self.cwd
     }
-}
-
-impl FileResolver for &dyn Db {
-    fn path(&self, file: File) -> &str {
-        file.path(*self).as_str()
-    }
-
-    fn input(&self, file: File) -> Input {
-        Input {
-            text: source_text(*self, file),
-            line_index: line_index(*self, file),
-        }
-    }
-
-    fn notebook_index(&self, file: &UnifiedFile) -> Option<NotebookIndex> {
-        match file {
-            UnifiedFile::Ty(file) => self
-                .input(*file)
-                .text
-                .as_notebook()
-                .map(Notebook::index)
-                .cloned(),
-            UnifiedFile::Ruff(_) => unimplemented!("Expected an interned ty file"),
-        }
-    }
-
-    fn is_notebook(&self, file: &UnifiedFile) -> bool {
-        match file {
-            UnifiedFile::Ty(file) => self.input(*file).text.as_notebook().is_some(),
-            UnifiedFile::Ruff(_) => unimplemented!("Expected an interned ty file"),
-        }
-    }
-
-    fn current_directory(&self) -> &Path {
-        self.system().current_directory().as_std_path()
-    }
-}
-
-/// An abstraction over a unit of user input.
-///
-/// A single unit of user input usually corresponds to a `File`.
-/// This contains the actual content of that input as well as a
-/// line index for efficiently querying its contents.
-#[derive(Clone, Debug)]
-pub struct Input {
-    pub(crate) text: SourceText,
-    pub(crate) line_index: LineIndex,
 }
 
 /// Returns the line number accounting for the given `len`
@@ -1051,31 +1006,6 @@ impl<'r> EscapedSourceCode<'r> {
     }
 }
 
-/// A stub implementation of [`FileResolver`] intended for testing.
-pub struct DummyFileResolver;
-
-impl FileResolver for DummyFileResolver {
-    fn path(&self, _file: File) -> &str {
-        unimplemented!()
-    }
-
-    fn input(&self, _file: File) -> Input {
-        unimplemented!()
-    }
-
-    fn notebook_index(&self, _file: &UnifiedFile) -> Option<NotebookIndex> {
-        None
-    }
-
-    fn is_notebook(&self, _file: &UnifiedFile) -> bool {
-        false
-    }
-
-    fn current_directory(&self) -> &Path {
-        Path::new(".")
-    }
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -1088,6 +1018,7 @@ mod tests {
         SubDiagnosticSeverity,
     };
     use crate::files::system_path_to_file;
+    use crate::source::line_index;
     use crate::system::{DbWithWritableSystem, SystemPath};
     use crate::tests::TestDb;
 

@@ -3,7 +3,10 @@ use std::path::Path;
 
 use toml::de::DeTable;
 
+use ruff_db::Db;
 use ruff_db::diagnostic::Diagnostic;
+use ruff_db::files::File;
+use ruff_db::source::source_text;
 use ruff_python_ast::TomlSourceType;
 use ruff_python_ast::script::ScriptTag;
 
@@ -30,7 +33,33 @@ pub fn lint_toml(
     settings: &LinterSettings,
     source_type: TomlSourceType,
 ) -> Vec<Diagnostic> {
-    let context = LintContext::new(path, contents, settings);
+    lint_toml_impl(path, contents, settings, source_type, None)
+}
+
+pub fn lint_toml_file(
+    db: &dyn Db,
+    file: File,
+    settings: &LinterSettings,
+    source_type: TomlSourceType,
+) -> Vec<Diagnostic> {
+    let source = source_text(db, file);
+    lint_toml_impl(
+        Path::new(file.path(db).as_str()),
+        source.as_str(),
+        settings,
+        source_type,
+        Some(file),
+    )
+}
+
+fn lint_toml_impl(
+    path: &Path,
+    contents: &str,
+    settings: &LinterSettings,
+    source_type: TomlSourceType,
+    file: Option<File>,
+) -> Vec<Diagnostic> {
+    let context = LintContext::new(path, contents, settings, file);
 
     let document = DeTable::parse(contents);
 

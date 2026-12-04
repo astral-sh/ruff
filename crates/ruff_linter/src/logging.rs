@@ -122,6 +122,12 @@ impl LogLevel {
 }
 
 pub fn set_up_logging(level: LogLevel) -> Result<()> {
+    logging_dispatch(level).apply()?;
+    Ok(())
+}
+
+/// Build the logger so a command can configure its own target filters.
+pub fn logging_dispatch(level: LogLevel) -> fern::Dispatch {
     fern::Dispatch::new()
         .format(|out, message, record| match record.level() {
             Level::Error => {
@@ -158,8 +164,6 @@ pub fn set_up_logging(level: LogLevel) -> Result<()> {
             // Fern reports write errors to stderr and panics if that write also fails.
             writeln!(io::stderr().lock(), "{}", record.args()).ok();
         }))
-        .apply()?;
-    Ok(())
 }
 
 /// A wrapper around [`ParseError`] to translate byte offsets to user-facing

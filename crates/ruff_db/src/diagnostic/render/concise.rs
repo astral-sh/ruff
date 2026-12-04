@@ -3,16 +3,19 @@ use crate::diagnostic::{
     stylesheet::{DiagnosticStylesheet, fmt_styled, fmt_with_hyperlink},
 };
 
-use super::{FileResolver, Renderer};
+use super::{RenderContext, Renderer};
 
 pub struct ConciseRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 }
 
 impl<'a> ConciseRenderer<'a> {
-    pub fn new(resolver: &'a dyn FileResolver, config: &'a DisplayDiagnosticConfig) -> Self {
-        Self { resolver, config }
+    pub fn new(context: impl Into<RenderContext<'a>>, config: &'a DisplayDiagnosticConfig) -> Self {
+        Self {
+            context: context.into(),
+            config,
+        }
     }
 }
 
@@ -35,17 +38,17 @@ impl Renderer for ConciseRenderer<'_> {
                     f,
                     "{path}",
                     path = fmt_styled(
-                        span.file().relative_path(self.resolver).to_string_lossy(),
+                        span.file().relative_path(self.context).to_string_lossy(),
                         stylesheet.emphasis
                     )
                 )?;
                 if let Some(range) = span.range() {
-                    let diagnostic_source = span.file().diagnostic_source(self.resolver);
+                    let diagnostic_source = span.file().diagnostic_source(self.context);
                     let start = diagnostic_source
                         .as_source_code()
                         .line_column(range.start());
 
-                    if let Some(notebook_index) = self.resolver.notebook_index(span.file()) {
+                    if let Some(notebook_index) = self.context.notebook_index(span.file()) {
                         write!(
                             f,
                             "{sep}cell {cell}{sep}{line}{sep}{col}",

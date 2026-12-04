@@ -60,6 +60,7 @@ path-absolutize = { workspace = true, features = ["fixed_workdir"] }
 rayon = { workspace = true }
 regex = { workspace = true }
 rustc-hash = { workspace = true }
+salsa = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 shellexpand = { workspace = true }

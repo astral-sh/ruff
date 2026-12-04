@@ -312,7 +312,7 @@ fn diagnostic_display_config(tool_name: &'static str) -> DisplayDiagnosticConfig
 
 pub fn render_diagnostic(db: &dyn Db, tool_name: &'static str, diagnostic: &Diagnostic) -> String {
     diagnostic
-        .display(&db, &diagnostic_display_config(tool_name))
+        .display(db, &diagnostic_display_config(tool_name))
         .to_string()
 }
 

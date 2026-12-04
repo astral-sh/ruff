@@ -14,7 +14,7 @@ use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, Severity, Span,
 };
-use ruff_linter::message::{RenderContext, create_panic_diagnostic, render_diagnostics};
+use ruff_linter::message::{create_panic_diagnostic, render_context, render_diagnostics};
 use ruff_linter::settings::types::OutputFormat;
 use ruff_markdown::{MarkdownResult, format_code_blocks};
 use ruff_notebook::NotebookIndex;
@@ -627,16 +627,16 @@ impl<'a> FormatResults<'a> {
             .chain(self.to_diagnostics(&mut notebook_index))
             .collect();
 
-        let context = RenderContext::new(&notebook_index);
+        let context = render_context(&notebook_index);
         diagnostics.sort_unstable_by(|a, b| {
-            a.rendering_sort_key(&context)
-                .cmp(&b.rendering_sort_key(&context))
+            a.rendering_sort_key(context)
+                .cmp(&b.rendering_sort_key(context))
         });
         let config = DisplayDiagnosticConfig::new("ruff")
             .hide_severity(true)
             .color(!cfg!(test) && colored::control::SHOULD_COLORIZE.should_colorize());
 
-        render_diagnostics(f, output_format, &config, &context, &diagnostics)
+        render_diagnostics(f, output_format, &config, context, &diagnostics)
     }
 
     /// Write a summary of the formatting results to the given writer.

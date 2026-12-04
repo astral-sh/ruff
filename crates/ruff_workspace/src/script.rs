@@ -14,7 +14,7 @@ use ruff_db::diagnostic::{
 };
 use ruff_db::system::SystemPathBuf;
 use ruff_linter::fs;
-use ruff_linter::message::RenderContext;
+use ruff_linter::message::render_context;
 use ruff_linter::package::PackageRoot;
 use ruff_linter::packaging::detect_package_root;
 use ruff_linter::preview::is_script_metadata_enabled;
@@ -293,7 +293,7 @@ impl ScriptSettingsError {
         let rendered = self
             .diagnostic
             .display(
-                &RenderContext::new(&FxHashMap::default()),
+                render_context(&FxHashMap::default()),
                 &DisplayDiagnosticConfig::new("ruff").hide_severity(true),
             )
             .to_string();

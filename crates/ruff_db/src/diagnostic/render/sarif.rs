@@ -11,7 +11,7 @@ use crate::diagnostic::{
     Diagnostic, DisplayDiagnosticConfig, LintName, RuleMetadata, SecondaryCode, Severity,
 };
 
-use super::{FileResolver, Renderer};
+use super::{RenderContext, Renderer};
 
 /// A renderer for producing SARIF 2.1.0-compliant JSON output.
 ///
@@ -19,7 +19,7 @@ use super::{FileResolver, Renderer};
 /// for static analysis results. For full specification, see:
 /// [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
 pub struct SarifRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
     metadata: FxHashMap<LintName, RuleMetadata>,
     version: &'a str,
@@ -27,13 +27,13 @@ pub struct SarifRenderer<'a> {
 
 impl<'a> SarifRenderer<'a> {
     pub fn new(
-        resolver: &'a dyn FileResolver,
+        context: impl Into<RenderContext<'a>>,
         config: &'a DisplayDiagnosticConfig,
         metadata: FxHashMap<LintName, RuleMetadata>,
         version: &'a str,
     ) -> Self {
         Self {
-            resolver,
+            context: context.into(),
             config,
             metadata,
             version,
@@ -45,7 +45,7 @@ impl Renderer for SarifRenderer<'_> {
     fn render(&self, f: &mut std::fmt::Formatter, diagnostics: &[Diagnostic]) -> std::fmt::Result {
         let results = diagnostics
             .iter()
-            .map(|diagnostic| SarifResult::from_message(diagnostic, self.resolver, self.config))
+            .map(|diagnostic| SarifResult::from_message(diagnostic, self.context, self.config))
             .collect::<Vec<_>>();
 
         let mut unique_rules = HashMap::new();
@@ -383,13 +383,13 @@ impl<'a> SarifResult<'a> {
 
     fn from_message(
         diagnostic: &'a Diagnostic,
-        resolver: &dyn FileResolver,
+        context: RenderContext<'_>,
         config: &'a DisplayDiagnosticConfig,
     ) -> Self {
         let (locations, fixes) = diagnostic.primary_span().map_or_default(|span| {
             let file = span.file();
-            let uri = Self::uri(file.path(resolver));
-            let source = file.diagnostic_source(resolver);
+            let uri = Self::uri(file.path(context));
+            let source = file.diagnostic_source(context);
             let source_code = source.as_source_code();
             let region = span
                 .range()

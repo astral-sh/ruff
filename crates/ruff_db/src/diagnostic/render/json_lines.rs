@@ -1,6 +1,6 @@
 use crate::diagnostic::{Diagnostic, DisplayDiagnosticConfig, render::json::diagnostic_to_json};
 
-use super::{FileResolver, Renderer};
+use super::{RenderContext, Renderer};
 
 /// Print diagnostics in JSON format, one per line.
 ///
@@ -8,13 +8,16 @@ use super::{FileResolver, Renderer};
 /// [`JsonRenderer`](super::JsonRenderer) for an array of all diagnostics.
 /// See <https://jsonlines.org/> for more details.
 pub struct JsonLinesRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 }
 
 impl<'a> JsonLinesRenderer<'a> {
-    pub fn new(resolver: &'a dyn FileResolver, config: &'a DisplayDiagnosticConfig) -> Self {
-        Self { resolver, config }
+    pub fn new(context: impl Into<RenderContext<'a>>, config: &'a DisplayDiagnosticConfig) -> Self {
+        Self {
+            context: context.into(),
+            config,
+        }
     }
 }
 
@@ -24,7 +27,7 @@ impl Renderer for JsonLinesRenderer<'_> {
             writeln!(
                 f,
                 "{}",
-                serde_json::json!(diagnostic_to_json(diag, self.resolver, self.config))
+                serde_json::json!(diagnostic_to_json(diag, self.context, self.config))
             )?;
         }
 

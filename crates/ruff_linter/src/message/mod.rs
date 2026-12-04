@@ -13,13 +13,12 @@ use ruff_db::diagnostic::render::{
     SarifRenderer,
 };
 use ruff_db::diagnostic::{
-    Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, FileResolver, Input, LintName,
-    RuleMetadata, SecondaryCode, Severity, Span, SubDiagnostic, SubDiagnosticSeverity, UnifiedFile,
+    Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, LintName, RenderContext,
+    RuleMetadata, SecondaryCode, Severity, Span, SubDiagnostic, SubDiagnosticSeverity,
 };
-use ruff_db::files::File;
 
 use ruff_notebook::NotebookIndex;
-use ruff_source_file::{SourceFile, SourceFileBuilder};
+use ruff_source_file::SourceFileBuilder;
 use ruff_text_size::{TextRange, TextSize};
 
 use crate::Fix;
@@ -85,7 +84,7 @@ pub(crate) fn create_lint_diagnostic<B, S>(
     range: TextRange,
     fix: Option<Fix>,
     parent: Option<TextSize>,
-    file: SourceFile,
+    span: Span,
     noqa_offset: Option<TextSize>,
     rule: Rule,
 ) -> Diagnostic
@@ -99,7 +98,7 @@ where
         body,
     );
 
-    let span = Span::from(file).with_range(range);
+    let span = span.with_range(range);
     let mut annotation = Annotation::primary(span);
     // The `0..0` range is used to highlight file-level diagnostics.
     //
@@ -135,38 +134,6 @@ where
     diagnostic
 }
 
-impl FileResolver for RenderContext<'_> {
-    fn path(&self, _file: File) -> &str {
-        unimplemented!("Expected a Ruff file for rendering a Ruff diagnostic");
-    }
-
-    fn input(&self, _file: File) -> Input {
-        unimplemented!("Expected a Ruff file for rendering a Ruff diagnostic");
-    }
-
-    fn notebook_index(&self, file: &UnifiedFile) -> Option<NotebookIndex> {
-        match file {
-            UnifiedFile::Ty(_) => {
-                unimplemented!("Expected a Ruff file for rendering a Ruff diagnostic")
-            }
-            UnifiedFile::Ruff(file) => self.notebook_indexes.get(file.name()).cloned(),
-        }
-    }
-
-    fn is_notebook(&self, file: &UnifiedFile) -> bool {
-        match file {
-            UnifiedFile::Ty(_) => {
-                unimplemented!("Expected a Ruff file for rendering a Ruff diagnostic")
-            }
-            UnifiedFile::Ruff(file) => self.notebook_indexes.get(file.name()).is_some(),
-        }
-    }
-
-    fn current_directory(&self) -> &std::path::Path {
-        crate::fs::get_cwd()
-    }
-}
-
 fn rule_metadata() -> FxHashMap<LintName, RuleMetadata> {
     // Describe the defaults before configuration overrides such as preview.
     let default_rules = DEFAULT_SELECTORS
@@ -197,22 +164,15 @@ fn rule_metadata() -> FxHashMap<LintName, RuleMetadata> {
         .collect()
 }
 
-/// Context used while rendering diagnostics.
-pub struct RenderContext<'a> {
-    notebook_indexes: &'a FxHashMap<String, NotebookIndex>,
-}
-
-impl<'a> RenderContext<'a> {
-    pub fn new(notebook_indexes: &'a FxHashMap<String, NotebookIndex>) -> Self {
-        Self { notebook_indexes }
-    }
+pub fn render_context(indexes: &FxHashMap<String, NotebookIndex>) -> RenderContext<'_> {
+    RenderContext::standalone(crate::fs::get_cwd()).with_notebook_indexes(indexes)
 }
 
 pub fn render_diagnostics(
     writer: &mut dyn Write,
     format: OutputFormat,
     config: &DisplayDiagnosticConfig,
-    context: &RenderContext<'_>,
+    context: RenderContext<'_>,
     diagnostics: &[Diagnostic],
 ) -> std::io::Result<()> {
     match format {

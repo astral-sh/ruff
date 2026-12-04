@@ -64,7 +64,7 @@ pub(crate) fn invalid_pyproject_toml(
             let Err(mut err) = PyProjectToml::deserialize(deserializer) else {
                 return;
             };
-            err.set_input(Some(context.source_file().source_text()));
+            err.set_input(Some(context.contents()));
             err
         }
         Err(err) => err,

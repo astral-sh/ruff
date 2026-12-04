@@ -113,7 +113,7 @@ mod tests {
                 },
                 ..LinterSettings::for_rule(Rule::LineTooLong)
             };
-            let diagnostics = LintContext::new(Path::new("<filename>"), line, &settings);
+            let diagnostics = LintContext::new(Path::new("<filename>"), line, &settings, None);
             check_physical_lines(&locator, &stylist, &indexer, &[], &settings, &diagnostics);
             diagnostics.into_diagnostics()
         };

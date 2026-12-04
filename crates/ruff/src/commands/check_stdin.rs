@@ -2,7 +2,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::Result;
-use ruff_linter::message::RenderContext;
+use ruff_linter::message::render_context;
 use ruff_linter::settings::flags;
 use ruff_workspace::resolver::{Resolver, RootProject, match_exclusion, project_file_at_path};
 use ruff_workspace::script::script;
@@ -78,10 +78,10 @@ pub(crate) fn check_stdin(
         fix_mode,
         settings.unsafe_fixes,
     )?;
-    let context = RenderContext::new(&diagnostics.notebook_indexes);
+    let context = render_context(&diagnostics.notebook_indexes);
     diagnostics.inner.sort_unstable_by(|a, b| {
-        a.rendering_sort_key(&context)
-            .cmp(&b.rendering_sort_key(&context))
+        a.rendering_sort_key(context)
+            .cmp(&b.rendering_sort_key(context))
     });
     Ok(diagnostics)
 }

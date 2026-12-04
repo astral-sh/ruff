@@ -11,18 +11,21 @@ use ruff_notebook::NotebookIndex;
 use ruff_source_file::OneIndexed;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
-use crate::diagnostic::render::{FileResolver, Renderer, Resolved};
+use crate::diagnostic::render::{RenderContext, Renderer, Resolved};
 use crate::diagnostic::stylesheet::{DiagnosticStylesheet, fmt_styled};
 use crate::diagnostic::{Diagnostic, DiagnosticSource, DisplayDiagnosticConfig};
 
 pub struct FullRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 }
 
 impl<'a> FullRenderer<'a> {
-    pub fn new(resolver: &'a dyn FileResolver, config: &'a DisplayDiagnosticConfig) -> Self {
-        Self { resolver, config }
+    pub fn new(context: impl Into<RenderContext<'a>>, config: &'a DisplayDiagnosticConfig) -> Self {
+        Self {
+            context: context.into(),
+            config,
+        }
     }
 }
 
@@ -58,13 +61,13 @@ impl Renderer for FullRenderer<'_> {
                 return Ok(());
             }
 
-            let resolved = Resolved::new(self.resolver, diag, self.config);
+            let resolved = Resolved::new(self.context, diag, self.config);
             let renderable = resolved.to_renderable(self.config);
             for diag in renderable.diagnostics.iter() {
                 writeln!(f, "{}", renderer.render(&[diag.to_annotate()]))?;
             }
 
-            if let Some(diff) = Diff::from_diagnostic(diag, &stylesheet, self.resolver, self.config)
+            if let Some(diff) = Diff::from_diagnostic(diag, &stylesheet, self.context, self.config)
             {
                 write!(f, "{diff}")?;
                 if let Some(applicability) = to_applicability_annotate(diff.fix) {
@@ -101,14 +104,14 @@ impl<'a> Diff<'a> {
     fn from_diagnostic(
         diagnostic: &'a Diagnostic,
         stylesheet: &'a DiagnosticStylesheet,
-        resolver: &'a dyn FileResolver,
+        context: RenderContext<'a>,
         config: &DisplayDiagnosticConfig,
     ) -> Option<Diff<'a>> {
         let file = &diagnostic.primary_span_ref()?.file;
         Some(Diff {
             fix: diagnostic.fix()?,
-            diagnostic_source: file.diagnostic_source(resolver),
-            notebook_index: resolver.notebook_index(file),
+            diagnostic_source: file.diagnostic_source(context),
+            notebook_index: context.notebook_index(file),
             stylesheet,
             merge_window: config.merge_window,
         })

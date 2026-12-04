@@ -3,7 +3,7 @@ use std::fmt::{Debug, Display};
 use serde::Serialize;
 
 use ruff_db::diagnostic::Diagnostic;
-use ruff_source_file::SourceFile;
+use ruff_db::diagnostic::Span;
 use ruff_text_size::TextRange;
 
 use crate::{
@@ -71,14 +71,14 @@ pub trait Violation: ViolationMetadata + Sized {
     fn message_formats() -> &'static [&'static str];
 
     /// Convert the violation into a [`Diagnostic`].
-    fn into_diagnostic(self, range: TextRange, file: &SourceFile) -> Diagnostic {
+    fn into_diagnostic(self, range: TextRange, file: impl Into<Span>) -> Diagnostic {
         create_lint_diagnostic(
             self.message(),
             self.fix_title(),
             range,
             None,
             None,
-            file.clone(),
+            file.into(),
             None,
             Self::rule(),
         )

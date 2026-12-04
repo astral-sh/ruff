@@ -11,19 +11,22 @@ use crate::diagnostic::{
     ConciseMessage, Diagnostic, DiagnosticSource, DisplayDiagnosticConfig, Severity,
 };
 
-use super::{FileResolver, FmtAdapter, Renderer};
+use super::{FmtAdapter, RenderContext, Renderer};
 
 /// Print diagnostics in JSON format.
 ///
 /// Unlike [`JsonLinesRenderer`](super::JsonLinesRenderer), this prints all diagnostics as a JSON array.
 pub struct JsonRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 }
 
 impl<'a> JsonRenderer<'a> {
-    pub fn new(resolver: &'a dyn FileResolver, config: &'a DisplayDiagnosticConfig) -> Self {
-        Self { resolver, config }
+    pub fn new(context: impl Into<RenderContext<'a>>, config: &'a DisplayDiagnosticConfig) -> Self {
+        Self {
+            context: context.into(),
+            config,
+        }
     }
 }
 
@@ -38,7 +41,7 @@ impl Renderer for JsonRenderer<'_> {
     fn write(&self, writer: &mut dyn io::Write, diagnostics: &[Diagnostic]) -> io::Result<()> {
         let values = diagnostics
             .iter()
-            .map(|diag| diagnostic_to_json(diag, self.resolver, self.config));
+            .map(|diag| diagnostic_to_json(diag, self.context, self.config));
         serde_json::Serializer::pretty(writer).collect_seq(values)?;
         Ok(())
     }
@@ -46,17 +49,17 @@ impl Renderer for JsonRenderer<'_> {
 
 pub(super) fn diagnostic_to_json<'a>(
     diagnostic: &'a Diagnostic,
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 ) -> JsonDiagnostic<'a> {
     let span = diagnostic.primary_span_ref();
-    let filename = span.map(|span| span.file().path(resolver));
+    let filename = span.map(|span| span.file().path(context));
     let range = span.and_then(|span| span.range());
-    let diagnostic_source = span.map(|span| span.file().diagnostic_source(resolver));
+    let diagnostic_source = span.map(|span| span.file().diagnostic_source(context));
     let source_code = diagnostic_source
         .as_ref()
         .map(|diagnostic_source| diagnostic_source.as_source_code());
-    let notebook_index = span.and_then(|span| resolver.notebook_index(span.file()));
+    let notebook_index = span.and_then(|span| context.notebook_index(span.file()));
 
     let mut start_location = None;
     let mut end_location = None;

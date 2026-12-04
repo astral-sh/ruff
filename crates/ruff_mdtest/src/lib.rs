@@ -7,13 +7,10 @@ use camino::Utf8Path;
 use mdtest::{
     Failures, FileFailures, MarkdownEdit, TestFile, TestOutcome, attempt_test, matcher, parser,
 };
-use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
-use ruff_db::files::{File, system_path_to_file};
-use ruff_db::source::source_text;
+use ruff_db::files::system_path_to_file;
 use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf};
-use ruff_linter::source_kind::SourceKind;
-use ruff_linter::test::test_contents;
-use ruff_linter::toml::lint_toml;
+use ruff_linter::test;
+use ruff_linter::toml::lint_toml_file;
 use ruff_python_ast::SourceType;
 use ruff_ranged_value::{ValueSource, ValueSourceGuard};
 use ruff_workspace::configuration::Configuration;
@@ -110,26 +107,15 @@ fn run_test(
         .filter_map(|test_file| {
             let mdtest_result = attempt_test(
                 |file| {
-                    let source = source_text(db, file);
                     let path = file
                         .path(db)
                         .as_system_path()
                         .expect("mdtest files are on the system")
                         .as_std_path();
                     match SourceType::from(path) {
-                        SourceType::Python(_) => {
-                            let source_kind = if let Some(notebook) = source.as_notebook() {
-                                SourceKind::ipy_notebook(notebook.clone())
-                            } else {
-                                SourceKind::Python {
-                                    code: source.as_str().to_string(),
-                                    is_stub: file.is_stub(db),
-                                }
-                            };
-                            test_contents(&source_kind, path, &settings.linter).0
-                        }
+                        SourceType::Python(_) => test::test_file(db, file, &settings.linter),
                         SourceType::Toml(source_type) => {
-                            lint_toml(path, source.as_str(), &settings.linter, source_type)
+                            lint_toml_file(db, file, &settings.linter, source_type)
                         }
                         SourceType::Markdown => Vec::new(),
                     }
@@ -137,7 +123,7 @@ fn run_test(
                 test_file,
             );
 
-            let mut diagnostics = match mdtest_result {
+            let diagnostics = match mdtest_result {
                 Ok(diagnostics) => diagnostics,
                 Err(failures) => {
                     if test.should_expect_panic().is_ok() {
@@ -148,7 +134,6 @@ fn run_test(
                     return Some(failures.into_file_failures(db, "run mdtest", None));
                 }
             };
-            normalize_diagnostics(test_file.file, &mut diagnostics);
 
             let path = test_file
                 .file
@@ -206,25 +191,6 @@ fn run_test(
     } else {
         Err(failures)
     }
-}
-
-/// Replace Ruff-style `SourceFile`s in `diagnostics` with Salsa-backed `File`s for use in `mdtest`.
-fn normalize_diagnostics(file: File, diagnostics: &mut [Diagnostic]) {
-    for diagnostic in diagnostics {
-        for annotation in diagnostic.annotations_mut() {
-            normalize_annotation(file, annotation);
-        }
-
-        for sub_diagnostic in diagnostic.sub_diagnostics_mut() {
-            for annotation in sub_diagnostic.annotations_mut() {
-                normalize_annotation(file, annotation);
-            }
-        }
-    }
-}
-
-fn normalize_annotation(file: File, annotation: &mut Annotation) {
-    annotation.set_span(Span::from(file).with_optional_range(annotation.get_span().range()));
 }
 
 fn parse<'s>(

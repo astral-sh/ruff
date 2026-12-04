@@ -7,6 +7,7 @@ use anyhow::Result;
 use similar::{ChangeTag, TextDiff};
 use thiserror::Error;
 
+use ruff_db::{files::File, source::SourceText};
 use ruff_diagnostics::SourceMap;
 use ruff_notebook::{Cell, Notebook, NotebookError};
 use ruff_python_ast::{PySourceType, SourceType};
@@ -24,6 +25,65 @@ pub enum SourceKind {
     IpyNotebook(Box<Notebook>),
     /// The source contains Markdown text.
     Markdown(String),
+}
+
+/// Borrowed source for a lint pass. Diagnostics on a database input refer
+/// to its file. Diagnostics on standalone buffers own a snapshot of the text.
+#[derive(Clone, Copy)]
+pub enum LintInput<'a> {
+    File(File, &'a SourceText),
+    Standalone(&'a SourceKind),
+}
+
+impl<'a> From<&'a SourceKind> for LintInput<'a> {
+    fn from(source: &'a SourceKind) -> Self {
+        Self::Standalone(source)
+    }
+}
+
+impl<'a> LintInput<'a> {
+    pub(crate) fn file(self) -> Option<File> {
+        match self {
+            Self::File(file, _) => Some(file),
+            Self::Standalone(_) => None,
+        }
+    }
+
+    pub fn source_code(self) -> &'a str {
+        match self {
+            Self::File(_, source) => source.as_str(),
+            Self::Standalone(source) => source.source_code(),
+        }
+    }
+
+    pub(crate) fn notebook(self) -> Option<&'a Notebook> {
+        match self {
+            Self::File(_, source) => source.as_notebook(),
+            Self::Standalone(source) => source.as_ipy_notebook(),
+        }
+    }
+
+    pub(crate) fn updated(
+        self,
+        new_source: String,
+        source_map: &SourceMap,
+        source_type: PySourceType,
+    ) -> SourceKind {
+        if let Some(notebook) = self.notebook() {
+            let mut cloned = notebook.clone();
+            cloned.update(source_map, new_source);
+            return SourceKind::ipy_notebook(cloned);
+        }
+        let is_stub = match self {
+            Self::Standalone(SourceKind::Markdown(_)) => return SourceKind::Markdown(new_source),
+            Self::Standalone(kind) => kind.py_source_type().is_stub(),
+            Self::File(..) => source_type.is_stub(),
+        };
+        SourceKind::Python {
+            code: new_source,
+            is_stub,
+        }
+    }
 }
 
 impl SourceKind {
@@ -87,18 +147,7 @@ impl SourceKind {
 
     #[must_use]
     pub(crate) fn updated(&self, new_source: String, source_map: &SourceMap) -> Self {
-        match self {
-            SourceKind::IpyNotebook(notebook) => {
-                let mut cloned = notebook.clone();
-                cloned.update(source_map, new_source);
-                SourceKind::IpyNotebook(cloned)
-            }
-            SourceKind::Python { is_stub, .. } => SourceKind::Python {
-                code: new_source,
-                is_stub: *is_stub,
-            },
-            SourceKind::Markdown(_) => SourceKind::Markdown(new_source),
-        }
+        LintInput::from(self).updated(new_source, source_map, self.py_source_type())
     }
 
     /// Returns the Python source code for this source kind.

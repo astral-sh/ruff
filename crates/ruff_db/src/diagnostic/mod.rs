@@ -2,18 +2,19 @@ use std::fmt::{self, Display, Formatter};
 use std::{borrow::Cow, path::Path, sync::Arc};
 
 use ruff_diagnostics::{Applicability, Fix};
-use ruff_source_file::{SourceCode, SourceFile};
+use ruff_source_file::{LineIndex, SourceCode, SourceFile};
 
 use annotate_snippets::Level as AnnotateLevel;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 #[cfg(feature = "serde")]
 use serde::Serialize;
 
-pub use self::render::{DummyFileResolver, FileResolver, Input};
+pub use self::render::RenderContext;
 use self::render::{FullRenderer, Renderer};
 pub use self::stylesheet::{DiagnosticStylesheet, fmt_with_hyperlink};
 use crate::cancellation::CancellationToken;
 use crate::files::File;
+use crate::source::{SourceText, line_index, source_text};
 
 pub mod render;
 mod stylesheet;
@@ -214,11 +215,12 @@ impl Diagnostic {
     /// callers should prefer using this with `write!` instead of `writeln!`.
     pub fn display<'a>(
         &'a self,
-        resolver: &'a dyn FileResolver,
+        context: impl Into<RenderContext<'a>>,
         config: &'a DisplayDiagnosticConfig,
     ) -> impl Display + 'a {
+        let context = context.into();
         fmt::from_fn(move |f| {
-            FullRenderer::new(resolver, config).render(f, std::slice::from_ref(self))
+            FullRenderer::new(context, config).render(f, std::slice::from_ref(self))
         })
     }
 
@@ -352,9 +354,13 @@ impl Diagnostic {
 
     /// Returns a key that can be used to sort two diagnostics into the canonical order
     /// in which they should appear when rendered.
-    pub fn rendering_sort_key<'a>(&'a self, resolver: &'a dyn FileResolver) -> impl Ord + 'a {
+    pub fn rendering_sort_key<'a>(
+        &'a self,
+        context: impl Into<RenderContext<'a>>,
+    ) -> impl Ord + 'a {
+        let context = context.into();
         RenderingSortKey {
-            resolver,
+            context,
             diagnostic: self,
         }
     }
@@ -520,8 +526,9 @@ struct DiagnosticInner {
 /// typically need no path lookup.
 pub fn sort_project_diagnostics(
     diagnostics: Vec<Diagnostic>,
-    resolver: &dyn FileResolver,
+    db: &dyn crate::Db,
 ) -> Vec<Diagnostic> {
+    let context = RenderContext::from(db);
     if diagnostics.len() < 2 {
         return diagnostics;
     }
@@ -531,14 +538,14 @@ pub fn sort_project_diagnostics(
         .map(|diagnostic| {
             let path = diagnostic
                 .primary_span_ref()
-                .map(|span| span.file().path(resolver));
+                .map(|span| span.file().path(context));
             (path, diagnostic)
         })
         .collect();
     located.sort_by(|(left_path, left), (right_path, right)| {
         left_path.cmp(right_path).then_with(|| {
-            left.rendering_sort_key(resolver)
-                .cmp(&right.rendering_sort_key(resolver))
+            left.rendering_sort_key(context)
+                .cmp(&right.rendering_sort_key(context))
         })
     });
     located
@@ -548,7 +555,7 @@ pub fn sort_project_diagnostics(
 }
 
 struct RenderingSortKey<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     diagnostic: &'a Diagnostic,
 }
 
@@ -568,8 +575,8 @@ impl Ord for RenderingSortKey<'_> {
             let right_file = right_span.file();
             if left_file != right_file {
                 let order = left_file
-                    .path(self.resolver)
-                    .cmp(right_file.path(self.resolver));
+                    .path(self.context)
+                    .cmp(right_file.path(self.context));
                 if order.is_ne() {
                     return order;
                 }
@@ -1167,15 +1174,8 @@ impl std::fmt::Display for DiagnosticId {
     }
 }
 
-/// A unified file representation for both ruff and ty.
-///
-/// Such a representation is needed for rendering [`Diagnostic`]s that can optionally contain
-/// [`Annotation`]s with [`Span`]s that need to refer to the text of a file. However, ty and ruff
-/// use very different file types: a `Copy`-able salsa-interned [`File`], and a heavier-weight
-/// [`SourceFile`], respectively.
-///
-/// This enum presents a unified interface to these two types for the sake of creating [`Span`]s and
-/// emitting diagnostics from both ty and ruff.
+/// A diagnostic span can refer to a file in the originating Salsa database
+/// or own the source snapshot, for example after applying a fix in memory.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, get_size2::GetSize)]
 pub enum UnifiedFile {
     Ty(File),
@@ -1183,17 +1183,17 @@ pub enum UnifiedFile {
 }
 
 impl UnifiedFile {
-    fn path<'a>(&'a self, resolver: &'a dyn FileResolver) -> &'a str {
+    fn path<'a>(&'a self, context: RenderContext<'a>) -> &'a str {
         match self {
-            UnifiedFile::Ty(file) => resolver.path(*file),
+            UnifiedFile::Ty(file) => file.path(context.db()).as_str(),
             UnifiedFile::Ruff(file) => file.name(),
         }
     }
 
     /// Return the file's path relative to the current working directory.
-    fn relative_path<'a>(&'a self, resolver: &'a dyn FileResolver) -> &'a Path {
-        let cwd = resolver.current_directory();
-        let path = Path::new(self.path(resolver));
+    fn relative_path<'a>(&'a self, context: RenderContext<'a>) -> &'a Path {
+        let cwd = context.current_directory();
+        let path = Path::new(self.path(context));
 
         if let Ok(path) = path.strip_prefix(cwd) {
             return path;
@@ -1202,35 +1202,44 @@ impl UnifiedFile {
         path
     }
 
-    fn diagnostic_source(&self, resolver: &dyn FileResolver) -> DiagnosticSource {
+    fn diagnostic_source(&self, context: RenderContext<'_>) -> DiagnosticSource {
         match self {
-            UnifiedFile::Ty(file) => DiagnosticSource::Ty(resolver.input(*file)),
-            UnifiedFile::Ruff(file) => DiagnosticSource::Ruff(file.clone()),
+            UnifiedFile::Ty(file) => DiagnosticSource::File {
+                text: source_text(context.db(), *file),
+                line_index: line_index(context.db(), *file),
+            },
+            UnifiedFile::Ruff(file) => DiagnosticSource::Standalone(file.clone()),
         }
     }
 }
 
 /// A unified wrapper for types that can be converted to a [`SourceCode`].
 ///
-/// As with [`UnifiedFile`], ruff and ty use slightly different representations for source code.
 /// [`DiagnosticSource`] wraps both of these and provides the single
 /// [`DiagnosticSource::as_source_code`] method to produce a [`SourceCode`] with the appropriate
 /// lifetimes.
 ///
 /// See [`UnifiedFile::diagnostic_source`] for a way to obtain a [`DiagnosticSource`] from a file
-/// and [`FileResolver`].
+/// and [`RenderContext`].
 #[derive(Clone, Debug)]
 enum DiagnosticSource {
-    Ty(Input),
-    Ruff(SourceFile),
+    File {
+        text: SourceText,
+        line_index: LineIndex,
+    },
+    Standalone(SourceFile),
 }
 
 impl DiagnosticSource {
     /// Returns this input as a `SourceCode` for convenient querying.
     fn as_source_code(&self) -> SourceCode<'_, '_> {
         match self {
-            DiagnosticSource::Ty(input) => SourceCode::new(input.text.as_str(), &input.line_index),
-            DiagnosticSource::Ruff(source) => SourceCode::new(source.source_text(), source.index()),
+            DiagnosticSource::File { text, line_index } => {
+                SourceCode::new(text.as_str(), line_index)
+            }
+            DiagnosticSource::Standalone(source) => {
+                SourceCode::new(source.source_text(), source.index())
+            }
         }
     }
 }
@@ -1294,6 +1303,12 @@ impl From<File> for Span {
     fn from(file: File) -> Span {
         let file = UnifiedFile::Ty(file);
         Span { file, range: None }
+    }
+}
+
+impl From<&SourceFile> for Span {
+    fn from(file: &SourceFile) -> Self {
+        Self::from(file.clone())
     }
 }
 

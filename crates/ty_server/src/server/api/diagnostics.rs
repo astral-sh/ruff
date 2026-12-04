@@ -652,7 +652,7 @@ impl DiagnosticData {
             FullDiagnosticOutput::Enabled => Some(Self::Full(FullDiagnosticData {
                 rendered: diagnostic
                     .display(
-                        &(db as &dyn ruff_db::Db),
+                        db as &dyn ruff_db::Db,
                         &DisplayDiagnosticConfig::new("ty")
                             .color(true)
                             // The styled renderer can enable OSC-8 hyperlinks based on the process

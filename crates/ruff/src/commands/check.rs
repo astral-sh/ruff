@@ -9,7 +9,7 @@ use ignore::Error;
 use log::{debug, warn};
 #[cfg(not(target_family = "wasm"))]
 use rayon::prelude::*;
-use ruff_linter::message::{RenderContext, create_panic_diagnostic};
+use ruff_linter::message::{create_panic_diagnostic, render_context};
 use ruff_python_ast::{SourceType, TomlSourceType};
 use rustc_hash::FxHashMap;
 
@@ -27,10 +27,13 @@ use ruff_workspace::resolver::{
 
 use crate::args::ConfigArguments;
 use crate::cache::{Cache, PackageCacheMap, PackageCaches};
+use crate::db::CheckDatabase;
 use crate::diagnostics::Diagnostics;
 
 /// Run the linter over a collection of files.
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn check(
+    db: &CheckDatabase,
     files: &[PathBuf],
     root_project: &RootProject,
     config_arguments: &ConfigArguments,
@@ -79,7 +82,7 @@ pub(crate) fn check(
     };
 
     let start = Instant::now();
-    let diagnostics_per_file = paths.par_iter().filter_map(|resolved_file| {
+    let check_file = |db: &mut CheckDatabase, resolved_file: &Result<ResolvedFile, Error>| {
         let result = match resolved_file {
             Ok(resolved_file) => {
                 let path = resolved_file.path();
@@ -107,6 +110,7 @@ pub(crate) fn check(
                 let cache = caches.get(cache_root);
 
                 lint_path(
+                    db,
                     path,
                     package,
                     &package_roots,
@@ -163,11 +167,14 @@ pub(crate) fn check(
                 Diagnostics::default()
             }
         }))
-    });
+    };
 
     // Aggregate the diagnostics of all checked files and count the checked files.
     // This can't be a regular for loop because we use `par_iter`.
-    let (mut all_diagnostics, checked_files) = diagnostics_per_file
+    let (mut all_diagnostics, checked_files) = paths
+        .par_iter()
+        .map_with(db.clone(), check_file)
+        .flatten_iter()
         .fold(
             || (Diagnostics::default(), 0u64),
             |(all_diagnostics, checked_files), file_diagnostics| {
@@ -179,10 +186,10 @@ pub(crate) fn check(
             |a, b| (a.0 + b.0, a.1 + b.1),
         );
 
-    let context = RenderContext::new(&all_diagnostics.notebook_indexes);
+    let context = render_context(&all_diagnostics.notebook_indexes).with_db(db);
     all_diagnostics.inner.sort_by(|a, b| {
-        a.rendering_sort_key(&context)
-            .cmp(&b.rendering_sort_key(&context))
+        a.rendering_sort_key(context)
+            .cmp(&b.rendering_sort_key(context))
     });
 
     // Store the caches.
@@ -198,6 +205,7 @@ pub(crate) fn check(
 /// a diagnostic if the linting the file panics.
 #[expect(clippy::too_many_arguments)]
 fn lint_path(
+    db: &CheckDatabase,
     path: &Path,
     package: Option<PackageRoot<'_>>,
     package_roots: &FxHashMap<&Path, Option<PackageRoot<'_>>>,
@@ -210,6 +218,7 @@ fn lint_path(
 ) -> Result<Diagnostics> {
     let result = catch_unwind(|| {
         crate::diagnostics::lint_path(
+            db,
             path,
             package,
             package_roots,
@@ -238,13 +247,11 @@ mod test {
     use std::os::unix::fs::OpenOptionsExt;
 
     use anyhow::Result;
-    use rustc_hash::FxHashMap;
     use tempfile::TempDir;
 
     use ruff_db::diagnostic::DisplayDiagnosticConfig;
     use ruff_db::diagnostic::render::{ConciseRenderer, Renderer};
     use ruff_linter::UnresolvedRuleSelector;
-    use ruff_linter::message::RenderContext;
     use ruff_linter::registry::Rule;
     use ruff_linter::settings::flags;
     use ruff_linter::settings::types::UnsafeFixes;
@@ -253,7 +260,75 @@ mod test {
 
     use crate::args::ConfigArguments;
 
-    use super::check;
+    use super::{CheckDatabase, check};
+    use ruff_db::files::system_path_to_file;
+    use ruff_db::system::SystemPath;
+
+    #[test]
+    fn watch_pass_reuses_file_identity_and_refreshes_contents() -> Result<()> {
+        let dir = TempDir::new()?;
+        let module = dir.path().join("a.py");
+        let stub = dir.path().join("b.pyi");
+        fs::write(&module, "first_missing_name()\n")?;
+        fs::write(&stub, "x: MissingType\n")?;
+
+        let overrides = ConfigArguments::default();
+        let root = RootProject {
+            strategy: PyprojectDiscoveryStrategy::Fixed,
+            project: Project::resolve(Configuration::default(), dir.path(), &overrides)?,
+        };
+        let run = |db: &CheckDatabase| {
+            check(
+                db,
+                &[dir.path().to_owned()],
+                &root,
+                &overrides,
+                flags::Cache::Disabled,
+                flags::Noqa::Enabled,
+                flags::FixMode::Generate,
+                UnsafeFixes::Disabled,
+            )
+        };
+
+        let mut db = CheckDatabase::new();
+        let initial = run(&db)?;
+        let module_file = system_path_to_file(&db, SystemPath::from_std_path(&module).unwrap())?;
+        let stub_file = system_path_to_file(&db, SystemPath::from_std_path(&stub).unwrap())?;
+        assert_eq!(initial.inner.len(), 2);
+        assert_eq!(
+            initial.inner[0].expect_primary_span().expect_ty_file(),
+            module_file
+        );
+        assert_eq!(
+            initial.inner[1].expect_primary_span().expect_ty_file(),
+            stub_file
+        );
+
+        // Simulate a watch event for a save that preserves the timestamp.
+        let modified = fs::metadata(&module)?.modified()?;
+        fs::write(&module, "\nsecond_missing_name()\n")?;
+        fs::File::options()
+            .write(true)
+            .open(&module)?
+            .set_modified(modified)?;
+        fs::remove_file(stub)?;
+        db.refresh();
+
+        let next = run(&db)?;
+        assert_eq!(next.inner.len(), 1);
+        assert_eq!(
+            next.inner[0].expect_primary_span().expect_ty_file(),
+            module_file
+        );
+        assert!(!stub_file.exists(&db));
+        let config = DisplayDiagnosticConfig::new("ruff");
+        let rendered = ConciseRenderer::new(&db, &config)
+            .display(&next.inner)
+            .to_string();
+        assert!(rendered.contains("a.py:2:1"), "{rendered}");
+        assert!(rendered.contains("second_missing_name"), "{rendered}");
+        Ok(())
+    }
 
     /// We check that regular python files, pyproject.toml and jupyter notebooks all handle io
     /// errors gracefully
@@ -294,7 +369,9 @@ mod test {
         };
 
         // Run
+        let db = CheckDatabase::new();
         let diagnostics = check(
+            &db,
             &[tempdir.path().to_path_buf()],
             &root_project,
             &overrides,
@@ -306,7 +383,7 @@ mod test {
         .unwrap();
 
         let config = DisplayDiagnosticConfig::new("ruff").hide_severity(true);
-        let messages = ConciseRenderer::new(&RenderContext::new(&FxHashMap::default()), &config)
+        let messages = ConciseRenderer::new(&db, &config)
             .display(&diagnostics.inner)
             .to_string();
 

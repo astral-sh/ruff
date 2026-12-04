@@ -193,7 +193,7 @@ mod tests {
                 // The choice of rule here is arbitrary.
                 let mut diagnostic = MissingNewlineAtEndOfFile.into_diagnostic(
                     edit.range(),
-                    &SourceFileBuilder::new(filename, source).finish(),
+                    SourceFileBuilder::new(filename, source).finish(),
                 );
                 diagnostic.set_fix(Fix::safe_edit(edit));
                 diagnostic

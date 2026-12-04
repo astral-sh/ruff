@@ -1,6 +1,6 @@
 use crate::diagnostic::{
     Diagnostic, DisplayDiagnosticConfig,
-    render::{FileResolver, Renderer},
+    render::{RenderContext, Renderer},
 };
 
 /// Generate violations in Pylint format.
@@ -13,13 +13,16 @@ use crate::diagnostic::{
 ///
 /// See: [Flake8 documentation](https://flake8.pycqa.org/en/latest/internal/formatters.html#pylint-formatter)
 pub struct PylintRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 }
 
 impl<'a> PylintRenderer<'a> {
-    pub fn new(resolver: &'a dyn FileResolver, config: &'a DisplayDiagnosticConfig) -> Self {
-        Self { resolver, config }
+    pub fn new(context: impl Into<RenderContext<'a>>, config: &'a DisplayDiagnosticConfig) -> Self {
+        Self {
+            context: context.into(),
+            config,
+        }
     }
 }
 
@@ -31,15 +34,15 @@ impl Renderer for PylintRenderer<'_> {
 
                 let row = span
                     .range()
-                    .filter(|_| !self.resolver.is_notebook(file))
+                    .filter(|_| !self.context.is_notebook(file))
                     .map(|range| {
-                        file.diagnostic_source(self.resolver)
+                        file.diagnostic_source(self.context)
                             .as_source_code()
                             .line_column(range.start())
                             .line
                     });
 
-                (file.relative_path(self.resolver).to_string_lossy(), row)
+                (file.relative_path(self.context).to_string_lossy(), row)
             });
 
             let code = if self.config.preview && !self.config.prefer_rule_codes {

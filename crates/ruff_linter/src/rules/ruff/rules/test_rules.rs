@@ -523,7 +523,7 @@ impl Violation for PanicyTestRule {
 impl TestRule for PanicyTestRule {
     fn diagnostic(_locator: &Locator, _comment_ranges: &CommentRanges, context: &LintContext) {
         assert!(
-            !context.source_file().name().ends_with("panic.py"),
+            !context.path().to_string_lossy().ends_with("panic.py"),
             "This is a fake panic for testing."
         );
     }

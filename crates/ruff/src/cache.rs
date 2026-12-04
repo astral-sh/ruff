@@ -604,6 +604,7 @@ mod tests {
 
         let mut paths = Vec::new();
         let mut paths_with_diagnostics = Vec::new();
+        let db = crate::db::CheckDatabase::new();
         let mut expected_diagnostics = Diagnostics::default();
         for entry in fs::read_dir(&package_root).unwrap() {
             let entry = entry.unwrap();
@@ -628,6 +629,7 @@ mod tests {
                 }
 
                 let mut diagnostics = lint_path(
+                    &db,
                     &path,
                     Some(PackageRoot::root(&package_root)),
                     &FxHashMap::default(),
@@ -679,6 +681,7 @@ mod tests {
         let mut got_diagnostics = Diagnostics::default();
         for path in paths {
             got_diagnostics += lint_path(
+                &db,
                 &path,
                 Some(PackageRoot::root(&package_root)),
                 &FxHashMap::default(),
@@ -1125,6 +1128,7 @@ mod tests {
     }
 
     struct TestCache {
+        db: crate::db::CheckDatabase,
         package_root: PathBuf,
         project: Project,
     }
@@ -1147,6 +1151,7 @@ mod tests {
 
             let project = test_project(&package_root, cache_dir, "F822");
             Self {
+                db: crate::db::CheckDatabase::new(),
                 package_root,
                 project,
             }
@@ -1175,6 +1180,7 @@ mod tests {
             cache: &Cache,
         ) -> Result<Diagnostics, anyhow::Error> {
             lint_path(
+                &self.db,
                 &self.package_root.join(path),
                 Some(PackageRoot::root(&self.package_root)),
                 &FxHashMap::default(),

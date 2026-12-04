@@ -1,7 +1,7 @@
 #![cfg_attr(target_family = "wasm", allow(dead_code))]
 
 use std::borrow::Cow;
-use std::fs::File;
+use std::fs::File as FsFile;
 use std::io;
 use std::io::Write;
 use std::ops::{Add, AddAssign};
@@ -10,18 +10,22 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use colored::Colorize;
 use log::{debug, warn};
+use ruff_db::Db;
 use ruff_db::diagnostic::Diagnostic;
+use ruff_db::files::{File, system_path_to_file};
+use ruff_db::source::{SourceText, SourceTextError, is_notebook, source_text};
+use ruff_db::system::SystemPath;
 use ruff_linter::codes::Rule;
 use ruff_linter::linter::{FixTable, FixerResult, LinterResult, ParseSource, lint_fix, lint_only};
 use ruff_linter::package::PackageRoot;
 use ruff_linter::packaging::detect_package_root;
 use ruff_linter::settings::types::UnsafeFixes;
 use ruff_linter::settings::{LinterSettings, flags};
-use ruff_linter::source_kind::{SourceError, SourceKind, SourceKindDiff};
+use ruff_linter::source_kind::{LintInput, SourceError, SourceKind, SourceKindDiff};
 use ruff_linter::toml::{TomlFixerResult, lint_fix_toml, lint_toml};
 use ruff_linter::{IOError, Violation, fs};
 use ruff_notebook::{NotebookError, NotebookIndex};
-use ruff_python_ast::{SourceType, TomlSourceType};
+use ruff_python_ast::{PySourceType, SourceType, TomlSourceType};
 use ruff_source_file::SourceFileBuilder;
 use ruff_text_size::TextRange;
 use ruff_workspace::resolver::Project;
@@ -181,9 +185,48 @@ impl AddAssign for FixMap {
     }
 }
 
+enum LintSource {
+    File(File, SourceText),
+    Owned(SourceKind),
+}
+
+impl LintSource {
+    fn load(
+        db: &dyn Db,
+        path: &Path,
+        source_type: PySourceType,
+        fix_mode: flags::FixMode,
+    ) -> Result<Option<Self>, SourceError> {
+        // Fixes need snapshots of the transformed text. Use Ruff's notebook
+        // loader for language detection, extension overrides and detailed errors.
+        if matches!(fix_mode, flags::FixMode::Generate)
+            && source_type != PySourceType::Ipynb
+            && let Some(system_path) = SystemPath::from_std_path(path)
+            && let Ok(file) = system_path_to_file(db, system_path)
+            && file.path(db).as_str() == system_path.as_str()
+            && !is_notebook(db, file)
+        {
+            let text = source_text(db, file);
+            if let Some(SourceTextError::FailedToReadFile(message)) = text.read_error() {
+                return Err(io::Error::other(message.clone()).into());
+            }
+            return Ok(Some(Self::File(file, text)));
+        }
+        Ok(SourceKind::from_path(path, SourceType::Python(source_type))?.map(Self::Owned))
+    }
+
+    fn input(&self) -> LintInput<'_> {
+        match self {
+            Self::File(file, text) => LintInput::File(*file, text),
+            Self::Owned(source) => source.into(),
+        }
+    }
+}
+
 /// Lint the source code at the given `Path`.
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn lint_path(
+    db: &dyn Db,
     path: &Path,
     package: Option<PackageRoot<'_>>,
     package_roots: &FxHashMap<&Path, Option<PackageRoot<'_>>>,
@@ -245,7 +288,7 @@ pub(crate) fn lint_path(
                     if !fixed.is_empty() {
                         match fix_mode {
                             flags::FixMode::Apply => {
-                                File::create(path)?.write_all(transformed.as_bytes())?;
+                                FsFile::create(path)?.write_all(transformed.as_bytes())?;
                             }
                             flags::FixMode::Diff => {
                                 write!(
@@ -283,11 +326,8 @@ pub(crate) fn lint_path(
     };
 
     // Extract the sources from the file.
-    let source_kind = match SourceKind::from_path(path, SourceType::Python(source_type)) {
-        Ok(Some(source_kind)) => match source_kind {
-            SourceKind::Markdown(_) => return Ok(Diagnostics::default()), // skip linting markdown
-            _ => source_kind,
-        },
+    let source = match LintSource::load(db, path, source_type, fix_mode) {
+        Ok(Some(source)) => source,
         Ok(None) => return Ok(Diagnostics::default()),
         Err(err) => {
             return Ok(Diagnostics::from_source_error(&err, Some(path), settings));
@@ -300,7 +340,7 @@ pub(crate) fn lint_path(
         overrides.script_configuration(),
         Some(path),
         SourceType::Python(source_type),
-        source_kind.source_code(),
+        source.input().source_code(),
     ) {
         Ok(script) => script,
         Err(error) => {
@@ -318,70 +358,51 @@ pub(crate) fn lint_path(
         &script.settings(&project.settings).linter
     });
 
-    // Lint the file.
-    let (result, transformed, fixed) =
-        if matches!(fix_mode, flags::FixMode::Apply | flags::FixMode::Diff) {
-            if let Ok(FixerResult {
-                result,
-                transformed,
-                fixed,
-            }) = lint_fix(
-                path,
-                package,
-                noqa,
-                unsafe_fixes,
-                settings,
-                &source_kind,
-                source_type,
-            ) {
-                if !fixed.is_empty() {
-                    match fix_mode {
-                        flags::FixMode::Apply => transformed.write(&mut File::create(path)?)?,
-                        flags::FixMode::Diff => {
-                            write!(
-                                &mut io::stdout().lock(),
-                                "{}",
-                                source_kind.diff(&transformed, Some(path)).unwrap()
-                            )?;
-                        }
-                        flags::FixMode::Generate => {}
-                    }
+    let (result, transformed, fixed) = if let LintSource::Owned(source_kind) = &source
+        && matches!(fix_mode, flags::FixMode::Apply | flags::FixMode::Diff)
+        && let Ok(FixerResult {
+            result,
+            transformed,
+            fixed,
+        }) = lint_fix(
+            path,
+            package,
+            noqa,
+            unsafe_fixes,
+            settings,
+            source_kind,
+            source_type,
+        ) {
+        if !fixed.is_empty() {
+            match fix_mode {
+                flags::FixMode::Apply => transformed.write(&mut FsFile::create(path)?)?,
+                flags::FixMode::Diff => {
+                    write!(
+                        &mut io::stdout().lock(),
+                        "{}",
+                        source_kind.diff(&transformed, Some(path)).unwrap()
+                    )?;
                 }
-                let transformed = if let Cow::Owned(transformed) = transformed {
-                    transformed
-                } else {
-                    source_kind
-                };
-                (result, transformed, fixed)
-            } else {
-                // If we fail to fix, lint the original source code.
-                let result = lint_only(
-                    path,
-                    package,
-                    settings,
-                    noqa,
-                    &source_kind,
-                    source_type,
-                    ParseSource::None,
-                );
-                let transformed = source_kind;
-                let fixed = FixTable::default();
-                (result, transformed, fixed)
+                flags::FixMode::Generate => {}
             }
-        } else {
-            let result = lint_only(
-                path,
-                package,
-                settings,
-                noqa,
-                &source_kind,
-                source_type,
-                ParseSource::None,
-            );
-            let transformed = source_kind;
-            let fixed = FixTable::default();
-            (result, transformed, fixed)
+        }
+        let transformed = match transformed {
+            Cow::Owned(transformed) => LintSource::Owned(transformed),
+            Cow::Borrowed(_) => source,
         };
+        (result, transformed, fixed)
+    } else {
+        let result = lint_only(
+            path,
+            package,
+            settings,
+            noqa,
+            source.input(),
+            source_type,
+            ParseSource::None,
+        );
+        (result, source, FixTable::default())
+    };
 
     let diagnostics = result.diagnostics;
 
@@ -400,7 +421,8 @@ pub(crate) fn lint_path(
         cache.set_linted(relative_path.to_owned(), &key, linted);
     }
 
-    let notebook_indexes = if let SourceKind::IpyNotebook(notebook) = transformed {
+    let notebook_indexes = if let LintSource::Owned(SourceKind::IpyNotebook(notebook)) = transformed
+    {
         FxHashMap::from_iter([(path.to_string_lossy().to_string(), notebook.into_index())])
     } else {
         FxHashMap::default()

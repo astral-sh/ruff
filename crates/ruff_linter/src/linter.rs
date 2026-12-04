@@ -8,6 +8,7 @@ use itertools::Itertools;
 use ruff_python_parser::semantic_errors::SemanticSyntaxError;
 use rustc_hash::FxHashMap;
 
+use crate::source_kind::LintInput;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, SecondaryCode};
 use ruff_notebook::Notebook;
 use ruff_python_ast::{ModModule, PySourceType, PythonVersion};
@@ -118,7 +119,7 @@ pub struct FixerResult<'a> {
 
 /// Generate [`Diagnostic`]s from the source code contents at the given `Path`.
 #[expect(clippy::too_many_arguments)]
-pub fn check_path(
+pub fn check_path<'a>(
     path: &Path,
     package: Option<PackageRoot<'_>>,
     locator: &Locator,
@@ -127,14 +128,15 @@ pub fn check_path(
     directives: &Directives,
     settings: &LinterSettings,
     noqa: flags::Noqa,
-    source_kind: &SourceKind,
+    input: impl Into<LintInput<'a>>,
     source_type: PySourceType,
     parsed: &Parsed<ModModule>,
     target_version: TargetVersion,
     suppressions: &Suppressions,
 ) -> Vec<Diagnostic> {
+    let input = input.into();
     // Aggregate all diagnostics.
-    let mut context = LintContext::new(path, locator.contents(), settings);
+    let mut context = LintContext::new(path, locator.contents(), settings, input.file());
 
     // Aggregate all semantic syntax errors.
     let mut semantic_syntax_errors = vec![];
@@ -165,7 +167,7 @@ pub fn check_path(
             indexer,
             stylist,
             source_type,
-            source_kind.as_ipy_notebook().map(Notebook::cell_offsets),
+            input.notebook().map(Notebook::cell_offsets),
             &mut context,
         );
     }
@@ -192,8 +194,8 @@ pub fn check_path(
 
     // Run the AST-based rules only if there are no syntax errors.
     if parsed.has_valid_syntax() {
-        let cell_offsets = source_kind.as_ipy_notebook().map(Notebook::cell_offsets);
-        let notebook_index = source_kind.as_ipy_notebook().map(Notebook::index);
+        let cell_offsets = input.notebook().map(Notebook::cell_offsets);
+        let notebook_index = input.notebook().map(Notebook::index);
 
         semantic_syntax_errors.extend(check_ast(
             parsed,
@@ -430,21 +432,22 @@ pub fn add_suppressions_to_path(
 }
 
 /// Generate a [`Diagnostic`] for each diagnostic triggered by the given source code.
-pub fn lint_only(
+pub fn lint_only<'a>(
     path: &Path,
     package: Option<PackageRoot<'_>>,
     settings: &LinterSettings,
     noqa: flags::Noqa,
-    source_kind: &SourceKind,
+    input: impl Into<LintInput<'a>>,
     source_type: PySourceType,
     source: ParseSource,
 ) -> LinterResult {
+    let input = input.into();
     let target_version = settings.resolve_target_version(path);
 
-    let parsed = source.into_parsed(source_kind, source_type, target_version.parser_version());
+    let parsed = source.into_parsed(input, source_type, target_version.parser_version());
 
     // Map row and column locations to byte slices (lazily).
-    let locator = Locator::new(source_kind.source_code());
+    let locator = Locator::new(input.source_code());
 
     // Detect the current code style (lazily).
     let stylist = Stylist::from_tokens(parsed.tokens(), locator.contents());
@@ -474,7 +477,7 @@ pub fn lint_only(
         &directives,
         settings,
         noqa,
-        source_kind,
+        input,
         source_type,
         &parsed,
         target_version,
@@ -501,15 +504,15 @@ fn diagnostics_to_messages(
     parse_errors
         .iter()
         .map(|parse_error| {
-            Diagnostic::invalid_syntax(source_file.get().clone(), &parse_error.error, parse_error)
+            Diagnostic::invalid_syntax(source_file.span(), &parse_error.error, parse_error)
         })
         .chain(unsupported_syntax_errors.iter().map(|syntax_error| {
-            Diagnostic::invalid_syntax(source_file.get().clone(), syntax_error, syntax_error)
+            Diagnostic::invalid_syntax(source_file.span(), syntax_error, syntax_error)
         }))
         .chain(
             semantic_syntax_errors
                 .iter()
-                .map(|error| Diagnostic::invalid_syntax(source_file.get().clone(), error, error)),
+                .map(|error| Diagnostic::invalid_syntax(source_file.span(), error, error)),
         )
         .chain(diagnostics.into_iter().map(|mut diagnostic| {
             if let Some(range) = diagnostic.range() {
@@ -550,8 +553,11 @@ pub fn lint_fix<'a>(
     // Continuously fix until the source code stabilizes.
     loop {
         // Parse once.
-        let parsed =
-            parse_unchecked_source(&transformed, source_type, target_version.parser_version());
+        let parsed = parse_unchecked_source(
+            transformed.as_ref(),
+            source_type,
+            target_version.parser_version(),
+        );
 
         // Map row and column locations to byte slices (lazily).
         let locator = Locator::new(transformed.source_code());
@@ -584,7 +590,7 @@ pub fn lint_fix<'a>(
             &directives,
             settings,
             noqa,
-            &transformed,
+            transformed.as_ref(),
             source_type,
             &parsed,
             target_version,
@@ -741,12 +747,12 @@ impl ParseSource {
     /// necessary.
     fn into_parsed(
         self,
-        source_kind: &SourceKind,
+        input: LintInput<'_>,
         source_type: PySourceType,
         target_version: PythonVersion,
     ) -> Parsed<ModModule> {
         match self {
-            ParseSource::None => parse_unchecked_source(source_kind, source_type, target_version),
+            ParseSource::None => parse_unchecked_source(input, source_type, target_version),
             ParseSource::Precomputed(parsed) => parsed,
         }
     }
@@ -756,22 +762,23 @@ impl ParseSource {
 /// per-cell notebook parsing.
 ///
 /// Per-cell modules are merged so definitions remain visible across cells.
-pub fn parse_unchecked_source(
-    source_kind: &SourceKind,
+pub fn parse_unchecked_source<'a>(
+    input: impl Into<LintInput<'a>>,
     source_type: PySourceType,
     target_version: PythonVersion,
 ) -> Parsed<ModModule> {
+    let input = input.into();
     let options = ParseOptions::from(source_type).with_target_version(target_version);
     // SAFETY: Safe because `PySourceType` always parses to a `ModModule`. See
     // `ruff_python_parser::parse_unchecked_source`. We use `parse_unchecked` (and thus
     // have to unwrap) in order to pass the `PythonVersion` via `ParseOptions`.
-    match source_kind.as_ipy_notebook() {
+    match input.notebook() {
         Some(notebook) => ruff_python_parser::parse_cells_unchecked(
-            source_kind.source_code(),
+            input.source_code(),
             notebook.cell_offsets().content_ranges(),
             &options,
         ),
-        None => ruff_python_parser::parse_unchecked(source_kind.source_code(), options)
+        None => ruff_python_parser::parse_unchecked(input.source_code(), options)
             .try_into_module()
             .expect("PySourceType always parses into a module"),
     }
@@ -788,7 +795,7 @@ mod tests {
     use ruff_python_trivia::textwrap::dedent;
     use test_case::test_case;
 
-    use ruff_db::diagnostic::{Diagnostic, DummyFileResolver};
+    use ruff_db::diagnostic::{Diagnostic, RenderContext};
     use ruff_notebook::{Notebook, NotebookError};
 
     use crate::linter::{check_path, parse_unchecked_source};
@@ -987,8 +994,8 @@ mod tests {
             &suppressions,
         );
         diagnostics.sort_by(|a, b| {
-            a.rendering_sort_key(&DummyFileResolver)
-                .cmp(&b.rendering_sort_key(&DummyFileResolver))
+            a.rendering_sort_key(RenderContext::default())
+                .cmp(&b.rendering_sort_key(RenderContext::default()))
         });
         diagnostics
     }

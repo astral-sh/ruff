@@ -7,19 +7,22 @@ use ruff_text_size::Ranged;
 
 use crate::diagnostic::{ConciseMessage, Diagnostic, DisplayDiagnosticConfig};
 
-use super::{FileResolver, Renderer};
+use super::{RenderContext, Renderer};
 
 /// Print diagnostics in the JSON format expected by [reviewdog].
 ///
 /// [reviewdog]: https://github.com/reviewdog/reviewdog
 pub struct RdjsonRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 }
 
 impl<'a> RdjsonRenderer<'a> {
-    pub fn new(resolver: &'a dyn FileResolver, config: &'a DisplayDiagnosticConfig) -> Self {
-        Self { resolver, config }
+    pub fn new(context: impl Into<RenderContext<'a>>, config: &'a DisplayDiagnosticConfig) -> Self {
+        Self {
+            context: context.into(),
+            config,
+        }
     }
 }
 
@@ -30,7 +33,7 @@ impl Renderer for RdjsonRenderer<'_> {
             "{:#}",
             serde_json::json!(RdjsonDiagnostics::new(
                 diagnostics,
-                self.resolver,
+                self.context,
                 self.config
             ))
         )
@@ -38,7 +41,7 @@ impl Renderer for RdjsonRenderer<'_> {
 }
 
 struct ExpandedDiagnostics<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     diagnostics: &'a [Diagnostic],
     config: &'a DisplayDiagnosticConfig,
 }
@@ -51,7 +54,7 @@ impl Serialize for ExpandedDiagnostics<'_> {
         let mut s = serializer.serialize_seq(Some(self.diagnostics.len()))?;
 
         for diagnostic in self.diagnostics {
-            let value = diagnostic_to_rdjson(diagnostic, self.resolver, self.config);
+            let value = diagnostic_to_rdjson(diagnostic, self.context, self.config);
             s.serialize_element(&value)?;
         }
 
@@ -61,13 +64,13 @@ impl Serialize for ExpandedDiagnostics<'_> {
 
 fn diagnostic_to_rdjson<'a>(
     diagnostic: &'a Diagnostic,
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 ) -> RdjsonDiagnostic<'a> {
     let span = diagnostic.primary_span_ref();
     let source_file = span.map(|span| {
         let file = span.file();
-        (file.path(resolver), file.diagnostic_source(resolver))
+        (file.path(context), file.diagnostic_source(context))
     });
 
     let location = source_file.as_ref().map(|(path, source)| {
@@ -141,7 +144,7 @@ struct RdjsonDiagnostics<'a> {
 impl<'a> RdjsonDiagnostics<'a> {
     fn new(
         diagnostics: &'a [Diagnostic],
-        resolver: &'a dyn FileResolver,
+        context: RenderContext<'a>,
         config: &'a DisplayDiagnosticConfig,
     ) -> Self {
         Self {
@@ -152,7 +155,7 @@ impl<'a> RdjsonDiagnostics<'a> {
             severity: "WARNING",
             diagnostics: ExpandedDiagnostics {
                 diagnostics,
-                resolver,
+                context,
                 config,
             },
         }

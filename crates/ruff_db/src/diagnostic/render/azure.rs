@@ -4,19 +4,22 @@ use ruff_source_file::LineColumn;
 
 use crate::diagnostic::{Diagnostic, DisplayDiagnosticConfig, Severity};
 
-use super::{FileResolver, Renderer};
+use super::{RenderContext, Renderer};
 
 /// Print diagnostics in the [Azure Pipelines] format.
 ///
 /// [Azure Pipelines]: https://learn.microsoft.com/en-us/azure/devops/pipelines/scripts/logging-commands?view=azure-devops&tabs=bash#logissue-log-an-error-or-warning
 pub struct AzureRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 }
 
 impl<'a> AzureRenderer<'a> {
-    pub fn new(resolver: &'a dyn FileResolver, config: &'a DisplayDiagnosticConfig) -> Self {
-        Self { resolver, config }
+    pub fn new(context: impl Into<RenderContext<'a>>, config: &'a DisplayDiagnosticConfig) -> Self {
+        Self {
+            context: context.into(),
+            config,
+        }
     }
 }
 
@@ -29,16 +32,16 @@ impl Renderer for AzureRenderer<'_> {
             };
             write!(f, "##vso[task.logissue type={severity};")?;
             if let Some(span) = diag.primary_span_ref() {
-                let filename = span.file().path(self.resolver);
+                let filename = span.file().path(self.context);
                 write!(f, "sourcepath={};", escape_property(filename))?;
                 if let Some(range) = span.range() {
-                    let location = if self.resolver.notebook_index(span.file()).is_some() {
+                    let location = if self.context.notebook_index(span.file()).is_some() {
                         // We can't give a reasonable location for the structured formats,
                         // so we show one that's clearly a fallback
                         LineColumn::default()
                     } else {
                         span.file()
-                            .diagnostic_source(self.resolver)
+                            .diagnostic_source(self.context)
                             .as_source_code()
                             .line_column(range.start())
                     };

@@ -280,10 +280,10 @@ pub fn check_file(db: &dyn Db, file: ProgramFile<'_>) -> Result<Box<[Diagnostic]
 
     diagnostics.extend(check_types(db, file));
 
-    let resolver: &dyn ruff_db::Db = db;
+    let context = ruff_db::diagnostic::RenderContext::from(db as &dyn ruff_db::Db);
     diagnostics.sort_unstable_by(|a, b| {
-        a.rendering_sort_key(&resolver)
-            .cmp(&b.rendering_sort_key(&resolver))
+        a.rendering_sort_key(context)
+            .cmp(&b.rendering_sort_key(context))
     });
 
     Ok(diagnostics.into_boxed_slice())

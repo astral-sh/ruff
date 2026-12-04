@@ -10,7 +10,7 @@ use ruff_source_file::LineColumn;
 
 use crate::diagnostic::{
     Diagnostic, DisplayDiagnosticConfig, Severity,
-    render::{FileResolver, FmtAdapter, Renderer},
+    render::{FmtAdapter, RenderContext, Renderer},
 };
 
 /// Print diagnostics as a JUnit-style XML report.
@@ -20,13 +20,16 @@ use crate::diagnostic::{
 /// [`junit.xsd`]: https://github.com/junit-team/junit-framework/blob/2870b7d8fd5bf7c1efe489d3991d3ed3900e82bb/platform-tests/src/test/resources/jenkins-junit.xsd
 /// [version]: https://llg.cubic.org/docs/junit/
 pub struct JunitRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 }
 
 impl<'a> JunitRenderer<'a> {
-    pub fn new(resolver: &'a dyn FileResolver, config: &'a DisplayDiagnosticConfig) -> Self {
-        Self { resolver, config }
+    pub fn new(context: impl Into<RenderContext<'a>>, config: &'a DisplayDiagnosticConfig) -> Self {
+        Self {
+            context: context.into(),
+            config,
+        }
     }
 
     fn write_report(
@@ -50,7 +53,7 @@ impl<'a> JunitRenderer<'a> {
                     self.write_suite(writer, program, &package, &[])?;
                 } else {
                     for (filename, diagnostics) in
-                        group_diagnostics_by_filename(diagnostics, self.resolver)
+                        group_diagnostics_by_filename(diagnostics, self.context)
                     {
                         self.write_suite(writer, filename, &package, &diagnostics)?;
                     }
@@ -200,22 +203,22 @@ struct DiagnosticWithLocation<'a> {
 
 fn group_diagnostics_by_filename<'a>(
     diagnostics: &'a [Diagnostic],
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
 ) -> BTreeMap<&'a str, Vec<DiagnosticWithLocation<'a>>> {
     let mut grouped_diagnostics = BTreeMap::default();
     for diagnostic in diagnostics {
         let (filename, start_location) = diagnostic.primary_span_ref().map_or_default(|span| {
             let file = span.file();
-            let start_location =
-                span.range()
-                    .filter(|_| !resolver.is_notebook(file))
-                    .map(|range| {
-                        file.diagnostic_source(resolver)
-                            .as_source_code()
-                            .line_column(range.start())
-                    });
+            let start_location = span
+                .range()
+                .filter(|_| !context.is_notebook(file))
+                .map(|range| {
+                    file.diagnostic_source(context)
+                        .as_source_code()
+                        .line_column(range.start())
+                });
 
-            (span.file().path(resolver), start_location)
+            (span.file().path(context), start_location)
         });
 
         grouped_diagnostics

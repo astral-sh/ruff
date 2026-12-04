@@ -10,7 +10,7 @@ use itertools::Itertools;
 use rustc_hash::FxHashMap;
 
 use ruff_db::diagnostic::render::{FullRenderer, Renderer};
-use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig, DummyFileResolver, Span};
+use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig, RenderContext, Span};
 use ruff_notebook::Notebook;
 #[cfg(test)]
 use ruff_notebook::NotebookError;
@@ -24,15 +24,16 @@ use ruff_source_file::SourceFileBuilder;
 use crate::codes::Rule;
 use crate::fix::{FixResult, fix_file};
 use crate::linter::check_path;
-use crate::message::RenderContext;
+use crate::message::render_context;
 use crate::package::PackageRoot;
 use crate::packaging::detect_package_root;
 use crate::settings::types::UnsafeFixes;
 use crate::settings::{LinterSettings, flags};
-use crate::source_kind::SourceKind;
+use crate::source_kind::{LintInput, SourceKind};
 use crate::suppression::Suppressions;
 use crate::{Applicability, FixAvailability};
 use crate::{Locator, directives};
+use ruff_db::{Db, files::File, source::source_text};
 
 /// Represents the difference between two diagnostic runs.
 #[cfg(test)]
@@ -246,14 +247,33 @@ pub fn test_contents<'a>(
     path: &Path,
     settings: &LinterSettings,
 ) -> (Vec<Diagnostic>, Cow<'a, SourceKind>) {
+    let (diagnostics, transformed) =
+        test_contents_impl(source_kind.into(), path, settings, RenderContext::default());
+    (
+        diagnostics,
+        transformed.map_or(Cow::Borrowed(source_kind), Cow::Owned),
+    )
+}
+
+/// Run the same fix validation as [`test_contents`], retaining file identities
+/// on the diagnostics from the original source.
+pub fn test_file(db: &dyn Db, file: File, settings: &LinterSettings) -> Vec<Diagnostic> {
+    let source = source_text(db, file);
+    let path = Path::new(file.path(db).as_str());
+    test_contents_impl(LintInput::File(file, &source), path, settings, db.into()).0
+}
+
+fn test_contents_impl(
+    input: LintInput<'_>,
+    path: &Path,
+    settings: &LinterSettings,
+    context: RenderContext<'_>,
+) -> (Vec<Diagnostic>, Option<SourceKind>) {
     let source_type = PySourceType::from(path);
     let target_version = settings.resolve_target_version(path);
-    let parsed = crate::linter::parse_unchecked_source(
-        source_kind,
-        source_type,
-        target_version.parser_version(),
-    );
-    let locator = Locator::new(source_kind.source_code());
+    let parsed =
+        crate::linter::parse_unchecked_source(input, source_type, target_version.parser_version());
+    let locator = Locator::new(input.source_code());
     let stylist = Stylist::from_tokens(parsed.tokens(), locator.contents());
     let indexer = Indexer::from_tokens(parsed.tokens(), locator.contents());
     let directives = directives::extract_directives(
@@ -275,7 +295,7 @@ pub fn test_contents<'a>(
         &directives,
         settings,
         flags::Noqa::Enabled,
-        source_kind,
+        input,
         source_type,
         &parsed,
         target_version,
@@ -287,24 +307,29 @@ pub fn test_contents<'a>(
     // Detect fixes that don't converge after multiple iterations.
     let mut iterations = 0;
 
-    let mut transformed = Cow::Borrowed(source_kind);
+    let mut transformed = None;
 
     if messages.iter().any(|message| message.fix().is_some()) {
         let mut messages = messages.clone();
 
-        while let Some(FixResult {
-            code: fixed_contents,
-            source_map,
-            ..
-        }) = fix_file(
-            &messages,
-            &Locator::new(transformed.source_code()),
-            UnsafeFixes::Enabled,
-        ) {
+        loop {
+            let current = transformed.as_ref().map_or(input, LintInput::Standalone);
+            let Some(FixResult {
+                code: fixed_contents,
+                source_map,
+                ..
+            }) = fix_file(
+                &messages,
+                &Locator::new(current.source_code()),
+                UnsafeFixes::Enabled,
+            )
+            else {
+                break;
+            };
             if iterations < max_iterations() {
                 iterations += 1;
             } else {
-                let output = print_diagnostics(messages, path, &transformed);
+                let output = print_diagnostics(context, messages, path, current);
 
                 panic!(
                     "Failed to converge after {} iterations. This likely \
@@ -314,14 +339,18 @@ pub fn test_contents<'a>(
                 );
             }
 
-            transformed = Cow::Owned(transformed.updated(fixed_contents, &source_map));
+            let current = LintInput::Standalone(transformed.insert(current.updated(
+                fixed_contents,
+                &source_map,
+                source_type,
+            )));
 
             let parsed = crate::linter::parse_unchecked_source(
-                &transformed,
+                current,
                 source_type,
                 target_version.parser_version(),
             );
-            let locator = Locator::new(transformed.source_code());
+            let locator = Locator::new(current.source_code());
             let stylist = Stylist::from_tokens(parsed.tokens(), locator.contents());
             let indexer = Indexer::from_tokens(parsed.tokens(), locator.contents());
             let directives = directives::extract_directives(
@@ -342,7 +371,7 @@ pub fn test_contents<'a>(
                 &directives,
                 settings,
                 flags::Noqa::Enabled,
-                &transformed,
+                current,
                 source_type,
                 &parsed,
                 target_version,
@@ -351,8 +380,8 @@ pub fn test_contents<'a>(
 
             if parsed.has_invalid_syntax() && !source_has_errors {
                 // Previous fix introduced a syntax error, abort
-                let fixes = print_diagnostics(messages, path, source_kind);
-                let syntax_errors = print_syntax_errors(parsed.errors(), path, &transformed);
+                let fixes = print_diagnostics(context, messages, path, input);
+                let syntax_errors = print_syntax_errors(parsed.errors(), path, current);
 
                 panic!(
                     "Fixed source has a syntax error where the source document does not. This is a bug in one of the generated fixes:
@@ -361,7 +390,7 @@ Last generated fixes:
 {fixes}
 Source with applied fixes:
 {}",
-                    transformed.source_code()
+                    current.source_code()
                 );
             }
 
@@ -369,11 +398,16 @@ Source with applied fixes:
         }
     }
 
-    let source_code = SourceFileBuilder::new(
-        path.file_name().unwrap().to_string_lossy().as_ref(),
-        source_kind.source_code(),
-    )
-    .finish();
+    let span = match input.file() {
+        Some(file) => Span::from(file),
+        None => Span::from(
+            SourceFileBuilder::new(
+                path.file_name().unwrap().to_string_lossy().as_ref(),
+                input.source_code(),
+            )
+            .finish(),
+        ),
+    };
 
     let messages = messages
         .into_iter()
@@ -426,16 +460,19 @@ Either ensure you always emit a fix or change `Violation::FIX_AVAILABILITY` to e
             if let Some(range) = diagnostic.range() {
                 diagnostic.set_noqa_offset(directives.noqa_line_for.resolve(range.start()));
             }
+            if input.file().is_some() {
+                return diagnostic;
+            }
             // This part actually is necessary to avoid long relative paths in snapshots.
             for annotation in diagnostic.annotations_mut() {
                 if let Some(range) = annotation.get_span().range() {
-                    annotation.set_span(Span::from(source_code.clone()).with_range(range));
+                    annotation.set_span(span.clone().with_range(range));
                 }
             }
             for sub in diagnostic.sub_diagnostics_mut() {
                 for annotation in sub.annotations_mut() {
                     if let Some(range) = annotation.get_span().range() {
-                        annotation.set_span(Span::from(source_code.clone()).with_range(range));
+                        annotation.set_span(span.clone().with_range(range));
                     }
                 }
             }
@@ -443,17 +480,17 @@ Either ensure you always emit a fix or change `Violation::FIX_AVAILABILITY` to e
             diagnostic
         })
         .chain(parsed.errors().iter().map(|parse_error| {
-            Diagnostic::invalid_syntax(source_code.clone(), &parse_error.error, parse_error)
+            Diagnostic::invalid_syntax(span.clone(), &parse_error.error, parse_error)
         }))
         .sorted_by(|a, b| {
-            a.rendering_sort_key(&DummyFileResolver)
-                .cmp(&b.rendering_sort_key(&DummyFileResolver))
+            a.rendering_sort_key(context)
+                .cmp(&b.rendering_sort_key(context))
         })
         .collect();
     (messages, transformed)
 }
 
-fn print_syntax_errors(errors: &[ParseError], path: &Path, source: &SourceKind) -> String {
+fn print_syntax_errors(errors: &[ParseError], path: &Path, source: LintInput<'_>) -> String {
     let filename = path.file_name().unwrap().to_string_lossy();
     let source_file = SourceFileBuilder::new(filename.as_ref(), source.source_code()).finish();
 
@@ -464,7 +501,7 @@ fn print_syntax_errors(errors: &[ParseError], path: &Path, source: &SourceKind) 
         })
         .collect();
 
-    if let Some(notebook) = source.as_ipy_notebook() {
+    if let Some(notebook) = source.notebook() {
         print_jupyter_messages(&messages, path, notebook)
     } else {
         print_messages(&messages)
@@ -472,14 +509,31 @@ fn print_syntax_errors(errors: &[ParseError], path: &Path, source: &SourceKind) 
 }
 
 /// Print the lint diagnostics in `diagnostics`.
-fn print_diagnostics(mut diagnostics: Vec<Diagnostic>, path: &Path, source: &SourceKind) -> String {
+fn print_diagnostics(
+    context: RenderContext<'_>,
+    mut diagnostics: Vec<Diagnostic>,
+    path: &Path,
+    source: LintInput<'_>,
+) -> String {
     diagnostics.retain(|msg| !msg.is_invalid_syntax());
 
-    if let Some(notebook) = source.as_ipy_notebook() {
-        print_jupyter_messages(&diagnostics, path, notebook)
-    } else {
-        print_messages(&diagnostics)
+    let mut indexes = FxHashMap::default();
+    if let Some(notebook) = source.notebook() {
+        indexes.insert(
+            path.to_string_lossy().into_owned(),
+            notebook.index().clone(),
+        );
     }
+    FullRenderer::new(context.with_notebook_indexes(&indexes), &display_config())
+        .display(&diagnostics)
+        .to_string()
+}
+
+fn display_config() -> DisplayDiagnosticConfig {
+    DisplayDiagnosticConfig::new("ruff")
+        .hide_severity(true)
+        .with_show_fix_status(true)
+        .with_fix_applicability(Applicability::DisplayOnly)
 }
 
 pub(crate) fn print_jupyter_messages(
@@ -487,13 +541,10 @@ pub(crate) fn print_jupyter_messages(
     path: &Path,
     notebook: &Notebook,
 ) -> String {
-    let config = DisplayDiagnosticConfig::new("ruff")
-        .hide_severity(true)
-        .with_show_fix_status(true)
-        .with_fix_applicability(Applicability::DisplayOnly);
+    let config = display_config();
 
     FullRenderer::new(
-        &RenderContext::new(&FxHashMap::from_iter([(
+        render_context(&FxHashMap::from_iter([(
             path.file_name().unwrap().to_string_lossy().to_string(),
             notebook.index().clone(),
         )])),
@@ -504,12 +555,9 @@ pub(crate) fn print_jupyter_messages(
 }
 
 pub(crate) fn print_messages(diagnostics: &[Diagnostic]) -> String {
-    let config = DisplayDiagnosticConfig::new("ruff")
-        .hide_severity(true)
-        .with_show_fix_status(true)
-        .with_fix_applicability(Applicability::DisplayOnly);
+    let config = display_config();
 
-    FullRenderer::new(&RenderContext::new(&FxHashMap::default()), &config)
+    FullRenderer::new(render_context(&FxHashMap::default()), &config)
         .display(diagnostics)
         .to_string()
 }

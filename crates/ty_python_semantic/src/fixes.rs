@@ -291,8 +291,7 @@ fn create_fix_introduced_syntax_error_diagnostic(
 
     diag.info(format_args!(
         "Introduced syntax errors:\n\n{}",
-        FullRenderer::new(&file_db, &DisplayDiagnosticConfig::new("ty"))
-            .display(&parse_diagnostics)
+        FullRenderer::new(file_db, &DisplayDiagnosticConfig::new("ty")).display(&parse_diagnostics)
     ));
 
     diag

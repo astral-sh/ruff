@@ -1689,16 +1689,16 @@ impl OutputFormat {
         config: &'a DisplayDiagnosticConfig,
         diagnostics: &'a [Diagnostic],
     ) -> impl Display + use<'a> {
-        let resolver: &dyn ruff_db::Db = db;
+        let context = ruff_db::diagnostic::RenderContext::from(db as &dyn ruff_db::Db);
         fmt::from_fn(move |f| match self {
-            Self::Full => FullRenderer::new(&resolver, config).render(f, diagnostics),
-            Self::Concise => ConciseRenderer::new(&resolver, config).render(f, diagnostics),
-            Self::Gitlab => GitlabRenderer::new(&resolver, config).render(f, diagnostics),
-            Self::Github => GithubRenderer::new(&resolver, config).render(f, diagnostics),
+            Self::Full => FullRenderer::new(context, config).render(f, diagnostics),
+            Self::Concise => ConciseRenderer::new(context, config).render(f, diagnostics),
+            Self::Gitlab => GitlabRenderer::new(context, config).render(f, diagnostics),
+            Self::Github => GithubRenderer::new(context, config).render(f, diagnostics),
             #[cfg(feature = "junit")]
-            Self::Junit => JunitRenderer::new(&resolver, config).render(f, diagnostics),
+            Self::Junit => JunitRenderer::new(context, config).render(f, diagnostics),
             Self::Sarif => SarifRenderer::new(
-                &resolver,
+                context,
                 config,
                 db.lint_registry().rule_metadata(),
                 ruff_db::program_version().unwrap_or("Unknown"),

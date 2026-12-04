@@ -3,20 +3,23 @@ use std::fmt::{self, Display, Write};
 use ruff_text_size::TextRange;
 
 use crate::diagnostic::{
-    Annotation, Diagnostic, DisplayDiagnosticConfig, FileResolver, Severity, SubDiagnosticSeverity,
-    UnifiedFile,
+    Annotation, Diagnostic, DisplayDiagnosticConfig, RenderContext, Severity,
+    SubDiagnosticSeverity, UnifiedFile,
 };
 
 use super::Renderer;
 
 pub struct GithubRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 }
 
 impl<'a> GithubRenderer<'a> {
-    pub fn new(resolver: &'a dyn FileResolver, config: &'a DisplayDiagnosticConfig) -> Self {
-        Self { resolver, config }
+    pub fn new(context: impl Into<RenderContext<'a>>, config: &'a DisplayDiagnosticConfig) -> Self {
+        Self {
+            context: context.into(),
+            config,
+        }
     }
 }
 
@@ -43,14 +46,14 @@ impl Renderer for GithubRenderer<'_> {
 
             if let Some(span) = diagnostic.primary_span_ref() {
                 let file = span.file();
-                write!(f, ",file={}", escape_property(file.path(self.resolver)))?;
+                write!(f, ",file={}", escape_property(file.path(self.context)))?;
 
-                let (start_location, end_location) = if self.resolver.is_notebook(file) {
+                let (start_location, end_location) = if self.context.is_notebook(file) {
                     // We can't give a reasonable location for the structured formats,
                     // so we show one that's clearly a fallback
                     None
                 } else {
-                    let diagnostic_source = file.diagnostic_source(self.resolver);
+                    let diagnostic_source = file.diagnostic_source(self.context);
                     let source_code = diagnostic_source.as_source_code();
 
                     span.range().map(|range| {
@@ -86,7 +89,7 @@ impl Renderer for GithubRenderer<'_> {
                 write!(
                     f,
                     "{path}:{row}:{column}: ",
-                    path = escape_message(file.relative_path(self.resolver).display()),
+                    path = escape_message(file.relative_path(self.context).display()),
                     row = start_location.line,
                     column = start_location.column,
                 )?;
@@ -106,7 +109,7 @@ impl Renderer for GithubRenderer<'_> {
             // sub-diagnostics. Note that lines within a single diagnostic must be separated by
             // URL-encoded newlines (`%0A`) to render properly in GitHub annotations.
             for annotation in diagnostic.secondary_annotations().filter_map(|annotation| {
-                GithubAnnotation::from_annotation(annotation, self.resolver)
+                GithubAnnotation::from_annotation(annotation, self.context)
             }) {
                 write!(f, "%0A{}", escape_message(annotation))?;
             }
@@ -124,13 +127,13 @@ impl Renderer for GithubRenderer<'_> {
                     && let file = span.file()
                     && let Some(range) = span.range()
                 {
-                    let diagnostic_source = file.diagnostic_source(self.resolver);
+                    let diagnostic_source = file.diagnostic_source(self.context);
                     let source_code = diagnostic_source.as_source_code();
                     let start_location = source_code.line_column(range.start());
                     write!(
                         f,
                         "%0A  {path}:{row}:{column}: {severity}: {message}",
-                        path = escape_message(file.relative_path(self.resolver).display()),
+                        path = escape_message(file.relative_path(self.context).display()),
                         row = start_location.line,
                         column = start_location.column,
                     )?;
@@ -141,7 +144,7 @@ impl Renderer for GithubRenderer<'_> {
                 for annotation in subdiagnostic
                     .secondary_annotations()
                     .filter_map(|annotation| {
-                        GithubAnnotation::from_annotation(annotation, self.resolver)
+                        GithubAnnotation::from_annotation(annotation, self.context)
                     })
                 {
                     write!(f, "%0A  {}", escape_message(annotation))?;
@@ -159,30 +162,30 @@ struct GithubAnnotation<'a> {
     message: &'a str,
     range: TextRange,
     file: &'a UnifiedFile,
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
 }
 
 impl<'a> GithubAnnotation<'a> {
-    fn from_annotation(annotation: &'a Annotation, resolver: &'a dyn FileResolver) -> Option<Self> {
+    fn from_annotation(annotation: &'a Annotation, context: RenderContext<'a>) -> Option<Self> {
         let span = annotation.get_span();
         Some(Self {
             message: annotation.get_message()?,
             range: span.range()?,
             file: span.file(),
-            resolver,
+            context,
         })
     }
 }
 
 impl Display for GithubAnnotation<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let diagnostic_source = self.file.diagnostic_source(self.resolver);
+        let diagnostic_source = self.file.diagnostic_source(self.context);
         let source_code = diagnostic_source.as_source_code();
         let start_location = source_code.line_column(self.range.start());
         write!(
             f,
             "  {path}:{row}:{column}:",
-            path = self.file.relative_path(self.resolver).display(),
+            path = self.file.relative_path(self.context).display(),
             row = start_location.line,
             column = start_location.column,
         )?;

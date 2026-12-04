@@ -185,8 +185,7 @@ pub struct CollectReporter(std::sync::Mutex<Vec<Diagnostic>>);
 
 impl CollectReporter {
     pub fn into_sorted(self, db: &dyn Db) -> Vec<Diagnostic> {
-        let resolver: &dyn ruff_db::Db = db;
-        ruff_db::diagnostic::sort_project_diagnostics(self.0.into_inner().unwrap(), &resolver)
+        ruff_db::diagnostic::sort_project_diagnostics(self.0.into_inner().unwrap(), db)
     }
 }
 

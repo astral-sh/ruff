@@ -828,7 +828,7 @@ x = 1 \
             // The choice of rule here is arbitrary.
             let mut diagnostic = MissingNewlineAtEndOfFile.into_diagnostic(
                 TextRange::default(),
-                &SourceFileBuilder::new("<filename>", "<code>").finish(),
+                SourceFileBuilder::new("<filename>", "<code>").finish(),
             );
             diagnostic.set_fix(Fix::safe_edits(
                 iter.next().ok_or(anyhow!("expected edits nonempty"))?,

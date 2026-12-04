@@ -11,7 +11,7 @@ mod tests {
 
     use anyhow::Result;
     use regex::Regex;
-    use ruff_db::diagnostic::{Diagnostic, DummyFileResolver};
+    use ruff_db::diagnostic::{Diagnostic, RenderContext};
     use ruff_python_parser::ParseOptions;
     use rustc_hash::FxHashMap;
     use test_case::test_case;
@@ -1026,8 +1026,8 @@ mod tests {
             &suppressions,
         );
         messages.sort_by(|a, b| {
-            a.rendering_sort_key(&DummyFileResolver)
-                .cmp(&b.rendering_sort_key(&DummyFileResolver))
+            a.rendering_sort_key(RenderContext::default())
+                .cmp(&b.rendering_sort_key(RenderContext::default()))
         });
         let actual = messages
             .iter()

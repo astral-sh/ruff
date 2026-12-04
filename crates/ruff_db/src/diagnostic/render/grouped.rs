@@ -9,16 +9,19 @@ use ruff_source_file::{LineColumn, OneIndexed};
 
 use crate::diagnostic::render::Renderer;
 use crate::diagnostic::stylesheet::{DiagnosticStylesheet, fmt_styled};
-use crate::diagnostic::{Diagnostic, DisplayDiagnosticConfig, FileResolver};
+use crate::diagnostic::{Diagnostic, DisplayDiagnosticConfig, RenderContext};
 
 pub struct GroupedRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 }
 
 impl<'a> GroupedRenderer<'a> {
-    pub fn new(resolver: &'a dyn FileResolver, config: &'a DisplayDiagnosticConfig) -> Self {
-        Self { resolver, config }
+    pub fn new(context: impl Into<RenderContext<'a>>, config: &'a DisplayDiagnosticConfig) -> Self {
+        Self {
+            context: context.into(),
+            config,
+        }
     }
 }
 
@@ -29,7 +32,7 @@ impl Renderer for GroupedRenderer<'_> {
         } else {
             DiagnosticStylesheet::plain()
         };
-        for (filename, messages) in group_diagnostics_by_filename(diagnostics, self.resolver) {
+        for (filename, messages) in group_diagnostics_by_filename(diagnostics, self.context) {
             // Compute the maximum number of digits in the row and column, for messages in
             // this file.
 
@@ -62,7 +65,7 @@ impl Renderer for GroupedRenderer<'_> {
                     DisplayGroupedMessage {
                         notebook_index: message
                             .primary_span_ref()
-                            .and_then(|span| self.resolver.notebook_index(span.file()))
+                            .and_then(|span| self.context.notebook_index(span.file()))
                             .as_ref(),
                         message,
                         stylesheet: &stylesheet,
@@ -99,20 +102,20 @@ impl std::ops::Deref for MessageWithLocation<'_> {
 
 fn group_diagnostics_by_filename<'a>(
     diagnostics: &'a [Diagnostic],
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
 ) -> BTreeMap<Option<Cow<'a, str>>, Vec<MessageWithLocation<'a>>> {
     let mut grouped_messages = BTreeMap::default();
     for diagnostic in diagnostics {
         let (filename, start_location) = diagnostic.primary_span_ref().map_or_default(|span| {
             let file = span.file();
             let start_location = span.range().map(|range| {
-                file.diagnostic_source(resolver)
+                file.diagnostic_source(context)
                     .as_source_code()
                     .line_column(range.start())
             });
 
             (
-                Some(span.file().relative_path(resolver).to_string_lossy()),
+                Some(span.file().relative_path(context).to_string_lossy()),
                 start_location,
             )
         });

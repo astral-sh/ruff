@@ -14,8 +14,9 @@ use notify::{RecursiveMode, Watcher, recommended_watcher};
 
 use args::{GlobalConfigArgs, ServerCommand};
 use ruff_command_line::TerminalColor;
+use ruff_db::Db;
 use ruff_db::diagnostic::{Diagnostic, Severity};
-use ruff_linter::logging::{LogLevel, set_up_logging};
+use ruff_linter::logging::{LogLevel, logging_dispatch};
 use ruff_linter::settings::flags::FixMode;
 use ruff_linter::{SuppressionKind, fs, warn_user, warn_user_once};
 use ruff_workspace::Settings;
@@ -28,6 +29,7 @@ use crate::printer::{Flags as PrinterFlags, Printer};
 pub mod args;
 mod cache;
 mod commands;
+mod db;
 mod diagnostics;
 mod printer;
 pub mod resolve;
@@ -154,7 +156,11 @@ pub fn run(args: Args) -> Result<ExitStatus> {
     // Don't set up logging for the server command, as it has its own logging setup
     // and setting the global logger can only be done once.
     if !matches!(args.command, Command::Server { .. }) {
-        set_up_logging(args.global_options.log_level())?;
+        let mut logging = logging_dispatch(args.global_options.log_level());
+        if matches!(args.command, Command::Check(_)) {
+            logging = logging.level_for("ruff_db", log::LevelFilter::Warn);
+        }
+        logging.apply()?;
     }
 
     run_command(args)
@@ -372,6 +378,7 @@ pub fn check(args: CheckCommand, global_options: GlobalConfigArgs) -> Result<Exi
     let preview = root_project.project.settings.linter.preview;
     let prefer_rule_codes = root_project.project.settings.output_prefer_rule_codes;
 
+    let mut db = db::CheckDatabase::new();
     if cli.watch {
         // Configure the file watcher.
         let (tx, rx) = channel();
@@ -388,6 +395,7 @@ pub fn check(args: CheckCommand, global_options: GlobalConfigArgs) -> Result<Exi
         printer.write_to_user("Starting linter in watch mode...\n");
 
         let diagnostics = commands::check::check(
+            &db,
             &files,
             &root_project,
             &config_arguments,
@@ -396,7 +404,7 @@ pub fn check(args: CheckCommand, global_options: GlobalConfigArgs) -> Result<Exi
             fix_mode,
             unsafe_fixes,
         )?;
-        printer.write_continuously(&mut writer, &diagnostics, preview, prefer_rule_codes)?;
+        printer.write_continuously(&db, &mut writer, &diagnostics, preview, prefer_rule_codes)?;
 
         // In watch mode, we may need to re-resolve the configuration.
         // TODO(charlie): Re-compute other derivative values, like the `printer`.
@@ -407,6 +415,8 @@ pub fn check(args: CheckCommand, global_options: GlobalConfigArgs) -> Result<Exi
                 continue;
             };
 
+            db.refresh();
+
             if matches!(change_kind, ChangeKind::Configuration) {
                 root_project = resolve::resolve(&config_arguments, cli.stdin_filename.as_deref())?;
             }
@@ -414,6 +424,7 @@ pub fn check(args: CheckCommand, global_options: GlobalConfigArgs) -> Result<Exi
             printer.write_to_user("File change detected...\n");
 
             let diagnostics = commands::check::check(
+                &db,
                 &files,
                 &root_project,
                 &config_arguments,
@@ -422,9 +433,20 @@ pub fn check(args: CheckCommand, global_options: GlobalConfigArgs) -> Result<Exi
                 fix_mode,
                 unsafe_fixes,
             )?;
-            printer.write_continuously(&mut writer, &diagnostics, preview, prefer_rule_codes)?;
+            printer.write_continuously(
+                &db,
+                &mut writer,
+                &diagnostics,
+                preview,
+                prefer_rule_codes,
+            )?;
         }
     }
+
+    // One-shot checks use a single revision, including fixes, which operate on owned buffers.
+    db.files().freeze();
+    ruff_db::disable_eviction(&mut db);
+
     // Generate lint violations.
     let diagnostics = if is_stdin {
         commands::check_stdin::check_stdin(
@@ -436,6 +458,7 @@ pub fn check(args: CheckCommand, global_options: GlobalConfigArgs) -> Result<Exi
         )?
     } else {
         commands::check::check(
+            &db,
             &files,
             &root_project,
             &config_arguments,
@@ -458,6 +481,7 @@ pub fn check(args: CheckCommand, global_options: GlobalConfigArgs) -> Result<Exi
         printer.write_statistics(&diagnostics, &mut summary_writer)?;
     } else {
         printer.write_once(
+            &db,
             &diagnostics,
             &mut summary_writer,
             preview,

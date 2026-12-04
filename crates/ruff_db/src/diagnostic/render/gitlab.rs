@@ -9,16 +9,19 @@ use serde::{Serialize, Serializer, ser::SerializeSeq};
 
 use crate::diagnostic::{Diagnostic, DisplayDiagnosticConfig, Severity};
 
-use super::{FileResolver, Renderer};
+use super::{RenderContext, Renderer};
 
 pub struct GitlabRenderer<'a> {
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
 }
 
 impl<'a> GitlabRenderer<'a> {
-    pub fn new(resolver: &'a dyn FileResolver, config: &'a DisplayDiagnosticConfig) -> Self {
-        Self { resolver, config }
+    pub fn new(context: impl Into<RenderContext<'a>>, config: &'a DisplayDiagnosticConfig) -> Self {
+        Self {
+            context: context.into(),
+            config,
+        }
     }
 }
 
@@ -29,7 +32,7 @@ impl Renderer for GitlabRenderer<'_> {
             "{}",
             serde_json::to_string_pretty(&SerializedMessages {
                 diagnostics,
-                resolver: self.resolver,
+                context: self.context,
                 config: self.config,
                 #[expect(
                     clippy::disallowed_methods,
@@ -46,7 +49,7 @@ impl Renderer for GitlabRenderer<'_> {
 
 struct SerializedMessages<'a> {
     diagnostics: &'a [Diagnostic],
-    resolver: &'a dyn FileResolver,
+    context: RenderContext<'a>,
     config: &'a DisplayDiagnosticConfig,
     project_dir: Option<&'a str>,
 }
@@ -64,12 +67,12 @@ impl Serialize for SerializedMessages<'_> {
             let span = diagnostic.primary_span_ref();
             let location = span.map_or_default(|span| {
                 let file = span.file();
-                let positions = if self.resolver.is_notebook(file) {
+                let positions = if self.context.is_notebook(file) {
                     // We can't give a reasonable location for the structured formats,
                     // so we show one that's clearly a fallback
                     Default::default()
                 } else {
-                    let diagnostic_source = file.diagnostic_source(self.resolver);
+                    let diagnostic_source = file.diagnostic_source(self.context);
                     let source_code = diagnostic_source.as_source_code();
                     span.range().map_or_default(|range| Positions {
                         begin: source_code.line_column(range.start()),
@@ -78,8 +81,8 @@ impl Serialize for SerializedMessages<'_> {
                 };
 
                 let path = self.project_dir.as_ref().map_or_else(
-                    || file.relative_path(self.resolver).display().to_string(),
-                    |project_dir| relativize_path_to(file.path(self.resolver), project_dir),
+                    || file.relative_path(self.context).display().to_string(),
+                    |project_dir| relativize_path_to(file.path(self.context), project_dir),
                 );
 
                 Location { path, positions }
@@ -88,7 +91,7 @@ impl Serialize for SerializedMessages<'_> {
             // For the same rule and file, every fingerprint through the last one
             // we emitted is still in use. Resume there, checking for collisions
             // with fingerprints from other rules and files.
-            let path = span.map(|span| span.file().path(self.resolver));
+            let path = span.map(|span| span.file().path(self.context));
             let last = last_fingerprints
                 .entry((diagnostic.name(), path))
                 .or_insert(0);

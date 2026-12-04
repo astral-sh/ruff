@@ -3014,6 +3014,7 @@ dependencies = [
  "ruff_text_size",
  "ruff_workspace",
  "rustc-hash",
+ "salsa",
  "serde",
  "serde_json",
  "shellexpand",
