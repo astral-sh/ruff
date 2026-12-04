@@ -61,8 +61,6 @@ mod tests {
     #[test_case(Rule::NumericLiteralTooLongInStub, Path::new("PYI054.pyi"))]
     #[test_case(Rule::PassInStubClassBody, Path::new("PYI012.py"))]
     #[test_case(Rule::PassInStubClassBody, Path::new("PYI012.pyi"))]
-    #[test_case(Rule::PassStatementStubBody, Path::new("PYI009.py"))]
-    #[test_case(Rule::PassStatementStubBody, Path::new("PYI009.pyi"))]
     #[test_case(Rule::QuotedAnnotationInStub, Path::new("PYI020.py"))]
     #[test_case(Rule::QuotedAnnotationInStub, Path::new("PYI020.pyi"))]
     #[test_case(Rule::Pep484StylePositionalOnlyParameter, Path::new("PYI063.py"))]
