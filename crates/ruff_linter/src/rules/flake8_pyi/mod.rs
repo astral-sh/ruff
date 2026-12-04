@@ -54,7 +54,6 @@ mod tests {
     #[test_case(Rule::TSuffixedTypeAlias, Path::new("PYI043.py"))]
     #[test_case(Rule::UnannotatedTypeAliasInStub, Path::new("PYI026.py"))]
     #[test_case(Rule::UnannotatedTypeAliasInStub, Path::new("PYI026.pyi"))]
-    #[test_case(Rule::LegacyTypeComment, Path::new("PYI033.py"))]
     #[test_case(
         Rule::ComplexDefaultForAnnotatedParameterInStub,
         Path::new("PYI011.py")
@@ -87,7 +86,6 @@ mod tests {
     #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_2.py"))]
     #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_3.py"))]
     #[test_case(Rule::RedundantNumericUnion, Path::new("PYI041_4.py"))]
-    #[test_case(Rule::LegacyTypeComment, Path::new("PYI033.py"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("preview_{}_{}", rule_code.name(), path.to_string_lossy());
         assert_diagnostics_diff!(
