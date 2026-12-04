@@ -417,6 +417,9 @@ impl<'db> Type<'db> {
     ) -> Option<bool> {
         match self {
             Type::ClassLiteral(_) => Some(false),
+            // Boolean literals are disjoint from every int, bytes, and string literal,
+            // even when their values compare equal (e.g. `False == 0`).
+            Type::LiteralValue(existing) if existing.is_bool() => Some(false),
             // The reverse comparison uses the metaclass instance. A callable metaclass
             // can return Never, and a provisional result can change during inference.
             Type::SubclassOf(subclass)
