@@ -200,18 +200,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     // A duplicate keyword argument is a syntax error, so we don't have to
                     // check `name_argument.is_some()` here.
                     if !arguments.args.is_empty() {
-                        let message = match kind {
-                            LegacyTypeVarKind::TypeVar => {
-                                "The `name` parameter of `TypeVar` can only be provided once."
-                            }
-                            LegacyTypeVarKind::ParamSpec => {
-                                "The `name` parameter of `ParamSpec` can only be provided once"
-                            }
-                            LegacyTypeVarKind::TypeVarTuple => {
-                                "The `name` parameter of `TypeVarTuple` can only be provided once"
-                            }
-                        };
-                        return kind.error(&self.context, message, kwarg);
+                        return kind.error(
+                            &self.context,
+                            format_args!(
+                                "The `name` parameter of `{name}` can only be provided once"
+                            ),
+                            kwarg,
+                        );
                     }
                     let ty = self.infer_expression(&kwarg.value, TypeContext::default());
                     name_argument = Some((&kwarg.value, ty));
