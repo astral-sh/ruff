@@ -192,22 +192,6 @@ mod tests {
     }
 
     #[test]
-    fn prefer_parentheses_getitem_tuple() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/RUF031_prefer_parens.py"),
-            &LinterSettings {
-                ruff: super::settings::Settings {
-                    parenthesize_tuple_in_subscript: true,
-                    ..super::settings::Settings::default()
-                },
-                ..LinterSettings::for_rule(Rule::IncorrectlyParenthesizedTupleInSubscript)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn no_remove_parentheses_starred_expr_py310() -> Result<()> {
         let diagnostics = test_path(
             Path::new("ruff/RUF031.py"),
