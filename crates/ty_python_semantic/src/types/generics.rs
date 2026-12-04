@@ -3091,6 +3091,36 @@ fn relation_directions<T: Copy>(
     .flatten()
 }
 
+fn is_string_keyed_mapping<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+) -> bool {
+    let Type::NominalInstance(instance) = ty.resolve_type_alias(db) else {
+        return false;
+    };
+
+    matches!(
+        instance.class(db, env).known(db),
+        Some(
+            KnownClass::Dict
+                | KnownClass::Mapping
+                | KnownClass::MutableMapping
+                | KnownClass::DefaultDict
+                | KnownClass::ChainMap
+                | KnownClass::OrderedDict
+        )
+    ) && instance
+        .class(db, env)
+        .into_generic_alias()
+        .is_some_and(|alias| {
+            matches!(
+                alias.specialization(db).types(db),
+                [key, _] if key.resolve_type_alias(db) == KnownClass::Str.to_instance(db, env)
+            )
+        })
+}
+
 impl<'db, 'c> SpecializationBuilder<'db, 'c> {
     pub(crate) fn new(
         db: &'db dyn Db,
@@ -4107,36 +4137,6 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         formal: Type<'db>,
         actual: UnionType<'db>,
     ) -> Option<ConstraintSet<'db, 'c>> {
-        fn is_string_keyed_mapping<'db>(
-            db: &'db dyn Db,
-            env: &ProgramEnvironment<'db>,
-            ty: Type<'db>,
-        ) -> bool {
-            let Type::NominalInstance(instance) = ty.resolve_type_alias(db) else {
-                return false;
-            };
-
-            matches!(
-                instance.class(db, env).known(db),
-                Some(
-                    KnownClass::Dict
-                        | KnownClass::Mapping
-                        | KnownClass::MutableMapping
-                        | KnownClass::DefaultDict
-                        | KnownClass::ChainMap
-                        | KnownClass::OrderedDict
-                )
-            ) && instance
-                .class(db, env)
-                .into_generic_alias()
-                .is_some_and(|alias| {
-                    matches!(
-                        alias.specialization(db).types(db),
-                        [key, _] if key.resolve_type_alias(db) == KnownClass::Str.to_instance(db, env)
-                    )
-                })
-        }
-
         fn collect_typed_dicts<'db>(
             db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
@@ -5218,6 +5218,25 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
                         visitor,
                     );
                 }
+            }
+
+            // A `TypedDict` supplies constraints through its mapping fallback.
+            // The nominal path below only handles a single class instance. Keep
+            // gradual arguments on the existing path, since solving the relation
+            // can discard evidence from an `Any` field.
+            (Type::NominalInstance(instance), Type::Union(_) | Type::TypedDict(_))
+                if instance.has_known_class(db, KnownClass::Mapping)
+                    && actual.as_union().is_none_or(|union| {
+                        let elements = union.elements(db);
+                        elements.iter().any(Type::is_typed_dict)
+                            && elements.iter().all(|ty| {
+                                ty.is_typed_dict() || is_string_keyed_mapping(db, self.env, *ty)
+                            })
+                    })
+                    && !self.inferable.iter(db).any(|var| var.is_typevartuple(db))
+                    && actual.is_fully_static(db, self.env) =>
+            {
+                return self.infer_relation(formal, actual, relation_polarity);
             }
 
             // Each alternative in a tuple union contributes constraints. The element-wise

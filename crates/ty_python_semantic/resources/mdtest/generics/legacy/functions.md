@@ -63,6 +63,49 @@ reveal_type(f(True))  # revealed: Literal[True]
 reveal_type(f("string"))  # revealed: Literal["string"]
 ```
 
+## Inferring mapping values from a union with a `TypedDict`
+
+Both alternatives contribute to the value type. A closed `TypedDict` contributes the types of its
+declared fields.
+
+```py
+from collections.abc import Mapping
+from typing import TypeVar
+from typing_extensions import TypedDict
+
+T = TypeVar("T")
+
+class Row(TypedDict, closed=True):
+    count: int
+
+def first(items: Mapping[str, T]) -> T:
+    return next(iter(items.values()))
+
+def f(row: Row, items: Row | Mapping[str, str]):
+    reveal_type(first(row))  # revealed: int
+    reveal_type(first(items))  # revealed: int | str
+```
+
+An `Any` field can hold a list of strings. Inferring `int` from the other field alone would
+incorrectly make the guard below unreachable.
+
+```py
+from typing import Any
+from typing_extensions import assert_never
+
+class Mixed(TypedDict, closed=True):
+    numbers: list[int]
+    other: Any
+
+def item(items: Mapping[str, list[T]]) -> T:
+    return next(iter(items.values()))[0]
+
+def check(row: Mixed):
+    value = item(row)
+    if not isinstance(value, int):
+        assert_never(value)  # error: [type-assertion-failure]
+```
+
 ## Inferring a type variable through an identity alias
 
 The expected callback return type `Id[R]` expands to `R`, so a callback returning the caller's type

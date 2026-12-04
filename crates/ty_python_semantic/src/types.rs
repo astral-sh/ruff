@@ -7284,7 +7284,17 @@ impl<'db> Type<'db> {
             _ => return None,
         };
 
-        Some((key_ty, self.unpacked_value_type(db, env, None)))
+        // Calling an overloaded `TypedDict.__getitem__` with an unknown key can lose
+        // its value type. Each alternative supplies the values of its own keys.
+        let value_type = |ty: &Type<'db>| match ty {
+            Type::TypedDict(td) => td.value_type(db, env),
+            _ => ty.unpacked_value_type(db, env, None),
+        };
+        let value_ty = match self.expand_top_level_aliases(db, env) {
+            Type::Union(union) => union.map(db, env, value_type),
+            ty => value_type(&ty),
+        };
+        Some((key_ty, value_ty))
     }
 
     /// Returns a [`Bindings`] that can be used to analyze a call to this type. You must call

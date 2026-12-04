@@ -63,6 +63,46 @@ def get_value[T](item: Item[T]) -> T:
 reveal_type(get_value(item))  # revealed: int
 ```
 
+## Inferring mapping values from a union with a `TypedDict`
+
+Both alternatives contribute to the value type. A closed `TypedDict` contributes the types of its
+declared fields.
+
+```py
+from collections.abc import Mapping
+from typing_extensions import TypedDict
+
+class Row(TypedDict, closed=True):
+    count: int
+
+def first[T](items: Mapping[str, T]) -> T:
+    return next(iter(items.values()))
+
+def f(row: Row, items: Row | Mapping[str, str]):
+    reveal_type(first(row))  # revealed: int
+    reveal_type(first(items))  # revealed: int | str
+```
+
+An `Any` field can hold a list of strings. Inferring `int` from the other field alone would
+incorrectly make the guard below unreachable.
+
+```py
+from typing import Any
+from typing_extensions import assert_never
+
+class Mixed(TypedDict, closed=True):
+    numbers: list[int]
+    other: Any
+
+def item[T](items: Mapping[str, list[T]]) -> T:
+    return next(iter(items.values()))[0]
+
+def check(row: Mixed):
+    value = item(row)
+    if not isinstance(value, int):
+        assert_never(value)  # error: [type-assertion-failure]
+```
+
 ## Compatibility with legacy type variables
 
 A function with its own PEP 695 type parameter list cannot also introduce a legacy type variable.
