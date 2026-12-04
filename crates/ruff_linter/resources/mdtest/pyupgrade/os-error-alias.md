@@ -3,6 +3,7 @@
 ```toml
 target-version = "py315"
 lint.select = ["UP024"]
+lint.preview = false
 ```
 
 ## Aliased errors in exception tuples
