@@ -805,7 +805,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
             if let Some(atoms) = diagram.node.all_negative_path_to_false(&storage)
                 && atoms
                     .iter()
-                    .all(|&atom| !storage.atomic_constraint_data(atom).is_tautology(db))
+                    .all(|&atom| !storage.atomic_constraint_data(atom).is_tautology(db, env))
             {
                 return false;
             }

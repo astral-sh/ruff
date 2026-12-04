@@ -391,7 +391,7 @@ impl<'db> SequentMap<'db> {
         // Most individual constraints produce no sequents. Avoid interning the query arguments
         // and retaining an empty Salsa result for those cases. Keep the checks in sync with the
         // single-constraint `add_sequents` methods below.
-        let may_produce_sequents = constraint.is_tautology(db)
+        let may_produce_sequents = constraint.is_tautology(db, env)
             || match constraint {
                 AtomicConstraint::ConcreteLower(bound) => {
                     bound.bound == bound.typevar.domain(db).top(db)
@@ -554,13 +554,22 @@ impl ReplacementSource {
 
 impl<'db> AtomicConstraint<'db> {
     /// Returns whether this atom produces a [`Sequent::SingleTautology`].
-    pub(super) fn is_tautology(self, db: &'db dyn Db) -> bool {
+    ///
+    /// Expand aliases only for this check. Even a bound that holds for every
+    /// specialization can contribute its original type to an inferred solution.
+    pub(super) fn is_tautology(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
         match self {
             AtomicConstraint::ConcreteLower(bound) => {
-                bound.bound == bound.typevar.domain(db).bottom(db)
+                bound.bound.expand_top_level_aliases(db, env) == bound.typevar.domain(db).bottom(db)
             }
             AtomicConstraint::ConcreteUpper(bound) => {
-                bound.bound == bound.typevar.domain(db).top(db)
+                let top = bound.typevar.domain(db).top(db);
+                match bound.bound.expand_top_level_aliases(db, env) {
+                    Type::ProtocolInstance(protocol) if top == Type::object() => {
+                        protocol.is_equivalent_to_object(db)
+                    }
+                    upper => upper == top,
+                }
             }
             AtomicConstraint::ConcreteEquivalence(_) => false,
             AtomicConstraint::TypeVarRange(bound) => bound.left.is_same_typevar_as(db, bound.right),
@@ -576,7 +585,7 @@ impl<'db> AtomicConstraint<'db> {
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
     ) {
-        if self.is_tautology(db) {
+        if self.is_tautology(db, env) {
             map.add_single_tautology(self);
         }
         match self {
