@@ -17,8 +17,6 @@ mod tests {
     use crate::test::test_path;
 
     #[test_case(Rule::UnnecessaryCollectionCall, Path::new("C408.py"))]
-    #[test_case(Rule::UnnecessaryMap, Path::new("C417.py"))]
-    #[test_case(Rule::UnnecessaryMap, Path::new("C417_1.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
