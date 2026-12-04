@@ -1390,7 +1390,8 @@ impl<'db> IntersectionType<'db> {
         let mut elements = SmallVec::<[_; 2]>::new();
         let mut changed = false;
         for &ty in positive.iter().chain(self.negative(db)) {
-            let normalized = match ty.recursive_type_normalized_impl(db, env, normalization, nested) {
+            let normalized = match ty.recursive_type_normalized_impl(db, env, normalization, nested)
+            {
                 Some(ty) => ty,
                 None if nested => return None,
                 None => normalization.replacement,

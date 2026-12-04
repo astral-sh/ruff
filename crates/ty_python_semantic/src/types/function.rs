@@ -84,8 +84,8 @@ use crate::types::variance::{VarianceInferable, VarianceOrigin, VarianceTerm};
 use crate::types::{
     ApplyTypeMappingVisitor, BoundMethodType, BoundTypeVarIdentity, BoundTypeVarInstance,
     CallableType, ClassType, DataclassFlags, DataclassParams, FindLegacyTypeVarsVisitor,
-    KnownClass, RecursiveTypeNormalization, MemberLookupPolicy, SubclassOfInner, SubclassOfType, Type, TypeContext,
-    TypeMapping, UnionType, binding_type, definition_expression_type,
+    KnownClass, MemberLookupPolicy, RecursiveTypeNormalization, SubclassOfInner, SubclassOfType,
+    Type, TypeContext, TypeMapping, UnionType, binding_type, definition_expression_type,
 };
 use crate::{Db, FxOrderSet, ProgramEnvironment};
 use ty_python_core::ast_ids::HasScopedUseId;

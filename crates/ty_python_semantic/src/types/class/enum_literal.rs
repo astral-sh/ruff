@@ -39,7 +39,11 @@ impl<'db> EnumSpec<'db> {
     ) -> Option<Self> {
         let normalize = |(name, ty): &(Name, Type<'db>)| {
             let ty = ty.recursive_type_normalized_impl(db, env, normalization, true);
-            let ty = if nested { ty? } else { ty.unwrap_or(normalization.replacement) };
+            let ty = if nested {
+                ty?
+            } else {
+                ty.unwrap_or(normalization.replacement)
+            };
             Some((name.clone(), ty))
         };
         Some(Self::new(

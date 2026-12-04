@@ -9,8 +9,8 @@ use crate::types::mro::MroIterator;
 use crate::types::tuple::TupleType;
 use crate::types::{
     ApplyTypeMappingVisitor, ClassLiteral, ClassType, DivergentType, DynamicType, KnownClass,
-    KnownInstanceType, MaterializationKind, RecursiveTypeNormalization, SpecialFormType, Type, TypeContext, TypeMapping,
-    TypingModule, todo_type,
+    KnownInstanceType, MaterializationKind, RecursiveTypeNormalization, SpecialFormType, Type,
+    TypeContext, TypeMapping, TypingModule, todo_type,
 };
 use crate::{Db, DisplaySettings};
 

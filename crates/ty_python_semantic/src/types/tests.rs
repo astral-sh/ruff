@@ -686,7 +686,15 @@ fn recursive_normalization_preserves_shared_unions_from_other_cycles() {
         None
     );
     assert_eq!(
-        shared.recursive_type_normalized_impl(db, &env, RecursiveTypeNormalization { replacement: other, is_cycle_marker: &|ty| ty.same_divergent_marker(other) }, true),
+        shared.recursive_type_normalized_impl(
+            db,
+            &env,
+            RecursiveTypeNormalization {
+                replacement: other,
+                is_cycle_marker: &|ty| ty.same_divergent_marker(other)
+            },
+            true
+        ),
         Some(shared)
     );
 }

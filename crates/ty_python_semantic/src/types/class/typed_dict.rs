@@ -25,9 +25,9 @@ use crate::types::typed_dict::{
 };
 use crate::types::{
     BoundMethodType, BoundTypeVarInstance, CallableType, ClassBase, ClassLiteral, ClassType,
-    IntersectionBuilder, KnownClass, RecursiveTypeNormalization, MemberLookupPolicy, SelfTypeVarOrigin, StringLiteralType,
-    Type, TypeContext, TypeMapping, TypeVarVariance, TypedDictType, TypingModule, UnionType,
-    determine_self_class,
+    IntersectionBuilder, KnownClass, MemberLookupPolicy, RecursiveTypeNormalization,
+    SelfTypeVarOrigin, StringLiteralType, Type, TypeContext, TypeMapping, TypeVarVariance,
+    TypedDictType, TypingModule, UnionType, determine_self_class,
 };
 use crate::{Db, FxIndexMap};
 use ty_python_core::definition::Definition;

@@ -17,7 +17,7 @@ use crate::{
         infer::{InferenceEnvironment, ScopeInference},
         known_instance::{FunctoolsPartialInstance, MethodWrapperKind},
         relation::{TypeRelation, TypeRelationChecker},
-        signatures::{CallableSignature, PartialSignatureApplication},
+        signatures::CallableSignature,
         variance::{VarianceInferable, VarianceOrigin, VarianceTerm},
         visitor,
     },

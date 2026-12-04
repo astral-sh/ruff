@@ -3236,7 +3236,7 @@ A callable annotation also supplies the parameter type when the lambda has a def
 ```py
 callback: Callable[[str], str] = lambda value="": reveal_type(value)  # revealed: str
 
-invalid_callback: Callable[[str], str] = lambda value="": value.bit_length()  # error: [unresolved-attribute]
+invalid_callback: Callable[[str], str] = lambda value="": value.bit_length()  # error: [missing-attribute]
 ```
 
 Lambdas inside a default argument also receive the context supplied by the call that contains them:
@@ -3246,7 +3246,7 @@ def accept(callback: Callable[[int], int]) -> Callable[[int], int]:
     return callback
 
 nested = lambda callback=accept(lambda value: reveal_type(value)): callback  # revealed: int
-invalid_nested = lambda callback=accept(lambda value: value.upper()): callback  # error: [unresolved-attribute]
+invalid_nested = lambda callback=accept(lambda value: value.upper()): callback  # error: [missing-attribute]
 ```
 
 We do not currently account for type annotations present later in the scope:

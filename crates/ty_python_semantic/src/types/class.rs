@@ -1311,14 +1311,14 @@ impl<'db> ClassType<'db> {
         nested: bool,
     ) -> Option<Self> {
         match self {
-            Self::NonGeneric(class) => Some(Self::NonGeneric(
-                class.recursive_type_normalized_impl(
+            Self::NonGeneric(class) => {
+                Some(Self::NonGeneric(class.recursive_type_normalized_impl(
                     db,
                     normalizer.env,
                     normalizer.normalization,
                     nested,
-                )?,
-            )),
+                )?))
+            }
             Self::Generic(generic) => Some(Self::Generic(
                 generic.normalize_recursive(db, normalizer, nested)?,
             )),

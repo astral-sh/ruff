@@ -1,4 +1,4 @@
-use crate::{Program, ProgramEnvironment};
+use crate::ProgramEnvironment;
 use ruff_python_ast::name::Name;
 
 use crate::{
@@ -6,8 +6,8 @@ use crate::{
     types::{
         ApplyTypeMappingVisitor, BoundTypeVarIdentity, BoundTypeVarInstance, CallableType,
         ClassType, GenericContext, KnownClass, PromotionKind, PromotionMode,
-        RecursiveTypeNormalization, RecursiveTypeNormalizer, StringLiteralType, Type, TypeAliasType, TypeContext,
-        TypeMapping, TypeVarNonce, UnionBuilder, VarianceTerm,
+        RecursiveTypeNormalization, RecursiveTypeNormalizer, StringLiteralType, Type,
+        TypeAliasType, TypeContext, TypeMapping, TypeVarNonce, UnionBuilder, VarianceTerm,
         callable::{CallableTypeKind, CallableTypes},
         class::NamedTupleSpec,
         constraints::{OwnedConstraintSet, TypeVarSolution},
@@ -877,7 +877,11 @@ impl<'db> FunctoolsPartialInstance<'db> {
         normalization: RecursiveTypeNormalization<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
-        self.normalize_recursive(db, &mut RecursiveTypeNormalizer::new(env, normalization), nested)
+        self.normalize_recursive(
+            db,
+            &mut RecursiveTypeNormalizer::new(env, normalization),
+            nested,
+        )
     }
 
     pub(super) fn normalize_recursive(

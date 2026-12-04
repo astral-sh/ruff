@@ -2542,7 +2542,8 @@ struct RecursiveTypeNormalizer<'env, 'db> {
     env: &'env ProgramEnvironment<'db>,
     normalization: RecursiveTypeNormalization<'env, 'db>,
     nested_unions: FxHashMap<UnionType<'db>, Option<Type<'db>>>,
-    partials: FxHashMap<(FunctoolsPartialInstance<'db>, bool), Option<FunctoolsPartialInstance<'db>>>,
+    partials:
+        FxHashMap<(FunctoolsPartialInstance<'db>, bool), Option<FunctoolsPartialInstance<'db>>>,
 }
 
 impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
@@ -4272,7 +4273,9 @@ impl<'db> Type<'db> {
                 .map(|partial| Type::KnownInstance(KnownInstanceType::FunctoolsPartial(partial))),
             Type::KnownInstance(KnownInstanceType::FunctoolsPartialCall(partial)) => partial
                 .normalize_recursive(db, normalizer, nested)
-                .map(|partial| Type::KnownInstance(KnownInstanceType::FunctoolsPartialCall(partial))),
+                .map(|partial| {
+                    Type::KnownInstance(KnownInstanceType::FunctoolsPartialCall(partial))
+                }),
             Type::KnownInstance(known_instance) => known_instance
                 .recursive_type_normalized_impl(db, env, normalization, nested)
                 .map(Type::KnownInstance),
@@ -10439,9 +10442,11 @@ impl<'db> Type<'db> {
         let mut seen = FxHashSet::default();
         let intersection_paramspecs = callable_parameters
             .into_iter()
-            .chain(signatures.into_iter().flat_map(|signatures| {
-                signatures.iter().map(Signature::parameters)
-            }))
+            .chain(
+                signatures
+                    .into_iter()
+                    .flat_map(|signatures| signatures.iter().map(Signature::parameters)),
+            )
             .filter_map(|parameters| {
                 let (_, typevar) = parameters.as_paramspec_with_prefix()?;
                 let value = specialization.get(db, typevar)?.as_paramspec_value(db)?;

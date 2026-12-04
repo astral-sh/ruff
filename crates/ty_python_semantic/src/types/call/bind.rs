@@ -6312,18 +6312,19 @@ fn inferred_parameter_specialization<'db>(
             .variables(db)
             .enumerate()
             .map(|(index, typevar)| {
-                let Some(ty) = argument_specialization
-                    .get(db, typevar)
-                    .filter(|ty| {
-                        // A lazy callable can hide a provisional return type until its signature
-                        // is inferred. Reusing it as argument context would give a recursive
-                        // lambda a new identity on each inference pass.
-                        !ty.is_recursive_divergent()
-                            && !any_over_type_including_callable_signatures(db, env, *ty, |ty| {
+                let Some(ty) = argument_specialization.get(db, typevar).filter(|ty| {
+                    // A lazy callable can hide a provisional return type until its signature
+                    // is inferred. Reusing it as argument context would give a recursive
+                    // lambda a new identity on each inference pass.
+                    // A ParamSpec solution is a parameter list: unknown entries in its tail
+                    // must not discard a concrete prefix supplied by `Concatenate`.
+                    !ty.is_recursive_divergent()
+                        && !ty.is_provisional_marker()
+                        && (typevar.is_paramspec(db)
+                            || !any_over_type_including_callable_signatures(db, env, *ty, |ty| {
                                 ty.is_provisional_marker()
-                            })
-                    })
-                else {
+                            }))
+                }) else {
                     return Some(unsolved);
                 };
                 let promoted = ty.promote(db, env);

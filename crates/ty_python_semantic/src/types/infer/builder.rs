@@ -39,7 +39,7 @@ use crate::place::{
     DefinedPlace, Definedness, LookupError, Place, PlaceAndQualifiers, TypeOrigin,
     loop_header_reachability, module_type_implicit_global_declaration,
     module_type_implicit_global_symbol, place_from_binding_declarations,
-    place_from_bindings_with_reachability_cache, place_from_bindings_with_context,
+    place_from_bindings_with_context,
 };
 use crate::place_load::{
     ConstraintKeys, ImplicitPlaceLoad, PlaceLoadMode, PlaceLoadResolver, PlaceLoadSourceKind,
@@ -141,18 +141,20 @@ use crate::types::unpacker::{
     UnpackResult, fixed_sequence_elements, sequence_from_literal_elements,
     tuple_literal_needs_promotion,
 };
-use crate::types::visitor::{any_over_type_expanding_aliases, any_over_type_including_alias_arguments};
+use crate::types::visitor::{
+    any_over_type_expanding_aliases, any_over_type_including_alias_arguments,
+};
 use crate::types::{
     BindingContext, BoundMethodType, BoundTypeVarInstance, CallDunderError, CallableBinding,
     CallableType, ClassType, DeclaredType, DynamicType, GeneratorTypeMode, InferenceFlags,
     InternedConstraintSet, InternedType, IntersectionBuilder, IntersectionType,
     KnownBoundMethodType, KnownClass, KnownInstanceType, KnownUnion, LiteralValueType,
-    LiteralValueTypeKind, MemberLookupPolicy, ParamSpecAttrKind, Parameter, ParameterDefault, Parameters,
-    ProgramEnvironment, PropertyDeprecations, SentinelInstance, Signature, SpecialFormType,
-    SubclassOfType, Type, TypeAliasType, TypeAndQualifiers, TypeContext, TypeQualifiers,
-    TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, TypingModule, UnionAccumulator,
-    UnionBuilder, UnionType, any_over_type, binding_type,
-    extract_fixed_length_iterable_element_types, infer_complete_scope_types, infer_scope_types,
+    LiteralValueTypeKind, MemberLookupPolicy, ParamSpecAttrKind, Parameter, ParameterDefault,
+    Parameters, ProgramEnvironment, PropertyDeprecations, SentinelInstance, Signature,
+    SpecialFormType, SubclassOfType, Type, TypeAliasType, TypeAndQualifiers, TypeContext,
+    TypeQualifiers, TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, TypingModule,
+    UnionAccumulator, UnionBuilder, UnionType, any_over_type,
+    extract_fixed_length_iterable_element_types, infer_complete_scope_types,
     is_discarded_dict_key_assignment, todo_type,
 };
 use crate::{AnalysisSettings, Db, DisplaySettings, FxIndexSet, FxOrderSet, SemanticModel};
@@ -9804,13 +9806,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     ) -> Option<ParameterDefault<'db>> {
         let default_ty =
             self.infer_maybe_standalone_expression(parameter.default()?, TypeContext::default());
-        Some(self.index.try_definition(self.db(), &parameter.parameter).map_or(
-            ParameterDefault::Inferred(default_ty),
-            |parameter| ParameterDefault::Deferred {
-                parameter,
-                context: self.expression_context(),
-            },
-        ))
+        Some(
+            self.index
+                .try_definition(self.db(), &parameter.parameter)
+                .map_or(ParameterDefault::Inferred(default_ty), |parameter| {
+                    ParameterDefault::Deferred {
+                        parameter,
+                        context: self.expression_context(),
+                    }
+                }),
+        )
     }
 
     fn infer_lambda_expression(

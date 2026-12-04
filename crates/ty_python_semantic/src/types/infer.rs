@@ -538,7 +538,7 @@ pub fn infer_complete_scope_types<'db>(
             let parent = infer_complete_scope_types(db, parent_scope.to_scope_id(db, program_file));
             if let NodeWithScopeKind::Lambda(lambda) = scope.node(db) {
                 return parent.lambda_input(lambda).map_or_else(
-                    || infer_scope_types(db, scope, TypeContext::declared(None)),
+                    || infer_scope_types(db, scope, TypeContext::default()),
                     |input| input.infer_body(db),
                 );
             }
