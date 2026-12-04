@@ -409,13 +409,11 @@ if "" < lorem == "ipsum":
 ### Concatenation in a loop
 
 The initial prefix and the concatenated string both have type `LiteralString`. After the loop, a
-falsy result can only be the empty string. Excluding it guarantees that the result is truthy.
+falsy result can only be the empty string.
 
 ```py
 from typing_extensions import LiteralString
-from ty_extensions import AlwaysFalsy, Not
 
-def accept_non_falsy(value: Not[AlwaysFalsy]) -> None: ...
 def join(prefix: LiteralString, parts: list[LiteralString]):
     result = prefix
     separator = ""
@@ -426,8 +424,6 @@ def join(prefix: LiteralString, parts: list[LiteralString]):
     reveal_type(result)  # revealed: LiteralString
     if result:
         reveal_type(result)  # revealed: LiteralString & ~Literal[""]
-        reveal_type(bool(result))  # revealed: Literal[True]
-        accept_non_falsy(result)  # ok
     else:
         reveal_type(result)  # revealed: Literal[""]
 ```

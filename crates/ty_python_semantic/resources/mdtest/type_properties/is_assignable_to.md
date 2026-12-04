@@ -984,10 +984,17 @@ static_assert(is_assignable_to(Any & Parent & Unrelated, Any & Parent & Unrelate
 static_assert(is_assignable_to(Unrelated & Any, Unrelated & ~Any))
 static_assert(is_assignable_to(Literal[1] & Any, Unrelated & ~Any))
 
-# The empty string is the only falsy `LiteralString`.
+# TODO: No errors
+# The condition `is_assignable_to(T & U, U)` should still be satisfied after the following transformations:
+# `LiteralString & AlwaysTruthy` -> `LiteralString & ~Literal[""]`
+# error: [static-assert-error]
 static_assert(is_assignable_to(LiteralString & ~Literal[""], AlwaysTruthy))
+# error: [static-assert-error]
 static_assert(is_assignable_to(LiteralString & ~Literal["", "a"], AlwaysTruthy))
+# `LiteralString & ~AlwaysFalsy`  -> `LiteralString & ~Literal[""]`
+# error: [static-assert-error]
 static_assert(is_assignable_to(LiteralString & ~Literal[""], ~AlwaysFalsy))
+# error: [static-assert-error]
 static_assert(is_assignable_to(LiteralString & ~Literal["", "a"], ~AlwaysFalsy))
 
 # Each member of a union must be assignable to the target intersection

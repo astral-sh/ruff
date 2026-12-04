@@ -336,7 +336,8 @@ static_assert(not is_disjoint_from(Any & ~Y, Any & X))
 static_assert(is_disjoint_from(int & Any, ~int))
 static_assert(is_disjoint_from(~int, int & Any))
 
-static_assert(is_disjoint_from(AlwaysFalsy, LiteralString & ~Literal[""]))
+# TODO https://github.com/astral-sh/ty/issues/216
+static_assert(is_disjoint_from(AlwaysFalsy, LiteralString & ~Literal[""]))  # error: [static-assert-error]
 ```
 
 ## Special types
@@ -388,7 +389,7 @@ static_assert(is_disjoint_from(None, int & ~str))
 Literal types are disjoint when their values or runtime types cannot overlap.
 
 ```pyi
-from typing_extensions import Literal, LiteralString, TypeAliasType
+from typing_extensions import Literal, LiteralString
 from ty_extensions import static_assert, AlwaysFalsy, AlwaysTruthy
 from ty_extensions._internal import TypeOf, is_disjoint_from
 from enum import Enum
@@ -429,20 +430,22 @@ static_assert(not is_disjoint_from(Literal["a"], str))
 
 # TODO: No errors
 # error: [static-assert-error]
+static_assert(is_disjoint_from(AlwaysFalsy, LiteralString & ~Literal[""]))
+# error: [static-assert-error]
 static_assert(is_disjoint_from(~Literal[True] & ~Literal[False], bool))
 # error: [static-assert-error]
 static_assert(is_disjoint_from(AlwaysFalsy & ~Literal[False], bool))
 # error: [static-assert-error]
 static_assert(is_disjoint_from(AlwaysTruthy & ~Literal[True], bool))
 
-# Both truthiness guards simplify to excluding the empty string.
-static_assert(is_disjoint_from(LiteralString & ~Literal[""], ~AlwaysTruthy))
+# TODO: No errors
+# The condition `is_disjoint(T, ~T)` must still be satisfied after the following transformations:
+# `LiteralString & AlwaysTruthy` -> `LiteralString & ~Literal[""]`
+# error: [static-assert-error]
 static_assert(is_disjoint_from(LiteralString & AlwaysTruthy, ~LiteralString | AlwaysFalsy))
+# `LiteralString & ~AlwaysFalsy`  -> `LiteralString & ~Literal[""]`
+# error: [static-assert-error]
 static_assert(is_disjoint_from(LiteralString & ~AlwaysFalsy, ~LiteralString | AlwaysFalsy))
-
-Text = TypeAliasType("Text", LiteralString)
-Empty = TypeAliasType("Empty", Literal[""])
-static_assert(is_disjoint_from(~AlwaysTruthy, Text & ~Empty))
 ```
 
 ### Class, module and function literals

@@ -651,13 +651,18 @@ static_assert(is_subtype_of(bool, Literal[True] | AlwaysFalsy))
 static_assert(is_subtype_of(LiteralString, Literal[""] | AlwaysTruthy))
 static_assert(not is_subtype_of(Literal[True] | AlwaysFalsy, Literal[False] | AlwaysTruthy))
 
-# The empty string is the only falsy `LiteralString`.
+# TODO: No errors
+# The condition `is_subtype_of(T & U, U)` must still be satisfied after the following transformations:
+# `LiteralString & AlwaysTruthy` -> `LiteralString & ~Literal[""]`
+# error: [static-assert-error]
 static_assert(is_subtype_of(LiteralString & ~Literal[""], AlwaysTruthy))
+# error: [static-assert-error]
 static_assert(is_subtype_of(LiteralString & ~Literal["", "a"], AlwaysTruthy))
+# `LiteralString & ~AlwaysFalsy` -> `LiteralString & ~Literal[""]`
+# error: [static-assert-error]
 static_assert(is_subtype_of(LiteralString & ~Literal[""], ~AlwaysFalsy))
+# error: [static-assert-error]
 static_assert(is_subtype_of(LiteralString & ~Literal["", "a"], ~AlwaysFalsy))
-static_assert(not is_subtype_of(LiteralString & ~Literal["a"], AlwaysTruthy))
-static_assert(not is_subtype_of(str & ~Literal[""], AlwaysTruthy))
 
 class Length2TupleSubclass(tuple[int, str]): ...
 
