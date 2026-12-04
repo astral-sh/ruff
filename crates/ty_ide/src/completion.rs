@@ -121,10 +121,7 @@ pub fn completion<'db>(
                         program_file,
                         &parsed,
                         scoped,
-                        |module_name: &ModuleName, symbol: &str| {
-                            ImportRequest::import_from(module_name.as_str(), symbol)
-                        },
-                        &mut completions,
+                        AutoImportTargets::Completions(&mut completions),
                     );
                 }
             }
@@ -1624,10 +1621,6 @@ impl UserQuery {
         UserQuery { pattern, exact }
     }
 
-    fn will_match_everything(&self) -> bool {
-        self.pattern.will_match_everything()
-    }
-
     fn is_match(&self, name: &str) -> bool {
         self.pattern.is_match_symbol_name(name)
     }
@@ -2257,39 +2250,22 @@ pub(crate) fn unresolved_fixes<'db>(
     symbol: &str,
     node: AnyNodeRef,
 ) -> Vec<ImportEdit> {
-    let mut results = Vec::new();
-    let scoped = ScopedTarget { node };
     let query = UserQuery::exactly(symbol);
-    let ctx = CollectionContext::none();
-
-    // Request imports we could add to put the symbol in scope
-    let mut completions = Completions::new(db, file, ctx.clone(), query.clone());
+    let mut imports = Completions::new(db, file, CollectionContext::none(), query.clone());
+    let mut qualifications = Completions::new(db, file, CollectionContext::none(), query);
     add_unimported_completions(
         db,
         file,
         parsed,
-        scoped,
-        |module_name: &ModuleName, symbol: &str| {
-            ImportRequest::import_from(module_name.as_str(), symbol).force()
+        ScopedTarget { node },
+        AutoImportTargets::QuickFixes {
+            imports: &mut imports,
+            qualifications: &mut qualifications,
         },
-        &mut completions,
     );
-    results.extend(completions.into_imports());
 
-    // Request qualifications we could apply to the symbol to make it resolve
-    let mut completions = Completions::new(db, file, ctx, query);
-    add_unimported_completions(
-        db,
-        file,
-        parsed,
-        scoped,
-        |module_name: &ModuleName, symbol: &str| {
-            ImportRequest::import(module_name.as_str(), symbol).force()
-        },
-        &mut completions,
-    );
-    results.extend(completions.into_qualifications(node.range()));
-
+    let mut results = imports.into_imports();
+    results.extend(qualifications.into_qualifications(node.range()));
     results
 }
 
@@ -2390,26 +2366,29 @@ fn add_string_literal_completions<'db>(
     }
 }
 
-/// Adds completions not in scope.
-///
-/// `scoped` should be information about the identified scope
-/// in which the cursor is currently placed.
-///
-/// The completions returned will auto-insert import statements
-/// when selected into `File`.
+enum AutoImportTargets<'a, 'db> {
+    Completions(&'a mut Completions<'db>),
+    /// Rank imports and qualifications independently, but share the symbol search and scope.
+    QuickFixes {
+        imports: &'a mut Completions<'db>,
+        qualifications: &'a mut Completions<'db>,
+    },
+}
+
+/// Find importable symbols once, even when a quick fix needs both import styles.
 fn add_unimported_completions<'db>(
     db: &'db dyn Db,
     file: ProgramFile<'db>,
     parsed: &ParsedModuleRef,
     scoped: ScopedTarget<'_>,
-    create_import_request: impl for<'a> Fn(&'a ModuleName, &'a str) -> ImportRequest<'a>,
-    completions: &mut Completions<'db>,
+    mut targets: AutoImportTargets<'_, 'db>,
 ) {
-    // This is redundant since `all_symbols` will also bail
-    // when the query can match everything. But we bail here
-    // to avoid building an `Importer` and other plausibly
-    // costly work when we know we won't use it.
-    if completions.query.will_match_everything() {
+    let query = match &targets {
+        AutoImportTargets::Completions(completions) => &completions.query,
+        AutoImportTargets::QuickFixes { imports, .. } => &imports.query,
+    };
+    let symbols = all_symbols(db, file, &query.pattern);
+    if symbols.is_empty() {
         return;
     }
 
@@ -2418,40 +2397,50 @@ fn add_unimported_completions<'db>(
     let members = importer.members_in_scope_at(scoped.node, scoped.node.start());
     let importing_file = ImportingFile::File(source_file, file.resolver_environment(db));
 
-    for symbol in all_symbols(db, file, &completions.query.pattern) {
+    for symbol in symbols {
         if symbol.file() == source_file || symbol.module().is_known(db, KnownModule::Builtins) {
             continue;
         }
 
         let module_name = symbol.module().name(db);
-        let (name, request) = symbol
-            .name_in_file()
-            .map(|name| (name, create_import_request(module_name, name)))
-            .unwrap_or_else(|| {
-                let name = module_name.as_str();
-                (name, ImportRequest::module(name))
-            });
+        let module = module_name.as_str();
+        let member = symbol.name_in_file();
+        let add = |target: &mut Completions<'db>, request: Option<ImportRequest<'_>>| {
+            let request = request.unwrap_or(ImportRequest::module(module));
+            if members.satisfies(db, importing_file, &request) {
+                return;
+            }
 
-        // Don't suggest symbols that are already imported.
-        if members.satisfies(db, importing_file, &request) {
-            continue;
+            let action = importer.import(request, &members);
+            // `all_symbols` already matched the query.
+            target.add_skip_query(
+                Completion::builder(member.unwrap_or(module))
+                    .qualified(symbol.qualified())
+                    .insert(action.symbol_text())
+                    .kind(symbol.kind().to_completion_kind())
+                    .module_name(module_name)
+                    .import(action.import().cloned())
+                    .deprecated(symbol.deprecated())
+                    .type_check_only(is_type_check_only_module(db, file, symbol.module()))
+                    .module_dependency_kind(ModuleDependencyKind::from_module(db, symbol.module())),
+            );
+        };
+        let from_import = member.map(|name| ImportRequest::import_from(module, name));
+        match &mut targets {
+            AutoImportTargets::Completions(completions) => {
+                add(completions, from_import);
+            }
+            AutoImportTargets::QuickFixes {
+                imports,
+                qualifications,
+            } => {
+                add(imports, from_import.map(ImportRequest::force));
+                add(
+                    qualifications,
+                    member.map(|name| ImportRequest::import(module, name).force()),
+                );
+            }
         }
-
-        let import_action = importer.import(request, &members);
-
-        // N.B. We use `add_skip_query` here because `all_symbols`
-        // already takes our query into account.
-        completions.add_skip_query(
-            Completion::builder(name)
-                .qualified(symbol.qualified())
-                .insert(import_action.symbol_text())
-                .kind(symbol.kind().to_completion_kind())
-                .module_name(module_name)
-                .import(import_action.import().cloned())
-                .deprecated(symbol.deprecated())
-                .type_check_only(is_type_check_only_module(db, file, symbol.module()))
-                .module_dependency_kind(ModuleDependencyKind::from_module(db, symbol.module())),
-        );
     }
 }
 
