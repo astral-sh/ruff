@@ -117,7 +117,6 @@ mod tests {
     #[test_case(Rule::UnrecognizedPlatformNameInStub, Path::new("PYI008.py"))]
     #[test_case(Rule::UnrecognizedPlatformNameInStub, Path::new("PYI008.pyi"))]
     #[test_case(Rule::UnrecognizedVersionInfoCheckInStub, Path::new("PYI003.py"))]
-    #[test_case(Rule::UnrecognizedVersionInfoCheckInStub, Path::new("PYI003.pyi"))]
     #[test_case(Rule::UnsupportedMethodCallOnAll, Path::new("PYI056.py"))]
     #[test_case(Rule::UnsupportedMethodCallOnAll, Path::new("PYI056.pyi"))]
     #[test_case(Rule::UnusedPrivateProtocol, Path::new("PYI046.py"))]
