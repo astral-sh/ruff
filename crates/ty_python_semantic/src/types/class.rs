@@ -1319,7 +1319,11 @@ impl<'db> ClassType<'db> {
         self.class_literal(db).has_pep_695_type_params(db)
     }
 
-    /// Returns the underlying class literal for this class, ignoring any specialization.
+    /// Returns the underlying class literal.
+    ///
+    /// Note that this ignores the specialization. Only use this if you can't work with
+    /// `ClassType` directly. If you need the underlying class literal but don't want to ignore
+    /// the specialization, consider using [`Self::class_literal_and_specialization`].
     ///
     /// For a non-generic class, this returns the class literal directly.
     /// For a generic alias, this returns the alias's origin.
@@ -1330,17 +1334,22 @@ impl<'db> ClassType<'db> {
         }
     }
 
-    /// Returns the statement-defined class, ignoring any specialization.
+    /// Returns the statement-defined class, or `None` for dynamically created classes.
+    ///
+    /// Note that this ignores the specialization. Only use this if you can't work with
+    /// `ClassType` directly. If you need the statement-defined class but don't want to ignore
+    /// the specialization, consider using [`Self::static_class_literal_and_specialization`].
     pub(crate) fn static_class_literal(self, db: &'db dyn Db) -> Option<StaticClassLiteral<'db>> {
         self.class_literal(db).as_static()
     }
 
-    /// Returns the specialization carried by a generic alias.
+    /// Returns the specialization carried by a generic alias, or `None` for a non-generic class.
     pub(crate) fn specialization(self, db: &'db dyn Db) -> Option<Specialization<'db>> {
         self.into_generic_alias()
             .map(|alias| alias.specialization(db))
     }
 
+    /// Returns the class literal together with its specialization, if any.
     pub(crate) fn class_literal_and_specialization(
         self,
         db: &'db dyn Db,
@@ -1348,6 +1357,7 @@ impl<'db> ClassType<'db> {
         (self.class_literal(db), self.specialization(db))
     }
 
+    /// Like [`Self::class_literal_and_specialization`], but returns `None` for dynamically created classes.
     pub(crate) fn static_class_literal_and_specialization(
         self,
         db: &'db dyn Db,
