@@ -1960,12 +1960,8 @@ impl<'db> StaticClassLiteral<'db> {
         })
     }
 
-    /// Whether `own_generated_member` can supply a non-dunder absent from the class
-    /// namespace. Keep this conservative when adding new sources of generated members.
-    pub(in crate::types) fn may_generate_non_dunder_members(self, db: &'db dyn Db) -> bool {
-        CodeGeneratorKind::from_static_class(db, self).is_some() || django::is_model(db, self)
-    }
-
+    /// When adding a source of generated members, ensure that inherited conflict checks
+    /// in `overrides` still consider bases that can supply those names.
     pub(in crate::types) fn own_generated_member(
         self,
         db: &'db dyn Db,
