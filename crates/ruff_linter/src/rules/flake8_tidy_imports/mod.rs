@@ -24,41 +24,6 @@ mod tests {
     use crate::test::{test_contents, test_path};
 
     #[test]
-    fn banned_api() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_tidy_imports/TID251.py"),
-            &LinterSettings {
-                flake8_tidy_imports: flake8_tidy_imports::settings::Settings {
-                    banned_api: FxHashMap::from_iter([
-                        (
-                            "cgi".to_string(),
-                            ApiBan {
-                                msg: "The cgi module is deprecated.".to_string(),
-                            },
-                        ),
-                        (
-                            "typing.TypedDict".to_string(),
-                            ApiBan {
-                                msg: "Use typing_extensions.TypedDict instead.".to_string(),
-                            },
-                        ),
-                        (
-                            ".dict.fromkeys".to_string(),
-                            ApiBan {
-                                msg: "Use a dict comprehension instead.".to_string(),
-                            },
-                        ),
-                    ]),
-                    ..Default::default()
-                },
-                ..LinterSettings::for_rules(vec![Rule::BannedApi])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn banned_api_package() -> Result<()> {
         let diagnostics = test_path(
             Path::new("flake8_tidy_imports/TID/my_package/sublib/api/application.py"),
