@@ -121,7 +121,8 @@ Other elements can change the result. An arbitrary integer might match, and a cu
 can guarantee a match even after an ambiguous comparison.
 
 ```py
-    reveal_type(code in {*outside, extra})  # revealed: bool
+    reveal_type(code in {1000, 1001, 1002, 1003, 1004})  # revealed: Literal[False]
+    reveal_type(code in {1000, 1001, 1002, 1003, 1004, extra})  # revealed: bool
     reveal_type(code in (*outside, False, match_all))  # revealed: Literal[True]
 ```
 
