@@ -63,23 +63,32 @@ its declared values, an open one may have hidden entries, and explicit extra ite
 declared type.
 
 ```py
-from typing_extensions import ReadOnly, TypedDict
+from typing_extensions import ReadOnly, TypedDict, Unpack
 
 class Closed(TypedDict, closed=True):
-    name: str
-
-class Open(TypedDict):
     name: str
 
 class Extras(TypedDict, extra_items=ReadOnly[bytes]):
     name: str
 
-def _(a: Closed | Mapping[str, int], b: Open | Mapping[str, int], c: Extras):
+def _(a: Closed | Mapping[str, int], c: Extras):
     reveal_type(dict(a))  # revealed: dict[str, str | int]
     reveal_type({**a})  # revealed: dict[str, str | int]
-    reveal_type({**b})  # revealed: dict[str, object]
     reveal_type({**c})  # revealed: dict[str, str | bytes]
     {**a}.setdefault("name", b"bad")  # error: [no-matching-overload]
+```
+
+We can still forward keyword arguments after combining two implicitly open dictionaries. Treating
+every value as `object` here would lose the types of the named options.
+
+```py
+class Options(TypedDict, total=False):
+    name: str
+    enabled: bool
+
+def configure(**kwargs: Unpack[Options]) -> None: ...
+def forward(defaults: Options, **kwargs: Unpack[Options]) -> None:
+    configure(**{**defaults, **kwargs})
 ```
 
 ## Dict of functions

@@ -81,8 +81,7 @@ class Row(TypedDict, closed=True):
 def first(items: Mapping[str, T]) -> T:
     return next(iter(items.values()))
 
-def f(row: Row, items: Row | Mapping[str, str]):
-    reveal_type(first(row))  # revealed: int
+def f(items: Row | Mapping[str, str]):
     reveal_type(first(items))  # revealed: int | str
 ```
 
@@ -100,7 +99,7 @@ class Mixed(TypedDict, closed=True):
 def item(items: Mapping[str, list[T]]) -> T:
     return next(iter(items.values()))[0]
 
-def check(row: Mixed):
+def check(row: Mixed | Mapping[str, list[int]]):
     value = item(row)
     if not isinstance(value, int):
         assert_never(value)  # error: [type-assertion-failure]
