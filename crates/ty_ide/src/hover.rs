@@ -504,7 +504,7 @@ impl fmt::Display for DisplayHoverContent<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::{CursorTest, cursor_test};
+    use crate::tests::{CursorTest, cursor_test, pytest_cursor_test_builder};
     use crate::{MarkupKind, hover};
     use std::fmt::Write as _;
 
@@ -2727,6 +2727,36 @@ mod tests {
            |         | Cursor offset
            |         source
         ");
+    }
+
+    #[test]
+    fn hover_shows_injected_pytest_fixture_type() {
+        let test = pytest_cursor_test_builder()
+            .source(
+                "test_user.py",
+                r#"
+                import pytest
+
+                @pytest.fixture
+                def username() -> str:
+                    return "Ada"
+
+                def test_username(user<CURSOR>name):
+                    assert username
+                "#,
+            )
+            .build();
+
+        let hover = hover(
+            &test.db,
+            test.program_file(test.cursor.file),
+            test.cursor.offset,
+        )
+        .expect("expected hover for fixture parameter");
+        assert_eq!(
+            hover.display(&test.db, MarkupKind::PlainText).to_string(),
+            "str"
+        );
     }
 
     #[test]
