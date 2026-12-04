@@ -166,8 +166,8 @@ elif NotBoolable():
 ## Repeated checks in nested conditions
 
 An object can belong to several of these classes. Each outer test can split the remaining
-possibilities again, even though the inner test always checks the same condition. Once we rule out
-the earlier classes, the only restriction is that an instance of `Last` must be `Ready`.
+possibilities again, even though the inner test always checks the same condition. We keep both
+outcomes of the final test. An instance of `Last` can reach the end only if it is `Ready`.
 
 ```py
 class Ready: ...
@@ -204,7 +204,7 @@ def check(x: object):
             return
 
     if not isinstance(x, Earlier):
-        reveal_type(x)  # revealed: (~Last & ~Earlier) | (Ready & ~Earlier)
+        reveal_type(x)  # revealed: (~Last & ~Earlier) | (Ready & Last & ~Earlier)
 ```
 
 Here a `Handler` can never be a `ReadyText`. Applying the check for `Extra` on each path before
@@ -233,13 +233,13 @@ def dispatch(x: object):
 
 ## Filtering after a repeated condition crosses a checkpoint
 
-The extra classes give us enough pairs to combine the tagged and untagged alternatives. Combining
-the two `Handler` alternatives gives us `Handler`. If we immediately union that with
-`bytes & ~Handler`, we get `bytes` and lose the call signature. Keeping these groups separate
-through the checkpoint lets us apply the later filters and catch the missing argument.
+The extra classes give us more than 16 pairs of tagged and untagged alternatives. No later branch
+repeats the guard, so we keep the split on `Tagged` across the checkpoint. Each `Handler`
+alternative then matches one overload of `classify`. Combining them into `Handler` would lose that
+distinction. Combining `Handler` with `bytes & ~Handler` would also lose the call signature.
 
 ```py
-from typing import final
+from typing import final, overload
 from ty_extensions import Intersection, Not
 
 class Tagged(bytes): ...
@@ -272,6 +272,13 @@ class C16: ...
 Others = C0 | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 | C12 | C13 | C14 | C15 | C16
 Data = Intersection[bytes, Not[Handler]] | Intersection[Handler, Tagged] | Intersection[Handler, Not[Tagged]]
 
+@overload
+def classify(x: Tagged) -> int: ...
+@overload
+def classify(x: Not[Tagged]) -> str: ...
+def classify(x: object) -> int | str:
+    return 1 if isinstance(x, Tagged) else ""
+
 def dispatch(x: Data | Others | None, flag: bool):
     # Move a narrowing checkpoint between the repeated test and the call.
     if flag:
@@ -290,5 +297,8 @@ def dispatch(x: Data | Others | None, flag: bool):
         if isinstance(x, Ready):
             return
     if isinstance(x, Extra) and callable(x):
-        x()  # error: [missing-argument] "data"
+        if isinstance(x, Handler):
+            reveal_type(classify(x))  # revealed: str | int
+        if not isinstance(x, Tagged):
+            x()  # error: [missing-argument] "data"
 ```

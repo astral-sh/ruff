@@ -1176,9 +1176,9 @@ impl<'db> NarrowingInput<'db> {
 }
 
 /// After a test on `P`, one path excludes `P` and the other must satisfy a
-/// repeated condition. For example, after `case P() if isinstance(x, Ready): return`,
+/// guard. For example, after `case P() if isinstance(x, Ready): return`,
 /// the bypass excludes `P` and the tested path excludes `Ready`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct ConditionalSplit<'db> {
     excluded: Type<'db>,
     tested_excludes: bool,
@@ -1201,6 +1201,10 @@ impl<'db> ConditionalSplit<'db> {
     // Only give up those distinctions when many alternatives actually split.
     const MAX_PAIRS: usize = 16;
 
+    pub(crate) fn condition(self) -> Type<'db> {
+        self.condition
+    }
+
     pub(crate) fn is_wide(db: &'db dyn Db, ty: Type<'db>) -> bool {
         ty.as_union()
             .is_some_and(|union| union.elements(db).len() > Self::MAX_PAIRS)
@@ -1210,11 +1214,18 @@ impl<'db> ConditionalSplit<'db> {
         db: &'db dyn Db,
         tested: &NarrowingConstraint<'db>,
         bypass: &NarrowingConstraint<'db>,
-        condition: &NarrowingConstraint<'db>,
+        condition: Type<'db>,
     ) -> Option<Self> {
-        let condition = condition.nominal_intersection_target(db)?;
-        let tested = tested.nominal_intersection_target(db)?;
-        let bypass = bypass.nominal_intersection_target(db)?;
+        let tested = tested.intersection_target()?;
+        let bypass = bypass.intersection_target()?;
+        // On non-generic nominal types, generic filtering has no type arguments
+        // to specialize and acts as an ordinary intersection.
+        if ![condition, tested, bypass]
+            .into_iter()
+            .all(|ty| is_non_generic_nominal_intersection(db, ty))
+        {
+            return None;
+        }
         let exclusion = |ty| match ty {
             Type::Intersection(i) if i.is_simple_negation(db) => i.iter_negative(db).next(),
             _ => None,
@@ -1231,16 +1242,17 @@ impl<'db> ConditionalSplit<'db> {
         })
     }
 
-    /// Combine `S & ~P` with `S & P` only when both occur in the narrowed paths.
-    /// Reconstructing the type before the test can be much more expensive than
-    /// either path, even when there are no pairs to combine.
-    pub(crate) fn groups(
+    /// If `S` already satisfies the guard, the two paths `S & ~P` and `S & P`
+    /// cover all of `S`. Only combine them when both occur in the narrowed paths
+    /// and we find more than `MAX_PAIRS` such pairs. Reconstructing the input to
+    /// the test can be expensive even when there are no pairs to combine.
+    pub(crate) fn join(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         tested: Type<'db>,
         bypass: Type<'db>,
-    ) -> Option<[Type<'db>; 3]> {
+    ) -> Option<Type<'db>> {
         let (negative, positive) = if self.tested_excludes {
             (tested, bypass)
         } else {
@@ -1248,11 +1260,10 @@ impl<'db> ConditionalSplit<'db> {
         };
         let positive = positive.as_union()?.elements(db);
         let negative = negative.as_union()?.elements(db);
-        if positive.len().min(negative.len()) <= Self::MAX_PAIRS
-            || !positive
-                .iter()
-                .chain(negative)
-                .all(|&ty| is_non_generic_nominal_intersection(db, ty))
+        if !positive
+            .iter()
+            .chain(negative)
+            .all(|&ty| is_non_generic_nominal_intersection(db, ty))
         {
             return None;
         }
@@ -1286,41 +1297,37 @@ impl<'db> ConditionalSplit<'db> {
         // can erase the base class, so removing the subclass from the positive
         // alternative wouldn't necessarily recover the common type.
         let mut merged = Vec::with_capacity(negative.len());
-        let mut unmatched_negative = Vec::new();
+        let mut pairs = 0;
         for &ty in negative {
             if let Some(common) = remove_covered_exclusions(db, env, ty, |t| t == self.excluded)
                 && common.is_subtype_of(db, env, self.condition)
                 && take_counterpart(common).is_some()
             {
                 merged.push(common);
+                pairs += 1;
             } else {
-                unmatched_negative.push(ty);
+                merged.push(ty);
             }
         }
-        if merged.len() <= Self::MAX_PAIRS {
+        if pairs <= Self::MAX_PAIRS {
             return None;
         }
-        // Keep the two unmatched paths separate. A later constraint can discard
-        // one of them before we need to compare alternatives across paths.
-        Some([
-            UnionType::from_elements(db, env, unmatched_negative),
-            UnionType::from_elements(db, env, merged),
-            UnionType::from_elements(db, env, remaining.into_values().flatten()),
-        ])
+        Some(UnionType::from_elements(
+            db,
+            env,
+            merged.into_iter().chain(remaining.into_values().flatten()),
+        ))
     }
 }
 
 impl<'db> NarrowingConstraint<'db> {
-    /// A positive `isinstance` test can request generic filtering even for an
-    /// ordinary class. With only non-generic nominal types on both sides,
-    /// filtering has no type arguments to specialize and acts as intersection.
-    /// Replacement constraints such as `TypeGuard` must keep their original order.
-    fn nominal_intersection_target(&self, db: &'db dyn Db) -> Option<Type<'db>> {
+    /// Return the target of a single intersection or generic filtering operation.
+    /// A replacement such as `TypeGuard` discards the input instead.
+    pub(crate) fn intersection_target(&self) -> Option<Type<'db>> {
         let NarrowingConstraintKind::Intersection(operation) = self.0 else {
             return None;
         };
-        let target = operation.ty();
-        is_non_generic_nominal_intersection(db, target).then_some(target)
+        Some(operation.ty())
     }
 
     /// Create an "intersection" constraint: the previous type will be
@@ -1392,12 +1399,6 @@ impl<'db> NarrowingConstraint<'db> {
                 combined.replacement_disjuncts,
             ),
         }
-    }
-
-    /// A replacement or an intersection with `Never` discards the earlier constraints.
-    pub(crate) fn depends_on_input(&self) -> bool {
-        self.disjuncts(true)
-            .any(|disjunct| !disjunct.contains_never())
     }
 
     fn has_intersection_disjuncts(&self) -> bool {

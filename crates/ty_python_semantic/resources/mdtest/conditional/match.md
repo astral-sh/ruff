@@ -784,12 +784,13 @@ def parent(x: object, kind: type[T]):
 ```
 
 The subject can belong to several subclasses of `Base`. Splitting every failed guard by every
-subclass would give exponentially many alternatives. When many alternatives differ only in whether
-they match the latest pattern, we combine those pairs. For example, a `B` that failed its guard can
-fall through regardless of whether it also matches `F`, `G`, or `H`.
+subclass would give exponentially many alternatives. A `B` that failed its guard can fall through
+regardless of whether it also matches `F`, `G`, or `H`.
 
-We still test the remaining alternatives against each new pattern. This lets us track an `H` that
-missed every earlier pattern and diagnose the missing argument to its inherited `__call__`.
+When the next case repeats the guard, we can combine pairs that differ only in whether they match
+the current pattern. Here we combine the alternatives for `F` and `G`. We keep the split on `H`, the
+last pattern. Even an `H` that missed every earlier pattern can reach the call, which is missing the
+argument to its inherited `__call__`.
 
 ```py
 from ty_extensions import Intersection, Not
@@ -830,18 +831,19 @@ def already_narrowed(x: Base):
     if isinstance(x, Ready):
         assert_type(x, Intersection[Base, Ready, Not[Excluded | A | B | C | D | E | F | G | H]])
     elif isinstance(x, B) and not isinstance(x, (A, C, D, E)):
-        reveal_type(x)  # revealed: B & ~Excluded & ~A & ~Ready & ~C & ~D & ~E
-    elif callable(x):
+        # revealed: (B & ~Excluded & ~A & ~Ready & ~C & ~D & ~E & ~H) | (B & H & ~Excluded & ~A & ~Ready & ~C & ~D & ~E)
+        reveal_type(x)
+    elif not isinstance(x, (A, B, C, D, E, F, G)) and callable(x):
         x()  # error: [missing-argument] "data"
 ```
 
-Keep the alternatives separate when they can materialize independently. Here the two paths can use
-different element types for the list.
+Keep the alternatives separate when they can materialize independently. Even though the guard
+repeats after `F`, the two paths can use different element types for the list.
 
 ```py
 from typing import Any
 
-def takes_lists(x: Intersection[list[int], G] | Intersection[list[str], Not[G]]) -> None: ...
+def takes_lists(x: Intersection[list[int], F] | Intersection[list[str], Not[F]]) -> None: ...
 def gradual(x: list[Any]):
     match x:
         case A() if isinstance(x, Ready):
@@ -861,9 +863,9 @@ def gradual(x: list[Any]):
     takes_lists(x)
 ```
 
-A `Child` can reach the sixth case only if it is not `Ready`. So even though that case tests a
-different guard, many alternatives still exclude `Ready`. Keep the split on `B` when the guards
-change so that each alternative matches one of the overloads.
+A `Child` is an `A`, so it can reach the last case only if it is not `Ready`. Even though many
+alternatives still exclude `Ready`, the guard changes to `Other`. We keep the split on `B` so that
+each alternative matches one of the overloads.
 
 ```py
 from typing import overload
@@ -890,16 +892,18 @@ def different_guards(x: object):
             return
         case F() if isinstance(x, Ready):
             return
-        case Child() if isinstance(x, Other):
+        case G() if isinstance(x, Ready):
             return
         case B() if isinstance(x, Ready):
+            return
+        case Child() if isinstance(x, Other):
             return
     reveal_type(classify(x))  # revealed: str | int
 ```
 
 The sixteen exception types already exclude `ReadyText`, but none can match `TextHandler`. They
-don't contribute any pairs. A tagged string can also be a handler, so we still need the split on
-`TextHandler` to diagnose the missing argument.
+don't contribute any pairs. Even though the next case repeats the guard, we keep the split on
+`TextHandler` and diagnose the missing argument when a tagged string can also be a handler.
 
 ```py
 Errors = (
@@ -923,6 +927,7 @@ Errors = (
 
 class ReadyText(str): ...
 class TaggedText(str): ...
+class OtherText(str): ...
 class TextHandler(str, Handler): ...
 
 def dispatch_text(x: Errors | str | None):
@@ -933,7 +938,9 @@ def dispatch_text(x: Errors | str | None):
             return
         case TextHandler() if isinstance(x, ReadyText):
             return
-    if isinstance(x, TaggedText) and callable(x):
+        case OtherText() if isinstance(x, ReadyText):
+            return
+    if not isinstance(x, OtherText) and isinstance(x, TaggedText) and callable(x):
         x()  # error: [missing-argument] "data"
 ```
 
@@ -950,7 +957,10 @@ def dispatch_unhandled_text(x: Errors | str | None):
     if not isinstance(x, TextHandler):
         if isinstance(x, ReadyText):
             return
-    if isinstance(x, TaggedText) and callable(x):
+    if isinstance(x, OtherText):
+        if isinstance(x, ReadyText):
+            return
+    if not isinstance(x, OtherText) and isinstance(x, TaggedText) and callable(x):
         x()  # error: [missing-argument] "data"
 ```
 
@@ -959,12 +969,13 @@ def dispatch_unhandled_text(x: Errors | str | None):
 The first case splits each exception type into tagged and untagged alternatives. Any of them could
 also be a `Handler`. But every handler is already a `Plugin`, so only two alternatives remain on the
 path where the second pattern matches and its guard fails. We have tagged and untagged handlers that
-aren't strings. Keeping the distinction between handlers and other plugins lets us diagnose the
-missing argument.
+aren't strings. Even when the third case repeats the guard, there are too few pairs to combine.
+Keeping the distinction between handlers and other plugins lets us diagnose the missing argument.
 
 ```py
 class Plugin: ...
 class Tagged: ...
+class Other: ...
 
 class Handler(Plugin):
     def __call__(self, data: bytes) -> None: ...
@@ -979,7 +990,9 @@ def dispatch(x: Event | None):
             return
         case Handler() if isinstance(x, str):
             return
-    if isinstance(x, Tagged) and callable(x):
+        case Other() if isinstance(x, str):
+            return
+    if not isinstance(x, Other) and isinstance(x, Tagged) and callable(x):
         x()  # error: [missing-argument] "data"
 
 class Callback(Tagged, Handler): ...

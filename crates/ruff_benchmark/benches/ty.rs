@@ -2290,10 +2290,10 @@ fn benchmark_repeated_guard_checkpoints(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[repeated_guard_checkpoints]", &code);
 }
 
-/// Each record can be tagged or untagged. The 17 resulting pairs exceed the merge
-/// threshold of 16. Binary values only take the tagged path and text values only
-/// take the other path. Joining those paths before filtering compares every binary
-/// alternative with every text alternative, even though only text reaches `return x`.
+/// Each record can be tagged or untagged, giving us 17 complementary pairs.
+/// Binary values only take the tagged path and text values only take the other path.
+/// Joining those paths before filtering compares every binary alternative with
+/// every text alternative, even though only text reaches `return x`.
 fn benchmark_filtered_repeated_guard(criterion: &mut Criterion) {
     let mut code = String::from(
         "from typing import Union, final
@@ -2333,6 +2333,47 @@ def dispatch(x: Event | None):
     );
 
     benchmark_micro_case(criterion, "ty_micro[filtered_repeated_guard]", &code);
+}
+
+/// On the tagged path, filtering to `Special` leaves an alternative `Special & ~First`
+/// that covers all the text and binary alternatives. If we move those alternatives
+/// into a separate union, excluding `Rejected` compares every text type with every
+/// binary type before we can discard them.
+fn benchmark_repeated_guard_two_filters(criterion: &mut Criterion) {
+    let mut code = String::from(
+        "from typing import Union
+
+class Tagged: ...
+class Special(Tagged): ...
+class First(tuple): ...
+class Ready(First): ...
+class Rejected(str): ...
+",
+    );
+    let mut members = vec![String::from("Special"), String::from("Ready")];
+    for i in 0..64 {
+        writeln!(code, "class Text{i}(str): ...").unwrap();
+        writeln!(code, "class Binary{i}(bytes): ...").unwrap();
+        members.push(format!("Text{i}"));
+        members.push(format!("Binary{i}"));
+    }
+    writeln!(code, "Event = Union[{}]", members.join(", ")).unwrap();
+    code.push_str(
+        "
+def dispatch(x: Event | None):
+    special = isinstance(x, Special)
+    rejected = isinstance(x, Rejected)
+    if x is None: return
+    if isinstance(x, First):
+        if isinstance(x, Ready): return
+    if isinstance(x, Tagged):
+        if isinstance(x, Ready): return
+    if special and not rejected:
+        return x
+",
+    );
+
+    benchmark_micro_case(criterion, "ty_micro[repeated_guard_two_filters]", &code);
 }
 
 /// Nested tests of overlapping subclasses produce the same repeated condition
@@ -3646,6 +3687,7 @@ criterion_group!(
     benchmark_discarded_typeis_predicate,
     benchmark_repeated_guard_checkpoints,
     benchmark_filtered_repeated_guard,
+    benchmark_repeated_guard_two_filters,
     benchmark_nested_isinstance,
     benchmark_discarded_guarded_match,
     benchmark_mapping_class_pattern_fallthrough,
