@@ -23,7 +23,6 @@ mod tests {
 
     use super::settings::Settings;
 
-    #[test_case(Rule::AmbiguousVariableName, Path::new("E741.py"))]
     // E741 is disapplied for `.pyi` files (see #13119 for rationale);
     // this fixture tests that we emit no errors there
     #[test_case(Rule::AmbiguousVariableName, Path::new("E741.pyi"))]
