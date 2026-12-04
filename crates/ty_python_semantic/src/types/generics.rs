@@ -840,12 +840,11 @@ impl<'db> GenericContext<'db> {
             }
 
             fn visit_type_alias_type(&self, db: &'db dyn Db, type_alias: TypeAliasType<'db>) {
-                // The default implementation would do this for us if we returned `true` from
-                // `should_visit_lazy_type_attributes`. However, this is the _only_ lazy type
-                // attribute that we want to recurse into, so we do it by hand.
                 self.active_aliases.visit(
                     &Type::TypeAlias(type_alias).to_type_identity(db),
-                    || (),
+                    // A growing recursive reference can still carry a type variable from the
+                    // function's parameters. Keep it in scope when binding a returned callable.
+                    || walk_type_alias_arguments(db, type_alias, self),
                     || self.visit_type(db, type_alias.value_type(db)),
                 );
             }

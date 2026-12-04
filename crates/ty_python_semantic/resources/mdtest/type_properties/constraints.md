@@ -1915,6 +1915,55 @@ def no_typevars_is_identity[T]() -> None:
     static_assert(constraints.exists(tuple[()]) == constraints)
 ```
 
+An alias can capture a type variable from the enclosing function. Choosing `U = object` satisfies
+the upper bound for any `T`, so quantifying `U` removes the constraint.
+
+```py
+def captured_variable[T, U]() -> None:
+    type Alias = int | U
+    bound = ConstraintSet.upper_bound(T, Alias)
+    static_assert(bound.exists(tuple[U]) == ConstraintSet.always())
+
+    type RecursiveAlias[V] = U | list[RecursiveAlias[list[V]]]
+    bound = ConstraintSet.upper_bound(T, RecursiveAlias[int])
+    static_assert(bound.exists(tuple[U]) == ConstraintSet.always())
+```
+
+Specializing an alias can also erase a captured variable. Here the tuple element simplifies to
+`object`, so the bound no longer depends on `U`.
+
+```py
+def erased_capture[T, U]() -> None:
+    type Alias[V] = tuple[V | U]
+    bound = ConstraintSet.upper_bound(T, Alias[object])
+    static_assert(bound.exists(tuple[U]) == bound)
+```
+
+The runtime alias object has the same type for every choice of `U`. Its bound survives.
+
+```py
+from ty_extensions._internal import TypeOf
+
+def runtime_alias[T, U]() -> None:
+    type Alias = int | U
+    bound = ConstraintSet.upper_bound(T, TypeOf[Alias])
+    static_assert(bound.exists(tuple[U]) == bound)
+```
+
+In this recursive alias, `V` only passes through to the same recursive reference. Changing `V`
+leaves the type unchanged, so the bound survives quantification even through another alias.
+
+```py
+type Recursive[V] = list[Recursive[V]]
+type Wrapper[V] = Recursive[V]
+
+def recursive_bound[T, U]() -> None:
+    direct = ConstraintSet.upper_bound(T, Recursive[U])
+    wrapped = ConstraintSet.upper_bound(T, Wrapper[U])
+    static_assert(direct.exists(tuple[U]) == direct)
+    static_assert(wrapped.exists(tuple[U]) == wrapped)
+```
+
 ## Universal quantification
 
 Universal quantification removes the listed typevars from a constraint set. Any constraints that do
