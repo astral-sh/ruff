@@ -13,6 +13,23 @@ use crate::{ParseErrorType, UnsupportedSyntaxErrorKind};
 
 use super::expression::ExpressionContext;
 
+/// Controls how a bare `_` identifier is interpreted while parsing a pattern.
+///
+/// In most positions `_` is a [wildcard pattern] and binds nothing, so the parser
+/// drops the identifier. The one exception is the keyword name on the left side of
+/// a [class pattern] keyword argument (`Box(_=x)`): the grammar accepts any `NAME`
+/// there, including `_`, so the identifier must be preserved.
+///
+/// [wildcard pattern]: https://docs.python.org/3/reference/compound_stmts.html#wildcard-patterns
+/// [class pattern]: https://docs.python.org/3/reference/compound_stmts.html#class-patterns
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum UnderscoreMode {
+    /// Discard `_` (the default): a bare `_` becomes a wildcard pattern.
+    Discard,
+    /// Preserve `_` as a named capture so it can serve as a keyword pattern name.
+    Preserve,
+}
+
 /// The set of tokens that can start a literal pattern.
 const LITERAL_PATTERN_START_SET: TokenSet = TokenSet::new([
     TokenKind::None,
@@ -53,6 +70,26 @@ const MAPPING_PATTERN_START_SET: TokenSet = TokenSet::new([
 ])
 .union(LITERAL_PATTERN_START_SET);
 
+/// Converts a named `_` capture pattern back into a wildcard pattern.
+///
+/// A class pattern argument is parsed in [`UnderscoreMode::Preserve`] so that a bare
+/// `_` can serve as the keyword name on the left of `=` (`Box(_=x)`). When that `_`
+/// ends up in a positional slot instead (`Box(_)`), it has to go back to being a
+/// wildcard pattern.
+fn as_wildcard_if_underscore(pattern: Pattern) -> Pattern {
+    match pattern {
+        Pattern::MatchAs(mut as_pattern) => {
+            if let Some(name) = as_pattern.name.as_ref() {
+                if name.id == "_" {
+                    as_pattern.name = None;
+                }
+            }
+            Pattern::MatchAs(as_pattern)
+        }
+        other => other,
+    }
+}
+
 impl Parser<'_> {
     /// Returns `true` if the current token is a valid start of a pattern.
     pub(super) fn at_pattern_start(&self) -> bool {
@@ -72,7 +109,7 @@ impl Parser<'_> {
 
         // We don't yet know if it's a sequence pattern or a single pattern, so
         // we need to allow star pattern here.
-        let pattern = self.parse_match_pattern(AllowStarPattern::Yes);
+        let pattern = self.parse_match_pattern(AllowStarPattern::Yes, UnderscoreMode::Discard);
 
         if self.at(TokenKind::Comma) {
             Pattern::MatchSequence(self.parse_sequence_match_pattern(pattern, start, None))
@@ -88,12 +125,16 @@ impl Parser<'_> {
     /// Parses an `or_pattern` or an `as_pattern`.
     ///
     /// See: <https://docs.python.org/3/reference/compound_stmts.html#grammar-token-python-grammar-pattern>
-    fn parse_match_pattern(&mut self, allow_star_pattern: AllowStarPattern) -> Pattern {
+    fn parse_match_pattern(
+        &mut self,
+        allow_star_pattern: AllowStarPattern,
+        underscore_mode: UnderscoreMode,
+    ) -> Pattern {
         let start = self.node_start();
 
         // We don't yet know if it's an or pattern or an as pattern, so use whatever
         // was passed in.
-        let mut lhs = self.parse_match_pattern_lhs(allow_star_pattern);
+        let mut lhs = self.parse_match_pattern_lhs(allow_star_pattern, underscore_mode);
 
         // Or pattern
         if self.at(TokenKind::Vbar) {
@@ -107,7 +148,7 @@ impl Parser<'_> {
 
             while self.eat(TokenKind::Vbar) {
                 progress.assert_progressing(self);
-                let pattern = self.parse_match_pattern_lhs(AllowStarPattern::No);
+                let pattern = self.parse_match_pattern_lhs(AllowStarPattern::No, UnderscoreMode::Discard);
                 patterns.push(pattern);
             }
 
@@ -140,7 +181,11 @@ impl Parser<'_> {
     /// Parses a pattern.
     ///
     /// See: <https://docs.python.org/3/reference/compound_stmts.html#grammar-token-python-grammar-closed_pattern>
-    fn parse_match_pattern_lhs(&mut self, allow_star_pattern: AllowStarPattern) -> Pattern {
+    fn parse_match_pattern_lhs(
+        &mut self,
+        allow_star_pattern: AllowStarPattern,
+        underscore_mode: UnderscoreMode,
+    ) -> Pattern {
         self.with_recursion(|parser| {
             let start = parser.node_start();
 
@@ -156,7 +201,7 @@ impl Parser<'_> {
                 TokenKind::Lpar | TokenKind::Lsqb => {
                     parser.parse_parenthesized_or_sequence_pattern()
                 }
-                _ => parser.parse_match_pattern_literal(),
+                _ => parser.parse_match_pattern_literal(underscore_mode),
             };
 
             if parser.at(TokenKind::Lpar) {
@@ -208,7 +253,7 @@ impl Parser<'_> {
                 // See: https://github.com/astral-sh/ruff/pull/10477#discussion_r1535143536
                 rest = Some(identifier);
             } else {
-                let key = match parser.parse_match_pattern_lhs(AllowStarPattern::No) {
+                let key = match parser.parse_match_pattern_lhs(AllowStarPattern::No, UnderscoreMode::Discard) {
                     Pattern::MatchValue(ast::PatternMatchValue { value, .. }) => *value,
                     Pattern::MatchSingleton(ast::PatternMatchSingleton {
                         value,
@@ -241,7 +286,7 @@ impl Parser<'_> {
 
                 parser.expect(TokenKind::Colon);
 
-                patterns.push(parser.parse_match_pattern(AllowStarPattern::No));
+                patterns.push(parser.parse_match_pattern(AllowStarPattern::No, UnderscoreMode::Discard));
 
                 if rest.is_some() {
                     parser.add_error(
@@ -343,7 +388,7 @@ impl Parser<'_> {
             });
         }
 
-        let mut pattern = self.parse_match_pattern(AllowStarPattern::Yes);
+        let mut pattern = self.parse_match_pattern(AllowStarPattern::Yes, UnderscoreMode::Discard);
 
         if parentheses.is_list() || self.at(TokenKind::Comma) {
             pattern = Pattern::MatchSequence(self.parse_sequence_match_pattern(
@@ -384,7 +429,7 @@ impl Parser<'_> {
 
         self.parse_comma_separated_list(
             RecoveryContextKind::SequenceMatchPattern(parentheses),
-            |parser| patterns.push(parser.parse_match_pattern(AllowStarPattern::Yes)),
+            |parser| patterns.push(parser.parse_match_pattern(AllowStarPattern::Yes, UnderscoreMode::Discard)),
         );
 
         if let Some(parentheses) = parentheses {
@@ -401,7 +446,7 @@ impl Parser<'_> {
     /// Parses a literal pattern.
     ///
     /// See: <https://docs.python.org/3/reference/compound_stmts.html#grammar-token-python-grammar-literal_pattern>
-    fn parse_match_pattern_literal(&mut self) -> Pattern {
+    fn parse_match_pattern_literal(&mut self, underscore_mode: UnderscoreMode) -> Pattern {
         let start = self.node_start();
         match self.current_token_kind() {
             TokenKind::None => {
@@ -563,16 +608,33 @@ impl Parser<'_> {
                         // match foo:
                         //     case type: ...
                         let ident = self.parse_identifier();
+                        let range = ident.range;
 
                         // test_ok match_as_pattern
                         // match foo:
                         //     case foo_bar: ...
                         // match foo:
                         //     case _: ...
+
+                        // The one context where a bare `_` must not become a wildcard is
+                        // the keyword name of a class pattern (`Box(_=x)`): the grammar
+                        // accepts any NAME there, so keep the identifier and let the
+                        // class-pattern parser decide.
+                        let name = if &ident == "_" && underscore_mode == UnderscoreMode::Discard {
+                            None
+                        } else {
+                            Some(ident)
+                        };
+
+                        // test_ok match_class_keyword_pattern_underscore
+                        // match foo:
+                        //     case Box(_=x): ...
+                        //     case Box(_): ...
+                        //     case Box(_=_): ...
                         Pattern::MatchAs(ast::PatternMatchAs {
-                            range: ident.range,
+                            range,
                             pattern: None,
-                            name: if &ident == "_" { None } else { Some(ident) },
+                            name,
                             node_index: AtomicNodeIndex::NONE,
                         })
                     }
@@ -629,7 +691,7 @@ impl Parser<'_> {
             Box::new(recovery::pattern_to_expr(lhs))
         };
 
-        let rhs_pattern = self.parse_match_pattern_lhs(AllowStarPattern::No);
+        let rhs_pattern = self.parse_match_pattern_lhs(AllowStarPattern::No, UnderscoreMode::Discard);
         let rhs_value = if let Pattern::MatchValue(rhs) = rhs_pattern {
             if !is_complex_number(&rhs.value) {
                 self.add_error(ParseErrorType::ExpectedImaginaryNumber, &rhs);
@@ -731,7 +793,7 @@ impl Parser<'_> {
             RecoveryContextKind::MatchPatternClassArguments,
             |parser| {
                 let pattern_start = parser.node_start();
-                let pattern = parser.parse_match_pattern(AllowStarPattern::No);
+                let pattern = parser.parse_match_pattern(AllowStarPattern::No, UnderscoreMode::Preserve);
 
                 if parser.eat(TokenKind::Equal) {
                     has_seen_pattern = false;
@@ -758,7 +820,7 @@ impl Parser<'_> {
                         }
                     };
 
-                    let value_pattern = parser.parse_match_pattern(AllowStarPattern::No);
+                    let value_pattern = parser.parse_match_pattern(AllowStarPattern::No, UnderscoreMode::Discard);
 
                     keywords.push(ast::PatternKeyword {
                         attr: key,
@@ -768,7 +830,7 @@ impl Parser<'_> {
                     });
                 } else {
                     has_seen_pattern = true;
-                    patterns.push(pattern);
+                    patterns.push(as_wildcard_if_underscore(pattern));
                 }
 
                 if has_seen_keyword_pattern && has_seen_pattern {
