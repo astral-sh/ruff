@@ -3270,6 +3270,11 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             (Type::LiteralValue(source), Type::LiteralValue(target))
                 if matches!(self.relation, TypeRelation::Redundancy { pure: false }) =>
             {
+                // The union builder merges bare `LiteralString`s directly. Apply the same
+                // preference inside types like `LiteralString & ~Literal[""]`.
+                if let Some(merged) = source.union_literal_string(target) {
+                    return self.when(merged == target);
+                }
                 self.when(source.kind() == target.kind() && source.is_promotable())
             }
 

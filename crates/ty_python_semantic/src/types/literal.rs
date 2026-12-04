@@ -281,6 +281,20 @@ impl<'db> LiteralValueType<'db> {
         matches!(self.kind(), LiteralValueTypeKind::LiteralString)
     }
 
+    /// Merge two `LiteralString`s using the same rules as a group of individual string literals.
+    /// Either branch can carry recursion or prevent promotion.
+    pub(super) fn union_literal_string(self, other: Self) -> Option<Self> {
+        let (
+            LiteralValueTypeInner::LiteralString(left),
+            LiteralValueTypeInner::LiteralString(right),
+        ) = (self.0, other.0)
+        else {
+            return None;
+        };
+        let flags = (left | right).with_promotable(left.is_promotable() && right.is_promotable());
+        Some(Self(LiteralValueTypeInner::LiteralString(flags)))
+    }
+
     pub(crate) fn is_string(self) -> bool {
         matches!(self.kind(), LiteralValueTypeKind::String(..))
     }
