@@ -406,6 +406,28 @@ if "" < lorem == "ipsum":
     reveal_type(lorem)  # revealed: Literal["ipsum"]
 ```
 
+### Concatenation in a loop
+
+The initial prefix and the concatenated string both have type `LiteralString`. After the loop, a
+falsy result can only be the empty string.
+
+```py
+from typing_extensions import LiteralString
+
+def join(prefix: LiteralString, parts: list[LiteralString]):
+    result = prefix
+    separator = ""
+    for part in parts:
+        result += separator + part
+        separator = ", "
+
+    reveal_type(result)  # revealed: LiteralString
+    if result:
+        reveal_type(result)  # revealed: LiteralString & ~Literal[""]
+    else:
+        reveal_type(result)  # revealed: Literal[""]
+```
+
 ## `typing.LiteralString`
 
 `typing.LiteralString` is only available in Python 3.11 and later:

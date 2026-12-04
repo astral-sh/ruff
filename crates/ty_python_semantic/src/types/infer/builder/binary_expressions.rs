@@ -95,8 +95,8 @@ impl LiteralResultBound {
         let literal_class = |ty: &Type<'db>| {
             let literal = ty.as_literal_value()?;
             let class = literal.kind().known_class()?;
-            // Concatenation propagates the recursion flag. The union builder can retain a
-            // recursively defined `LiteralString` alongside an ordinary `LiteralString`.
+            // Even if we already have a `LiteralString`, a later concatenation can
+            // still add the recursion flag to it.
             if class == KnownClass::Str && literal.recursively_defined().is_yes() {
                 return None;
             }
