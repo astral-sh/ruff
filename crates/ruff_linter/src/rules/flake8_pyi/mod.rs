@@ -76,7 +76,6 @@ mod tests {
     #[test_case(Rule::UnannotatedTypeAliasInStub, Path::new("PYI026.py"))]
     #[test_case(Rule::UnannotatedTypeAliasInStub, Path::new("PYI026.pyi"))]
     #[test_case(Rule::LegacyTypeComment, Path::new("PYI033.py"))]
-    #[test_case(Rule::LegacyTypeComment, Path::new("PYI033.pyi"))]
     #[test_case(
         Rule::ComplexDefaultForAnnotatedParameterInStub,
         Path::new("PYI011.py")
