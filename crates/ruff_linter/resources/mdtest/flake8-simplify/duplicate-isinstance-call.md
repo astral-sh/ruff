@@ -404,3 +404,48 @@ help: Merge `isinstance` calls
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Escapes in f-string format specifications
+
+The merged call preserves the target expression verbatim. Re-rendering the f-string would change escapes for a quote or brace in the format specification ([#19601](https://github.com/astral-sh/ruff/issues/19601)).
+
+```py
+# snapshot: duplicate-isinstance-call
+isinstance(f"{0:\x22}", int) or isinstance(f"{0:\x22}", str)
+```
+
+```snapshot
+error[SIM101]: Multiple `isinstance` calls for expression, merge into a single call
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | isinstance(f"{0:\x22}", int) or isinstance(f"{0:\x22}", str)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Merge `isinstance` calls
+  |
+1 | # snapshot: duplicate-isinstance-call
+  - isinstance(f"{0:\x22}", int) or isinstance(f"{0:\x22}", str)
+2 + isinstance(f"{0:\x22}", (int, str))
+3 | # snapshot: duplicate-isinstance-call
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+```py
+# snapshot: duplicate-isinstance-call
+isinstance(f"{0:\x7b}", int) or isinstance(f"{0:\x7b}", str)
+```
+
+```snapshot
+error[SIM101]: Multiple `isinstance` calls for expression, merge into a single call
+ --> src/mdtest_snippet.py:4:1
+  |
+4 | isinstance(f"{0:\x7b}", int) or isinstance(f"{0:\x7b}", str)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Merge `isinstance` calls
+  |
+3 | # snapshot: duplicate-isinstance-call
+  - isinstance(f"{0:\x7b}", int) or isinstance(f"{0:\x7b}", str)
+4 + isinstance(f"{0:\x7b}", (int, str))
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
