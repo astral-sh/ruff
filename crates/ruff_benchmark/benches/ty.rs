@@ -1012,6 +1012,27 @@ def lookup(key: Literal[{members}]) -> str | None:
     benchmark_micro_case(criterion, "ty_micro[narrow_literal_union_512]", &code);
 }
 
+/// Each match rebuilds the same narrowed union. With `False` first, the builder
+/// used to compare it with every remaining string in every function.
+fn benchmark_narrow_mixed_literal_union(criterion: &mut Criterion) {
+    let members = (0..256).map(|i| format!("'key{i}'")).join(", ");
+    let mut code = format!("from typing import Literal\n\nKey = Literal[False, {members}]\n");
+    for i in 0..128 {
+        writeln!(
+            code,
+            "
+def lookup_{i}(key: Key):
+    match key:
+        case 'key0' | 'key1':
+            return False
+        case other:
+            return other"
+        )
+        .unwrap();
+    }
+    benchmark_micro_case(criterion, "ty_micro[narrow_mixed_literal_union]", &code);
+}
+
 /// Micro-benchmark that tests our performance when slicing and unpacking
 /// a very large tuple that has many varied literal strings inside it.
 ///
@@ -3513,6 +3534,7 @@ criterion_group!(
     benchmark_integer_literal_arithmetic,
     benchmark_string_literal_union_comparison,
     benchmark_narrow_literal_union,
+    benchmark_narrow_mixed_literal_union,
     benchmark_many_enum_members_2,
     benchmark_many_protocol_members_mismatch,
     benchmark_typed_dict_copy_with_overrides,
