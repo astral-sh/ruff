@@ -57,7 +57,7 @@ use ty_python_core::{
     place_table,
     scope::ScopeId,
     semantic_index,
-    symbol::ScopedSymbolId,
+    symbol::{ScopedSymbolId, Symbol},
     use_def_map,
 };
 
@@ -612,10 +612,7 @@ impl InheritedMemberIndex {
                 index.unindexed.push(position);
                 continue;
             }
-            for name in listed
-                .keys()
-                .chain(table.symbols().map(|symbol| symbol.name()))
-            {
+            for name in listed.keys().chain(table.symbols().map(Symbol::name)) {
                 let owners = index.by_name.entry(name.clone()).or_default();
                 if owners.last() != Some(&position) {
                     owners.push(position);
