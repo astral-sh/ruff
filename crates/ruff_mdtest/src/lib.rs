@@ -4,7 +4,9 @@ use std::sync::Arc;
 use anyhow::anyhow;
 use camino::Utf8Path;
 
-use mdtest::{Failures, MarkdownEdits, TestFile, TestOutcome, attempt_test, matcher, parser};
+use mdtest::{
+    Failures, MarkdownEdits, RunOptions, TestFile, TestOutcome, attempt_test, matcher, parser,
+};
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::files::{File, system_path_to_file};
 use ruff_db::source::source_text;
@@ -96,94 +98,84 @@ fn run_test(
     .into_settings_for_mdtest(project_root.as_std_path())
     .expect("Failed to construct settings");
 
-    let mut all_diagnostics = vec![];
-
+    let mut failures = vec![];
     // Edits for updating changed inline snapshots.
     let mut markdown_edits = MarkdownEdits::default();
+    let options = RunOptions::default();
 
+    let mut all_diagnostics = vec![];
     let mut panic_info = None;
-
-    let failures: Failures = test_files
-        .iter()
-        .filter_map(|test_file| {
-            let mdtest_result = attempt_test(
-                |file| {
-                    let source = source_text(db, file);
-                    let path = file
-                        .path(db)
-                        .as_system_path()
-                        .expect("mdtest files are on the system")
-                        .as_std_path();
-                    match SourceType::from(path) {
-                        SourceType::Python(_) => {
-                            let source_kind = if let Some(notebook) = source.as_notebook() {
-                                SourceKind::ipy_notebook(notebook.clone())
-                            } else {
-                                SourceKind::Python {
-                                    code: source.as_str().to_string(),
-                                    is_stub: file.is_stub(db),
-                                }
-                            };
-                            test_contents(&source_kind, path, &settings.linter).0
-                        }
-                        SourceType::Toml(source_type) => {
-                            lint_toml(path, source.as_str(), &settings.linter, source_type)
-                        }
-                        SourceType::Markdown => Vec::new(),
+    for test_file in &test_files {
+        let mdtest_result = attempt_test(
+            |file| {
+                let source = source_text(db, file);
+                let path = file
+                    .path(db)
+                    .as_system_path()
+                    .expect("mdtest files are on the system")
+                    .as_std_path();
+                match SourceType::from(path) {
+                    SourceType::Python(_) => {
+                        let source_kind = if let Some(notebook) = source.as_notebook() {
+                            SourceKind::ipy_notebook(notebook.clone())
+                        } else {
+                            SourceKind::Python {
+                                code: source.as_str().to_string(),
+                                is_stub: file.is_stub(db),
+                            }
+                        };
+                        test_contents(&source_kind, path, &settings.linter).0
                     }
-                },
-                test_file,
-            );
-
-            let mut diagnostics = match mdtest_result {
-                Ok(diagnostics) => diagnostics,
-                Err(failures) => {
-                    if test.should_expect_panic().is_ok() {
-                        panic_info = Some(failures.info);
-                        return None;
+                    SourceType::Toml(source_type) => {
+                        lint_toml(path, source.as_str(), &settings.linter, source_type)
                     }
-
-                    return Some(failures.into_file_failures(db, "run mdtest", None));
+                    SourceType::Markdown => Vec::new(),
                 }
-            };
-            normalize_diagnostics(test_file.file, &mut diagnostics);
+            },
+            test_file,
+        );
 
-            let path = test_file
-                .file
-                .path(db)
-                .as_system_path()
-                .expect("mdtest files are on the system");
-            let python_version = settings
-                .linter
-                .resolve_target_version(path.as_std_path())
-                .parser_version();
+        let mut diagnostics = match mdtest_result {
+            Ok(diagnostics) => diagnostics,
+            Err(error) => {
+                if test.should_expect_panic().is_ok() {
+                    panic_info = Some(error.info);
+                } else {
+                    failures.push(error.into_file_failures(db, "run mdtest", None));
+                }
+                continue;
+            }
+        };
+        normalize_diagnostics(test_file.file, &mut diagnostics);
 
-            let failure = match matcher::match_file(
-                db,
-                test_file.file,
-                python_version,
-                &diagnostics,
-                mdtest::RunOptions::default(),
+        let path = test_file
+            .file
+            .path(db)
+            .as_system_path()
+            .expect("mdtest files are on the system");
+        let python_version = settings
+            .linter
+            .resolve_target_version(path.as_std_path())
+            .parser_version();
+
+        if let Err(by_line) =
+            matcher::match_file(db, test_file.file, python_version, &diagnostics, options).and_then(
+                |inline_diagnostics| {
+                    mdtest::validate_inline_snapshot(
+                        db,
+                        "ruff",
+                        test_file,
+                        &inline_diagnostics,
+                        &mut markdown_edits,
+                        str::to_owned,
+                    )
+                },
             )
-            .and_then(|inline_diagnostics| {
-                mdtest::validate_inline_snapshot(
-                    db,
-                    "ruff",
-                    test_file,
-                    &inline_diagnostics,
-                    &mut markdown_edits,
-                    str::to_owned,
-                )
-            }) {
-                Ok(()) => None,
-                Err(by_line) => Some(test_file.failures(by_line)),
-            };
-
-            all_diagnostics.extend(diagnostics);
-
-            failure
-        })
-        .collect();
+        {
+            failures.push(test_file.failures(by_line));
+        }
+        all_diagnostics.extend(diagnostics);
+    }
 
     mdtest::check_panic(test, panic_info);
     mdtest::snapshot_diagnostics(
