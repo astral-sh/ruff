@@ -797,3 +797,28 @@ An empty bytes split pattern is accepted too.
 ```py
 re.split(rb"", b_src)
 ```
+
+## Bell replacement
+
+The replacement string uses a hexadecimal escape for the bell character.
+
+```py
+import re
+
+# snapshot: unnecessary-regular-expression
+re.sub(r"a", "\a", "a")
+```
+
+```snapshot
+error[RUF055]: Plain string pattern passed to `re` function
+ --> src/mdtest_snippet.py:4:1
+  |
+4 | re.sub(r"a", "\a", "a")
+  | ^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `"a".replace(r"a", "\x07")`
+  |
+3 | # snapshot: unnecessary-regular-expression
+  - re.sub(r"a", "\a", "a")
+4 + "a".replace(r"a", "\x07")
+  |
+```
