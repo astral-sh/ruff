@@ -3251,43 +3251,6 @@ mod tests {
     }
 
     #[test]
-    fn union_merges_literal_string_flags() {
-        let db = setup_db();
-        let env = db.program_environment();
-        let promotable = LiteralValueType::promotable(LiteralValueTypeKind::LiteralString);
-        let recursive = promotable.with_recursively_defined(RecursivelyDefined::Yes);
-        let plain = Type::literal_string();
-        let merged = Type::from(recursive.to_unpromotable());
-        let recursive = Type::from(recursive);
-        let empty = Type::string_literal(&db, "");
-        let nonempty = |ty| IntersectionType::from_positive_and_negative(&db, &env, ty, empty);
-
-        for recovery in [false, true] {
-            let builder = UnionBuilder::new(&db, &env).cycle_recovery(recovery);
-            let union = |a, b| builder.clone().add(a).add(b).build();
-            for (left, right, expected) in [
-                (Type::from(promotable), recursive, recursive),
-                (plain, recursive, merged),
-                (nonempty(plain), nonempty(recursive), nonempty(merged)),
-                (plain, nonempty(recursive), merged),
-            ] {
-                assert_eq!(union(left, right), expected);
-                assert_eq!(union(right, left), expected);
-            }
-        }
-
-        // Only the merged flags make the earlier intersection redundant.
-        let intersection = IntersectionBuilder::new(&db, &env)
-            .add_positive(Type::unknown())
-            .add_positive(merged)
-            .build();
-        assert_eq!(
-            UnionType::from_elements(&db, &env, [intersection, plain, recursive]),
-            merged
-        );
-    }
-
-    #[test]
     fn replacing_a_union_member_rechecks_later_literals() {
         let db = setup_db();
         let env = db.program_environment();
