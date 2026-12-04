@@ -2718,10 +2718,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         //
         // See the comment in TypeInferenceBuilder::infer_match_pattern for more details.
 
-        let kind = PatternPredicateKind::from_ast(pattern, &mut |expr| {
+        let Ok(kind) = PatternPredicateKind::from_ast(pattern, &mut |expr| {
             Ok::<_, Infallible>(self.add_standalone_expression(expr))
-        })
-        .unwrap_or_else(|never| match never {});
+        });
         let guard =
             guard.map(|guard| self.add_predicate_expression(guard, ExpressionContext::Condition));
 

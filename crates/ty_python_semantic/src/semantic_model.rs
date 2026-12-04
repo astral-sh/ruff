@@ -24,9 +24,9 @@ use crate::reachability::match_case_fallthrough_type;
 use crate::types::ide_support::{ImportAliasResolution, definition_for_name};
 use crate::types::list_members::{all_members, all_reachable_members};
 use crate::types::{
-    CycleDetector, DisplaySettings, LiteralValueTypeKind, ProgramEnvironment, SpecialFormType,
-    Type, TypeQualifiers, UnionType, binding_type, expand_type, infer_complete_scope_types,
-    infer_definition_types, inferred_declaration, is_discarded_dict_key_assignment,
+    CycleDetector, DisplaySettings, ProgramEnvironment, SpecialFormType, Type, TypeQualifiers,
+    UnionType, binding_type, enum_member_path, infer_complete_scope_types, infer_definition_types,
+    inferred_declaration, is_discarded_dict_key_assignment, match_subject_values,
     pattern_binding_fallthrough_type,
 };
 use ty_python_core::definition::{Definition, DefinitionKind};
@@ -791,37 +791,6 @@ impl<'db> SemanticModel<'db> {
         case: &ast::MatchCase,
         alternative_index: Option<usize>,
     ) -> Vec<MatchCaseCompletion<'db>> {
-        struct MatchCaseValues;
-        type MatchCaseValuesVisitor<'db> =
-            CycleDetector<'db, MatchCaseValues, Type<'db>, Vec<Type<'db>>, 3>;
-
-        fn collect<'db>(
-            db: &'db dyn Db,
-            env: &ProgramEnvironment<'db>,
-            ty: Type<'db>,
-            visitor: &MatchCaseValuesVisitor<'db>,
-        ) -> Vec<Type<'db>> {
-            // `LiteralString` is a literal type but not a single value, so it isn't a candidate.
-            let is_single_value = match ty {
-                Type::LiteralValue(literal) => {
-                    !matches!(literal.kind(), LiteralValueTypeKind::LiteralString)
-                }
-                _ => ty.is_none(db),
-            };
-            if is_single_value {
-                return vec![ty];
-            }
-
-            visitor.visit(db, ty, || {
-                expand_type(db, env, ty).map_or_default(|types| {
-                    types
-                        .into_iter()
-                        .flat_map(|ty| collect(db, env, ty, visitor))
-                        .collect()
-                })
-            })
-        }
-
         let db = self.db;
         let env = self.program_environment();
         let Some(subject_ty) = match_stmt.subject.inferred_type(self) else {
@@ -830,7 +799,7 @@ impl<'db> SemanticModel<'db> {
 
         let index = semantic_index(db, self.program_file());
         let resolve_expr = &mut |expr: &ast::Expr| index.try_expression(expr).ok_or(());
-        let values = collect(db, &env, subject_ty, &MatchCaseValuesVisitor::default());
+        let values = match_subject_values(db, &env, subject_ty);
         let mut remaining_ty = UnionType::from_elements(db, &env, values.iter().copied());
 
         for earlier in match_stmt
@@ -864,12 +833,19 @@ impl<'db> SemanticModel<'db> {
                     .to_string(),
                 ty,
                 already_matched: !ty.is_subtype_of(db, &env, remaining_ty),
-                string_value: match ty {
+                literal_value: match ty {
                     Type::LiteralValue(literal) => literal
                         .as_string()
-                        .map(|string| string.value(db).to_string()),
+                        .map(|string| MatchCaseLiteralValue::String(string.value(db)))
+                        .or_else(|| {
+                            literal
+                                .as_bytes()
+                                .map(|bytes| MatchCaseLiteralValue::Bytes(bytes.value(db)))
+                        }),
                     _ => None,
                 },
+                enum_member: enum_member_path(db, ty)
+                    .map(|(file, path)| MatchCaseEnumMember { file, path }),
             })
             .collect()
     }
@@ -1102,9 +1078,31 @@ pub struct MatchCaseCompletion<'db> {
     /// Whether an earlier case, or an earlier alternative in the same case, already matches
     /// this value.
     pub already_matched: bool,
-    /// The value itself when it's a string, such as `ok` for `"ok"`. Completions inside a string
-    /// (`case "<CURSOR>`) insert this, escaped for the string's quotes, instead of the label.
-    pub string_value: Option<String>,
+    /// The contents of a string or bytes value, such as `ok` for `"ok"`. Completions inside a
+    /// string literal (`case "<CURSOR>"`) insert these contents, escaped for the literal's quotes,
+    /// instead of the label.
+    pub literal_value: Option<MatchCaseLiteralValue<'db>>,
+    /// Where the value's enum class is defined, when the value is an enum member. The label
+    /// uses the class's bare name, so completions use this to reach the member from a scope or
+    /// file where that name isn't bound, such as through an import.
+    pub enum_member: Option<MatchCaseEnumMember<'db>>,
+}
+
+/// The contents of a string or bytes value offered as a `case` pattern.
+#[derive(Clone, Copy, Debug)]
+pub enum MatchCaseLiteralValue<'db> {
+    String(&'db str),
+    Bytes(&'db [u8]),
+}
+
+/// Where an enum member offered as a `case` pattern is defined.
+#[derive(Clone, Debug)]
+pub struct MatchCaseEnumMember<'db> {
+    /// The file that defines the enum class.
+    pub file: ProgramFile<'db>,
+    /// The names that reach the member from that file's global scope, such as
+    /// `["Color", "RED"]`, or `["Outer", "Color", "RED"]` for a class nested in `Outer`.
+    pub path: Vec<Name>,
 }
 
 pub trait HasType {

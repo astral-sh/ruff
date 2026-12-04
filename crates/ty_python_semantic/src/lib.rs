@@ -21,7 +21,7 @@ use ruff_db::source::{SourceTextError, source_text};
 use rustc_hash::FxHasher;
 pub use semantic_model::{
     Completion, ExpectedStringLiteralCompletion, HasDefinition, HasType, MatchCaseCompletion,
-    NameKind, SemanticModel,
+    MatchCaseEnumMember, MatchCaseLiteralValue, NameKind, SemanticModel,
 };
 use std::hash::BuildHasherDefault;
 pub use suppression::suppress_single;

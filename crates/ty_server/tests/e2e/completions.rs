@@ -874,6 +874,117 @@ take({\"\"})
     Ok(())
 }
 
+/// Tests that a `case` pattern offers the values the `match` subject can take, with values an
+/// earlier case already matches ranked last.
+#[test]
+fn match_case_values() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let foo = SystemPath::new("src/foo.py");
+    let foo_content = "\
+def handle_flag(flag: bool | None) -> None:
+    match flag:
+        case False:
+            pass
+        case :
+            pass
+";
+
+    let mut server = TestServerBuilder::new()?
+        .with_initialization_options(&ClientOptions::default().with_auto_import(false))
+        .with_workspace(workspace_root, None)?
+        .with_file(foo, foo_content)?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(foo, foo_content, 1);
+
+    let completions = server.completion_request(&server.file_uri(foo), Position::new(4, 13));
+    let values: Vec<_> = completions.iter().take(3).collect();
+
+    insta::assert_json_snapshot!(values, @r#"
+    [
+      {
+        "label": "True",
+        "kind": 14,
+        "detail": "Literal[True]",
+        "sortText": "  0"
+      },
+      {
+        "label": "None",
+        "kind": 14,
+        "detail": "None",
+        "sortText": "  1"
+      },
+      {
+        "label": "False",
+        "kind": 14,
+        "detail": "Literal[False]",
+        "sortText": "  2"
+      }
+    ]
+    "#);
+
+    Ok(())
+}
+
+/// Tests that a string in a `case` pattern offers the subject's string values, with values an
+/// earlier case already matches ranked last.
+#[test]
+fn match_case_string_values() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let foo = SystemPath::new("src/foo.py");
+    let foo_content = r#"from typing import Literal
+
+type Status = Literal["ok", "warn", "error"]
+
+def handle_status(status: Status) -> None:
+    match status:
+        case "ok":
+            pass
+        case "":
+            pass
+"#;
+
+    let mut server = TestServerBuilder::new()?
+        .with_initialization_options(&ClientOptions::default().with_auto_import(false))
+        .with_workspace(workspace_root, None)?
+        .with_file(foo, foo_content)?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(foo, foo_content, 1);
+
+    let completions = server.completion_request(&server.file_uri(foo), Position::new(8, 14));
+
+    insta::assert_json_snapshot!(completions, @r#"
+    [
+      {
+        "label": "warn",
+        "kind": 12,
+        "detail": "Literal[\"warn\"]",
+        "sortText": "0",
+        "insertText": "warn"
+      },
+      {
+        "label": "error",
+        "kind": 12,
+        "detail": "Literal[\"error\"]",
+        "sortText": "1",
+        "insertText": "error"
+      },
+      {
+        "label": "ok",
+        "kind": 12,
+        "detail": "Literal[\"ok\"]",
+        "sortText": "2",
+        "insertText": "ok"
+      }
+    ]
+    "#);
+
+    Ok(())
+}
+
 #[test]
 fn documentation_prefers_markdown_when_listed_first() -> Result<()> {
     assert_eq!(
@@ -946,125 +1057,4 @@ foo_
     };
 
     Ok(markup.kind)
-}
-
-/// Tests that a `case` pattern offers the values the `match` subject can take, with values an
-/// earlier case already matches ranked last.
-#[test]
-fn match_case_values() -> Result<()> {
-    let workspace_root = SystemPath::new("src");
-    let pyproject = SystemPath::new("src/pyproject.toml");
-    let foo = SystemPath::new("src/foo.py");
-    let foo_content = "\
-def handle_flag(flag: bool | None) -> None:
-    match flag:
-        case True:
-            pass
-        case :
-            pass
-";
-
-    let mut server = TestServerBuilder::new()?
-        .with_initialization_options(&ClientOptions::default().with_auto_import(false))
-        .with_workspace(workspace_root, None)?
-        .with_file(pyproject, "[project]\nrequires-python = \">=3.12\"\n")?
-        .with_file(foo, foo_content)?
-        .build()
-        .wait_until_workspaces_are_initialized();
-
-    server.open_text_document(foo, foo_content, 1);
-
-    let completions = server.completion_request(&server.file_uri(foo), Position::new(4, 13));
-    let labels: Vec<_> = completions
-        .iter()
-        .take(4)
-        .map(|completion| completion.label.as_str())
-        .collect();
-
-    insta::assert_debug_snapshot!(labels, @r#"
-    [
-        "False",
-        "None",
-        "True",
-        "and",
-    ]
-    "#);
-
-    Ok(())
-}
-
-/// Tests that a string in a `case` pattern offers the subject's string values, with values an
-/// earlier case already matches ranked last.
-#[test]
-fn match_case_string_values() -> Result<()> {
-    let workspace_root = SystemPath::new("src");
-    let pyproject = SystemPath::new("src/pyproject.toml");
-    let foo = SystemPath::new("src/foo.py");
-    let foo_content = r#"from typing import Literal
-
-type Status = Literal["ok", "warn", "error"]
-
-def handle_status(status: Status) -> None:
-    match status:
-        case "ok":
-            pass
-        case "":
-            pass
-"#;
-
-    let mut server = TestServerBuilder::new()?
-        .with_initialization_options(&ClientOptions::default().with_auto_import(false))
-        .with_workspace(workspace_root, None)?
-        .with_file(pyproject, "[project]\nrequires-python = \">=3.12\"\n")?
-        .with_file(foo, foo_content)?
-        .build()
-        .wait_until_workspaces_are_initialized();
-
-    server.open_text_document(foo, foo_content, 1);
-
-    let completions = server.completion_request(&server.file_uri(foo), Position::new(8, 14));
-    let items: Vec<_> = completions
-        .iter()
-        .map(|completion| {
-            (
-                completion.label.as_str(),
-                completion.sort_text.as_deref(),
-                completion.insert_text.as_deref(),
-            )
-        })
-        .collect();
-
-    insta::assert_debug_snapshot!(items, @r#"
-    [
-        (
-            "warn",
-            Some(
-                "0",
-            ),
-            Some(
-                "warn",
-            ),
-        ),
-        (
-            "error",
-            Some(
-                "1",
-            ),
-            Some(
-                "error",
-            ),
-        ),
-        (
-            "ok",
-            Some(
-                "2",
-            ),
-            Some(
-                "ok",
-            ),
-        ),
-    ]
-    "#);
-
-    Ok(())
 }

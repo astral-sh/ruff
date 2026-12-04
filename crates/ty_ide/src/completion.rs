@@ -11,19 +11,19 @@ use ruff_python_ast::find_node::{CoveringNode, covering_node};
 use ruff_python_ast::name::{Name, UnqualifiedName};
 use ruff_python_ast::str::Quote;
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
-use ruff_python_ast::{self as ast, AnyNodeRef, StringFlags};
-use ruff_python_literal::escape::{Escape, UnicodeEscape};
+use ruff_python_ast::{self as ast, AnyNodeRef, AnyStringFlags, StringFlags};
+use ruff_python_literal::escape::{AsciiEscape, Escape, UnicodeEscape};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{
-    ImportingFile, KnownModule, Module, ModuleName, resolve_real_shadowable_module,
+    ImportingFile, KnownModule, Module, ModuleName, file_to_module, resolve_real_shadowable_module,
 };
 use ty_python_core::{ProgramFile, semantic_index};
 use ty_python_semantic::HasType;
 use ty_python_semantic::importer::{ImportRequest, Importer};
 use ty_python_semantic::types::{SpecialFormType, UnionType};
 use ty_python_semantic::{
-    Completion as SemanticCompletion, NameKind, SemanticModel,
+    Completion as SemanticCompletion, MatchCaseLiteralValue, NameKind, SemanticModel,
     types::{CycleDetector, KnownClass, Type},
 };
 
@@ -51,10 +51,6 @@ pub fn completion<'db>(
     let model = SemanticModel::new(db, program_file);
 
     if !matches!(context.kind, ContextKind::Keywords(_)) && context.cursor.is_in_string() {
-        let Some(string_expr) = context.cursor.enclosing_string_literal_expr() else {
-            return vec![];
-        };
-
         let mut completions = Completions::new(
             db,
             program_file,
@@ -62,16 +58,17 @@ pub fn completion<'db>(
             UserQuery::fuzzy(context.cursor.typed_string_prefix()),
         );
 
-        // In a `case` pattern (`case "<CURSOR>`), the string can only usefully be one of the
-        // subject's string values. Elsewhere, offer values from the string's expected type.
+        // In a `case` pattern (`case "<CURSOR>"`), the literal can only usefully be one of the
+        // subject's values. Elsewhere, offer values from a string's expected type.
         if let Some(ctx) = context.cursor.match_case_context() {
             add_match_case_string_completions(
                 &model,
                 &ctx,
                 context.cursor.string_quote_style(),
+                context.cursor.is_in_bytes_literal(),
                 &mut completions,
             );
-        } else {
+        } else if let Some(string_expr) = context.cursor.enclosing_string_literal_expr() {
             add_string_literal_completions(
                 &model,
                 string_expr,
@@ -103,7 +100,12 @@ pub fn completion<'db>(
         }
         ContextKind::NonImport(ref non_import) => match non_import.target {
             CompletionTargetAst::ObjectDot { expr } => {
-                completions.extend(model.attribute_completions(expr));
+                add_attribute_completions(
+                    &model,
+                    expr,
+                    context.cursor.match_case_context(),
+                    &mut completions,
+                );
             }
             CompletionTargetAst::Scoped(scoped) => {
                 let env = model.program_environment();
@@ -119,7 +121,14 @@ pub fn completion<'db>(
                     );
                 }
                 if let Some(ctx) = context.cursor.match_case_context() {
-                    add_match_case_completions(&model, &ctx, &mut completions);
+                    add_match_case_completions(
+                        &model,
+                        &parsed,
+                        scoped,
+                        settings.auto_import,
+                        &ctx,
+                        &mut completions,
+                    );
                 }
                 add_keyword_completions(db, &env, &mut completions);
                 add_argument_completions(
@@ -1170,6 +1179,14 @@ impl<'m> ContextCursor<'m> {
         self.tokens_before
             .last()
             .map(|token| token.string_quote_style())
+    }
+
+    /// Whether the string literal that the cursor is positioned within is a bytes literal.
+    fn is_in_bytes_literal(&self) -> bool {
+        self.tokens_before
+            .last()
+            .and_then(|token| token.string_flags())
+            .is_some_and(AnyStringFlags::is_byte_string)
     }
 
     /// Returns the source text between the current string's opener and the cursor.
@@ -2488,15 +2505,118 @@ fn add_keyword_completions<'db>(
 ///         case Color.RED: ...
 ///         case <CURSOR>  # `Color.GREEN`, `Color.BLUE`, then `Color.RED`
 /// ```
+///
+/// An enum member is inserted through its class's name in the current file. A class from
+/// another module is referred to the way an existing import allows (`colors.Color.RED` after
+/// `import colors`), or, when `auto_import` is enabled, imported along with the completion, like
+/// other unimported symbols.
 fn add_match_case_completions<'db>(
     model: &SemanticModel<'db>,
+    parsed: &ParsedModuleRef,
+    scoped: ScopedTarget<'_>,
+    auto_import: bool,
     ctx: &MatchCaseContext<'_>,
     completions: &mut Completions<'db>,
 ) {
+    let db = completions.db;
+    let file = completions.program_file;
+    let values = model.match_case_completions(ctx.match_stmt, ctx.case, ctx.alternative_index);
+    // Built when the first enum member from another module needs to be imported.
+    let mut importer = None;
+    for (position, value) in values.into_iter().enumerate() {
+        // `None`, `True` and `False` replace the keyword completions of the same name (see
+        // `add_keyword_completions`), so they keep the keyword kind.
+        let is_keyword = value.ty.is_none(db)
+            || value.ty == Type::bool_literal(true)
+            || value.ty == Type::bool_literal(false);
+        let mut builder = CompletionBuilder::new(value.label)
+            .ty(value.ty)
+            .kind(is_keyword.then_some(CompletionKind::Keyword))
+            .context_specific(true)
+            .match_case_rank(MatchCaseRank {
+                already_matched: value.already_matched,
+                position,
+            });
+
+        if let Some(member) = value.enum_member
+            && let Some((top_level, rest)) = member.path.split_first()
+        {
+            let top_level_text = if member.file == file {
+                Some(top_level.to_string())
+            } else if let Some(module) = file_to_module(db, member.file.resolver_file(db)) {
+                let (importer, members) = importer.get_or_insert_with(|| {
+                    let importer = Importer::new(db, file, parsed);
+                    let members = importer.members_in_scope_at(scoped.node, scoped.node.start());
+                    (importer, members)
+                });
+                let module_name = module.name(db);
+                let action = importer.import(
+                    ImportRequest::import_from(module_name.as_str(), top_level.as_str()),
+                    members,
+                );
+                match action.import() {
+                    // Adding an import needs auto-import, so fall back to the bare name.
+                    Some(_) if !auto_import => None,
+                    import => {
+                        builder = builder.module_name(module_name).import(import.cloned());
+                        Some(action.symbol_text().to_string())
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some(mut insert) = top_level_text {
+                for name in rest {
+                    insert.push('.');
+                    insert.push_str(name);
+                }
+                builder = builder.insert(insert);
+            }
+        }
+
+        completions.add(builder);
+    }
+}
+
+/// Adds the subject's string or bytes values when the cursor is inside a literal in a top-level
+/// `case` pattern, ranked like [`add_match_case_completions`]. A bytes literal (`case b"<CURSOR>"`)
+/// only gets bytes values, and a string literal only gets string values.
+///
+/// ```python
+/// def f(status: Literal["ok", "warn"]):
+///     match status:
+///         case "ok": ...
+///         case "<CURSOR>"  # `warn`, then `ok`
+/// ```
+fn add_match_case_string_completions<'db>(
+    model: &SemanticModel<'db>,
+    ctx: &MatchCaseContext<'_>,
+    quote_style: Option<Quote>,
+    in_bytes_literal: bool,
+    completions: &mut Completions<'db>,
+) {
+    let quote_style = quote_style.unwrap_or(Quote::Double);
     let values = model.match_case_completions(ctx.match_stmt, ctx.case, ctx.alternative_index);
     for (position, value) in values.into_iter().enumerate() {
-        completions.add(
-            CompletionBuilder::new(value.label)
+        let name_and_insert = match value.literal_value {
+            Some(MatchCaseLiteralValue::String(string)) if !in_bytes_literal => {
+                escape_for_quote(string, quote_style).map(|insert| (string.to_owned(), insert))
+            }
+            // Bytes needn't be valid UTF-8, so the escaped contents double as the name.
+            Some(MatchCaseLiteralValue::Bytes(bytes)) if in_bytes_literal => {
+                escape_bytes_for_quote(bytes, quote_style).map(|insert| (insert.clone(), insert))
+            }
+            _ => None,
+        };
+        let Some((name, insert)) = name_and_insert else {
+            continue;
+        };
+        if !completions.query.is_match(&insert) {
+            continue;
+        }
+        completions.add_skip_query(
+            Completion::builder(name)
+                .insert(insert)
                 .ty(value.ty)
                 .context_specific(true)
                 .match_case_rank(MatchCaseRank {
@@ -2507,43 +2627,50 @@ fn add_match_case_completions<'db>(
     }
 }
 
-/// Adds the subject's string values when the cursor is inside a string in a top-level `case`
-/// pattern, ranked like [`add_match_case_completions`].
+/// Adds the attributes of `expr` for `object.<CURSOR>`.
+///
+/// In a top-level `case` pattern, members that are values of the `match` subject are ranked like
+/// [`add_match_case_completions`]:
 ///
 /// ```python
-/// def f(status: Literal["ok", "warn"]):
-///     match status:
-///         case "ok": ...
-///         case "<CURSOR>  # `warn`, then `ok`
+/// match color:
+///     case Color.RED: ...
+///     case Color.<CURSOR>  # `GREEN`, `BLUE`, then `RED`, then other attributes
 /// ```
-fn add_match_case_string_completions<'db>(
+fn add_attribute_completions<'db>(
     model: &SemanticModel<'db>,
-    ctx: &MatchCaseContext<'_>,
-    quote_style: Option<Quote>,
+    expr: &ast::ExprAttribute,
+    match_case: Option<MatchCaseContext<'_>>,
     completions: &mut Completions<'db>,
 ) {
-    let quote_style = quote_style.unwrap_or(Quote::Double);
+    let Some(ctx) = match_case else {
+        completions.extend(model.attribute_completions(expr));
+        return;
+    };
+
+    let db = completions.db;
+    let env = model.program_environment();
     let values = model.match_case_completions(ctx.match_stmt, ctx.case, ctx.alternative_index);
-    for (position, value) in values.into_iter().enumerate() {
-        let Some(string_value) = value.string_value else {
-            continue;
-        };
-        let Some(insert) = escape_for_quote(&string_value, quote_style) else {
-            continue;
-        };
-        if !completions.query.is_match(&insert) {
+    for completion in model.attribute_completions(expr) {
+        // Constructing the builder looks up the definition and its docstring.
+        if !completions.query.is_match(completion.name.as_str()) {
             continue;
         }
-        completions.add_skip_query(
-            Completion::builder(string_value.as_str())
-                .insert(insert)
-                .ty(value.ty)
-                .context_specific(true)
-                .match_case_rank(MatchCaseRank {
+        let rank = completion.ty.and_then(|ty| {
+            values
+                .iter()
+                .enumerate()
+                .find(|(_, value)| value.ty == ty)
+                .map(|(position, value)| MatchCaseRank {
                     already_matched: value.already_matched,
                     position,
-                }),
-        );
+                })
+        });
+        let builder = CompletionBuilder::from_semantic_completion(db, &env, completion);
+        completions.add_skip_query(match rank {
+            Some(rank) => builder.context_specific(true).match_case_rank(rank),
+            None => builder,
+        });
     }
 }
 
@@ -2574,6 +2701,14 @@ fn force_escape_quote(body: &str, quote: Quote) -> String {
 // to use the appropriate quote style.
 fn escape_for_quote(value: &str, quote: Quote) -> Option<String> {
     let escaped = UnicodeEscape::with_preferred_quote(value, quote);
+    let mut out = String::new();
+    escaped.write_body(&mut out).ok()?;
+    Some(force_escape_quote(&out, quote))
+}
+
+/// Like [`escape_for_quote`], for the contents of a bytes literal.
+fn escape_bytes_for_quote(value: &[u8], quote: Quote) -> Option<String> {
+    let escaped = AsciiEscape::with_preferred_quote(value, quote);
     let mut out = String::new();
     escaped.write_body(&mut out).ok()?;
     Some(force_escape_quote(&out, quote))
@@ -9702,7 +9837,6 @@ def f(flag: bool | None):
         case <CURSOR>
 ",
         )
-        .skip_keywords()
         .skip_builtins()
         .skip_auto_import()
         .build()
@@ -9794,28 +9928,6 @@ def f(color: Color):
     }
 
     #[test]
-    fn match_case_bool_after_earlier_case() {
-        let builder = completion_test_builder(
-            "\
-def f(flag: bool | None):
-    match flag:
-        case True: ...
-        case <CURSOR>
-",
-        );
-
-        assert_snapshot!(
-            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
-            @"
-        False
-        None
-        True
-        f
-        ",
-        );
-    }
-
-    #[test]
     fn match_case_values_replace_keyword_values() {
         let builder = completion_test_builder(
             "\
@@ -9838,57 +9950,420 @@ def f(flag: bool | None):
     }
 
     #[test]
-    fn match_case_string_literal_alternative() {
+    fn match_case_earlier_or_pattern_counts_as_matched() {
         let builder = completion_test_builder(
-            r#"
-from typing import Literal
+            "\
+from enum import Enum
 
-type Status = Literal["ok", "warn", "error"]
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
 
-def f(status: Status):
-    match status:
-        case "ok":
-            pass
-        case "warn" | <CURSOR>:
-            pass
-"#,
+def f(color: Color):
+    match color:
+        case Color.RED | Color.GREEN: ...
+        case <CURSOR>
+",
         );
 
         assert_snapshot!(
             builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
-            @r#"
-        "error"
-        "ok"
-        "warn"
-        Literal
-        Status
+            @"
+        Color.BLUE
+        Color.RED
+        Color.GREEN
+        Color
+        Enum
         f
-        "#,
+        ",
         );
     }
 
     #[test]
-    fn match_case_inside_string_literal() {
+    fn match_case_earlier_as_pattern_counts_as_matched() {
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case Color.RED as red: ...
+        case <CURSOR>
+",
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @"
+        Color.GREEN
+        Color.BLUE
+        Color.RED
+        Color
+        Enum
+        f
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_enum_member_attribute() {
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case Color.RED: ...
+        case Color.<CURSOR>
+",
+        );
+
+        assert_snapshot!(
+            builder.skip_dunders().skip_auto_import().build().snapshot(),
+            @"
+        GREEN
+        BLUE
+        RED
+        mro
+        name
+        value
+        _add_alias_
+        _add_value_alias_
+        _generate_next_value_
+        _ignore_
+        _member_map_
+        _member_names_
+        _missing_
+        _name_
+        _order_
+        _value2member_map_
+        _value_
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_nested_match() {
+        completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+
+def f(color: Color, flag: bool):
+    match color:
+        case Color.RED:
+            match flag:
+                case <CURSOR>
+",
+        )
+        .skip_auto_import()
+        .build()
+        .contains("True")
+        .contains("False")
+        .not_contains("Color.GREEN");
+    }
+
+    #[test]
+    fn match_case_inside_bytes_literal() {
         let builder = completion_test_builder(
             r#"
 from typing import Literal
 
-type Status = Literal["ok", "warn", "error"]
-
-def f(status: Status):
-    match status:
-        case "ok":
+def f(data: Literal[b"ab", b"cd", "ef"]):
+    match data:
+        case b"ab":
             pass
-        case "<CURSOR>
+        case b"<CURSOR>"
 "#,
         );
 
         assert_snapshot!(
             builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
             @"
-        warn
-        error
-        ok
+        cd
+        ab
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_flag_members() {
+        let builder = completion_test_builder(
+            "\
+from enum import Flag
+
+class Perm(Flag):
+    R = 1
+    W = 2
+
+def f(perm: Perm):
+    match perm:
+        case <CURSOR>
+",
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @"
+        Perm.R
+        Perm.W
+        Flag
+        Perm
+        f
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_self_in_enum_method() {
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+
+    def describe(self):
+        match self:
+            case Color.RED: ...
+            case <CURSOR>
+",
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @"
+        Color.GREEN
+        Color.RED
+        Color
+        Enum
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_recursive_tuple_alias() {
+        completion_test_builder(
+            "\
+type Cons = tuple[int, Cons] | None
+
+def f(xs: Cons):
+    match xs:
+        case <CURSOR>
+",
+        )
+        .skip_auto_import()
+        .build()
+        .contains("None");
+    }
+
+    #[test]
+    fn match_case_single_value_aliases() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+type Ok = Literal["ok"]
+type Err = Literal["err"]
+
+def f(result: Ok | Err):
+    match result:
+        case <CURSOR>
+"#,
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @r#"
+        "ok"
+        "err"
+        Err
+        Literal
+        Ok
+        f
+        "#,
+        );
+    }
+
+    #[test]
+    fn match_case_overlapping_aliases() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+type A = Literal["a", "b"]
+type B = Literal["b", "c"]
+
+def f(value: A | B):
+    match value:
+        case <CURSOR>
+"#,
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @r#"
+        "a"
+        "b"
+        "c"
+        A
+        B
+        Literal
+        f
+        "#,
+        );
+    }
+
+    #[test]
+    fn match_case_enum_member_from_unimported_module() {
+        let builder = CursorTest::builder()
+            .source(
+                "colors.py",
+                "from enum import Enum\n\nclass Color(Enum):\n    RED = 1\n    GREEN = 2\n",
+            )
+            .source(
+                "api.py",
+                "from colors import Color\n\ndef get_color() -> Color: ...\n",
+            )
+            .source(
+                "main.py",
+                "from api import get_color\n\nmatch get_color():\n    case <CURSOR>\n",
+            )
+            .completion_test_builder();
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().imports().build().snapshot(),
+            @"
+        Color.RED :: from colors import Color
+
+        Color.GREEN :: from colors import Color
+
+        get_color :: <no import edit>
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_enum_member_without_auto_import() {
+        let builder = CursorTest::builder()
+            .source(
+                "colors.py",
+                "from enum import Enum\n\nclass Color(Enum):\n    RED = 1\n    GREEN = 2\n",
+            )
+            .source(
+                "api.py",
+                "from colors import Color\n\ndef get_color() -> Color: ...\n",
+            )
+            .source(
+                "main.py",
+                "from api import get_color\n\nmatch get_color():\n    case <CURSOR>\n",
+            )
+            .completion_test_builder();
+
+        assert_snapshot!(
+            builder
+                .skip_keywords()
+                .skip_builtins()
+                .skip_auto_import()
+                .imports()
+                .build()
+                .snapshot(),
+            @"
+        Color.RED :: <no import edit>
+        Color.GREEN :: <no import edit>
+        get_color :: <no import edit>
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_enum_member_through_module_import() {
+        let builder = CursorTest::builder()
+            .source(
+                "colors.py",
+                "from enum import Enum\n\nclass Color(Enum):\n    RED = 1\n    GREEN = 2\n",
+            )
+            .source(
+                "main.py",
+                "import colors\n\ndef f(color: colors.Color):\n    match color:\n        case <CURSOR>\n",
+            )
+            .completion_test_builder();
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().imports().build().snapshot(),
+            @"
+        colors.Color.RED :: <no import edit>
+        colors.Color.GREEN :: <no import edit>
+        colors :: <no import edit>
+        f :: <no import edit>
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_enum_member_through_import_alias() {
+        let builder = CursorTest::builder()
+            .source(
+                "colors.py",
+                "from enum import Enum\n\nclass Color(Enum):\n    RED = 1\n    GREEN = 2\n",
+            )
+            .source(
+                "main.py",
+                "from colors import Color as C\n\ndef f(color: C):\n    match color:\n        case <CURSOR>\n",
+            )
+            .completion_test_builder();
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().imports().build().snapshot(),
+            @"
+        C.RED :: <no import edit>
+        C.GREEN :: <no import edit>
+        C :: <no import edit>
+        f :: <no import edit>
+        ",
+        );
+    }
+
+    #[test]
+    fn match_case_nested_enum_class() {
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Outer:
+    class Color(Enum):
+        RED = 1
+        GREEN = 2
+
+def f(color: Outer.Color):
+    match color:
+        case <CURSOR>
+",
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @"
+        Outer.Color.RED
+        Outer.Color.GREEN
+        Enum
+        Outer
+        f
         ",
         );
     }
@@ -9909,6 +10384,7 @@ def f(color: Color):
         for (case, offered) in [
             ("case <CURSOR>", true),
             ("case Color.RED | <CURSOR>", true),
+            ("case (Color.RED | <CURSOR>)", true),
             ("case<CURSOR>", false),
             ("case Color.RED if <CURSOR>", false),
             ("case Color.RED if flag | <CURSOR>", false),

@@ -1,14 +1,16 @@
 use std::hash::{Hash, Hasher};
 
 use crate::{Db, FxOrderSet, ProgramEnvironment};
+use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
-use rustc_hash::FxHashMap;
-use ty_python_core::Truthiness;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ty_python_core::predicate::{
     ClassPatternPredicateKind, MappingPatternPredicateKind, PatternPredicateKind,
     SequencePatternPredicateKind,
 };
+use ty_python_core::scope::ScopeKind;
+use ty_python_core::{ProgramFile, Truthiness, semantic_index};
 
 use crate::place::{DefinedPlace, Place};
 use crate::types::callable::CallableTypeKind;
@@ -21,10 +23,10 @@ use crate::types::signatures::CallableSignature;
 use crate::types::tuple::TupleType;
 use crate::types::visitor::any_over_type;
 use crate::types::{
-    CallableType, ClassBase, ClassLiteral, EnumLiteralType, IntersectionBuilder, IntersectionType,
-    KnownClass, Parameter, Parameters, Signature, SpecialFormType, Type, TypeContext,
-    TypeVarBoundOrConstraints, TypedDictType, UnionType, binding_type, equality_truthiness,
-    infer_same_file_expression_type,
+    CallableType, ClassBase, ClassLiteral, CycleDetector, EnumLiteralType, IntersectionBuilder,
+    IntersectionType, KnownClass, LiteralValueTypeKind, Parameter, Parameters, Signature,
+    SpecialFormType, Type, TypeContext, TypeVarBoundOrConstraints, TypedDictType, UnionType,
+    binding_type, equality_truthiness, expand_type, infer_same_file_expression_type,
 };
 
 /// Identifies a pattern by its address and subject type without hashing the pattern subtree.
@@ -1458,4 +1460,143 @@ fn build_definite_sequence_pattern_type<'db>(
             element_types.into_iter(),
         ))
     }
+}
+
+/// Returns the values a `match` subject of type `subject_ty` can take, for completing `case`
+/// patterns: enum members, literals, `True`/`False` and `None`, in the order the type lists them
+/// and without duplicates.
+///
+/// Unions and type aliases are expanded, and a type variable is replaced by its bound or
+/// constraints, as for `self` in `match self:` inside an enum method. Types without a finite set of
+/// values, such as `int` or `str`, contribute nothing.
+pub(crate) fn match_subject_values<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    subject_ty: Type<'db>,
+) -> Vec<Type<'db>> {
+    struct MatchSubjectValues;
+    type MatchSubjectValuesVisitor<'db> =
+        CycleDetector<'db, MatchSubjectValues, Type<'db>, Vec<Type<'db>>, 3>;
+
+    fn collect<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        visitor: &MatchSubjectValuesVisitor<'db>,
+    ) -> Vec<Type<'db>> {
+        match ty {
+            // `LiteralString` is a literal type but not a single value, so it isn't a candidate.
+            Type::LiteralValue(literal) => {
+                if matches!(literal.kind(), LiteralValueTypeKind::LiteralString) {
+                    Vec::new()
+                } else {
+                    vec![ty]
+                }
+            }
+            _ if ty.is_none(db) => vec![ty],
+            // `expand_type` gives nothing for an alias to a single value, such as
+            // `type Ok = Literal["ok"]`, so look through aliases here.
+            Type::TypeAlias(alias) => {
+                visitor.visit(db, ty, || collect(db, env, alias.value_type(db), visitor))
+            }
+            Type::TypeVar(typevar) => visitor.visit(db, ty, || {
+                match typevar.typevar(db).bound_or_constraints(db, env) {
+                    Some(TypeVarBoundOrConstraints::UpperBound(bound)) => {
+                        collect(db, env, bound, visitor)
+                    }
+                    Some(TypeVarBoundOrConstraints::Constraints(constraints)) => constraints
+                        .elements(db)
+                        .iter()
+                        .flat_map(|constraint| collect(db, env, *constraint, visitor))
+                        .collect(),
+                    None => Vec::new(),
+                }
+            }),
+            Type::NominalInstance(instance) => {
+                // A pattern can't name a tuple value, and expanding a tuple can unfold a
+                // recursive alias forever, as in `type Cons = tuple[int, Cons] | None`.
+                if instance.tuple_spec(db, env).is_some() {
+                    return Vec::new();
+                }
+                // List every member of an enum, including a `Flag`. A `Flag` can also hold
+                // combinations of its members, so `expand_type` doesn't treat the members as
+                // its only values, but each member is still a value the subject can take.
+                if let Some(enum_class) = instance
+                    .class(db, env)
+                    .class_literal(db)
+                    .into_enum_class(db)
+                {
+                    return enum_class
+                        .member_names(db)
+                        .map(|name| Type::enum_literal(EnumLiteralType::new(db, enum_class, name)))
+                        .collect();
+                }
+                expand(db, env, ty, visitor)
+            }
+            _ => expand(db, env, ty, visitor),
+        }
+    }
+
+    fn expand<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        visitor: &MatchSubjectValuesVisitor<'db>,
+    ) -> Vec<Type<'db>> {
+        visitor.visit(db, ty, || {
+            expand_type(db, env, ty).map_or_default(|types| {
+                types
+                    .into_iter()
+                    .flat_map(|ty| collect(db, env, ty, visitor))
+                    .collect()
+            })
+        })
+    }
+
+    let mut values = collect(db, env, subject_ty, &MatchSubjectValuesVisitor::default());
+    // Overlapping aliases, as in `A | B` with `type A = Literal["a", "b"]` and
+    // `type B = Literal["b", "c"]`, produce a value more than once. Keep the first, since the
+    // order drives ranking.
+    let mut seen = FxHashSet::default();
+    values.retain(|ty| seen.insert(*ty));
+    values
+}
+
+/// Returns where an enum member offered as a `case` pattern is defined: the file that defines
+/// its class, and the names that reach the member from that file's global scope. For `RED` in
+/// `class Outer: class Color(Enum): ...`, the names are `["Outer", "Color", "RED"]`.
+///
+/// Completions use this to refer to the member from another scope or file, such as through an
+/// import. Returns `None` for any other value, and for a class that only a function body can
+/// name, such as one defined inside a function.
+pub(crate) fn enum_member_path<'db>(
+    db: &'db dyn Db,
+    value: Type<'db>,
+) -> Option<(ProgramFile<'db>, Vec<Name>)> {
+    let member = value.as_enum_literal()?;
+    let ClassLiteral::Static(class) = member.enum_class(db) else {
+        return None;
+    };
+    let body_scope = class.body_scope(db);
+    let file = body_scope.program_file(db);
+    let index = semantic_index(db, file);
+    let module = parsed_module(db, file.python_file(db)).load(db);
+
+    let mut path = vec![member.name(db).clone(), class.name(db).clone()];
+    // Skip the class's own body scope, then collect the classes it's nested in.
+    for (_, scope) in index.ancestor_scopes(body_scope.file_scope_id(db)).skip(1) {
+        match scope.kind() {
+            ScopeKind::Module => break,
+            ScopeKind::Class => {
+                let class_def = scope.node().as_class()?;
+                path.push(class_def.node(&module).name.id.clone());
+            }
+            // A PEP 695 class's type parameters (`class Outer[T]: ...`) get their own scope
+            // between the class and its parent.
+            ScopeKind::TypeParams => {}
+            _ => return None,
+        }
+    }
+    path.reverse();
+    Some((file, path))
 }
