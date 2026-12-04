@@ -18,7 +18,7 @@ use crate::types::{
     class::walk_generic_alias,
     cyclic::{ActiveRecursionDetector, TypeIdentity},
     function::{FunctionType, walk_function_type},
-    generics::walk_specialization_types,
+    generics::{GenericContext, walk_specialization_types},
     instance::{walk_nominal_instance_type, walk_protocol_instance_type},
     known_instance::walk_known_instance_type,
     method::{walk_bound_method_type, walk_method_wrapper_type},
@@ -57,6 +57,19 @@ pub(crate) trait TypeVisitor<'db> {
         self.visit_type(db, parameter.annotated_type());
     }
 
+    /// Visit a type with the generic context that binds its local type parameters.
+    ///
+    /// Property accessors retain this context when their exposed types are extracted, without
+    /// requiring visitors to inspect unrelated parameters in the accessor signature.
+    fn visit_type_in_generic_context(
+        &self,
+        db: &'db dyn Db,
+        ty: Type<'db>,
+        _context: Option<GenericContext<'db>>,
+    ) {
+        self.visit_type(db, ty);
+    }
+
     fn visit_union_type(&self, db: &'db dyn Db, union: UnionType<'db>) {
         walk_union(db, union, self);
     }
@@ -75,6 +88,7 @@ pub(crate) trait TypeVisitor<'db> {
         walk_callable_type(db, callable, self);
     }
 
+    /// Visit a signature, allowing overrides to bind its local type parameters during traversal.
     fn visit_signature(&self, db: &'db dyn Db, signature: &super::Signature<'db>) {
         super::walk_signature(db, signature, self);
     }
@@ -406,6 +420,10 @@ pub(super) struct RecursiveTypeGuard<'db> {
 }
 
 impl<'db> RecursiveTypeGuard<'db> {
+    pub(super) fn is_active(&self, definition: Definition<'db>) -> bool {
+        self.active.contains(&definition)
+    }
+
     pub(super) fn visit(
         &self,
         definition: Definition<'db>,

@@ -1239,6 +1239,10 @@ impl<T> Default for ActiveRecursionDetector<T> {
 }
 
 impl<T: Hash + Eq + Clone> ActiveRecursionDetector<T> {
+    pub(super) fn contains(&self, item: &T) -> bool {
+        self.seen.borrow().contains(item)
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.seen.borrow().is_empty()
     }
