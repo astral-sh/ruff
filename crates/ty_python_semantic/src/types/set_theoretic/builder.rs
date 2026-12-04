@@ -2196,30 +2196,13 @@ impl<'db> IntersectionBuilder<'db> {
 
     pub(crate) fn build(self) -> Type<'db> {
         let db = self.db;
-        // Each comparison against a literal union can leave a different subset of its
-        // members. The union builder groups built-in literals cheaply, so avoid caching
-        // a full array of normalization inputs for every step of the narrowing.
-        let only_literals = self.intersections.len() >= WIDE_UNION
-            && self.intersections.iter().all(|inner| {
-                inner.negative.is_empty()
-                    && match inner.positive.iter().exactly_one() {
-                        Ok(Type::Never) => true,
-                        Ok(Type::LiteralValue(literal)) => literal.is_concrete_builtin(),
-                        _ => false,
-                    }
-            });
-        let elements = self
-            .intersections
-            .into_iter()
-            .map(|inner| inner.build(db, &self.env));
-        if only_literals {
-            let mut builder = UnionBuilder::new(db, &self.env);
-            for element in elements {
-                builder.add_in_place(element);
-            }
-            return builder.build();
-        }
-        UnionType::from_elements(db, &self.env, elements)
+        UnionType::from_elements(
+            db,
+            &self.env,
+            self.intersections
+                .into_iter()
+                .map(|inner| inner.build(db, &self.env)),
+        )
     }
 }
 
@@ -3151,6 +3134,32 @@ mod tests {
         let union = UnionType::from_elements(db, &env, [t0, t1]).expect_union();
 
         assert_eq!(union.elements(db), &[t0, t1]);
+    }
+
+    #[test]
+    fn wide_literal_inputs_still_normalize() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let recursive =
+            LiteralValueType::promotable(2_i64).with_recursively_defined(RecursivelyDefined::Yes);
+        let inputs = [
+            Type::int_literal(1),
+            Type::string_literal(&db, "a"),
+            Type::Never,
+            Type::from(recursive),
+            Type::bool_literal(false),
+            Type::from(LiteralValueType::unpromotable(1_i64)),
+            Type::string_literal(&db, "b"),
+            Type::bool_literal(true),
+            Type::int_literal(3),
+        ];
+        // The cache must preserve grouping, boolean folding, and the promotion and
+        // recursion flags of the ordinary union builder.
+        let expected = inputs
+            .into_iter()
+            .fold(UnionBuilder::new(&db, &env), UnionBuilder::add)
+            .build();
+        assert_eq!(UnionType::from_elements(&db, &env, inputs), expected);
     }
 
     #[test]

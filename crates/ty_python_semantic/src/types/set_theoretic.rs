@@ -109,15 +109,8 @@ impl<'db> UnionType<'db> {
     {
         let mut iter_elements = elements.into_iter();
         if iter_elements.size_hint().0 >= WIDE_UNION {
-            let elements = iter_elements.map(Into::into).collect::<Box<[_]>>();
-            return OrderedUnionInput::new(
-                db,
-                env.program(db),
-                elements,
-                true,
-                RecursivelyDefined::No,
-            )
-            .normalize(db);
+            let elements = iter_elements.map(Into::into).collect();
+            return Self::from_wide_elements(db, env, elements);
         }
 
         if let Some(first) = iter_elements.next() {
@@ -135,6 +128,37 @@ impl<'db> UnionType<'db> {
         } else {
             Type::Never
         }
+    }
+
+    fn from_wide_elements(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        mut elements: Vec<Type<'db>>,
+    ) -> Type<'db> {
+        if elements.iter().all(|ty| match ty {
+            Type::Never => true,
+            Type::LiteralValue(literal) => literal.is_concrete_builtin(),
+            _ => false,
+        }) {
+            // Different intersections can leave the same literals with `Never` in
+            // different positions. Only the surviving members affect normalization.
+            elements.retain(|ty| *ty != Type::Never);
+            if elements.len() >= WIDE_UNION {
+                // The survivors are often already in normalized order. Intern them
+                // together so the cache key can share the result's allocation. The
+                // builder still has to flatten this input and merge or widen literals.
+                let literals = Self::new(db, elements.into_boxed_slice(), RecursivelyDefined::No);
+                elements = vec![Type::Union(literals)];
+            }
+        }
+        OrderedUnionInput::new(
+            db,
+            env.program(db),
+            elements.into_boxed_slice(),
+            true,
+            RecursivelyDefined::No,
+        )
+        .normalize(db)
     }
 
     /// Normalize the types of a place across bindings, declarations, or narrowing alternatives.
@@ -259,12 +283,29 @@ impl<'db> UnionType<'db> {
         builder.build()
     }
 
-    pub(super) fn is_wide_builtin_literal_union(self, db: &'db dyn Db) -> bool {
+    /// Whether a literal pattern rules out a value in this wide, finite union.
+    /// Use the equality exclusions so that matching `0` also counts when the
+    /// subject contains `False` or `bool`. Literal flags do not affect equality.
+    pub(super) fn is_wide_literal_union_narrowed_by(
+        self,
+        db: &'db dyn Db,
+        exclusions: IntersectionType<'db>,
+    ) -> bool {
         let elements = self.elements(db);
         elements.len() >= WIDE_UNION
-            && elements.iter().all(
-                |ty| matches!(ty, Type::LiteralValue(literal) if literal.is_concrete_builtin()),
-            )
+            && elements.iter().all(|ty| match ty {
+                Type::LiteralValue(literal) => literal.is_concrete_builtin(),
+                _ => ty.is_bool(db),
+            })
+            && exclusions
+                .iter_negative(db)
+                .filter_map(Type::as_literal_value)
+                .any(|excluded| {
+                    elements.iter().any(|ty| {
+                        ty.as_literal_value_kind() == Some(excluded.kind())
+                            || (excluded.is_bool() && ty.is_bool(db))
+                    })
+                })
     }
 
     /// Returns `true` if the union contains exactly the provided type as a member.
