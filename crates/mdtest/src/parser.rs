@@ -136,7 +136,7 @@ impl<'m, 's, C> MarkdownTest<'m, 's, C> {
         contracted_name
     }
 
-    pub(crate) fn uncontracted_name(&self) -> String {
+    pub fn uncontracted_name(&self) -> String {
         self.joined_name(false)
     }
 
@@ -152,7 +152,7 @@ impl<'m, 's, C> MarkdownTest<'m, 's, C> {
         &self.section.config
     }
 
-    pub(crate) fn should_snapshot_diagnostics(&self) -> bool {
+    pub fn should_snapshot_diagnostics(&self) -> bool {
         self.section
             .directives
             .has_directive_set(MdtestDirective::SnapshotDiagnostics)

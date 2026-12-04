@@ -1,4 +1,5 @@
 use std::backtrace::BacktraceStatus;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::fmt::{Display, Write};
 
 use camino::Utf8Path;
@@ -13,7 +14,7 @@ use ruff_db::panic::{PanicError, catch_unwind};
 use ruff_db::source::line_index;
 use ruff_diagnostics::Applicability;
 use ruff_source_file::{LineIndex, OneIndexed};
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::matcher::Failure;
 use crate::parser::{BacktickOffsets, EmbeddedFileSourceMap, MarkdownTest};
@@ -431,7 +432,7 @@ pub fn validate_inline_snapshot(
         let next_block_start_offset = test_file
             .code_blocks
             .get(index + 1)
-            .map_or(ruff_text_size::TextSize::new(u32::MAX), |next_code_block| {
+            .map_or(TextSize::new(u32::MAX), |next_code_block| {
                 next_code_block.embedded_start_offset()
             });
 
@@ -462,7 +463,7 @@ pub fn validate_inline_snapshot(
                         range: snapshot_code_block.range(),
                         replacement: String::new(),
                     };
-                    markdown_edits.propose(edit);
+                    markdown_edits.propose(edit, &mut failures, failure_line);
                 } else {
                     failures.push(
                         failure_line,
@@ -487,7 +488,7 @@ pub fn validate_inline_snapshot(
                     range: TextRange::empty(code_block.backtick_offsets().end()),
                     replacement: format!("\n\n```snapshot\n{actual}\n```"),
                 };
-                markdown_edits.propose(edit);
+                markdown_edits.propose(edit, &mut failures, failure_line);
             } else {
                 let first_range = first_diagnostic.primary_span().unwrap().range().unwrap();
                 let line = line_index.line_index(first_range.start());
@@ -511,7 +512,7 @@ pub fn validate_inline_snapshot(
                 range: snapshot_code_block.range(),
                 replacement: format!("```snapshot\n{actual}\n```"),
             };
-            markdown_edits.propose(edit);
+            markdown_edits.propose(edit, &mut failures, failure_line);
         } else {
             failures.push(
                 failure_line,
@@ -562,31 +563,46 @@ fn render_diff(f: &mut dyn std::fmt::Write, expected: &str, actual: &str) -> std
     Ok(())
 }
 
-/// Proposed inline snapshot updates.
+/// Proposed inline snapshot updates, ordered by their position in the Markdown fixture.
 #[derive(Debug, Default)]
 pub struct MarkdownEdits {
-    edits: Vec<MarkdownEdit>,
+    by_start: BTreeMap<TextSize, MarkdownEdit>,
 }
 
 impl MarkdownEdits {
-    fn propose(&mut self, edit: MarkdownEdit) {
-        self.edits.push(edit);
+    fn propose(
+        &mut self,
+        edit: MarkdownEdit,
+        failures: &mut matcher::FailuresByLine,
+        failure_line: OneIndexed,
+    ) {
+        match self.by_start.entry(edit.range.start()) {
+            Entry::Vacant(entry) => {
+                entry.insert(edit);
+            }
+            Entry::Occupied(entry) if entry.get() != &edit => failures.push(
+                failure_line,
+                vec![Failure::new(
+                    "Test runs proposed different updates for this snapshot. \
+                     Configure this section to run in a single mode.",
+                )],
+            ),
+            Entry::Occupied(_) => {}
+        }
     }
 
     /// Collect the edits from a passing section, whose ranges are disjoint from other sections.
     fn extend(&mut self, section: Self) {
-        self.edits.extend(section.edits);
+        self.by_start.extend(section.by_start);
     }
 
-    fn apply(mut self, absolute_fixture_path: &Utf8Path, source: &str) {
-        if self.edits.is_empty() {
+    fn apply(self, absolute_fixture_path: &Utf8Path, source: &str) {
+        if self.by_start.is_empty() {
             return;
         }
 
-        self.edits.sort_unstable_by_key(|edit| edit.range.start());
-
         let mut updated = source.to_string();
-        for edit in self.edits.into_iter().rev() {
+        for edit in self.by_start.into_values().rev() {
             updated.replace_range(
                 edit.range.start().to_usize()..edit.range.end().to_usize(),
                 &edit.replacement,
@@ -599,7 +615,7 @@ impl MarkdownEdits {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 struct MarkdownEdit {
     range: TextRange,
     replacement: String,
