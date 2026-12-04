@@ -1437,6 +1437,24 @@ mod tests {
     }
 
     #[test]
+    fn hover_recursive_enum_value() {
+        let test = hover_test(
+            r#"
+        from enum import Enum
+
+        class Group(Enum):
+            ALL = [group.value for group in list["Group"]()]
+
+            def read(self):
+                return self.<CURSOR>value
+        "#,
+        );
+
+        let hover = test.hover();
+        assert!(hover.starts_with("list[Divergent]"), "{hover}");
+    }
+
+    #[test]
     fn hover_typeddict_constructor() {
         let test = hover_test(
             r#"
