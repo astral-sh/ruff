@@ -2563,6 +2563,35 @@ impl<'db> Type<'db> {
         })
     }
 
+    fn divergent_metaclass(id: salsa::Id) -> Self {
+        Self::Divergent(DivergentType {
+            flags: DivergentFlags::FROM_METACLASS,
+            ..DivergentType::new(id)
+        })
+    }
+
+    fn is_divergent_metaclass(self) -> bool {
+        self.as_divergent()
+            .is_some_and(|marker| marker.flags.contains(DivergentFlags::FROM_METACLASS))
+    }
+
+    /// Attribute lookup and metaclass factories can feed the result back into the class
+    /// definition. For example, `class C(C.attr)` needs the type of `C.attr` to infer the
+    /// bases of `C`. In these positions we still know that the metaclass is a class object.
+    fn with_metaclass_fallback(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+        let recover = |ty: &Self| {
+            if ty.is_divergent_metaclass() {
+                SubclassOfType::subclass_of_unknown()
+            } else {
+                *ty
+            }
+        };
+        match self {
+            Type::Union(union) => union.map_leave_aliases(db, env, recover),
+            _ => recover(&self),
+        }
+    }
+
     const fn pending_narrowing() -> Self {
         Self::Divergent(DivergentType {
             origin: DivergentOrigin::PendingNarrowing,
@@ -4771,6 +4800,7 @@ impl<'db> Type<'db> {
 
             Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_) => ty
                 .to_meta_type(db, env)
+                .with_metaclass_fallback(db, env)
                 .class_object_member(db, env, name, policy),
 
             _ => ty
@@ -12211,6 +12241,9 @@ bitflags! {
         /// The cycle comes from type alias inference. Value inference can also diverge,
         /// for example when an assignment feeds into the next iteration of a loop.
         const FROM_TYPE_ALIAS = 1 << 0;
+        /// Metaclass selection is still in progress. Other cycles, such as inferring
+        /// the expression in a `metaclass=` argument, have their own recovery rules.
+        const FROM_METACLASS = 1 << 1;
     }
 }
 

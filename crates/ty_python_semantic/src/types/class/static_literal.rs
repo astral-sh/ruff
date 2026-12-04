@@ -1331,22 +1331,18 @@ impl<'db> StaticClassLiteral<'db> {
             })
     }
 
-    pub(in crate::types) fn has_provisional_metaclass(self, db: &'db dyn Db) -> bool {
-        self.try_metaclass(db)
-            .is_err_and(|error| matches!(error.kind, MetaclassErrorKind::Cycle))
-    }
-
     /// Return the selected metaclass or protocol fallback, or an error if it cannot be inferred.
     pub(in crate::types) fn try_metaclass(
         self,
         db: &'db dyn Db,
     ) -> Result<(ClassMetaclass<'db>, Option<MetaclassTransformInfo<'db>>), MetaclassError<'db>>
     {
+        // Using `type[Unknown]` before we know the metaclass makes a class look redundant
+        // with `type`. Dropping it from a union can leave a spurious alternative in a
+        // recursively inferred container, even after the metaclass is known.
         #[salsa::tracked(
             returns(clone),
-            cycle_initial=|_, _, _, _| Err(MetaclassError {
-                kind: MetaclassErrorKind::Cycle,
-            }),
+            cycle_initial=|_, id, _, _| Ok((ClassMetaclass::Selected(Type::divergent_metaclass(id)), None)),
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn try_metaclass_inner<'db>(
@@ -1408,6 +1404,11 @@ impl<'db> StaticClassLiteral<'db> {
             let (metaclass, base) = if let Some(metaclass) = explicit_metaclass {
                 (metaclass, None)
             } else if let Some((base_class, metaclass)) = base_metaclasses.next() {
+                // An unresolved inherited metaclass may still become a class. Propagate it
+                // until we know whether to treat it as a callable factory.
+                if metaclass.is_divergent_metaclass() {
+                    return Ok((ClassMetaclass::Selected(metaclass), None));
+                }
                 (metaclass, Some(base_class))
             } else {
                 (KnownClass::Type.to_class_literal(db, &env), None)
@@ -1448,8 +1449,11 @@ impl<'db> StaticClassLiteral<'db> {
                     }),
                 };
 
-                return return_ty_result
-                    .map(|ty| (ClassMetaclass::Selected(ty.to_meta_type(db, &env)), None));
+                // A factory for `C` can return `type[C]`, referring back to this metaclass.
+                let metaclass = return_ty_result?
+                    .to_meta_type(db, &env)
+                    .with_metaclass_fallback(db, &env);
+                return Ok((ClassMetaclass::Selected(metaclass), None));
             };
 
             // Reconcile all base classes' metaclasses with the candidate metaclass.
@@ -1458,7 +1462,10 @@ impl<'db> StaticClassLiteral<'db> {
             // - https://docs.python.org/3/reference/datamodel.html#determining-the-appropriate-metaclass
             // - https://github.com/python/cpython/blob/83ba8c2bba834c0b92de669cac16fcda17485e0e/Objects/typeobject.c#L3629-L3663
             for (base_class, metaclass) in base_metaclasses {
-                if metaclass == SubclassOfType::subclass_of_unknown() {
+                // A later base can still supply a more derived metaclass.
+                if metaclass.is_divergent_metaclass()
+                    || metaclass == SubclassOfType::subclass_of_unknown()
+                {
                     return Ok((ClassMetaclass::Selected(metaclass), None));
                 }
                 let Some(metaclass) = metaclass.to_class_type(db) else {

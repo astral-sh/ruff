@@ -1381,6 +1381,59 @@ class C(A): ...  # error: [cyclic-class-definition]
 reveal_type(A.__class__)  # revealed: type[Unknown]
 ```
 
+## Recursive return types of metaclass factories
+
+The return annotation of `make_class` tells us that `C` is a class object, but determining its
+metaclass would require knowing the metaclass of `C` itself. If only one arm of the return type is
+recursive, we can still use the other arm.
+
+```pyi
+def make_class(*args: object) -> type[C]: ...
+
+class C(metaclass=make_class): ...
+
+reveal_type(type(C))  # revealed: type[Unknown]
+invalid: None = C  # error: [invalid-assignment]
+
+class Meta(type):
+    def method(cls) -> int: ...
+
+def make_other(*args: object) -> type[D] | Meta: ...
+
+class D(metaclass=make_other): ...
+
+reveal_type(type(D))  # revealed: type[Unknown | Meta]
+reveal_type(D.method())  # revealed: Unknown | int
+```
+
+## Inheriting a recursive metaclass from a later base
+
+The metaclass of `Parent` depends on the metaclass of `Child`. If we look up `Parent` first, we must
+still account for its metaclass when checking the bases of `Child`. Otherwise we would select `Meta`
+based on `First` alone.
+
+```pyi
+class Meta(type): ...
+class First(metaclass=Meta): ...
+
+def make_class(*args: object) -> type[Child]: ...
+
+class Parent(metaclass=make_class): ...
+class Child(First, Parent): ...
+
+reveal_type(type(Parent))  # revealed: type[Unknown]
+reveal_type(type(Child))  # revealed: type[Unknown]
+
+def make_dynamic(*args: object) -> type[DynamicChild]: ...
+
+class OtherParent(metaclass=make_dynamic): ...
+
+DynamicChild = type("DynamicChild", (First, OtherParent), {})
+
+reveal_type(type(OtherParent))  # revealed: type[Unknown]
+reveal_type(type(DynamicChild))  # revealed: type[Unknown]
+```
+
 ## Metaclass conflicts during recursive attribute inference
 
 A stub can refer to an inherited type alias through a nested class with a custom metaclass. When an
@@ -1472,6 +1525,58 @@ items = [value, C]
 Base = getattr(items[0], "base", type)
 
 reveal_type(items)  # revealed: list[int | type | <class 'C'>]
+```
+
+## Inheriting a metaclass during union simplification
+
+Looking up `type(Parent)` first means that `Child` inherits a metaclass we are still inferring. We
+need to keep `Child` in the union until we know whether its metaclass inherits from `type`.
+
+```pyi
+class Meta(Base): ...
+class Parent(metaclass=Meta): ...
+class Child(Parent): ...
+
+value: int | type
+items = [value, type(Parent), Child]
+Base = getattr(items[0], "base", type)
+
+reveal_type(items)  # revealed: list[int | type | <class 'Child'>]
+```
+
+## Looking up an attribute after recursive metaclass inference
+
+Both metaclasses depend on the type of `items`. If we drop either class from the union too early, we
+can infer two different specializations of `Marker` for the same base. That prevents us from finding
+`value` on the metaclass.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+`mod.pyi`:
+
+```pyi
+class Marker[T]:
+    def __init__(self, *args: object) -> None: ...
+    value: int
+
+class Box[T]:
+    def __init__(self, x: T) -> None: ...
+    parent = Marker[T]
+
+class Meta(Box(type(base)).parent): ...
+class C(metaclass=Meta): ...
+class OtherMeta(Box(type(base)).parent): ...
+class D(metaclass=OtherMeta): ...
+
+x: int | type
+items = [x, C, D]
+base = type(items[0])
+
+reveal_type(D.value)  # revealed: int
+invalid: str = D.value  # error: [invalid-assignment]
 ```
 
 ## Metaclass reflection during recursive attribute inference

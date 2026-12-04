@@ -655,12 +655,6 @@ pub(crate) fn check_static_class_definitions<'db>(
             .map(Ranged::range)
             .unwrap_or_else(|| class.header_range(db));
         match metaclass_error.reason() {
-            MetaclassErrorKind::Cycle => {
-                if let Some(builder) = context.report_lint(&CYCLIC_CLASS_DEFINITION, class_node) {
-                    builder
-                        .into_diagnostic(format_args!("Cyclic definition of `{}`", class.name(db)));
-                }
-            }
             MetaclassErrorKind::GenericMetaclass => {
                 if let Some(builder) =
                     context.report_lint(&INVALID_METACLASS, invalid_metaclass_range)
