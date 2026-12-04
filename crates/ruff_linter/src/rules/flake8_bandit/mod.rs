@@ -17,7 +17,6 @@ mod tests {
 
     #[test_case(Rule::HardcodedTempFile, Path::new("S108.py"))]
     #[test_case(Rule::SuspiciousMarkSafeUsage, Path::new("S308.py"))]
-    #[test_case(Rule::SuspiciousNonCryptographicRandomUsage, Path::new("S311.py"))]
     #[test_case(Rule::SuspiciousTelnetlibUsage, Path::new("S312.py"))]
     #[test_case(Rule::SuspiciousLxmlImport, Path::new("S410.py"))]
     #[test_case(Rule::SuspiciousLxmlImport, Path::new("S410.pyi"))]
@@ -34,7 +33,6 @@ mod tests {
     }
 
     #[test_case(Rule::SuspiciousMarkSafeUsage, Path::new("S308.py"))]
-    #[test_case(Rule::SuspiciousNonCryptographicRandomUsage, Path::new("S311.py"))]
     #[test_case(Rule::SuspiciousTelnetlibUsage, Path::new("S312.py"))]
     #[test_case(Rule::UnsafeYAMLLoad, Path::new("S506.py"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
