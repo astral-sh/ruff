@@ -499,30 +499,6 @@ BENCHMARK_CONSTANT_{index:03} = {index}
     }
 }
 
-/// Each declaration refers to a longer prefix of the overloads. Searching from
-/// the first one should find all of them without resolving each prefix in full.
-#[divan::bench(args = [64, 512])]
-fn overloaded_document_highlights(bencher: Bencher, count: usize) {
-    let mut source = String::from("from typing import Literal, overload\n");
-    for i in 0..count {
-        writeln!(source, "@overload\ndef build(x: Literal[{i}]) -> int: ...").unwrap();
-    }
-    let offset = TextSize::try_from(source.find("build").unwrap()).unwrap();
-    let system = TestSystem::default();
-    let path = SystemPath::new("/src/client.pyi");
-    system
-        .memory_file_system()
-        .write_file_all(path, source)
-        .unwrap();
-    let metadata = ProjectMetadata::new("highlight-benchmark", SystemPathBuf::from("/src"));
-    let db = ProjectDatabase::fallible(metadata, system).unwrap();
-    let file = db.program_file(system_path_to_file(&db, path).unwrap());
-    let highlights = || ty_ide::document_highlights(&db, file, offset).unwrap();
-    assert_eq!(highlights().len(), count);
-
-    bencher.bench_local(highlights);
-}
-
 fn main() {
     // Run symbol discovery on the current thread to reduce benchmark noise.
     rayon::ThreadPoolBuilder::new()

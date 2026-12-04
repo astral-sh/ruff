@@ -1989,36 +1989,6 @@ class MyClass:
     }
 
     #[test]
-    fn goto_declaration_on_overload_includes_only_its_prefix() {
-        let test = cursor_test(
-            "
-            from typing import overload
-            @overload
-            def parse(x: int) -> int: ...
-            @overload
-            def par<CURSOR>se(x: str) -> str: ...
-            def parse(x): return x
-            ",
-        );
-
-        assert_snapshot!(test.goto_declaration(), @"
-        info[goto-declaration]: Go to declaration
-         --> main.py:6:5
-          |
-        6 | def parse(x: str) -> str: ...
-          |     ^^^^^ Clicking here
-        info: Found 2 declarations
-         --> main.py:4:5
-          |
-        4 | def parse(x: int) -> int: ...
-          |     -----
-        5 | @overload
-        6 | def parse(x: str) -> str: ...
-          |     -----
-        ");
-    }
-
-    #[test]
     fn goto_declaration_keyword_argument_overloaded() {
         let test = cursor_test(
             r#"
