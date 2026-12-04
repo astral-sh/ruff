@@ -1033,6 +1033,35 @@ def lookup_{i}(key: Key):
     benchmark_micro_case(criterion, "ty_micro[narrow_mixed_literal_union]", &code);
 }
 
+/// Iterating the tuple builds a union. If adding the literals discards the method
+/// index, each copy of the last method requires scanning all the preceding methods.
+fn benchmark_bound_method_union_with_literals(criterion: &mut Criterion) {
+    const NUM_METHODS: usize = 64;
+
+    let mut code = String::from("class Handler:\n");
+    for i in 0..NUM_METHODS {
+        writeln!(code, "    def method_{i}(self) -> None: ...").unwrap();
+    }
+    let methods = (0..NUM_METHODS)
+        .map(|i| format!("handler.method_{i}"))
+        .join(", ");
+    writeln!(
+        code,
+        "
+def visit(handler: Handler):
+    methods = ({methods})
+    repeated = (methods[-1],)"
+    )
+    .unwrap();
+    code.push_str(&"    repeated = (*repeated, *repeated)\n".repeat(13));
+    code.push_str("    for item in (*methods, False, 1, *repeated):\n        pass\n");
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[bound_method_union_with_literals]",
+        &code,
+    );
+}
+
 /// Micro-benchmark that tests our performance when slicing and unpacking
 /// a very large tuple that has many varied literal strings inside it.
 ///
@@ -3535,6 +3564,7 @@ criterion_group!(
     benchmark_string_literal_union_comparison,
     benchmark_narrow_literal_union,
     benchmark_narrow_mixed_literal_union,
+    benchmark_bound_method_union_with_literals,
     benchmark_many_enum_members_2,
     benchmark_many_protocol_members_mismatch,
     benchmark_typed_dict_copy_with_overrides,
