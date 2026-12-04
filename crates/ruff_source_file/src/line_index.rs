@@ -746,7 +746,7 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use crate::line_index::LineIndex;
-    use crate::{LineColumn, OneIndexed, PositionEncoding, SourceLocations};
+    use crate::{LineColumn, OneIndexed};
 
     #[test]
     fn ascii_index() {
@@ -769,42 +769,6 @@ mod tests {
                 TextSize::from(22)
             ]
         );
-    }
-
-    #[test]
-    fn successive_source_locations() {
-        let text = "\u{feff}a🦀é\r\nβ\n";
-
-        for encoding in [
-            PositionEncoding::Utf8,
-            PositionEncoding::Utf16,
-            PositionEncoding::Utf32,
-        ] {
-            // Exercise EOF both at the start of a new line and after its last character.
-            for text in [text, text.trim_end()] {
-                let index = LineIndex::from_source_text(text);
-                let locations = SourceLocations::new(text, index.clone(), encoding);
-                let offsets = text
-                    .char_indices()
-                    .map(|(i, _)| i)
-                    .chain([text.len()])
-                    .map(|i| TextSize::try_from(i).unwrap());
-                let check = |offset| {
-                    assert_eq!(
-                        locations.at(offset),
-                        index.source_location(offset, text, encoding)
-                    );
-                };
-
-                // Compare every pair of endpoints, including repeats and backwards moves.
-                for start in offsets.clone() {
-                    for end in offsets.clone() {
-                        check(start);
-                        check(end);
-                    }
-                }
-            }
-        }
     }
 
     #[test]

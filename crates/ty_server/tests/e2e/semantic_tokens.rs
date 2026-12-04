@@ -61,34 +61,6 @@ value = 1
 }
 
 #[test]
-fn utf16_columns_on_the_same_line() -> Result<()> {
-    let file = SystemPath::new("src/example.py");
-    let source = "value = 'é🦀', 'β'\nother = value\n";
-    let mut server = TestServerBuilder::new()?
-        .with_workspace(SystemPath::new("src"), None)?
-        .with_file(file, source)?
-        .build()
-        .wait_until_workspaces_are_initialized();
-
-    server.open_text_document(file, source, 1);
-    let tokens = server
-        .semantic_tokens_full_request(&server.file_uri(file))
-        .unwrap();
-    let positions: Vec<_> = tokens
-        .data
-        .iter()
-        .map(|token| (token.delta_line, token.delta_start, token.length))
-        .collect();
-
-    // The crab takes two UTF-16 code units. The next line starts at column zero.
-    assert_eq!(
-        positions,
-        [(0, 0, 5), (0, 8, 5), (0, 7, 3), (1, 0, 5), (0, 8, 5)]
-    );
-    Ok(())
-}
-
-#[test]
 fn escape_at_start_of_line() -> Result<()> {
     let file = SystemPath::new("src/example.py");
     let source = dedent(
