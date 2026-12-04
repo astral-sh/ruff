@@ -215,7 +215,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     }
 
                     if kind == DynamicClassKind::TypeCall
-                        && let Some((static_class, _)) = class_type.static_class_literal(db)
+                        && let Some(static_class) = class_type.static_class_literal(db)
                         && is_enum_class_by_inheritance(db, env, static_class)
                     {
                         if let Some(builder) =

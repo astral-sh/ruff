@@ -472,7 +472,7 @@ impl<'db> OverloadLiteral<'db> {
         let body_scope = self.body_scope(db);
         let index = semantic_index(db, body_scope.program_file(db));
         let node = function_node_ref(index, body_scope.file_scope_id(db));
-        index.expect_single_definition(node)
+        index.expect_single_definition(db, node)
     }
 
     /// Overload sets ending at different declarations share their earlier links.
@@ -487,7 +487,7 @@ impl<'db> OverloadLiteral<'db> {
         let module = parsed_module(db, file.python_file(db)).load(db);
         let index = semantic_index(db, file);
         let node = function_node_ref(index, scope.file_scope_id(db)).node(&module);
-        self.previous_overload(db, index, node, index.expect_single_definition(node))
+        self.previous_overload(db, index, node, index.expect_single_definition(db, node))
     }
 
     /// Find the previous overload using the declaration already available during inference.
@@ -515,7 +515,7 @@ impl<'db> OverloadLiteral<'db> {
         {
             return None;
         }
-        let use_def = index.use_def_map(local_scope);
+        let use_def = index.use_def_map(db, local_scope);
         let use_id = node.name.scoped_use_id(db, scope.program_file(db));
 
         let env = ProgramEnvironment::from_scope(scope);
@@ -667,7 +667,7 @@ impl<'db> OverloadLiteral<'db> {
                 return false;
             }
 
-            let Some(class_definition) = index.class_definition_of_method(scope) else {
+            let Some(class_definition) = index.class_definition_of_method(db, scope) else {
                 return false;
             };
 
@@ -698,7 +698,7 @@ impl<'db> OverloadLiteral<'db> {
         let index = semantic_index(db, program_file);
         let file_scope_id = scope.file_scope_id(db);
         let function_stmt_node = function_node_ref(index, file_scope_id).node(&module);
-        let definition = index.expect_single_definition(function_stmt_node);
+        let definition = index.expect_single_definition(db, function_stmt_node);
         let pep695_ctx = function_stmt_node
             .type_params
             .as_ref()
@@ -740,7 +740,7 @@ impl<'db> OverloadLiteral<'db> {
             let class_scope_id = definition.scope(db);
             let class_scope = index.scope(class_scope_id.file_scope_id(db));
             let class_node = class_scope.node().as_class()?;
-            let class_def = index.expect_single_definition(class_node);
+            let class_def = index.expect_single_definition(db, class_node);
             let class_literal = original_class_type(db, class_def)?;
             let class_is_generic = class_literal.generic_context(db).is_some();
             let class_is_fallback = class_literal
@@ -1913,7 +1913,7 @@ impl<'db> FunctionType<'db> {
             return Type::unknown();
         }
 
-        let Some(class_definition) = index.class_definition_of_method(scope.file_scope_id(db))
+        let Some(class_definition) = index.class_definition_of_method(db, scope.file_scope_id(db))
         else {
             // For free functions, we simply use the type inferred from the function body.
             return infer_complete_scope_types(db, scope)
@@ -1981,7 +1981,7 @@ impl<'db> FunctionType<'db> {
         let index = semantic_index(db, scope.program_file(db));
         let class = original_class_type(
             db,
-            index.class_definition_of_method(scope.file_scope_id(db))?,
+            index.class_definition_of_method(db, scope.file_scope_id(db))?,
         )?;
 
         for base_class in class.iter_mro(db).skip(1) {

@@ -363,8 +363,7 @@ impl<'src> Parser<'src> {
                 // def f(): 1, (yield 1)
 
                 // simple_stmt: `... | yield_stmt | star_expressions | ...`
-                let parsed_expr =
-                    self.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or());
+                let parsed_expr = self.parse_yield_or_star_expressions();
 
                 if self.at(TokenKind::Equal) {
                     Stmt::Assign(self.parse_assign_statement(parsed_expr, start))
@@ -1267,16 +1266,14 @@ impl<'src> Parser<'src> {
         // x = (*lambda x: x,)
         // x = x := 1
 
-        let mut value =
-            self.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or());
+        let mut value = self.parse_yield_or_star_expressions();
 
         if self.at(TokenKind::Equal) {
             // This path is only taken when there are more than one assignment targets.
             self.parse_list(RecoveryContextKind::AssignmentTargets, |parser| {
                 parser.bump(TokenKind::Equal);
 
-                let mut parsed_expr =
-                    parser.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or());
+                let mut parsed_expr = parser.parse_yield_or_star_expressions();
 
                 std::mem::swap(&mut value, &mut parsed_expr);
 
@@ -1355,10 +1352,7 @@ impl<'src> Parser<'src> {
                 // x: Any = *a and b
                 // x: Any = x := 1
                 // x: list = [x, *a | b, *a or b]
-                Some(Box::new(
-                    self.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or())
-                        .expr,
-                ))
+                Some(Box::new(self.parse_yield_or_star_expressions().expr))
             } else {
                 // test_err ann_assign_stmt_missing_rhs
                 // x: int =
@@ -1426,7 +1420,7 @@ impl<'src> Parser<'src> {
         // x += *yield from x
         // x += *lambda x: x
         // x += y := 1
-        let value = self.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or());
+        let value = self.parse_yield_or_star_expressions();
 
         ast::StmtAugAssign {
             target: Box::new(target.expr),
@@ -2406,7 +2400,7 @@ impl<'src> Parser<'src> {
                     Expr::Named(_) => ParseErrorType::UnparenthesizedNamedExpression,
                     Expr::Starred(_) => ParseErrorType::InvalidStarredExpressionUsage,
                     Expr::Yield(_) | Expr::YieldFrom(_) => {
-                        ParseErrorType::InvalidYieldExpressionUsage
+                        ParseErrorType::UnparenthesizedYieldExpression
                     }
                     _ => continue,
                 };
@@ -2502,8 +2496,9 @@ impl<'src> Parser<'src> {
                 //
                 // Thus, we can conclude that the grammar used should be:
                 //      (yield_expr | star_named_expression)
-                self.parse_named_expression_or_higher(
-                    ExpressionContext::yield_or_starred_bitwise_or(),
+                self.parse_yield_or(
+                    ExpressionContext::starred_bitwise_or(),
+                    Self::parse_named_expression_or_higher,
                 )
             }
             WithItemParsingState::Regular => self.parse_conditional_expression_or_higher(),

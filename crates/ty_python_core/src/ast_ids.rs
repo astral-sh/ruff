@@ -289,7 +289,7 @@ fn packed_index(node: usize, mask: u64, first: u32) -> Option<usize> {
 }
 
 impl<'db> AstIds<'db> {
-    pub(super) fn definition(&self, key: DefinitionNodeKey) -> Option<&Definition<'db>> {
+    fn definition(&self, key: DefinitionNodeKey) -> Option<&Definition<'db>> {
         let node = key.index().as_u32()? as usize;
         let page = self.pages.get(node / NODES_PER_PAGE)?;
         let index = packed_index(node, page.definition_mask, page.first_definition)?;

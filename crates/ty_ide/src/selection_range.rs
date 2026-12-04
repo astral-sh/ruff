@@ -7,7 +7,14 @@ use crate::Db;
 
 /// Returns a list of nested selection ranges, where each range contains the next one.
 /// The first range in the list is the largest range containing the cursor position.
-pub fn selection_range(db: &dyn Db, file: PythonFile<'_>, offset: TextSize) -> Vec<TextRange> {
+/// For notebook cells, pass the content range of the cell containing `offset`
+/// as the outermost selection.
+pub fn selection_range(
+    db: &dyn Db,
+    file: PythonFile<'_>,
+    offset: TextSize,
+    cell_range: Option<TextRange>,
+) -> Vec<TextRange> {
     let parsed = parsed_module(db, file).load(db);
     let range = TextRange::empty(offset);
 
@@ -17,7 +24,13 @@ pub fn selection_range(db: &dyn Db, file: PythonFile<'_>, offset: TextSize) -> V
     // Start with the largest range (the root), so iterate ancestors backwards
     for node in covering.ancestors().rev() {
         if should_include_in_selection(node) {
-            let range = node.range();
+            let range = match node {
+                // The parser combines the bodies of all notebook cells into one module.
+                ruff_python_ast::AnyNodeRef::ModModule(module) => {
+                    cell_range.unwrap_or(module.range)
+                }
+                _ => node.range(),
+            };
             // Eliminate duplicates when parent and child nodes have the same range
             if ranges.last() != Some(&range) {
                 ranges.push(range);
@@ -439,6 +452,7 @@ b"123a𝐁<CURSOR>c"
                 &self.db,
                 self.program_file(self.cursor.file).python_file(&self.db),
                 self.cursor.offset,
+                None,
             );
 
             if ranges.is_empty() {

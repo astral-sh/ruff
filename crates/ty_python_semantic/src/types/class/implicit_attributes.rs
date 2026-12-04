@@ -163,7 +163,7 @@ impl<'db> StaticClassLiteral<'db> {
             if initializer_only && !is_final_attribute_initializer(db, index, function_node) {
                 return false;
             }
-            let definition = index.expect_single_definition(method_def);
+            let definition = index.expect_single_definition(db, method_def);
 
             let mut is_classmethod = false;
             let mut is_staticmethod = false;
@@ -267,7 +267,7 @@ impl<'db> StaticClassLiteral<'db> {
             let Some(method_place) = class_table.symbol_id(&method_def.node(&module).name) else {
                 continue;
             };
-            let method = index.expect_single_definition(method_def);
+            let method = index.expect_single_definition(db, method_def);
             let is_method_reachable = class_map
                 .reachable_symbol_bindings(method_place)
                 .find_map(|bind| {
@@ -306,7 +306,8 @@ impl<'db> StaticClassLiteral<'db> {
                     union_of_inferred_types
                         .build()
                         .promote(db, env)
-                        .promote_singletons(db, env),
+                        .promote_singletons(db, env)
+                        .propagate_widened_inference(db, env),
                 )
                 .with_provenance(provenance)
                 .with_qualifiers(qualifiers),

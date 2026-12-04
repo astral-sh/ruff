@@ -972,31 +972,16 @@ impl GotoTarget<'_> {
         }
     }
 
-    /// Creates a `GotoTarget` from a `CoveringNode` and an offset within the node
-    pub(crate) fn from_covering_node<'a>(
-        model: &SemanticModel,
+    fn subscript_target<'a>(
         covering_node: &CoveringNode<'a>,
         offset: TextSize,
-        tokens: &Tokens,
     ) -> Option<GotoTarget<'a>> {
-        tracing::trace!("Covering node is of kind {:?}", covering_node.node().kind());
-
-        let node = covering_node.node();
-        let string_annotation = match node {
-            AnyNodeRef::ExprStringLiteral(string_expr) => {
-                model.enter_string_annotation(string_expr)
-            }
-            _ => None,
-        };
-
         // Special-case subscripts: if the cursor lands on a literal index/key, slice bound, or
         // slice inside `value[...]`, retarget to the parent `ExprSubscript` (or a string-literal
         // key target). Non-literal subscripts (e.g. `value[a<CURSOR>b]`) still hover the
         // identifier itself. This avoids "no hover" on literals and lets hover/goto show the
         // subscript result type.
-        if let Some(expr) = node.as_expr_ref()
-            && string_annotation.is_none()
-        {
+        if let Some(expr) = covering_node.node().as_expr_ref() {
             let enclosing_subscript_with_slice_range =
                 |range: TextRange| -> Option<&'a ast::ExprSubscript> {
                     covering_node.ancestors().find_map(|node| {
@@ -1076,7 +1061,26 @@ impl GotoTarget<'_> {
             }
         }
 
-        match node {
+        None
+    }
+
+    /// Find References and the call hierarchy visit names in the AST directly.
+    /// We know the target is the name itself, so we don't need tokens to check
+    /// whether the cursor is on the parentheses of a call.
+    pub(crate) fn from_name<'a>(covering_node: &CoveringNode<'a>) -> Option<GotoTarget<'a>> {
+        debug_assert!(matches!(
+            covering_node.node(),
+            AnyNodeRef::Identifier(_) | AnyNodeRef::ExprName(_)
+        ));
+        Self::from_name_or_expression(covering_node, covering_node.node().start(), false)
+    }
+
+    fn from_name_or_expression<'a>(
+        covering_node: &CoveringNode<'a>,
+        offset: TextSize,
+        on_parenthesis: bool,
+    ) -> Option<GotoTarget<'a>> {
+        match covering_node.node() {
             AnyNodeRef::Identifier(identifier) => match covering_node.parent() {
                 Some(AnyNodeRef::StmtFunctionDef(function)) => {
                     Some(GotoTarget::FunctionDef(function))
@@ -1207,7 +1211,7 @@ impl GotoTarget<'_> {
                             return Some(GotoTarget::Call {
                                 call,
                                 callable: attribute_expr,
-                                on_parenthesis: parenthesis_token(tokens, offset).is_some(),
+                                on_parenthesis,
                             });
                         }
                     }
@@ -1225,6 +1229,56 @@ impl GotoTarget<'_> {
                 }
             },
 
+            node => {
+                // Check if this is seemingly a callable being invoked (the `x` in `x(...)`).
+                //
+                // Note that `node` might be the `foo()` call itself or
+                // the name `foo` inside of `foo()`. So we check both the
+                // parent and the current node for a callable target.
+                for node in covering_node
+                    .parent()
+                    .into_iter()
+                    .chain(std::iter::once(node))
+                {
+                    if let AnyNodeRef::ExprCall(call) = node
+                        && let ast::Expr::Name(ref name) = *call.func
+                    {
+                        return Some(GotoTarget::Call {
+                            call,
+                            callable: name.into(),
+                            on_parenthesis,
+                        });
+                    }
+                }
+                node.as_expr_ref().map(GotoTarget::Expression)
+            }
+        }
+    }
+
+    fn from_covering_node<'a>(
+        model: &SemanticModel,
+        covering_node: &CoveringNode<'a>,
+        offset: TextSize,
+        tokens: &Tokens,
+        on_parenthesis: bool,
+    ) -> Option<GotoTarget<'a>> {
+        tracing::trace!("Covering node is of kind {:?}", covering_node.node().kind());
+
+        let node = covering_node.node();
+        let string_annotation = match node {
+            AnyNodeRef::ExprStringLiteral(string_expr) => {
+                model.enter_string_annotation(string_expr)
+            }
+            _ => None,
+        };
+
+        if string_annotation.is_none()
+            && let Some(target) = Self::subscript_target(covering_node, offset)
+        {
+            return Some(target);
+        }
+
+        match node {
             AnyNodeRef::ExprBinOp(binary) => {
                 if offset >= binary.left.end() && offset < binary.right.start() {
                     let between_operands =
@@ -1306,29 +1360,7 @@ impl GotoTarget<'_> {
                 }
             }
 
-            node => {
-                // Check if this is seemingly a callable being invoked (the `x` in `x(...)`).
-                //
-                // Note that `node` might be the `foo()` call itself or
-                // the name `foo` inside of `foo()`. So we check both the
-                // parent and the current node for a callable target.
-                for node in covering_node
-                    .parent()
-                    .into_iter()
-                    .chain(std::iter::once(node))
-                {
-                    if let AnyNodeRef::ExprCall(call) = node
-                        && let ast::Expr::Name(ref name) = *call.func
-                    {
-                        return Some(GotoTarget::Call {
-                            call,
-                            callable: name.into(),
-                            on_parenthesis: parenthesis_token(tokens, offset).is_some(),
-                        });
-                    }
-                }
-                node.as_expr_ref().map(GotoTarget::Expression)
-            }
+            _ => Self::from_name_or_expression(covering_node, offset, on_parenthesis),
         }
     }
 }
@@ -1430,12 +1462,40 @@ fn definitions_for_callable<'db>(
         .collect()
 }
 
+/// A call or type hierarchy item usually points at a declaration name. Resolve it
+/// directly so expanding an item in a dependency doesn't need its tokens.
+pub(crate) fn find_hierarchy_target<'a>(
+    model: &'a SemanticModel,
+    parsed: &'a ParsedModuleRef,
+    offset: TextSize,
+) -> Option<GotoTarget<'a>> {
+    let syntax = parsed.syntax();
+    if syntax.range().contains(offset) {
+        let node = covering_node(syntax.into(), TextRange::at(offset, TextSize::new(1)));
+        if matches!(node.node(), AnyNodeRef::Identifier(_))
+            && matches!(
+                node.parent(),
+                Some(AnyNodeRef::StmtFunctionDef(_) | AnyNodeRef::StmtClassDef(_))
+            )
+        {
+            return GotoTarget::from_name(&node);
+        }
+    }
+
+    find_goto_target(model, parsed, offset)
+}
+
 pub(crate) fn find_goto_target<'a>(
     model: &'a SemanticModel,
     parsed: &'a ParsedModuleRef,
     offset: TextSize,
 ) -> Option<GotoTarget<'a>> {
-    find_goto_target_impl(model, parsed.tokens(), parsed.syntax().into(), offset)
+    find_goto_target_impl(
+        model,
+        parsed.tokens(model.db()),
+        parsed.syntax().into(),
+        offset,
+    )
 }
 
 pub(crate) fn find_goto_target_impl<'a>(
@@ -1444,7 +1504,8 @@ pub(crate) fn find_goto_target_impl<'a>(
     syntax: AnyNodeRef<'a>,
     offset: TextSize,
 ) -> Option<GotoTarget<'a>> {
-    let token = parenthesis_token(tokens, offset).or_else(|| {
+    let parenthesis = parenthesis_token(tokens, offset);
+    let token = parenthesis.or_else(|| {
         tokens
             .at_offset(offset)
             .max_by_key(|token| match token.kind() {
@@ -1477,7 +1538,7 @@ pub(crate) fn find_goto_target_impl<'a>(
         })
         .ok()?;
 
-    GotoTarget::from_covering_node(model, &covering_node, offset, tokens)
+    GotoTarget::from_covering_node(model, &covering_node, offset, tokens, parenthesis.is_some())
 }
 
 /// Helper function to resolve a module name and create a navigation target.

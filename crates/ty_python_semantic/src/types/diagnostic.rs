@@ -60,8 +60,7 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::{self, Formatter};
 use ty_module_resolver::{
-    ImportingFile, KnownModule, Module, ModuleName, SearchPath, file_to_module,
-    resolve_real_shadowable_module,
+    KnownModule, Module, ModuleName, SearchPath, file_to_module, resolve_real_shadowable_module,
 };
 use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
 use ty_python_core::place::{PlaceTable, ScopedPlaceId};
@@ -2414,7 +2413,8 @@ fn assignment_diagnostic_range(
             //     1 + 2 + 3
             // )  # ty: ignore <- or here
             // ```
-            parentheses_iterator(value_node.into(), None, context.module().tokens())
+            let tokens = context.module().tokens(context.db());
+            parentheses_iterator(value_node.into(), None, tokens)
                 .last()
                 .unwrap_or(value_node.range())
         })
@@ -2545,6 +2545,11 @@ pub(super) fn report_invalid_assignment<'db>(
     target_ty: Type,
     value_ty: Type<'db>,
 ) {
+    // Computing the diagnostic range can require loading an imported module's tokens.
+    if !context.is_lint_enabled(&INVALID_ASSIGNMENT) {
+        return;
+    }
+
     let db = context.db();
     let definition_kind = definition.kind(context.db());
     let value_node = assignment_value_node(context, definition_kind);
@@ -3595,14 +3600,8 @@ pub(super) fn typing_module_for_fix(
     if module == KnownModule::TypingExtensions {
         // Bundled stubs can export a member that the installed backport does not provide.
         // A dependency declaration alone is therefore insufficient for a runtime import.
-        let runtime_module = resolve_real_shadowable_module(
-            db,
-            ImportingFile::File(
-                context.file(),
-                context.program_file().resolver_environment(db),
-            ),
-            &module.name(),
-        )?;
+        let runtime_module =
+            resolve_real_shadowable_module(db, context.importing_file(), &module.name())?;
         let runtime_file = env.program(db).program_file(db, runtime_module.file(db)?);
         if !imported_symbol(db, env, Some(runtime_file), member, None)
             .place
@@ -3615,6 +3614,10 @@ pub(super) fn typing_module_for_fix(
 }
 
 pub(super) fn import_literal_for_fix(context: &InferContext, at: TextSize) -> Option<ImportAction> {
+    // Only the message and annotations are used when explaining an invalid alias.
+    if context.is_type_expression_explanation() {
+        return None;
+    }
     let module = typing_module_for_fix(context, "Literal", PythonVersion::PY38)?;
     context.importer().import_for_diagnostic(
         ImportRequest::import_from(module.as_str(), "Literal"),
@@ -4123,7 +4126,7 @@ pub(crate) fn report_bad_argument_to_protocol_interface(
                 class.name(db)
             ),
         );
-        if let Some((class_literal, _)) = class.static_class_literal(db) {
+        if let Some(class_literal) = class.static_class_literal(db) {
             class_def_diagnostic.annotate(Annotation::primary(class_literal.header_span(db)));
         }
         diagnostic.sub(class_def_diagnostic);
@@ -5639,7 +5642,7 @@ pub(super) fn report_incompatible_method_override<'db>(
         );
     }
 
-    let Some((superclass_literal, _)) = superclass.static_class_literal(db) else {
+    let Some(superclass_literal) = superclass.static_class_literal(db) else {
         return;
     };
     let superclass_scope = superclass_literal.body_scope(db);
@@ -5899,7 +5902,7 @@ pub(super) fn report_overridden_final_method<'db>(
     if let Type::FunctionLiteral(function) = subclass_type
         && function.contains_definition(db, subclass_definition)
     {
-        let Some((subclass_literal, _)) = subclass.static_class_literal(db) else {
+        let Some(subclass_literal) = subclass.static_class_literal(db) else {
             return;
         };
         let class_node = subclass_literal
@@ -6543,7 +6546,7 @@ pub(super) fn report_subclass_of_class_with_non_callable_init_subclass<'db>(
             let env = &context.program_environment();
             let class_and_def = class
                 .iter_mro(db, None)
-                .filter_map(|base| base.into_class()?.class_literal(db).as_static())
+                .filter_map(|base| base.into_class()?.static_class_literal(db))
                 .find_map(|class| {
                     let scope = class.body_scope(db);
                     let place_table = place_table(db, scope);

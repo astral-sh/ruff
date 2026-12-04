@@ -43,9 +43,10 @@ use std::convert::Infallible;
 use std::hint::cold_path;
 use std::ops::ControlFlow;
 
-use super::RecursivelyDefined;
 use super::generic_gradual_intersections::{GenericIntersection, generic_gradual_intersection};
+use super::{RecursivelyDefined, WIDE_UNION};
 use crate::types::enums::EnumComplement;
+use crate::types::function::FunctionLiteral;
 use crate::types::set_theoretic::expand_intersection_typevars_and_newtypes;
 use crate::types::visitor::any_over_type;
 use crate::types::{
@@ -56,7 +57,7 @@ use crate::types::{
 };
 use crate::{Db, FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
 use itertools::Itertools;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 /// The truthiness excluded by a single guard, e.g. `AlwaysFalsy` in `A & ~AlwaysFalsy`.
@@ -680,7 +681,7 @@ impl UnionReductions {
     /// the first vacated slot when no further comparisons are needed.
     fn apply<'db>(self, builder: &mut UnionBuilder<'db>, replacement: Option<Type<'db>>) {
         if !self.to_remove.is_empty() {
-            builder.literal_checks = None;
+            builder.checks = None;
         }
         let elements = &mut builder.elements;
         // Filter groups before any swap can move them. A merge may restore a literal
@@ -725,9 +726,49 @@ struct LiteralChecks<'db> {
 }
 
 #[derive(Clone)]
+enum UnionChecks<'db> {
+    Literals(LiteralChecks<'db>),
+    Members(MemberChecks<'db>),
+}
+
+/// Within each variant, two distinct keys prove that neither member can
+/// simplify the other. Members with the same key still need the usual checks.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum MemberKey<'db> {
+    Class(Type<'db>),
+    Module(Type<'db>),
+    TypedDict(Type<'db>),
+    Method(FunctionLiteral<'db>),
+}
+
+impl<'db> MemberKey<'db> {
+    /// Return the identity used by the pairwise checks below.
+    fn of(db: &'db dyn Db, ty: Type<'db>) -> Option<Self> {
+        match ty {
+            Type::ClassLiteral(_) => Some(Self::Class(ty)),
+            Type::ModuleLiteral(_) => Some(Self::Module(ty)),
+            Type::TypedDict(_) => Some(Self::TypedDict(ty)),
+            Type::BoundMethod(method) => Some(Self::Method(method.function(db)?.literal(db))),
+            _ => None,
+        }
+    }
+}
+
+/// For a prefix of members that use the same kind of key, remember the first
+/// position of each key. We can skip everything before a matching key. If the
+/// key is absent, we can skip the entire prefix. Appends leave the index valid,
+/// but moving or replacing a member invalidates it.
+#[derive(Clone)]
+struct MemberChecks<'db> {
+    family: std::mem::Discriminant<MemberKey<'db>>,
+    first: FxHashMap<MemberKey<'db>, usize>,
+    checked: usize,
+}
+
+#[derive(Clone)]
 pub(crate) struct UnionBuilder<'db> {
     elements: Vec<UnionElement<'db>>,
-    literal_checks: Option<Box<LiteralChecks<'db>>>,
+    checks: Option<Box<UnionChecks<'db>>>,
     db: &'db dyn Db,
     env: ProgramEnvironment<'db>,
     unpack_aliases: bool,
@@ -806,7 +847,7 @@ impl<'db> UnionBuilder<'db> {
             db,
             env: env.clone(),
             elements: vec![],
-            literal_checks: None,
+            checks: None,
             unpack_aliases: true,
             cycle_recovery: false,
             recursively_defined: RecursivelyDefined::No,
@@ -814,13 +855,13 @@ impl<'db> UnionBuilder<'db> {
     }
 
     pub(crate) fn unpack_aliases(mut self, val: bool) -> Self {
-        self.literal_checks = None;
+        self.checks = None;
         self.unpack_aliases = val;
         self
     }
 
     pub(crate) fn cycle_recovery(mut self, val: bool) -> Self {
-        self.literal_checks = None;
+        self.checks = None;
         self.cycle_recovery = val;
         if self.cycle_recovery {
             self.unpack_aliases = false;
@@ -838,9 +879,25 @@ impl<'db> UnionBuilder<'db> {
         self.elements.is_empty()
     }
 
+    /// Whether adding a separately built union of up to `count` literals of this class
+    /// would leave the result unchanged.
+    pub(in crate::types) fn covers_literal_group(&self, class: KnownClass, count: usize) -> bool {
+        match self.elements.as_slice() {
+            [UnionElement::Type(Type::NominalInstance(instance))] => {
+                instance.has_known_class(self.db, class)
+            }
+            // A long concatenation can produce `LiteralString`. It covers all string literals,
+            // but a large enough group can widen to plain `str` before we add it here.
+            [UnionElement::Type(ty)] if *ty == Type::literal_string() => {
+                class == KnownClass::Str && count <= self.literal_limit()
+            }
+            _ => false,
+        }
+    }
+
     /// Collapse the union to a single type: `object`.
     fn collapse_to_object(&mut self) {
-        self.literal_checks = None;
+        self.checks = None;
         self.elements.clear();
         self.elements.push(UnionElement::Type(Type::object()));
     }
@@ -907,10 +964,10 @@ impl<'db> UnionBuilder<'db> {
         let mut to_remove = None;
         let mut negated = None;
 
-        let checks = self
-            .literal_checks
-            .as_deref()
-            .filter(|checks| checks.kind == kind);
+        let checks = self.checks.as_deref().and_then(|checks| match checks {
+            UnionChecks::Literals(checks) if checks.kind == kind => Some(checks),
+            _ => None,
+        });
         let checked = checks.map_or(0, |checks| checks.checked);
         let mut covered = checks.is_some_and(|checks| checks.covered);
         let end = if covered {
@@ -989,21 +1046,19 @@ impl<'db> UnionBuilder<'db> {
         }
 
         if next > checked {
-            if let Some(checks) = self
-                .literal_checks
-                .as_deref_mut()
-                .filter(|checks| checks.kind == kind)
+            if let Some(UnionChecks::Literals(checks)) = self.checks.as_deref_mut()
+                && checks.kind == kind
             {
                 checks.candidates.extend(additional);
                 checks.checked = next;
                 checks.covered = covered;
             } else {
-                self.literal_checks = Some(Box::new(LiteralChecks {
+                self.checks = Some(Box::new(UnionChecks::Literals(LiteralChecks {
                     kind,
                     checked: next,
                     covered,
                     candidates: additional,
-                }));
+                })));
             }
         }
         if covered {
@@ -1040,7 +1095,7 @@ impl<'db> UnionBuilder<'db> {
             });
         }
         if let Some(index) = to_remove {
-            self.literal_checks = None;
+            self.checks = None;
             self.elements.swap_remove(index);
         }
     }
@@ -1193,7 +1248,7 @@ impl<'db> UnionBuilder<'db> {
                             });
                         }
                         if let Some(index) = to_remove {
-                            self.literal_checks = None;
+                            self.checks = None;
                             self.elements.swap_remove(index);
                         }
                     }
@@ -1236,7 +1291,8 @@ impl<'db> UnionBuilder<'db> {
     /// Dynamic types remain alongside non-`object` nominal instances: assignability to `Any`
     /// does not make a union element redundant. `object` is excluded because it subsumes every
     /// other type.
-    fn is_incomparable_for_union(db: &'db dyn Db, left: Type<'db>, right: Type<'db>) -> bool {
+    fn is_incomparable_for_union(&self, left: Type<'db>, right: Type<'db>) -> bool {
+        let db = self.db;
         match (left, right) {
             // Unmaterialized markers survive redundancy checks and are their own
             // negations. Materialized markers can act like `object` or `Never`.
@@ -1279,22 +1335,67 @@ impl<'db> UnionBuilder<'db> {
                 Type::KnownBoundMethod(KnownBoundMethodType::StrStartswith(_)),
                 Type::KnownBoundMethod(KnownBoundMethodType::StrStartswith(_)),
             ) => true,
-            (Type::BoundMethod(left), Type::BoundMethod(right))
-                if left.has_distinct_function(db, right) =>
-            {
-                true
-            }
-            (Type::BoundMethod(left), Type::BoundMethod(right))
-                if let (Type::LiteralValue(left), Type::LiteralValue(right)) =
-                    (left.self_instance(db), right.self_instance(db))
-                    && !left.is_literal_string()
-                    && !right.is_literal_string()
-                    && left.kind() != right.kind() =>
-            {
-                true
+            (Type::BoundMethod(left), Type::BoundMethod(right)) => {
+                if left.has_distinct_function(db, right) {
+                    return true;
+                }
+
+                // Even when both methods wrap the same function, one can only subsume
+                // the other if its `__self__` type also subsumes the other receiver.
+                match (left.self_instance(db), right.self_instance(db)) {
+                    (Type::LiteralValue(left), Type::LiteralValue(right)) => {
+                        !left.is_literal_string()
+                            && !right.is_literal_string()
+                            && left.kind() != right.kind()
+                    }
+                    (Type::NominalInstance(left), Type::NominalInstance(right)) => {
+                        !self.cycle_recovery && left.has_unrelated_class(db, right)
+                    }
+                    _ => false,
+                }
             }
             _ => false,
         }
+    }
+
+    /// Skip the prefix whose members cannot simplify the incoming type.
+    /// Small unions are cheaper to scan directly.
+    fn first_candidate(&mut self, ty: Type<'db>) -> usize {
+        let Some(key) = MemberKey::of(self.db, ty) else {
+            return 0;
+        };
+        let family = std::mem::discriminant(&key);
+        if self.checks.is_none() {
+            let UnionElement::Type(first) = self.elements[0] else {
+                return 0;
+            };
+            if !MemberKey::of(self.db, first).is_some_and(|k| std::mem::discriminant(&k) == family)
+            {
+                return 0;
+            }
+            self.checks = Some(Box::new(UnionChecks::Members(MemberChecks {
+                family,
+                first: FxHashMap::default(),
+                checked: 0,
+            })));
+        }
+        let Some(UnionChecks::Members(checks)) = self.checks.as_deref_mut() else {
+            return 0;
+        };
+        if checks.family != family {
+            return 0;
+        }
+        while let Some(UnionElement::Type(existing)) = self.elements.get(checks.checked) {
+            let Some(existing) = MemberKey::of(self.db, *existing) else {
+                break;
+            };
+            if std::mem::discriminant(&existing) != family {
+                break;
+            }
+            checks.first.entry(existing).or_insert(checks.checked);
+            checks.checked += 1;
+        }
+        checks.first.get(&key).copied().unwrap_or(checks.checked)
     }
 
     fn push_type(&mut self, ty: Type<'db>, seen_aliases: &mut Vec<Type<'db>>) {
@@ -1317,7 +1418,12 @@ impl<'db> UnionBuilder<'db> {
         let mut ty_negated: Option<Type> = None;
         let mut reductions = UnionReductions::default();
 
-        for (i, element) in self.elements.iter().enumerate() {
+        let start = if self.elements.len() >= WIDE_UNION {
+            self.first_candidate(ty)
+        } else {
+            0
+        };
+        for (i, element) in self.elements.iter().enumerate().skip(start) {
             let UnionElement::Type(element_type) = *element else {
                 match element.reduce_group(
                     db,
@@ -1359,7 +1465,16 @@ impl<'db> UnionBuilder<'db> {
                 return;
             }
 
-            if Self::is_incomparable_for_union(db, ty, element_type) {
+            // Both represent the same gradual type. Keep the marker so that wrapping this
+            // union in another constructor still respects the recursive inference bound.
+            if let (Type::Dynamic(left), Type::Dynamic(right)) = (element_type, ty)
+                && let Some(widened) = left.merge_widened(right)
+            {
+                self.elements[i] = UnionElement::Type(Type::Dynamic(widened));
+                return;
+            }
+
+            if self.is_incomparable_for_union(ty, element_type) {
                 continue;
             }
 
@@ -1895,24 +2010,7 @@ impl<'db> IntersectionBuilder<'db> {
                     self.add_positive_impl::<L>(*pos, seen_aliases)?;
                 }
                 let negatives = other.negative(db);
-                if let [inner] = &mut self.intersections[..]
-                    && inner.can_use_set_membership(negatives)
-                {
-                    if inner.can_copy_literal_exclusions(db, &self.env, negatives) {
-                        inner.negative = negatives.clone();
-                        return ControlFlow::Continue(());
-                    }
-                    // Distinct built-in literal exclusions never simplify each other. With
-                    // matching flags, set membership also detects equal literal values.
-                    for neg in negatives {
-                        inner.add_negative_impl(
-                            db,
-                            &self.env,
-                            *neg,
-                            ExclusionComparison::SetMembership,
-                        );
-                    }
-                } else {
+                if !self.try_add_literal_exclusions(negatives) {
                     for neg in negatives {
                         self.add_negative_impl::<L>(*neg, seen_aliases)?;
                     }
@@ -1937,6 +2035,40 @@ impl<'db> IntersectionBuilder<'db> {
             }
         }
         ControlFlow::Continue(())
+    }
+
+    /// Add a group of built-in literal exclusions if we can handle them together.
+    pub(super) fn try_add_literal_exclusions(
+        &mut self,
+        exclusions: &NegativeIntersectionElements<'db>,
+    ) -> bool {
+        let [inner] = &mut self.intersections[..] else {
+            return false;
+        };
+        if !inner.can_use_set_membership(exclusions) {
+            return false;
+        }
+
+        if inner.can_copy_literal_exclusions(self.db, &self.env, exclusions) {
+            inner.negative = exclusions.clone();
+            return true;
+        }
+
+        // Distinct built-in literal exclusions never simplify each other. With
+        // matching flags, set membership also detects equal literal values.
+        for &ty in exclusions {
+            inner.add_negative_impl(self.db, &self.env, ty, ExclusionComparison::SetMembership);
+        }
+
+        // Even when we had to simplify against the positives (e.g. Unknown), the
+        // exclusions often survive in the same order. Keep sharing their storage
+        // so the next comparison can extend this prefix without copying it.
+        if exclusions.len() >= NegativeIntersectionElements::MIN_SHARED_LEN
+            && inner.negative == *exclusions
+        {
+            inner.negative = exclusions.clone();
+        }
+        true
     }
 
     pub(crate) fn add_negative(mut self, ty: Type<'db>) -> Self {
@@ -2277,6 +2409,10 @@ impl<'db> InnerIntersectionBuilder<'db> {
     ///         reveal_type(color)  # Never
     /// ```
     fn has_empty_enum_complement(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+        if self.negative.is_empty() {
+            return false;
+        }
+
         for positive in &self.positive {
             let Type::NominalInstance(instance) = positive.resolve_type_alias(db) else {
                 continue;
@@ -2335,7 +2471,8 @@ impl<'db> InnerIntersectionBuilder<'db> {
         }
 
         // `T & Never` -> `Never`
-        if new_positive.resolve_type_alias(db).is_never() {
+        let resolved = new_positive.resolve_type_alias(db);
+        if resolved.is_never() {
             *self = Self::default();
             self.positive.insert(Type::Never);
             return;
@@ -2350,9 +2487,9 @@ impl<'db> InnerIntersectionBuilder<'db> {
         if self.positive.iter().any(Type::is_pending_narrowing) {
             return;
         }
-        if new_positive.resolve_type_alias(db).is_divergent() {
+        if resolved.is_divergent() {
             *self = Self::default();
-            self.positive.insert(new_positive.resolve_type_alias(db));
+            self.positive.insert(resolved);
             return;
         }
         // `Divergent & T` -> `Divergent`
@@ -2360,8 +2497,16 @@ impl<'db> InnerIntersectionBuilder<'db> {
             return;
         }
 
+        // With no other elements there is nothing to simplify against.
+        if self.positive.is_empty() && self.negative.is_empty() {
+            if !resolved.is_object() {
+                self.positive.insert(new_positive);
+            }
+            return;
+        }
+
         // A runtime class value of `TypeForm[T]` has type `type[T]`.
-        match new_positive.resolve_type_alias(db) {
+        match resolved {
             Type::TypeForm(typeform) => {
                 if let Ok(narrowed) = SubclassOfType::try_from_instance(
                     db,
@@ -2569,9 +2714,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
                         }
                     }
                 }
-                for index in to_remove.into_iter().rev() {
-                    self.negative.swap_remove_index(index);
-                }
+                self.negative.swap_remove_indices(&to_remove);
 
                 self.positive.insert(new_positive);
             }
@@ -2751,9 +2894,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
                         }
                     }
                 }
-                for index in to_remove.into_iter().rev() {
-                    self.negative.swap_remove_index(index);
-                }
+                self.negative.swap_remove_indices(&to_remove);
 
                 let mut to_remove = SmallVec::<[usize; 1]>::new();
                 for (index, existing_positive) in self.positive.iter().enumerate() {
@@ -2889,6 +3030,9 @@ impl<'db> InnerIntersectionBuilder<'db> {
                 Type::TypeVar(_) | Type::NewTypeInstance(_)
             )
         }) {
+            // Expansion can intern another intersection that shares this allocation.
+            // Release space for discarded exclusions while we still own it.
+            self.negative.shrink_to_fit();
             let speculative =
                 expand_intersection_typevars_and_newtypes(db, env, &self.positive, &self.negative);
             if speculative.is_never() {
@@ -2926,12 +3070,16 @@ impl<'db> InnerIntersectionBuilder<'db> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use super::NegativeIntersectionElements::{Multiple, Shared};
     use super::{
-        IntersectionBuilder, IntersectionPolarity, MAX_NON_RECURSIVE_UNION_LITERALS,
-        MAX_RECURSIVE_UNION_LITERALS, RecursivelyDefined, Type, UnionBuilder, UnionType,
-        simplify_intersection_pair, simplify_intersection_pair_impl,
+        IntersectionBuilder, IntersectionPolarity, IntersectionType,
+        MAX_NON_RECURSIVE_UNION_LITERALS, MAX_RECURSIVE_UNION_LITERALS, RecursivelyDefined, Type,
+        UnionBuilder, UnionType, simplify_intersection_pair, simplify_intersection_pair_impl,
     };
 
+    use crate::FxOrderSet;
     use crate::db::tests::{TestDb, setup_db};
     use crate::place::{global_symbol, known_module_symbol};
     use crate::types::enums::enum_member_literals;
@@ -3366,6 +3514,43 @@ mod tests {
 
         let intersection = IntersectionBuilder::new(db, &env).build();
         assert_eq!(intersection, Type::object());
+    }
+
+    #[test]
+    fn build_intersection_shares_exclusion_prefixes() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let mut ty = Type::object();
+        for i in 0..70 {
+            ty = IntersectionBuilder::new(&db, &env)
+                .add_positive(ty)
+                .add_negative(Type::int_literal(i))
+                .build();
+        }
+
+        // Building the exclusions in one flat set must find the same interned intersection.
+        let intern = |n| {
+            let flat = (0..n).map(Type::int_literal).collect();
+            IntersectionType::new(&db, FxOrderSet::default(), Multiple(Arc::new(flat)))
+        };
+        let full = intern(70);
+        assert_eq!(ty, Type::Intersection(full));
+
+        // Appending eight exclusions merges several chunks. The original sixteen exclusions
+        // should still share their allocation with the earlier intersection.
+        assert!(matches!(
+            (intern(16).negative(&db), intern(24).negative(&db)),
+            (Multiple(prefix), Shared(chunks)) if Arc::ptr_eq(prefix, &chunks[0])
+        ));
+
+        // Removing elements across chunks must preserve the usual swap-remove order.
+        let mut exclusions = full.negative(&db).clone();
+        assert!(!exclusions.insert(Type::int_literal(1)));
+        exclusions.swap_remove_indices(&[1, 65]);
+        let mut expected: Vec<_> = (0..70).map(Type::int_literal).collect();
+        expected.swap_remove(65);
+        expected.swap_remove(1);
+        assert!(exclusions.iter().eq(&expected));
     }
 
     #[test]

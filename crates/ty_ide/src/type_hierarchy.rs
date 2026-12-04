@@ -1,5 +1,5 @@
 use crate::Db;
-use crate::goto::find_goto_target;
+use crate::goto::{find_goto_target, find_hierarchy_target};
 use rayon::prelude::*;
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
@@ -97,7 +97,7 @@ fn resolve_type_at<'db>(
     let module = parsed_module(db, file.python_file(db)).load(db);
     let model = SemanticModel::new(db, file);
 
-    let goto_target = find_goto_target(&model, &module, offset)?;
+    let goto_target = find_hierarchy_target(&model, &module, offset)?;
     goto_target.inferred_type(&model)
 }
 

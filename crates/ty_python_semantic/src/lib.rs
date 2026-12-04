@@ -11,7 +11,7 @@ use crate::types::check_types;
 pub use db::Db;
 pub(crate) use diagnostic::add_inferred_python_version_hint_to_diagnostic;
 pub use diagnostic::inferred_python_version_source_annotation;
-pub use fixes::{FixAllResult, fix_all_diagnostics, suppress_all_diagnostics};
+pub use fixes::{FixAllResult, FixProgress, fix_all_diagnostics, suppress_all_diagnostics};
 pub use place::definitions::DefinitionResolution;
 use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Annotation, Diagnostic, DiagnosticId, LintName, Severity, Span};
@@ -188,7 +188,7 @@ pub(crate) fn attribute_assignments<'db, 's>(
     let index = semantic_index(db, class_body_scope.program_file(db));
 
     receiver_attribute_places(db, class_body_scope, name).map(move |(function_scope_id, member)| {
-        let use_def = index.use_def_map(function_scope_id);
+        let use_def = index.use_def_map(db, function_scope_id);
         let assignments = use_def
             .reachable_member_bindings(member)
             .filter(move |binding| {
@@ -212,8 +212,8 @@ pub(crate) fn attribute_declarations<'db, 's>(
 ) -> impl Iterator<Item = (DeclarationsIterator<'db, 'db>, FileScopeId)> + use<'s, 'db> {
     let index = semantic_index(db, class_body_scope.program_file(db));
 
-    receiver_attribute_places(db, class_body_scope, name).map(|(function_scope_id, member)| {
-        let use_def = index.use_def_map(function_scope_id);
+    receiver_attribute_places(db, class_body_scope, name).map(move |(function_scope_id, member)| {
+        let use_def = index.use_def_map(db, function_scope_id);
         (
             use_def.reachable_member_declarations(member),
             function_scope_id,
@@ -233,7 +233,7 @@ pub(crate) fn module_docstring(db: &dyn Db, file: PythonFile<'_>) -> Option<Stri
 pub(crate) fn stylist(db: &dyn Db, file: PythonFile<'_>) -> Stylist<'static> {
     let parsed = parsed_module(db, file).load(db);
     let source = source_text(db, file.file(db));
-    Stylist::from_tokens(parsed.tokens(), &source).into_owned()
+    Stylist::from_tokens(parsed.tokens(db), &source).into_owned()
 }
 
 pub fn check_file_unwrap(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {

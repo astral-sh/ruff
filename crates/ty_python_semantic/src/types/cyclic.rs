@@ -85,7 +85,7 @@ impl<'db> Type<'db> {
                 // whether the types came from the same class, even after decorators.
                 // Other TypedDicts can only match by exact equality, which we checked above.
                 matches!(
-                    (a.class_literal(db).as_static(), b.class_literal(db).as_static()),
+                    (a.static_class_literal(db), b.static_class_literal(db)),
                     (Some(a), Some(b)) if a.body_scope(db) == b.body_scope(db)
                 )
             }
@@ -271,13 +271,15 @@ impl<'db> RecursiveDefinition<'db> {
                 alias.specialization(db),
             ),
             Type::ProtocolInstance(protocol) => {
-                let (origin, specialization) =
-                    protocol.class_origin(db)?.static_class_literal(db)?;
+                let (origin, specialization) = protocol
+                    .class_origin(db)?
+                    .static_class_literal_and_specialization(db)?;
                 (Self::Protocol(origin), specialization)
             }
             Type::TypedDict(typed_dict) => {
-                let (origin, specialization) =
-                    typed_dict.defining_class()?.static_class_literal(db)?;
+                let (origin, specialization) = typed_dict
+                    .defining_class()?
+                    .static_class_literal_and_specialization(db)?;
                 (Self::TypedDict(origin), specialization)
             }
             _ => return None,
@@ -792,7 +794,7 @@ impl<'db> TypeAliasType<'db> {
 
 impl<'db> ProtocolInstanceType<'db> {
     fn definition(self, db: &'db dyn Db) -> Option<Definition<'db>> {
-        let (origin, _) = self.class_origin(db)?.static_class_literal(db)?;
+        let origin = self.class_origin(db)?.static_class_literal(db)?;
         Some(origin.definition(db))
     }
 }

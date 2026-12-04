@@ -9,7 +9,11 @@ rust-version = "1.98"
 homepage = "https://docs.astral.sh/ruff"
 documentation = "https://docs.astral.sh/ruff"
 repository = "https://github.com/astral-sh/ruff"
-authors = ["Charlie Marsh <charlie.r.marsh@gmail.com>"]
+authors = [
+    "Charlie Marsh <charlie.r.marsh@gmail.com>",
+    "Astral Software Inc. <hey@astral.sh>",
+    "OpenAI",
+]
 license = "MIT"
 
 [workspace.dependencies]

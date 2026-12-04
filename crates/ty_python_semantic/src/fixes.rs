@@ -22,6 +22,18 @@ use thiserror::Error;
 
 use crate::Db;
 
+/// Progress across all iterations of the fix loop.
+pub trait FixProgress: Sync {
+    /// Start counting files once the number with applicable edits is known.
+    fn start_fixing(&self, files: usize);
+
+    /// Called by a worker once a file needs no further iterations, including on failure.
+    fn file_finished(&self);
+
+    /// The fix loop is ready to write the staged edits to disk.
+    fn start_writing(&self);
+}
+
 pub enum FixAllResult {
     /// No edits were attempted, so the original diagnostics are still current.
     Unchanged(Vec<Diagnostic>),
@@ -42,12 +54,14 @@ pub fn suppress_all_diagnostics(
     db: &mut dyn Db,
     diagnostics: Vec<Diagnostic>,
     cancellation_token: &CancellationToken,
+    progress: Option<&dyn FixProgress>,
 ) -> Result<FixAllResult, Canceled> {
     fix_all(
         db,
         diagnostics,
         FixMode::Suppress,
         cancellation_token,
+        progress,
         Db::check_file,
     )
 }
@@ -61,12 +75,14 @@ pub fn fix_all_diagnostics(
     diagnostics: Vec<Diagnostic>,
     applicability: Applicability,
     cancellation_token: &CancellationToken,
+    progress: Option<&dyn FixProgress>,
 ) -> Result<FixAllResult, Canceled> {
     fix_all(
         db,
         diagnostics,
         FixMode::ApplyFixes(applicability),
         cancellation_token,
+        progress,
         Db::check_file,
     )
 }
@@ -87,6 +103,7 @@ fn fix_all<F>(
     diagnostics: Vec<Diagnostic>,
     fix_mode: FixMode,
     cancellation_token: &CancellationToken,
+    progress: Option<&dyn FixProgress>,
     check_file: F,
 ) -> Result<FixAllResult, Canceled>
 where
@@ -112,6 +129,10 @@ where
     // Avoid rechecking the project if there are no applicable fixes.
     if queue.is_empty() {
         return Ok(FixAllResult::Unchanged(diagnostics));
+    }
+
+    if let Some(progress) = progress {
+        progress.start_fixing(queue.len());
     }
 
     let mut source_texts = SourceTexts::default();
@@ -152,6 +173,7 @@ where
             fix_mode,
             iteration,
             cancellation_token,
+            progress,
             &check_file,
         );
 
@@ -167,14 +189,13 @@ where
             }
 
             match result {
-                CheckResult::Checked(fixes) => {
+                CheckResult::Checked => source_texts.stage(file.file),
+                CheckResult::Requeue(fixes) => {
                     source_texts.stage(file.file);
 
-                    if !fixes.is_empty() {
-                        // Requeue the file for another round of fixes.
-                        queue.push((file, fixes));
-                        continue;
-                    }
+                    // Requeue the file for another round of fixes.
+                    queue.push((file, fixes));
+                    continue;
                 }
                 CheckResult::DidNotConverge(diagnostic) => {
                     // Writing these edits in watch mode could trigger the same fixes indefinitely.
@@ -204,6 +225,10 @@ where
     }
 
     // Commit the changes by writing them to disk.
+    if let Some(progress) = progress {
+        progress.start_writing();
+    }
+
     let mut fix_count = 0;
 
     for file in completed {
@@ -664,12 +689,14 @@ fn prepare_fixes(
             }
 
             let db = db.as_ref();
-            let python_file = db.program_file(file.file).python_file(db);
-            let parsed = parsed_module(db, python_file);
+            salsa::attach_allow_change(db, || {
+                let python_file = db.program_file(file.file).python_file(db);
+                let parsed = parsed_module(db, python_file);
 
-            if !parsed.load(db).has_syntax_errors() {
-                *fixes = Some(fix_mode.fixes(db, python_file, fixable.iter().copied()));
-            }
+                if !parsed.load(db).has_syntax_errors() {
+                    *fixes = Some(fix_mode.fixes(db, python_file, fixable.iter().copied()));
+                }
+            });
         });
 
     if cancellation_token.is_cancelled() {
@@ -697,8 +724,10 @@ fn prepare_fixes(
 }
 
 enum CheckResult {
-    /// The edits are valid. Any remaining fixes can be applied in the next iteration.
-    Checked(Vec<ApplicableFix>),
+    /// The edits are valid and there are no remaining fixes.
+    Checked,
+    /// The edits are valid. Apply the remaining fixes in the next iteration.
+    Requeue(Vec<ApplicableFix>),
     /// The edits are valid, but there are still fixes after the last iteration.
     DidNotConverge(Diagnostic),
     /// The unstaged edits introduced a syntax error and must be reverted.
@@ -711,6 +740,7 @@ fn recheck_files<F>(
     fix_mode: FixMode,
     iteration: usize,
     cancellation_token: &CancellationToken,
+    progress: Option<&dyn FixProgress>,
     check_file: &F,
 ) -> Vec<(QueuedFile, CheckResult)>
 where
@@ -726,12 +756,10 @@ where
             for (mut file, applied_fixes) in changes {
                 let db = db.dyn_clone();
 
-                scope.spawn(move |_| {
+                let check = move |db: &dyn Db| {
                     if cancellation_token.is_cancelled() {
                         return;
                     }
-
-                    let db = &*db;
 
                     let python_file = db.program_file(file.file).python_file(db);
                     let parsed = parsed_module(db, python_file);
@@ -749,18 +777,28 @@ where
 
                         file.applied_fixes += applied_fixes;
 
-                        if iteration == MAX_ITERATIONS && !fixes.is_empty() {
+                        if fixes.is_empty() {
+                            CheckResult::Checked
+                        } else if iteration == MAX_ITERATIONS {
                             CheckResult::DidNotConverge(create_too_many_iterations_diagnostics(
                                 file.file,
                                 fixable.map(|diagnostic| diagnostic.id().as_str()).collect(),
                             ))
                         } else {
-                            CheckResult::Checked(fixes)
+                            CheckResult::Requeue(fixes)
                         }
                     };
 
+                    if let Some(progress) = progress
+                        && !matches!(result, CheckResult::Requeue(_))
+                    {
+                        progress.file_finished();
+                    }
+
                     outcomes.lock().unwrap().push((file, result));
-                });
+                };
+
+                scope.spawn(move |_| salsa::attach_allow_change(&*db, || check(&*db)));
             }
         });
     }
@@ -1678,11 +1716,13 @@ class B(A):
         initial_diagnostics.extend(check_file(&db, cycling));
 
         let cancellation_token_source = CancellationTokenSource::new();
+
         let fixes = fix_all(
             &mut db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
+            None,
             check_file,
         )
         .expect("operation never gets cancelled");
@@ -1749,11 +1789,13 @@ class B(A):
         let initial_diagnostics = check_file(&db, file);
 
         let cancellation_token_source = CancellationTokenSource::new();
+
         let fixes = fix_all(
             &mut db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
+            None,
             check_file,
         )
         .expect("operation never gets cancelled");
@@ -1812,6 +1854,7 @@ class B(A):
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
+            None,
             check_file,
         );
 
@@ -1909,11 +1952,13 @@ class B(A):
         let initial_diagnostics = check_file(&db, file);
 
         let cancellation_token_source = CancellationTokenSource::new();
+
         let fixes = fix_all(
             &mut db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
+            None,
             check_file,
         )
         .expect("operation never gets cancelled");
@@ -1970,9 +2015,13 @@ class B(A):
         }
 
         let cancellation_token_source = CancellationTokenSource::new();
-        let fixes =
-            suppress_all_diagnostics(&mut db, diagnostics, &cancellation_token_source.token())
-                .expect("operation never gets cancelled");
+        let fixes = suppress_all_diagnostics(
+            &mut db,
+            diagnostics,
+            &cancellation_token_source.token(),
+            None,
+        )
+        .expect("operation never gets cancelled");
 
         let (fixed_count, remaining) = match fixes {
             FixAllResult::Unchanged(diagnostics) => (0, diagnostics),

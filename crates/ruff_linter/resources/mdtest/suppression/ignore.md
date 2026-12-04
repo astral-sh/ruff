@@ -817,6 +817,31 @@ help: Remove unused suppression
   |
 ```
 
+## `unused-suppression-comment` in a file with a parse error
+
+The missing colon prevents AST-based rules like `F401` from running, so all three `F401`
+suppressions appear unused. Removing them would expose three unused import diagnostics as soon
+as the colon is restored. Checking whether `XYZ999` is a known rule only requires the comment text.
+
+```toml
+[lint]
+select = ["F401", "RUF100", "RUF102"]
+```
+
+```py
+# error: [unknown-rule-in-suppression-comment] "XYZ999"
+import os  # ruff: ignore[F401, XYZ999]
+import sys  # noqa: F401
+
+# ruff: disable[F401]
+import math
+# ruff: enable[F401]
+
+# error: [invalid-syntax]
+def broken()
+    pass
+```
+
 ## `unknown-rule-in-suppression-comment`
 
 ```toml

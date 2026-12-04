@@ -208,7 +208,11 @@ pub(super) fn check_unused_suppressions(context: &mut CheckSuppressionsContext) 
         diag.primary_annotation_mut()
             .unwrap()
             .push_tag(ruff_db::diagnostic::DiagnosticTag::Unnecessary);
-        diag.set_fix(remove_comment_fix(suppression, &source, parsed.tokens()));
+        diag.set_fix(remove_comment_fix(
+            suppression,
+            &source,
+            parsed.tokens(context.db),
+        ));
         diag.help("Remove the unused suppression comment");
     }
 }

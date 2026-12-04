@@ -312,7 +312,7 @@ Module(
   |
 1 | x = (*a and b,)
 2 | x = (42, *yield x)
-  |           ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |           ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 3 | x = (42, *yield from x)
 4 | x = (*lambda x: x,)
   |
@@ -322,7 +322,7 @@ Module(
 1 | x = (*a and b,)
 2 | x = (42, *yield x)
 3 | x = (42, *yield from x)
-  |           ^^^^^^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |           ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 4 | x = (*lambda x: x,)
 5 | x = x := 1
   |

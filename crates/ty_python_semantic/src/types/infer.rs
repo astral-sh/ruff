@@ -493,9 +493,9 @@ pub(crate) fn infer_function_default_types<'db>(
 /// Use when checking a scope, or needing to provide a type for an arbitrary expression in the
 /// scope.
 ///
-/// Unlike [`infer_scope_types`], this function does not take a type context, as it may infer
+/// Unlike `infer_scope_types`, this function does not take a type context, as it may infer
 /// the parent scope to obtain the necessary type context by which to infer the inner scope.
-pub(crate) fn infer_complete_scope_types<'db>(
+pub fn infer_complete_scope_types<'db>(
     db: &'db dyn Db,
     scope: ScopeId<'db>,
 ) -> &'db ScopeInference<'db> {
@@ -926,7 +926,7 @@ pub(crate) fn nearest_enclosing_class<'db>(
         .ancestor_scopes(scope.file_scope_id(db))
         .find_map(|(_, ancestor_scope)| {
             let class = ancestor_scope.node().as_class()?;
-            let definition = semantic.expect_single_definition(class);
+            let definition = semantic.expect_single_definition(db, class);
             original_class_type(db, definition).and_then(ClassLiteral::as_static)
         })
 }
@@ -973,7 +973,7 @@ pub(crate) fn nearest_enclosing_function<'db>(
         .ancestor_scopes(scope.file_scope_id(db))
         .find_map(|(_, ancestor_scope)| {
             let func = ancestor_scope.node().as_function()?;
-            let definition = semantic.expect_single_definition(func);
+            let definition = semantic.expect_single_definition(db, func);
             infer_definition_types(db, definition).function_type(definition)
         })
 }
@@ -1019,7 +1019,7 @@ impl<'db> InferenceRegion<'db> {
 
 /// The inferred types for a scope region.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-pub(crate) struct ScopeInference<'db> {
+pub struct ScopeInference<'db> {
     /// The types of every expression in this region.
     expressions: FrozenValueMap<ExpressionNodeKey, Type<'db>>,
 
@@ -1648,7 +1648,7 @@ impl<'db> DefinitionInference<'db> {
 
             if assignment.value(&module).is_none()
                 && index
-                    .use_def_map(definition.file_scope(db))
+                    .use_def_map(db, definition.file_scope(db))
                     .bindings_at_definition(definition)
                     .any(|binding| {
                         binding

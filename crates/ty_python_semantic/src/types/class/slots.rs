@@ -226,7 +226,7 @@ impl<'db> StaticClassLiteral<'db> {
     }
 
     /// Returns whether a binding for this name reaches the end of the class body.
-    fn has_own_class_binding(self, db: &'db dyn Db, name: &str) -> bool {
+    pub(in crate::types) fn has_own_class_binding(self, db: &'db dyn Db, name: &str) -> bool {
         let scope = self.body_scope(db);
         place_table(db, scope)
             .symbol_id(name)
@@ -326,7 +326,7 @@ impl<'db> StaticClassLiteral<'db> {
                 .iter_mro(db, None)
                 .skip(1)
                 .filter_map(ClassBase::into_class)
-                .filter_map(|class| class.static_class_literal(db).map(|(class, _)| class))
+                .filter_map(|class| class.static_class_literal(db))
                 .filter_map(|class| class.slot_names(db))
                 .flatten()
                 .cloned()

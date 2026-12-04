@@ -23,7 +23,7 @@ use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use strum::IntoEnumIterator;
-use ty_module_resolver::{ImportingFile, ModuleName, resolve_module};
+use ty_module_resolver::{ModuleName, resolve_module};
 use ty_python_core::ast_ids::HasScopedUseId;
 use ty_python_core::statement::StatementInner;
 
@@ -105,7 +105,7 @@ use crate::types::generics::{
     GenericContext, Specialization, SpecializationBuilder, bind_typevar, typing_self,
 };
 use crate::types::infer::builder::binary_expressions::{
-    BinaryInferenceState, has_in_place_operator,
+    BinaryInferenceState, LiteralResultBound, has_in_place_operator,
 };
 use crate::types::infer::builder::expression_map::ExpressionMap;
 use crate::types::infer::builder::named_tuple::NamedTupleKind;
@@ -718,10 +718,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn reachability_cache(&self) -> &ReachabilityEvaluationCache<'db> {
         self.reachability_cache
             .get_or_init(|| {
+                let db = self.db();
                 let scope = self.scope();
                 let reachability_constraints = self
                     .index
-                    .use_def_map(scope.file_scope_id(self.db()))
+                    .use_def_map(db, scope.file_scope_id(db))
                     .reachability_constraints();
                 Rc::new(ReachabilityEvaluationCache::new(
                     scope,
@@ -1137,7 +1138,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         ) -> Option<SmallVec<[Type<'db>; NUM_FIELD_SPECIFIERS_INLINE]>> {
             let enclosing_scope = index.scope(scope.file_scope_id(db));
             let class_node = enclosing_scope.node().as_class()?;
-            let class_definition = index.expect_single_definition(class_node);
+            let class_definition = index.expect_single_definition(db, class_node);
             let class_literal = original_class_type(db, class_definition)?.as_static()?;
 
             class_literal
@@ -1379,7 +1380,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
         }
 
-        // Infer deferred types for all definitions.
+        self.finish_scope_inference();
+    }
+
+    /// Infer deferred definitions and check the completed scope.
+    ///
+    /// Inferring a type alias can recursively enter another scope. Keep the stack space
+    /// for these checks out of each enclosing scope while we infer its body.
+    #[inline(never)]
+    fn finish_scope_inference(&mut self) {
         let deferred_definitions: Vec<_> = std::mem::take(&mut self.deferred).into_iter().collect();
         for definition in &deferred_definitions {
             if let DefinitionKind::Function(function) = definition.kind(self.db()) {
@@ -1737,7 +1746,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let file_scope_id = binding.file_scope(db);
         let place_table = self.index.place_table(file_scope_id);
-        let use_def = self.index.use_def_map(file_scope_id);
+        let use_def = self.index.use_def_map(db, file_scope_id);
         let place_id = binding.place(db);
         let place = place_table.place(place_id);
         let env = self.program_environment();
@@ -1752,7 +1761,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let declared = if let Some((scope, symbol)) = owner {
             let mut declared = resolve(
                 self.index
-                    .use_def_map(scope)
+                    .use_def_map(db, scope)
                     .end_of_scope_declaration_sources(symbol.into()),
             );
             if !is_import && let Some(local) = use_def.declaration_sources_at_binding(binding) {
@@ -1979,7 +1988,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.declarations.insert(declaration, ty);
             return;
         };
-        let use_def = self.index.use_def_map(declaration.file_scope(self.db()));
+        let use_def = self.index.use_def_map(db, declaration.file_scope(db));
         let prior_bindings = use_def.bindings_at_definition(declaration);
         let env = self.program_environment();
         // unbound_ty is Never because for this check we don't care about unbound
@@ -2201,7 +2210,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             .as_ref()
             .expect("type alias type params scope without type params");
 
-        let binding_context = self.index.expect_single_definition(type_alias);
+        let binding_context = self.index.expect_single_definition(self.db(), type_alias);
         let previous_typevar_binding_context =
             self.typevar_binding_context.replace(binding_context);
         self.infer_type_parameters(type_params);
@@ -2260,10 +2269,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// and the grandparent scope is a class scope. This means it has different
     /// behaviour to the [`super::nearest_enclosing_class`] function.
     fn class_context_of_current_method(&self) -> Option<ClassType<'db>> {
-        let current_scope_id = self.scope().file_scope_id(self.db());
-        let class_definition = self.index.class_definition_of_method(current_scope_id)?;
-        original_class_type(self.db(), class_definition)
-            .map(|class_literal| class_literal.default_specialization(self.db()))
+        let db = self.db();
+        let current_scope_id = self.scope().file_scope_id(db);
+        let class_definition = self
+            .index
+            .class_definition_of_method(db, current_scope_id)?;
+        original_class_type(db, class_definition)
+            .map(|class_literal| class_literal.default_specialization(db))
     }
 
     /// Report an undeclared protocol attribute written through a method receiver.
@@ -2281,7 +2293,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         };
         let Some(protocol) = self
             .index
-            .class_definition_of_method(method_scope_id)
+            .class_definition_of_method(db, method_scope_id)
             .and_then(|definition| original_class_type(db, definition))
             .map(|class| class.default_specialization(db))
             .and_then(|class| class.into_protocol_class(db))
@@ -2313,7 +2325,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 
     fn function_type(&self, function: &ast::StmtFunctionDef) -> Option<FunctionType<'db>> {
-        let definition = self.index.expect_single_definition(function);
+        let definition = self.index.expect_single_definition(self.db(), function);
         infer_definition_types(self.db(), definition).function_type(definition)
     }
 
@@ -2325,7 +2337,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         &'a self,
         function: &'a ast::StmtFunctionDef,
     ) -> impl Iterator<Item = Type<'db>> + 'a {
-        let definition = self.index.expect_single_definition(function);
+        let definition = self.index.expect_single_definition(self.db(), function);
 
         let definition_types = infer_definition_types(self.db(), definition);
 
@@ -2439,7 +2451,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 
     fn infer_definition(&mut self, node: impl Into<DefinitionNodeKey> + std::fmt::Debug + Copy) {
-        let definition = self.index.expect_single_definition(node);
+        let definition = self.index.expect_single_definition(self.db(), node);
         let result = infer_definition_types(self.db(), definition);
         self.extend_definition(definition, result);
     }
@@ -2828,9 +2840,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
 
         let loop_header = loop_header_reachability(self.db(), definition);
-        let use_def = self
-            .index
-            .use_def_map(self.scope().file_scope_id(self.db()));
+        let use_def = self.index.use_def_map(db, self.scope().file_scope_id(db));
 
         // Loop-header types are an approximation point for loop fixpoint analysis. Inferring the
         // exact union of every visible loop-back binding can recursively force inference of large
@@ -2855,7 +2865,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             union.add_in_place(narrowed_ty);
         }
 
-        self.bindings.insert(definition, union.build());
+        let ty = union.build().propagate_widened_inference(db, env);
+        self.bindings.insert(definition, ty);
     }
 
     fn infer_nested_bindings_definition(
@@ -2868,12 +2879,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
         let scope_id = definition.file_scope(db);
         let mut binding_sources = nested_bindings_kind
-            .visible_binding_sources(self.index, scope_id)
+            .visible_binding_sources(db, self.index, scope_id)
             .peekable();
         if binding_sources.peek().is_some()
             && self
                 .index
-                .use_def_map(scope_id)
+                .use_def_map(db, scope_id)
                 .reachability_constraints()
                 .used_interiors()
                 .len()
@@ -2925,7 +2936,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
         let ty = union.build();
         let ty = match nested_bindings_kind.execution {
-            NestedBindingExecution::Lazy => ty,
+            NestedBindingExecution::Lazy => ty.propagate_widened_inference(db, env),
             NestedBindingExecution::Eager => ty.promote(db, env),
         };
         self.bindings.insert(definition, ty);
@@ -3398,7 +3409,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
                 let frozen_dataclass_dispatch = object_ty
                     .nominal_class(db, env)
-                    .and_then(|class| class.static_class_literal(db))
+                    .and_then(|class| class.static_class_literal_and_specialization(db))
                     .and_then(|(class, specialization)| {
                         class.inherited_frozen_dataclass_dispatch(
                             db,
@@ -3887,11 +3898,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         if let Some(special_form) = target.as_name_expr().and_then(|name| {
             let db = self.db();
-            let importing_file = ImportingFile::File(
-                self.file(),
-                self.program_environment().resolver_environment(db),
-            );
-            SpecialFormType::try_from_file_and_name(db, importing_file, &name.id)
+            SpecialFormType::try_from_file_and_name(db, self.context.importing_file(), &name.id)
         }) {
             target_ty = Type::SpecialForm(special_form);
         }
@@ -4846,7 +4853,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let name = target.as_name_expr()?;
         let scope = self.scope();
         let class_node = scope.node(db).as_class()?;
-        let class = original_class_type(db, self.index.expect_single_definition(class_node))?
+        let class = original_class_type(db, self.index.expect_single_definition(db, class_node))?
             .as_static()?;
         let inherited = class_body_declaration_from_bases(db, env, class, &name.id)?.member;
         if !inherited.is_class_var() {
@@ -5123,10 +5130,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if let Some(name_expr) = target.as_name_expr()
             && let Some(special_form) = SpecialFormType::try_from_file_and_name(
                 self.db(),
-                ImportingFile::File(
-                    self.file(),
-                    self.program_environment().resolver_environment(self.db()),
-                ),
+                self.context.importing_file(),
                 &name_expr.id,
             )
         {
@@ -5366,28 +5370,31 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 let value_ty = infer_value_ty.infer_loud(self, TypeContext::default());
 
                 let mut operation_failed = false;
-                let Ok(result_ty) = state.try_map_union(db, env, union, |elem_type, state| {
-                    let result_ty = match self.infer_augmented_op(
-                        assignment,
-                        elem_type,
-                        value_expr,
-                        &mut |builder, tcx| {
-                            if tcx == TypeContext::default() {
-                                value_ty
-                            } else {
-                                infer_value_ty.infer_silent(builder, tcx)
+                let bound = LiteralResultBound::new(db, op, union, value_ty)
+                    .filter(|bound| !has_in_place_operator(db, env.program(db), bound.class, op));
+                let Ok(result_ty) =
+                    state.try_map_union(db, env, union, bound, |elem_type, state| {
+                        let result_ty = match self.infer_augmented_op(
+                            assignment,
+                            elem_type,
+                            value_expr,
+                            &mut |builder, tcx| {
+                                if tcx == TypeContext::default() {
+                                    value_ty
+                                } else {
+                                    infer_value_ty.infer_silent(builder, tcx)
+                                }
+                            },
+                            state,
+                        ) {
+                            Ok(ty) => ty,
+                            Err(recovery_ty) => {
+                                operation_failed = true;
+                                recovery_ty
                             }
-                        },
-                        state,
-                    ) {
-                        Ok(ty) => ty,
-                        Err(recovery_ty) => {
-                            operation_failed = true;
-                            recovery_ty
-                        }
-                    };
-                    Ok::<_, Infallible>(result_ty)
-                });
+                        };
+                        Ok::<_, Infallible>(result_ty)
+                    });
 
                 if operation_failed {
                     Err(result_ty)
@@ -5859,11 +5866,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     fn module_type_from_name(&self, module_name: &ModuleName) -> Option<Type<'db>> {
         let db = self.db();
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(db),
-        );
-        resolve_module(db, importing_file, module_name)
+        resolve_module(db, self.context.importing_file(), module_name)
             .map(|module| Type::module_literal(self.db(), self.program_file(), module))
     }
 
@@ -8601,13 +8604,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
                 let path_bounds =
                     identity_instance.assignable_solutions_with_inferable(db, env, tcx, inferable);
+                let preliminary_solver = CandidateSolutions::preliminary_solver(db, env);
                 let solutions = path_bounds.solve_with(|variance, path_bound| {
                     let identity = path_bound.bound_typevar.identity(db);
                     elt_tcx_variance
                         .entry(identity)
                         .and_modify(|current| *current = current.join(variance))
                         .or_insert(variance);
-                    CandidateSolutions::preliminary_solve(db, env, &constraints, path_bound)
+                    preliminary_solver(path_bound)
                 });
 
                 match solutions {
@@ -8789,7 +8793,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             && let Some(assignment) = current_expr.assigned_to(self.db())
             && let Ok(collection_def) =
                 DefinitionNodeKey::from_assignment(assignment.node(self.module())).exactly_one()
-            && let Some(collection_def) = self.index.try_definition(collection_def)
+            && let Some(collection_def) = self.index.try_definition(db, collection_def)
         {
             // For unannotated collection literals, collect any constraints created by later uses
             // of this definition in the scope.
@@ -9570,7 +9574,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn infer_named_expression(&mut self, named: &ast::ExprNamed) -> Type<'db> {
         // See https://peps.python.org/pep-0572/#differences-between-assignment-expressions-and-assignment-statements
         if named.target.is_name_expr() && !self.in_string_annotation() {
-            let definition = self.index.expect_single_definition(named);
+            let definition = self.index.expect_single_definition(self.db(), named);
             let result = infer_definition_types(self.db(), definition);
             self.extend_definition(definition, result);
             result.binding_type(definition)
@@ -9849,7 +9853,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let env = self.program_environment();
         let db = self.db();
         let file_scope_id = self.scope().file_scope_id(db);
-        let use_def = self.index.use_def_map(file_scope_id);
+        let use_def = self.index.use_def_map(db, file_scope_id);
 
         let keyword = argument.as_variadic()?;
 
@@ -11166,13 +11170,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
         let env = self.program_environment();
         for (enclosing_scope_file_id, constraint_key) in constraint_keys {
-            let use_def = self.index.use_def_map(*enclosing_scope_file_id);
+            let use_def = self.index.use_def_map(db, *enclosing_scope_file_id);
             let place_table = self.index.place_table(*enclosing_scope_file_id);
             let place = operand
                 .filter(|op| op.scope == *enclosing_scope_file_id)
                 .map_or_else(|| place_table.place_id(expr).unwrap(), |op| op.place);
 
             match use_def.applicable_constraints(
+                db,
                 *constraint_key,
                 *enclosing_scope_file_id,
                 expr,
@@ -11295,7 +11300,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
         let env = self.program_environment();
         let header = loop_header_reachability(db, definition);
-        let use_def = self.index.use_def_map(definition.file_scope(db));
+        let use_def = self.index.use_def_map(db, definition.file_scope(db));
         let place = definition.place(db);
         let mut union = UnionBuilder::new(db, env);
 
@@ -11896,7 +11901,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
                     let bound_on_instance = match value_type {
                         Type::ClassLiteral(class) => {
-                            !class.instance_member(db, env, None, attr).is_undefined()
+                            !class.instance_member(db, env, attr).is_undefined()
                         }
                         Type::SubclassOf(subclass_of @ SubclassOfType { .. }) => {
                             match subclass_of.subclass_of() {
@@ -11924,10 +11929,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             maybe_submodule_name.extend(&relative_submodule);
                             if resolve_module(
                                 db,
-                                ImportingFile::File(
-                                    self.file(),
-                                    self.program_environment().resolver_environment(db),
-                                ),
+                                self.context.importing_file(),
                                 &maybe_submodule_name,
                             )
                             .is_some()
@@ -12932,9 +12934,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
                 // Even if the decorator preserves concreteness, a later TypeGuard in the
                 // class body can narrow the member's type to that of an abstract method.
-                let bindings = self.index.use_def_map(definition.file_scope(self.db()));
-                may_produce_abstract_method = bindings.may_narrow(definition.place(self.db()))
-                    || !decorator_preserves_concreteness(self.db(), self.program_environment(), ty);
+                let db = self.db();
+                let bindings = self.index.use_def_map(db, definition.file_scope(db));
+                may_produce_abstract_method = bindings.may_narrow(definition.place(db))
+                    || !decorator_preserves_concreteness(db, self.program_environment(), ty);
             }
             may_produce_abstract_method |=
                 known_decorators.contains(FunctionDecorators::ABSTRACT_METHOD);
@@ -14163,7 +14166,7 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
 
         if self.qualifiers.contains(TypeQualifiers::FINAL) {
             let file_scope_id = self.binding.file_scope(db);
-            let use_def = builder.index.use_def_map(file_scope_id);
+            let use_def = builder.index.use_def_map(db, file_scope_id);
             let mut previous_bindings = use_def.bindings_at_definition(self.binding);
 
             // An assignment to a local `Final`-qualified symbol is only an error if there are prior bindings

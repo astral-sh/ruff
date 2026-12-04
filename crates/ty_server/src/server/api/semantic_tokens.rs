@@ -50,31 +50,21 @@ pub(crate) fn generate_semantic_tokens(
 
             encoder.push_token_at(lsp_range.start, len, token.token_type, token.modifiers);
         } else {
-            // Multiline token but the client only supports single line tokens
-            // Push a token for each line.
-            for line in lsp_range.start.line..=lsp_range.end.line {
-                let start_character = if line == lsp_range.start.line {
-                    lsp_range.start.character
-                } else {
-                    0
-                };
-
-                let start = lsp_types::Position {
-                    line,
-                    character: start_character,
-                };
-
-                let end = if line == lsp_range.end.line {
+            // Split the token across lines for clients that only support single-line tokens.
+            let mut start = lsp_range.start;
+            while start < lsp_range.end {
+                let end = if start.line == lsp_range.end.line {
                     lsp_range.end.character
                 } else {
                     let line_len =
-                        ranges.file_line_len(OneIndexed::from_zero_indexed(line as usize));
+                        ranges.file_line_len(OneIndexed::from_zero_indexed(start.line as usize));
                     u32::try_from(line_len).unwrap()
                 };
 
                 let len = end - start.character;
-
                 encoder.push_token_at(start, len, token.token_type, token.modifiers);
+
+                start = lsp_types::Position::new(start.line + 1, 0);
             }
         }
     }

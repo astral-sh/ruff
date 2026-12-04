@@ -175,6 +175,42 @@ def g(x: RegularCallableTypeOf[j]):
     reveal_type(x)  # revealed: (a: str) -> bytes
 ```
 
+When `__call__` returns `Self`, the `NewType` satisfies a callback protocol that also returns
+`Self`. It is also assignable to a `Callable` that returns the `NewType`.
+
+```py
+from typing import Protocol
+from typing_extensions import Self
+
+class SelfCallback(Protocol):
+    def __call__(self) -> Self: ...
+
+class Cloner:
+    def __call__(self) -> Self:
+        return self
+
+NewCloner = NewType("NewCloner", Cloner)
+
+def _(clone: NewCloner):
+    reveal_type(clone())  # revealed: NewCloner
+    callback: SelfCallback = clone  # ok
+    func: Callable[[], NewCloner] = clone  # ok
+```
+
+If the base class explicitly inherits from `Any`, its instances remain assignable to any `Callable`,
+even when the declared `__call__` signature differs.
+
+```py
+class Dynamic(Any):
+    def __call__(self) -> int:
+        return 1
+
+NewDynamic = NewType("NewDynamic", Dynamic)
+
+def _(callback: NewDynamic):
+    func: Callable[[], str] = callback  # ok
+```
+
 ## Names passed through a variable
 
 When the name argument has type `str`, `mismatched-newtype-name` reports that ty cannot verify that
@@ -688,7 +724,7 @@ info: Perhaps you were looking for: `Foo = NewType('Foo', X)`
 info: Definition of class `Foo` will raise `TypeError` at runtime
 ```
 
-## `NewType`-wrapped enums match their members
+## `NewType`-wrapped enums
 
 A `NewType` constructor returns its argument unchanged at runtime, and an ordinary literal does not
 restrict `NewType` tags. An enum member can therefore inhabit both its literal type and a `NewType`
@@ -705,6 +741,7 @@ class Foo(Enum):
 N = NewType("N", Foo)
 
 def f(x: N):
+    reveal_type(x.value)  # revealed: Literal[0, 1]
     match x:
         case Foo.X:
             reveal_type(x)  # revealed: N & Literal[Foo.X]
@@ -712,6 +749,40 @@ def f(x: N):
             reveal_type(x)  # revealed: N & Literal[Foo.Y]
         case _:
             reveal_type(x)  # revealed: Never
+```
+
+If the enum annotates `_value_` with `Self`, both `value` and `_value_` bind it to the receiver.
+
+```py
+from typing_extensions import Self
+
+class Link(Enum):
+    _value_: Self | str
+    START = "start"
+    END = "end"
+
+Node = NewType("Node", Link)
+
+def _(node: Node):
+    reveal_type(node.value)  # revealed: Node | str
+    reveal_type(node._value_)  # revealed: Node | str
+    if node is Link.END:
+        reveal_type(node.value)  # revealed: (Node & Literal[Link.END]) | str
+```
+
+If an enum overrides `value` with a method, the method remains callable through a `NewType`.
+
+```py
+class Labeled(Enum):
+    ITEM = 1
+
+    def value(self) -> str:
+        return "label"
+
+Item = NewType("Item", Labeled)
+
+reveal_type(Labeled.ITEM.value())  # revealed: str
+reveal_type(Item(Labeled.ITEM).value())  # revealed: str
 ```
 
 ## The base of a `NewType` can't be a protocol class or a `TypedDict`

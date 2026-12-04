@@ -788,7 +788,8 @@ impl<'db> TypeVarInstance<'db> {
                     | DynamicType::UnspecializedTypeVar
                     | DynamicType::UnknownLambdaParameter
                     | DynamicType::InvalidConcatenateUnknown
-                    | DynamicType::AmbiguousOverload => Parameters::unknown(),
+                    | DynamicType::AmbiguousOverload
+                    | DynamicType::Widened(_) => Parameters::unknown(),
                 },
                 Type::Divergent(_) => Parameters::unknown(),
                 Type::TypeVar(typevar) if typevar.is_paramspec(db) => {
@@ -1003,7 +1004,7 @@ impl<'db> TypeVarNonceGenerator<'db> {
             let file = scope.program_file(db);
             definition.program_file(db) == file
                 && contexts.all(|other| other == first)
-                && enclosing_binding_contexts(semantic_index(db, file), scope.file_scope_id(db))
+                && enclosing_binding_contexts(db, semantic_index(db, file), scope.file_scope_id(db))
                     .any(|enclosing| enclosing == first)
         });
         matches_enclosing || !self.seen.borrow_mut().insert(generic_context)
@@ -1310,7 +1311,7 @@ impl<'db> BoundTypeVarInstance<'db> {
     /// Returns whether two bound typevars represent the same occurrence, regardless of e.g.
     /// differences in their bounds or constraints due to materialization.
     pub(crate) fn is_same_typevar_as(self, db: &'db dyn Db, other: Self) -> bool {
-        self.identity(db) == other.identity(db)
+        self == other || self.identity(db) == other.identity(db)
     }
 
     /// Create a new PEP 695 type variable that can be used in signatures
@@ -1579,7 +1580,8 @@ impl<'db> BoundTypeVarInstance<'db> {
             | TypeMapping::EagerExpansion
             | TypeMapping::GeneralizeLocalTypes(_)
             | TypeMapping::RescopeReturnCallables(_)
-            | TypeMapping::ApplyRecursiveSubstitution(_) => Type::TypeVar(self),
+            | TypeMapping::ApplyRecursiveSubstitution(_)
+            | TypeMapping::WidenRecursiveInference(_) => Type::TypeVar(self),
             TypeMapping::Materialize(materialization_kind) => {
                 if visitor.materialize_typevar_bounds_and_defaults {
                     Type::TypeVar(self.materialize_impl(db, *materialization_kind, visitor))
