@@ -2809,6 +2809,21 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                     self.check_type_pair(db, source, intersection.expand_aliases(db, env))
                 }),
 
+            // `object` can hold instances of any class, so it isn't a subtype of a
+            // non-universal protocol. For assignability, still inspect the actual members
+            // because `object()` is commonly used as a `Hashable` sentinel.
+            (Type::NominalInstance(source), Type::ProtocolInstance(_))
+                if source.is_object() && !self.relation.is_assignability() =>
+            {
+                self.never()
+            }
+            // Comparing member types can recurse into another instance/protocol pair.
+            // Keep the large normalized dispatch off the stack during those comparisons.
+            (
+                Type::NominalInstance(_) | Type::ProtocolInstance(_),
+                Type::ProtocolInstance(target_proto),
+            ) => self.check_protocol_instance_target(db, source, target_proto),
+
             // A cached union already passed the alias check below, which scans every arm.
             (Type::TypedDict(source), Type::Union(union))
                 if !self.is_context_collection_enabled()
@@ -2834,6 +2849,17 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
             _ => self.check_normalized_type_pair(db, source, target),
         }
+    }
+
+    fn check_protocol_instance_target(
+        &self,
+        db: &'db dyn Db,
+        source: Type<'db>,
+        target: ProtocolInstanceType<'db>,
+    ) -> ConstraintSet<'db, 'c> {
+        self.with_recursion_guard(db, source, Type::ProtocolInstance(target), || {
+            self.check_type_satisfies_protocol(db, source, source, target)
+        })
     }
 
     // Keep the large dispatch below off the stack while unfolding recursive aliases.
@@ -3212,14 +3238,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 Type::NominalInstance(_) | Type::SubclassOf(_) | Type::Callable(_),
             ) if source.is_object() => self.never(),
 
-            // `object` and `NewType`s based on it can hold instances of any class, so they
-            // aren't subtypes of non-universal protocols. For assignability, still inspect
-            // the actual members because `object()` is commonly used as a `Hashable` sentinel.
-            (Type::NominalInstance(source), Type::ProtocolInstance(_))
-                if source.is_object() && !self.relation.is_assignability() =>
-            {
-                self.never()
-            }
+            // Apply the same subtyping restriction as for `object` itself.
             (Type::NewTypeInstance(newtype), Type::ProtocolInstance(_))
                 if !self.relation.is_assignability()
                     && newtype.concrete_base_type(db).is_object() =>
@@ -3314,10 +3333,9 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             // Check a `NewType` against a protocol using the `NewType` itself as the receiver of its
             // members, so that a base-type method returning `Self` returns the `NewType` rather
             // than the concrete base type.
-            (Type::NewTypeInstance(_), Type::ProtocolInstance(target_proto)) => self
-                .with_recursion_guard(db, source, target, || {
-                    self.check_type_satisfies_protocol(db, source, source, target_proto)
-                }),
+            (Type::NewTypeInstance(_), Type::ProtocolInstance(target_proto)) => {
+                self.check_protocol_instance_target(db, source, target_proto)
+            }
 
             // Likewise, upcast the `NewType` itself to bind `Self` in `__call__`, unless its
             // base already permits assignment regardless of the signature.
@@ -3457,9 +3475,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             }
 
             (_, Type::ProtocolInstance(target_proto)) => {
-                self.with_recursion_guard(db, source, target, || {
-                    self.check_type_satisfies_protocol(db, source, source, target_proto)
-                })
+                self.check_protocol_instance_target(db, source, target_proto)
             }
 
             // A protocol instance can never be a subtype of a nominal type, with the *sole* exception of `object`.
