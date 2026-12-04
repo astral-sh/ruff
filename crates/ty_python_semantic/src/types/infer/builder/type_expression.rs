@@ -2047,6 +2047,16 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             ctx: _,
         } = subscript;
 
+        let mut invalid_type_form = |error: InvalidTypeExpression<'db>| {
+            if !self.in_string_annotation() {
+                self.infer_expression(slice, TypeContext::default());
+            }
+            if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
+                builder.into_diagnostic(error.reason(db, env, self.inference_flags()));
+            }
+            Type::unknown()
+        };
+
         match value_ty {
             Type::Never => {
                 // This case can be entered when we use a type annotation like `Literal[1]`
@@ -2064,100 +2074,26 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
             Type::KnownInstance(known_instance) => match known_instance {
                 KnownInstanceType::SubscriptedProtocol(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`typing.Protocol` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    invalid_type_form(InvalidTypeExpression::Protocol)
                 }
                 KnownInstanceType::SubscriptedGeneric(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`typing.Generic` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    invalid_type_form(InvalidTypeExpression::Generic)
                 }
                 KnownInstanceType::Deprecated(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`warnings.deprecated` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    invalid_type_form(InvalidTypeExpression::Deprecated)
                 }
-                KnownInstanceType::Field(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`dataclasses.Field` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
-                }
+                KnownInstanceType::Field(_) => invalid_type_form(InvalidTypeExpression::Field),
                 KnownInstanceType::ConstraintSet(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`ty_extensions._internal.ConstraintSet` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    invalid_type_form(InvalidTypeExpression::ConstraintSet)
                 }
                 KnownInstanceType::ConstraintSetSolution(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`ty_extensions._internal.ConstraintSetSolution` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    invalid_type_form(InvalidTypeExpression::ConstraintSetSolution)
                 }
                 KnownInstanceType::GenericContext(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`ty_extensions._internal.GenericContext` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    invalid_type_form(InvalidTypeExpression::GenericContext)
                 }
                 KnownInstanceType::Specialization(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`ty_extensions._internal.Specialization` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    invalid_type_form(InvalidTypeExpression::Specialization)
                 }
                 KnownInstanceType::TypeAliasType(type_alias) => {
                     match type_alias.generic_context(self.db()) {
