@@ -92,7 +92,16 @@ pub fn run<C>(
 
         match result {
             Ok((_, edits)) => markdown_edits.extend(edits),
-            Err(failures) => {
+            Err(Failures::Markdown { offset, failure }) => {
+                output_format.write_error(
+                    &mut assertion,
+                    relative_fixture_path.as_str(),
+                    LineIndex::from_source_text(source).line_index(offset),
+                    None,
+                    &failure,
+                );
+            }
+            Err(Failures::Files(failures)) => {
                 let md_index = LineIndex::from_source_text(source);
 
                 for test_failures in failures {
@@ -280,7 +289,12 @@ impl Write for IndentingWriter<'_, '_> {
     }
 }
 
-pub type Failures = Vec<FileFailures>;
+pub enum Failures {
+    /// A failure at an offset in the Markdown fixture itself.
+    Markdown { offset: TextSize, failure: Failure },
+    /// Failures reported while checking the section's embedded files.
+    Files(Vec<FileFailures>),
+}
 
 /// The failures for a single file in a test by line number.
 pub struct FileFailures {
@@ -812,7 +826,7 @@ pub fn snapshot_diagnostics<C>(
     diagnostics: &[Diagnostic],
     mut snapshot_filter: impl FnMut(&Diagnostic) -> bool,
 ) {
-    if test.should_snapshot_diagnostics() {
+    if test.snapshot_diagnostics_offset().is_some() {
         assert!(
             !diagnostics.is_empty(),
             "Test `{}` requested snapshotting diagnostics but it didn't produce any.",

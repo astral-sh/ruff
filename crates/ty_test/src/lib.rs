@@ -317,7 +317,7 @@ fn run_test(
     let mut any_pull_types_failures = false;
     let mut panic_info = None;
 
-    let mut failures: Failures = test_files
+    let mut failures: Vec<_> = test_files
         .iter()
         .filter_map(|test_file| {
             let mdtest_result = attempt_test(
@@ -471,7 +471,7 @@ fn run_test(
     if failures.is_empty() && inconsistencies.is_ok() {
         Ok((TestOutcome::Success, markdown_edits))
     } else {
-        Err(failures)
+        Err(Failures::Files(failures))
     }
 }
 

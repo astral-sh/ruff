@@ -97,12 +97,15 @@ fn run_test(
     )
     .expect("Failed to construct configuration from options");
     let run_both = configuration.preview.is_none() && configuration.lint.preview.is_none();
-    assert!(
-        !(run_both && test.should_snapshot_diagnostics()),
-        "Test `{}` uses `<!-- snapshot-diagnostics -->`, which requires a single mode. \
-         Set `preview = true` or `preview = false` in the section's TOML configuration.",
-        test.uncontracted_name()
-    );
+    if run_both && let Some(offset) = test.snapshot_diagnostics_offset() {
+        return Err(Failures::Markdown {
+            offset,
+            failure: matcher::Failure::new(
+                "`<!-- snapshot-diagnostics -->` requires a single mode. \
+                 Set `preview = true` or `preview = false` in the section's TOML configuration.",
+            ),
+        });
+    }
     let preview = run_both.then(|| {
         let mut preview = configuration.clone();
         preview.lint.preview = Some(PreviewMode::Enabled);
@@ -218,7 +221,7 @@ fn run_test(
     if failures.is_empty() {
         Ok((TestOutcome::Success, markdown_edits))
     } else {
-        Err(failures)
+        Err(Failures::Files(failures))
     }
 }
 
