@@ -105,10 +105,12 @@ pub(crate) fn check_noqa(
         }
     }
 
+    // Parse errors prevent AST-based rules from running, so their suppressions can appear unused.
+    let check_unused =
+        analyze_directives && context.is_rule_enabled(Rule::UnusedSuppressionComment);
+
     // Only migrate directives that don't require RUF100 cleanup first.
-    let check_unused_noqa = context.is_rule_enabled(Rule::UnusedSuppressionComment)
-        && analyze_directives
-        && !exemption.includes(Rule::UnusedSuppressionComment);
+    let check_unused_noqa = check_unused && !exemption.includes(Rule::UnusedSuppressionComment);
     let check_noqa_comment =
         context.is_rule_enabled(Rule::NoqaComments) && !exemption.enumerates(Rule::NoqaComments);
 
@@ -263,7 +265,7 @@ pub(crate) fn check_noqa(
     }
 
     // Diagnostics for unused/invalid range suppressions
-    suppressions.check_suppressions(context, locator);
+    suppressions.check_suppressions(context, locator, check_unused);
 
     if context.is_rule_enabled(Rule::RenamedRuleInSuppressionComment)
         && !exemption.includes(Rule::RenamedRuleInSuppressionComment)
