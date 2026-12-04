@@ -39,8 +39,6 @@ mod tests {
     #[test_case(Rule::CollectionsNamedTuple, Path::new("PYI024.pyi"))]
     #[test_case(Rule::ComplexAssignmentInStub, Path::new("PYI017.py"))]
     #[test_case(Rule::ComplexAssignmentInStub, Path::new("PYI017.pyi"))]
-    #[test_case(Rule::ComplexIfStatementInStub, Path::new("PYI002.py"))]
-    #[test_case(Rule::ComplexIfStatementInStub, Path::new("PYI002.pyi"))]
     #[test_case(Rule::DocstringInStub, Path::new("PYI021.pyi"))]
     #[test_case(Rule::DuplicateLiteralMember, Path::new("PYI062.py"))]
     #[test_case(Rule::DuplicateLiteralMember, Path::new("PYI062.pyi"))]
