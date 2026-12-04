@@ -58,6 +58,30 @@ def _(a: dict[str, int], b: Mapping[str, int], c: HasKeysAndGetItem, d: object):
     reveal_type({**d})  # revealed: dict[Unknown, Unknown]
 ```
 
+Unpacking a union copies entries from whichever mapping is present. A closed `TypedDict` contributes
+its declared values, an open one may have hidden entries, and explicit extra items contribute their
+declared type.
+
+```py
+from typing_extensions import ReadOnly, TypedDict
+
+class Closed(TypedDict, closed=True):
+    name: str
+
+class Open(TypedDict):
+    name: str
+
+class Extras(TypedDict, extra_items=ReadOnly[bytes]):
+    name: str
+
+def _(a: Closed | Mapping[str, int], b: Open | Mapping[str, int], c: Extras):
+    reveal_type(dict(a))  # revealed: dict[str, str | int]
+    reveal_type({**a})  # revealed: dict[str, str | int]
+    reveal_type({**b})  # revealed: dict[str, object]
+    reveal_type({**c})  # revealed: dict[str, str | bytes]
+    {**a}.setdefault("name", b"bad")  # error: [no-matching-overload]
+```
+
 ## Dict of functions
 
 ```py
