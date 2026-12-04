@@ -1599,6 +1599,28 @@ T = TypeVar("T", default=Default)  # error: [invalid-type-form]
 reveal_type(f())  # revealed: str | Unknown
 ```
 
+### A default that excludes a specialization of its own class
+
+`Box[int]` already specifies its type argument, so we can compare the two exclusions without
+resolving the default for `Box` again.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeVar
+from ty_extensions import Not
+
+T = TypeVar("T", default="Not[Box[int] | int]")
+
+class Box(Generic[T]): ...
+
+def check(box: Box):
+    reveal_type(box)  # revealed: Box[~Box[int] & ~int]
+```
+
 ### A default that refers to the subclass through an inherited alias
 
 Both classes use the alias that `Child` inherits from `Root` as their default.

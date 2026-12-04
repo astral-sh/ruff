@@ -1643,6 +1643,20 @@ reveal_type(Box())  # revealed: Box[Unknown]
 reveal_type(NestedBox())  # revealed: NestedBox[Unknown]
 ```
 
+### A default that excludes a specialization of its own class
+
+`Box[int]` already specifies its type argument, so we can compare the two exclusions without
+resolving the default for `Box` again.
+
+```py
+from ty_extensions import Not
+
+class Box[T = Not[Box[int] | int]]: ...
+
+def check(box: Box):
+    reveal_type(box)  # revealed: Box[~Box[int] & ~int]
+```
+
 ### A default that refers to the subclass through an inherited alias
 
 Both classes use the alias that `Child` inherits from `Root` as their default.
