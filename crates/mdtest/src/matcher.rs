@@ -644,6 +644,7 @@ mod tests {
         };
         let options = RunOptions {
             default_error_rule: Some("example-rule"),
+            ..RunOptions::default()
         };
 
         assert_ok(&get_result_with_options(

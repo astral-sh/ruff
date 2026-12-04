@@ -76,6 +76,7 @@ fn run_test(
                     db,
                     "\"pull types\"",
                     Some(&format!("Note: pulling types as {path}")),
+                    None,
                 ));
             }
             db.remove_file(&path)?;

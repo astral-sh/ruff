@@ -11,6 +11,7 @@ use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::files::{File, system_path_to_file};
 use ruff_db::source::source_text;
 use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf};
+use ruff_linter::settings::types::PreviewMode;
 use ruff_linter::source_kind::SourceKind;
 use ruff_linter::test::test_contents;
 use ruff_linter::toml::lint_toml;
@@ -101,7 +102,13 @@ fn run_test(
     let mut failures = vec![];
     // Edits for updating changed inline snapshots.
     let mut markdown_edits = MarkdownEdits::default();
-    let options = RunOptions::default();
+    let options = RunOptions {
+        qualifier: Some(match settings.linter.preview {
+            PreviewMode::Disabled => "stable",
+            PreviewMode::Enabled => "preview",
+        }),
+        ..RunOptions::default()
+    };
 
     let mut all_diagnostics = vec![];
     let mut panic_info = None;
@@ -141,7 +148,12 @@ fn run_test(
                 if test.should_expect_panic().is_ok() {
                     panic_info = Some(error.info);
                 } else {
-                    failures.push(error.into_file_failures(db, "run mdtest", None));
+                    failures.push(error.into_file_failures(
+                        db,
+                        "run mdtest",
+                        None,
+                        options.qualifier,
+                    ));
                 }
                 continue;
             }
@@ -172,7 +184,7 @@ fn run_test(
                 },
             )
         {
-            failures.push(test_file.failures(by_line));
+            failures.push(test_file.failures(by_line, options.qualifier));
         }
         all_diagnostics.extend(diagnostics);
     }
