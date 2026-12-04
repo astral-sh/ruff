@@ -40,7 +40,7 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// ## Fix safety
 /// This rule's fix is always marked as unsafe because renaming a variable can
 /// break code that references local variables dynamically by name (for example,
-/// via `locals()`, `eval()`, or string-based queries such as
+/// via `eval()`, or string-based queries such as
 /// `pandas.DataFrame.query()`).
 ///
 /// ## See also
