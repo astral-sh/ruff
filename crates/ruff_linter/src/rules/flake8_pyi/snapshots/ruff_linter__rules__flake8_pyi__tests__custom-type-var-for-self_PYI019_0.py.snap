@@ -535,121 +535,110 @@ help: Replace TypeVar `S` with `Self`
 156 |         return x
     |
 
-PYI019 Use `Self` instead of custom TypeVar `_T`
+PYI019 [*] Use `Self` instead of custom TypeVar `S`
    --> PYI019_0.py:159:10
     |
-158 | class ButStrangeStringizedReferencesCannotBeFixed:
-159 |     def m[_T](self: _T) -> _T:
-    |          ^^^^^^^^^^^^^^^^^^^^
-160 |         x = cast('list[_\x54]', self)
-161 |         return x
-    |
-help: Replace TypeVar `_T` with `Self`
-
-PYI019 [*] Use `Self` instead of custom TypeVar `S`
-   --> PYI019_0.py:164:10
-    |
-163 | class DeletionsAreNotTouched:
-164 |     def m[S](self: S) -> S:
+158 | class DeletionsAreNotTouched:
+159 |     def m[S](self: S) -> S:
     |          ^^^^^^^^^^^^^^^^^
-165 |         # `S` is not a local variable here, and `del` can only be used with local variables,
-166 |         # so `del S` here is not actually a reference to the type variable `S`.
+160 |         # `S` is not a local variable here, and `del` can only be used with local variables,
+161 |         # so `del S` here is not actually a reference to the type variable `S`.
     |
 help: Replace TypeVar `S` with `Self`
     |
-163 | class DeletionsAreNotTouched:
+158 | class DeletionsAreNotTouched:
     -     def m[S](self: S) -> S:
-164 +     def m(self) -> Self:
-165 |         # `S` is not a local variable here, and `del` can only be used with local variables,
+159 +     def m(self) -> Self:
+160 |         # `S` is not a local variable here, and `del` can only be used with local variables,
     |
 
 PYI019 [*] Use `Self` instead of custom TypeVar `S`
-   --> PYI019_0.py:173:10
+   --> PYI019_0.py:168:10
     |
-172 | class NamesShadowingTypeVarAreNotTouched:
-173 |     def m[S](self: S) -> S:
+167 | class NamesShadowingTypeVarAreNotTouched:
+168 |     def m[S](self: S) -> S:
     |          ^^^^^^^^^^^^^^^^^
-174 |         type S = int
-175 |         print(S)  # not a reference to the type variable, so not touched by the autofix
+169 |         type S = int
+170 |         print(S)  # not a reference to the type variable, so not touched by the autofix
     |
 help: Replace TypeVar `S` with `Self`
     |
-172 | class NamesShadowingTypeVarAreNotTouched:
+167 | class NamesShadowingTypeVarAreNotTouched:
     -     def m[S](self: S) -> S:
-173 +     def m(self) -> Self:
-174 |         type S = int
+168 +     def m(self) -> Self:
+169 |         type S = int
     |
 
 PYI019 [*] Use `Self` instead of custom TypeVar `_S`
-   --> PYI019_0.py:189:52
+   --> PYI019_0.py:184:52
     |
-188 | class BadClassWithStringTypeHints:
-189 |     def bad_instance_method_with_string_annotations(self: "_S", arg: str) -> "_S": ... # PYI019
+183 | class BadClassWithStringTypeHints:
+184 |     def bad_instance_method_with_string_annotations(self: "_S", arg: str) -> "_S": ... # PYI019
     |                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-190 |
-191 |     @classmethod
+185 |
+186 |     @classmethod
     |
 help: Replace TypeVar `_S` with `Self`
     |
-188 | class BadClassWithStringTypeHints:
+183 | class BadClassWithStringTypeHints:
     -     def bad_instance_method_with_string_annotations(self: "_S", arg: str) -> "_S": ... # PYI019
-189 +     def bad_instance_method_with_string_annotations(self, arg: str) -> "Self": ... # PYI019
-190 |
+184 +     def bad_instance_method_with_string_annotations(self, arg: str) -> "Self": ... # PYI019
+185 |
     |
 
 PYI019 [*] Use `Self` instead of custom TypeVar `_S`
-   --> PYI019_0.py:192:49
+   --> PYI019_0.py:187:49
     |
-191 |     @classmethod
-192 |     def bad_class_method_with_string_annotations(cls: "type[_S]") -> "_S": ... # PYI019
+186 |     @classmethod
+187 |     def bad_class_method_with_string_annotations(cls: "type[_S]") -> "_S": ... # PYI019
     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace TypeVar `_S` with `Self`
     |
-191 |     @classmethod
+186 |     @classmethod
     -     def bad_class_method_with_string_annotations(cls: "type[_S]") -> "_S": ... # PYI019
-192 +     def bad_class_method_with_string_annotations(cls) -> "Self": ... # PYI019
-193 |
+187 +     def bad_class_method_with_string_annotations(cls) -> "Self": ... # PYI019
+188 |
     |
 
 PYI019 [*] Use `Self` instead of custom TypeVar `_S`
-   --> PYI019_0.py:196:50
+   --> PYI019_0.py:191:50
     |
-195 |     @classmethod
-196 |     def bad_class_method_with_mixed_annotations_1(cls: "type[_S]") -> _S: ... # PYI019
+190 |     @classmethod
+191 |     def bad_class_method_with_mixed_annotations_1(cls: "type[_S]") -> _S: ... # PYI019
     |                                                  ^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace TypeVar `_S` with `Self`
     |
-195 |     @classmethod
+190 |     @classmethod
     -     def bad_class_method_with_mixed_annotations_1(cls: "type[_S]") -> _S: ... # PYI019
-196 +     def bad_class_method_with_mixed_annotations_1(cls) -> Self: ... # PYI019
-197 |
+191 +     def bad_class_method_with_mixed_annotations_1(cls) -> Self: ... # PYI019
+192 |
     |
 
 PYI019 [*] Use `Self` instead of custom TypeVar `_S`
-   --> PYI019_0.py:200:50
+   --> PYI019_0.py:195:50
     |
-199 |     @classmethod
-200 |     def bad_class_method_with_mixed_annotations_1(cls: type[_S]) -> "_S": ... # PYI019
+194 |     @classmethod
+195 |     def bad_class_method_with_mixed_annotations_1(cls: type[_S]) -> "_S": ... # PYI019
     |                                                  ^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace TypeVar `_S` with `Self`
     |
-199 |     @classmethod
+194 |     @classmethod
     -     def bad_class_method_with_mixed_annotations_1(cls: type[_S]) -> "_S": ... # PYI019
-200 +     def bad_class_method_with_mixed_annotations_1(cls) -> "Self": ... # PYI019
-201 |
+195 +     def bad_class_method_with_mixed_annotations_1(cls) -> "Self": ... # PYI019
+196 |
     |
 
 PYI019 [*] Use `Self` instead of custom TypeVar `S`
-   --> PYI019_0.py:205:10
+   --> PYI019_0.py:200:10
     |
-203 | class BadSubscriptReturnTypeWithStringTypeHints:
-204 |     @classmethod
-205 |     def m[S](cls: "type[S]") -> "type[S]": ...  # PYI019
+198 | class BadSubscriptReturnTypeWithStringTypeHints:
+199 |     @classmethod
+200 |     def m[S](cls: "type[S]") -> "type[S]": ...  # PYI019
     |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace TypeVar `S` with `Self`
     |
-204 |     @classmethod
+199 |     @classmethod
     -     def m[S](cls: "type[S]") -> "type[S]": ...  # PYI019
-205 +     def m(cls) -> "type[Self]": ...  # PYI019
-206 |
+200 +     def m(cls) -> "type[Self]": ...  # PYI019
+201 |
     |

@@ -838,3 +838,28 @@ help: Replace TypeVar `S` with `Self`
 7 +     def m(cls) -> "type[Self]": ...  # PYI019
   |
 ```
+
+## Escaped type-variable references
+
+An escaped spelling of the type variable in a quoted type expression is reported, but Ruff does not offer a fix because it cannot safely replace the reference.
+
+```py
+from typing import Self, cast
+```
+
+```py
+class ButStrangeStringizedReferencesCannotBeFixed:
+    # snapshot: custom-type-var-for-self
+    def m[_T](self: _T) -> _T:
+        x = cast("list[_\x54]", self)
+        return x
+```
+
+```snapshot
+error[PYI019]: Use `Self` instead of custom TypeVar `_T`
+ --> src/mdtest_snippet.py:4:10
+  |
+4 |     def m[_T](self: _T) -> _T:
+  |          ^^^^^^^^^^^^^^^^^^^^
+help: Replace TypeVar `_T` with `Self`
+```
