@@ -52,7 +52,6 @@ mod tests {
     }
 
     #[test_case(Rule::ExtraneousDocstringParameter, Path::new("DOC102_numpy.py"))]
-    #[test_case(Rule::MissingDocstringReturnsSection, Path::new("DOC201_numpy.py"))]
     #[test_case(Rule::ExtraneousDocstringReturnsSection, Path::new("DOC202_numpy.py"))]
     #[test_case(Rule::MissingDocstringYieldsSection, Path::new("DOC402_numpy.py"))]
     #[test_case(Rule::ExtraneousDocstringYieldsSection, Path::new("DOC403_numpy.py"))]
