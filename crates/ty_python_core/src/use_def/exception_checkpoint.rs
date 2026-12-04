@@ -284,14 +284,14 @@ impl UseDefMapBuilder<'_> {
                 self.finish_merge(
                     branch,
                     snapshot.checkpoint_flow,
-                    MergePlaces::Checkpoint {
-                        states: &snapshot.symbol_states,
-                        previous: previous.as_ref().map(|s| &*s.symbol_states),
-                    },
-                    MergePlaces::Checkpoint {
-                        states: &snapshot.member_states,
-                        previous: previous.as_ref().map(|s| &*s.member_states),
-                    },
+                    MergePlaces::checkpoint(
+                        &snapshot.symbol_states,
+                        previous.as_ref().map(|s| &*s.symbol_states),
+                    ),
+                    MergePlaces::checkpoint(
+                        &snapshot.member_states,
+                        previous.as_ref().map(|s| &*s.member_states),
+                    ),
                 );
             }
             for update in run.updates {
@@ -385,7 +385,11 @@ impl PendingReachability {
 /// because subsequent updates need the original state, including its shared places.
 pub(super) enum MergePlaces<'a, I: Idx> {
     Branch(std::vec::IntoIter<PendingPlaceState>),
-    Checkpoint {
+    Checkpoint(CheckpointPlaces<'a, I>),
+}
+
+pub(super) enum CheckpointPlaces<'a, I: Idx> {
+    Full {
         states: &'a IndexSlice<I, PendingPlaceState>,
         previous: Option<&'a IndexSlice<I, PendingPlaceState>>,
     },
@@ -397,6 +401,13 @@ pub(super) enum MergePlaces<'a, I: Idx> {
 }
 
 impl<'a, I: Idx> MergePlaces<'a, I> {
+    fn checkpoint(
+        states: &'a IndexSlice<I, PendingPlaceState>,
+        previous: Option<&'a IndexSlice<I, PendingPlaceState>>,
+    ) -> Self {
+        Self::Checkpoint(CheckpointPlaces::Full { states, previous })
+    }
+
     fn update(
         states: &'a IndexSlice<I, PendingPlaceState>,
         changed: &'a [I],
@@ -404,19 +415,18 @@ impl<'a, I: Idx> MergePlaces<'a, I> {
         allow_coverage: bool,
     ) -> Self {
         if allow_coverage {
-            Self::Update {
+            Self::Checkpoint(CheckpointPlaces::Update {
                 states,
                 changed,
                 same_path,
-            }
+            })
         } else {
-            Self::Checkpoint {
-                states,
-                previous: None,
-            }
+            Self::checkpoint(states, None)
         }
     }
+}
 
+impl<I: Idx> CheckpointPlaces<'_, I> {
     /// Returns the next place to merge, its incoming state and whether an earlier
     /// checkpoint already contributed that state.
     pub(super) fn next_place(
@@ -425,8 +435,7 @@ impl<'a, I: Idx> MergePlaces<'a, I> {
         can_use_coverage: bool,
     ) -> Option<(usize, Option<PendingPlaceState>, bool)> {
         match self {
-            Self::Branch(states) => Some((next, states.next(), false)),
-            Self::Checkpoint { states, previous } => {
+            Self::Full { states, previous } => {
                 let id = I::new(next);
                 let incoming = states.get(id);
                 // Place tables only grow. An absent place was undefined at both checkpoints.
@@ -550,7 +559,11 @@ mod tests {
             builder.add_place(ScopedSymbolId::new(i).into());
         }
         let changed = [ScopedSymbolId::new(1), ScopedSymbolId::new(4)];
-        let mut places = MergePlaces::update(&builder.places.symbols, &changed, true, true);
+        let mut places = CheckpointPlaces::Update {
+            states: &builder.places.symbols,
+            changed: &changed,
+            same_path: true,
+        };
         assert_eq!(places.next_place(0, true).unwrap().0, 1);
 
         // An arena filled while merging place 1. Even unchanged places must now

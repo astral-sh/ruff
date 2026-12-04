@@ -3303,6 +3303,24 @@ fn benchmark_repeated_statement_calls(criterion: &mut Criterion) {
     }
 }
 
+/// Each branch reassigns one local. Merging the two paths visits all the other
+/// locals, whose states are still shared.
+fn benchmark_conditional_assignments_to_many_locals(criterion: &mut Criterion) {
+    const COUNT: usize = 1_000;
+    let mut code = String::from("def f(flag: bool) -> None:\n");
+    for index in 0..COUNT {
+        writeln!(&mut code, "    v{index} = {index}").ok();
+    }
+    for index in 0..COUNT {
+        writeln!(&mut code, "    if flag:\n        v{index} = 0").ok();
+    }
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[conditional_assignments_to_many_locals]",
+        &code,
+    );
+}
+
 /// Each write adds a member and can raise. Copying the entire place table at
 /// each exception checkpoint would retain a quadratic number of entries.
 fn benchmark_distinct_writes_in_try(criterion: &mut Criterion) {
@@ -3691,6 +3709,7 @@ criterion_group!(
     benchmark_nested_mapping_pattern_exhaustiveness,
     benchmark_typeis_narrowing,
     benchmark_repeated_statement_calls,
+    benchmark_conditional_assignments_to_many_locals,
     benchmark_distinct_writes_in_try,
     benchmark_rebinding_in_try,
     benchmark_diagnostic_range_reachability,
