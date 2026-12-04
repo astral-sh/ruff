@@ -341,6 +341,9 @@ Ruff runs each mdtest in both stable and preview mode unless its TOML configurat
 `preview` or `lint.preview`. When testing new preview behavior, prefer a dedicated section
 with `preview = true` so you can use plain `# error` and `# snapshot` assertions throughout.
 
+When one example illustrates how the modes differ, use `# error(preview)` or `# snapshot(preview)`
+for assertions that apply only in preview. Use `(stable)` for assertions that apply only in stable mode.
+
 If both modes need snapshots and the output differs, use separate sections with `preview = false`
 and `preview = true`. Section-level `<!-- snapshot-diagnostics -->` snapshots always require an
 explicit `preview` or `lint.preview` setting.

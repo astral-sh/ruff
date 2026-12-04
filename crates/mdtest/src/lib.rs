@@ -42,8 +42,10 @@ pub mod parser;
 pub struct RunOptions {
     /// The rule expected by an otherwise unqualified `# error` assertion.
     pub default_error_rule: Option<&'static str>,
-    /// Name used to identify this run in failure messages.
+    /// Name used to qualify assertions for this run.
     pub qualifier: Option<&'static str>,
+    /// Names of all runs when the section is checked more than once.
+    pub qualifiers: Option<&'static [&'static str]>,
 }
 
 /// Run `path` as a markdown test suite with given `title`.
@@ -417,14 +419,14 @@ pub fn validate_inline_snapshot(
     db: &dyn Db,
     tool_name: &'static str,
     test_file: &TestFile<'_>,
-    inline_diagnostics: &[Diagnostic],
+    snapshots: &matcher::InlineSnapshots,
     markdown_edits: &mut MarkdownEdits,
     snapshot_filter: impl Fn(&str) -> String,
 ) -> Result<(), matcher::FailuresByLine> {
     let update_snapshots = is_update_inline_snapshots_enabled();
     let line_index = line_index(db, test_file.file);
     let mut failures = matcher::FailuresByLine::default();
-    let mut inline_diagnostics = inline_diagnostics;
+    let mut inline_diagnostics = snapshots.diagnostics.as_slice();
 
     // Group the inline diagnostics by code block. We do this by using the code blocks
     // start offsets. All diagnostics between the current's and next code blocks offset belong to the current code block.
@@ -455,9 +457,16 @@ pub fn validate_inline_snapshot(
         let failure_line = line_index.line_index(code_block.embedded_start_offset());
 
         let Some(first_diagnostic) = block_diagnostics.first() else {
-            // If there are no inline diagnostics (no usages of `# snapshot`) but the code block has a
-            // diagnostics section, mark it as unnecessary or remove it.
+            // If the code block has a diagnostics section but no usages of `# snapshot`,
+            // mark the section as unnecessary or remove it.
             if let Some(snapshot_code_block) = code_block.inline_snapshot_block() {
+                // A block with only `# snapshot(preview)` assertions has no diagnostics to
+                // snapshot in stable mode. The preview run checks its diagnostics section.
+                let block = code_block.embedded_start_offset()..next_block_start_offset;
+                if snapshots.inactive.range(block).next().is_some() {
+                    continue;
+                }
+
                 if update_snapshots {
                     let edit = MarkdownEdit {
                         range: snapshot_code_block.range(),
