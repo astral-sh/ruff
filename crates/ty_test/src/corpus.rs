@@ -3,7 +3,7 @@ use std::fmt::Write;
 use anyhow::Context;
 use camino::Utf8Path;
 use mdtest::parser::MarkdownTest;
-use mdtest::{Failures, TestFile, TestOutcome, attempt_test};
+use mdtest::{Failures, MarkdownEdits, TestFile, TestOutcome, attempt_test};
 use ruff_db::files::system_path_to_file;
 use ruff_db::system::{DbWithWritableSystem, SystemPath};
 use ty_python_semantic::Db as _;
@@ -36,7 +36,7 @@ pub fn run_ruff_pull_types(
         &suite,
         |test, assertion, _| match run_test(&mut db, root, test) {
             Ok(failures) if !failures.is_empty() => Err(failures),
-            Ok(_) => Ok((TestOutcome::Success, vec![])),
+            Ok(_) => Ok((TestOutcome::Success, MarkdownEdits::default())),
             Err(error) => {
                 let _ = writeln!(assertion, "{error:#}");
                 Err(vec![])
