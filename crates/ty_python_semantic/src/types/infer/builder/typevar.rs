@@ -23,7 +23,7 @@ use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
 use ty_python_core::{definition::Definition, scope::NodeWithScopeKind};
 
-impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+impl<'db> TypeInferenceBuilder<'db, '_> {
     pub(super) fn infer_typevar_definition(
         &mut self,
         node: &ast::TypeParamTypeVar,
@@ -75,8 +75,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         );
     }
 
-    pub(super) fn infer_typevar_deferred(&mut self, node: &'ast ast::TypeParamTypeVar) {
-        let env = self.program_environment();
+    pub(super) fn infer_typevar_deferred(&mut self, node: &ast::TypeParamTypeVar) {
         let ast::TypeParamTypeVar {
             range: _,
             node_index: _,
@@ -85,90 +84,103 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             default,
         } = node;
 
-        let db = self.db();
-
         let previous_deferred_state =
             self.replace_deferred_state(DeferredExpressionState::Deferred);
-        let bound_node = bound.as_deref();
-        let bound_or_constraints = match bound_node {
+        let bound_or_constraints = match bound.as_deref() {
             Some(expr @ ast::Expr::Tuple(ast::ExprTuple { elts, .. })) => {
-                // Here, we interpret `bound` as a heterogeneous tuple and convert it to `TypeVarConstraints`
-                // in `TypeVarInstance::lazy_constraints`.
-                let constraint_tys: Box<[Type<'_>]> = elts
-                    .iter()
-                    .map(|expr| {
-                        let constraint = self.infer_type_expression(expr);
-                        if constraint.has_typevar_or_typevar_instance(db, env)
-                            && let Some(builder) = self
-                                .context
-                                .report_lint(&INVALID_TYPE_VARIABLE_CONSTRAINTS, expr)
-                        {
-                            builder.into_diagnostic("TypeVar constraint cannot be generic");
-                        }
-                        constraint
-                    })
-                    .collect();
-
-                let tuple_ty = Type::heterogeneous_tuple(db, env, constraint_tys.clone());
-                self.store_expression_type(expr, tuple_ty);
-                // Mirror the `< 2` guard from `infer_typevar_definition` to avoid
-                // a cascading `invalid-type-variable-default` diagnostic for tuples
-                // that have already been flagged as invalid constraints.
-                if elts.len() < 2 {
-                    None
-                } else {
-                    Some(TypeVarBoundOrConstraints::Constraints(
-                        TypeVarConstraints::new(db, constraint_tys),
-                    ))
-                }
+                self.infer_typevar_constraints(elts, Some(expr))
             }
-            Some(expr) => {
-                let bound_ty = self.infer_type_expression(expr);
-                if bound_ty.has_typevar_or_typevar_instance(db, env)
-                    && let Some(builder) =
-                        self.context.report_lint(&INVALID_TYPE_VARIABLE_BOUND, expr)
-                {
-                    builder.into_diagnostic("TypeVar upper bound cannot be generic");
-                }
-
-                Some(TypeVarBoundOrConstraints::UpperBound(bound_ty))
-            }
+            Some(expr) => Some(self.infer_typevar_bound(expr.into())),
             None => None,
         };
         if let Some(default_expr) = default.as_deref() {
             let default_ty = self.infer_type_expression(default_expr);
             if !self.check_default_for_outer_scope_typevars(default_ty, default_expr, &name.id) {
-                let bound_node = bound_node.map(|n| match n {
-                    ast::Expr::Tuple(tuple) => BoundOrConstraintsNodes::Constraints(&tuple.elts),
-                    _ => BoundOrConstraintsNodes::Bound(n),
-                });
                 self.validate_typevar_default(
                     Some(&name.id),
                     bound_or_constraints,
                     default_ty,
                     default_expr,
-                    bound_node,
                 );
             }
         }
         self.deferred_state = previous_deferred_state;
     }
 
+    pub(super) fn infer_typevar_bound(
+        &mut self,
+        bound: ast::ArgOrKeyword<'_>,
+    ) -> (TypeVarBoundOrConstraints<'db>, TextRange) {
+        // For legacy type variables, report a generic bound on the whole `bound=...`
+        // argument, but underline just its value when explaining an invalid default.
+        let ty = self.infer_type_expression(bound.value());
+        if ty.has_typevar_or_typevar_instance(self.db(), self.program_environment())
+            && let Some(builder) = self
+                .context
+                .report_lint(&INVALID_TYPE_VARIABLE_BOUND, bound)
+        {
+            builder.into_diagnostic("TypeVar upper bound cannot be generic");
+        }
+
+        (
+            TypeVarBoundOrConstraints::UpperBound(ty),
+            bound.value().range(),
+        )
+    }
+
+    pub(super) fn infer_typevar_constraints(
+        &mut self,
+        constraints: &[ast::Expr],
+        tuple_expr: Option<&ast::Expr>,
+    ) -> Option<(TypeVarBoundOrConstraints<'db>, TextRange)> {
+        let db = self.db();
+        let env = self.program_environment();
+        let constraint_tys: Box<[_]> = constraints
+            .iter()
+            .map(|expr| {
+                let constraint = self.infer_type_expression(expr);
+                if constraint.has_typevar_or_typevar_instance(db, env)
+                    && let Some(builder) = self
+                        .context
+                        .report_lint(&INVALID_TYPE_VARIABLE_CONSTRAINTS, expr)
+                {
+                    builder.into_diagnostic("TypeVar constraint cannot be generic");
+                }
+                constraint
+            })
+            .collect();
+
+        // For PEP 695, `TypeVarInstance::lazy_constraints` reads the constraints from
+        // the type of the tuple expression that contains them.
+        if let Some(tuple) = tuple_expr {
+            let tuple_ty = Type::heterogeneous_tuple(db, env, constraint_tys.iter().copied());
+            self.store_expression_type(tuple, tuple_ty);
+        }
+
+        // Avoid a cascading error on the default if we already reported too few constraints.
+        let [first, .., last] = constraints else {
+            return None;
+        };
+        Some((
+            TypeVarBoundOrConstraints::Constraints(TypeVarConstraints::new(db, constraint_tys)),
+            TextRange::new(first.start(), last.end()),
+        ))
+    }
+
     /// Validate that a `TypeVar`'s default is compatible with its bound or constraints.
     pub(super) fn validate_typevar_default(
-        &mut self,
+        &self,
         name: Option<&str>,
-        bound_or_constraints: Option<TypeVarBoundOrConstraints<'db>>,
+        bound_or_constraints: Option<(TypeVarBoundOrConstraints<'db>, TextRange)>,
         default_ty: Type<'db>,
         default_node: &ast::Expr,
-        bound_or_constraints_nodes: Option<BoundOrConstraintsNodes<'ast>>,
     ) {
-        let env = self.program_environment();
-        let Some(bound_or_constraints) = bound_or_constraints else {
+        let Some((bound_or_constraints, range)) = bound_or_constraints else {
             return;
         };
 
         let db = self.db();
+        let env = self.program_environment();
 
         // Normalize both typevar representations into a `TypeVarInstance` so they
         // follow the same compatibility rules:
@@ -180,51 +192,28 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             _ => None,
         };
 
-        let not_assignable_message =
-            "TypeVar default is not assignable to the TypeVar's upper bound";
-
-        let not_assignable_to_upper_bound = || {
-            self.context
-                .report_lint(&INVALID_TYPE_VARIABLE_DEFAULT, default_node)
-                .map(|builder| {
-                    let mut diagnostic = builder.into_diagnostic(not_assignable_message);
-                    if let Some(BoundOrConstraintsNodes::Bound(bound)) = bound_or_constraints_nodes
-                    {
-                        let secondary = self.context.secondary(bound);
-                        let secondary = if let Some(name) = name {
-                            secondary.message(format_args!("Upper bound of `{name}`"))
-                        } else {
-                            secondary.message("Upper bound of outer TypeVar")
-                        };
-                        diagnostic.annotate(secondary);
-                    }
-                    diagnostic
-                })
+        let (message, label) = match bound_or_constraints {
+            TypeVarBoundOrConstraints::UpperBound(_) => (
+                "TypeVar default is not assignable to the TypeVar's upper bound",
+                "Upper bound",
+            ),
+            TypeVarBoundOrConstraints::Constraints(_) => (
+                "TypeVar default is inconsistent with the TypeVar's constraints",
+                "Constraints",
+            ),
         };
-
-        let inconsistent_with_constraints = || {
-            self.context
-                .report_lint(&INVALID_TYPE_VARIABLE_DEFAULT, default_node)
-                .map(|builder| {
-                    let mut diagnostic = builder.into_diagnostic(
-                        "TypeVar default is inconsistent \
-                                    with the TypeVar's constraints",
-                    );
-                    if let Some(BoundOrConstraintsNodes::Constraints([first, .., last])) =
-                        bound_or_constraints_nodes
-                    {
-                        let secondary = self
-                            .context
-                            .secondary(TextRange::new(first.start(), last.end()));
-                        let secondary = if let Some(name) = name {
-                            secondary.message(format_args!("Constraints of `{name}`"))
-                        } else {
-                            secondary.message("Constraints of outer TypeVar")
-                        };
-                        diagnostic.annotate(secondary);
-                    }
-                    diagnostic
-                })
+        let report_invalid_default = || {
+            let builder = self
+                .context
+                .report_lint(&INVALID_TYPE_VARIABLE_DEFAULT, default_node)?;
+            let mut diagnostic = builder.into_diagnostic(message);
+            let secondary = self.context.secondary(range);
+            diagnostic.annotate(if let Some(name) = name {
+                secondary.message(format_args!("{label} of `{name}`"))
+            } else {
+                secondary.message(format_args!("{label} of outer TypeVar"))
+            });
+            Some(diagnostic)
         };
 
         if let Some(default_typevar) = default_typevar {
@@ -251,7 +240,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     if let Some(default_constraints) = default_typevar.constraints(db, env) {
                         for constraint in default_constraints {
                             if !constraint.is_assignable_to(db, env, outer_bound) {
-                                if let Some(mut diagnostic) = not_assignable_to_upper_bound() {
+                                if let Some(mut diagnostic) = report_invalid_default() {
                                     annotate_default_definition(&mut diagnostic);
                                     if let Some(name) = name {
                                         diagnostic.set_primary_annotation_message(format_args!(
@@ -294,7 +283,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             .upper_bound(db, env)
                             .unwrap_or_else(Type::object);
                         if !default_bound.is_assignable_to(db, env, outer_bound) {
-                            if let Some(mut diagnostic) = not_assignable_to_upper_bound() {
+                            if let Some(mut diagnostic) = report_invalid_default() {
                                 annotate_default_definition(&mut diagnostic);
                                 if let Some(name) = name {
                                     diagnostic.set_primary_annotation_message(format_args!(
@@ -343,7 +332,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                 .iter()
                                 .any(|o| default_constraint.is_equivalent_to(db, env, *o))
                             {
-                                if let Some(mut diagnostic) = inconsistent_with_constraints() {
+                                if let Some(mut diagnostic) = report_invalid_default() {
                                     annotate_default_definition(&mut diagnostic);
                                     if let Some(name) = name {
                                         diagnostic.set_primary_annotation_message(format_args!(
@@ -383,7 +372,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     } else {
                         // A non-constrained default TypeVar (bounded or unbounded) is
                         // incompatible with a constrained outer TypeVar per the typing spec.
-                        if let Some(mut diagnostic) = inconsistent_with_constraints() {
+                        if let Some(mut diagnostic) = report_invalid_default() {
                             annotate_default_definition(&mut diagnostic);
                             if let Some(default_bound) = default_typevar.upper_bound(db, env) {
                                 diagnostic.set_primary_annotation_message(
@@ -413,17 +402,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // Concrete default type checks.
         match bound_or_constraints {
             TypeVarBoundOrConstraints::UpperBound(bound) => {
-                if !default_ty.is_assignable_to(db, env, bound) {
-                    if let Some(mut diagnostic) = not_assignable_to_upper_bound() {
-                        if let Some(name) = name {
-                            diagnostic.set_primary_annotation_message(format_args!(
-                                "Default of `{name}`"
-                            ));
-                        } else {
-                            diagnostic.set_primary_annotation_message("TypeVar default");
-                        }
-                        diagnostic.set_concise_message(not_assignable_message);
+                if !default_ty.is_assignable_to(db, env, bound)
+                    && let Some(mut diagnostic) = report_invalid_default()
+                {
+                    if let Some(name) = name {
+                        diagnostic
+                            .set_primary_annotation_message(format_args!("Default of `{name}`"));
+                    } else {
+                        diagnostic.set_primary_annotation_message("TypeVar default");
                     }
+                    diagnostic.set_concise_message(message);
                 }
             }
             TypeVarBoundOrConstraints::Constraints(constraints) => {
@@ -432,19 +420,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         .elements(db)
                         .iter()
                         .any(|c| default_ty.is_equivalent_to(db, env, *c))
+                    && let Some(mut diagnostic) = report_invalid_default()
                 {
-                    if let Some(mut diagnostic) = inconsistent_with_constraints() {
-                        if let Some(name) = name {
-                            diagnostic.set_primary_annotation_message(format_args!(
-                                "`{default}` is not one of the constraints of `{name}`",
-                                default = default_ty.display(db, env),
-                            ));
-                        } else {
-                            diagnostic.set_primary_annotation_message(format_args!(
-                                "`{default}` is not one of the constraints",
-                                default = default_ty.display(db, env),
-                            ));
-                        }
+                    if let Some(name) = name {
+                        diagnostic.set_primary_annotation_message(format_args!(
+                            "`{default}` is not one of the constraints of `{name}`",
+                            default = default_ty.display(db, env),
+                        ));
+                    } else {
+                        diagnostic.set_primary_annotation_message(format_args!(
+                            "`{default}` is not one of the constraints",
+                            default = default_ty.display(db, env),
+                        ));
                     }
                 }
             }
@@ -743,10 +730,4 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         }
     }
-}
-
-#[derive(Copy, Clone, Debug)]
-pub(super) enum BoundOrConstraintsNodes<'ast> {
-    Bound(&'ast ast::Expr),
-    Constraints(&'ast [ast::Expr]),
 }

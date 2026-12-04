@@ -4,22 +4,20 @@ use ruff_text_size::Ranged;
 use ty_python_core::definition::{Definition, DefinitionKind};
 
 use super::TypeInferenceBuilder;
-use super::typevar::BoundOrConstraintsNodes;
 use crate::lint::LintMetadata;
 use crate::reachability::is_reachable;
 use crate::types::context::InferContext;
 use crate::types::diagnostic::{
-    INVALID_LEGACY_TYPE_VARIABLE, INVALID_PARAMSPEC, INVALID_TYPE_VARIABLE_BOUND,
-    INVALID_TYPE_VARIABLE_CONSTRAINTS, MISMATCHED_PARAMSPEC_NAME, MISMATCHED_TYPEVAR_NAME,
-    MISMATCHED_TYPEVARTUPLE_NAME, report_mismatched_type_name,
+    INVALID_LEGACY_TYPE_VARIABLE, INVALID_PARAMSPEC, INVALID_TYPE_VARIABLE_CONSTRAINTS,
+    MISMATCHED_PARAMSPEC_NAME, MISMATCHED_TYPEVAR_NAME, MISMATCHED_TYPEVARTUPLE_NAME,
+    report_mismatched_type_name,
 };
 use crate::types::typevar::{
-    TypeVarBoundOrConstraintsEvaluation, TypeVarConstraints, TypeVarDefaultEvaluation,
-    TypeVarIdentity, TypeVarInstance,
+    TypeVarBoundOrConstraintsEvaluation, TypeVarDefaultEvaluation, TypeVarIdentity, TypeVarInstance,
 };
 use crate::types::{
-    KnownClass, KnownInstanceType, Truthiness, Type, TypeContext, TypeVarBoundOrConstraints,
-    TypeVarKind, TypeVarVariance, TypingModule,
+    KnownClass, KnownInstanceType, Truthiness, Type, TypeContext, TypeVarKind, TypeVarVariance,
+    TypingModule,
 };
 
 #[derive(Clone, Copy)]
@@ -124,7 +122,7 @@ impl LegacyTypeVarKind {
     }
 }
 
-impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+impl<'db> TypeInferenceBuilder<'db, '_> {
     pub(super) fn infer_legacy_typevar(
         &mut self,
         target: &ast::Expr,
@@ -376,42 +374,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     pub(super) fn infer_legacy_typevar_deferred(
         &mut self,
         target: &ast::Expr,
-        arguments: &'ast ast::Arguments,
+        arguments: &ast::Arguments,
         kind: LegacyTypeVarKind,
     ) {
-        let db = self.db();
-        let env = self.program_environment();
-        let mut constraint_tys = Vec::new();
-        for arg in arguments.args.iter().skip(1) {
-            let constraint = self.infer_type_expression(arg);
-            constraint_tys.push(constraint);
-
-            if constraint.has_typevar_or_typevar_instance(db, env)
-                && let Some(builder) = self
-                    .context
-                    .report_lint(&INVALID_TYPE_VARIABLE_CONSTRAINTS, arg)
-            {
-                builder.into_diagnostic("TypeVar constraint cannot be generic");
-            }
+        let mut bound_or_constraints = None;
+        if arguments.args.len() > 1 {
+            bound_or_constraints = self.infer_typevar_constraints(&arguments.args[1..], None);
         }
-        let mut bound_or_constraints = if !constraint_tys.is_empty() {
-            Some(TypeVarBoundOrConstraints::Constraints(
-                TypeVarConstraints::new(self.db(), constraint_tys.into_boxed_slice()),
-            ))
-        } else {
-            None
-        };
         if let Some(bound) = arguments.find_keyword("bound") {
-            let bound_type = self.infer_type_expression(&bound.value);
-            bound_or_constraints = Some(TypeVarBoundOrConstraints::UpperBound(bound_type));
-
-            if bound_type.has_typevar_or_typevar_instance(db, env)
-                && let Some(builder) = self
-                    .context
-                    .report_lint(&INVALID_TYPE_VARIABLE_BOUND, bound)
-            {
-                builder.into_diagnostic("TypeVar upper bound cannot be generic");
-            }
+            bound_or_constraints = Some(self.infer_typevar_bound(bound.into()));
         }
 
         let Some(default) = arguments.find_keyword("default") else {
@@ -429,21 +400,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
             LegacyTypeVarKind::TypeVar => {
                 let default_ty = self.infer_type_expression(&default.value);
-                let bound_or_constraints_node = arguments
-                    .find_keyword("bound")
-                    .map(|kw| BoundOrConstraintsNodes::Bound(&kw.value))
-                    .or_else(|| {
-                        if arguments.args.len() < 3 {
-                            return None;
-                        }
-                        Some(BoundOrConstraintsNodes::Constraints(&arguments.args[1..]))
-                    });
                 self.validate_typevar_default(
                     target.as_name_expr().map(|name| &*name.id),
                     bound_or_constraints,
                     default_ty,
                     &default.value,
-                    bound_or_constraints_node,
                 );
             }
         }
