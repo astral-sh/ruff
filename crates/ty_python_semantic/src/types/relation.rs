@@ -2195,10 +2195,6 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         intersection: IntersectionType<'db>,
         target: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        if matches!(target, Type::AlwaysTruthy) && intersection.is_nonempty_literal_string(db) {
-            return self.always();
-        }
-
         if matches!(target, Type::LiteralValue(_))
             && let Some(alternatives) = intersection.finite_alternative_union(db, self.env)
         {
@@ -3274,11 +3270,6 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             (Type::LiteralValue(source), Type::LiteralValue(target))
                 if matches!(self.relation, TypeRelation::Redundancy { pure: false }) =>
             {
-                // The union builder merges bare `LiteralString`s directly. Apply the same
-                // preference inside types like `LiteralString & ~Literal[""]`.
-                if let Some(merged) = source.union_literal_string(target) {
-                    return self.when(merged == target);
-                }
                 self.when(source.kind() == target.kind() && source.is_promotable())
             }
 
@@ -3923,18 +3914,6 @@ impl<'c, 'db> EquivalenceChecker<'_, 'c, 'db> {
     }
 }
 
-impl<'db> IntersectionType<'db> {
-    /// A simplified intersection can still imply a positive bound. For example,
-    /// `LiteralString & ~Literal[""]` is disjoint from both `AlwaysFalsy` and
-    /// `~AlwaysTruthy`. Only look for that bound if the explicit ones did not suffice.
-    fn positive_for_disjointness(self, db: &'db dyn Db) -> impl Iterator<Item = Type<'db>> {
-        self.iter_positive(db).chain(
-            std::iter::once(Type::AlwaysTruthy)
-                .filter(move |_| self.is_nonempty_literal_string(db)),
-        )
-    }
-}
-
 pub(super) struct DisjointnessChecker<'a, 'c, 'db> {
     pub(super) env: &'a ProgramEnvironment<'db>,
     pub(super) constraints: Construction<'a, 'c, 'db>,
@@ -4131,11 +4110,12 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                     })
             )
             .or(db, self.constraints, || {
-                intersection.positive_for_disjointness(db).when_any(
-                    db,
-                    self.constraints,
-                    |pos_ty| self.check_type_pair(db, pos_ty, other),
-                )
+                intersection
+                    .positive(db)
+                    .iter()
+                    .when_any(db, self.constraints, |&pos_ty| {
+                        self.check_type_pair(db, pos_ty, other)
+                    })
             })
             .or(db, self.constraints, || {
                 // A & B & Not[C] is disjoint from C
@@ -4374,15 +4354,16 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                     } else {
                         self.with_recursion_guard(db, left, right, || {
                             left_intersection
-                                .positive_for_disjointness(db)
-                                .when_any(db, self.constraints, |pos_ty| {
+                                .positive(db)
+                                .iter()
+                                .when_any(db, self.constraints, |&pos_ty| {
                                     self.check_type_pair(db, pos_ty, right)
                                 })
                                 .or(db, self.constraints, || {
-                                    right_intersection.positive_for_disjointness(db).when_any(
+                                    right_intersection.positive(db).iter().when_any(
                                         db,
                                         self.constraints,
-                                        |pos_ty| self.check_type_pair(db, pos_ty, left),
+                                        |&pos_ty| self.check_type_pair(db, pos_ty, left),
                                     )
                                 })
                         })
