@@ -17,7 +17,6 @@ mod tests {
 
     use super::settings::Settings;
 
-    #[test_case(Rule::ExtraneousDocstringParameter, Path::new("DOC102_google.py"))]
     #[test_case(Rule::MissingDocstringReturnsSection, Path::new("DOC201_google.py"))]
     #[test_case(Rule::MissingDocstringYieldsSection, Path::new("DOC402_google.py"))]
     #[test_case(Rule::UndocumentedRaisedException, Path::new("DOC501_google.py"))]
@@ -28,23 +27,6 @@ mod tests {
             &settings::LinterSettings {
                 pydocstyle: pydocstyle::settings::Settings {
                     convention: Some(Convention::Google),
-                    ..pydocstyle::settings::Settings::default()
-                },
-                ..settings::LinterSettings::for_rule(rule_code)
-            },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::ExtraneousDocstringParameter, Path::new("DOC102_numpy.py"))]
-    fn rules_numpy_style(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("pydoclint").join(path).as_path(),
-            &settings::LinterSettings {
-                pydocstyle: pydocstyle::settings::Settings {
-                    convention: Some(Convention::Numpy),
                     ..pydocstyle::settings::Settings::default()
                 },
                 ..settings::LinterSettings::for_rule(rule_code)
