@@ -226,50 +226,6 @@ def simplifications_for_same_elements(
     reveal_type(i4)  # revealed: P | Q
 ```
 
-### Union of intersections with a type and its complement
-
-If the only difference between two intersections is whether they include or exclude `Q`, together
-they cover their common part. The order of the terms can differ.
-
-```py
-from typing import Any
-
-class P: ...
-class Q: ...
-class R: ...
-class S: ...
-
-def complementary(
-    forward: (P & Q & ~R) | (P & ~R & ~Q),
-    reverse: (P & ~Q & ~R) | (Q & P & ~R),
-):
-    reveal_type(forward)  # revealed: P & ~R
-    reveal_type(reverse)  # revealed: P & ~R
-```
-
-Keep both alternatives when other terms differ or when the two occurrences of a gradual type can
-materialize differently.
-
-```py
-def distinct(
-    positives: (P & Q & ~R) | (S & ~Q & ~R),
-    negatives: (P & Q & ~R) | (P & ~Q & ~S),
-    gradual: (P & list[Any]) | (P & ~list[Any]),
-):
-    reveal_type(positives)  # revealed: (P & Q & ~R) | (S & ~Q & ~R)
-    reveal_type(negatives)  # revealed: (P & Q & ~R) | (P & ~Q & ~S)
-    reveal_type(gradual)  # revealed: (P & list[Any]) | (P & ~list[Any])
-```
-
-Even a shared term can materialize independently on each side. Here one occurrence of `list[Any]`
-can materialize as `list[int]` and the other as `list[str]`.
-
-```py
-def takes_lists(value: (list[int] & Q) | (list[str] & ~Q)): ...
-def shared(value: (list[Any] & Q) | (list[Any] & ~Q)):
-    takes_lists(value)  # ok
-```
-
 ### Union of intersections with disjoint exclusions
 
 When two intersections have the same positive elements and disjoint sets of differing exclusions,

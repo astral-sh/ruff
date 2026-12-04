@@ -1176,7 +1176,71 @@ impl<'db> NarrowingInput<'db> {
     }
 }
 
+impl<'db> Type<'db> {
+    fn is_non_generic_class_instance(self, db: &'db dyn Db) -> bool {
+        self.as_nominal_instance()
+            .is_some_and(|instance| !instance.is_definition_generic(db))
+    }
+
+    /// In a chain of cases with the same guard, all but one alternative already
+    /// exclude the guard class. The remaining alternative excludes the classes
+    /// tested so far. Only that alternative needs to split again.
+    ///
+    /// With unrelated guards, dropping positive pattern tests can instead *cause*
+    /// exponential growth by hiding the fact that two patterns are disjoint.
+    pub(crate) fn can_factor_guard_failure(self, db: &'db dyn Db, guard: Type<'db>) -> bool {
+        let Type::Union(union) = self else {
+            return false;
+        };
+
+        let mut seen_unmatched = false;
+        for ty in union.elements(db) {
+            let Type::Intersection(arm) = ty else {
+                return false;
+            };
+            if !arm.negative(db).contains(&guard) {
+                if seen_unmatched || !arm.positive(db).is_empty() {
+                    return false;
+                }
+                seen_unmatched = true;
+            }
+
+            // Keep gradual alternatives separate. For example, the occurrences
+            // of `list[Any]` on two paths can materialize independently.
+            if !arm
+                .positive(db)
+                .iter()
+                .chain(arm.negative(db))
+                .all(|ty| ty.is_non_generic_class_instance(db))
+            {
+                return false;
+            }
+        }
+        seen_unmatched
+    }
+}
+
 impl<'db> NarrowingConstraint<'db> {
+    /// A replacement (such as a `TypeGuard`) or generic filter cannot be moved
+    /// across the pattern test like an ordinary intersection.
+    pub(crate) fn intersected_type(&self) -> Option<Type<'db>> {
+        match self.0 {
+            NarrowingConstraintKind::Intersection(NarrowingOperation::Intersection(ty)) => Some(ty),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn excluded_class(&self, db: &'db dyn Db) -> Option<Type<'db>> {
+        let Type::Intersection(exclusion) = self.intersected_type()? else {
+            return None;
+        };
+        if !exclusion.positive(db).is_empty() {
+            return None;
+        }
+        let &class = exclusion.negative(db).iter().exactly_one().ok()?;
+        class.is_non_generic_class_instance(db).then_some(class)
+    }
+
     /// Create an "intersection" constraint: the previous type will be
     /// intersected with this constraint
     pub(crate) fn intersection(constraint: Type<'db>) -> Self {

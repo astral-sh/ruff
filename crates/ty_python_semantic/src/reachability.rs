@@ -1290,21 +1290,19 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         }
         self.graph.record_reference(root);
 
-        let key = (root, base_ty);
-        if let Some(cached) = self.narrowed_cache.get(&key) {
-            return *cached;
-        }
+        self.evaluate_suffix(root, base_ty)
+    }
 
-        let mut context = ProjectedNarrowingContext {
+    /// Inspect an already projected suffix without counting a new incoming edge.
+    fn evaluate_suffix(&mut self, root: ProjectedNarrowingNodeId, base_ty: Type<'db>) -> Type<'db> {
+        ProjectedNarrowingContext {
             db: self.db,
             env: self.env,
             base_ty,
             graph: &self.graph,
             join_cache: &mut self.narrowed_cache,
-        };
-        let narrowed = context.narrow(root, None);
-        self.narrowed_cache.insert(key, narrowed);
-        narrowed
+        }
+        .narrow_join(root)
     }
 
     /// Returns whether the predicate can narrow the place being projected.
@@ -1497,6 +1495,89 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         self.project(constraint, false)
     }
 
+    /// Find the failed class pattern that bypasses this guard. Inspect the
+    /// original paths because projection can hide the pattern in a checkpoint.
+    fn skipped_class_pattern(&self, node: &NarrowingNode) -> Option<NarrowingNode> {
+        type Id = ScopedNarrowingConstraint;
+        if node.if_true != Id::ALWAYS_FALSE || node.if_uncertain.is_terminal() {
+            return None;
+        }
+        let missed = self.constraints.get_interior_node(node.if_uncertain);
+        let (PredicateNode::Pattern(pattern), PredicateNode::Expression(guard)) = (
+            self.predicates.entries[missed.atom].node,
+            self.predicates.entries[node.atom].node,
+        ) else {
+            return None;
+        };
+        (missed.if_true == Id::ALWAYS_FALSE
+            && missed.if_uncertain == Id::ALWAYS_FALSE
+            && pattern.guard(self.db) == Some(guard)
+            && matches!(pattern.kind(self.db), PatternPredicateKind::Class(class) if class.is_empty()))
+        .then_some(*missed)
+    }
+
+    /// Given incoming values S, a class pattern P and a guard G, the next case sees
+    /// `(S & ~P) | (S & P & ~G)`. The first path already covers every value outside
+    /// P, so we can use `(S & ~P) | (S & ~G)`. This keeps earlier failures of the
+    /// same guard from splitting again on P.
+    fn guard_failure_input(
+        &mut self,
+        node: &NarrowingNode,
+        failed_guard: &NarrowingConstraint<'db>,
+    ) -> Option<ProjectedNarrowingNodeId> {
+        type Id = ScopedNarrowingConstraint;
+        if node.if_false.is_terminal() {
+            return None;
+        }
+        let missed = self.skipped_class_pattern(node)?;
+        let matched = self.constraints.get_interior_node(node.if_false);
+        if matched.atom != missed.atom
+            || matched.if_true != missed.if_false
+            || matched.if_false != Id::ALWAYS_FALSE
+            || matched.if_uncertain != Id::ALWAYS_FALSE
+            || matched.if_true.is_terminal()
+        {
+            return None;
+        }
+
+        // An exclusion can also come from a failed pattern. Only combine
+        // consecutive cases whose guards impose the same negative constraint.
+        let db = self.db;
+        let guard_class = failed_guard.excluded_class(db)?;
+        let previous = self.constraints.get_interior_node(matched.if_true);
+        self.skipped_class_pattern(previous)?;
+        if self.predicate_constraints(previous.atom).1.as_ref() != Some(failed_guard) {
+            return None;
+        }
+
+        let (positive, negative) = self.predicate_constraints(missed.atom);
+        let class = negative?.excluded_class(db)?;
+        let positive = positive?.intersected_type()?;
+
+        let incoming = self.or(
+            self.projected_node(node.if_false),
+            self.projected_node(node.if_uncertain),
+        );
+        // `add_node` already handles an unconstrained incoming path.
+        if incoming.is_terminal() {
+            return None;
+        }
+        let subject = self.evaluate_suffix(incoming, self.base_ty);
+        if !subject.can_factor_guard_failure(db, guard_class) {
+            return None;
+        }
+
+        // The positive pattern constraint may already include exclusions from
+        // before the match. Check that it still covers every incoming P.
+        if positive != class
+            && !IntersectionType::from_two_elements(db, self.env, subject, class)
+                .is_subtype_of(db, self.env, positive)
+        {
+            return None;
+        }
+        Some(incoming)
+    }
+
     /// Projects one constraint node into the graph for this place.
     fn project(
         &mut self,
@@ -1642,6 +1723,10 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                             Truthiness::Uninhabited => if_uncertain,
                         }
                     } else {
+                        let if_false = neg_constraint
+                            .as_ref()
+                            .and_then(|guard| self.guard_failure_input(node, guard))
+                            .unwrap_or(if_false);
                         self.add_node(ProjectedNarrowingNode {
                             atom: node.atom,
                             if_true,

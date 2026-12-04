@@ -763,6 +763,81 @@ def dispatch(x: object):
     reveal_type(x)  # revealed: (~A & ~B) | ~Ready
 ```
 
+When the subject is already narrowed, the first case can leave the failed guard split on `A`. Later
+cases should preserve the existing exclusion without splitting the failed guard again.
+
+```py
+class Excluded: ...
+class C: ...
+class D: ...
+class E: ...
+class F: ...
+class G: ...
+class H: ...
+
+def already_narrowed(x: object):
+    if isinstance(x, Excluded):
+        return
+    match x:
+        case A() if isinstance(x, Ready):
+            return
+        case B() if isinstance(x, Ready):
+            return
+        case C() if isinstance(x, Ready):
+            return
+        case D() if isinstance(x, Ready):
+            return
+        case E() if isinstance(x, Ready):
+            return
+        case F() if isinstance(x, Ready):
+            return
+        case G() if isinstance(x, Ready):
+            return
+        case H() if isinstance(x, Ready):
+            return
+    # revealed: (~Excluded & ~A & ~B & ~C & ~D & ~E & ~F & ~G & ~H) | (A & ~Excluded & ~Ready) | (~Excluded & ~A & ~Ready)
+    reveal_type(x)
+```
+
+Keep the alternatives separate when they can materialize independently. Here the two paths can use
+different element types for the list.
+
+```py
+from typing import Any
+from ty_extensions import Intersection, Not
+
+def takes_lists(x: Intersection[list[int], B] | Intersection[list[str], Not[B]]) -> None: ...
+def gradual(x: list[Any]):
+    match x:
+        case A() if isinstance(x, Ready):
+            return
+        case B() if isinstance(x, Ready):
+            return
+    takes_lists(x)
+```
+
+Here the first pattern can exclude `A`, and the second guard can also exclude `A`. The guards
+themselves are different. Keeping the split on `B` lets overload resolution succeed.
+
+```py
+from typing import overload
+
+@overload
+def classify(x: B) -> int: ...
+@overload
+def classify(x: Not[B]) -> str: ...
+def classify(x: object) -> int | str:
+    return 1 if isinstance(x, B) else ""
+
+def different_guards(x: object):
+    match x:
+        case A() if isinstance(x, Ready):
+            return
+        case B() if isinstance(x, A):
+            return
+    reveal_type(classify(x))  # revealed: str | int
+```
+
 ## Reachability after guarded enum patterns
 
 An enum member matched by an always-true guarded case cannot reach the same pattern in a later case.
