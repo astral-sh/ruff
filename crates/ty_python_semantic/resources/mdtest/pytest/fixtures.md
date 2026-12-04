@@ -140,3 +140,76 @@ async def test_tokens(token, ready, pending, task, bound, instance):
     reveal_type(bound)  # revealed: str
     reveal_type(instance)  # revealed: Coroutine[Any, Any, str]
 ```
+
+## Annotated fixture parameters
+
+The annotation determines the parameter's type inside the function, even when it conflicts with the
+fixture's value type.
+
+`/.venv/<path-to-site-packages>/_pytest/fixtures.pyi`:
+
+```pyi
+def fixture[F](func: F) -> F: ...
+```
+
+`conftest.py`:
+
+```py
+from _pytest.fixtures import fixture
+
+@fixture
+def username() -> str:
+    return "Ada"
+```
+
+`test_user.py`:
+
+```py
+from _pytest.fixtures import fixture
+from collections.abc import Iterator
+
+def test_username(username: int):  # snapshot: pytest-fixture-type-mismatch
+    reveal_type(username)  # revealed: int
+
+def test_keyword_only(*, username: int): ...  # error: [pytest-fixture-type-mismatch]
+def test_positional_only(username: int, /): ...
+def test_wider(username: object):
+    reveal_type(username)  # revealed: object
+
+@fixture
+def size(username: bytes) -> Iterator[int | None]:  # error: [pytest-fixture-type-mismatch]
+    yield len(username) or None
+
+def test_size(size: int):  # error: [pytest-fixture-type-mismatch]
+    reveal_type(size)  # revealed: int
+
+def test_optional(size: int | None):
+    reveal_type(size)  # revealed: int | None
+
+def helper(username: int): ...
+def test_default(username: int = 0): ...
+def test_unresolved(missing: int): ...
+
+class TestAccess:
+    @fixture
+    def api_key(self) -> str:
+        return "token"
+
+    @staticmethod
+    def test_use(api_key: int): ...  # snapshot: pytest-fixture-type-mismatch
+```
+
+```snapshot
+warning[pytest-fixture-type-mismatch]: Fixture `username` provides `str`, which is not assignable to the annotated type `int`
+ --> src/test_user.py:4:29
+  |
+4 | def test_username(username: int):  # snapshot: pytest-fixture-type-mismatch
+  |                             ^^^
+
+
+warning[pytest-fixture-type-mismatch]: Fixture `api_key` provides `str`, which is not assignable to the annotated type `int`
+  --> src/test_user.py:32:27
+   |
+32 |     def test_use(api_key: int): ...  # snapshot: pytest-fixture-type-mismatch
+   |                           ^^^
+```

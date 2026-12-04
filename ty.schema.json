@@ -1689,6 +1689,16 @@
             }
           ]
         },
+        "pytest-fixture-type-mismatch": {
+          "title": "detects pytest fixture values that are incompatible with annotated parameter types",
+          "description": "## What it does\n\nChecks whether the value provided by a pytest fixture is assignable to the annotated type of a\nparameter that requests it. This applies to both tests and fixtures that depend on other fixtures.\n\n## Why is this bad?\n\nPytest injects fixtures by name. If a parameter's annotation is too narrow, the function may use the\ninjected value in ways that fail at runtime.\n\n## Example\n\n```python {data-mdtest=\"ignore\"}\nimport pytest\n\n\n@pytest.fixture\ndef username() -> str:\n    return \"Ada\"\n\n\ndef test_username(username: int):\n    assert username > 0\n```\n\nUse an annotation that accepts the fixture value, or omit the annotation and let ty infer the type.\n\n```python {data-mdtest=\"ignore\"}\ndef test_username(username: str):\n    assert username.isalpha()\n```",
+          "default": "warn",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/Level"
+            }
+          ]
+        },
         "raw-string-type-annotation": {
           "title": "detects raw strings in type annotation positions",
           "description": "## What it does\n\nChecks for raw-strings in type annotation positions.\n\n## Why is this bad?\n\nStatic analysis tools like ty can't analyze type annotations that use raw-string notation.\n\n## Examples\n\n```python\ndef test() -> r\"int\":  # error\n    return 1\n```\n\nUse instead:\n\n```python\ndef test() -> \"int\":\n    return 1\n```",
