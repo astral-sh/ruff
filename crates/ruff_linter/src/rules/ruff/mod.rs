@@ -636,8 +636,6 @@ mod tests {
 
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008.py"))]
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008_attrs.py"))]
-    #[test_case(Rule::UnrawRePattern, Path::new("RUF039.py"))]
-    #[test_case(Rule::UnrawRePattern, Path::new("RUF039_concat.py"))]
     #[test_case(Rule::IndentedFormFeed, Path::new("RUF054.py"))]
     #[test_case(Rule::UselessFinally, Path::new("RUF072.py"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {

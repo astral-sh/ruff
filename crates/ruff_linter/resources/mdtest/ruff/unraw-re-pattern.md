@@ -813,3 +813,259 @@ regex.subfn(br'I\s\nee*d\s[O0o]me\x20\Qoffe\E, ' br'b')
 ```
 
 <!-- fmt:on -->
+
+## Escapes and withheld fixes
+
+Adding a raw prefix preserves the source spelling but can change how escapes are interpreted, so Ruff marks those fixes unsafe. It withholds a fix for escaped quotation marks, a trailing backslash, and octal escapes. The same checks apply to third-party `regex` functions.
+
+<!-- fmt:off -->
+
+```py
+import re
+import regex
+
+# Errors
+# snapshot: unraw-re-pattern
+re.findall('si\ngle')
+# snapshot: unraw-re-pattern
+re.finditer("dou\ble")
+# snapshot: unraw-re-pattern
+re.fullmatch('''t\riple single''')
+# snapshot: unraw-re-pattern
+re.match("""\triple double""")
+# snapshot: unraw-re-pattern
+re.subn(b"""ytes are""", f"\u006e")
+
+# snapshot: unraw-re-pattern
+regex.findall('si\ngle')
+# error: [unraw-re-pattern]
+regex.finditer("dou\ble")
+# error: [unraw-re-pattern]
+regex.fullmatch('''t\riple single''')
+# error: [unraw-re-pattern]
+regex.match("""\triple double""")
+# error: [unraw-re-pattern]
+regex.subn(b"""ytes are""", f"\u006e")
+
+# https://github.com/astral-sh/ruff/issues/16713
+# snapshot: unraw-re-pattern
+re.compile("\a\f\n\r\t\u27F2\U0001F0A1\v\x41")  # with unsafe fix
+# snapshot: unraw-re-pattern
+re.compile("\"")  # without fix
+# snapshot: unraw-re-pattern
+re.compile('\"')  # without fix
+# snapshot: unraw-re-pattern
+re.compile("\\")  # without fix
+# snapshot: unraw-re-pattern
+re.compile("\101")  # without fix
+```
+
+```snapshot
+error[RUF039]: First argument to `re.findall()` is not raw string
+ --> src/mdtest_snippet.py:6:12
+  |
+6 | re.findall('si\ngle')
+  |            ^^^^^^^^^
+help: Replace with raw string
+  |
+5 | # snapshot: unraw-re-pattern
+  - re.findall('si\ngle')
+6 + re.findall(r'si\ngle')
+7 | # snapshot: unraw-re-pattern
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[RUF039]: First argument to `re.finditer()` is not raw string
+ --> src/mdtest_snippet.py:8:13
+  |
+8 | re.finditer("dou\ble")
+  |             ^^^^^^^^^
+help: Replace with raw string
+
+
+error[RUF039]: First argument to `re.fullmatch()` is not raw string
+  --> src/mdtest_snippet.py:10:14
+   |
+10 | re.fullmatch('''t\riple single''')
+   |              ^^^^^^^^^^^^^^^^^^^^
+help: Replace with raw string
+   |
+9  | # snapshot: unraw-re-pattern
+   - re.fullmatch('''t\riple single''')
+10 + re.fullmatch(r'''t\riple single''')
+11 | # snapshot: unraw-re-pattern
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[RUF039]: First argument to `re.match()` is not raw string
+  --> src/mdtest_snippet.py:12:10
+   |
+12 | re.match("""\triple double""")
+   |          ^^^^^^^^^^^^^^^^^^^^
+help: Replace with raw string
+   |
+11 | # snapshot: unraw-re-pattern
+   - re.match("""\triple double""")
+12 + re.match(r"""\triple double""")
+13 | # snapshot: unraw-re-pattern
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[RUF039]: First argument to `re.subn()` is not raw bytes literal
+  --> src/mdtest_snippet.py:14:9
+   |
+14 | re.subn(b"""ytes are""", f"\u006e")
+   |         ^^^^^^^^^^^^^^^
+help: Replace with raw bytes literal
+   |
+13 | # snapshot: unraw-re-pattern
+   - re.subn(b"""ytes are""", f"\u006e")
+14 + re.subn(rb"""ytes are""", f"\u006e")
+15 |
+   |
+
+
+error[RUF039]: First argument to `regex.findall()` is not raw string
+  --> src/mdtest_snippet.py:17:15
+   |
+17 | regex.findall('si\ngle')
+   |               ^^^^^^^^^
+help: Replace with raw string
+   |
+16 | # snapshot: unraw-re-pattern
+   - regex.findall('si\ngle')
+17 + regex.findall(r'si\ngle')
+18 | # error: [unraw-re-pattern]
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[RUF039]: First argument to `re.compile()` is not raw string
+  --> src/mdtest_snippet.py:29:12
+   |
+29 | re.compile("\a\f\n\r\t\u27F2\U0001F0A1\v\x41")  # with unsafe fix
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with raw string
+   |
+28 | # snapshot: unraw-re-pattern
+   - re.compile("\a\f\n\r\t\u27F2\U0001F0A1\v\x41")  # with unsafe fix
+29 + re.compile(r"\a\f\n\r\t\u27F2\U0001F0A1\v\x41")  # with unsafe fix
+30 | # snapshot: unraw-re-pattern
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[RUF039]: First argument to `re.compile()` is not raw string
+  --> src/mdtest_snippet.py:31:12
+   |
+31 | re.compile("\"")  # without fix
+   |            ^^^^
+help: Replace with raw string
+
+
+error[RUF039]: First argument to `re.compile()` is not raw string
+  --> src/mdtest_snippet.py:33:12
+   |
+33 | re.compile('\"')  # without fix
+   |            ^^^^
+help: Replace with raw string
+
+
+error[RUF039]: First argument to `re.compile()` is not raw string
+  --> src/mdtest_snippet.py:35:12
+   |
+35 | re.compile("\\")  # without fix
+   |            ^^^^
+help: Replace with raw string
+
+
+error[RUF039]: First argument to `re.compile()` is not raw string
+  --> src/mdtest_snippet.py:37:12
+   |
+37 | re.compile("\101")  # without fix
+   |            ^^^^^^
+help: Replace with raw string
+```
+
+<!-- fmt:on -->
+
+## Escapes in concatenated patterns
+
+Each literal in an implicitly concatenated regular expression gets its own diagnostic. Unicode escapes make the raw-prefix fix unsafe, while an already escaped backslash prevents Ruff from offering that fix.
+
+<!-- fmt:off -->
+
+```py
+import re
+
+
+# https://github.com/astral-sh/ruff/issues/16713
+re.compile(
+    # snapshot: unraw-re-pattern
+    "["
+    # snapshot: unraw-re-pattern
+    "\U0001F600-\U0001F64F"  # emoticons
+    # error: [unraw-re-pattern]
+    "\U0001F300-\U0001F5FF"  # symbols & pictographs
+    # error: [unraw-re-pattern]
+    "\U0001F680-\U0001F6FF"  # transport & map symbols
+    # error: [unraw-re-pattern]
+    "\U0001F1E0-\U0001F1FF"  # flags (iOS)
+    # error: [unraw-re-pattern]
+    "\U00002702-\U000027B0"
+    # error: [unraw-re-pattern]
+    "\U000024C2-\U0001F251"
+    # error: [unraw-re-pattern]
+    "\u200d"  # zero width joiner
+    # error: [unraw-re-pattern]
+    "\u200c"  # zero width non-joiner
+    # snapshot: unraw-re-pattern
+    "\\u200c" # must not be escaped in a raw string
+    # error: [unraw-re-pattern]
+    "]+",
+    flags=re.UNICODE,
+)
+```
+
+```snapshot
+error[RUF039]: First argument to `re.compile()` is not raw string
+ --> src/mdtest_snippet.py:7:5
+  |
+7 |     "["
+  |     ^^^
+help: Replace with raw string
+  |
+6 |     # snapshot: unraw-re-pattern
+  -     "["
+7 +     r"["
+8 |     # snapshot: unraw-re-pattern
+  |
+
+
+error[RUF039]: First argument to `re.compile()` is not raw string
+ --> src/mdtest_snippet.py:9:5
+  |
+9 |     "\U0001F600-\U0001F64F"  # emoticons
+  |     ^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with raw string
+   |
+8  |     # snapshot: unraw-re-pattern
+   -     "\U0001F600-\U0001F64F"  # emoticons
+9  +     r"\U0001F600-\U0001F64F"  # emoticons
+10 |     # error: [unraw-re-pattern]
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[RUF039]: First argument to `re.compile()` is not raw string
+  --> src/mdtest_snippet.py:25:5
+   |
+25 |     "\\u200c" # must not be escaped in a raw string
+   |     ^^^^^^^^^
+help: Replace with raw string
+```
+
+<!-- fmt:on -->
