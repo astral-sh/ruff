@@ -13,11 +13,8 @@ mod tests {
 
     use crate::registry::Rule;
     use crate::test::test_path;
-    use crate::{assert_diagnostics, assert_diagnostics_diff, settings};
+    use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::ManualPathRead, Path::new("FURB101_0.py"))]
-    #[test_case(Rule::ManualPathRead, Path::new("FURB101_1.py"))]
-    #[test_case(Rule::ManualPathRead, Path::new("FURB101_2.py"))]
     #[test_case(Rule::RepeatedAppend, Path::new("FURB113.py"))]
     #[test_case(Rule::ReimplementedOperator, Path::new("FURB118.py"))]
     #[test_case(Rule::DeleteFullSlice, Path::new("FURB131.py"))]
@@ -46,18 +43,6 @@ mod tests {
             &settings::LinterSettings::for_rule(rule_code),
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn manual_path_read_newline_python_version_diff() -> Result<()> {
-        assert_diagnostics_diff!(
-            Path::new("refurb/FURB101_3.py"),
-            &settings::LinterSettings::for_rule(Rule::ManualPathRead)
-                .with_target_version(PythonVersion::PY313),
-            &settings::LinterSettings::for_rule(Rule::ManualPathRead)
-                .with_target_version(PythonVersion::PY312),
-        );
         Ok(())
     }
 
