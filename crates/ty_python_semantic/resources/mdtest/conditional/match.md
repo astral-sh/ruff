@@ -743,6 +743,26 @@ def ambiguous_guard(value: int | str, flag: bool) -> None:
     reveal_type(result)  # revealed: Literal[1, 2, 3]
 ```
 
+## Repeated guards on the match subject
+
+An object can belong to multiple classes. After both cases fail, either the subject matched neither
+class or it failed the shared guard. When the guard fails, it no longer matters which classes
+matched.
+
+```py
+class Ready: ...
+class A: ...
+class B: ...
+
+def dispatch(x: object):
+    match x:
+        case A() if isinstance(x, Ready):
+            return
+        case B() if isinstance(x, Ready):
+            return
+    reveal_type(x)  # revealed: (~A & ~B) | ~Ready
+```
+
 ## Reachability after guarded enum patterns
 
 An enum member matched by an always-true guarded case cannot reach the same pattern in a later case.

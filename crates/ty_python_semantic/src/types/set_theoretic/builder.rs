@@ -139,13 +139,55 @@ fn has_unrelated_nominal_bound<'db>(
     })
 }
 
-/// Fold `(T & ~A) | (T & ~B)` to `T` when `A` and `B` are disjoint.
-///
-/// The common part can itself contain exclusions. For example,
-/// `(Unknown & ~str & ~A) | (Unknown & ~str & ~B)` simplifies to `Unknown & ~str`.
-/// `A` and `B` can each be unions: all exclusions unique to one side must be disjoint
-/// from every exclusion unique to the other side.
-fn merge_disjoint_exclusions<'db>(
+/// Fold `(T & A) | (T & ~A)` to `T`. For example, after a guarded class pattern
+/// fails, the subject can satisfy `~Guard & ~Class` or `~Guard & Class`. Keeping
+/// both alternatives can double the number of intersections at each subsequent case.
+fn merge_complementary_intersections<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    left: IntersectionType<'db>,
+    right: IntersectionType<'db>,
+) -> Option<Type<'db>> {
+    let (including, excluding) = if left.positive(db).len() > right.positive(db).len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    let included = including.positive(db);
+    let common_positive = excluding.positive(db);
+    let excluded = excluding.negative(db);
+    let common_negative = including.negative(db);
+    if included.len() != common_positive.len() + 1 || excluded.len() != common_negative.len() + 1 {
+        return None;
+    }
+
+    // Check that the same single term accounts for both differences, in either order.
+    let &term = included
+        .iter()
+        .filter(|ty| !common_positive.contains(*ty))
+        .exactly_one()
+        .ok()?;
+    if !excluded.contains(&term)
+        || common_negative.contains(&term)
+        || !common_negative.iter().all(|ty| excluded.contains(ty))
+    {
+        return None;
+    }
+
+    // Require reflexive subtyping for every term, including the shared ones. For
+    // example, the two occurrences of `list[Any]` in `(list[Any] & A) | (list[Any] & ~A)`
+    // can materialize independently as `list[int]` and `list[str]`.
+    for &ty in included.iter().chain(common_negative.iter()) {
+        if !exclusion_is_covered(db, TypePair::new(db, env.program(db), ty, ty)) {
+            return None;
+        }
+    }
+
+    remove_covered_exclusions(db, env, Type::Intersection(excluding), |ty| ty == term)
+}
+
+/// Try to merge two intersections into their common part.
+fn merge_intersections<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     left: Type<'db>,
@@ -155,12 +197,18 @@ fn merge_disjoint_exclusions<'db>(
         return None;
     };
     let left_positive = left.positive(db);
+    if !left_positive.set_eq(right.positive(db)) {
+        return merge_complementary_intersections(db, env, left, right);
+    }
+
+    // Fold `(T & ~A) | (T & ~B)` to `T` when `A` and `B` are disjoint.
+    //
+    // The common part can itself contain exclusions. For example,
+    // `(Unknown & ~str & ~A) | (Unknown & ~str & ~B)` simplifies to `Unknown & ~str`.
+    // `A` and `B` can each be unions: all exclusions unique to one side must be disjoint
+    // from every exclusion unique to the other side.
     let left_negative = left.negative(db);
     let right_negative = right.negative(db);
-
-    if !left_positive.set_eq(right.positive(db)) {
-        return None;
-    }
 
     let (common_negative, left_only): (SmallVec<[_; 2]>, SmallVec<[_; 2]>) = left_negative
         .iter()
@@ -1571,7 +1619,7 @@ impl<'db> UnionBuilder<'db> {
                 {
                     continue;
                 }
-                if let Some(merged) = merge_disjoint_exclusions(db, &self.env, ty, element_type) {
+                if let Some(merged) = merge_intersections(db, &self.env, ty, element_type) {
                     reductions.to_remove.push(i);
                     reductions.apply(self, None);
                     // The common part can also subsume elements we already visited.

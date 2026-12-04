@@ -2155,6 +2155,26 @@ fn benchmark_class_or_pattern_captures(criterion: &mut Criterion) {
     }
 }
 
+/// Each arm can fail because the class pattern fails or because the same guard fails.
+/// Splitting the failed guard by class membership at every arm gives exponentially many paths.
+fn benchmark_guarded_class_match(criterion: &mut Criterion) {
+    let mut code = String::from("class Ready: pass\n");
+    for i in 0..10 {
+        writeln!(code, "class C{i}: pass").unwrap();
+    }
+    code.push_str("def dispatch(x: object) -> int:\n    match x:\n");
+    for i in 0..10 {
+        writeln!(
+            code,
+            "        case C{i}() if isinstance(x, Ready): return {i}"
+        )
+        .unwrap();
+    }
+    code.push_str("    return -1\n");
+
+    benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
+}
+
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/5187>.
 ///
 /// Each class can have a subclass that implements `Mapping`. Computing what reaches the
@@ -3403,6 +3423,7 @@ criterion_group!(
     benchmark_literal_union_aliases,
     benchmark_large_union_narrowing,
     benchmark_class_or_pattern_captures,
+    benchmark_guarded_class_match,
     benchmark_mapping_class_pattern_fallthrough,
     benchmark_large_isinstance_narrowing,
     benchmark_literal_match_fallthrough,
