@@ -2832,6 +2832,14 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 })
             }
 
+            // Field types can themselves be TypedDicts. Keep the large normalized
+            // dispatch off the stack while recursively comparing those fields.
+            (Type::TypedDict(source_td), Type::TypedDict(target_td)) => {
+                self.with_recursion_guard(db, source, target, || {
+                    self.check_typeddict_pair(db, source_td, target_td)
+                })
+            }
+
             _ => self.check_normalized_type_pair(db, source, target),
         }
     }
@@ -3464,12 +3472,6 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
             // A protocol instance can never be a subtype of a nominal type, with the *sole* exception of `object`.
             (Type::ProtocolInstance(_), _) => self.never(),
-
-            (Type::TypedDict(source_td), Type::TypedDict(target_td)) => {
-                self.with_recursion_guard(db, source, target, || {
-                    self.check_typeddict_pair(db, source_td, target_td)
-                })
-            }
 
             (Type::TypedDict(typed_dict), _) => {
                 self.with_recursion_guard(db, source, target, || {
