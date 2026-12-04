@@ -514,6 +514,24 @@ mod tests {
     }
 
     #[test]
+    fn range_suppressions_syntax_error() -> Result<()> {
+        // Unused suppressions are not reported when the file has a syntax error, since
+        // AST-based rules didn't run.
+        let diagnostics = test_path(
+            Path::new("ruff/suppressions_syntax_error.py"),
+            &settings::LinterSettings::for_rules(vec![
+                Rule::UnusedVariable,
+                Rule::AmbiguousVariableName,
+                Rule::UnusedSuppressionComment,
+                Rule::UnknownRuleInSuppressionComment,
+            ])
+            .with_preview_mode(),
+        )?;
+        assert_diagnostics!(diagnostics);
+        Ok(())
+    }
+
+    #[test]
     fn ruf100_0() -> Result<()> {
         let diagnostics = test_path(
             Path::new("ruff/RUF100_0.py"),

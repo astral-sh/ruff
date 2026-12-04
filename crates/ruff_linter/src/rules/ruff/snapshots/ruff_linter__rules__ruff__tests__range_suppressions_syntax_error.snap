@@ -1,0 +1,20 @@
+---
+source: crates/ruff_linter/src/rules/ruff/mod.rs
+---
+invalid-syntax: Expected `:`, found newline
+ --> suppressions_syntax_error.py:1:14
+  |
+1 | def broken(x)
+  |              ^
+2 |     """Missing colon: the file has a syntax error, so AST-based rules don't run."""
+3 |     return True
+  |
+
+RUF102 Unknown rule in suppression: XYZ999
+  --> suppressions_syntax_error.py:14:37
+   |
+12 |     unused = 1  # ruff: ignore[F841]
+13 |     # Unknown codes are still reported.
+14 |     other = 1  # ruff: ignore[F841, XYZ999]
+   |                                     ^^^^^^
+help: Remove the rule `XYZ999`

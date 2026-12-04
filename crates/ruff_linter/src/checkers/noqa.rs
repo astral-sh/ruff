@@ -263,7 +263,7 @@ pub(crate) fn check_noqa(
     }
 
     // Diagnostics for unused/invalid range suppressions
-    suppressions.check_suppressions(context, locator);
+    suppressions.check_suppressions(context, locator, analyze_directives);
 
     if context.is_rule_enabled(Rule::RenamedRuleInSuppressionComment)
         && !exemption.includes(Rule::RenamedRuleInSuppressionComment)

@@ -472,7 +472,12 @@ impl Suppressions {
         }
     }
 
-    pub(crate) fn check_suppressions(&self, context: &LintContext, locator: &Locator) {
+    pub(crate) fn check_suppressions(
+        &self,
+        context: &LintContext,
+        locator: &Locator,
+        analyze_unused: bool,
+    ) {
         fn process_pending_diagnostics(
             key: Option<TextRange>,
             grouped_diagnostic: Option<&(TextRange, SuppressionDiagnostic)>,
@@ -556,6 +561,13 @@ impl Suppressions {
                 group.has_stable_rule_name |= name_is_known;
             } else if !suppression.used.get() {
                 // UnusedSuppressionComment
+                //
+                // As with `noqa` directives, a suppression can't be judged unused when the file
+                // has syntax errors: AST-based rules didn't run, so the code may have abstained.
+                if !analyze_unused {
+                    continue;
+                }
+
                 let Some(rule) = suppression.rule(self.preview) else {
                     continue; // "external" lint code, don't treat it as unused
                 };
