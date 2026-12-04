@@ -1215,37 +1215,6 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
     search(db, env, ty, &query, &ActiveRecursionDetector::default())
 }
 
-/// Recurse into a type and calls the passed-in closure on every nested type
-/// encountered, returning the first non-`None` value returned by the closure.
-///
-/// For example, if `ty` is `list[tuple[int, T]]` where `T` is a type variable
-/// and the closure passed in is `|t| matches!(t, Type::TypeVar(_))`, then this
-/// function will return `Some(T)`.
-///
-/// The function guards against infinite recursion
-/// by keeping track of the non-atomic types it has already seen.
-///
-/// The `should_visit_lazy_type_attributes` parameter controls whether deferred type attributes
-/// (value of a type alias, attributes of a class-based protocol, bounds/constraints of a typevar)
-/// are visited or not.
-pub(super) fn find_over_type<'db, T>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    ty: Type<'db>,
-    should_visit_lazy_type_attributes: bool,
-    query: impl Fn(Type<'db>) -> Option<T>,
-) -> Option<T>
-where
-    T: Copy + PartialEq,
-{
-    let mode = if should_visit_lazy_type_attributes {
-        TypeSearchMode::IncludeLazyAttributes
-    } else {
-        TypeSearchMode::SkipLazyAttributes
-    };
-    any_over_type_impl(db, env, ty, mode, query)
-}
-
 #[cfg(test)]
 mod tests {
     use ruff_db::files::system_path_to_file;
