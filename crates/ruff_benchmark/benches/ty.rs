@@ -1047,27 +1047,6 @@ def lookup(key: Literal[{members}]) -> str | None:
     benchmark_micro_case(criterion, "ty_micro[narrow_literal_union_512]", &code);
 }
 
-/// Each match rules out the same two strings. Reuse the narrowed union across
-/// functions and avoid comparing `False` with every remaining string.
-fn benchmark_narrow_mixed_literal_union(criterion: &mut Criterion) {
-    let members = (0..256).map(|i| format!("'key{i}'")).join(", ");
-    let mut code = format!("from typing import Literal\n\nKey = Literal[False, {members}]\n");
-    for i in 0..128 {
-        writeln!(
-            code,
-            "
-def lookup_{i}(key: Key):
-    match key:
-        case 'key0' | 'key1':
-            return False
-        case other:
-            return other"
-        )
-        .unwrap();
-    }
-    benchmark_micro_case(criterion, "ty_micro[narrow_mixed_literal_union]", &code);
-}
-
 /// Iterating the tuple builds a union. If adding the literals discards the method
 /// index, each copy of the last method requires scanning all the preceding methods.
 fn benchmark_bound_method_union_with_literals(criterion: &mut Criterion) {
@@ -3259,14 +3238,15 @@ fn benchmark_literal_or_pattern_reachability(criterion: &mut Criterion) {
     );
 }
 
-/// Repeatedly match against the same literal union. The first alternative
-/// excludes `False` from `bool`, and the second removes a string.
+/// Each function repeats the same narrowing. When zero fails to match, `True`
+/// remains alongside the strings. The fallback expression excludes `None`.
 fn benchmark_repeated_literal_narrowing(criterion: &mut Criterion) {
     let members = (0..256).map(|i| format!("'key{i}'")).join(", ");
-    let mut code = format!("from typing import Literal\n\nKey = Literal[{members}]\n");
+    let mut matches = format!("from typing import Literal\n\nKey = Literal[{members}]\n");
+    let mut defaults = matches.clone();
     for i in 0..128 {
         writeln!(
-            code,
+            matches,
             "
 def lookup_{i}(key: bool | Key):
     match key:
@@ -3276,21 +3256,29 @@ def lookup_{i}(key: bool | Key):
             return other"
         )
         .unwrap();
+        writeln!(
+            defaults,
+            "
+def lookup_{i}(key: Key | None):
+    return key or 'key0'"
+        )
+        .unwrap();
     }
-    benchmark_micro_case(criterion, "ty_micro[narrow_mixed_literal_union]", &code);
+    benchmark_micro_case(criterion, "ty_micro[narrow_mixed_literal_union]", &matches);
+    benchmark_micro_case(criterion, "ty_micro[optional_literal_fallback]", &defaults);
 }
 
-/// Every literal alternative misses the fixed tags but can match the final
-/// `tuple[str, None]`. Each extra row and alternative adds more intersections
-/// that leave the tag unchanged.
+/// Each literal alternative misses every fixed tag but can match the final
+/// `tuple[str, None]`. Caching each failed comparison retains a quadratic
+/// number of pairs as the row count and the pattern grow together.
 fn benchmark_tuple_literal_pattern_fallthrough(criterion: &mut Criterion) {
-    const SIZE: usize = 64;
-    let rows = (0..SIZE)
-        .map(|i| format!("tuple[Literal[Common, 'tag{i}'], Literal[{i}]]"))
-        .join(", ");
-    let alternatives = (0..SIZE).map(|i| format!("'other{i}'")).join(" | ");
-    let code = format!(
-        "from typing import Literal, Union
+    for size in [32, 64] {
+        let rows = (0..size)
+            .map(|i| format!("tuple[Literal[Common, 'tag{i}'], Literal[{i}]]"))
+            .join(", ");
+        let alternatives = (0..size).map(|i| format!("'other{i}'")).join(" | ");
+        let code = format!(
+            "from typing import Literal, Union
 
 Common = Literal['a', 'b', 'c', 'd', 'e', 'f', 'g']
 Row = Union[{rows}, tuple[str, None]]
@@ -3302,12 +3290,13 @@ def lookup(row: Row):
         case rest:
             return rest
 "
-    );
-    benchmark_micro_case(
-        criterion,
-        "ty_micro[tuple_literal_pattern_fallthrough_64]",
-        &code,
-    );
+        );
+        benchmark_micro_case(
+            criterion,
+            &format!("ty_micro[tuple_literal_pattern_fallthrough_{size}]"),
+            &code,
+        );
+    }
 }
 
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/4893>.
@@ -3992,7 +3981,6 @@ criterion_group!(
     benchmark_integer_literal_arithmetic,
     benchmark_string_literal_union_comparison,
     benchmark_narrow_literal_union,
-    benchmark_narrow_mixed_literal_union,
     benchmark_bound_method_union_with_literals,
     benchmark_many_enum_members_2,
     benchmark_many_protocol_members_mismatch,
