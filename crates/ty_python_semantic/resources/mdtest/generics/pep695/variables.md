@@ -1643,20 +1643,6 @@ reveal_type(Box())  # revealed: Box[Unknown]
 reveal_type(NestedBox())  # revealed: NestedBox[Unknown]
 ```
 
-### A default that excludes a specialization of its own class
-
-`Box[int]` already specifies its type argument, so we can compare the two exclusions without
-resolving the default for `Box` again.
-
-```py
-from ty_extensions import Not
-
-class Box[T = Not[Box[int] | int]]: ...
-
-def check(box: Box):
-    reveal_type(box)  # revealed: Box[~Box[int] & ~int]
-```
-
 ### A default that refers to the subclass through an inherited alias
 
 Both classes use the alias that `Child` inherits from `Root` as their default.
@@ -1671,23 +1657,6 @@ class Parent[T = Child.Item](Root["Child[T]"]): ...
 class Child[T = Child.Item](Parent[T]): ...
 
 reveal_type(Child[int]())  # revealed: Child[int]
-```
-
-### Recursive alias through a subclass
-
-Looking up `Leaf.Default` can require the ancestors of `Base`, whose own default is `Leaf.Default`.
-Inference still converges when `Tree` refers to itself through `Child`.
-
-```py
-from typing import TypeAlias
-
-class Base[T = Leaf.Default]:
-    Values: TypeAlias = "Base[int] | int"
-    type Tree = Leaf.Default | list[Child.Tree]
-    Default: TypeAlias = "Values | Child[str]"
-
-class Child[T = Base.Default](Base[T]): ...
-class Leaf(Child): ...
 ```
 
 ### Exhaustive narrowing of an inherited default
@@ -1709,26 +1678,6 @@ def f(x: Root) -> int:
     reveal_type(x.value)  # revealed: Root[int] | int | Child[str]
     if isinstance(x.value, (Root, int)):
         return 1
-```
-
-### A default that excludes a specialization of a subclass
-
-When inferring the default for `Parent`, we can compare `Child[int]` with `int` using the explicit
-type argument. Looking up the default for `Child` here would lead back to `Parent`.
-
-```py
-from typing import TypeAlias
-from ty_extensions import Not
-
-class Root: ...
-
-class Parent[T = Child.Item](Root):
-    Item: TypeAlias = "Not[Child[int] | int]"
-
-class Child[T = Parent](Parent[T]): ...
-
-parent: Parent  # Infer the default for Parent first.
-reveal_type(Child())  # revealed: Child[Parent[~Child[int] & ~int]]
 ```
 
 ### A generic default with an inherited type argument

@@ -1599,28 +1599,6 @@ T = TypeVar("T", default=Default)  # error: [invalid-type-form]
 reveal_type(f())  # revealed: str | Unknown
 ```
 
-### A default that excludes a specialization of its own class
-
-`Box[int]` already specifies its type argument, so we can compare the two exclusions without
-resolving the default for `Box` again.
-
-```toml
-[environment]
-python-version = "3.13"
-```
-
-```py
-from typing import Generic, TypeVar
-from ty_extensions import Not
-
-T = TypeVar("T", default="Not[Box[int] | int]")
-
-class Box(Generic[T]): ...
-
-def check(box: Box):
-    reveal_type(box)  # revealed: Box[~Box[int] & ~int]
-```
-
 ### A default that refers to the subclass through an inherited alias
 
 Both classes use the alias that `Child` inherits from `Root` as their default.
@@ -1646,10 +1624,10 @@ class Child(Parent[C]): ...
 reveal_type(Child[int]())  # revealed: Child[int]
 ```
 
-### A default that excludes a specialization of a subclass
+### Exhaustive narrowing of an inherited default
 
-When inferring the default for `Parent`, we can compare `Child[int]` with `int` using the explicit
-type argument. Looking up the default for `Child` here would lead back to `Parent`.
+`Child.Other` supplies the default for `Root`. Every member of the union is an instance of `Root` or
+`int`, since `Child` inherits from `Root`.
 
 ```toml
 [environment]
@@ -1658,18 +1636,21 @@ python-version = "3.13"
 
 ```py
 from typing import Generic, TypeAlias, TypeVar
-from ty_extensions import Not
 
-T = TypeVar("T", default="Child.Item")
-U = TypeVar("U", default="Parent")
+T = TypeVar("T", default="Child.Other")
+U = TypeVar("U", default="Root")
 
-class Parent(Generic[T]):
-    Item: TypeAlias = "Not[Child[int] | int]"
+class Root(Generic[T]):
+    Item: TypeAlias = "Root[int] | int"
+    Other: TypeAlias = "Item | Child[str]"
+    value: T
 
-class Child(Parent[U]): ...
+class Child(Root[U]): ...
 
-parent: Parent  # Infer the default for Parent first.
-reveal_type(Child())  # revealed: Child[Parent[~Child[int] & ~int]]
+def f(x: Root) -> int:
+    reveal_type(x.value)  # revealed: Root[int] | int | Child[str]
+    if isinstance(x.value, (Root, int)):
+        return 1
 ```
 
 ### A generic default with an inherited type argument

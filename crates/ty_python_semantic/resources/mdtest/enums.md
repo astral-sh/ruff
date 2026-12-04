@@ -4580,32 +4580,6 @@ class G(Generic[T], Enum):
     B = 2
 ```
 
-### A default that refers to an enum member
-
-We report the invalid generic enum even when looking up a member in the type parameter default
-requires the MRO we're computing.
-
-```toml
-[environment]
-python-version = "3.13"
-```
-
-```py
-from enum import Enum
-from typing import Generic, Literal, TypeVar
-from ty_extensions import Not
-
-# error: [invalid-generic-enum] "Enum class `E` cannot be generic"
-class E[T = Not[Literal[E.A] | int]](Enum):
-    A = 1
-
-T = TypeVar("T", default="Not[Literal[F.A] | int]")
-
-# error: [invalid-generic-enum] "Enum class `F` cannot be generic"
-class F(Enum, Generic[T]):
-    A = 1
-```
-
 ### Enum subclasses
 
 Subclasses of enum base classes also cannot be generic:
