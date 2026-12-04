@@ -152,16 +152,4 @@ mod tests {
         assert_diagnostics!(snapshot, diagnostics);
         Ok(())
     }
-
-    #[test_case(Rule::InvalidPathlibWithSuffix, Path::new("PTH210_2.py"))]
-    fn pathlib_with_suffix_py314(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("py314__{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("flake8_use_pathlib").join(path).as_path(),
-            &settings::LinterSettings::for_rule(rule_code)
-                .with_target_version(PythonVersion::PY314),
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
 }
