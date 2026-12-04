@@ -2528,14 +2528,19 @@ fn benchmark_literal_match_fallthrough_guarded_any(criterion: &mut Criterion) {
 /// Each `elif` reads `value` with all preceding literals excluded. Storing a separate copy
 /// of those exclusions for each comparison takes quadratic space even when every branch returns.
 fn benchmark_str_equality_fallthrough(criterion: &mut Criterion) {
-    let mut code = String::from("def decode(value: str) -> int:\n");
-    for i in 0..512 {
-        let keyword = if i == 0 { "if" } else { "elif" };
-        writeln!(code, "    {keyword} value == 'S{i}': return {i}").ok();
-    }
-    code.push_str("    return -1\n");
+    for (name, parameter) in [
+        ("ty_micro[str_equality_fallthrough]", "value: str"),
+        ("ty_micro[unannotated_equality_fallthrough]", "value"),
+    ] {
+        let mut code = format!("def decode({parameter}) -> int:\n");
+        for i in 0..512 {
+            let keyword = if i == 0 { "if" } else { "elif" };
+            writeln!(code, "    {keyword} value == 'S{i}': return {i}").ok();
+        }
+        code.push_str("    return -1\n");
 
-    benchmark_micro_case(criterion, "ty_micro[str_equality_fallthrough]", &code);
+        benchmark_micro_case(criterion, name, &code);
+    }
 }
 
 /// Benchmarks guarded fallthrough through many equality checks.
