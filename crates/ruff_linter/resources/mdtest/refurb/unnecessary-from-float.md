@@ -831,3 +831,28 @@ help: Replace with `Decimal` constructor
 3 + _ = Decimal("nan")
   |
 ```
+
+## Escaped NaN sign
+
+An escaped minus sign is decoded before Ruff replaces the verbose NaN constructor.
+
+```py
+from decimal import Decimal
+
+# snapshot: unnecessary-from-float
+_ = Decimal.from_float(float("\x2dnan"))
+```
+
+```snapshot
+error[FURB164]: Verbose method `from_float` in `Decimal` construction
+ --> src/mdtest_snippet.py:4:5
+  |
+4 | _ = Decimal.from_float(float("\x2dnan"))
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `Decimal` constructor
+  |
+3 | # snapshot: unnecessary-from-float
+  - _ = Decimal.from_float(float("\x2dnan"))
+4 + _ = Decimal("nan")
+  |
+```
