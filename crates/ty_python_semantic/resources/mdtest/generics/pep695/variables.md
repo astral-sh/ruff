@@ -1673,6 +1673,50 @@ class Child[T = Child.Item](Parent[T]): ...
 reveal_type(Child[int]())  # revealed: Child[int]
 ```
 
+### Defaults that refer to each other through inherited aliases
+
+Resolving the default for a bare `B` should terminate even though `C` inherits from `B` and
+`Root.Item` refers back to itself through `C`.
+
+```py
+from typing import TypeAlias
+
+class Root[T]:
+    type Item = list[C.Item]
+    Next: TypeAlias = "A[int] | B[str]"
+
+class A[T = B.Item](Root[T]): ...
+class B[T = A.Next](A[T]): ...
+class C(B): ...
+
+x: B
+```
+
+### Exhaustive narrowing of a default inherited through several classes
+
+The default for `Parent` comes from the alias that `Child` inherits from `Root`. The two
+`isinstance` checks cover both members of that union, so every path returns an `int`.
+
+```py
+from typing import TypeAlias
+
+class Root[T]:
+    Item: TypeAlias = "Child[int] | int"
+    value: T
+
+class Mid0[T](Root[T]): ...
+class Mid1[T](Mid0[T]): ...
+class Parent[T = Child.Item](Mid1[T]): ...
+class Child[T = Parent](Parent[T]): ...
+
+def f(p: Parent) -> int:
+    reveal_type(p.value)  # revealed: Child[int] | int
+    if isinstance(p.value, int):
+        return p.value
+    if isinstance(p.value, Child):
+        return 0
+```
+
 ### A generic default with an inherited type argument
 
 A bare `Parent` defaults to `Child`, which takes its own default from `Root.Item`.
