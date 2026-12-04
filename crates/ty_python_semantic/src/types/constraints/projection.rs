@@ -4,8 +4,8 @@ use rustc_hash::FxHashSet;
 
 use super::{
     CandidateSearch, CandidateSolutions, CandidateTypeVarSolution, ConstraintSet,
-    ConstructionBudget, PathBoundSolution, ReportDiagnostics, SolutionLimits, Solutions,
-    TypeVarSolution, UnspecializedTypeVarPolicy,
+    ConstructionBudget, PathBoundSolution, ReportDiagnostics, SolutionCache, SolutionContext,
+    Solutions, TypeVarSolution, UnspecializedTypeVarPolicy,
 };
 use crate::types::typevar::TypeVarSet;
 use crate::types::{Type, TypeVarVariance};
@@ -172,15 +172,19 @@ impl<'db> ConstraintSet<'db, '_> {
         construction: &ConstructionBudget,
     ) -> Result<Solutions<'db>, ProjectionError> {
         let build = self.diagram()?.builder.with_budget(construction);
+        let cache = SolutionCache::default();
         self.try_solutions_with(
             db,
             env,
             inferable,
             SolutionBudget::default(),
             construction,
+            &cache,
             ReportDiagnostics::Yes,
             |_variance, path_bound| {
-                CandidateSolutions::try_solve_with_preference(db, env, build, path_bound, true)
+                CandidateSolutions::try_solve_with_preference(
+                    db, env, build, path_bound, true, &cache,
+                )
             },
         )
     }
@@ -216,6 +220,7 @@ impl<'db> ConstraintSet<'db, '_> {
             inferable,
             budget,
             &ConstructionBudget::Unlimited,
+            &SolutionCache::default(),
             report_diagnostics,
             |variance, bounds| Ok(choose(variance, bounds)),
         )
@@ -229,6 +234,7 @@ impl<'db> ConstraintSet<'db, '_> {
         inferable: TypeVarSet<'db>,
         budget: SolutionBudget,
         construction: &ConstructionBudget,
+        cache: &SolutionCache<'db>,
         report_diagnostics: ReportDiagnostics,
         choose: impl FnMut(
             TypeVarVariance,
@@ -242,7 +248,7 @@ impl<'db> ConstraintSet<'db, '_> {
                 env,
                 self,
                 inferable,
-                SolutionLimits::bounded(budget, construction),
+                SolutionContext::bounded(budget, construction, cache),
                 UnspecializedTypeVarPolicy::Ignore,
                 CandidateSearch::All(report_diagnostics),
             )
@@ -306,7 +312,11 @@ impl<'db> ConstraintSet<'db, '_> {
             env,
             self,
             inferable,
-            SolutionLimits::bounded(budget, &ConstructionBudget::Unlimited),
+            SolutionContext::bounded(
+                budget,
+                &ConstructionBudget::Unlimited,
+                &SolutionCache::default(),
+            ),
             UnspecializedTypeVarPolicy::Ignore,
             // The fold consumes only valid solutions and never exposes violations.
             CandidateSearch::All(ReportDiagnostics::No),

@@ -6365,15 +6365,13 @@ fn parameter_context_specialization<'db>(
     env: &ProgramEnvironment<'db>,
     generic_context: GenericContext<'db>,
     inference: Option<TypeVarInference<'db>>,
-    constraints: &ConstraintSetBuilder<'db>,
     return_context: Option<ReturnTypeContext<'db>>,
 ) -> ArgumentContextSpecialization<'db> {
     let mut return_type_solutions: FxHashMap<BoundTypeVarIdentity<'db>, Type<'db>> =
         FxHashMap::default();
     let return_bounds = return_context.map(|context| context.bounds(db, env, generic_context));
     if let Some(bounds) = return_bounds
-        && let Solutions::Constrained(solutions) =
-            bounds.solve_for_argument_context(db, env, constraints)
+        && let Solutions::Constrained(solutions) = bounds.solve_for_argument_context(db, env)
     {
         for solution in solutions.into_vec() {
             for binding in solution.solved_typevars {
@@ -7610,13 +7608,9 @@ impl<'db> CallInference<'_, 'db> {
                     self.inferable_typevars,
                 );
 
+                let preliminary_solver = CandidateSolutions::preliminary_solver(db, self.env);
                 let solutions = path_bounds.solve_with(|variance, path_bound| {
-                    let outcome = CandidateSolutions::preliminary_solve(
-                        db,
-                        self.env,
-                        constraints,
-                        path_bound,
-                    );
+                    let outcome = preliminary_solver(path_bound);
                     // Each path has already combined its lower and upper evidence; having both
                     // makes its variance invariant. Paths are alternatives, so invariant evidence
                     // on one path cannot justify selecting an upper-only preference on another.
@@ -9548,7 +9542,6 @@ impl<'db> Binding<'db> {
                         env,
                         generic,
                         specialized_overload.inference,
-                        constraints,
                         call_expression_tcx,
                     );
                     parameter_type =
@@ -9705,7 +9698,6 @@ impl<'db> Binding<'db> {
                         env,
                         generic_context,
                         self.inference,
-                        constraints,
                         call_expression_tcx,
                     )
                 })
@@ -9949,7 +9941,7 @@ impl<'db> Binding<'db> {
         let inference = restricted.infer(constraints).inference?;
         let valid = restricted.accepts_arguments(inference.merged_specialization(db));
         let initial = self
-            .argument_type_context_specialization(db, env, generic, None, constraints, tcx)
+            .argument_type_context_specialization(db, env, generic, None, tcx)
             .specialization;
         let specialization = inference.merged_specialization_with(db, |var, inferred| {
             if !ambiguous.contains(&var) {
@@ -9987,7 +9979,6 @@ impl<'db> Binding<'db> {
         env: &ProgramEnvironment<'db>,
         generic_context: GenericContext<'db>,
         inference: Option<TypeVarInference<'db>>,
-        constraints: &ConstraintSetBuilder<'db>,
         call_expression_tcx: TypeContext<'db>,
     ) -> Cow<'db, ArgumentContextSpecialization<'db>> {
         #[salsa::tracked(
@@ -10025,7 +10016,6 @@ impl<'db> Binding<'db> {
                 &ProgramEnvironment::from_program(program),
                 generic_context,
                 inference,
-                &ConstraintSetBuilder::new(),
                 return_context,
             ))
         }
@@ -10056,7 +10046,6 @@ impl<'db> Binding<'db> {
             env,
             generic_context,
             inference,
-            constraints,
             return_context,
         ))
     }
