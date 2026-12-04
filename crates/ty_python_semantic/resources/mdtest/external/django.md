@@ -1,6 +1,6 @@
 # Django
 
-Django support in ty currently relies on the stubs from [django-types]:
+Django support in ty currently relies on the stubs from [django-stubs]:
 
 ```toml
 [environment]
@@ -8,7 +8,7 @@ python-version = "3.13"
 python-platform = "linux"
 
 [project]
-dependencies = ["django-types==0.24.0"]
+dependencies = ["django-stubs @ git+https://github.com/typeddjango/django-stubs.git@e9ec76affbdef26850063f9983cffa682d92c24c"]
 ```
 
 ## Basic model
@@ -51,8 +51,7 @@ Attribute assignments are checked against the field's *input* type:
 book.title = "The Restaurant at the End of the Universe"
 book.pages = 208
 
-# TODO: django-types should allow ISO-formatted date strings as input.
-book.published = "1980-10-12"  # error: [invalid-assignment]
+book.published = "1980-10-12"
 
 book.pages = models.F("pages") + 1
 
@@ -155,16 +154,17 @@ def _(book: Book):
     reveal_type(book.pk)  # revealed: int
 
     book.pk = models.F("id")
-    book.pk = "invalid"  # error: [invalid-assignment]
+    book.pk = "42"
+    book.pk = book  # error: [invalid-assignment]
     book.id = object()  # error: [invalid-assignment]
 ```
 
-To save a copy of a model instance, Django lets you clear its automatic primary key.
+To save a copy of a model instance, Django lets you
+[clear its automatic primary key](https://github.com/astral-sh/ty/issues/4932).
 
 ```py
 def copy_book(book: Book):
-    # TODO: Allow clearing the automatic primary key. See https://github.com/astral-sh/ty/issues/4932
-    book.pk = None  # error: [invalid-assignment]
+    book.pk = None
     book._state.adding = True
     book.save()
 
@@ -172,9 +172,8 @@ def copy_book(book: Book):
     reveal_type(book.id)  # revealed: int
 
 def _(book: Book, key: int | None):
-    # TODO: Allow clearing the key through `id` and assigning an optional integer.
-    book.id = None  # error: [invalid-assignment]
-    book.pk = key  # error: [invalid-assignment]
+    book.id = None
+    book.pk = key
 ```
 
 A subclass inherits the primary key behavior of its parent.
@@ -682,4 +681,4 @@ def _(article: NewsArticle):
     static_assert(not has_member(Author, "id"))
 ```
 
-[django-types]: https://github.com/sbdchd/django-types
+[django-stubs]: https://github.com/typeddjango/django-stubs
