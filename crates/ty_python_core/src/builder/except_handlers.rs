@@ -1,7 +1,9 @@
 use std::debug_assert_matches;
 
 use crate::reachability_constraints::ScopedReachabilityConstraintId;
-use crate::use_def::{ExceptionCheckpointKey, FlowSnapshot, UseDefMapBuilder};
+use crate::use_def::{
+    ExceptionCheckpointKey, ExceptionCheckpoints, FlowSnapshot, UseDefMapBuilder,
+};
 
 use super::SemanticIndexBuilder;
 
@@ -12,18 +14,18 @@ pub(super) enum ExceptionHandlers {
     #[default]
     None,
     /// Handlers may catch the exception, but it can also propagate to an enclosing handler.
-    Propagating(Vec<FlowSnapshot>),
+    Propagating(ExceptionCheckpoints),
     /// A bare handler catches every exception and stops outward propagation.
-    CatchAll(Vec<FlowSnapshot>),
+    CatchAll(ExceptionCheckpoints),
 }
 
 impl ExceptionHandlers {
     pub(super) fn propagating() -> Self {
-        Self::Propagating(Vec::new())
+        Self::Propagating(ExceptionCheckpoints::default())
     }
 
     pub(super) fn catch_all() -> Self {
-        Self::CatchAll(Vec::new())
+        Self::CatchAll(ExceptionCheckpoints::default())
     }
 
     fn is_active(&self) -> bool {
@@ -88,7 +90,7 @@ impl ExceptionContextStackManager {
     ///
     /// Removing the context before its exit method runs prevents it from suppressing exceptions
     /// raised by its own exit method.
-    pub(super) fn finish_context_manager_context(&mut self) -> Vec<FlowSnapshot> {
+    pub(super) fn finish_context_manager_context(&mut self) -> ExceptionCheckpoints {
         let snapshots = self.take_exception_snapshots();
         let context = self.current_exception_context_stack().pop_context();
         debug_assert_matches!(context.kind, ExceptionContextKind::With);
@@ -107,7 +109,7 @@ impl ExceptionContextStackManager {
     /// snapshots recorded while visiting the `try` suite.
     ///
     /// Taking the snapshots deactivates the suite's handlers before their bodies are visited.
-    pub(super) fn end_try_suite(&mut self) -> Vec<FlowSnapshot> {
+    pub(super) fn end_try_suite(&mut self) -> ExceptionCheckpoints {
         self.take_exception_snapshots()
     }
 
@@ -122,7 +124,7 @@ impl ExceptionContextStackManager {
         for (scope_stack_index, exception_context_stack) in self.stacks.iter_mut().enumerate().rev()
         {
             let scope_id = builder.scope_stack[scope_stack_index].file_scope_id;
-            let use_def_map = &builder.use_def_maps[scope_id];
+            let use_def_map = &mut builder.use_def_maps[scope_id];
 
             // Each scope has an independent flow state, so an enclosing scope can still be
             // reachable while we analyze an unreachable nested scope.
@@ -205,7 +207,7 @@ impl ExceptionContextStackManager {
     }
 
     /// Takes the current context's snapshots and updates the number of active handlers.
-    fn take_exception_snapshots(&mut self) -> Vec<FlowSnapshot> {
+    fn take_exception_snapshots(&mut self) -> ExceptionCheckpoints {
         if let Some(snapshots) = self
             .current_exception_context_stack()
             .take_exception_snapshots()
@@ -213,7 +215,7 @@ impl ExceptionContextStackManager {
             self.active_handler_count -= 1;
             snapshots
         } else {
-            Vec::new()
+            ExceptionCheckpoints::default()
         }
     }
 
@@ -261,7 +263,7 @@ impl ExceptionContextStack {
     }
 
     /// Takes the innermost context's snapshots if it has active handlers, deactivating them.
-    fn take_exception_snapshots(&mut self) -> Option<Vec<FlowSnapshot>> {
+    fn take_exception_snapshots(&mut self) -> Option<ExceptionCheckpoints> {
         let context = self
             .0
             .last_mut()
@@ -283,10 +285,11 @@ impl ExceptionContextStack {
     /// constructed only if a handler has not already observed the current flow state.
     fn record_exception_checkpoint(
         &mut self,
-        use_def_map: &UseDefMapBuilder<'_>,
+        use_def_map: &mut UseDefMapBuilder<'_>,
         has_intervening_finally: &mut bool,
     ) -> bool {
         let checkpoint_key = use_def_map.exception_checkpoint_key();
+        let mut checkpoint = None;
 
         for context in self.0.iter_mut().rev() {
             if *has_intervening_finally && matches!(context.kind, ExceptionContextKind::With) {
@@ -298,7 +301,9 @@ impl ExceptionContextStack {
                 ExceptionHandlers::Propagating(snapshots)
                 | ExceptionHandlers::CatchAll(snapshots) => {
                     if context.last_checkpoint_key != Some(checkpoint_key) {
-                        snapshots.push(use_def_map.snapshot());
+                        let checkpoint =
+                            checkpoint.get_or_insert_with(|| use_def_map.take_checkpoint());
+                        snapshots.push(use_def_map, checkpoint);
                         context.last_checkpoint_key = Some(checkpoint_key);
                     }
                     if context.exception_handlers.is_catch_all() {

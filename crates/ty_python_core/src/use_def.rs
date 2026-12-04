@@ -246,10 +246,9 @@
 //! [`SemanticIndexBuilder`](crate::builder::SemanticIndexBuilder), e.g. where it
 //! visits a `StmtIf` node.
 
-use bitvec::slice::BitSlice;
 use hashbrown::hash_table::Entry;
 use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
-use std::ops::Index;
+use std::ops::{Index, IndexMut};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
@@ -288,10 +287,10 @@ use crate::{
 mod exception_checkpoint;
 mod place_state;
 
-pub(super) use exception_checkpoint::ExceptionCheckpointKey;
 use exception_checkpoint::{
-    CheckpointCoverage, ExceptionCheckpointSnapshot, ExceptionCheckpointState,
+    CheckpointChanges, ExceptionCheckpointSnapshot, ExceptionCheckpointState, MergePlaces,
 };
+pub(super) use exception_checkpoint::{ExceptionCheckpointKey, ExceptionCheckpoints};
 pub use place_state::LiveBinding;
 pub use place_state::ScopedDefinitionId;
 pub(super) use place_state::{FutureDefinitions, PreviousDefinitions};
@@ -2508,14 +2507,55 @@ impl PendingPlaceState {
     }
 }
 
-fn pending_place_state_mut<'a>(
-    place: ScopedPlaceId,
-    symbol_states: &'a mut IndexVec<ScopedSymbolId, PendingPlaceState>,
-    member_states: &'a mut IndexVec<ScopedMemberId, PendingPlaceState>,
-) -> &'a mut PendingPlaceState {
-    match place {
-        ScopedPlaceId::Symbol(symbol) => &mut symbol_states[symbol],
-        ScopedPlaceId::Member(member) => &mut member_states[member],
+/// While recording consecutive exception checkpoints on the same path, remember which
+/// places might have changed. Even reads can materialize pending constraints. A restore,
+/// merge or new path ends the sequence and takes the next checkpoint in full.
+#[derive(Debug)]
+struct CurrentPlaceStates {
+    symbols: IndexVec<ScopedSymbolId, PendingPlaceState>,
+    members: IndexVec<ScopedMemberId, PendingPlaceState>,
+    changes: Option<Box<CheckpointChanges>>,
+}
+
+impl CurrentPlaceStates {
+    fn get_mut(&mut self, place: ScopedPlaceId) -> Option<&mut PendingPlaceState> {
+        let place_count = self.symbols.len() + self.members.len();
+        let state = match place {
+            ScopedPlaceId::Symbol(symbol) => self.symbols.get_mut(symbol),
+            ScopedPlaceId::Member(member) => self.members.get_mut(member),
+        }?;
+        CheckpointChanges::touch(&mut self.changes, place, place_count);
+        Some(state)
+    }
+
+    fn push(&mut self, place: ScopedPlaceId, state: PendingPlaceState) {
+        let added = match place {
+            ScopedPlaceId::Symbol(_) => ScopedPlaceId::Symbol(self.symbols.push(state)),
+            ScopedPlaceId::Member(_) => ScopedPlaceId::Member(self.members.push(state)),
+        };
+        debug_assert_eq!(place, added);
+        CheckpointChanges::touch(
+            &mut self.changes,
+            place,
+            self.symbols.len() + self.members.len(),
+        );
+    }
+}
+
+impl Index<ScopedPlaceId> for CurrentPlaceStates {
+    type Output = PendingPlaceState;
+
+    fn index(&self, place: ScopedPlaceId) -> &Self::Output {
+        match place {
+            ScopedPlaceId::Symbol(symbol) => &self.symbols[symbol],
+            ScopedPlaceId::Member(member) => &self.members[member],
+        }
+    }
+}
+
+impl IndexMut<ScopedPlaceId> for CurrentPlaceStates {
+    fn index_mut(&mut self, place: ScopedPlaceId) -> &mut Self::Output {
+        self.get_mut(place).expect("place was added before use")
     }
 }
 
@@ -2652,16 +2692,23 @@ impl PendingReachability {
     fn merge_place_states<I: Idx>(
         &mut self,
         current_states: &mut IndexVec<I, PendingPlaceState>,
-        branch_states: IndexVec<I, PendingPlaceState>,
-        covered: Option<&BitSlice>,
+        mut places: MergePlaces<'_, I>,
         branch: PendingBranch,
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
     ) {
         let mut last_singleton_merge = None;
-        let mut branch_states = branch_states.into_iter();
-        for (index, current) in current_states.iter_mut().enumerate() {
-            let incoming = branch_states.next();
+        let mut next = 0;
+        while next < current_states.len() {
+            // Either arena can fill during this merge. From that place onward we
+            // must resume the full merge, even for otherwise covered checkpoints.
+            let can_use_coverage =
+                !reachability_constraints.is_saturated() && !narrowing_constraints.is_saturated();
+            let Some((index, incoming, covered)) = places.next_place(next, can_use_coverage) else {
+                break;
+            };
+            let current = &mut current_states[I::new(index)];
+            next = index + 1;
 
             // Both paths lead to the same place. Its pending gates now
             // include the joined branch, so its state can remain shared.
@@ -2673,13 +2720,7 @@ impl PendingReachability {
             }
 
             // An earlier checkpoint already contributed this place to the union.
-            // Place tables only grow, so a place beyond the incoming mask was
-            // undefined at both checkpoints and is also covered.
-            if let Some(covered) = covered
-                && covered.get(index).is_none_or(|bit| *bit)
-                && !reachability_constraints.is_saturated()
-                && !narrowing_constraints.is_saturated()
-            {
+            if covered {
                 // Keep the destination's pending constraints before resuming at the join.
                 self.materialize_ref(
                     current,
@@ -2827,9 +2868,7 @@ pub(super) struct UseDefMapBuilder<'db> {
         FxHashMap<Definition<'db>, DefinitionsAtDefinition<Bindings, Declarations>>,
 
     /// Currently live bindings and declarations for each place.
-    symbol_states: IndexVec<ScopedSymbolId, PendingPlaceState>,
-
-    member_states: IndexVec<ScopedMemberId, PendingPlaceState>,
+    places: CurrentPlaceStates,
 
     /// Reachability constraints that apply to every currently live place are recorded here and
     /// folded into individual place states only when that place is observed or changed.
@@ -2876,8 +2915,11 @@ impl<'db> UseDefMapBuilder<'db> {
             if_chain_start: None,
             if_chain_start_by_use: Vec::new(),
             definitions_by_definition: FxHashMap::default(),
-            symbol_states: IndexVec::new(),
-            member_states: IndexVec::new(),
+            places: CurrentPlaceStates {
+                symbols: IndexVec::new(),
+                members: IndexVec::new(),
+                changes: None,
+            },
             pending_reachability: PendingReachability::default(),
             reachable_member_definitions: IndexVec::new(),
             reachable_symbol_definitions: IndexVec::new(),
@@ -2913,7 +2955,7 @@ impl<'db> UseDefMapBuilder<'db> {
     /// Remove nested writes from the final class namespace while preserving snapshots of reads.
     pub(super) fn remove_nested_class_bindings(&mut self, symbol: ScopedSymbolId) {
         debug_assert!(self.is_class_scope);
-        Rc::make_mut(&mut self.symbol_states[symbol].state).retain_bindings(|id| {
+        Rc::make_mut(&mut self.places[symbol.into()].state).retain_bindings(|id| {
             self.all_definitions[id].binding_kind() != BindingKind::NestedBindings
         });
     }
@@ -2925,24 +2967,21 @@ impl<'db> UseDefMapBuilder<'db> {
     pub(super) fn add_place(&mut self, place: ScopedPlaceId) {
         // Earlier snapshots restore new places as undefined. The first definition
         // changes the bindings visible to an exception handler.
+        self.places.push(
+            place,
+            PendingPlaceState::new(
+                PlaceState::undefined(self.reachability),
+                self.pending_reachability.current,
+            ),
+        );
         match place {
             ScopedPlaceId::Symbol(symbol) => {
-                let new_place = self.symbol_states.push(PendingPlaceState::new(
-                    PlaceState::undefined(self.reachability),
-                    self.pending_reachability.current,
-                ));
-                debug_assert_eq!(symbol, new_place);
                 let new_place = self
                     .reachable_symbol_definitions
                     .push(ReachableDefinitions::new(self.reachability));
                 debug_assert_eq!(symbol, new_place);
             }
             ScopedPlaceId::Member(member) => {
-                let new_place = self.member_states.push(PendingPlaceState::new(
-                    PlaceState::undefined(self.reachability),
-                    self.pending_reachability.current,
-                ));
-                debug_assert_eq!(member, new_place);
                 let new_place = self
                     .reachable_member_definitions
                     .push(ReachableDefinitions::new(self.reachability));
@@ -2976,8 +3015,7 @@ impl<'db> UseDefMapBuilder<'db> {
     ) {
         let pending = self.pending_reachability.current;
         let def_id = self.push_definition(DefinitionEntry::Unused(binding, kind));
-        let place_state =
-            pending_place_state_mut(place, &mut self.symbol_states, &mut self.member_states);
+        let place_state = &mut self.places[place];
         let place_state = self.pending_reachability.materialize(
             place_state,
             pending,
@@ -3126,8 +3164,7 @@ impl<'db> UseDefMapBuilder<'db> {
 
         let constraint = self.narrowing_constraints.add_atom(predicate);
         let pending = self.pending_reachability.current;
-        let state =
-            pending_place_state_mut(place, &mut self.symbol_states, &mut self.member_states);
+        let state = &mut self.places[place];
         let state = self.pending_reachability.materialize(
             state,
             pending,
@@ -3158,8 +3195,7 @@ impl<'db> UseDefMapBuilder<'db> {
 
         let constraint = self.narrowing_constraints.add_atom(predicate);
         let pending = self.pending_reachability.current;
-        let state =
-            pending_place_state_mut(place, &mut self.symbol_states, &mut self.member_states);
+        let state = &mut self.places[place];
         let state = self.pending_reachability.materialize(
             state,
             pending,
@@ -3205,36 +3241,15 @@ impl<'db> UseDefMapBuilder<'db> {
             clippy::iter_over_hash_type,
             reason = "the same constraint is recorded independently for each place"
         )]
-        for place in places {
-            match place {
-                ScopedPlaceId::Symbol(symbol_id) => {
-                    if let Some(state) = self.symbol_states.get_mut(*symbol_id) {
-                        let state = self.pending_reachability.materialize(
-                            state,
-                            pending,
-                            &mut self.narrowing_constraints,
-                            &mut self.reachability_constraints,
-                        );
-                        state.record_narrowing_constraint(
-                            &mut self.narrowing_constraints,
-                            constraint,
-                        );
-                    }
-                }
-                ScopedPlaceId::Member(member_id) => {
-                    if let Some(state) = self.member_states.get_mut(*member_id) {
-                        let state = self.pending_reachability.materialize(
-                            state,
-                            pending,
-                            &mut self.narrowing_constraints,
-                            &mut self.reachability_constraints,
-                        );
-                        state.record_narrowing_constraint(
-                            &mut self.narrowing_constraints,
-                            constraint,
-                        );
-                    }
-                }
+        for &place in places {
+            if let Some(state) = self.places.get_mut(place) {
+                let state = self.pending_reachability.materialize(
+                    state,
+                    pending,
+                    &mut self.narrowing_constraints,
+                    &mut self.reachability_constraints,
+                );
+                state.record_narrowing_constraint(&mut self.narrowing_constraints, constraint);
             }
         }
     }
@@ -3254,7 +3269,7 @@ impl<'db> UseDefMapBuilder<'db> {
         let symbol_state = self
             .pending_reachability
             .materialize_ref(
-                &mut self.symbol_states[symbol],
+                &mut self.places[symbol.into()],
                 pending,
                 &mut self.narrowing_constraints,
                 &mut self.reachability_constraints,
@@ -3263,7 +3278,7 @@ impl<'db> UseDefMapBuilder<'db> {
         let mut associated_member_states = FxHashMap::default();
         for &member_id in associated_member_ids {
             let state = self.pending_reachability.materialize_ref(
-                &mut self.member_states[member_id],
+                &mut self.places[member_id.into()],
                 pending,
                 &mut self.narrowing_constraints,
                 &mut self.reachability_constraints,
@@ -3318,7 +3333,7 @@ impl<'db> UseDefMapBuilder<'db> {
         let pending = self.pending_reachability.current;
 
         let symbol_state = self.pending_reachability.materialize(
-            &mut self.symbol_states[symbol],
+            &mut self.places[symbol.into()],
             pending,
             &mut self.narrowing_constraints,
             &mut self.reachability_constraints,
@@ -3347,7 +3362,7 @@ impl<'db> UseDefMapBuilder<'db> {
         )]
         for (member_id, pre_definition_member_state) in pre_definition.associated_member_states {
             let member_state = self.pending_reachability.materialize(
-                &mut self.member_states[member_id],
+                &mut self.places[member_id.into()],
                 pending,
                 &mut self.narrowing_constraints,
                 &mut self.reachability_constraints,
@@ -3421,6 +3436,7 @@ impl<'db> UseDefMapBuilder<'db> {
         reachability_constraint: ScopedReachabilityConstraintId,
         narrowing_constraint: ScopedNarrowingConstraint,
     ) {
+        self.places.changes = None;
         let previous_scope_reachability = self.reachability;
         self.reachability = self
             .reachability_constraints
@@ -3440,8 +3456,7 @@ impl<'db> UseDefMapBuilder<'db> {
         let def_id =
             self.push_definition(DefinitionEntry::Unused(declaration, BindingKind::Default));
         let pending = self.pending_reachability.current;
-        let place_state =
-            pending_place_state_mut(place, &mut self.symbol_states, &mut self.member_states);
+        let place_state = &mut self.places[place];
         let place_state = self.pending_reachability.materialize(
             place_state,
             pending,
@@ -3493,8 +3508,7 @@ impl<'db> UseDefMapBuilder<'db> {
         };
         let def_id = self.push_definition(entry);
         let pending = self.pending_reachability.current;
-        let place_state =
-            pending_place_state_mut(place, &mut self.symbol_states, &mut self.member_states);
+        let place_state = &mut self.places[place];
         let place_state = self.pending_reachability.materialize(
             place_state,
             pending,
@@ -3537,8 +3551,7 @@ impl<'db> UseDefMapBuilder<'db> {
     pub(super) fn delete_binding(&mut self, place: ScopedPlaceId) {
         let def_id = self.push_definition(DefinitionEntry::Deleted);
         let pending = self.pending_reachability.current;
-        let place_state =
-            pending_place_state_mut(place, &mut self.symbol_states, &mut self.member_states);
+        let place_state = &mut self.places[place];
         let place_state = self.pending_reachability.materialize(
             place_state,
             pending,
@@ -3582,8 +3595,7 @@ impl<'db> UseDefMapBuilder<'db> {
         }
 
         let pending = self.pending_reachability.current;
-        let place_state =
-            pending_place_state_mut(place, &mut self.symbol_states, &mut self.member_states);
+        let place_state = &mut self.places[place];
         let place_state = self.pending_reachability.materialize_ref_at_use(
             place_state,
             pending,
@@ -3606,8 +3618,7 @@ impl<'db> UseDefMapBuilder<'db> {
         let use_id = self.bindings_by_use.next_index();
         let pending = self.pending_reachability.current;
         for place in places {
-            let place_state =
-                pending_place_state_mut(place, &mut self.symbol_states, &mut self.member_states);
+            let place_state = &mut self.places[place];
             let place_state = self.pending_reachability.materialize_ref_at_use(
                 place_state,
                 pending,
@@ -3642,7 +3653,7 @@ impl<'db> UseDefMapBuilder<'db> {
         &self,
         symbol: ScopedSymbolId,
     ) -> impl Iterator<Item = ScopedDefinitionId> + '_ {
-        self.symbol_states[symbol]
+        self.places.symbols[symbol]
             .state
             .bindings()
             .iter()
@@ -3724,11 +3735,7 @@ impl<'db> UseDefMapBuilder<'db> {
         snapshot_symbol_bindings: bool,
     ) -> ScopedEnclosingSnapshotId {
         let pending = self.pending_reachability.current;
-        let place_state = pending_place_state_mut(
-            enclosing_place,
-            &mut self.symbol_states,
-            &mut self.member_states,
-        );
+        let place_state = &mut self.places[enclosing_place];
         let bindings = self
             .pending_reachability
             .materialize_ref(
@@ -3774,7 +3781,7 @@ impl<'db> UseDefMapBuilder<'db> {
         let new_bindings = self
             .pending_reachability
             .materialize_ref(
-                &mut self.symbol_states[enclosing_symbol],
+                &mut self.places[enclosing_symbol.into()],
                 pending,
                 &mut self.narrowing_constraints,
                 &mut self.reachability_constraints,
@@ -3814,8 +3821,8 @@ impl<'db> UseDefMapBuilder<'db> {
     /// Take a snapshot of the current visible-places state.
     pub(super) fn snapshot(&self) -> FlowSnapshot {
         FlowSnapshot {
-            symbol_states: self.symbol_states.clone(),
-            member_states: self.member_states.clone(),
+            symbol_states: self.places.symbols.clone(),
+            member_states: self.places.members.clone(),
             reachability: self.reachability,
             checkpoint_flow: self.checkpoint_flow,
             checkpoint_state: self.checkpoint_state.snapshot(),
@@ -3828,10 +3835,7 @@ impl<'db> UseDefMapBuilder<'db> {
         &self,
         place: ScopedPlaceId,
     ) -> impl Iterator<Item = ScopedDefinitionId> + '_ {
-        let pending = match place {
-            ScopedPlaceId::Symbol(symbol) => &self.symbol_states[symbol],
-            ScopedPlaceId::Member(member) => &self.member_states[member],
-        };
+        let pending = &self.places[place];
         pending.state.bindings().iter().map(LiveBinding::binding)
     }
 
@@ -3841,8 +3845,7 @@ impl<'db> UseDefMapBuilder<'db> {
         place: ScopedPlaceId,
     ) -> impl Iterator<Item = LiveBinding> + '_ {
         let pending = self.pending_reachability.current;
-        let place_state =
-            pending_place_state_mut(place, &mut self.symbol_states, &mut self.member_states);
+        let place_state = &mut self.places[place];
         let bindings = self
             .pending_reachability
             .materialize_ref(
@@ -3861,14 +3864,15 @@ impl<'db> UseDefMapBuilder<'db> {
         // We never remove places from `place_states` (it's an IndexVec, and the place
         // IDs must line up), so the current number of known places must always be equal to or
         // greater than the number of known places in a previously-taken snapshot.
-        let num_symbols = self.symbol_states.len();
-        let num_members = self.member_states.len();
+        self.places.changes = None;
+        let num_symbols = self.places.symbols.len();
+        let num_members = self.places.members.len();
         debug_assert!(num_symbols >= snapshot.symbol_states.len());
 
         // Restore the current visible-definitions state to the given snapshot.
         let previous = FlowSnapshot {
-            symbol_states: std::mem::replace(&mut self.symbol_states, snapshot.symbol_states),
-            member_states: std::mem::replace(&mut self.member_states, snapshot.member_states),
+            symbol_states: std::mem::replace(&mut self.places.symbols, snapshot.symbol_states),
+            member_states: std::mem::replace(&mut self.places.members, snapshot.member_states),
             reachability: self.reachability,
             checkpoint_flow: self.checkpoint_flow,
             checkpoint_state: self.checkpoint_state.snapshot(),
@@ -3883,63 +3887,21 @@ impl<'db> UseDefMapBuilder<'db> {
         // If the snapshot we are restoring is missing some places we've recorded since, we need
         // to fill them in so the place IDs continue to line up. Since they don't exist in the
         // snapshot, the correct state to fill them in with is "undefined".
-        if self.symbol_states.len() != num_symbols || self.member_states.len() != num_members {
+        if self.places.symbols.len() != num_symbols || self.places.members.len() != num_members {
             let undefined = PendingPlaceState::new(
                 PlaceState::undefined(self.reachability),
                 self.pending_reachability.current,
             );
-            self.symbol_states.resize(num_symbols, undefined.clone());
-            self.member_states.resize(num_members, undefined);
+            self.places.symbols.resize(num_symbols, undefined.clone());
+            self.places.members.resize(num_members, undefined);
         }
         previous
-    }
-
-    /// Enters the exceptional path and returns the normal exit of the `try` or `with` suite.
-    /// With no checkpoints, leaves the current state unchanged and returns `None`.
-    pub(super) fn merge_exception_checkpoints(
-        &mut self,
-        snapshots: Vec<FlowSnapshot>,
-    ) -> Option<FlowSnapshot> {
-        let mut snapshots = snapshots.into_iter();
-        let first = snapshots.next()?;
-        let rest = snapshots.as_slice();
-
-        // Once either arena fills, no later merge can use coverage. An arena can
-        // also fill during a merge, so we recheck saturation for each place.
-        if rest.is_empty()
-            || self.has_finally_terminal_predicate
-            || self.reachability_constraints.is_saturated()
-            || self.narrowing_constraints.is_saturated()
-        {
-            let normal_exit = self.restore(first);
-            for snapshot in snapshots {
-                self.merge(snapshot);
-            }
-            return Some(normal_exit);
-        }
-
-        // Compare the original snapshots before consuming them in source order.
-        // Keeping only the masks lets the merges take ownership of the place states.
-        let coverage = self.pending_reachability.checkpoint_coverage(&first, rest);
-        let normal_exit = self.restore(first);
-        for (snapshot, covered) in snapshots.zip(coverage) {
-            self.merge_with_coverage(snapshot, covered.as_ref());
-        }
-        Some(normal_exit)
     }
 
     /// Merge the given snapshot into the current state, reflecting that we might have taken either
     /// path to get here. The new state for each place should include definitions from both the
     /// prior state and the snapshot.
     pub(super) fn merge(&mut self, snapshot: FlowSnapshot) {
-        self.merge_with_coverage(snapshot, None);
-    }
-
-    fn merge_with_coverage(
-        &mut self,
-        snapshot: FlowSnapshot,
-        covered: Option<&CheckpointCoverage>,
-    ) {
         // As an optimization, if we know statically that either of the snapshots is always
         // unreachable, we can leave it out of the merged result entirely. Note that we cannot
         // perform any type inference at this point, so this is largely limited to unreachability
@@ -3955,35 +3917,60 @@ impl<'db> UseDefMapBuilder<'db> {
             return;
         }
 
+        let branch = self.start_merge(&snapshot);
+        self.finish_merge(
+            branch,
+            snapshot.checkpoint_flow,
+            MergePlaces::Branch(snapshot.symbol_states.into_iter()),
+            MergePlaces::Branch(snapshot.member_states.into_iter()),
+        );
+    }
+
+    /// Prepare a join of two reachable paths. Exception checkpoints are only
+    /// recorded on reachable paths, so they can use this directly.
+    fn start_merge(&mut self, snapshot: &FlowSnapshot) -> PendingBranch {
+        debug_assert!(!snapshot.is_always_unreachable());
+        debug_assert_ne!(
+            self.reachability,
+            ScopedReachabilityConstraintId::ALWAYS_FALSE
+        );
+        self.places.changes = None;
         self.checkpoint_state.merge(snapshot.checkpoint_state);
 
         // We never remove places from `place_states` (it's an IndexVec, and the place
         // IDs must line up), so the current number of known places must always be equal to or
         // greater than the number of known places in a previously-taken snapshot.
-        debug_assert!(self.symbol_states.len() >= snapshot.symbol_states.len());
-        debug_assert!(self.member_states.len() >= snapshot.member_states.len());
+        debug_assert!(self.places.symbols.len() >= snapshot.symbol_states.len());
+        debug_assert!(self.places.members.len() >= snapshot.member_states.len());
 
         self.reachability = self
             .reachability_constraints
             .add_or_constraint(self.reachability, snapshot.reachability);
-        let branch = self.pending_reachability.branch_to_merge(
-            &snapshot,
+        self.pending_reachability.branch_to_merge(
+            snapshot,
             self.reachability,
             &mut self.narrowing_constraints,
-        );
+        )
+    }
+
+    fn finish_merge(
+        &mut self,
+        branch: PendingBranch,
+        checkpoint_flow: ScopedReachabilityConstraintId,
+        symbols: MergePlaces<'_, ScopedSymbolId>,
+        members: MergePlaces<'_, ScopedMemberId>,
+    ) {
         self.pending_reachability.merge_place_states(
-            &mut self.symbol_states,
-            snapshot.symbol_states,
-            covered.map(|coverage| coverage.symbols.as_bitslice()),
+            &mut self.places.symbols,
+            symbols,
             branch,
             &mut self.narrowing_constraints,
             &mut self.reachability_constraints,
         );
-        if !self.member_states.is_empty() {
+        if !self.places.members.is_empty() {
             self.pending_reachability.merge_place_states(
-                &mut self.member_states,
-                snapshot.member_states,
-                covered.map(|coverage| coverage.members.as_bitslice()),
+                &mut self.places.members,
+                members,
                 branch,
                 &mut self.narrowing_constraints,
                 &mut self.reachability_constraints,
@@ -3993,7 +3980,7 @@ impl<'db> UseDefMapBuilder<'db> {
         self.pending_reachability.current = branch.joined;
         self.checkpoint_flow = self
             .reachability_constraints
-            .add_or_constraint(self.checkpoint_flow, snapshot.checkpoint_flow);
+            .add_or_constraint(self.checkpoint_flow, checkpoint_flow);
     }
 
     /// Records deferred stub parameters in definition order so duplicate names retain
@@ -4006,7 +3993,7 @@ impl<'db> UseDefMapBuilder<'db> {
         } in parameters
         {
             let place = symbol.into();
-            if symbol == self.symbol_states.next_index() {
+            if symbol == self.places.symbols.next_index() {
                 self.add_place(place);
             }
             if annotated {
@@ -4032,9 +4019,10 @@ impl<'db> UseDefMapBuilder<'db> {
         let reachability = ScopeReachability::new(self.range_reachability, self.reachability);
         let pending = self.pending_reachability.current;
         for state in self
-            .symbol_states
+            .places
+            .symbols
             .iter_mut()
-            .chain(self.member_states.iter_mut())
+            .chain(self.places.members.iter_mut())
         {
             // End-of-scope lookups see the same gates as a read after the last merge.
             self.pending_reachability.materialize_ref_at_use(
@@ -4045,8 +4033,8 @@ impl<'db> UseDefMapBuilder<'db> {
             );
         }
 
-        let place_state_count = self.symbol_states.len()
-            + self.member_states.len()
+        let place_state_count = self.places.symbols.len()
+            + self.places.members.len()
             + self.reachable_symbol_definitions.len()
             + self.reachable_member_definitions.len();
         let definitions_with_declarations_count = self
@@ -4062,7 +4050,7 @@ impl<'db> UseDefMapBuilder<'db> {
         let interned_declarations_capacity =
             definitions_with_declarations_count + place_state_count;
         let interned_ids_by_declarations_capacity =
-            definitions_with_declarations_count + self.member_states.len();
+            definitions_with_declarations_count + self.places.members.len();
         let mut place_state_interner = PlaceStateInterner::with_capacity(
             interned_bindings_capacity,
             interned_ids_by_declarations_capacity,
@@ -4087,7 +4075,8 @@ impl<'db> UseDefMapBuilder<'db> {
                 .collect(),
         );
         let end_of_scope_symbols = self
-            .symbol_states
+            .places
+            .symbols
             .into_iter()
             .map(|pending| {
                 place_state_interner
@@ -4095,7 +4084,8 @@ impl<'db> UseDefMapBuilder<'db> {
             })
             .collect();
         let end_of_scope_members = self
-            .member_states
+            .places
+            .members
             .into_iter()
             .map(|pending| {
                 place_state_interner
