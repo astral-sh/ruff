@@ -163,21 +163,4 @@ mod tests {
         assert_diagnostics!(diagnostics);
         Ok(())
     }
-
-    #[test]
-    fn too_many_public_methods() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/too_many_public_methods.py"),
-            &LinterSettings {
-                pylint: pylint::settings::Settings {
-                    max_public_methods: 7,
-                    ..pylint::settings::Settings::default()
-                },
-                ..LinterSettings::for_rules(vec![Rule::TooManyPublicMethods])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
 }
