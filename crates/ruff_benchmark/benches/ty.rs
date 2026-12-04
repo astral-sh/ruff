@@ -2352,6 +2352,16 @@ fn literal_match_fallthrough_code(guarded_any: bool) -> String {
     code
 }
 
+fn str_equality_fallthrough_code(parameter: &str) -> String {
+    let mut code = format!("def decode({parameter}) -> int:\n");
+    for i in 0..512 {
+        let keyword = if i == 0 { "if" } else { "elif" };
+        writeln!(code, "    {keyword} value == 'S{i}': return {i}").unwrap();
+    }
+    code.push_str("    return -1\n");
+    code
+}
+
 fn literal_equality_fallthrough_code() -> String {
     let mut code = literal_fallthrough_prelude(true);
     code.push_str(
@@ -2528,19 +2538,20 @@ fn benchmark_literal_match_fallthrough_guarded_any(criterion: &mut Criterion) {
 /// Each `elif` reads `value` with all preceding literals excluded. Storing a separate copy
 /// of those exclusions for each comparison takes quadratic space even when every branch returns.
 fn benchmark_str_equality_fallthrough(criterion: &mut Criterion) {
-    for (name, parameter) in [
-        ("ty_micro[str_equality_fallthrough]", "value: str"),
-        ("ty_micro[unannotated_equality_fallthrough]", "value"),
-    ] {
-        let mut code = format!("def decode({parameter}) -> int:\n");
-        for i in 0..512 {
-            let keyword = if i == 0 { "if" } else { "elif" };
-            writeln!(code, "    {keyword} value == 'S{i}': return {i}").ok();
-        }
-        code.push_str("    return -1\n");
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[str_equality_fallthrough]",
+        &str_equality_fallthrough_code("value: str"),
+    );
+}
 
-        benchmark_micro_case(criterion, name, &code);
-    }
+/// With an unannotated argument, ty simplifies each exclusion against `Unknown`.
+fn benchmark_unannotated_equality_fallthrough(criterion: &mut Criterion) {
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[unannotated_equality_fallthrough]",
+        &str_equality_fallthrough_code("value"),
+    );
 }
 
 /// Benchmarks guarded fallthrough through many equality checks.
@@ -3449,6 +3460,7 @@ criterion_group!(
     benchmark_returning_elif_clauses,
     benchmark_literal_match_fallthrough_guarded_any,
     benchmark_str_equality_fallthrough,
+    benchmark_unannotated_equality_fallthrough,
     benchmark_literal_equality_fallthrough_guarded_any,
     benchmark_enum_union_equality,
     benchmark_disjoint_membership_exclusions,
