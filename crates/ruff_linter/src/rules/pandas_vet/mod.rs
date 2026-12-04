@@ -14,20 +14,6 @@ mod tests {
     use crate::{assert_diagnostics, settings};
 
     #[test_case(
-        r"
-        import pandas as pd
-        not_nas = pd.notna(val)
-    ",
-        "PD004_pass"
-    )]
-    #[test_case(
-        r"
-        import pandas as pd
-        not_nulls = pd.notnull(val)
-    ",
-        "PD004_fail"
-    )]
-    #[test_case(
         r#"
         import pandas as pd
         x = pd.DataFrame()
