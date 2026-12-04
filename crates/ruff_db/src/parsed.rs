@@ -8,7 +8,7 @@ use ruff_python_ast::{
     PythonVersion, StringLiteral,
 };
 use ruff_python_parser::{
-    ParseError, ParseErrorType, ParseOptions, Parsed, parse_cells_unchecked,
+    Mode, ParseError, ParseErrorType, ParseOptions, Parsed, parse_cells_unchecked,
     parse_string_annotation, parse_unchecked,
 };
 
@@ -54,16 +54,15 @@ fn parsed_module_impl(db: &dyn Db, file: File, target_version: PythonVersion) ->
     } else {
         source_text(db, file)
     };
-    let ty = file.source_type(db);
-
-    let options = ParseOptions::from(ty).with_target_version(target_version);
 
     // Notebooks parse each cell as an independent module so a syntax error confined to one cell is
     // surfaced instead of being masked by a later cell's content. Regular files take the existing
     // single-parse path.
     if let Some(notebook) = source.as_notebook() {
+        let options = ParseOptions::from(Mode::Ipython).with_target_version(target_version);
         parse_cells_unchecked(&source, notebook.cell_offsets().content_ranges(), &options)
     } else {
+        let options = ParseOptions::from(file.source_type(db)).with_target_version(target_version);
         parse_unchecked(&source, options)
             .try_into_module()
             .expect("PySourceType always parses into a module")
