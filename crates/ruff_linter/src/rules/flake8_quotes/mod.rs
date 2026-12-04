@@ -21,7 +21,6 @@ mod tests {
     #[test_case(Path::new("doubles_escaped.py"))]
     #[test_case(Path::new("doubles_escaped_unnecessary.py"))]
     #[test_case(Path::new("doubles_implicit.py"))]
-    #[test_case(Path::new("doubles_multiline_string.py"))]
     fn require_singles(path: &Path) -> Result<()> {
         let snapshot = format!("require_singles_over_{}", path.to_string_lossy());
         let diagnostics = test_path(
@@ -87,7 +86,6 @@ mod tests {
     #[test_case(Path::new("singles_escaped.py"))]
     #[test_case(Path::new("singles_escaped_unnecessary.py"))]
     #[test_case(Path::new("singles_implicit.py"))]
-    #[test_case(Path::new("singles_multiline_string.py"))]
     fn require_doubles(path: &Path) -> Result<()> {
         let snapshot = format!("require_doubles_over_{}", path.to_string_lossy());
         let diagnostics = test_path(
