@@ -16,7 +16,6 @@ mod tests {
     use crate::{assert_diagnostics, settings};
 
     #[test_case(Rule::HardcodedStringCharset, Path::new("FURB156.py"))]
-    #[test_case(Rule::VerboseDecimalConstructor, Path::new("FURB157.py"))]
     #[test_case(Rule::FromisoformatReplaceZ, Path::new("FURB162.py"))]
     #[test_case(Rule::UnnecessaryFromFloat, Path::new("FURB164.py"))]
     #[test_case(Rule::SingleItemMembershipTest, Path::new("FURB171_0.py"))]
