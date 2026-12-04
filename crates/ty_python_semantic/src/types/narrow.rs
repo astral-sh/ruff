@@ -1234,15 +1234,11 @@ impl<'db> ConditionalSplit<'db> {
             return None;
         }
         let satisfies = |ty: Type<'db>| ty.is_subtype_of(db, env, self.condition);
-        if elements
+        // Stop counting as soon as the number of qualifying alternatives exceeds the limit.
+        elements
             .iter()
-            .copied()
-            .filter(|&ty| satisfies(ty))
-            .nth(MAX_ALTERNATIVES_TO_SPLIT)
-            .is_none()
-        {
-            return None;
-        }
+            .filter(|&&ty| satisfies(ty))
+            .nth(MAX_ALTERNATIVES_TO_SPLIT)?;
 
         // The tested path can include exclusions from before the split. It
         // only needs to cover the part of the subject that cannot bypass it.
