@@ -4,9 +4,7 @@ use camino::Utf8Path;
 pub use mdtest::RunOptions;
 use mdtest::matcher::{self, Failure};
 use mdtest::parser::{self};
-use mdtest::{
-    Failures, FileFailures, MarkdownEdit, OutputFormat, TestFile, TestOutcome, attempt_test,
-};
+use mdtest::{Failures, MarkdownEdit, OutputFormat, TestFile, TestOutcome, attempt_test};
 use ruff_db::Db;
 use ruff_db::cancellation::CancellationTokenSource;
 use ruff_db::diagnostic::DiagnosticId;
@@ -356,10 +354,7 @@ fn run_test(
                 )
             }) {
                 Ok(()) => None,
-                Err(line_failures) => Some(FileFailures {
-                    backtick_offsets: test_file.to_code_block_backtick_offsets(),
-                    by_line: line_failures,
-                }),
+                Err(by_line) => Some(test_file.failures(by_line)),
             };
 
             all_diagnostics.extend(diagnostics);
@@ -398,11 +393,7 @@ fn run_test(
                  succeeded for all files in the test.",
             )],
         );
-        let failure = FileFailures {
-            backtick_offsets: test_files[0].to_code_block_backtick_offsets(),
-            by_line,
-        };
-        failures.push(failure);
+        failures.push(test_files[0].failures(by_line));
     }
 
     // Filter out `revealed-type` and `undefined-reveal` diagnostics from snapshots,
@@ -459,11 +450,7 @@ fn run_test(
                     mdtest::render_diagnostic(db, "ty", &diagnostic)
                 ))],
             );
-            let failure = FileFailures {
-                backtick_offsets: test_file.to_code_block_backtick_offsets(),
-                by_line,
-            };
-            failures.push(failure);
+            failures.push(test_file.failures(by_line));
         }
     }
 
