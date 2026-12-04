@@ -2095,7 +2095,7 @@ impl<'db> IntersectionBuilder<'db> {
         ControlFlow::Continue(())
     }
 
-    /// Add a group of built-in literal exclusions if we can handle them together.
+    /// Add a group of literal exclusions if we can handle them together.
     pub(super) fn try_add_literal_exclusions(
         &mut self,
         exclusions: &NegativeIntersectionElements<'db>,
@@ -2103,7 +2103,7 @@ impl<'db> IntersectionBuilder<'db> {
         let [inner] = &mut self.intersections[..] else {
             return false;
         };
-        if !inner.can_use_set_membership(exclusions) {
+        if !inner.can_use_set_membership(self.db, exclusions) {
             return false;
         }
 
@@ -2112,8 +2112,6 @@ impl<'db> IntersectionBuilder<'db> {
             return true;
         }
 
-        // Distinct built-in literal exclusions never simplify each other. With
-        // matching flags, set membership also detects equal literal values.
         for &ty in exclusions {
             inner.add_negative_impl(self.db, &self.env, ty, ExclusionComparison::SetMembership);
         }
@@ -2499,8 +2497,16 @@ struct InnerIntersectionBuilder<'db> {
 }
 
 impl<'db> InnerIntersectionBuilder<'db> {
-    /// Whether set membership can replace pairwise simplification for these exclusions.
-    fn can_use_set_membership(&self, incoming: &NegativeIntersectionElements<'db>) -> bool {
+    /// Distinct concrete built-in literals never simplify each other. The same holds for
+    /// members of a single enum. Matching flags let set membership detect equal values.
+    ///
+    /// This also avoids caching prefixes of enum complements. They store members in
+    /// declaration order, so excluding another member can change every prefix.
+    fn can_use_set_membership(
+        &self,
+        db: &'db dyn Db,
+        incoming: &NegativeIntersectionElements<'db>,
+    ) -> bool {
         // Only scan the existing set if we can reuse the result across multiple insertions.
         if incoming.len() <= 1 {
             return false;
@@ -2508,10 +2514,18 @@ impl<'db> InnerIntersectionBuilder<'db> {
         let Some(Type::LiteralValue(first)) = incoming.iter().next() else {
             return false;
         };
+        let enum_class = first.as_enum().map(|member| member.enum_class_literal(db));
         self.negative.iter().chain(incoming).all(|ty| {
-            ty.as_literal_value().is_some_and(|literal| {
-                literal.is_concrete_builtin() && literal.has_same_flags(*first)
-            })
+            let Type::LiteralValue(literal) = ty else {
+                return false;
+            };
+            literal.has_same_flags(*first)
+                && match enum_class {
+                    Some(class) => literal
+                        .as_enum()
+                        .is_some_and(|member| member.enum_class_literal(db) == class),
+                    None => literal.is_concrete_builtin(),
+                }
         })
     }
 
@@ -2880,7 +2894,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
         }
     }
 
-    /// Whether all the distinct built-in literals in `exclusions` would survive insertion.
+    /// Whether we can copy the literal exclusions without checking each one against the positives.
     ///
     /// A nominal instance overlaps a built-in literal if the literal's class is a subclass of
     /// the instance's class. Consecutive literals of the same class need only one such check.
@@ -4010,6 +4024,28 @@ mod tests {
             assert_eq!(
                 actual.display(db, &db.program_environment()).to_string(),
                 "Literal[SafeUUID.unknown]"
+            );
+        }
+        {
+            let excluded = IntersectionBuilder::new(db, &env)
+                .add_negative(l_safe)
+                .add_negative(l_unsafe)
+                .build();
+            let negatives = excluded.as_intersection().unwrap().negative(db);
+
+            // Set membership handles the exclusions, but each still has to be
+            // checked against the positive member.
+            let safe = IntersectionBuilder::new(db, &env).add_positive(l_safe);
+            assert!(safe.intersections[0].can_use_set_membership(db, negatives));
+            assert_eq!(safe.add_positive(excluded).build(), Type::Never);
+
+            // The same member with different flags must keep its original exclusion.
+            let explicit =
+                Type::LiteralValue(LiteralValueType::unpromotable(l_safe.expect_enum_literal()));
+            let builder = IntersectionBuilder::new(db, &env).add_negative(explicit);
+            assert_eq!(
+                builder.clone().add_positive(excluded).build(),
+                builder.add_negative(l_unsafe).build()
             );
         }
     }
