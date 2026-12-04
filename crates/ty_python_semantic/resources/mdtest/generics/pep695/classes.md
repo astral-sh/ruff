@@ -630,6 +630,34 @@ valid: int | str = value
 invalid: bytes = value  # error: [invalid-assignment]
 ```
 
+## Inferring a narrower type through a covariant constructor receiver
+
+The receiver gives us `S ≤ T`. Together with `T ≤ Exception`, this implies `S ≤ Exception`. Choosing
+`Exception` for `S` on that basis would force `T` to be `Exception` too, losing the more precise
+type of the argument.
+
+```py
+class Failure[S: BaseException]:
+    def __init__[T: Exception](self: "Failure[T]", error: T) -> None: ...
+
+# revealed: Failure[ValueError]
+reveal_type(Failure(ValueError()))
+```
+
+The same applies when we infer the upper bound on `T` from a callback.
+
+```py
+from collections.abc import Callable
+
+class HandledFailure[S]:
+    def __init__[T](self: "HandledFailure[T]", error: T, handle: Callable[[T], None]) -> None: ...
+
+def handle(error: Exception) -> None: ...
+
+# revealed: HandledFailure[ValueError]
+reveal_type(HandledFailure(ValueError(), handle))
+```
+
 ## Inferring generic class parameters from constructors
 
 If the type of a constructor parameter is a class typevar, we can use that to infer the type

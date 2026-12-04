@@ -7022,6 +7022,48 @@ def example(output: list[Literal["a", "b"]]):
     run: Callable[[Wrap], None] = make_runner("a", output, lambda item: output.append(item))
 ```
 
+## Inferring both ends of a callable
+
+Passing `identity` requires `T ≤ R`. If the wrapper accepts an `int`, it can return that same `int`
+as well as the default `str`.
+
+```py
+from collections.abc import Callable
+
+def identity[T](x: T) -> T:
+    return x
+
+def consume(x: int) -> None: ...
+def decorate[T, R](sink: Callable[[T], None], fn: Callable[[T], R], default: R) -> Callable[[T], R]:
+    def wrapped(x: T) -> R:
+        sink(x)
+        try:
+            return fn(x)
+        except ValueError:
+            return default
+    return wrapped
+
+def check(default: str):
+    wrapped = decorate(consume, identity, default)
+    # revealed: (int, /) -> int | str
+    reveal_type(wrapped)
+```
+
+The return type can also restrict the input. Passing `identity` below requires `T ≤ N`. Neither
+choice of `N` allows the wrapper to accept a string.
+
+```py
+def consume_text(x: str) -> None: ...
+def ratio[T, N: (int, float)](sink: Callable[[T], None], fn: Callable[[T], N]) -> Callable[[T], tuple[int, int]]:
+    def wrapped(x: T) -> tuple[int, int]:
+        sink(x)
+        return fn(x).as_integer_ratio()
+    return wrapped
+
+wrapped = ratio(consume_text, identity)
+wrapped("text")  # error: [invalid-argument-type]
+```
+
 ## Related type parameters in higher-order functions
 
 Both declaration orders preserve the output bound when the input tuple is empty.
