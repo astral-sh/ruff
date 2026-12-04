@@ -905,21 +905,7 @@ fn benchmark_string_literal_union_comparison(criterion: &mut Criterion) {
             return next((item.kind for item in items if item.kind == target.kind), None)
             "
         );
-        let membership = format!(
-            "
-        def contains(item: Item) -> bool:
-            return item.kind in {{{other_members}}}
-            "
-        );
-        let mixed_membership = format!(
-            "
-        def contains(item: Item, extra: str) -> bool:
-            return item.kind in {{{other_members}, extra}}
-            "
-        );
-        for (name, body) in [
-            ("membership", membership.as_str()),
-            ("mixed_membership", mixed_membership.as_str()),
+        let mut cases = vec![
             (
                 "equality",
                 "
@@ -938,7 +924,21 @@ fn benchmark_string_literal_union_comparison(criterion: &mut Criterion) {
                 "overlapping_generator_filter",
                 overlapping_generator_filter.as_str(),
             ),
-        ] {
+        ];
+
+        // One mixed set exercises both literal lookups and the fallback comparison with `str`.
+        let mixed_membership;
+        if num_members == 400 {
+            mixed_membership = format!(
+                "
+        def contains(item: Item, extra: str) -> bool:
+            return item.kind in {{{other_members}, extra}}
+                "
+            );
+            cases.push(("mixed_membership", mixed_membership.as_str()));
+        }
+
+        for (name, body) in cases {
             let code = format!(
                 "
         from typing import Literal
