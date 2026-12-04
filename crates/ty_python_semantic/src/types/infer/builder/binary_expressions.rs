@@ -92,7 +92,16 @@ impl LiteralResultBound {
             return None;
         }
 
-        let literal_class = |ty: &Type<'db>| ty.as_literal_value_kind()?.known_class();
+        let literal_class = |ty: &Type<'db>| {
+            let literal = ty.as_literal_value()?;
+            let class = literal.kind().known_class()?;
+            // Concatenation propagates the recursion flag. The union builder can retain a
+            // recursively defined `LiteralString` alongside an ordinary `LiteralString`.
+            if class == KnownClass::Str && literal.recursively_defined().is_yes() {
+                return None;
+            }
+            Some(class)
+        };
         let mut elements = outer.elements(db).iter();
         let class = literal_class(elements.next()?)?;
         if !matches!(
@@ -114,8 +123,10 @@ impl LiteralResultBound {
         }
 
         let inner = other.resolve_type_alias(db).as_union()?.elements(db);
-        elements
-            .chain(inner)
+        // Check in evaluation order so an unsupported inner operand can fail immediately.
+        inner
+            .iter()
+            .chain(elements)
             .all(|ty| literal_class(ty) == Some(class))
             .then_some(Self {
                 class,

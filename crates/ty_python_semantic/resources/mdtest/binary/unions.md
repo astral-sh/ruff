@@ -96,6 +96,30 @@ def padded(a: Digit, b: Digit, x: Padding, y: Padding) -> LiteralString:
     return (a + x) + (y + b)
 ```
 
+The loop marks `prefix` as recursively defined. Concatenating it with `text` carries that marker
+onto a `LiteralString`. When we append the suffix, the order of the two branches should have no
+effect on how ty narrows the result in the falsy case.
+
+```py
+from typing_extensions import assert_type
+from ty_extensions._internal import TypeOf
+
+def label(parts: list[Literal["", "x"]], text: LiteralString, suffix: Literal["", "!"]):
+    prefix = ""
+    for part in parts:
+        prefix = prefix or part
+
+    plain_first = text if not prefix else prefix + text
+    recursive_first = prefix + text if prefix else text
+    result = plain_first + suffix
+    reordered = recursive_first + suffix
+    plain_first += suffix
+
+    if not result and not reordered and not plain_first:
+        assert_type(result, TypeOf[reordered])
+        assert_type(plain_first, TypeOf[reordered])
+```
+
 The high and low fields below occupy disjoint bits. Each of the 10,000 pairs gives a different
 result for `|` and `^`, but every pair gives zero for `&`. A user-defined operator can still
 contribute another result type after the integer results widen.
