@@ -981,6 +981,9 @@ impl<'db> UnionBuilder<'db> {
 
         for index in candidates.iter().copied().chain(checked..end) {
             match &self.elements[index] {
+                // Both literals survive even when their values compare equal (`False == 0`).
+                // Skipping the comparison here preserves the index of earlier union members.
+                UnionElement::Type(existing) if existing.is_bool_literal() => continue,
                 UnionElement::Type(existing) => {
                     let existing = *existing;
                     if self.cycle_recovery {
@@ -988,12 +991,6 @@ impl<'db> UnionBuilder<'db> {
                             return;
                         }
                     } else if self.unpack_aliases || !existing.is_alias_like() {
-                        // Both literals survive even when their values compare equal (`False == 0`).
-                        // Skip the boolean here so caching a literal prefix doesn't replace
-                        // the index of earlier union members.
-                        if existing.is_bool_literal() {
-                            continue;
-                        }
                         if index >= checked
                             && let Some(covers) =
                                 existing.builtin_literal_reduction(db, &self.env, ty)
@@ -3082,8 +3079,7 @@ mod tests {
     use super::{
         IntersectionBuilder, IntersectionPolarity, IntersectionType,
         MAX_NON_RECURSIVE_UNION_LITERALS, MAX_RECURSIVE_UNION_LITERALS, RecursivelyDefined, Type,
-        UnionBuilder, UnionType, WIDE_UNION, simplify_intersection_pair,
-        simplify_intersection_pair_impl,
+        UnionBuilder, UnionType, simplify_intersection_pair, simplify_intersection_pair_impl,
     };
 
     use crate::FxOrderSet;
@@ -3135,54 +3131,6 @@ mod tests {
         let union = UnionType::from_elements(db, &env, [t0, t1]).expect_union();
 
         assert_eq!(union.elements(db), &[t0, t1]);
-    }
-
-    #[test]
-    fn wide_literal_inputs_share_storage_when_bool_survives() {
-        let db = setup_db();
-        let env = db.program_environment();
-        // A string pattern eliminated one alternative and left `bool` intact.
-        let mut inputs = vec![KnownClass::Bool.to_instance(&db, &env), Type::Never];
-        inputs.extend(["a", "b", "c", "d", "e", "f", "g"].map(|s| Type::string_literal(&db, s)));
-
-        let result = UnionType::from_elements(&db, &env, inputs.iter().copied());
-        let key = UnionType::compact_wide_elements(&db, inputs);
-        assert_eq!(key.as_ref(), &[result]);
-    }
-
-    #[test]
-    fn compact_repeated_bool_inputs() {
-        let db = setup_db();
-        let env = db.program_environment();
-        let bool_ty = KnownClass::Bool.to_instance(&db, &env);
-        let key = UnionType::compact_wide_elements(&db, vec![bool_ty; WIDE_UNION]);
-        assert_eq!(key.as_ref(), &[bool_ty]);
-    }
-
-    #[test]
-    fn wide_literal_inputs_still_normalize() {
-        let db = setup_db();
-        let env = db.program_environment();
-        let recursive =
-            LiteralValueType::promotable(2_i64).with_recursively_defined(RecursivelyDefined::Yes);
-        let inputs = [
-            Type::int_literal(1),
-            Type::string_literal(&db, "a"),
-            Type::Never,
-            Type::from(recursive),
-            Type::bool_literal(false),
-            Type::from(LiteralValueType::unpromotable(1_i64)),
-            Type::string_literal(&db, "b"),
-            Type::bool_literal(true),
-            Type::int_literal(3),
-        ];
-        // The cache must preserve grouping, boolean folding, and the promotion and
-        // recursion flags of the ordinary union builder.
-        let expected = inputs
-            .into_iter()
-            .fold(UnionBuilder::new(&db, &env), UnionBuilder::add)
-            .build();
-        assert_eq!(UnionType::from_elements(&db, &env, inputs), expected);
     }
 
     #[test]

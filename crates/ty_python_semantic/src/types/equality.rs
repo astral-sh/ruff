@@ -14,9 +14,9 @@ use ty_python_core::definition::Definition;
 use crate::{AnalysisSettings, Db, Program, ProgramEnvironment, place::PlaceAndQualifiers};
 
 use super::{
-    CallArguments, EnumLiteralType, IntersectionBuilder, KnownBoundMethodType, KnownClass,
-    LiteralValueType, LiteralValueTypeKind, MemberLookupPolicy, SubclassOfInner, Truthiness, Type,
-    TypeContext, TypeVarBoundOrConstraints, UnionBuilder, UnionType,
+    CallArguments, EnumLiteralType, IntersectionBuilder, IntersectionType, KnownBoundMethodType,
+    KnownClass, LiteralValueType, LiteralValueTypeKind, MemberLookupPolicy, SubclassOfInner,
+    Truthiness, Type, TypeContext, TypeVarBoundOrConstraints, UnionBuilder, UnionType,
     bool::BoolError,
     cyclic::ActiveRecursionDetector,
     enums::{enum_member_literals, enum_metadata},
@@ -150,6 +150,32 @@ pub(super) fn evaluate_type_equality<'db>(
         ComparisonOperator::Equality,
         soundness_policy,
     )
+}
+
+/// Apply the constraint for a failed equality comparison to the current subject.
+/// Callers that need to reuse the constraint with a different subject should use
+/// [`evaluate_type_equality`] directly.
+pub(super) fn narrow_after_failed_equality<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    subject: Type<'db>,
+    value: Type<'db>,
+    policy: ComparisonSoundnessPolicy,
+) -> Option<Type<'db>> {
+    let constraint = evaluate_type_equality(db, env, subject, value, false, policy)?;
+    let narrowed = if let Type::LiteralValue(literal) = value.resolve_type_alias(db)
+        && literal.is_concrete_builtin()
+        && let resolved @ Type::Union(union) = subject.resolve_type_alias(db)
+        && union.should_cache_literal_intersection(db, constraint)
+    {
+        IntersectionType::from_two_elements(db, env, resolved, constraint)
+    } else {
+        IntersectionBuilder::new(db, env)
+            .add_positive(subject)
+            .add_positive(constraint)
+            .build()
+    };
+    Some(narrowed)
 }
 
 /// Return a constraint excluding every value known to compare equal to `ty`.
@@ -1000,24 +1026,6 @@ fn all_values_compare_equal<'db>(
         == operator.result_from_equality(true)
 }
 
-/// Return whether `ty` is handled by [`builtin_literal_constraint`].
-///
-/// This includes `int`, `bool`, `str`, and `bytes` literals, along with `bool` itself because its
-/// only possible values are `Literal[True]` and `Literal[False]`.
-fn is_builtin_literal_type(db: &dyn Db, ty: Type) -> bool {
-    match ty.resolve_type_alias(db) {
-        Type::LiteralValue(literal) => matches!(
-            literal.kind(),
-            LiteralValueTypeKind::Int(_)
-                | LiteralValueTypeKind::Bool(_)
-                | LiteralValueTypeKind::String(_)
-                | LiteralValueTypeKind::Bytes(_)
-        ),
-        Type::NominalInstance(instance) => instance.has_known_class(db, KnownClass::Bool),
-        _ => false,
-    }
-}
-
 /// Return a constraint for comparison with an `int`, `bool`, `str`, or `bytes` literal.
 ///
 /// For example:
@@ -1069,9 +1077,8 @@ fn builtin_literal_constraint<'db>(
         Type::Union(union) => union
             .elements(db)
             .iter()
-            .copied()
-            .all(|element| is_builtin_literal_type(db, element)),
-        left => is_builtin_literal_type(db, left),
+            .all(|ty| ty.resolve_type_alias(db).is_builtin_literal_or_bool(db)),
+        left => left.is_builtin_literal_or_bool(db),
     }
     .then_some(equal_to_right)
 }
