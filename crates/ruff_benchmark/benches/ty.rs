@@ -1916,6 +1916,18 @@ fn benchmark_dict_literal_union_context(criterion: &mut Criterion) {
     );
 }
 
+/// Checking each subclass should only require looking up its own fields in the shared base.
+fn benchmark_typed_dict_shared_base(criterion: &mut Criterion) {
+    let mut code = String::from("from typing import TypedDict\n\nclass Base(TypedDict):\n");
+    for i in 0..200 {
+        writeln!(code, "    field_{i}: int").unwrap();
+    }
+    for i in 0..200 {
+        writeln!(code, "\nclass Child{i}(Base):\n    extra_{i}: str").unwrap();
+    }
+    benchmark_micro_case(criterion, "ty_micro[typed_dict_shared_base]", &code);
+}
+
 fn benchmark_typed_dict_union_assignability(criterion: &mut Criterion) {
     let variants = |name: &str, count| {
         (0..count)
@@ -3551,6 +3563,7 @@ criterion_group!(
     benchmark_vararg_parameter_type_accumulation,
     benchmark_typed_dict_get_large_literal_union,
     benchmark_dict_literal_union_context,
+    benchmark_typed_dict_shared_base,
     benchmark_typed_dict_union_assignability,
     benchmark_very_large_tuple,
     benchmark_nested_tuple_comparison,

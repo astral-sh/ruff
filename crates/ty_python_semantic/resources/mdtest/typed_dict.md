@@ -4402,6 +4402,40 @@ bad_child1 = Child(c=[1])
 bad_child2 = Child(b="test")
 ```
 
+## Subclassing an imported recursive `TypedDict`
+
+Checking a subclass can be the first time ty needs the fields of its base. Here, resolving
+`Node.parent` leads back to `Node` itself. We should still diagnose the incompatible override.
+
+```toml
+[environment]
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+from typing_extensions import ReadOnly, TypedDict
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    parent: Node | None
+
+class Linked(Base):
+    next: Linked | None
+
+class Node(Linked): ...
+```
+
+`app.py`:
+
+```py
+from model import Node
+
+class Leaf(Node):
+    parent: str  # error: [invalid-typed-dict-field] "Inherited mutable field type `Node | None` is incompatible with `str`"
+```
+
 ## Incompatible field overrides
 
 Overriding an inherited `TypedDict` field must preserve the compatibility rules from the typing
@@ -8634,6 +8668,25 @@ static_assert(not is_subtype_of(NativeGenericExtra[int], NativeGenericExtra[obje
 static_assert(not is_subtype_of(NativeGenericExtra[object], NativeGenericExtra[int]))
 static_assert(is_subtype_of(NativeReadOnlyExtra[int], NativeReadOnlyExtra[object]))
 static_assert(not is_subtype_of(NativeReadOnlyExtra[object], NativeReadOnlyExtra[int]))
+```
+
+Specializing a base class affects both overrides and new keys in its subclasses. If several new keys
+are incompatible with the extra items type, ty reports the first one in alphabetical order.
+
+```py
+class Options[T](TypedDict, extra_items=ReadOnly[T]):
+    value: T
+    label: str
+
+class IntOptions(Options[int]): ...
+
+class InvalidOverride(IntOptions):
+    value: str  # error: [invalid-typed-dict-field] "Inherited mutable field type `int` is incompatible with `str`"
+
+# error: [invalid-typed-dict-header] "Item `prefix` of type `str` is not assignable to extra items type `int`"
+class InvalidKeys(IntOptions):
+    suffix: str
+    prefix: str
 ```
 
 ### `closed=False` TypedDict cannot inherit from an `extra_items` TypedDict

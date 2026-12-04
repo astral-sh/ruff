@@ -1,17 +1,19 @@
-use crate::ProgramEnvironment;
+use std::cell::LazyCell;
+
+use itertools::{Either, Itertools};
 use ruff_db::{
     diagnostic::{Annotation, Diagnostic, Span, SubDiagnostic, SubDiagnosticSeverity},
     parsed::parsed_module,
 };
-use ruff_python_ast::{self as ast};
+use ruff_python_ast::{self as ast, name::Name};
 use ruff_text_size::Ranged;
 use rustc_hash::FxHashSet;
 
 use crate::{
-    Db,
+    Db, FxIndexMap, ProgramEnvironment,
     types::{
-        ClassType, StaticClassLiteral, Type, TypedDictType,
-        class::CodeGeneratorKind,
+        ClassBase, ClassType, StaticClassLiteral, Type, TypedDictType,
+        class::{CodeGeneratorKind, Field},
         context::InferContext,
         diagnostic::{
             INVALID_TYPED_DICT_FIELD, INVALID_TYPED_DICT_HEADER, INVALID_TYPED_DICT_STATEMENT,
@@ -97,6 +99,27 @@ fn validate_typed_dict_class_body_statements(
     }
 }
 
+fn fields_to_check<'db>(
+    db: &'db dyn Db,
+    class: StaticClassLiteral<'db>,
+    direct_bases: &[ClassType<'db>],
+) -> &'db FxIndexMap<Name, Field<'db>> {
+    let child = class.identity_specialization(db);
+    // If we inherit a single base with the expected specialization, only our own fields
+    // can override or extend it. Avoid caching a copy of every inherited field per subclass.
+    // With multiple bases, even an empty subclass can inherit conflicting fields.
+    if let [base] = direct_bases
+        && class.explicit_bases(db).len() == 1
+        && child.iter_mro(db).nth(1) == Some(ClassBase::Class(*base))
+        // The full merge skips this class's fields if, for example, it's also a dataclass.
+        && CodeGeneratorKind::from_class(db, class.into()) == Some(CodeGeneratorKind::TypedDict)
+    {
+        class.own_fields(db, child.specialization(db), CodeGeneratorKind::TypedDict)
+    } else {
+        class.fields(db, child.specialization(db), CodeGeneratorKind::TypedDict)
+    }
+}
+
 fn validate_typed_dict_field_overrides<'db>(
     context: &InferContext<'db, '_>,
     class: StaticClassLiteral<'db>,
@@ -108,15 +131,29 @@ fn validate_typed_dict_field_overrides<'db>(
 
     let db = context.db();
     let env = context.program_environment();
-    let child_fields = TypedDictType::new(class.identity_specialization(db)).items(db);
-    let own_fields = class.own_fields(db, None, CodeGeneratorKind::TypedDict);
+    let child_fields = fields_to_check(db, class, direct_bases);
     let mut reported_fields = FxHashSet::default();
 
     for base in direct_bases {
-        for (field_name, base_field) in TypedDictType::new(*base).items(db) {
-            let Some(child_field) = child_fields.get(field_name.as_str()) else {
+        let base_fields = TypedDictType::new(*base).items(db);
+        // Walk the smaller map, keeping overrides in the base schema's key order.
+        let candidates = if child_fields.len() < base_fields.len() {
+            Either::Left(
+                child_fields
+                    .keys()
+                    .filter_map(|name| base_fields.get_key_value(name))
+                    .sorted_unstable_by_key(|(name, _)| *name),
+            )
+        } else {
+            Either::Right(base_fields.iter())
+        };
+        for (field_name, base_field) in candidates {
+            let Some(child_field) = child_fields.get(field_name) else {
                 continue;
             };
+            if child_field.is_kw_only_sentinel(db) {
+                continue;
+            }
 
             let Some(reason) =
                 TypedDictFieldOverrideReason::from_fields(db, env, child_field, base_field)
@@ -128,14 +165,6 @@ fn validate_typed_dict_field_overrides<'db>(
                 continue;
             }
 
-            let own_field_definition = own_fields
-                .get(field_name.as_str())
-                .and_then(|field| field.first_declaration);
-            let inherited_field_definition = own_field_definition
-                .is_none()
-                .then(|| child_field.first_declaration())
-                .flatten();
-
             report_typed_dict_field_override(
                 context,
                 class,
@@ -143,8 +172,7 @@ fn validate_typed_dict_field_overrides<'db>(
                 &reason,
                 base.name(db),
                 base_field.first_declaration(),
-                own_field_definition,
-                inherited_field_definition,
+                child_field.first_declaration,
             );
         }
     }
@@ -175,7 +203,15 @@ fn validate_typed_dict_openness<'db>(
     let env = context.program_environment();
     let child = TypedDictType::new(class.identity_specialization(db));
     let child_openness = child.openness(db);
-    let child_items = child.items(db);
+    // Only closed bases and bases with explicit extra items constrain new keys.
+    // Report the first invalid key in schema order, regardless of declaration order.
+    let child_items = LazyCell::new(|| {
+        fields_to_check(db, class, direct_bases)
+            .iter()
+            .filter(|(_, field)| !field.is_kw_only_sentinel(db))
+            .sorted_unstable_by_key(|(name, _)| *name)
+            .collect_vec()
+    });
 
     for base in direct_bases {
         let base_typed_dict = TypedDictType::new(*base);
@@ -424,7 +460,7 @@ impl<'db> TypedDictFieldOverrideReason<'db> {
     fn from_fields(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        child_field: &TypedDictField<'db>,
+        child_field: &Field<'db>,
         base_field: &TypedDictField<'db>,
     ) -> Option<Self> {
         if base_field.is_required() && !child_field.is_required() {
@@ -476,7 +512,6 @@ impl<'db> TypedDictFieldOverrideReason<'db> {
     }
 }
 
-#[expect(clippy::too_many_arguments)]
 fn report_typed_dict_field_override<'db>(
     context: &InferContext<'db, '_>,
     class: StaticClassLiteral<'db>,
@@ -484,10 +519,13 @@ fn report_typed_dict_field_override<'db>(
     reason: &TypedDictFieldOverrideReason<'db>,
     base_name: &str,
     base_definition: Option<Definition<'db>>,
-    own_field_definition: Option<Definition<'db>>,
-    inherited_field_definition: Option<Definition<'db>>,
+    child_definition: Option<Definition<'db>>,
 ) {
     let db = context.db();
+    let own_field_definition = class
+        .own_fields(db, None, CodeGeneratorKind::TypedDict)
+        .get(field_name)
+        .and_then(|field| field.first_declaration);
     let builder = if let Some(definition) = own_field_definition {
         context.report_lint(
             &INVALID_TYPED_DICT_FIELD,
@@ -516,7 +554,7 @@ fn report_typed_dict_field_override<'db>(
         add_definition_subdiagnostic(
             db,
             &mut diagnostic,
-            inherited_field_definition,
+            child_definition,
             format_args!("Field `{field_name}` already inherited from another base here"),
         );
     }
