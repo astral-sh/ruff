@@ -2010,24 +2010,7 @@ impl<'db> IntersectionBuilder<'db> {
                     self.add_positive_impl::<L>(*pos, seen_aliases)?;
                 }
                 let negatives = other.negative(db);
-                if let [inner] = &mut self.intersections[..]
-                    && inner.can_use_set_membership(negatives)
-                {
-                    if inner.can_copy_literal_exclusions(db, &self.env, negatives) {
-                        inner.negative = negatives.clone();
-                        return ControlFlow::Continue(());
-                    }
-                    // Distinct built-in literal exclusions never simplify each other. With
-                    // matching flags, set membership also detects equal literal values.
-                    for neg in negatives {
-                        inner.add_negative_impl(
-                            db,
-                            &self.env,
-                            *neg,
-                            ExclusionComparison::SetMembership,
-                        );
-                    }
-                } else {
+                if !self.try_add_literal_exclusions(negatives) {
                     for neg in negatives {
                         self.add_negative_impl::<L>(*neg, seen_aliases)?;
                     }
@@ -2052,6 +2035,40 @@ impl<'db> IntersectionBuilder<'db> {
             }
         }
         ControlFlow::Continue(())
+    }
+
+    /// Add a group of built-in literal exclusions if we can handle them together.
+    pub(super) fn try_add_literal_exclusions(
+        &mut self,
+        exclusions: &NegativeIntersectionElements<'db>,
+    ) -> bool {
+        let [inner] = &mut self.intersections[..] else {
+            return false;
+        };
+        if !inner.can_use_set_membership(exclusions) {
+            return false;
+        }
+
+        if inner.can_copy_literal_exclusions(self.db, &self.env, exclusions) {
+            inner.negative = exclusions.clone();
+            return true;
+        }
+
+        // Distinct built-in literal exclusions never simplify each other. With
+        // matching flags, set membership also detects equal literal values.
+        for &ty in exclusions {
+            inner.add_negative_impl(self.db, &self.env, ty, ExclusionComparison::SetMembership);
+        }
+
+        // Even when we had to simplify against the positives (e.g. Unknown), the
+        // exclusions often survive in the same order. Keep sharing their storage
+        // so the next comparison can extend this prefix without copying it.
+        if exclusions.len() >= NegativeIntersectionElements::MIN_SHARED_LEN
+            && inner.negative == *exclusions
+        {
+            inner.negative = exclusions.clone();
+        }
+        true
     }
 
     pub(crate) fn add_negative(mut self, ty: Type<'db>) -> Self {
@@ -3013,6 +3030,9 @@ impl<'db> InnerIntersectionBuilder<'db> {
                 Type::TypeVar(_) | Type::NewTypeInstance(_)
             )
         }) {
+            // Expansion can intern another intersection that shares this allocation.
+            // Release space for discarded exclusions while we still own it.
+            self.negative.shrink_to_fit();
             let speculative =
                 expand_intersection_typevars_and_newtypes(db, env, &self.positive, &self.negative);
             if speculative.is_never() {

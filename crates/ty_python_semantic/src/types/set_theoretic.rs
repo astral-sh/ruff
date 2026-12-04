@@ -918,6 +918,8 @@ pub enum NegativeIntersectionElements<'db> {
 }
 
 impl<'db> NegativeIntersectionElements<'db> {
+    const MIN_SHARED_LEN: usize = 16;
+
     pub(crate) fn iter(&self) -> NegativeIntersectionElementsIterator<'_, 'db> {
         match self {
             Self::Empty => NegativeIntersectionElementsIterator::EmptyOrOne(None),
@@ -961,8 +963,6 @@ impl<'db> NegativeIntersectionElements<'db> {
 
     /// Insert the type and return whether it was newly added.
     pub(crate) fn insert(&mut self, ty: Type<'db>) -> bool {
-        const MIN_SHARED_LEN: usize = 16;
-
         match self {
             Self::Empty => {
                 *self = Self::Single(ty);
@@ -986,7 +986,7 @@ impl<'db> NegativeIntersectionElements<'db> {
 
                 // Only split a large set when extending a prefix another intersection
                 // still uses. Small sets are cheap enough to copy in full.
-                if set.len() < MIN_SHARED_LEN {
+                if set.len() < Self::MIN_SHARED_LEN {
                     return Arc::make_mut(set).insert(ty);
                 }
                 *self = Self::Shared(vec![Arc::clone(set), Arc::new(FxOrderSet::from_iter([ty]))]);
@@ -1690,8 +1690,10 @@ fn expand_intersection_typevars_and_newtypes<'db>(
         }
     }
 
-    for &element in negative {
-        builder.add_negative_in_place(element);
+    if !builder.try_add_literal_exclusions(negative) {
+        for &element in negative {
+            builder.add_negative_in_place(element);
+        }
     }
 
     builder.build()

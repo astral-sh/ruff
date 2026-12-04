@@ -2607,6 +2607,22 @@ fn benchmark_str_equality_fallthrough(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[str_equality_fallthrough]", &code);
 }
 
+/// With an unannotated argument, ty simplifies each exclusion against `Unknown`.
+fn benchmark_unannotated_equality_fallthrough(criterion: &mut Criterion) {
+    let mut code = String::from("def decode(value) -> int:\n");
+    for i in 0..512 {
+        let keyword = if i == 0 { "if" } else { "elif" };
+        writeln!(code, "    {keyword} value == 'S{i}': return {i}").ok();
+    }
+    code.push_str("    return -1\n");
+
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[unannotated_equality_fallthrough]",
+        &code,
+    );
+}
+
 /// Benchmarks guarded fallthrough through many equality checks.
 ///
 /// This generates a large version of this Python shape:
@@ -3516,6 +3532,7 @@ criterion_group!(
     benchmark_returning_elif_clauses,
     benchmark_literal_match_fallthrough_guarded_any,
     benchmark_str_equality_fallthrough,
+    benchmark_unannotated_equality_fallthrough,
     benchmark_literal_equality_fallthrough_guarded_any,
     benchmark_enum_union_equality,
     benchmark_disjoint_membership_exclusions,
