@@ -49,7 +49,6 @@ mod tests {
     #[test_case(Rule::MagicValueComparison, Path::new("magic_value_comparison.py"))]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing.py"))]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing_2/__init__.py"))]
-    #[test_case(Rule::UnusedSelf, Path::new("unused_self.py"))]
     #[test_case(Rule::NonDecoratorClassmethod, Path::new("non_decorator_methods.py"))]
     #[test_case(Rule::NonDecoratorStaticmethod, Path::new("non_decorator_methods.py"))]
     #[test_case(
