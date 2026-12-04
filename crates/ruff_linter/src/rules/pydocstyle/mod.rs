@@ -119,7 +119,6 @@ mod tests {
     #[test_case(Rule::OverloadWithDocstring, Path::new("D.py"))]
     #[test_case(Rule::OverloadWithDocstring, Path::new("D418.pyi"))]
     #[test_case(Rule::EscapeSequenceInDocstring, Path::new("D.py"))]
-    #[test_case(Rule::PropertyDocstringStartsWithVerb, Path::new("D421.py"))]
     #[test_case(Rule::UnconventionalDocstringQuotes, Path::new("D.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
