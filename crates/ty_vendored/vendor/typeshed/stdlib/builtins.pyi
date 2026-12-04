@@ -1266,8 +1266,7 @@ class str(Sequence[str]):
     @overload
     def rpartition(self, sep: str, /) -> tuple[str, str, str]: ...  # type: ignore[misc]
 
-    @overload
-    def rsplit(self: LiteralString, sep: LiteralString | None = None, maxsplit: SupportsIndex = -1) -> list[LiteralString]:
+    def rsplit(self, sep: str | None = None, maxsplit: SupportsIndex = -1) -> list[str]:
         """Return a list of the substrings in the string, using sep as the separator string.
 
           sep
@@ -1282,8 +1281,6 @@ class str(Sequence[str]):
 
         Splitting starts at the end of the string and works to the front.
         """
-    @overload
-    def rsplit(self, sep: str | None = None, maxsplit: SupportsIndex = -1) -> list[str]: ...  # type: ignore[misc]
 
     @overload
     def rstrip(self: LiteralString, chars: LiteralString | None = None, /) -> LiteralString:
@@ -1294,8 +1291,7 @@ class str(Sequence[str]):
     @overload
     def rstrip(self, chars: str | None = None, /) -> str: ...  # type: ignore[misc]
 
-    @overload
-    def split(self: LiteralString, sep: LiteralString | None = None, maxsplit: SupportsIndex = -1) -> list[LiteralString]:
+    def split(self, sep: str | None = None, maxsplit: SupportsIndex = -1) -> list[str]:
         """Return a list of the substrings in the string, using sep as the separator string.
 
           sep
@@ -1314,18 +1310,13 @@ class str(Sequence[str]):
         intentionally delimited.  With natural text that includes
         punctuation, consider using the regular expression module.
         """
-    @overload
-    def split(self, sep: str | None = None, maxsplit: SupportsIndex = -1) -> list[str]: ...  # type: ignore[misc]
 
-    @overload
-    def splitlines(self: LiteralString, keepends: bool = False) -> list[LiteralString]:
+    def splitlines(self, keepends: bool = False) -> list[str]:
         """Return a list of the lines in the string, breaking at line boundaries.
 
         Line breaks are not included in the resulting list unless keepends
         is given and true.
         """
-    @overload
-    def splitlines(self, keepends: bool = False) -> list[str]: ...  # type: ignore[misc]
 
     def startswith(
         self, prefix: str | tuple[str, ...], start: SupportsIndex | None = None, end: SupportsIndex | None = None, /
