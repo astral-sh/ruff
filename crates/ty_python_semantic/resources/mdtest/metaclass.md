@@ -1455,6 +1455,25 @@ class Outer:
     type: Outer.Inner.Value
 ```
 
+## Union simplification during recursive metaclass inference
+
+Inferring the base of `Meta` requires the type of `items`. Until we resolve that base, we cannot
+assume that `Meta` inherits from `type` and drop `C` from the union. Otherwise we can retain an
+extra `list[int | type]` after inference converges.
+
+`mod.pyi`:
+
+```pyi
+class Meta(Base): ...
+class C(metaclass=Meta): ...
+
+value: int | type
+items = [value, C]
+Base = getattr(items[0], "base", type)
+
+reveal_type(items)  # revealed: list[int | type | <class 'C'>]
+```
+
 ## Metaclass reflection during recursive attribute inference
 
 This stress test checks that cyclic attribute inference converges. Inferring `Outer.type` requires
