@@ -2490,6 +2490,21 @@ fn benchmark_literal_match_fallthrough_guarded_any(criterion: &mut Criterion) {
     );
 }
 
+/// Regression benchmark for <https://github.com/astral-sh/ty/issues/5224>.
+///
+/// Each `elif` reads `value` with all preceding literals excluded. Storing a separate copy
+/// of those exclusions for each comparison takes quadratic space even when every branch returns.
+fn benchmark_str_equality_fallthrough(criterion: &mut Criterion) {
+    let mut code = String::from("def decode(value: str) -> int:\n");
+    for i in 0..512 {
+        let keyword = if i == 0 { "if" } else { "elif" };
+        writeln!(code, "    {keyword} value == 'S{i}': return {i}").ok();
+    }
+    code.push_str("    return -1\n");
+
+    benchmark_micro_case(criterion, "ty_micro[str_equality_fallthrough]", &code);
+}
+
 /// Benchmarks guarded fallthrough through many equality checks.
 ///
 /// This generates a large version of this Python shape:
@@ -3393,6 +3408,7 @@ criterion_group!(
     benchmark_literal_match_fallthrough,
     benchmark_int_match_fallthrough,
     benchmark_literal_match_fallthrough_guarded_any,
+    benchmark_str_equality_fallthrough,
     benchmark_literal_equality_fallthrough_guarded_any,
     benchmark_enum_union_equality,
     benchmark_disjoint_membership_exclusions,

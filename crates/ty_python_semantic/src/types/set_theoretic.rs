@@ -4,6 +4,7 @@ use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
 use std::convert::Infallible;
+use std::sync::Arc;
 
 use crate::place::{
     DefinedPlace, Definedness, Place, PlaceAndQualifiers, Provenance, PublicTypePolicy, TypeOrigin,
@@ -897,27 +898,23 @@ pub struct IntersectionType<'db> {
     pub(crate) negative: NegativeIntersectionElements<'db>,
 }
 
-/// To avoid unnecessary allocations for the common case of 1 negative elements,
-/// we use this enum to represent the negative elements of an intersection type.
+/// The negative elements of an intersection, with the same ordering and equality as
+/// `FxOrderSet<Type<'db>>`. We avoid allocating for the common case of a single exclusion.
 ///
-/// It should otherwise have identical behavior to `FxOrderSet<Type<'db>>`.
-///
-/// Note that we do not try to maintain the invariant that length-0 collections
-/// are always represented using `Self::Empty`, and that length-1 collections
-/// are always represented using `Self::Single`: `Self::Multiple` is permitted
-/// to have 0-1 elements in its wrapped data, and this could happen if you called
-/// `Self::swap_remove` or `Self::swap_remove_index` on an instance that is
-/// already the `Self::Multiple` variant. Maintaining the invariant that
-/// 0-length or 1-length collections are always represented using `Self::Empty`
-/// and `Self::Single` would add overhead to methods like `Self::swap_remove`,
-/// and would have little value. At the point when you're calling that method, a
-/// heap allocation has already taken place.
+/// Removal can leave a `Multiple` set with zero or one element. Since the allocation
+/// has already happened, we don't convert it back to `Empty` or `Single`.
 #[derive(Debug, Clone, get_size2::GetSize, Default, salsa::SalsaValue)]
 pub enum NegativeIntersectionElements<'db> {
     #[default]
     Empty,
     Single(Type<'db>),
-    Multiple(FxOrderSet<Type<'db>>),
+    /// Keep a flat set until another intersection extends it. Cloning the `Arc` lets
+    /// that intersection reuse the entire prefix when it starts a new chunk.
+    Multiple(Arc<FxOrderSet<Type<'db>>>),
+    /// Successive comparisons like `x == "a" or x == "b" or ...` add one exclusion at
+    /// a time. Each prefix is interned, so share unchanged chunks across intersections.
+    /// The first chunk can have any size. The rest have decreasing power-of-two sizes.
+    Shared(Vec<Arc<FxOrderSet<Type<'db>>>>),
 }
 
 impl<'db> NegativeIntersectionElements<'db> {
@@ -925,7 +922,14 @@ impl<'db> NegativeIntersectionElements<'db> {
         match self {
             Self::Empty => NegativeIntersectionElementsIterator::EmptyOrOne(None),
             Self::Single(ty) => NegativeIntersectionElementsIterator::EmptyOrOne(Some(ty)),
-            Self::Multiple(set) => NegativeIntersectionElementsIterator::Multiple(set.iter()),
+            Self::Multiple(set) => NegativeIntersectionElementsIterator::Multiple {
+                current: set.iter(),
+                remaining: std::slice::Iter::default(),
+            },
+            Self::Shared(chunks) => NegativeIntersectionElementsIterator::Multiple {
+                current: ordermap::set::Iter::default(),
+                remaining: chunks.iter(),
+            },
         }
     }
 
@@ -934,6 +938,7 @@ impl<'db> NegativeIntersectionElements<'db> {
             Self::Empty => 0,
             Self::Single(_) => 1,
             Self::Multiple(set) => set.len(),
+            Self::Shared(chunks) => chunks.iter().map(|chunk| chunk.len()).sum(),
         }
     }
 
@@ -942,20 +947,22 @@ impl<'db> NegativeIntersectionElements<'db> {
             Self::Empty => false,
             Self::Single(existing) => existing == ty,
             Self::Multiple(set) => set.contains(ty),
+            Self::Shared(chunks) => chunks.iter().any(|chunk| chunk.contains(ty)),
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        // See struct-level comment: we don't try to maintain the invariant that empty
-        // collections are represented as `Self::Empty`
-        self.len() == 0
+        match self {
+            Self::Empty => true,
+            Self::Multiple(set) => set.is_empty(),
+            Self::Single(_) | Self::Shared(_) => false,
+        }
     }
 
-    /// Insert the type into the collection.
-    ///
-    /// Returns `true` if the elements was newly added.
-    /// Returns `false` if the element was already present in the collection.
+    /// Insert the type and return whether it was newly added.
     pub(crate) fn insert(&mut self, ty: Type<'db>) -> bool {
+        const MIN_SHARED_LEN: usize = 16;
+
         match self {
             Self::Empty => {
                 *self = Self::Single(ty);
@@ -963,101 +970,108 @@ impl<'db> NegativeIntersectionElements<'db> {
             }
             Self::Single(existing) => {
                 if ty != *existing {
-                    *self = Self::Multiple(FxOrderSet::from_iter([*existing, ty]));
+                    *self = Self::Multiple(Arc::new(FxOrderSet::from_iter([*existing, ty])));
                     true
                 } else {
                     false
                 }
             }
-            Self::Multiple(set) => set.insert(ty),
+            Self::Multiple(set) => {
+                if let Some(set) = Arc::get_mut(set) {
+                    return set.insert(ty);
+                }
+                if set.contains(&ty) {
+                    return false;
+                }
+
+                // Only split a large set when extending a prefix another intersection
+                // still uses. Small sets are cheap enough to copy in full.
+                if set.len() < MIN_SHARED_LEN {
+                    return Arc::make_mut(set).insert(ty);
+                }
+                *self = Self::Shared(vec![Arc::clone(set), Arc::new(FxOrderSet::from_iter([ty]))]);
+                true
+            }
+            Self::Shared(_) if self.contains(&ty) => false,
+            Self::Shared(chunks) => {
+                // Merge equally sized neighbors as in binary addition. For example, appending
+                // to [16, 4, 2, 1] gives [16, 8] and shares the first chunk. Across n successive
+                // prefixes we retain O(n log n) elements, since each is copied at most once
+                // per level. Membership checks probe at most O(log n) sets.
+                let mut size = 1;
+                let mut keep = chunks.len();
+                while keep > 0 && chunks[keep - 1].len() == size {
+                    size *= 2;
+                    keep -= 1;
+                }
+                let mut merged = FxOrderSet::default();
+                merged.reserve_exact(size);
+                for chunk in chunks.drain(keep..) {
+                    merged.extend(chunk.iter().copied());
+                }
+                merged.insert(ty);
+                chunks.push(Arc::new(merged));
+                true
+            }
         }
     }
 
-    /// Shrink the capacity of the collection as much as possible.
     fn shrink_to_fit(&mut self) {
         match self {
             Self::Empty | Self::Single(_) => {}
-            Self::Multiple(set) => set.shrink_to_fit(),
+            Self::Multiple(set) => {
+                if let Some(set) = Arc::get_mut(set) {
+                    set.shrink_to_fit();
+                }
+            }
+            Self::Shared(chunks) => chunks.shrink_to_fit(),
         }
     }
 
-    /// Remove `ty` from the collection.
-    ///
-    /// Returns `true` if `ty` was previously in the collection and has now been removed.
-    /// Returns `false` if `ty` was never present in the collection.
-    ///
-    /// If `ty` was previously present in the collection,
-    /// the last element in the collection is popped off the end of the collection
-    /// and placed at the index where `ty` was previously, allowing this method to complete
-    /// in O(1) time (average).
+    /// Remove `ty` if present, replacing it with the last element.
     fn swap_remove(&mut self, ty: &Type<'db>) -> bool {
-        match self {
-            Self::Empty => false,
-            Self::Single(existing) => {
-                if existing == ty {
-                    *self = Self::Empty;
-                    true
-                } else {
-                    false
-                }
-            }
-            // See struct-level comment: we don't try to maintain the invariant that collections
-            // with size 0 or 1 are represented as `Empty` or `Single`.
-            Self::Multiple(set) => set.swap_remove(ty),
-        }
+        let index = match self {
+            Self::Multiple(set) => set.get_index_of(ty),
+            _ => self.iter().position(|element| element == ty),
+        };
+        index.is_some_and(|index| self.swap_remove_index(index).is_some())
     }
 
     /// Remove the element at `index` from the collection.
     ///
-    /// The element is removed by swapping it with the last element
-    /// of the collection and popping it off, allowing this method to complete
-    /// in O(1) time (average).
+    /// Replace the removed element with the last one, as in [`Self::swap_remove`].
     fn swap_remove_index(&mut self, index: usize) -> Option<Type<'db>> {
         match self {
-            Self::Empty => None,
-            Self::Single(existing) => {
-                if index == 0 {
-                    let ty = *existing;
-                    *self = Self::Empty;
-                    Some(ty)
-                } else {
-                    None
-                }
+            Self::Single(ty) if index == 0 => {
+                let ty = *ty;
+                *self = Self::Empty;
+                Some(ty)
             }
-            // See struct-level comment: we don't try to maintain the invariant that collections
-            // with size 0 or 1 are represented as `Empty` or `Single`.
-            Self::Multiple(set) => set.swap_remove_index(index),
-        }
-    }
-
-    /// Apply a transformation to all elements in this collection,
-    /// and return a new collection of the transformed elements.
-    fn map(&self, map_fn: impl Fn(&Type<'db>) -> Type<'db>) -> Self {
-        match self {
-            NegativeIntersectionElements::Empty => NegativeIntersectionElements::Empty,
-            NegativeIntersectionElements::Single(ty) => {
-                NegativeIntersectionElements::Single(map_fn(ty))
-            }
-            NegativeIntersectionElements::Multiple(set) => {
-                NegativeIntersectionElements::Multiple(set.iter().map(map_fn).collect())
+            Self::Empty | Self::Single(_) => None,
+            Self::Multiple(set) => Arc::make_mut(set).swap_remove_index(index),
+            Self::Shared(_) => {
+                // Flatten once so subsequent removals during simplification are cheap.
+                let mut set: FxOrderSet<_> = self.iter().copied().collect();
+                let removed = set.swap_remove_index(index);
+                *self = Self::Multiple(Arc::new(set));
+                removed
             }
         }
     }
 
-    /// Apply a fallible transformation to all elements in this collection,
-    /// and return a new collection of the transformed elements.
-    ///
-    /// Returns `None` if `map_fn` fails for any element in the collection.
-    fn try_map(&self, map_fn: impl Fn(&Type<'db>) -> Option<Type<'db>>) -> Option<Self> {
-        match self {
-            NegativeIntersectionElements::Empty => Some(NegativeIntersectionElements::Empty),
-            NegativeIntersectionElements::Single(ty) => {
-                map_fn(ty).map(NegativeIntersectionElements::Single)
-            }
-            NegativeIntersectionElements::Multiple(set) => {
-                Some(NegativeIntersectionElements::Multiple(
-                    set.iter().map(map_fn).collect::<Option<_>>()?,
-                ))
+    /// Remove the elements at the given indices, supplied in increasing order.
+    #[inline]
+    fn swap_remove_indices(&mut self, indices: &[usize]) {
+        if indices.is_empty() {
+            return;
+        }
+        if indices.len() == self.len() {
+            // A new positive literal often makes every previous exclusion redundant.
+            // Avoid copying shared chunks just to discard all of their elements.
+            *self = Self::Empty;
+        } else {
+            for &index in indices.iter().rev() {
+                self.swap_remove_index(index);
             }
         }
     }
@@ -1074,8 +1088,14 @@ impl<'a, 'db> IntoIterator for &'a NegativeIntersectionElements<'db> {
 
 impl PartialEq for NegativeIntersectionElements<'_> {
     fn eq(&self, other: &Self) -> bool {
-        // Same implementation as `OrderSet::eq`
-        self.len() == other.len() && self.iter().eq(other)
+        // Most intersections have at most one exclusion. Compare those directly.
+        // Different representations can still contain the same ordered elements.
+        match (self, other) {
+            (Self::Empty, Self::Empty) => true,
+            (Self::Single(a), Self::Single(b)) => a == b,
+            (Self::Multiple(a), Self::Multiple(b)) => a == b,
+            _ => self.len() == other.len() && self.iter().eq(other),
+        }
     }
 }
 
@@ -1083,10 +1103,19 @@ impl Eq for NegativeIntersectionElements<'_> {}
 
 impl std::hash::Hash for NegativeIntersectionElements<'_> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        // Same implementation as `OrderSet::hash`
-        self.len().hash(state);
-        for value in self {
-            value.hash(state);
+        // Hash the length followed by the elements, regardless of representation.
+        match self {
+            Self::Empty => 0_usize.hash(state),
+            Self::Single(ty) => {
+                1_usize.hash(state);
+                ty.hash(state);
+            }
+            Self::Multiple(_) | Self::Shared(_) => {
+                self.len().hash(state);
+                for value in self {
+                    value.hash(state);
+                }
+            }
         }
     }
 }
@@ -1094,16 +1123,25 @@ impl std::hash::Hash for NegativeIntersectionElements<'_> {
 #[derive(Debug)]
 pub enum NegativeIntersectionElementsIterator<'a, 'db> {
     EmptyOrOne(Option<&'a Type<'db>>),
-    Multiple(ordermap::set::Iter<'a, Type<'db>>),
+    Multiple {
+        current: ordermap::set::Iter<'a, Type<'db>>,
+        remaining: std::slice::Iter<'a, Arc<FxOrderSet<Type<'db>>>>,
+    },
 }
 
 impl<'a, 'db> Iterator for NegativeIntersectionElementsIterator<'a, 'db> {
     type Item = &'a Type<'db>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         match self {
-            NegativeIntersectionElementsIterator::EmptyOrOne(opt) => opt.take(),
-            NegativeIntersectionElementsIterator::Multiple(iter) => iter.next(),
+            Self::EmptyOrOne(opt) => opt.take(),
+            Self::Multiple { current, remaining } => loop {
+                if let Some(ty) = current.next() {
+                    return Some(ty);
+                }
+                *current = remaining.next()?.iter();
+            },
         }
     }
 }
@@ -1321,31 +1359,35 @@ impl<'db> IntersectionType<'db> {
         div: Type<'db>,
         nested: bool,
     ) -> Option<Self> {
-        let positive = if nested {
-            self.positive(db)
-                .iter()
-                .map(|ty| ty.recursive_type_normalized_impl(db, env, div, nested))
-                .collect::<Option<FxOrderSet<Type<'db>>>>()?
-        } else {
-            self.positive(db)
-                .iter()
-                .map(|ty| {
-                    ty.recursive_type_normalized_impl(db, env, div, nested)
-                        .unwrap_or(div)
-                })
-                .collect()
-        };
+        // Most intersections survive normalization unchanged. Keep the common case
+        // of a positive and an exclusion inline and only rebuild the sets if needed.
+        let positive = self.positive(db);
+        let mut elements = SmallVec::<[_; 2]>::new();
+        let mut changed = false;
+        for &ty in positive.iter().chain(self.negative(db)) {
+            let normalized = match ty.recursive_type_normalized_impl(db, env, div, nested) {
+                Some(ty) => ty,
+                None if nested => return None,
+                None => div,
+            };
+            changed |= normalized != ty;
+            elements.push(normalized);
+        }
+        if !changed {
+            return Some(self);
+        }
 
-        let negative = if nested {
-            self.negative(db)
-                .try_map(|ty| ty.recursive_type_normalized_impl(db, env, div, nested))?
-        } else {
-            self.negative(db).map(|ty| {
-                ty.recursive_type_normalized_impl(db, env, div, nested)
-                    .unwrap_or(div)
-            })
-        };
-
+        let (positives, negatives) = elements.split_at(positive.len());
+        let mut positive = positives.iter().copied().collect::<FxOrderSet<_>>();
+        if positive.len() < positives.len() {
+            // Several elements normalized to the same type.
+            positive.shrink_to_fit();
+        }
+        let mut negative = NegativeIntersectionElements::default();
+        for &ty in negatives {
+            negative.insert(ty);
+        }
+        negative.shrink_to_fit();
         Some(IntersectionType::new(db, positive, negative))
     }
 
