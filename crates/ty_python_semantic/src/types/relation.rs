@@ -1063,11 +1063,12 @@ impl<'db> Type<'db> {
         let program = env.program(db);
         // Order only the storage key. A hash collision simply means that the two
         // directions get separate keys, since Salsa still compares the full types.
-        if FxBuildHasher.hash_one(self) <= FxBuildHasher.hash_one(other) {
+        let redundancy = if FxBuildHasher.hash_one(self) <= FxBuildHasher.hash_one(other) {
             RedundancyPair::new(db, program, self, other).first_redundant_with_second(db)
         } else {
             RedundancyPair::new(db, program, other, self).second_redundant_with_first(db)
-        }
+        };
+        redundancy == Redundancy::Yes
     }
 
     /// Return `true` if `self` is redundant with `other` under the pure redundancy relation.
@@ -5193,6 +5194,14 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+enum Redundancy {
+    Yes,
+    No,
+    /// Keep both union members while we recheck a provisional failure.
+    ProvisionalNo,
+}
+
 /// Union simplification usually asks about both directions of a pair. Share the
 /// operands, but keep the answers lazy and independent, including during cycles.
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
@@ -5213,7 +5222,7 @@ impl<'db> RedundancyPair<'db> {
         cycle_fn=redundancy_cycle_recover,
         heap_size=ruff_memory_usage::heap_size,
     )]
-    fn first_redundant_with_second(self, db: &'db dyn Db) -> bool {
+    fn first_redundant_with_second(self, db: &'db dyn Db) -> Redundancy {
         self.check(db, self.first(db), self.second(db))
     }
 
@@ -5223,13 +5232,13 @@ impl<'db> RedundancyPair<'db> {
         cycle_fn=redundancy_cycle_recover,
         heap_size=ruff_memory_usage::heap_size,
     )]
-    fn second_redundant_with_first(self, db: &'db dyn Db) -> bool {
+    fn second_redundant_with_first(self, db: &'db dyn Db) -> Redundancy {
         self.check(db, self.second(db), self.first(db))
     }
 
-    fn check(self, db: &'db dyn Db, source: Type<'db>, target: Type<'db>) -> bool {
+    fn check(self, db: &'db dyn Db, source: Type<'db>, target: Type<'db>) -> Redundancy {
         let env = ProgramEnvironment::from_program(self.program(db));
-        source
+        if source
             .has_relation_to(
                 db,
                 &env,
@@ -5239,21 +5248,33 @@ impl<'db> RedundancyPair<'db> {
                 TypeRelation::Redundancy { pure: false },
             )
             .is_always_satisfied(db, &env, TypeVarSet::None)
+        {
+            Redundancy::Yes
+        } else {
+            Redundancy::No
+        }
     }
 }
 
 fn redundancy_cycle_initial(
     _db: &dyn Db,
     _id: salsa::Id,
-    _previous: Option<&bool>,
+    previous: Option<&Redundancy>,
     _pair: RedundancyPair<'_>,
-) -> bool {
-    true
+) -> Redundancy {
+    // When this query becomes a cycle head, restarting at `Yes` can undo a failed
+    // comparison on every iteration. Keep both members in that case, but let the
+    // first comparison as a cycle head reconsider the failure. The earlier comparison
+    // may have seen an incomplete `TypedDict` schema.
+    match previous {
+        None | Some(Redundancy::Yes) => Redundancy::Yes,
+        Some(Redundancy::No | Redundancy::ProvisionalNo) => Redundancy::ProvisionalNo,
+    }
 }
 
-// Comparing inferred signatures can depend on the union being simplified. Preserve
-// failed redundancy checks during a cycle so changes to that union cannot make the
-// comparison alternate between true and false. Keeping an extra alternative is safe.
+// Comparing inferred signatures or recursive `TypedDict` fields can depend on the union
+// being simplified. Once the comparison fails as a cycle head, keep both alternatives
+// so changes to the union cannot make the comparison alternate between yes and no.
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "Salsa passes the previous value by reference"
@@ -5261,9 +5282,12 @@ fn redundancy_cycle_initial(
 fn redundancy_cycle_recover(
     _db: &dyn Db,
     _cycle: &salsa::Cycle,
-    previous: &bool,
-    current: bool,
+    previous: &Redundancy,
+    current: Redundancy,
     _pair: RedundancyPair<'_>,
-) -> bool {
-    *previous && current
+) -> Redundancy {
+    match previous {
+        Redundancy::No => Redundancy::No,
+        Redundancy::Yes | Redundancy::ProvisionalNo => current,
+    }
 }

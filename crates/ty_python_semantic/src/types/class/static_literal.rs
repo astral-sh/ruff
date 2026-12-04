@@ -203,7 +203,7 @@ struct InheritedFrozenDataclassFields<'db> {
 /// ```
 ///
 /// Here, `required` is a constructor field and `value` masks an inherited `Base.value` field.
-#[derive(Debug, Default, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 struct OwnClassFields<'db> {
     fields: FxIndexMap<Name, Field<'db>>,
     class_variables: Box<[Name]>,
@@ -2778,7 +2778,7 @@ impl<'db> StaticClassLiteral<'db> {
 
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _, _, _, _| FxIndexMap::default(),
+        cycle_initial=|_, _, previous: Option<&_>, _, _, _| previous.cloned().unwrap_or_default(),
         heap_size=get_size2::GetSize::get_heap_size
     )]
     fn fields_inner(
@@ -2978,9 +2978,13 @@ impl<'db> StaticClassLiteral<'db> {
     /// Collects ordered constructor fields and `ClassVar` masks in one pass over a class body.
     ///
     /// Keeping both together avoids reinterpreting declarations while merging inherited fields.
+    ///
+    /// If this query or `fields_inner` becomes a cycle head partway through inference, keep the
+    /// fields we already found. Starting over with an empty map can change which members of a
+    /// recursive union are redundant and prevent the cycle from converging.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _, _, _, _| OwnClassFields::default(),
+        cycle_initial=|_, _, previous: Option<&_>, _, _, _| previous.cloned().unwrap_or_default(),
         heap_size=get_size2::GetSize::get_heap_size
     )]
     fn own_fields_inner(
