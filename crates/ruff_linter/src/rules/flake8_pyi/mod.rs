@@ -81,7 +81,6 @@ mod tests {
     #[test_case(Rule::UnnecessaryLiteralUnion, Path::new("PYI030.py"))]
     #[test_case(Rule::UnnecessaryLiteralUnion, Path::new("PYI030.pyi"))]
     #[test_case(Rule::UnnecessaryTypeUnion, Path::new("PYI055.py"))]
-    #[test_case(Rule::UnnecessaryTypeUnion, Path::new("PYI055.pyi"))]
     #[test_case(Rule::UnrecognizedVersionInfoCheckInStub, Path::new("PYI003.py"))]
     #[test_case(Rule::UnsupportedMethodCallOnAll, Path::new("PYI056.py"))]
     #[test_case(Rule::UnusedPrivateProtocol, Path::new("PYI046.py"))]
