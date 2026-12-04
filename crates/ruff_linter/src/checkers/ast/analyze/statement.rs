@@ -1265,6 +1265,7 @@ pub(crate) fn statement(stmt: &Stmt, checker: &mut Checker) {
             }
             if checker.any_rule_enabled(&[
                 Rule::DictIndexMissingItems,
+                Rule::ForLoopSetMutations,
                 Rule::ManualLoopCounter,
                 Rule::IncorrectDictIterator,
                 Rule::LoopIteratorMutation,
@@ -1325,9 +1326,6 @@ pub(crate) fn statement(stmt: &Stmt, checker: &mut Checker) {
                 }
                 if checker.is_rule_enabled(Rule::TryExceptInLoop) {
                     perflint::rules::try_except_in_loop(checker, body);
-                }
-                if checker.is_rule_enabled(Rule::ForLoopSetMutations) {
-                    refurb::rules::for_loop_set_mutations(checker, for_stmt);
                 }
                 if checker.is_rule_enabled(Rule::ForLoopWrites) {
                     refurb::rules::for_loop_writes_stmt(checker, for_stmt);

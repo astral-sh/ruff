@@ -395,4 +395,41 @@ help: Replace with `.update()`
     - for x in ("abc", "def"):
     -     s.add((c for c in x))
 108 + s.update((c for c in x) for x in ("abc", "def"))
+109 |
+    |
+
+FURB142 [*] Use of `set.add()` in a for loop
+   --> FURB142.py:115:5
+    |
+113 |   def _():
+114 |       s = {1, 2}
+115 | /     for x in (2, 3):
+116 | |         s.add(x)
+    | |________________^
+117 |       x = 10
+118 |       print(x)
+    |
+help: Replace with `.update()`
+    |
+114 |     s = {1, 2}
+    -     for x in (2, 3):
+    -         s.add(x)
+115 +     s.update((2, 3))
+116 |     x = 10
+    |
+
+FURB142 [*] Use of `set.add()` in a for loop
+   --> FURB142.py:237:13
+    |
+235 |           def inner(batches):
+236 |               s = set()
+237 | /             for x in batches:
+238 | |                 s.add(x)
+    | |________________________^
+help: Replace with `.update()`
+    |
+236 |             s = set()
+    -             for x in batches:
+    -                 s.add(x)
+237 +             s.update(batches)
     |

@@ -214,3 +214,29 @@ def _():
     with open("file", "w") as f:
         for line in ((1,) if True else (2,)):
             f.write(f"{line}")
+
+
+def write_batches(batches):
+    line: str
+    with open("out.txt", "w") as f:
+        for i, batch in enumerate(batches):
+            if i and not line.endswith("\n"):
+                f.write("\n")
+            for line in batch:
+                f.write(line)
+
+
+def write_batches_unannotated(batches):
+    with open("out.txt", "w") as f:
+        for i, batch in enumerate(batches):
+            if i and not line.endswith("\n"):
+                f.write("\n")
+            for line in batch:
+                f.write(line)
+
+
+__all__ = ["exported_line"]
+
+with open("out.txt", "w") as f:
+    for exported_line in ("a", "b"):
+        f.write(exported_line)
