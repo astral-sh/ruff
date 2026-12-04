@@ -5725,24 +5725,34 @@ impl<'db> Type<'db> {
                 let place = if intersection.positive(db).is_empty() {
                     attribute
                 } else {
-                    intersection
-                        .map_with_boundness(db, env, |elem| {
-                            let ty = elem
-                                .try_call_dunder_get(db, env, instance, owner)
-                                .unwrap_or_else(|failure| {
-                                    error = error.or(Some(failure.context));
-                                    Some(failure.fallback())
-                                })
-                                .map_or(*elem, |result| result.return_type);
-                            Place::Defined(DefinedPlace {
-                                ty,
-                                origin,
-                                definedness,
-                                public_type_policy,
-                                provenance: attribute_provenance,
+                    let mut any_descriptor = false;
+                    let mapped = intersection.map_with_boundness(db, env, |elem| {
+                        let ty = elem
+                            .try_call_dunder_get(db, env, instance, owner)
+                            .unwrap_or_else(|failure| {
+                                error = error.or(Some(failure.context));
+                                Some(failure.fallback())
                             })
+                            .map_or(*elem, |result| {
+                                any_descriptor = true;
+                                result.return_type
+                            });
+                        Place::Defined(DefinedPlace {
+                            ty,
+                            origin,
+                            definedness,
+                            public_type_policy,
+                            provenance: attribute_provenance,
                         })
-                        .with_qualifiers(qualifiers)
+                    });
+                    // Exclusions constrain the attribute itself. They still apply when
+                    // access returns the attribute unchanged, but a descriptor can
+                    // return a value of an excluded type.
+                    if any_descriptor {
+                        mapped.with_qualifiers(qualifiers)
+                    } else {
+                        attribute
+                    }
                 };
                 (
                     place,
