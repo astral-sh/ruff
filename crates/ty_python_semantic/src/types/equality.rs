@@ -16,7 +16,7 @@ use crate::{AnalysisSettings, Db, Program, ProgramEnvironment, place::PlaceAndQu
 use super::{
     CallArguments, EnumLiteralType, IntersectionBuilder, KnownBoundMethodType, KnownClass,
     LiteralValueType, LiteralValueTypeKind, MemberLookupPolicy, SubclassOfInner, Truthiness, Type,
-    TypeContext, TypeVarBoundOrConstraints, UnionBuilder,
+    TypeContext, TypeVarBoundOrConstraints, UnionBuilder, UnionType,
     bool::BoolError,
     cyclic::ActiveRecursionDetector,
     enums::{enum_member_literals, enum_metadata},
@@ -337,6 +337,13 @@ impl<'db> ContainerElementEqualityEvaluator<'db> {
             return Ok(truthiness);
         }
 
+        // Both the normal and reflected methods on these builtins return `bool`.
+        // Calling them cannot refine an ambiguous result, and binding a reflected
+        // method to every literal in a wide union can itself be quadratic.
+        if has_builtin_scalar_equality(db, left) && has_builtin_scalar_equality(db, right) {
+            return Ok(Truthiness::Ambiguous);
+        }
+
         let Some(result) = RichCompareOperator::Eq.try_call(
             db,
             &self.evaluator.env,
@@ -354,6 +361,39 @@ impl<'db> ContainerElementEqualityEvaluator<'db> {
             Truthiness::Uninhabited => Truthiness::AlwaysTrue,
             Truthiness::AlwaysFalse | Truthiness::Ambiguous => Truthiness::Ambiguous,
         })
+    }
+}
+
+fn is_builtin_scalar<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    match ty {
+        Type::LiteralValue(literal) => literal.kind().known_class().is_some(),
+        Type::NominalInstance(instance) => matches!(
+            instance.known_class(db),
+            Some(
+                KnownClass::Int
+                    | KnownClass::Bool
+                    | KnownClass::Str
+                    | KnownClass::Bytes
+                    | KnownClass::NoneType
+            )
+        ),
+        _ => false,
+    }
+}
+
+fn has_builtin_scalar_equality<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    // Membership can compare the same union against every element in a container.
+    #[salsa::tracked(returns(copy))]
+    fn all_builtin_scalars<'db>(db: &'db dyn Db, union: UnionType<'db>) -> bool {
+        union
+            .elements(db)
+            .iter()
+            .all(|&ty| is_builtin_scalar(db, ty))
+    }
+
+    match ty.resolve_type_alias(db) {
+        Type::Union(union) => all_builtin_scalars(db, union),
+        ty => is_builtin_scalar(db, ty),
     }
 }
 

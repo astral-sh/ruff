@@ -44,7 +44,7 @@ use std::hint::cold_path;
 use std::ops::ControlFlow;
 
 use super::generic_gradual_intersections::{GenericIntersection, generic_gradual_intersection};
-use super::{RecursivelyDefined, WIDE_UNION};
+use super::{OrderedUnionInput, RecursivelyDefined, WIDE_UNION};
 use crate::types::enums::EnumComplement;
 use crate::types::function::FunctionLiteral;
 use crate::types::set_theoretic::expand_intersection_typevars_and_newtypes;
@@ -934,6 +934,22 @@ impl<'db> UnionBuilder<'db> {
         self.elements.is_empty()
     }
 
+    /// Whether adding a separately built union of up to `count` literals of this class
+    /// would leave the result unchanged.
+    pub(in crate::types) fn covers_literal_group(&self, class: KnownClass, count: usize) -> bool {
+        match self.elements.as_slice() {
+            [UnionElement::Type(Type::NominalInstance(instance))] => {
+                instance.has_known_class(self.db, class)
+            }
+            // A long concatenation can produce `LiteralString`. It covers all string literals,
+            // but a large enough group can widen to plain `str` before we add it here.
+            [UnionElement::Type(ty)] if *ty == Type::literal_string() => {
+                class == KnownClass::Str && count <= self.literal_limit()
+            }
+            _ => false,
+        }
+    }
+
     /// Collapse the union to a single type: `object`.
     fn collapse_to_object(&mut self) {
         self.checks = None;
@@ -1139,6 +1155,45 @@ impl<'db> UnionBuilder<'db> {
         }
     }
 
+    /// Resume from the normalized prefix, including any removals or replacements.
+    ///
+    /// In general, finishing a union loses information needed to extend it (e.g. literal
+    /// groups). For nominal instances, adding members can only leave nominal instances,
+    /// and neither complement reduction in `try_build` applies. The result therefore
+    /// contains exactly the builder's ordered members, even if only one survived.
+    pub(super) fn try_add_nominal_prefix(&mut self, elements: &[Type<'db>]) -> bool {
+        if elements.len() < WIDE_UNION
+            || !self.elements.is_empty()
+            || self.cycle_recovery
+            || self.recursively_defined.is_yes()
+            || self.checks.is_some()
+            || !elements.iter().all(|ty| ty.is_nominal_instance())
+        {
+            return false;
+        }
+        let input = OrderedUnionInput::new(
+            self.db,
+            self.env.program(self.db),
+            elements,
+            self.unpack_aliases,
+            RecursivelyDefined::No,
+        );
+        // Ask the query directly so a cycle can decline reuse and let the caller replay
+        // the original members in its own inference context.
+        match input.try_normalize(self.db) {
+            Some(ty @ Type::NominalInstance(_)) => self.elements.push(UnionElement::Type(ty)),
+            Some(Type::Union(union)) => {
+                let members = union.elements(self.db);
+                debug_assert!(!union.recursively_defined(self.db).is_yes());
+                debug_assert!(members.iter().all(|ty| ty.is_nominal_instance()));
+                self.elements
+                    .extend(members.iter().copied().map(UnionElement::Type));
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn add_in_place_impl(&mut self, ty: Type<'db>, seen_aliases: &mut Vec<Type<'db>>) {
         let db = self.db;
         let cycle_recovery = self.cycle_recovery;
@@ -1152,12 +1207,18 @@ impl<'db> UnionBuilder<'db> {
         match ty {
             Type::Union(union) => {
                 let new_elements = union.elements(db);
+                let recursive = union.recursively_defined(db);
+                if seen_aliases.is_empty()
+                    && !recursive.is_yes()
+                    && self.try_add_nominal_prefix(new_elements)
+                {
+                    return;
+                }
                 self.elements.reserve(new_elements.len());
                 for element in new_elements {
                     self.add_in_place_impl(*element, seen_aliases);
                 }
-                self.recursively_defined =
-                    self.recursively_defined.or(union.recursively_defined(db));
+                self.recursively_defined = self.recursively_defined.or(recursive);
                 if self.cycle_recovery && self.recursively_defined.is_yes() {
                     let literals = self.elements.iter().fold(0, |acc, elem| match elem {
                         UnionElement::IntLiterals(literals) => acc + literals.len(),
@@ -2065,24 +2126,7 @@ impl<'db> IntersectionBuilder<'db> {
                     self.add_positive_impl::<L>(*pos, seen_aliases)?;
                 }
                 let negatives = other.negative(db);
-                if let [inner] = &mut self.intersections[..]
-                    && inner.can_use_set_membership(negatives)
-                {
-                    if inner.can_copy_literal_exclusions(db, &self.env, negatives) {
-                        inner.negative = negatives.clone();
-                        return ControlFlow::Continue(());
-                    }
-                    // Distinct built-in literal exclusions never simplify each other. With
-                    // matching flags, set membership also detects equal literal values.
-                    for neg in negatives {
-                        inner.add_negative_impl(
-                            db,
-                            &self.env,
-                            *neg,
-                            ExclusionComparison::SetMembership,
-                        );
-                    }
-                } else {
+                if !self.try_add_literal_exclusions(negatives) {
                     for neg in negatives {
                         self.add_negative_impl::<L>(*neg, seen_aliases)?;
                     }
@@ -2107,6 +2151,40 @@ impl<'db> IntersectionBuilder<'db> {
             }
         }
         ControlFlow::Continue(())
+    }
+
+    /// Add a group of built-in literal exclusions if we can handle them together.
+    pub(super) fn try_add_literal_exclusions(
+        &mut self,
+        exclusions: &NegativeIntersectionElements<'db>,
+    ) -> bool {
+        let [inner] = &mut self.intersections[..] else {
+            return false;
+        };
+        if !inner.can_use_set_membership(exclusions) {
+            return false;
+        }
+
+        if inner.can_copy_literal_exclusions(self.db, &self.env, exclusions) {
+            inner.negative = exclusions.clone();
+            return true;
+        }
+
+        // Distinct built-in literal exclusions never simplify each other. With
+        // matching flags, set membership also detects equal literal values.
+        for &ty in exclusions {
+            inner.add_negative_impl(self.db, &self.env, ty, ExclusionComparison::SetMembership);
+        }
+
+        // Even when we had to simplify against the positives (e.g. Unknown), the
+        // exclusions often survive in the same order. Keep sharing their storage
+        // so the next comparison can extend this prefix without copying it.
+        if exclusions.len() >= NegativeIntersectionElements::MIN_SHARED_LEN
+            && inner.negative == *exclusions
+        {
+            inner.negative = exclusions.clone();
+        }
+        true
     }
 
     pub(crate) fn add_negative(mut self, ty: Type<'db>) -> Self {
@@ -3072,6 +3150,9 @@ impl<'db> InnerIntersectionBuilder<'db> {
                 Type::TypeVar(_) | Type::NewTypeInstance(_)
             )
         }) {
+            // Expansion can intern another intersection that shares this allocation.
+            // Release space for discarded exclusions while we still own it.
+            self.negative.shrink_to_fit();
             let speculative =
                 expand_intersection_typevars_and_newtypes(db, env, &self.positive, &self.negative);
             if speculative.is_never() {
@@ -3363,6 +3444,33 @@ mod tests {
                 assert!(union.elements(db).contains(&right));
             }
         }
+    }
+
+    #[test]
+    fn extending_a_union_normalizes_members_kept_during_cycle_recovery() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let members = [
+            KnownClass::Bool,
+            KnownClass::Int,
+            KnownClass::Str,
+            KnownClass::Range,
+            KnownClass::Bytearray,
+            KnownClass::Exception,
+            KnownClass::Memoryview,
+            KnownClass::Slice,
+        ]
+        .map(|class| class.to_instance(&db, &env));
+
+        // Cycle recovery keeps both `bool` and `int`. An ordinary union must drop `bool`
+        // even when the builder can reuse the entire prefix.
+        let prefix = UnionType::from_elements_cycle_recovery(&db, &env, members);
+        assert_eq!(prefix.expect_union().elements(&db), members);
+
+        let bytes = KnownClass::Bytes.to_instance(&db, &env);
+        let extended = UnionBuilder::new(&db, &env).add(prefix).add(bytes).build();
+        let expected = [&members[1..], &[bytes]].concat();
+        assert_eq!(extended.expect_union().elements(&db), expected);
     }
 
     #[test]

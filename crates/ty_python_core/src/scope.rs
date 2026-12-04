@@ -41,14 +41,7 @@ impl<'db> ScopeId<'db> {
 
     /// Returns `true` if this scope may require type context from its parent scope.
     pub fn accepts_type_context(self, db: &'db dyn Db) -> bool {
-        matches!(
-            self.node(db),
-            NodeWithScopeKind::Lambda(_)
-                | NodeWithScopeKind::ListComprehension(_)
-                | NodeWithScopeKind::SetComprehension(_)
-                | NodeWithScopeKind::DictComprehension(_)
-                | NodeWithScopeKind::GeneratorExpression(_)
-        )
+        self.scope(db).accepts_type_context()
     }
 
     pub fn scope(self, db: &'db dyn Db) -> &'db Scope {
@@ -154,6 +147,18 @@ impl Scope {
 
     pub fn kind(&self) -> ScopeKind {
         self.node().scope_kind()
+    }
+
+    /// Returns `true` if this scope may require type context from its parent scope.
+    pub(super) fn accepts_type_context(&self) -> bool {
+        matches!(
+            self.node(),
+            NodeWithScopeKind::Lambda(_)
+                | NodeWithScopeKind::ListComprehension(_)
+                | NodeWithScopeKind::SetComprehension(_)
+                | NodeWithScopeKind::DictComprehension(_)
+                | NodeWithScopeKind::GeneratorExpression(_)
+        )
     }
 
     pub fn visibility(&self) -> ScopeVisibility {

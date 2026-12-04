@@ -443,7 +443,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             dict,
             dict.into(),
             unpacked_cache,
-            |expr, _| {
+            |expr| {
                 item_types
                     .get(&expr.node_index().load())
                     .copied()
@@ -550,7 +550,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     typed_dict,
                     arguments,
                     error_node,
-                    |expr, _| self.expression_type(expr),
+                    |expr| self.expression_type(expr),
                 );
                 return fallback_ty;
             }
@@ -697,13 +697,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             );
         }
 
-        validate_typed_dict_constructor(
-            &self.context,
-            typed_dict,
-            arguments,
-            error_node,
-            |expr, _| self.expression_type(expr),
-        );
+        validate_typed_dict_constructor(&self.context, typed_dict, arguments, error_node, |expr| {
+            self.expression_type(expr)
+        });
     }
 
     /// Infer keyword argument values for a `TypedDict` constructor.
