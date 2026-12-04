@@ -86,15 +86,17 @@ impl<'a> Importer<'a> {
     /// that circumstance may be a very poor approximation that may still
     /// result in good auto-import results.
     ///
-    /// This API is designed with completions in mind. That is, we might have
-    /// many possible candidates to add as an import while the position we want
-    /// to insert them remains invariant.
+    /// This API is designed for completions. It also indexes reusable imports so
+    /// each candidate can look them up without rescanning the file at this position.
     pub fn members_in_scope_at(
         &self,
         node: ast::AnyNodeRef<'_>,
         at: TextSize,
     ) -> MembersInScope<'a> {
-        MembersInScope::new(self.db, self.file, self.parsed, node, at, MemberNames::All)
+        let mut members =
+            MembersInScope::new(self.db, self.file, self.parsed, node, at, MemberNames::All);
+        members.imports = Some(self.index_imports(at));
+        members
     }
 
     /// Resolve only the names that can conflict with an import of `member` from `module`.
@@ -149,17 +151,15 @@ impl<'a> Importer<'a> {
         let importing_file = self.file.as_importing_file(self.db);
         let request = request.avoid_conflicts(self.db, importing_file, members);
         let mut symbol_text: Box<str> = request.member.unwrap_or(request.module).into();
-        let Some(response) = self.find(importing_file, &request, members.at) else {
-            let insertion = if let Some(future) = self.find_last_future_import(members.at) {
-                Insertion::end_of_statement(future.stmt, &self.source, self.stylist)
-            } else {
-                let range = self
-                    .source
-                    .as_notebook()
-                    .and_then(|notebook| notebook.cell_offsets().containing_range(members.at));
-
-                Insertion::start_of_file(self.parsed.suite(), &self.source, self.stylist, range)
-            };
+        let response = match &members.imports {
+            Some(index) => index.find(&request),
+            None => self.find(importing_file, &request, members.at),
+        };
+        let Some(response) = response else {
+            let insertion = members.imports.as_ref().map_or_else(
+                || self.new_import_insertion(members.at),
+                |index| index.insertion.clone(),
+            );
             let import = insertion.into_edit(&request.to_string());
             if let Some(member) = request.member
                 && matches!(request.style, ImportStyle::Import)
@@ -204,11 +204,11 @@ impl<'a> Importer<'a> {
             }
             ImportResponseKind::Partial => {
                 let import = if let Some(insertion) =
-                    Insertion::existing_import(response.import.stmt, self.parsed.tokens(self.db))
+                    Insertion::existing_import(response.stmt, self.parsed.tokens(self.db))
                 {
                     insertion.into_edit(member)
                 } else {
-                    Insertion::end_of_statement(response.import.stmt, &self.source, self.stylist)
+                    Insertion::end_of_statement(response.stmt, &self.source, self.stylist)
                         .into_edit(&format!("from {} import {member}", request.module))
                 };
                 ImportAction {
@@ -408,85 +408,111 @@ impl<'a> Importer<'a> {
         None
     }
 
-    /// Look for an import already in this importer's module that
-    /// satisfies the given request. If found, the corresponding
-    /// import is returned along with the way in which the import
-    /// satisfies the request.
+    fn new_import_insertion(&self, at: TextSize) -> Insertion<'static> {
+        if let Some(future) = self.find_last_future_import(at) {
+            Insertion::end_of_statement(future.stmt, &self.source, self.stylist)
+        } else {
+            let range = self
+                .source
+                .as_notebook()
+                .and_then(|notebook| notebook.cell_offsets().containing_range(at));
+            Insertion::start_of_file(self.parsed.suite(), &self.source, self.stylist, range)
+        }
+    }
+
+    /// Diagnostics and inlay hints generally request a single import at a position.
+    /// Scan just for that request to avoid indexing unrelated names.
     fn find(
         &self,
         importing_file: ImportingFile<'_>,
         request: &ImportRequest<'_>,
         available_at: TextSize,
     ) -> Option<ImportResponse<'a>> {
-        let mut choice = None;
-        let notebook = self.source.as_notebook();
-
-        for import in self.imports() {
-            // If the import statement comes after the spot where we
-            // need the symbol, then we conservatively assume that
-            // the import statement does not satisfy the request. It
-            // is possible the import statement *could* satisfy the
-            // request. For example, if `available_at` is inside a
-            // function defined before the import statement. But this
-            // only works if the function is known to be called *after*
-            // the import statement executes. So... it's complicated.
-            // In the worst case, we'll end up inserting a superfluous
-            // import statement at the top of the module.
-            //
-            // Also, we can stop here since our import statements are
-            // sorted by their start location in the source.
-            if import.stmt.start() >= available_at {
-                return choice;
+        let candidates = self.available_imports(available_at).filter_map(|import| {
+            let response = import.satisfies(self.db, importing_file, request)?;
+            if matches!(response.kind, ImportResponseKind::Partial)
+                && !self.can_edit(import, available_at)
+            {
+                return None;
             }
+            Some(response)
+        });
+        ImportResponse::best(candidates)
+    }
 
-            if let Some(response) = import.satisfies(self.db, importing_file, request) {
-                let partial = matches!(response.kind, ImportResponseKind::Partial);
-
-                // The LSP doesn't support edits across cell boundaries.
-                // Skip over imports that only partially satisfy the import
-                // because they would require changes to the import (across cell boundaries).
-                if partial
-                    && let Some(notebook) = notebook
-                    && notebook
-                        .cell_offsets()
-                        .has_cell_boundary(TextRange::new(import.stmt.start(), available_at))
-                {
-                    continue;
+    /// Completion can request thousands of imports at one position. Resolve each
+    /// statement once and record the first available import of each kind.
+    fn index_imports(&self, at: TextSize) -> ImportIndex<'a> {
+        let importing_file = self.file.as_importing_file(self.db);
+        let mut modules = FxHashMap::<Name, ModuleImports>::default();
+        for import in self.available_imports(at) {
+            match import.kind {
+                AstImportKind::Import(stmt) => {
+                    for alias in &stmt.names {
+                        let module = modules.entry(alias.name.id.clone()).or_default();
+                        module.qualified.get_or_insert(ImportResponse {
+                            stmt: import.stmt,
+                            kind: ImportResponseKind::Qualified { alias },
+                        });
+                    }
                 }
-
-                if choice
-                    .as_ref()
-                    .is_none_or(|c| !c.kind.is_prioritized_over(&response.kind))
-                {
-                    let is_top_priority =
-                        matches!(response.kind, ImportResponseKind::Unqualified { .. });
-                    choice = Some(response);
-                    // When we find an unqualified import, it's (currently)
-                    // impossible for any later import to override it in
-                    // priority. So we can just quit here.
-                    if is_top_priority {
-                        return choice;
+                AstImportKind::ImportFrom(stmt) => {
+                    let Ok(name) = ModuleName::from_import_statement(self.db, importing_file, stmt)
+                    else {
+                        continue;
+                    };
+                    let module = modules.entry(Name::new(name.as_str())).or_default();
+                    if self.can_edit(import, at) {
+                        module.partial.get_or_insert(ImportResponse {
+                            stmt: import.stmt,
+                            kind: ImportResponseKind::Partial,
+                        });
+                    }
+                    for alias in &stmt.names {
+                        // The first direct match wins. A wildcard therefore covers
+                        // every name that hasn't already been imported explicitly.
+                        if module.unqualified.contains_key("*") {
+                            break;
+                        }
+                        module
+                            .unqualified
+                            .entry(alias.name.as_str())
+                            .or_insert(ImportResponse {
+                                stmt: import.stmt,
+                                kind: ImportResponseKind::Unqualified { alias },
+                            });
                     }
                 }
             }
         }
-        choice
+        ImportIndex {
+            modules,
+            insertion: self.new_import_insertion(at),
+        }
+    }
+
+    /// Conservatively ignore later imports, even inside a function that might
+    /// only be called after the import executes.
+    fn available_imports(&self, at: TextSize) -> impl Iterator<Item = AstImport<'a>> {
+        self.imports()
+            .take_while(move |import| import.stmt.start() < at)
+    }
+
+    /// An import in an earlier notebook cell can be reused, but the LSP cannot edit it.
+    fn can_edit(&self, import: AstImport<'_>, at: TextSize) -> bool {
+        self.source.as_notebook().is_none_or(|notebook| {
+            !notebook
+                .cell_offsets()
+                .has_cell_boundary(TextRange::new(import.stmt.start(), at))
+        })
     }
 
     /// Find the last `from __future__` import statement in the AST.
     fn find_last_future_import(&self, at: TextSize) -> Option<AstImport<'a>> {
-        let notebook = self.source.as_notebook();
-
         self.imports()
             .take_while(|import| import.stmt.start() <= at)
             // Skip over imports from other cells.
-            .skip_while(|import| {
-                notebook.is_some_and(|notebook| {
-                    notebook
-                        .cell_offsets()
-                        .has_cell_boundary(TextRange::new(import.stmt.start(), at))
-                })
-            })
+            .skip_while(|import| !self.can_edit(*import, at))
             .take_while(|import| {
                 import
                     .stmt
@@ -540,6 +566,8 @@ fn top_level_imports(db: &dyn Db, file: PythonFile<'_>) -> Box<[AstNodeRef<ast::
 pub struct MembersInScope<'ast> {
     at: TextSize,
     map: FxHashMap<Name, MemberInScope<'ast>>,
+    /// Only built when looking up many imports at the same position.
+    imports: Option<ImportIndex<'ast>>,
 }
 
 impl<'ast> MembersInScope<'ast> {
@@ -549,6 +577,7 @@ impl<'ast> MembersInScope<'ast> {
         Self {
             at,
             map: FxHashMap::default(),
+            imports: None,
         }
     }
 
@@ -587,7 +616,11 @@ impl<'ast> MembersInScope<'ast> {
                 )
             })
             .collect();
-        MembersInScope { at, map }
+        MembersInScope {
+            at,
+            map,
+            imports: None,
+        }
     }
 
     pub fn find_member(&self, symbol_name: &str) -> Option<&MemberInScope<'ast>> {
@@ -629,6 +662,11 @@ impl MemberInScope<'_> {
         let MemberImportKind::Imported(ref ast_import) = self.kind else {
             return false;
         };
+        // Even a partial match counts here. Avoid searching a potentially long list
+        // of aliases for every already-imported completion.
+        if let AstImportKind::ImportFrom(stmt) = ast_import {
+            return request.matching_member(db, importing_file, stmt).is_some();
+        }
         ast_import.satisfies(db, importing_file, request).is_some()
     }
 }
@@ -700,7 +738,10 @@ impl<'ast> AstImport<'ast> {
     ) -> Option<ImportResponse<'ast>> {
         self.kind
             .satisfies(db, importing_file, request)
-            .map(|kind| ImportResponse { import: self, kind })
+            .map(|kind| ImportResponse {
+                stmt: self.stmt,
+                kind,
+            })
     }
 }
 
@@ -731,7 +772,7 @@ impl<'ast> AstImportKind<'ast> {
     ) -> Option<ImportResponseKind<'ast>> {
         match *self {
             AstImportKind::Import(ast) => {
-                if request.force_style && !matches!(request.style, ImportStyle::Import) {
+                if !request.allows(ImportStyle::Import) {
                     return None;
                 }
                 let alias = ast
@@ -741,25 +782,7 @@ impl<'ast> AstImportKind<'ast> {
                 Some(ImportResponseKind::Qualified { alias })
             }
             AstImportKind::ImportFrom(ast) => {
-                // If the request is for a module itself, then we
-                // assume that it can never be satisfies by a
-                // `from ... import ...` statement. For example, a
-                // `request for collections.abc` needs an
-                // `import collections.abc`. Now, there could be a
-                // `from collections import abc`, and we could
-                // plausibly consider that a match and return a
-                // symbol text of `abc`. But it's not clear if that's
-                // the right choice or not.
-                let member = request.member?;
-
-                if request.force_style && !matches!(request.style, ImportStyle::ImportFrom) {
-                    return None;
-                }
-
-                let module = ModuleName::from_import_statement(db, importing_file, ast).ok()?;
-                if module.as_str() != request.module {
-                    return None;
-                }
+                let member = request.matching_member(db, importing_file, ast)?;
                 let kind = ast
                     .names
                     .iter()
@@ -797,6 +820,27 @@ pub struct ImportRequest<'a> {
 }
 
 impl<'a> ImportRequest<'a> {
+    fn allows(&self, style: ImportStyle) -> bool {
+        !self.force_style || self.style == style
+    }
+
+    /// A request for a module itself (e.g. `import collections.abc`) always
+    /// needs a qualified import, even if `from collections import abc` exists.
+    fn member_for_from_import(&self) -> Option<&'a str> {
+        self.member.filter(|_| self.allows(ImportStyle::ImportFrom))
+    }
+
+    fn matching_member(
+        &self,
+        db: &dyn Db,
+        importing_file: ImportingFile<'_>,
+        stmt: &ast::StmtImportFrom,
+    ) -> Option<&'a str> {
+        let member = self.member_for_from_import()?;
+        let module = ModuleName::from_import_statement(db, importing_file, stmt).ok()?;
+        (module.as_str() == self.module).then_some(member)
+    }
+
     /// Create a new [`ImportRequest`] from a `module` and `member`.
     ///
     /// If `module` has no existing imports, the symbol should be
@@ -936,11 +980,64 @@ impl std::fmt::Display for ImportRequest<'_> {
     }
 }
 
-/// The response to an import request.
 #[derive(Debug)]
+struct ImportIndex<'ast> {
+    modules: FxHashMap<Name, ModuleImports<'ast>>,
+    insertion: Insertion<'static>,
+}
+
+impl<'ast> ImportIndex<'ast> {
+    fn find(&self, request: &ImportRequest<'_>) -> Option<ImportResponse<'ast>> {
+        let module = self.modules.get(request.module)?;
+        let qualified = module
+            .qualified
+            .filter(|_| request.allows(ImportStyle::Import));
+        let Some(member) = request.member_for_from_import() else {
+            return qualified;
+        };
+        let unqualified = module
+            .unqualified
+            .get(member)
+            .or_else(|| module.unqualified.get("*"))
+            .copied();
+        ImportResponse::best(
+            [unqualified, module.partial, qualified]
+                .into_iter()
+                .flatten(),
+        )
+    }
+}
+
+#[derive(Debug, Default)]
+struct ModuleImports<'ast> {
+    qualified: Option<ImportResponse<'ast>>,
+    partial: Option<ImportResponse<'ast>>,
+    unqualified: FxHashMap<&'ast str, ImportResponse<'ast>>,
+}
+
+#[derive(Debug, Clone, Copy)]
 struct ImportResponse<'ast> {
-    import: AstImport<'ast>,
+    stmt: &'ast ast::Stmt,
     kind: ImportResponseKind<'ast>,
+}
+
+impl ImportResponse<'_> {
+    /// Keep the earliest match at each priority. A direct import always wins.
+    fn best(candidates: impl Iterator<Item = Self>) -> Option<Self> {
+        let mut choice: Option<Self> = None;
+        for response in candidates {
+            if matches!(response.kind, ImportResponseKind::Unqualified { .. }) {
+                return Some(response);
+            }
+            if choice
+                .as_ref()
+                .is_none_or(|current| response.kind.priority() < current.kind.priority())
+            {
+                choice = Some(response);
+            }
+        }
+        choice
+    }
 }
 
 /// The kind of response to an import request.
@@ -948,7 +1045,7 @@ struct ImportResponse<'ast> {
 /// This encodes the answer to the question: how does a given import
 /// statement satisfy an [`ImportRequest`]? This encodes the different
 /// degrees to the request is satisfied.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 enum ImportResponseKind<'ast> {
     /// The import satisfies the request as-is. The symbol is already
     /// imported directly and may be used unqualified.
@@ -981,15 +1078,6 @@ enum ImportResponseKind<'ast> {
 }
 
 impl ImportResponseKind<'_> {
-    /// Returns true if this import statement kind should be
-    /// prioritized over the one given.
-    ///
-    /// This assumes that `self` occurs before `other` in the source
-    /// code.
-    fn is_prioritized_over(&self, other: &ImportResponseKind<'_>) -> bool {
-        self.priority() <= other.priority()
-    }
-
     /// Returns an integer reflecting the "priority" of this
     /// import kind relative to other import statements.
     ///
@@ -1013,7 +1101,7 @@ impl ImportResponseKind<'_> {
 }
 
 /// The style of a Python import statement.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ImportStyle {
     /// Import the symbol using the `import` statement (e.g. `import
     /// foo; foo.bar`).
