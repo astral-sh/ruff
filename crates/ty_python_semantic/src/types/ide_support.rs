@@ -24,7 +24,7 @@ use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{ImportingFile, Module, ResolverFile};
 use ty_python_core::definition::{Definition, DefinitionKind};
-use ty_python_core::{ProgramFile, attribute_scopes, semantic_index, use_def_map};
+use ty_python_core::{ProgramFile, receiver_attribute_places, semantic_index, use_def_map};
 
 mod unreachable_code;
 #[path = "ide_support/unused_bindings.rs"]
@@ -630,13 +630,7 @@ fn own_member_definitions<'db>(
     let file = class_scope.program_file(db);
     let index = semantic_index(db, file);
     let mut instance_definitions = Vec::new();
-    for function_scope_id in attribute_scopes(db, class_scope) {
-        let Some(place_id) = index
-            .place_table(function_scope_id)
-            .member_id_by_instance_attribute_name(member_name)
-        else {
-            continue;
-        };
+    for (function_scope_id, place_id) in receiver_attribute_places(db, class_scope, member_name) {
         let use_def = index.use_def_map(db, function_scope_id);
         instance_definitions.extend(
             use_def

@@ -111,11 +111,6 @@ impl Member {
         self.as_instance_attribute_candidate().is_some()
     }
 
-    /// Does the place expression have the form `self.{name}` (`self` is the first parameter of the method)?
-    fn is_instance_attribute_named(&self, name: &str) -> bool {
-        self.as_instance_attribute() == Some(name)
-    }
-
     /// Return `Some(<ATTRIBUTE>)` if the place expression is an instance attribute.
     pub fn as_instance_attribute(&self) -> Option<&str> {
         if self.is_instance_attribute() {
@@ -599,16 +594,6 @@ impl MemberTable {
         self.members
             .iter_enumerated()
             .find_map(|(id, candidate)| (candidate.expression == member).then_some(id))
-    }
-
-    pub(crate) fn place_id_by_instance_attribute_name(&self, name: &str) -> Option<ScopedMemberId> {
-        for (id, member) in self.members.iter_enumerated() {
-            if member.is_instance_attribute_named(name) {
-                return Some(id);
-            }
-        }
-
-        None
     }
 }
 

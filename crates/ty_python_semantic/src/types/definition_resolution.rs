@@ -21,7 +21,7 @@ use ty_python_core::definition::{
 };
 use ty_python_core::scope::ScopeId;
 use ty_python_core::{
-    ProgramFile, attribute_scopes, global_scope, place_table, semantic_index, use_def_map,
+    ProgramFile, global_scope, place_table, receiver_attribute_places, semantic_index, use_def_map,
 };
 
 use crate::place::implicit_builtins_symbol_scope;
@@ -483,29 +483,26 @@ fn definitions_for_attribute_in_class_hierarchy<'db>(
         // Look for instance attributes in method scopes (e.g., self.x = 1)
         let index = semantic_index(db, class_scope.program_file(db));
 
-        for function_scope_id in attribute_scopes(db, class_scope) {
-            if let Some(place_id) = index
-                .place_table(function_scope_id)
-                .member_id_by_instance_attribute_name(attribute_name)
-            {
-                let use_def = index.use_def_map(db, function_scope_id);
-                let resolved_in_scope = resolve_reachable_definitions(
-                    db,
-                    env,
-                    attribute_name,
-                    use_def
-                        .reachable_member_declarations(place_id)
-                        .filter_map(|declaration| declaration.declaration.definition())
-                        .chain(
-                            use_def
-                                .reachable_member_bindings(place_id)
-                                .filter_map(|binding| binding.binding.definition()),
-                        ),
-                );
-                if !resolved_in_scope.is_empty() {
-                    resolved.extend(resolved_in_scope);
-                    break 'scopes;
-                }
+        for (function_scope_id, place_id) in
+            receiver_attribute_places(db, class_scope, attribute_name)
+        {
+            let use_def = index.use_def_map(db, function_scope_id);
+            let resolved_in_scope = resolve_reachable_definitions(
+                db,
+                env,
+                attribute_name,
+                use_def
+                    .reachable_member_declarations(place_id)
+                    .filter_map(|declaration| declaration.declaration.definition())
+                    .chain(
+                        use_def
+                            .reachable_member_bindings(place_id)
+                            .filter_map(|binding| binding.binding.definition()),
+                    ),
+            );
+            if !resolved_in_scope.is_empty() {
+                resolved.extend(resolved_in_scope);
+                break 'scopes;
             }
         }
     }

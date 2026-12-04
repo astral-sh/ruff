@@ -321,10 +321,6 @@ impl PlaceTable {
             ScopedPlaceId::Member(member) => self.member(member).into(),
         }
     }
-
-    pub fn member_id_by_instance_attribute_name(&self, name: &str) -> Option<ScopedMemberId> {
-        self.members.place_id_by_instance_attribute_name(name)
-    }
 }
 
 #[derive(Default)]
