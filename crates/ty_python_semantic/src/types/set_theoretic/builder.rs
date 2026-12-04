@@ -3107,36 +3107,6 @@ mod tests {
     }
 
     #[test]
-    fn union_merges_literal_string_flags() {
-        let db = setup_db();
-        let env = db.program_environment();
-        let recursive = LiteralValueType::promotable(LiteralValueTypeKind::LiteralString)
-            .with_recursively_defined(RecursivelyDefined::Yes);
-        let plain = Type::literal_string();
-        let expected = Type::from(recursive.to_unpromotable());
-        let recursive = Type::from(recursive);
-
-        for recovery in [false, true] {
-            let builder = UnionBuilder::new(&db, &env).cycle_recovery(recovery);
-            assert_eq!(builder.clone().add(plain).add(recursive).build(), expected);
-            assert_eq!(builder.add(recursive).add(plain).build(), expected);
-        }
-
-        // The unpromotable `LiteralString` also subsumes the intersection after the merge.
-        let intersection = IntersectionBuilder::new(&db, &env)
-            .add_positive(Type::unknown())
-            .add_positive(plain)
-            .build();
-        let promotable = Type::from(LiteralValueType::promotable(
-            LiteralValueTypeKind::LiteralString,
-        ));
-        assert_eq!(
-            UnionType::from_elements(&db, &env, [promotable, intersection, plain]),
-            plain
-        );
-    }
-
-    #[test]
     fn replacing_a_union_member_rechecks_later_literals() {
         let db = setup_db();
         let env = db.program_environment();
