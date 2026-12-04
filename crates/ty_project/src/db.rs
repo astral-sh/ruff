@@ -18,10 +18,10 @@ use ruff_db::system::{DbWithWritableSystem, System, SystemPath, WritableSystem};
 use ruff_db::vendored::VendoredFileSystem;
 use salsa::{Database, Event, Setter};
 use ty_module_resolver::system_module_search_paths;
-use ty_python_core::ProgramFile;
 use ty_python_core::program::{
     FallibleStrategy, MisconfigurationStrategy, Program, UseDefaultStrategy,
 };
+use ty_python_core::{FunctionBodyOutlining, ProgramFile};
 use ty_python_semantic::dependency::DependencyMetadata;
 use ty_python_semantic::lint::{LintRegistry, RuleSelection};
 use ty_python_semantic::{AnalysisSettings, Db as SemanticDb, PythonVersionWithSource};
@@ -147,7 +147,9 @@ impl ProjectDatabase {
     /// This is intentionally not exhaustive. It includes the program, the most heavily
     /// read immutable [`Project`] inputs, and every field on files created after this call. Existing
     /// files retain their durability. This must not be used by incremental consumers or checks that
-    /// apply fixes.
+    /// apply fixes. Once frozen, the index for unchecked files can omit function-local
+    /// information. Consumers that need arbitrary expression or scope queries in a
+    /// dependency must leave the database mutable.
     ///
     /// Initial script synchronization only updates `ScriptEnvironment` inputs, which remain mutable.
     pub fn freeze(&mut self) {
@@ -679,6 +681,17 @@ impl SemanticDb for ProjectDatabase {
 
 #[salsa::db]
 impl ty_python_core::Db for ProjectDatabase {
+    fn function_body_outlining(&self, file: File) -> FunctionBodyOutlining {
+        if !self
+            .project
+            .is_some_and(|project| project.outline_dependency_functions(self))
+        {
+            return FunctionBodyOutlining::Disabled;
+        }
+
+        self.analysis_settings(file).function_body_outlining()
+    }
+
     fn should_check_file(&self, file: File) -> bool {
         self.project
             .is_some_and(|_| crate::should_check_file(self, file))
