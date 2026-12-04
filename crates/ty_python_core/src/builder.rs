@@ -299,8 +299,6 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     statements_by_node: FxHashMap<StatementNodeKey, Statement<'db>>,
     imported_modules: FxHashSet<ModuleName>,
     seen_submodule_imports: FxHashSet<String>,
-    // A map from a lambda expression to its enclosing statement.
-    enclosing_lambda_statements: FxHashMap<ExpressionNodeKey, Statement<'db>>,
     // A map from a constraining use of a collection initializer to its definition.
     collections_by_use: FxHashMap<ExpressionNodeKey, Definition<'db>>,
     // A map from a collection initializer definition to statements containing a constraining use.
@@ -363,7 +361,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             unpacks_by_target: FxHashMap::default(),
             condition_flow_snapshots_by_node: FxHashMap::default(),
             statements_by_node: FxHashMap::default(),
-            enclosing_lambda_statements: FxHashMap::default(),
             collections_by_use: FxHashMap::default(),
             uses_by_collection: FxHashMap::default(),
 
@@ -2698,10 +2695,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.current_statements.pop().unwrap()
     }
 
-    fn current_statement_mut(&mut self) -> Option<&mut CurrentStatement<'ast, 'db>> {
-        self.current_statements.last_mut()
-    }
-
     /// Return whether a pattern contains any capture that changes the current flow state.
     fn pattern_has_bindings(pattern: &ast::Pattern) -> bool {
         match pattern {
@@ -3479,7 +3472,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             ast_ids,
             scopes_by_node: self.scopes_by_node,
             use_def_maps: self.use_def_maps.finish(),
-            enclosing_lambda_statements: FrozenMap::from(self.enclosing_lambda_statements),
             collections_by_use: FrozenMap::from(self.collections_by_use),
             uses_by_collection,
             imported_modules: FrozenSet::from(self.imported_modules),
@@ -3638,11 +3630,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 }
             }
             ast::Expr::Lambda(lambda) => {
-                self.current_statement_mut()
-                    .expect("every lambda expression is part of a statement")
-                    .lambda_expressions
-                    .push(lambda);
-
                 if let Some(parameters) = &lambda.parameters {
                     // The default value of the parameters needs to be evaluated in the
                     // enclosing scope.
@@ -3650,6 +3637,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         .iter_non_variadic_params()
                         .filter_map(|param| param.default.as_deref())
                     {
+                        self.add_standalone_expression_impl(
+                            default,
+                            ExpressionKind::ParameterDefault,
+                            None,
+                        );
                         self.visit_expr(default);
                     }
                     self.visit_parameters(parameters);
@@ -5611,24 +5603,11 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
         self.visit_stmt_impl(stmt);
         let current_statement = self.pop_statement();
 
-        if current_statement.lambda_expressions.is_empty()
-            && current_statement.collection_uses.is_empty()
-        {
+        if current_statement.collection_uses.is_empty() {
             return;
         }
 
         let standalone_statement = self.add_standalone_statement(stmt);
-
-        // The body of a lambda expression needs access to the `Callable` type
-        // context the lambda is being inferred with, and so any statement
-        // containing a lambda must be inferable as a standalone statement
-        // to avoid large scope-level cycles.
-        self.enclosing_lambda_statements.extend(
-            current_statement
-                .lambda_expressions
-                .into_iter()
-                .map(|lambda| (lambda.into(), standalone_statement)),
-        );
 
         // The inferred element type of a collection initializer depends on uses of
         // the collection in its containing scope, and so each use must be part
@@ -6039,8 +6018,6 @@ impl CurrentAssignment<'_, '_> {
 
 struct CurrentStatement<'ast, 'db> {
     stmt: &'ast ast::Stmt,
-    /// A list of lambda expressions contained in this statement.
-    lambda_expressions: Vec<&'ast ast::ExprLambda>,
     /// A list of collection definitions whose uses are contained in this statement.
     collection_uses: Vec<(Definition<'db>, ExpressionNodeKey)>,
 }
@@ -6049,7 +6026,6 @@ impl<'ast> CurrentStatement<'ast, '_> {
     fn new(stmt: &'ast ast::Stmt) -> Self {
         Self {
             stmt,
-            lambda_expressions: Vec::new(),
             collection_uses: Vec::new(),
         }
     }

@@ -13,7 +13,8 @@ use crate::types::class::KnownClass;
 use crate::types::enums::EnumComplement;
 use crate::types::{
     ApplyTypeMappingVisitor, InstanceProjection, LiteralValueType, PromotionKind, PromotionMode,
-    RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, TypePair, TypeQualifiers,
+    RecursiveTypeNormalization, RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, TypePair,
+    TypeQualifiers,
 };
 use crate::types::{TypeVarBoundOrConstraints, visitor};
 use crate::{Db, FxOrderSet, Program};
@@ -764,7 +765,7 @@ impl<'db> UnionType<'db> {
         nested: bool,
     ) -> Option<Type<'db>> {
         let env = normalizer.env;
-        let div = normalizer.div;
+        let normalization = normalizer.normalization;
         let mut builder = UnionBuilder::new(db, env)
             .unpack_aliases(false)
             .cycle_recovery(true)
@@ -783,19 +784,19 @@ impl<'db> UnionType<'db> {
             let normalized = if nested {
                 // list[T | Divergent] => list[Divergent]
                 let ty = ty.normalize_recursive(db, normalizer, nested)?;
-                if ty.same_divergent_marker(div) {
-                    return Some(ty);
+                if normalization.matches(ty) {
+                    return Some(normalization.replacement);
                 }
                 ty
             } else {
                 // `Divergent` in a union type does not mean true divergence, so we skip it if not nested.
                 // e.g. T | Divergent == T | (T | (T | (T | ...))) == T
-                if (*ty).same_divergent_marker(div) {
+                if normalization.matches(*ty) {
                     builder = builder.or_recursively_defined(RecursivelyDefined::Yes);
                     continue;
                 }
                 ty.normalize_recursive(db, normalizer, nested)
-                    .unwrap_or(div)
+                    .unwrap_or(normalization.replacement)
             };
             if unchanged {
                 if normalized == *ty {
@@ -813,7 +814,7 @@ impl<'db> UnionType<'db> {
             return Some(Type::Union(self));
         }
         if empty {
-            builder.add_in_place(div);
+            builder.add_in_place(normalization.replacement);
         }
         Some(builder.build())
     }
@@ -1380,7 +1381,7 @@ impl<'db> IntersectionType<'db> {
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalization: RecursiveTypeNormalization<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
         // Most intersections survive normalization unchanged. Keep the common case
@@ -1389,10 +1390,11 @@ impl<'db> IntersectionType<'db> {
         let mut elements = SmallVec::<[_; 2]>::new();
         let mut changed = false;
         for &ty in positive.iter().chain(self.negative(db)) {
-            let normalized = match ty.recursive_type_normalized_impl(db, env, div, nested) {
+            let normalized = match ty.recursive_type_normalized_impl(db, env, normalization, nested)
+            {
                 Some(ty) => ty,
                 None if nested => return None,
-                None => div,
+                None => normalization.replacement,
             };
             changed |= normalized != ty;
             elements.push(normalized);

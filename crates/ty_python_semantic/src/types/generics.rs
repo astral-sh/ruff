@@ -41,10 +41,10 @@ use crate::types::visitor::{
 use crate::types::{
     ApplyTypeMappingVisitor, BindingContext, BoundTypeVarInstance, CallableType, CallableTypes,
     ClassLiteral, DynamicType, ErrorContext, FindLegacyTypeVarsVisitor, IntersectionType,
-    KnownClass, KnownInstanceType, MaterializationKind, RecursiveType, RecursiveTypeNormalizer,
-    SelfTypeVarOrigin, SubclassOfInner, Type, TypeAliasType, TypeContext, TypeMapping,
-    TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, UnionAccumulator, UnionType,
-    binding_type, infer_definition_types, inferred_declaration,
+    KnownClass, KnownInstanceType, MaterializationKind, RecursiveType, RecursiveTypeNormalization,
+    RecursiveTypeNormalizer, SelfTypeVarOrigin, SubclassOfInner, Type, TypeAliasType, TypeContext,
+    TypeMapping, TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, UnionAccumulator,
+    UnionType, binding_type, infer_definition_types, inferred_declaration,
 };
 use crate::{Db, FxIndexMap, FxOrderMap, FxOrderSet};
 use ty_python_core::definition::{Definition, DefinitionKind};
@@ -429,7 +429,7 @@ impl<'db> GenericContext<'db> {
     ///
     /// For functions, this retains type variables that are moved to a returned callable in the
     /// externally visible signature. Other scope kinds have identical lexical and public contexts.
-    fn lexical_of_node(
+    pub(super) fn lexical_of_node(
         db: &'db dyn Db,
         node: &NodeWithScopeKind,
         index: &SemanticIndex<'db>,
@@ -1698,10 +1698,14 @@ impl<'db> Specialization<'db> {
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalization: RecursiveTypeNormalization<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
-        self.normalize_recursive(db, &mut RecursiveTypeNormalizer::new(env, div), nested)
+        self.normalize_recursive(
+            db,
+            &mut RecursiveTypeNormalizer::new(env, normalization),
+            nested,
+        )
     }
 
     pub(super) fn normalize_recursive(

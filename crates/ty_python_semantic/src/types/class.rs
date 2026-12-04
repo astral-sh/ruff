@@ -52,8 +52,9 @@ use crate::types::typevar::TypeVarSet;
 use crate::types::variance::VarianceOrigin;
 use crate::types::{
     ApplyTypeMappingVisitor, CallableType, CallableTypes, DataclassFlags, DataclassParams,
-    ErrorContext, FindLegacyTypeVarsVisitor, IntersectionType, RecursiveTypeNormalizer,
-    TypeContext, TypeMapping, TypingModule, UnionBuilder, VarianceInferable, VarianceTerm,
+    ErrorContext, FindLegacyTypeVarsVisitor, IntersectionType, RecursiveTypeNormalization,
+    RecursiveTypeNormalizer, TypeContext, TypeMapping, TypingModule, UnionBuilder,
+    VarianceInferable, VarianceTerm,
 };
 use crate::{
     Db, FxIndexMap, FxIndexSet, FxOrderSet,
@@ -731,21 +732,24 @@ impl<'db> ClassLiteral<'db> {
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalization: RecursiveTypeNormalization<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
         match self {
-            Self::Dynamic(dynamic) => Some(Self::Dynamic(
-                dynamic.recursive_type_normalized_impl(db, env, div, nested)?,
-            )),
+            Self::Dynamic(dynamic) => Some(Self::Dynamic(dynamic.recursive_type_normalized_impl(
+                db,
+                env,
+                normalization,
+                nested,
+            )?)),
             Self::DynamicNamedTuple(named_tuple) => Some(Self::DynamicNamedTuple(
-                named_tuple.recursive_type_normalized_impl(db, env, div, nested)?,
+                named_tuple.recursive_type_normalized_impl(db, env, normalization, nested)?,
             )),
             Self::DynamicTypedDict(typed_dict) => Some(Self::DynamicTypedDict(
-                typed_dict.recursive_type_normalized_impl(db, env, div, nested)?,
+                typed_dict.recursive_type_normalized_impl(db, env, normalization, nested)?,
             )),
             Self::DynamicEnum(enum_literal) => Some(Self::DynamicEnum(
-                enum_literal.recursive_type_normalized_impl(db, env, div, nested)?,
+                enum_literal.recursive_type_normalized_impl(db, env, normalization, nested)?,
             )),
             Self::Static(_) => Some(self),
         }
@@ -1290,10 +1294,14 @@ impl<'db> ClassType<'db> {
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalization: RecursiveTypeNormalization<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
-        self.normalize_recursive(db, &mut RecursiveTypeNormalizer::new(env, div), nested)
+        self.normalize_recursive(
+            db,
+            &mut RecursiveTypeNormalizer::new(env, normalization),
+            nested,
+        )
     }
 
     pub(super) fn normalize_recursive(
@@ -1303,9 +1311,14 @@ impl<'db> ClassType<'db> {
         nested: bool,
     ) -> Option<Self> {
         match self {
-            Self::NonGeneric(class) => Some(Self::NonGeneric(
-                class.recursive_type_normalized_impl(db, normalizer.env, normalizer.div, nested)?,
-            )),
+            Self::NonGeneric(class) => {
+                Some(Self::NonGeneric(class.recursive_type_normalized_impl(
+                    db,
+                    normalizer.env,
+                    normalizer.normalization,
+                    nested,
+                )?))
+            }
             Self::Generic(generic) => Some(Self::Generic(
                 generic.normalize_recursive(db, normalizer, nested)?,
             )),

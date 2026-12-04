@@ -1519,7 +1519,7 @@ impl<'db> UnionBuilder<'db> {
                 return;
             }
 
-            if self.is_incomparable_for_union(ty, element_type) {
+            if !self.cycle_recovery && self.is_incomparable_for_union(ty, element_type) {
                 continue;
             }
 
@@ -3132,8 +3132,8 @@ mod tests {
     use crate::types::type_alias::TypeAliasType;
     use crate::types::{
         BoundTypeVarInstance, BytesLiteralType, KnownClass, KnownInstanceType, LiteralValueType,
-        LiteralValueTypeKind, Signature, StringLiteralType, Truthiness, TypePair,
-        TypeVarBoundOrConstraints, TypeVarVariance,
+        LiteralValueTypeKind, RecursiveTypeNormalization, Signature, StringLiteralType, Truthiness,
+        TypePair, TypeVarBoundOrConstraints, TypeVarVariance,
     };
 
     use ruff_db::system::DbWithWritableSystem as _;
@@ -3378,7 +3378,10 @@ mod tests {
                 Type::Union(union).recursive_type_normalized_impl(
                     &db,
                     &env,
-                    Type::pending_narrowing(),
+                    RecursiveTypeNormalization {
+                        replacement: Type::pending_narrowing(),
+                        is_cycle_marker: &|ty| ty.is_pending_narrowing(),
+                    },
                     true
                 ),
                 Some(expected)

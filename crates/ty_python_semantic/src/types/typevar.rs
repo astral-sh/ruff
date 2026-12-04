@@ -924,7 +924,7 @@ impl TypeVarNonce {
 }
 
 /// How to distinguish a signature's binders from other occurrences of the same declaration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, get_size2::GetSize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub enum TypeVarFreshening<'db> {
     Offset(u32),
     Capture(BoundTypeVarIdentity<'db>),
@@ -1579,6 +1579,7 @@ impl<'db> BoundTypeVarInstance<'db> {
             | TypeMapping::BindLegacyTypevars(_)
             | TypeMapping::EagerExpansion
             | TypeMapping::GeneralizeLocalTypes(_)
+            | TypeMapping::NormalizeLambdaSignatures
             | TypeMapping::RescopeReturnCallables(_)
             | TypeMapping::ApplyRecursiveSubstitution(_)
             | TypeMapping::WidenRecursiveInference(_) => Type::TypeVar(self),
