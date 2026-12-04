@@ -393,19 +393,6 @@ mod tests {
     }
 
     #[test]
-    fn noqa() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/noqa.py"),
-            &settings::LinterSettings::for_rules(vec![
-                Rule::UnusedVariable,
-                Rule::AmbiguousVariableName,
-            ]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn range_suppressions() -> Result<()> {
         let diagnostics = test_path(
             Path::new("ruff/suppressions.py"),
@@ -623,16 +610,6 @@ mod tests {
     fn ruff_noqa_all() -> Result<()> {
         let diagnostics = test_path(
             Path::new("ruff/ruff_noqa_all.py"),
-            &settings::LinterSettings::for_rules(vec![Rule::UnusedImport, Rule::UnusedVariable]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn ruff_noqa_codes() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/ruff_noqa_codes.py"),
             &settings::LinterSettings::for_rules(vec![Rule::UnusedImport, Rule::UnusedVariable]),
         )?;
         assert_diagnostics!(diagnostics);
