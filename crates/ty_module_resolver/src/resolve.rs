@@ -982,7 +982,12 @@ impl SearchPaths {
                 // Nested first-party paths reuse the project root. Other nested paths, such as
                 // site-packages inside `.venv`, need their own search-path root.
                 if !path.is_first_party() || files.root(db, system_path).is_none() {
-                    files.try_add_root(db, system_path, FileRootKind::SearchPath);
+                    let kind = if path.is_site_packages() {
+                        FileRootKind::SitePackages
+                    } else {
+                        FileRootKind::SearchPath
+                    };
+                    files.try_add_root(db, system_path, kind);
                 }
             }
         }
@@ -3666,6 +3671,12 @@ not_a_directory
         .to_search_paths(db.system(), db.vendored(), &FallibleStrategy)
         .expect("Valid search path settings");
         db.set_search_paths(search_paths);
+
+        let root = db.files().root(&db, &installed_foo_module).unwrap();
+        assert_eq!(
+            root.kind_at_time_of_creation(&db),
+            FileRootKind::SitePackages
+        );
 
         let foo_module_file = File::new(&db, FilePath::from(installed_foo_module));
         let module = file_to_module(
