@@ -549,9 +549,7 @@ impl<'db> NominalInstanceType<'db> {
 
 /// Returns the tuple shape for a specialization of the built-in `tuple` class.
 fn builtin_tuple_spec<'db>(db: &'db dyn Db, class: ClassType<'db>) -> Cow<'db, TupleSpec<'db>> {
-    let specialization = class
-        .into_generic_alias()
-        .map(|alias| alias.specialization(db));
+    let specialization = class.specialization(db);
     if let Some(tuple) = specialization.and_then(|spec| spec.tuple(db)) {
         return Cow::Borrowed(tuple);
     }
@@ -772,9 +770,7 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
         }
     }
 
-    let Some((origin, specialization)) = class.static_class_literal_and_specialization(db) else {
-        return false;
-    };
+    let (origin, specialization) = class.class_literal_and_specialization(db);
     if specialization
         .is_some_and(|specialization| specialization.materialization_kind(db).is_some())
     {
@@ -825,7 +821,7 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
     }
     let visitor = ParameterVisitor {
         env,
-        origin: origin.into(),
+        origin,
         class_context,
         invalid: Cell::new(false),
         recursion_guard: TypeCollector::default(),
@@ -835,12 +831,8 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
     let mut has_explicit_receiver = false;
     for (member, template_member) in interface.members(db).zip(template_view.members(db)) {
         if member.name() != template_member.name()
-            || !member.supports_type_parameter_materialization_proof(db, env, origin.into())
-            || !template_member.supports_type_parameter_materialization_proof(
-                db,
-                env,
-                origin.into(),
-            )
+            || !member.supports_type_parameter_materialization_proof(db, env, origin)
+            || !template_member.supports_type_parameter_materialization_proof(db, env, origin)
         {
             return false;
         }
@@ -918,11 +910,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     // `Bottom` protocol wrapper then has that top-materialized specialization
                     // as its origin, not the original gradual `P[Any]`.
                     source_origin
-                        .static_class_literal_and_specialization(db)
-                        .is_some_and(|(_, specialization)| {
-                            specialization.is_none_or(|specialization| {
-                                specialization.materialization_kind(db).is_none()
-                            })
+                        .specialization(db)
+                        .is_none_or(|specialization| {
+                            specialization.materialization_kind(db).is_none()
                         })
                 }
                 _ => false,

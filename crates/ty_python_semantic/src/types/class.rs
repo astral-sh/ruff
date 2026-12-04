@@ -1363,6 +1363,10 @@ impl<'db> ClassType<'db> {
         Some((self.static_class_literal(db)?, self.specialization(db)))
     }
 
+    pub(super) fn specialize_type(self, db: &'db dyn Db, ty: Type<'db>) -> Type<'db> {
+        ty.apply_optional_specialization(db, self.specialization(db))
+    }
+
     pub(crate) fn name(self, db: &'db dyn Db) -> &'db Name {
         self.class_literal(db).name(db)
     }
@@ -1447,6 +1451,20 @@ impl<'db> ClassType<'db> {
         }
     }
 
+    pub(super) fn has_cyclic_mro(self, db: &'db dyn Db) -> bool {
+        match self {
+            Self::Generic(alias) => alias
+                .try_mro_ancestors(db)
+                .is_err_and(|error| error.is_cycle()),
+            Self::NonGeneric(ClassLiteral::Static(class)) => class
+                .try_mro_ancestors(db, None)
+                .is_err_and(StaticMroError::is_cycle),
+            // Dynamic classes can't have cyclic MROs because their bases must already exist
+            // at creation time. We don't allow forward references in their base lists.
+            Self::NonGeneric(_) => false,
+        }
+    }
+
     /// Iterate over the [method resolution order] ("MRO") of the class.
     ///
     /// If the MRO could not be accurately resolved, this method falls back to iterating
@@ -1500,7 +1518,7 @@ impl<'db> ClassType<'db> {
         std::iter::from_fn(move || {
             loop {
                 let class = pending.pop()?;
-                if !seen.insert(class) || ClassBase::Class(class).has_cyclic_mro(db) {
+                if !seen.insert(class) || class.has_cyclic_mro(db) {
                     continue;
                 }
                 let (literal, specialization) = class.class_literal_and_specialization(db);
@@ -1624,7 +1642,7 @@ impl<'db> ClassType<'db> {
 
         // A cyclic MRO uses an unknown base for recovery. It need not correspond to an
         // explicit unknown base, and rejecting it here can make recursive inference oscillate.
-        if ClassBase::Class(self).has_cyclic_mro(db) {
+        if self.has_cyclic_mro(db) {
             return true;
         }
 
@@ -1655,11 +1673,10 @@ impl<'db> ClassType<'db> {
     }
 
     pub(super) fn inferred_metaclass(self, db: &'db dyn Db) -> ClassMetaclass<'db> {
-        let (class, specialization) = self.class_literal_and_specialization(db);
-        match class.inferred_metaclass(db) {
-            ClassMetaclass::Selected(metaclass) => ClassMetaclass::Selected(
-                metaclass.apply_optional_specialization(db, specialization),
-            ),
+        match self.class_literal(db).inferred_metaclass(db) {
+            ClassMetaclass::Selected(metaclass) => {
+                ClassMetaclass::Selected(self.specialize_type(db, metaclass))
+            }
             ClassMetaclass::ProtocolFallback => ClassMetaclass::ProtocolFallback,
         }
     }
@@ -2208,21 +2225,9 @@ impl<'db> ClassType<'db> {
         db: &'db dyn Db,
         name: &str,
     ) -> Option<Type<'db>> {
-        match self {
-            Self::NonGeneric(ClassLiteral::Static(class)) => {
-                class.converter_input_type_for_field(db, name)
-            }
-            Self::Generic(generic) => generic
-                .origin(db)
-                .converter_input_type_for_field(db, name)
-                .map(|ty| ty.apply_optional_specialization(db, Some(generic.specialization(db)))),
-            Self::NonGeneric(
-                ClassLiteral::Dynamic(_)
-                | ClassLiteral::DynamicNamedTuple(_)
-                | ClassLiteral::DynamicTypedDict(_)
-                | ClassLiteral::DynamicEnum(_),
-            ) => None,
-        }
+        self.static_class_literal(db)?
+            .converter_input_type_for_field(db, name)
+            .map(|ty| self.specialize_type(db, ty))
     }
 
     /// Names assigned through a method receiver in this class, excluding inherited names.
@@ -2843,7 +2848,7 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
     pub(super) fn class_body_declaration(self, name: &str) -> Option<ClassBodyDeclaration<'db>> {
         let db = self.db;
         for base in self.mro_iter {
-            let base = match base {
+            let class = match base {
                 ClassBase::Generic
                 | ClassBase::Protocol
                 | ClassBase::Any
@@ -2852,7 +2857,7 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
                 // A divergent base is not yet known, and TypedDict has a special member lookup.
                 ClassBase::Divergent(_) | ClassBase::TypedDict(_) => return None,
             };
-            let (base, specialization) = base.static_class_literal_and_specialization(db)?;
+            let base = class.static_class_literal(db)?;
             let scope = base.body_scope(db);
             let Some(symbol) = place_table(db, scope).symbol_id(name) else {
                 continue;
@@ -2913,7 +2918,7 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
             return Some(ClassBodyDeclaration {
                 member: declaration
                     .member
-                    .map_type(|ty| ty.apply_optional_specialization(db, specialization)),
+                    .map_type(|ty| class.specialize_type(db, ty)),
                 ..declaration
             });
         }
@@ -2945,13 +2950,9 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
         let mut provenance = Provenance::Unknown;
 
         for (class, bindings) in bindings {
-            let specialization = class.specialization(db);
-
             for definition in bindings.definitions(db) {
-                let inferred_ty = infer_definition_types(db, *definition)
-                    .binding_type(*definition)
-                    .apply_optional_specialization(db, specialization);
-                union = union.add(inferred_ty);
+                let inferred_ty = infer_definition_types(db, *definition).binding_type(*definition);
+                union = union.add(class.specialize_type(db, inferred_ty));
                 provenance = provenance.or(Provenance::SingleDefinition(*definition));
             }
         }
