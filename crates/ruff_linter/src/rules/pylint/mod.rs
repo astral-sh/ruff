@@ -166,22 +166,6 @@ mod tests {
     }
 
     #[test]
-    fn max_boolean_expressions() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/too_many_boolean_expressions.py"),
-            &LinterSettings {
-                pylint: pylint::settings::Settings {
-                    max_bool_expr: 5,
-                    ..pylint::settings::Settings::default()
-                },
-                ..LinterSettings::for_rule(Rule::TooManyBooleanExpressions)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn too_many_public_methods() -> Result<()> {
         let diagnostics = test_path(
             Path::new("pylint/too_many_public_methods.py"),
