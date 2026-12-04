@@ -605,7 +605,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             {
                 (EnumEntryKind::Nonmember, value)
             } else if value_form == EnumMemberValueForm::Explicit {
-                let next_value = |history: EnumAutoHistory| {
+                let next_value = |history: EnumAutoHistory, _| {
                     if nonmembers.contains_key("_generate_next_value_") {
                         Type::unknown()
                     } else {

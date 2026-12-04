@@ -2285,6 +2285,40 @@ reveal_type(Numbers.NEXT.value)  # revealed: Literal[5]
 reveal_type(Numbers.ALIAS.name)  # revealed: Literal["PAIR"]
 ```
 
+Unpacking the same tuple into individual members also reuses each generated value, in either
+assignment order.
+
+```py
+class Shared(Enum):
+    PAIR = A, B = auto(), auto()
+    C, D = OTHER = auto(), auto()
+    NEXT = auto()
+
+reveal_type(Shared.A.value)  # revealed: Literal[1]
+reveal_type(Shared.B.value)  # revealed: Literal[2]
+reveal_type(Shared.OTHER.value)  # revealed: tuple[Literal[3], Literal[4]]
+reveal_type(Shared.NEXT.value)  # revealed: Literal[5]
+```
+
+### Conditional references to generated values
+
+Both branches generate one new value. The condition determines its position in the tuple.
+
+```py
+from enum import Enum, auto
+
+def f(flag: bool):
+    class Numbers(Enum):
+        FIRST = auto()
+        PAIR, ZERO = ((FIRST, auto()) if flag else (auto(), FIRST)), 0
+        NEXT = auto()
+        LAST = (FIRST, auto()) if True else (auto(), FIRST)
+
+    reveal_type(Numbers.PAIR.value)  # revealed: tuple[Literal[1], Literal[2]] | tuple[Literal[2], Literal[1]]
+    reveal_type(Numbers.NEXT.value)  # revealed: Literal[3]
+    reveal_type(Numbers.LAST.value)  # revealed: tuple[Literal[1], Literal[4]]
+```
+
 ### Multiple `auto()` calls in the first flag
 
 The flag generator returns 1 whenever there are no preceding members. This applies to every `auto()`

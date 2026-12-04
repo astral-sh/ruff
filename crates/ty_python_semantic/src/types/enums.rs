@@ -2,7 +2,8 @@ use std::borrow::Cow;
 
 use compact_str::ToCompactString;
 use ruff_db::parsed::parsed_module;
-use ruff_python_ast::{Expr, PythonVersion, helpers::is_sunder, name::Name};
+use ruff_python_ast::{Expr, ExprTuple, PythonVersion, helpers::is_sunder, name::Name};
+use ruff_text_size::Ranged;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
@@ -12,13 +13,14 @@ use crate::{
         DefinedPlace, Place, PlaceAndQualifiers, known_module_symbol, place_from_bindings,
         place_from_declarations,
     },
-    reachability::{DeclarationsIteratorExtension, is_reachable},
+    reachability::{DeclarationsIteratorExtension, is_range_reachable, is_reachable},
     types::{
         ApplyTypeMappingVisitor, ClassBase, ClassLiteral, DynamicType, EnumLiteralType,
         IntersectionType, KnownClass, LiteralValueTypeKind, MemberLookupPolicy,
         NegativeIntersectionElements, StaticClassLiteral, Type, TypeContext, TypeMapping,
         UnionType, binding_type, definition_expression_type,
         function::FunctionType,
+        infer::infer_expression_types,
         set_theoretic::{
             RecursivelyDefined,
             builder::{IntersectionBuilder, UnionBuilder},
@@ -28,9 +30,9 @@ use crate::{
 };
 use ty_module_resolver::KnownModule;
 use ty_python_core::{
+    ExpressionNodeKey,
     ast_ids::HasScopedUseId,
     definition::{BindingsOwner, Definition, DefinitionKind},
-    expression::Expression,
     place_table,
     scope::ScopeId,
     semantic_index, use_def_map,
@@ -1085,16 +1087,16 @@ impl EnumAutoHistory {
         env: &ProgramEnvironment<'db>,
         value: Type<'db>,
         previous_member: impl Fn(usize) -> Option<Type<'db>>,
-        next_value: impl Fn(Self) -> Type<'db>,
+        mut next_value: impl FnMut(Self, Option<usize>) -> Type<'db>,
     ) -> Type<'db> {
-        let generate = |history: &mut Self| {
-            let value = next_value(*history);
+        let mut generate = |history: &mut Self, index| {
+            let value = next_value(*history, index);
             *history = history.with_value(db, env, value);
             value
         };
         self.map_alternatives(db, env, value, |history, value| {
             if enum_marker_class(db, env, value) == Some(KnownClass::Auto) {
-                return generate(history);
+                return generate(history, None);
             }
 
             // Preserve the identity of tuple subclasses, which Python 3.12+ reconstructs
@@ -1117,7 +1119,7 @@ impl EnumAutoHistory {
                     let mut always_auto = true;
                     let resolved = history.map_alternatives(db, env, element, |history, ty| {
                         if enum_marker_class(db, env, ty) == Some(KnownClass::Auto) {
-                            generate(history)
+                            generate(history, Some(index))
                         } else {
                             always_auto = false;
                             ty
@@ -1290,9 +1292,24 @@ fn enum_value_generator<'db>(
 #[derive(Debug, Default, PartialEq, Eq, salsa::SalsaValue, get_size2::GetSize)]
 struct EnumAssignment<'db> {
     name: Option<Name>,
-    elements: FxHashMap<usize, Name>,
-    /// All targets in a chained assignment share the same `auto()` objects.
-    shared: Option<Expression<'db>>,
+    /// Targets can share the assigned value or unpack individual `auto()` objects from it.
+    shared: Option<ExpressionNodeKey>,
+    tuples: EnumTupleSources<'db>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, salsa::SalsaValue, get_size2::GetSize)]
+enum EnumTupleSources<'db> {
+    #[default]
+    None,
+    Direct(EnumTupleElements),
+    // Both branches can have type tuple[auto, auto] even when they refer to different members.
+    Conditional(Box<[(Type<'db>, EnumTupleElements); 2]>),
+}
+
+#[derive(Debug, PartialEq, Eq, salsa::SalsaValue, get_size2::GetSize)]
+struct EnumTupleElements {
+    names: FxHashMap<usize, Name>,
+    shared: Box<[ExpressionNodeKey]>,
 }
 
 #[salsa::tracked(returns(as_ref), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
@@ -1304,21 +1321,31 @@ fn enum_assignment<'db>(
     let kind = definition.kind(db);
     let mut rhs = kind.value(&module)?;
     let mut result = EnumAssignment::default();
+    let mut unpacked_value = None;
     if let DefinitionKind::Assignment(assignment) = kind {
         if let Some(unpack) = assignment.unpack() {
+            unpacked_value = Some(unpack.value(db).expression());
             rhs = unpacked_assignment_value(
                 unpack.target(db, &module),
                 rhs,
                 assignment.target(&module),
             )?;
-        } else if assignment.owner() == BindingsOwner::Statement {
-            result.shared = semantic_index(db, definition.program_file(db)).try_expression(rhs);
+        }
+        if assignment.owner() == BindingsOwner::Statement {
+            result.shared = Some(rhs.into());
         }
     }
 
+    // Unpacked targets only own their binding. The shared RHS owns its subexpression types.
+    let expression_type = |expr: &Expr| match unpacked_value {
+        Some(value) => {
+            infer_expression_types(db, value, TypeContext::default()).expression_type(expr)
+        }
+        None => definition_expression_type(db, definition, expr),
+    };
     if let Expr::Call(call) = rhs
         && let Some(value) = call.arguments.find_argument_value("value", 0)
-        && definition_expression_type(db, definition, &call.func)
+        && expression_type(&call.func)
             .as_class_literal()
             .is_some_and(|class| class.is_known(db, KnownClass::Member))
     {
@@ -1335,16 +1362,47 @@ fn enum_assignment<'db>(
             .is_definitely_bound()
             .then(|| name.id.clone())
     };
-    if let Some(tuple) = rhs.as_tuple_expr() {
+    let tuple_elements = |tuple: &ExprTuple| {
         // After a starred expression, source indices need not match tuple indices.
-        result.elements = tuple
+        let elements = tuple
             .elts
             .iter()
-            .take_while(|element| !element.is_starred_expr())
+            .take_while(|element| !element.is_starred_expr());
+        let shared = if result.shared.is_some() {
+            elements.clone().map(ExpressionNodeKey::from).collect()
+        } else {
+            Box::default()
+        };
+        let mut names: FxHashMap<_, _> = elements
             .enumerate()
             .filter_map(|(index, element)| Some((index, local_name(element)?)))
             .collect();
-        result.elements.shrink_to_fit();
+        names.shrink_to_fit();
+        EnumTupleElements { names, shared }
+    };
+    if let Expr::Tuple(tuple) = rhs {
+        result.tuples = EnumTupleSources::Direct(tuple_elements(tuple));
+    } else if let Expr::If(choice) = rhs
+        && let (Expr::Tuple(left), Expr::Tuple(right)) = (&*choice.body, &*choice.orelse)
+    {
+        let left = tuple_elements(left);
+        let right = tuple_elements(right);
+        if !left.names.is_empty() || !right.names.is_empty() {
+            let index = semantic_index(db, definition.program_file(db));
+            let reachable = |expr: &Expr| {
+                is_range_reachable(db, index, definition.file_scope(db), expr.range())
+            };
+            result.tuples = if !reachable(&choice.body) {
+                EnumTupleSources::Direct(right)
+            } else if !reachable(&choice.orelse) {
+                EnumTupleSources::Direct(left)
+            } else {
+                EnumTupleSources::Conditional(Box::new([
+                    (expression_type(&choice.body), left),
+                    (expression_type(&choice.orelse), right),
+                ]))
+            };
+        }
     } else {
         result.name = local_name(rhs);
     }
@@ -1445,7 +1503,8 @@ pub(crate) fn enum_metadata<'db>(
     // Later references can reuse any generated value, including a tuple. Only standalone
     // auto() members skip constructor validation.
     let mut auto_values = FxHashMap::<&Name, Type<'db>>::default();
-    let mut shared_values = FxHashMap::default();
+    let mut shared_members = FxHashMap::default();
+    let mut shared_markers = FxHashMap::default();
     let mut auto_members = FxHashSet::default();
     let mut aliases_are_known = true;
     let ignored_names = enum_ignored_names(db, scope_id);
@@ -1583,7 +1642,7 @@ pub(crate) fn enum_metadata<'db>(
                 None
             };
             let chained =
-                assignment.and_then(|assignment| shared_values.insert(assignment.shared?, name));
+                assignment.and_then(|assignment| shared_members.insert(assignment.shared?, name));
             let auto_alias = chained
                 .or_else(|| assignment?.name.as_ref())
                 .and_then(|source| auto_values.get(source).map(|&value| (source, value)));
@@ -1614,8 +1673,42 @@ pub(crate) fn enum_metadata<'db>(
                 }
                 value
             } else {
-                let previous = |index| auto_values.get(assignment?.elements.get(&index)?).copied();
-                with_member.resolve_member(db, &env, value, previous, generate)
+                let mut resolve =
+                    |history: &mut EnumAutoHistory, value, elements: Option<&EnumTupleElements>| {
+                        let previous =
+                            |index| auto_values.get(elements?.names.get(&index)?).copied();
+                        // A shared marker contributes its cached value to last_values each time
+                        // it is assigned, even though the generator only runs on the first assignment.
+                        let next_value = |history, index: Option<usize>| {
+                            let shared = match index {
+                                Some(index) => elements
+                                    .and_then(|elements| elements.shared.get(index).copied()),
+                                None => assignment.and_then(|assignment| assignment.shared),
+                            };
+                            if let Some(key) = shared {
+                                *shared_markers
+                                    .entry(key)
+                                    .or_insert_with(|| generate(history))
+                            } else {
+                                generate(history)
+                            }
+                        };
+                        history.resolve_member(db, &env, value, previous, next_value)
+                    };
+                match assignment.map(|assignment| &assignment.tuples) {
+                    Some(EnumTupleSources::Direct(elements)) => {
+                        resolve(&mut with_member, value, Some(elements))
+                    }
+                    Some(EnumTupleSources::Conditional(branches)) => {
+                        let [(left, left_elements), (right, right_elements)] = branches.as_ref();
+                        let mut right_history = auto_history;
+                        let left = resolve(&mut with_member, *left, Some(left_elements));
+                        let right = resolve(&mut right_history, *right, Some(right_elements));
+                        with_member = with_member.join(right_history);
+                        UnionType::from_two_elements(db, &env, left, right)
+                    }
+                    _ => resolve(&mut with_member, value, None),
+                }
             };
             if is_auto {
                 auto_members.insert(name.clone());
