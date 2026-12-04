@@ -212,6 +212,20 @@ pub struct Configuration {
 
 impl Configuration {
     pub fn into_settings(self, project_root: &Path) -> Result<Settings> {
+        self.into_settings_impl(project_root, false)
+    }
+
+    /// Construct settings while allowing mdtests to select exact preview rules.
+    #[cfg(feature = "testing")]
+    pub fn into_settings_for_mdtest(self, project_root: &Path) -> Result<Settings> {
+        self.into_settings_impl(project_root, true)
+    }
+
+    fn into_settings_impl(
+        self,
+        project_root: &Path,
+        allow_preview_rules: bool,
+    ) -> Result<Settings> {
         if let Some(required_version) = &self.required_version {
             validate_required_version(required_version)?;
         }
@@ -297,7 +311,7 @@ impl Configuration {
 
         let line_length = self.line_length.unwrap_or_default();
 
-        let rules = lint.as_rule_table(lint_preview)?;
+        let rules = lint.as_rule_table(lint_preview, allow_preview_rules)?;
 
         // LinterSettings validation
         let isort = lint
@@ -390,6 +404,7 @@ impl Configuration {
                     &PreviewOptions {
                         mode: lint_preview,
                         require_explicit: false,
+                        allow_preview_rules,
                     },
                 )?,
                 src: self
@@ -860,12 +875,24 @@ impl LintConfiguration {
         })
     }
 
-    fn as_rule_table(&self, preview: PreviewMode) -> Result<RuleTable> {
+    fn as_rule_table(&self, preview: PreviewMode, allow_preview_rules: bool) -> Result<RuleTable> {
         use std::fmt::Write;
 
         let preview = PreviewOptions {
             mode: preview,
             require_explicit: self.explicit_preview_rules.unwrap_or_default(),
+            ..PreviewOptions::default()
+        };
+        let implicit_preview = allow_preview_rules && preview.mode.is_disabled();
+        let select_preview = PreviewOptions {
+            require_explicit: preview.require_explicit || implicit_preview,
+            allow_preview_rules,
+            ..preview
+        };
+        let ignore_preview = PreviewOptions {
+            require_explicit: preview.require_explicit && !implicit_preview,
+            allow_preview_rules,
+            ..preview
         };
 
         let preview_selectors;
@@ -935,7 +962,7 @@ impl LintConfiguration {
                     .chain(&selection.extend_select)
                     .filter(|s| s.specificity() == spec)
                 {
-                    for rule in selector.rules(&preview) {
+                    for rule in selector.rules(&select_preview) {
                         select_map_updates.insert(rule, true);
 
                         if spec == Specificity::Rule {
@@ -949,7 +976,7 @@ impl LintConfiguration {
                     .chain(carriedover_ignores.into_iter().flatten())
                     .filter(|s| s.specificity() == spec)
                 {
-                    for rule in selector.rules(&preview) {
+                    for rule in selector.rules(&ignore_preview) {
                         select_map_updates.insert(rule, false);
                     }
                 }
@@ -1044,11 +1071,12 @@ impl LintConfiguration {
                 // Unstable rules
                 if preview.mode.is_disabled() && kind.is_enable() {
                     // Check if the selector is empty because preview mode is disabled
-                    if selector.rules(&preview).next().is_none()
+                    if selector.rules(&select_preview).next().is_none()
                         && selector
                             .rules(&PreviewOptions {
                                 mode: PreviewMode::Enabled,
                                 require_explicit: preview.require_explicit,
+                                ..PreviewOptions::default()
                             })
                             .next()
                             .is_some()
@@ -1797,7 +1825,7 @@ mod tests {
             explicit_preview_rules: preview.as_ref().map(|preview| preview.require_explicit),
             ..LintConfiguration::default()
         }
-        .as_rule_table(preview.map_or_default(|preview| preview.mode))?
+        .as_rule_table(preview.map_or_default(|preview| preview.mode), false)?
         .iter_enabled()
         .collect())
     }
@@ -2186,6 +2214,7 @@ mod tests {
             Some(PreviewOptions {
                 mode: PreviewMode::Enabled,
                 require_explicit: true,
+                ..PreviewOptions::default()
             }),
         )?;
         let expected = RuleSet::from_rule(Rule::SliceCopy);
@@ -2223,7 +2252,7 @@ mod tests {
             }
             assert_eq!(
                 config
-                    .as_rule_table(PreviewMode::Disabled)?
+                    .as_rule_table(PreviewMode::Disabled, false)?
                     .iter_enabled()
                     .collect::<RuleSet>(),
                 expected,

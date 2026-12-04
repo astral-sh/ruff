@@ -122,6 +122,7 @@ fn benchmark_all_rules(criterion: &mut Criterion) {
         .rules(&PreviewOptions {
             mode: PreviewMode::Disabled,
             require_explicit: false,
+            ..PreviewOptions::default()
         })
         .collect();
 
