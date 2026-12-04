@@ -41,6 +41,8 @@ pub mod parser;
 pub struct RunOptions {
     /// The rule expected by an otherwise unqualified `# error` assertion.
     pub default_error_rule: Option<&'static str>,
+    /// Name used to identify this run in failure messages.
+    pub qualifier: Option<&'static str>,
 }
 
 /// Run `path` as a markdown test suite with given `title`.
@@ -105,6 +107,7 @@ pub fn run<C>(
                                         &mut assertion,
                                         file,
                                         last_line_number,
+                                        test_failures.qualifier,
                                         &Failure::new(
                                             "Found a trailing assertion comment \
                                             (e.g., `# revealed:` or `# error:`) \
@@ -121,6 +124,7 @@ pub fn run<C>(
                                 &mut assertion,
                                 file,
                                 absolute_line_number,
+                                test_failures.qualifier,
                                 failure,
                             );
                         }
@@ -186,11 +190,15 @@ impl OutputFormat {
         assertion_buf: &mut String,
         file: &str,
         line: OneIndexed,
+        qualifier: Option<&str>,
         failure: &Failure,
     ) {
+        let prefix = qualifier
+            .map(|name| format!("[{name}] "))
+            .unwrap_or_default();
         let _ = writeln!(
             assertion_buf,
-            "{file_line} {message}",
+            "{file_line} {prefix}{message}",
             file_line = format!("{file}:{line}").cyan(),
             message = Indented(failure.message()),
         );
@@ -199,7 +207,7 @@ impl OutputFormat {
         }
         if matches!(self, Self::GitHub) {
             println!(
-                "::error file={file},line={line}::{message}",
+                "::error file={file},line={line}::{prefix}{message}",
                 message = failure.message()
             );
         }
@@ -273,6 +281,9 @@ pub type Failures = Vec<FileFailures>;
 
 /// The failures for a single file in a test by line number.
 pub struct FileFailures {
+    /// Qualifier of the run that produced these failures.
+    qualifier: Option<&'static str>,
+
     /// Positional information about the code block(s) to reconstruct absolute line numbers.
     backtick_offsets: Vec<BacktickOffsets>,
 
@@ -290,8 +301,13 @@ pub struct TestFile<'a> {
 
 impl TestFile<'_> {
     /// Associate failures in this run with the file's code blocks for reporting in Markdown.
-    pub fn failures(&self, by_line: matcher::FailuresByLine) -> FileFailures {
+    pub fn failures(
+        &self,
+        by_line: matcher::FailuresByLine,
+        qualifier: Option<&'static str>,
+    ) -> FileFailures {
         FileFailures {
+            qualifier,
             backtick_offsets: self
                 .code_blocks
                 .iter()
@@ -678,6 +694,7 @@ impl AttemptTestError<'_> {
         db: &dyn Db,
         action: &str,
         clarification: Option<&str>,
+        qualifier: Option<&'static str>,
     ) -> FileFailures {
         let info = self.info;
 
@@ -720,7 +737,7 @@ impl AttemptTestError<'_> {
 
         by_line.push(OneIndexed::from_zero_indexed(0), messages);
 
-        self.test_file.failures(by_line)
+        self.test_file.failures(by_line, qualifier)
     }
 }
 

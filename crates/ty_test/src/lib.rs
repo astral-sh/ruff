@@ -332,7 +332,12 @@ fn run_test(
                         return None;
                     }
 
-                    return Some(failures.into_file_failures(db, "run mdtest", None));
+                    return Some(failures.into_file_failures(
+                        db,
+                        "run mdtest",
+                        None,
+                        options.qualifier,
+                    ));
                 }
             };
 
@@ -354,7 +359,7 @@ fn run_test(
                 )
             }) {
                 Ok(()) => None,
-                Err(by_line) => Some(test_file.failures(by_line)),
+                Err(by_line) => Some(test_file.failures(by_line, options.qualifier)),
             };
 
             all_diagnostics.extend(diagnostics);
@@ -373,6 +378,7 @@ fn run_test(
                                 "Note: either fix the panic or add the `<!-- pull-types:skip -->` \
                     directive to this test",
                             ),
+                            options.qualifier,
                         ));
                     }
                 }
@@ -393,7 +399,7 @@ fn run_test(
                  succeeded for all files in the test.",
             )],
         );
-        failures.push(test_files[0].failures(by_line));
+        failures.push(test_files[0].failures(by_line, options.qualifier));
     }
 
     // Filter out `revealed-type` and `undefined-reveal` diagnostics from snapshots,
@@ -450,7 +456,7 @@ fn run_test(
                     mdtest::render_diagnostic(db, "ty", &diagnostic)
                 ))],
             );
-            failures.push(test_file.failures(by_line));
+            failures.push(test_file.failures(by_line, options.qualifier));
         }
     }
 
