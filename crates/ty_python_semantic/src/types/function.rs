@@ -304,6 +304,10 @@ pub struct OverloadLiteral<'db> {
     /// Whether this overload or implementation has an explicit return annotation.
     #[returns(copy)]
     pub(crate) has_explicit_return_annotation: bool,
+
+    /// Whether calling this definition creates a coroutine (`async def` without `yield`).
+    #[returns(copy)]
+    pub(crate) is_coroutine_function: bool,
 }
 
 // The Salsa heap is tracked separately.
@@ -325,6 +329,7 @@ impl<'db> OverloadLiteral<'db> {
             Some(deprecated),
             self.dataclass_transformer_params(db),
             self.has_explicit_return_annotation(db),
+            self.is_coroutine_function(db),
         )
     }
 
@@ -342,6 +347,7 @@ impl<'db> OverloadLiteral<'db> {
             self.deprecated(db),
             Some(params),
             self.has_explicit_return_annotation(db),
+            self.is_coroutine_function(db),
         )
     }
 
@@ -568,22 +574,14 @@ impl<'db> OverloadLiteral<'db> {
     /// a cross-module dependency directly on the full AST which will lead to cache
     /// over-invalidation.
     pub(crate) fn signature(self, db: &'db dyn Db) -> Signature<'db> {
-        let scope = self.body_scope(db);
-        let program_file = scope.program_file(db);
-        let python_file = program_file.python_file(db);
         let mut signature = if self.is_overload(db) {
             self.public_overload_signature(db).clone()
         } else {
             self.raw_signature(db, ReturnCallableTypeVarScope::Public)
         };
-        let module = parsed_module(db, python_file).load(db);
-        let index = semantic_index(db, program_file);
-        let file_scope_id = scope.file_scope_id(db);
-        let function_node = function_node_ref(index, file_scope_id).node(&module);
-        let is_generator = file_scope_id.is_generator_function(index);
 
-        if function_node.is_async && !is_generator {
-            let env = ProgramEnvironment::from_file(program_file);
+        if self.is_coroutine_function(db) {
+            let env = ProgramEnvironment::from_scope(self.body_scope(db));
             signature.return_ty = KnownClass::CoroutineType.to_specialized_instance(
                 db,
                 &env,
@@ -918,6 +916,7 @@ impl<'db> FunctionLiteral<'db> {
                 decorated.deprecated(db),
                 decorated.dataclass_transformer_params(db),
                 definition.has_explicit_return_annotation(db),
+                definition.is_coroutine_function(db),
             ),
             ..self
         }
@@ -1144,7 +1143,7 @@ impl<'db> FunctionLiteral<'db> {
     ///
     /// For functions without an implementation (e.g., overloaded functions),
     /// returns [`FunctionBodyKind::Stub`].
-    fn body_kind(self, db: &'db dyn Db) -> FunctionBodyKind {
+    pub(super) fn body_kind(self, db: &'db dyn Db) -> FunctionBodyKind {
         #[salsa::tracked(returns(copy))]
         fn implementation_body_kind<'db>(
             db: &'db dyn Db,

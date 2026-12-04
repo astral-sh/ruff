@@ -12,6 +12,7 @@ use crate::{
         constraints::ConstraintSetBuilder,
         context::InferContext,
         cyclic::ActiveRecursionDetector,
+        dedicated,
         diagnostic::{
             ABSTRACT_AND_FINAL_METHOD, ASSERT_TYPE_UNSPELLABLE_SUBTYPE, DISJOINT_CAST,
             FINAL_ON_NON_METHOD, INVALID_ARGUMENT_TYPE, INVALID_PARAMETER_DEFAULT,
@@ -542,19 +543,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             function_decorators |= FunctionDecorators::TYPE_CHECK_ONLY;
         }
 
-        let body_scope = self
-            .index
-            .scope_id(self.index.node_scope(NodeWithScopeRef::Function(function)));
+        let body_scope = self.index.node_scope(NodeWithScopeRef::Function(function));
 
         let overload_literal = OverloadLiteral::new(
             db,
             &name.id,
             known_function,
-            body_scope,
+            self.index.scope_id(body_scope),
             function_decorators,
             None,
             dataclass_transformer_params,
             function.returns.is_some(),
+            function.is_async && !body_scope.is_generator_function(self.index),
         );
         let function_literal =
             FunctionLiteral::new(db, overload_literal, self.index, function, definition);
@@ -1205,7 +1205,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             let ty = if let Some(default_expr) = default_expr {
                 let default_ty = default_type(default_expr);
                 UnionType::from_two_elements(db, env, Type::unknown(), default_ty)
-            } else if let Some(ty) = self.special_first_method_parameter_type(parameter) {
+            } else if let Some(ty) = self.implicit_parameter_type(parameter, definition) {
                 ty
             } else {
                 Type::unknown()
@@ -1304,6 +1304,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.add_binding(parameter.into(), definition)
                 .insert(self, inferred_ty);
         }
+    }
+
+    /// Infers the type of a required, unannotated parameter supplied implicitly at runtime.
+    fn implicit_parameter_type(
+        &mut self,
+        parameter: &ast::Parameter,
+        definition: Definition<'db>,
+    ) -> Option<Type<'db>> {
+        self.special_first_method_parameter_type(parameter)
+            .or_else(|| dedicated::pytest::fixture_parameter_type(self.db(), definition))
     }
 
     /// Special case for unannotated `cls` and `self` arguments to class methods and instance methods.

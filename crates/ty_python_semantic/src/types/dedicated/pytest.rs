@@ -11,6 +11,7 @@ mod collection;
 mod fixtures;
 
 pub use collection::{PytestTest, pytest_tests_in_file};
+pub(crate) use fixtures::fixture_parameter_type;
 pub use fixtures::{
     FixtureBinding, FixtureExposure, FixtureNameSource, fixture_bindings_for_parameter,
     fixture_exposures_for_definition, pytest_global_plugin_files, pytest_registered_plugin_files,
