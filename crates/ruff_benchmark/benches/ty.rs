@@ -2055,6 +2055,20 @@ fn benchmark_union_construction(criterion: &mut Criterion) {
     .ok();
     benchmark_micro_case(criterion, "ty_micro[inherited_method_union_256]", &methods);
 
+    // A registry can mix a union of model instances with the model classes themselves.
+    // Each class object has the same metaclass, unrelated to every instance in the union.
+    let mut mixed = String::from("from typing import Union\n");
+    for index in 0..NUM_CLASSES {
+        writeln!(mixed, "class C{index}: ...").ok();
+    }
+    let classes = (0..NUM_CLASSES).map(|index| format!("C{index}")).join(", ");
+    writeln!(
+        mixed,
+        "def collect(value: Union[{classes}]):\n    return [value, {classes}]"
+    )
+    .ok();
+    benchmark_micro_case(criterion, "ty_micro[class_and_instance_union_256]", &mixed);
+
     // Each assignment extends a previously inferred union by one literal. The final union is unused,
     // but rescanning the growing prefix at each assignment would still make construction quadratic.
     let mut split = String::from("from typing import Literal\nU1 = Literal[0] | Literal[1]\n");

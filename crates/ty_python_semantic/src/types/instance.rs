@@ -283,6 +283,18 @@ impl<'db> NominalInstanceType<'db> {
         }
     }
 
+    /// The class whose ancestry determines redundancy for an ordinary nominal instance.
+    /// Object and tuples have dedicated relation rules.
+    pub(super) fn class_for_redundancy(
+        self,
+        db: &'db dyn Db,
+    ) -> Option<super::StaticClassLiteral<'db>> {
+        let NominalInstanceInner::NonTuple(class) = self.0 else {
+            return None;
+        };
+        class.class(db).static_class_literal(db)
+    }
+
     /// Can neither instance be redundant with the other in a union, regardless of
     /// their type arguments? Only ordinary instances are decided by class ancestry.
     ///
@@ -292,14 +304,9 @@ impl<'db> NominalInstanceType<'db> {
     /// check: an unknown base does not make an instance redundant in a union.
     /// Object and exact tuples have dedicated rules and are excluded here.
     pub(super) fn has_unrelated_class(self, db: &'db dyn Db, other: Self) -> bool {
-        let (NominalInstanceInner::NonTuple(left), NominalInstanceInner::NonTuple(right)) =
-            (self.0, other.0)
-        else {
-            return false;
-        };
         let (Some(left), Some(right)) = (
-            left.class(db).static_class_literal(db),
-            right.class(db).static_class_literal(db),
+            self.class_for_redundancy(db),
+            other.class_for_redundancy(db),
         ) else {
             return false;
         };
