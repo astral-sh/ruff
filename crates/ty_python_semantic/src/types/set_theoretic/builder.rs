@@ -417,9 +417,6 @@ impl<'db> Type<'db> {
     ) -> Option<bool> {
         match self {
             Type::ClassLiteral(_) => Some(false),
-            // Boolean literals are disjoint from every int, bytes, and string literal,
-            // even when their values compare equal (e.g. `False == 0`).
-            Type::LiteralValue(existing) if existing.is_bool() => Some(false),
             // The reverse comparison uses the metaclass instance. A callable metaclass
             // can return Never, and a provisional result can change during inference.
             Type::SubclassOf(subclass)
@@ -991,6 +988,12 @@ impl<'db> UnionBuilder<'db> {
                             return;
                         }
                     } else if self.unpack_aliases || !existing.is_alias_like() {
+                        // Both literals survive even when their values compare equal (`False == 0`).
+                        // Skip the boolean here so caching a literal prefix doesn't replace
+                        // the index of earlier union members.
+                        if existing.is_bool_literal() {
+                            continue;
+                        }
                         if index >= checked
                             && let Some(covers) =
                                 existing.builtin_literal_reduction(db, &self.env, ty)
