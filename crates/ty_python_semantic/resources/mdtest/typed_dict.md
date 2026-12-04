@@ -4490,8 +4490,8 @@ def unpack(child: Child[int], wrong: Child[str]) -> None:
 
 ### Inherited methods with type parameter defaults
 
-An explicit specialization overrides a type parameter's default, including for inherited methods. An
-unbound method accessed through the unsubscripted class uses the default when checking its receiver.
+An explicit specialization overrides a type parameter's default, including for inherited methods. On
+the bare class, `copy` and `get` use the default, but `__init__` can infer a different type.
 
 ```toml
 [environment]
@@ -4511,8 +4511,10 @@ def methods(base: Base[str], child: Child[str], default: Child[int]) -> None:
     reveal_type(child.copy())  # revealed: Child[str]
     reveal_type(Child[str].copy(child))  # revealed: Child[str]
     reveal_type(Child.copy(default))  # revealed: Child[int]
+    reveal_type(Child.get(default, "value"))  # revealed: int
     Child[int].copy(child)  # error: [invalid-argument-type]
     Child.copy(child)  # error: [invalid-argument-type]
+    Child.__init__(child, value="hello")  # ok
 ```
 
 ### Inherited methods on closed TypedDicts

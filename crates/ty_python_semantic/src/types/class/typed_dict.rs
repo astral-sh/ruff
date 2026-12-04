@@ -1088,7 +1088,7 @@ impl<'db> DynamicTypedDictLiteral<'db> {
         }
 
         // Fall back to TypedDictFallback for methods like __contains__, items, keys, etc.
-        // This mirrors the behavior of StaticClassLiteral::typed_dict_member.
+        // This mirrors the behavior of ClassType::typed_dict_member.
         typed_dict_class_member(
             db,
             env,

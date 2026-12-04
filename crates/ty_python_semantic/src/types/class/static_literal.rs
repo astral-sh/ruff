@@ -2746,30 +2746,6 @@ impl<'db> StaticClassLiteral<'db> {
         })
     }
 
-    /// Member lookup for classes that inherit from `typing.TypedDict`.
-    ///
-    /// This is implemented as a separate method because the item definitions on a `TypedDict`-based
-    /// class are *not* accessible as class members. Instead, this mostly defers to `TypedDictFallback`,
-    /// unless `name` corresponds to one of the specialized synthetic members like `__getitem__`.
-    pub(crate) fn typed_dict_member(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        specialization: Option<Specialization<'db>>,
-        name: &str,
-        policy: MemberLookupPolicy,
-    ) -> PlaceAndQualifiers<'db> {
-        if let Some(member) = self.own_synthesized_member(db, env, specialization, None, name) {
-            Place::bound(member).into()
-        } else {
-            let class = self.apply_optional_specialization(db, specialization);
-            let Some(module) = self.typed_dict_module(db) else {
-                return Place::Undefined.into();
-            };
-            typed_dict_class_member(db, env, class, module, policy, name)
-        }
-    }
-
     /// Returns a list of all annotated attributes defined in this class, or any of its superclasses.
     ///
     /// See [`StaticClassLiteral::own_fields`] for more details.

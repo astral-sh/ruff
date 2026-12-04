@@ -4512,7 +4512,14 @@ impl<'db> Type<'db> {
             Type::Dynamic(_) | Type::Divergent(_) | Type::Never => Some(Place::bound(self).into()),
 
             Type::ClassLiteral(class) if class.is_typed_dict(db) => {
-                Some(class.typed_dict_member(db, env, None, name, policy))
+                // Keep constructor parameters inferable. Other methods need the default
+                // arguments even for fields inherited from a generic base.
+                let class = if name == "__init__" {
+                    class.identity_specialization(db)
+                } else {
+                    class.default_specialization(db)
+                };
+                Some(class.typed_dict_member(db, env, name, policy))
             }
 
             Type::ClassLiteral(class) => {
@@ -4555,13 +4562,7 @@ impl<'db> Type<'db> {
             }
 
             Type::GenericAlias(alias) if alias.is_typed_dict(db) => {
-                Some(alias.origin(db).typed_dict_member(
-                    db,
-                    env,
-                    Some(alias.specialization(db)),
-                    name,
-                    policy,
-                ))
+                Some(ClassType::Generic(*alias).typed_dict_member(db, env, name, policy))
             }
 
             Type::GenericAlias(alias) => Some(
