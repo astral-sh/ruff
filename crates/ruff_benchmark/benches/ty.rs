@@ -2966,38 +2966,6 @@ fn benchmark_nested_mapping_pattern_exhaustiveness(criterion: &mut Criterion) {
     );
 }
 
-/// Each field check narrows a different place. Under an exception handler, the
-/// short-circuit paths must merge those places across successively longer prefixes.
-fn benchmark_narrowed_fields_in_try(criterion: &mut Criterion) {
-    let mut code = String::from(
-        "def missing(row: dict[str, str | None]) -> bool:\n    try:\n        return (row['field0'] is None\n",
-    );
-    for field in 1..256 {
-        writeln!(code, "            or row['field{field}'] is None").unwrap();
-    }
-    code.push_str("        )\n    except KeyError:\n        return True\n");
-
-    benchmark_micro_case(criterion, "ty_micro[narrowed_fields_in_try]", &code);
-}
-
-/// At each short-circuit exit, `name` and `fallback` share a starting node.
-/// Only `name` is narrowed. Alternating between the two inputs should leave
-/// the unconstrained prefix available for the next exit.
-fn benchmark_alternating_narrowing_inputs(criterion: &mut Criterion) {
-    let checks = (0..256).map(|id| format!("{id} in ids")).join(" or ");
-    let code = format!(
-        "
-        def select(ids: set[int], name: str | None, fallback: str | None) -> str | None:
-            assert name is not None
-            if {checks} or (key := name.lower()) == fallback:
-                return None
-            return key
-        "
-    );
-
-    benchmark_micro_case(criterion, "ty_micro[alternating_narrowing_inputs]", &code);
-}
-
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/3120>.
 ///
 /// Sequential (`TypeIs`) narrowing on a large `Literal` union, combined with
@@ -3453,8 +3421,6 @@ criterion_group!(
     benchmark_nested_class_pattern_capture,
     benchmark_nested_class_pattern_exhaustiveness,
     benchmark_nested_mapping_pattern_exhaustiveness,
-    benchmark_narrowed_fields_in_try,
-    benchmark_alternating_narrowing_inputs,
     benchmark_typeis_narrowing,
     benchmark_repeated_statement_calls,
     benchmark_diagnostic_range_reachability,
