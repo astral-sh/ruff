@@ -2175,6 +2175,46 @@ fn benchmark_guarded_class_match(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
 }
 
+/// Computing the input to a repeated guard can cost extra work when we keep the split.
+/// The slotted classes are mutually disjoint, so fewer alternatives can split on them.
+/// The conditional returns affect where ty caches intermediate narrowing results.
+fn benchmark_guarded_match_fallback(criterion: &mut Criterion) {
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[guarded_match_fallback]",
+        "
+        class Ready: pass
+        class Other: pass
+        class C0: pass
+        class C1: pass
+        class C2: pass
+        class C3: pass
+        class C4: pass
+        class C5: __slots__ = ('v',)
+        class C6: __slots__ = ('v',)
+        class C7: __slots__ = ('v',)
+        class Parent: pass
+        class Child(Parent): pass
+
+        def dispatch(x: object, verbose: bool):
+            ready = isinstance(x, Ready)
+            other = isinstance(x, Other)
+            match x:
+                case C0() if ready: return 1 if verbose else -1
+                case C1() if ready: return 2 if verbose else -2
+                case C2() if ready: return 3 if verbose else -3
+                case C3() if ready: return 4
+                case C4() if ready: return 5
+                case C5() if ready: return 6
+                case C6() if ready: return 7
+                case C7() if ready: return 8
+                case Child() if other: return 9
+                case Parent() if other: return 10
+            return x
+        ",
+    );
+}
+
 /// Nested tests of overlapping subclasses produce the same repeated condition
 /// as a guarded match. Reading `x` at the end forces ty to narrow both paths.
 fn benchmark_nested_isinstance(criterion: &mut Criterion) {
@@ -3482,6 +3522,7 @@ criterion_group!(
     benchmark_large_union_narrowing,
     benchmark_class_or_pattern_captures,
     benchmark_guarded_class_match,
+    benchmark_guarded_match_fallback,
     benchmark_nested_isinstance,
     benchmark_discarded_guarded_match,
     benchmark_mapping_class_pattern_fallthrough,

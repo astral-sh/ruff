@@ -954,6 +954,43 @@ def dispatch_unhandled_text(x: Errors | str | None):
         x()  # error: [missing-argument] "data"
 ```
 
+## Loss of precision with two guarded cases
+
+The split limit counts alternatives in the narrowed type. Even two cases can exceed it.
+
+Here the first case splits each of the seven exception types into tagged and untagged alternatives.
+None of them can be a string. Together with the tagged, non-string plugins, that gives us 15
+alternatives that already exclude `str` and could split on `Handler`. We keep the split and catch
+the missing argument.
+
+Adding `SyntaxError` to `Event` raises the count to 17. We then skip the split and miss the error,
+even though `dispatch(Callback())` still raises `TypeError`.
+
+```py
+class Plugin: ...
+class Tagged: ...
+
+class Handler(Plugin):
+    def __call__(self, data: bytes) -> None: ...
+
+Event = Plugin | OSError | TypeError | ValueError | LookupError | RuntimeError | NameError | ImportError
+
+def dispatch(x: Event | None):
+    if x is None:
+        return
+    match x:
+        case Tagged() if isinstance(x, str):
+            return
+        case Handler() if isinstance(x, str):
+            return
+    if isinstance(x, Tagged) and callable(x):
+        x()  # error: [missing-argument] "data"
+
+class Callback(Tagged, Handler): ...
+
+dispatch(Callback())
+```
+
 ## Reachability after guarded enum patterns
 
 An enum member matched by an always-true guarded case cannot reach the same pattern in a later case.
