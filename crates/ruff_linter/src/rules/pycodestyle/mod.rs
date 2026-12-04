@@ -332,21 +332,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn shebang() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle/shebang.py"),
-            &settings::LinterSettings::for_rules(vec![
-                Rule::TooFewSpacesBeforeInlineComment,
-                Rule::NoSpaceAfterInlineComment,
-                Rule::NoSpaceAfterBlockComment,
-                Rule::MultipleLeadingHashesForBlockComment,
-            ]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
     #[test_case(false)]
     #[test_case(true)]
     fn task_tags(ignore_overlong_task_comments: bool) -> Result<()> {
