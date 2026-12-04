@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use ruff_index::{Idx, IndexSlice, IndexVec};
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use super::{
     FlowSnapshot, PendingPlaceState, PendingReachability, PendingReachabilityId, UseDefMapBuilder,
@@ -257,6 +258,12 @@ impl UseDefMapBuilder<'_> {
         &mut self,
         checkpoints: ExceptionCheckpoints,
     ) -> Option<FlowSnapshot> {
+        let mut coverage = if checkpoints.0.len() > 1 && self.can_cover_checkpoints() {
+            self.pending_reachability
+                .checkpoint_coverage(&checkpoints.0)
+        } else {
+            Vec::new()
+        };
         let mut runs = checkpoints.0.into_iter();
         let first = runs.next()?;
         if runs.as_slice().is_empty() && first.updates.is_empty() {
@@ -266,28 +273,24 @@ impl UseDefMapBuilder<'_> {
         // Merge in source order. Keep the original path separate from the
         // accumulator so each update reconstructs the next incoming branch.
         let normal_exit = self.restore(first.first.clone());
-        let mut earlier = FxHashMap::default();
-        let mut earliest = first.first.pending_reachability.index();
         let mut symbols = Vec::new();
         let mut members = Vec::new();
         for (index, run) in std::iter::once(first).chain(runs).enumerate() {
             let mut snapshot = run.first;
             let tip = snapshot.pending_reachability;
             if index > 0 {
-                let previous = self
-                    .pending_reachability
-                    .nearest_checkpoint(tip, &earlier, earliest);
+                let previous = coverage.get_mut(index).and_then(|run| run.previous.take());
                 let branch = self.start_merge(&snapshot);
                 self.finish_merge(
                     branch,
                     snapshot.checkpoint_flow,
                     MergePlaces::Checkpoint {
                         states: &snapshot.symbol_states,
-                        previous: previous.map(|s| &*s.symbol_states),
+                        previous: previous.as_ref().map(|s| &*s.symbol_states),
                     },
                     MergePlaces::Checkpoint {
                         states: &snapshot.member_states,
-                        previous: previous.map(|s| &*s.member_states),
+                        previous: previous.as_ref().map(|s| &*s.member_states),
                     },
                 );
             }
@@ -314,47 +317,67 @@ impl UseDefMapBuilder<'_> {
                     ),
                 );
             }
-            // Only the last checkpoint at this tip can cover a later run. Once
-            // coverage is disabled, no later merge needs the original states.
-            if self.has_finally_terminal_predicate
-                || self.reachability_constraints.is_saturated()
-                || self.narrowing_constraints.is_saturated()
+            // Once either arena fills, no later run can use a saved snapshot.
+            if !self.can_cover_checkpoints() {
+                coverage.clear();
+            } else if let Some(current) = coverage.get_mut(index)
+                && !current.consumers.is_empty()
             {
-                earlier = FxHashMap::default();
-            } else {
-                earliest = earliest.min(tip.index());
-                earlier.insert(tip, snapshot);
+                let snapshot = Rc::new(snapshot);
+                for next in std::mem::take(&mut current.consumers) {
+                    coverage[next].previous = Some(Rc::clone(&snapshot));
+                }
             }
         }
         Some(normal_exit)
     }
+
+    fn can_cover_checkpoints(&self) -> bool {
+        !self.has_finally_terminal_predicate
+            && !self.reachability_constraints.is_saturated()
+            && !self.narrowing_constraints.is_saturated()
+    }
+}
+
+/// Only the runs that will compare against a snapshot hold a reference to it.
+/// On a linear path this releases each snapshot at the next run. Sibling paths
+/// can still refer back to the same ancestor.
+#[derive(Default)]
+struct RunCoverage {
+    previous: Option<Rc<FlowSnapshot>>,
+    consumers: SmallVec<[usize; 1]>,
 }
 
 impl PendingReachability {
     /// Along one path, intervening conditions and calls can only restrict the visibility
-    /// of an unchanged binding. A checkpoint on a sibling path gives no such guarantee.
-    fn nearest_checkpoint<'a>(
-        &self,
-        mut tip: PendingReachabilityId,
-        checkpoints: &'a FxHashMap<PendingReachabilityId, FlowSnapshot>,
-        earliest: usize,
-    ) -> Option<&'a FlowSnapshot> {
-        if checkpoints.is_empty() {
-            return None;
-        }
-        // Parents have smaller IDs. Stop before walking the prefix that predates
-        // every checkpoint in this handler.
-        while tip.index() >= earliest {
-            if let Some(checkpoint) = checkpoints.get(&tip) {
-                return Some(checkpoint);
+    /// of an unchanged binding. Find the nearest earlier checkpoint on that path.
+    fn checkpoint_coverage(&self, runs: &[CheckpointRun]) -> Vec<RunCoverage> {
+        let mut coverage = Vec::<RunCoverage>::with_capacity(runs.len());
+        let mut earlier = FxHashMap::<PendingReachabilityId, usize>::default();
+        let mut earliest = usize::MAX;
+        for (index, run) in runs.iter().enumerate() {
+            let tip = run.first.pending_reachability;
+            // Parents have smaller IDs. Stop before walking the prefix that predates
+            // every checkpoint in this handler.
+            let mut ancestor = tip;
+            while ancestor.index() >= earliest {
+                if let Some(&previous) = earlier.get(&ancestor) {
+                    coverage[previous].consumers.push(index);
+                    break;
+                }
+                let parent = self.constraints[ancestor].parent;
+                if parent == ancestor {
+                    break;
+                }
+                ancestor = parent;
             }
-            let parent = self.constraints[tip].parent;
-            if parent == tip {
-                break;
-            }
-            tip = parent;
+            // A dense update can start another run at the same tip. Only the latest
+            // run at that tip can cover a subsequent checkpoint.
+            coverage.push(RunCoverage::default());
+            earliest = earliest.min(tip.index());
+            earlier.insert(tip, index);
         }
-        None
+        coverage
     }
 }
 
@@ -450,6 +473,34 @@ mod tests {
 
     const FLOW: Option<ScopedReachabilityConstraintId> =
         Some(ScopedReachabilityConstraintId::AMBIGUOUS);
+
+    #[test]
+    fn sibling_runs_share_the_latest_checkpoint_at_the_fork() {
+        let mut builder = UseDefMapBuilder::new(ScopeKind::Function);
+        let mut checkpoints = ExceptionCheckpoints::default();
+        let mut record = |builder: &mut UseDefMapBuilder<'_>| {
+            let checkpoint = builder.take_checkpoint();
+            checkpoints.push(builder, &checkpoint);
+        };
+
+        record(&mut builder);
+        let fork = builder.snapshot();
+        builder.restore(fork.clone());
+        record(&mut builder);
+        builder.record_reachability_constraint(ScopedReachabilityConstraintId::AMBIGUOUS);
+        record(&mut builder);
+        builder.restore(fork);
+        builder.record_reachability_constraint(ScopedReachabilityConstraintId::AMBIGUOUS);
+        record(&mut builder);
+
+        let coverage = builder
+            .pending_reachability
+            .checkpoint_coverage(&checkpoints.0);
+        assert_eq!(coverage[0].consumers.as_slice(), [1]);
+        assert_eq!(coverage[1].consumers.as_slice(), [2, 3]);
+        assert!(coverage[2].consumers.is_empty());
+        assert!(coverage[3].consumers.is_empty());
+    }
 
     #[test]
     fn sparse_updates_resume_after_a_full_checkpoint() {
