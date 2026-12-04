@@ -2368,21 +2368,23 @@ fn replay_exclusions<'db>(
         return None;
     }
 
-    // Clear the lowest set bit to bound the depth on a cache miss.
-    let len = negative.len();
-    let prefix_len = len & (len - 1);
-    let (mut builder, mut only_appended) = if prefix_len == 0 {
+    let (mut builder, mut only_appended, prefix_len) = if let Some(prefix) = input.shared_prefix(db)
+    {
+        let result = replay_exclusions(db, program, prefix)?;
+        (
+            result.into_builder(db),
+            result.only_appended,
+            prefix.negative(db).len(),
+        )
+    } else {
         (
             InnerIntersectionBuilder {
                 positive: positive.clone(),
                 negative: NegativeIntersectionElements::default(),
             },
             true,
+            0,
         )
-    } else {
-        let prefix = IntersectionType::new(db, positive.clone(), negative.prefix(prefix_len));
-        let result = replay_exclusions(db, program, prefix)?;
-        (result.into_builder(db), result.only_appended)
     };
 
     // Branches of a union can share the comparisons between exclusions. If every
@@ -3642,9 +3644,27 @@ mod tests {
             (Multiple(prefix), Shared(chunks)) if Arc::ptr_eq(prefix, &chunks[0])
         ));
 
-        // A checked prefix can end at a chunk boundary or inside a chunk.
-        assert_eq!(full.negative(&db).prefix(68), *intern(68).negative(&db));
-        assert_eq!(full.negative(&db).prefix(67), *intern(67).negative(&db));
+        // Only reuse prefixes that already share their storage. A flat set can have
+        // any length, even when the next exclusion starts a new chunk.
+        assert_eq!(full.shared_prefix(&db), Some(intern(68)));
+        let flat = intern(71);
+        assert_eq!(flat.shared_prefix(&db), None);
+        let extended = IntersectionBuilder::new(&db, &env)
+            .add_positive(Type::Intersection(flat))
+            .add_negative(Type::int_literal(71))
+            .build()
+            .as_intersection()
+            .unwrap();
+        assert_eq!(extended.shared_prefix(&db), Some(flat));
+
+        // The same 72 exclusions can also be the first chunk of a longer set.
+        // Looking them up finds `extended`, which already has two chunks.
+        let chunks = vec![
+            Arc::new((0..72).map(Type::int_literal).collect()),
+            Arc::new(FxOrderSet::from_iter([Type::int_literal(72)])),
+        ];
+        let longer = IntersectionType::new(&db, FxOrderSet::default(), Shared(chunks));
+        assert_eq!(longer.shared_prefix(&db), None);
 
         // Removing elements across chunks must preserve the usual swap-remove order.
         let mut exclusions = full.negative(&db).clone();
