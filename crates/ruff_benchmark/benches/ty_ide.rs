@@ -478,6 +478,35 @@ BENCHMARK_CONSTANT_{index:03} = {index}
     /// Each suggestion comes from a different module than the imports already in scope.
     #[divan::bench(args = [64, 256, 512])]
     fn many_existing_imports(bencher: Bencher, count: usize) {
+        benchmark_existing_imports(bencher, count, QUERY, |results| {
+            assert_eq!(results.len(), count);
+            assert!(results.iter().all(|item| item.import.is_some()));
+        });
+    }
+
+    #[divan::bench(args = [64, 256, 512])]
+    fn many_existing_imports_no_match(bencher: Bencher, count: usize) {
+        benchmark_existing_imports(bencher, count, "BenchmarkMissing", |results| {
+            assert!(results.is_empty());
+        });
+    }
+
+    /// The symbol search finds a candidate, but it is already in scope.
+    #[divan::bench(args = [64, 256, 512])]
+    fn many_existing_imports_already_imported(bencher: Bencher, count: usize) {
+        let query = format!("Existing{}", count - 1);
+        benchmark_existing_imports(bencher, count, &query, |results| {
+            assert_eq!(results.len(), 1);
+            assert!(results[0].import.is_none());
+        });
+    }
+
+    fn benchmark_existing_imports(
+        bencher: Bencher,
+        count: usize,
+        query: &str,
+        validate: impl FnOnce(&[Completion<'_>]),
+    ) {
         let system = TestSystem::default();
         let fs = system.memory_file_system();
         let mut existing = String::new();
@@ -488,7 +517,7 @@ BENCHMARK_CONSTANT_{index:03} = {index}
             writeln!(suggestions, "class {QUERY}{i}: pass").unwrap();
             writeln!(client, "from .existing import Existing{i}").unwrap();
         }
-        client.push_str(QUERY);
+        client.push_str(query);
         fs.write_file_all("/pkg/__init__.py", "").unwrap();
         fs.write_file_all("/pkg/existing.py", &existing).unwrap();
         fs.write_file_all("/pkg/suggestions.py", &suggestions)
@@ -507,10 +536,7 @@ BENCHMARK_CONSTANT_{index:03} = {index}
                 TextSize::of(client.as_str()),
             )
         };
-        let results = complete();
-        assert_eq!(results.len(), count);
-        assert!(results.iter().all(|item| item.import.is_some()));
-        drop(results);
+        validate(&complete());
         bencher.bench_local(|| black_box(complete()).len());
     }
 

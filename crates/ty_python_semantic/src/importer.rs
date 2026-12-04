@@ -10,6 +10,8 @@ The main differences here are:
 3. It doesn't have as many facilities as `ruff_linter`'s importer.
 */
 
+use std::cell::OnceCell;
+
 use rustc_hash::FxHashMap;
 
 use ruff_db::PythonFile;
@@ -86,17 +88,14 @@ impl<'a> Importer<'a> {
     /// that circumstance may be a very poor approximation that may still
     /// result in good auto-import results.
     ///
-    /// This API is designed for completions. It also indexes reusable imports so
-    /// each candidate can look them up without rescanning the file at this position.
+    /// Completions can filter out every candidate before requesting an import.
+    /// The first call to [`Self::import`] indexes reusable imports for later calls.
     pub fn members_in_scope_at(
         &self,
         node: ast::AnyNodeRef<'_>,
         at: TextSize,
     ) -> MembersInScope<'a> {
-        let mut members =
-            MembersInScope::new(self.db, self.file, self.parsed, node, at, MemberNames::All);
-        members.imports = Some(self.index_imports(at));
-        members
+        MembersInScope::new(self.db, self.file, self.parsed, node, at, MemberNames::All)
     }
 
     /// Resolve only the names that can conflict with an import of `member` from `module`.
@@ -147,20 +146,21 @@ impl<'a> Importer<'a> {
     /// request's `member`, it can be different. For example, there
     /// might be an alias, or the corresponding module might already be
     /// imported in a qualified way.
-    pub fn import(&self, request: ImportRequest<'_>, members: &MembersInScope) -> ImportAction {
+    pub fn import(&self, request: ImportRequest<'_>, members: &MembersInScope<'a>) -> ImportAction {
         let importing_file = self.file.as_importing_file(self.db);
         let request = request.avoid_conflicts(self.db, importing_file, members);
         let mut symbol_text: Box<str> = request.member.unwrap_or(request.module).into();
-        let response = match &members.imports {
-            Some(index) => index.find(&request),
+        let response = match &members.import_index {
+            Some(index) => index
+                .get_or_init(|| self.index_imports(members.at))
+                .find(&request),
             None => self.find(importing_file, &request, members.at),
         };
         let Some(response) = response else {
-            let insertion = members.imports.as_ref().map_or_else(
-                || self.new_import_insertion(members.at),
-                |index| index.insertion.clone(),
-            );
-            let import = insertion.into_edit(&request.to_string());
+            let insertion = members
+                .insertion
+                .get_or_init(|| self.new_import_insertion(members.at));
+            let import = insertion.clone().into_edit(&request.to_string());
             if let Some(member) = request.member
                 && matches!(request.style, ImportStyle::Import)
             {
@@ -485,10 +485,7 @@ impl<'a> Importer<'a> {
                 }
             }
         }
-        ImportIndex {
-            modules,
-            insertion: self.new_import_insertion(at),
-        }
+        ImportIndex { modules }
     }
 
     /// Conservatively ignore later imports, even inside a function that might
@@ -566,8 +563,10 @@ fn top_level_imports(db: &dyn Db, file: PythonFile<'_>) -> Box<[AstNodeRef<ast::
 pub struct MembersInScope<'ast> {
     at: TextSize,
     map: FxHashMap<Name, MemberInScope<'ast>>,
-    /// Only built when looking up many imports at the same position.
-    imports: Option<ImportIndex<'ast>>,
+    /// Single-import callers scan directly. Completions share an index across candidates.
+    import_index: Option<OnceCell<ImportIndex<'ast>>>,
+    /// Only needed when a request requires a new import statement.
+    insertion: OnceCell<Insertion<'static>>,
 }
 
 impl<'ast> MembersInScope<'ast> {
@@ -577,7 +576,8 @@ impl<'ast> MembersInScope<'ast> {
         Self {
             at,
             map: FxHashMap::default(),
-            imports: None,
+            import_index: None,
+            insertion: OnceCell::new(),
         }
     }
 
@@ -619,7 +619,8 @@ impl<'ast> MembersInScope<'ast> {
         MembersInScope {
             at,
             map,
-            imports: None,
+            import_index: matches!(names, MemberNames::All).then(OnceCell::new),
+            insertion: OnceCell::new(),
         }
     }
 
@@ -983,7 +984,6 @@ impl std::fmt::Display for ImportRequest<'_> {
 #[derive(Debug)]
 struct ImportIndex<'ast> {
     modules: FxHashMap<Name, ModuleImports<'ast>>,
-    insertion: Insertion<'static>,
 }
 
 impl<'ast> ImportIndex<'ast> {
