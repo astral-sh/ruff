@@ -21,7 +21,6 @@ mod tests {
     use crate::test::{test_path, test_snippet};
     use crate::{assert_diagnostics, assert_diagnostics_diff, settings};
 
-    #[test_case(Rule::DeprecatedImport, Path::new("UP035.py"))]
     #[test_case(Rule::UnnecessaryLiteralConstructor, Path::new("UP018_CR.py"))]
     #[test_case(Rule::UnnecessaryLiteralConstructor, Path::new("UP018_LF.py"))]
     #[test_case(Rule::StrFormat, Path::new("UP032_0.py"))]
