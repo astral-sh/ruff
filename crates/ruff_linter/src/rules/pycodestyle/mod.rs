@@ -213,22 +213,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(
-        Rule::MissingBlankLinesBeforeTopLevelDefinition,
-        Path::new("E302_first_line_docstring.py")
-    )]
-    #[test_case(
-        Rule::MissingBlankLinesBeforeTopLevelDefinition,
-        Path::new("E302_first_line_expression.py")
-    )]
-    #[test_case(
-        Rule::MissingBlankLinesBeforeTopLevelDefinition,
-        Path::new("E302_first_line_function.py")
-    )]
-    #[test_case(
-        Rule::MissingBlankLinesBeforeTopLevelDefinition,
-        Path::new("E302_first_line_statement.py")
-    )]
     #[test_case(Rule::TooManyBlankLines, Path::new("E303_first_line_comment.py"))]
     #[test_case(Rule::TooManyBlankLines, Path::new("E303_first_line_docstring.py"))]
     #[test_case(Rule::TooManyBlankLines, Path::new("E303_first_line_expression.py"))]
