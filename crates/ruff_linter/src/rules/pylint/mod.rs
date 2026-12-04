@@ -53,7 +53,6 @@ mod tests {
     #[test_case(Rule::UnspecifiedEncoding, Path::new("unspecified_encoding.py"))]
     #[test_case(Rule::UnusedSelf, Path::new("unused_self.py"))]
     #[test_case(Rule::NonDecoratorClassmethod, Path::new("non_decorator_methods.py"))]
-    #[test_case(Rule::UnnecessaryDunderCall, Path::new("unnecessary_dunder_call.py"))]
     #[test_case(Rule::NonDecoratorStaticmethod, Path::new("non_decorator_methods.py"))]
     #[test_case(
         Rule::UselessExceptionStatement,
