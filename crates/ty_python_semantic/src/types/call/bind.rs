@@ -2182,7 +2182,7 @@ impl<'db> Bindings<'db> {
                                     .as_constructor()
                                     .map(ConstructorBinding::constructed_instance_type)
                                     .and_then(|ty| ty.class_specialization(db, env))
-                                    .map(|(_, specialization)| {
+                                    .map(|specialization| {
                                         specialization
                                             .generic_context(db)
                                             .default_specialization(db, None)
@@ -6871,12 +6871,12 @@ impl<'db> CallInference<'_, 'db> {
             return false;
         }
         visitor.visit(db, (left, right), || {
-            let class_specialization = |ty| match ty {
-                Type::GenericAlias(alias) => Some((alias.origin(db), alias.specialization(db))),
-                Type::NominalInstance(_) => ty.class_specialization(db, env),
+            let generic_alias = |ty| match ty {
+                Type::GenericAlias(alias) => Some(alias),
+                Type::NominalInstance(_) => ty.specialized_class(db, env),
                 // A pending protocol materialization affects its members, not just its arguments.
                 Type::ProtocolInstance(protocol) if protocol.materialization_kind(db).is_none() => {
-                    ty.class_specialization(db, env)
+                    ty.specialized_class(db, env)
                 }
                 _ => None,
             };
@@ -6901,8 +6901,9 @@ impl<'db> CallInference<'_, 'db> {
                                     | KnownInstanceType::FunctoolsPartialCall(_)
                                     | KnownInstanceType::MethodWrapper(_)
                             )
-                    ) || class_specialization(nested).is_some_and(|(_, specialization)| {
-                        specialization
+                    ) || generic_alias(nested).is_some_and(|alias| {
+                        alias
+                            .specialization(db)
                             .generic_context(db)
                             .variables(db)
                             .any(|variable| variable.variance(db) == TypeVarVariance::Invariant)
@@ -6948,14 +6949,18 @@ impl<'db> CallInference<'_, 'db> {
                 (Type::NominalInstance(_), Type::NominalInstance(_))
                     | (Type::GenericAlias(_), Type::GenericAlias(_))
                     | (Type::ProtocolInstance(_), Type::ProtocolInstance(_))
-            ) && let (Some((left_class, left)), Some((right_class, right))) =
-                (class_specialization(left), class_specialization(right))
-                && left_class == right_class
-                && left.generic_context(db) == right.generic_context(db)
-                && left.materialization_kind(db) == right.materialization_kind(db)
-                && left.tuple(db).is_none()
-                && right.tuple(db).is_none()
+            ) && let (Some(left), Some(right)) = (generic_alias(left), generic_alias(right))
+                && left.origin(db) == right.origin(db)
             {
+                let left = left.specialization(db);
+                let right = right.specialization(db);
+                if left.generic_context(db) != right.generic_context(db)
+                    || left.materialization_kind(db) != right.materialization_kind(db)
+                    || left.tuple(db).is_some()
+                    || right.tuple(db).is_some()
+                {
+                    return true;
+                }
                 return left
                     .generic_context(db)
                     .variables(db)

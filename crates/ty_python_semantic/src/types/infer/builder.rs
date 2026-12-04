@@ -8479,7 +8479,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // If the type context is a union, attempt to narrow to each element.
         let mut narrowed = narrowed_tys
             .iter()
-            .filter(|ty| ty.class_specialization(db, env).is_some())
+            .filter(|ty| ty.specialized_class(db, env).is_some())
             .filter_map(|ty| try_narrow(*ty))
             .collect::<Vec<_>>();
 
@@ -8595,7 +8595,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     elt_tcx_variance.insert(identity, typevar.variance(db));
                 }
             } else if let Some(tcx) = tcx.expected_type()
-                && tcx.class_specialization(db, env).is_some()
+                && tcx.specialized_class(db, env).is_some()
             {
                 let db = self.db();
 
@@ -10815,8 +10815,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             let value_type = self.expression_type(value);
 
             if let Some(collection_def) = self.index.unannotated_collection_initializer(value)
-                && let Some((collection_literal, _)) = value_type.class_specialization(db, env)
+                && let Some(collection) = value_type.specialized_class(db, env)
             {
+                let collection_literal = collection.origin(db);
                 let identity_instance =
                     Type::instance(db, env, collection_literal.identity_specialization(db));
                 let collection_generic_context = collection_literal.generic_context(db);
@@ -10887,8 +10888,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let return_ty = match collection_initializer_class {
             Some(collection_class @ (KnownClass::List | KnownClass::Set))
                 if return_ty
-                    .class_specialization(db, env)
-                    .is_some_and(|(class, _)| class.is_known(db, collection_class)) =>
+                    .specialized_class(db, env)
+                    .is_some_and(|class| class.origin(db).is_known(db, collection_class)) =>
             {
                 self.infer_empty_list_or_set_constructor(
                     collection_class,
@@ -13821,7 +13822,7 @@ fn prefer_collection_literal_peer_context<'db>(
         || tcx
             .expected_type()
             .and_then(|annotation| annotation.class_specialization(db, env))
-            .is_some_and(|(_, specialization)| {
+            .is_some_and(|specialization| {
                 specialization
                     .types(db)
                     .iter()

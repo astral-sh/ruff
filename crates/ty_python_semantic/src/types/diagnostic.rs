@@ -2133,19 +2133,20 @@ pub(super) fn add_invariant_generic_hints<'db>(
     expected_ty: Type<'db>,
     provided_ty: Type<'db>,
 ) {
-    let Some((expected_class, expected_specialization)) = expected_ty.class_specialization(db, env)
-    else {
+    let Some(expected) = expected_ty.specialized_class(db, env) else {
         return;
     };
-    let Some((provided_class, provided_specialization)) = provided_ty.class_specialization(db, env)
-    else {
+    let Some(provided) = provided_ty.specialized_class(db, env) else {
         return;
     };
 
-    if expected_class != provided_class {
+    let expected_class = expected.origin(db);
+    if expected_class != provided.origin(db) {
         return;
     }
 
+    let expected_specialization = expected.specialization(db);
+    let provided_specialization = provided.specialization(db);
     let generic_context = expected_specialization.generic_context(db);
     if generic_context != provided_specialization.generic_context(db) {
         return;

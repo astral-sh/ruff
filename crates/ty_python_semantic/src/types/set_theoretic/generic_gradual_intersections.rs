@@ -74,8 +74,10 @@ fn base_top_intersection<'db>(
         return None;
     }
 
-    let (base_class, base_specialization) = base.class_specialization(db, env)?;
-    let (subclass_class, subclass_specialization) = subclass.class_specialization(db, env)?;
+    let base_alias = base.specialized_class(db, env)?;
+    let subclass_alias = subclass.specialized_class(db, env)?;
+    let base_class = base_alias.origin(db);
+    let subclass_class = subclass_alias.origin(db);
 
     // As a deliberately unsound exception, allow `Iterable` as the base when the subclass is
     // nominal or is the `Iterator` protocol. We assume containers and iterators obey their
@@ -108,6 +110,8 @@ fn base_top_intersection<'db>(
     if contains_growing_type(db, env, base) {
         return Some(GenericIntersection::Recursive);
     }
+    let base_specialization = base_alias.specialization(db);
+    let subclass_specialization = subclass_alias.specialization(db);
     if base_specialization.materialization_kind(db).is_some()
         || subclass_specialization.materialization_kind(db) == Some(MaterializationKind::Bottom)
         || !base.is_fully_static(db, env)
@@ -216,21 +220,17 @@ fn dynamic_generalization_intersection<'db>(
         return None;
     }
 
-    let (
-        Some((general_class, general_specialization)),
-        Some((specific_class, specific_specialization)),
-    ) = (
-        general.class_specialization(db, env),
-        specific.class_specialization(db, env),
-    )
-    else {
+    let general_alias = general.specialized_class(db, env)?;
+    let specific_alias = specific.specialized_class(db, env)?;
+    let general_class = general_alias.origin(db);
+    if general_class != specific_alias.origin(db) || general_alias == specific_alias {
         return None;
-    };
+    }
 
     // Top and bottom materializations are not gradual types.
-    if general_class != specific_class
-        || general_specialization == specific_specialization
-        || general_specialization.materialization_kind(db).is_some()
+    let general_specialization = general_alias.specialization(db);
+    let specific_specialization = specific_alias.specialization(db);
+    if general_specialization.materialization_kind(db).is_some()
         || specific_specialization.materialization_kind(db).is_some()
     {
         return None;

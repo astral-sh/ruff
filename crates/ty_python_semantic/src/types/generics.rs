@@ -1563,7 +1563,7 @@ impl<'db> Specialization<'db> {
     /// `{U: int}`, we can apply the second specialization to the first, resulting in `T: int`.
     /// That lets us produce the generic alias `A[int]`, which is the corresponding entry in the
     /// MRO of `B[int]`.
-    fn apply_specialization(self, db: &'db dyn Db, other: Specialization<'db>) -> Self {
+    pub(super) fn apply_specialization(self, db: &'db dyn Db, other: Specialization<'db>) -> Self {
         let env = &ProgramEnvironment::from_program(other.generic_context(db).program(db));
         self.apply_specialization_impl(db, other, false, &ApplyTypeMappingVisitor::new(env))
     }
@@ -2705,9 +2705,7 @@ impl<'db> InferSpecialization<'db> {
         let specialization = match ty {
             Type::TypeAlias(alias) => alias.specialization(db),
             Type::Recursive(recursive) => recursive.arguments(db),
-            _ => ty
-                .class_specialization(db, &env)
-                .map(|(_, specialization)| specialization),
+            _ => ty.class_specialization(db, &env),
         };
         let variances = specialization
             .into_iter()

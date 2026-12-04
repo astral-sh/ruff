@@ -2145,8 +2145,7 @@ impl<'db> GenericAlias<'db> {
         settings: DisplaySettings<'db>,
     ) -> DisplayGenericAlias<'env, 'db> {
         DisplayGenericAlias {
-            origin: ClassLiteral::Static(self.origin(db)),
-            specialization: self.specialization(db),
+            alias: self,
             db,
             env,
             settings,
@@ -2155,8 +2154,7 @@ impl<'db> GenericAlias<'db> {
 }
 
 pub(crate) struct DisplayGenericAlias<'env, 'db> {
-    origin: ClassLiteral<'db>,
-    specialization: Specialization<'db>,
+    alias: GenericAlias<'db>,
     db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
@@ -2165,17 +2163,18 @@ pub(crate) struct DisplayGenericAlias<'env, 'db> {
 impl<'db> FmtDetailed<'db> for DisplayGenericAlias<'_, 'db> {
     fn fmt_detailed(&self, f: &mut TypeWriter<'_, '_, 'db>) -> fmt::Result {
         let db = self.db;
-        if let Some(tuple) = self.specialization.tuple(db) {
+        let specialization = self.alias.specialization(db);
+        if let Some(tuple) = specialization.tuple(db) {
             tuple
                 .display_with(db, self.env, self.settings.clone())
                 .fmt_detailed(f)
         } else {
-            let prefix_details = match self.specialization.materialization_kind(db) {
+            let prefix_details = match specialization.materialization_kind(db) {
                 None => None,
                 Some(MaterializationKind::Top) => Some(("Top", SpecialFormType::Top)),
                 Some(MaterializationKind::Bottom) => Some(("Bottom", SpecialFormType::Bottom)),
             };
-            let suffix = match self.specialization.materialization_kind(db) {
+            let suffix = match specialization.materialization_kind(db) {
                 None => "",
                 Some(_) => "]",
             };
@@ -2183,14 +2182,15 @@ impl<'db> FmtDetailed<'db> for DisplayGenericAlias<'_, 'db> {
                 f.with_type(Type::SpecialForm(form)).write_str(name)?;
                 f.write_char('[')?;
             }
-            self.origin
+            let origin = ClassLiteral::Static(self.alias.origin(db));
+            origin
                 .display_with(db, self.settings.clone())
                 .fmt_detailed(f)?;
-            self.specialization
+            specialization
                 .display_short(
                     db,
                     self.env,
-                    TupleSpecialization::from_class(db, self.origin),
+                    TupleSpecialization::from_class(db, origin),
                     self.settings.clone(),
                 )
                 .fmt_detailed(f)?;

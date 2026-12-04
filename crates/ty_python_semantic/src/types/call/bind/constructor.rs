@@ -101,7 +101,7 @@ impl<'db> ConstructorBinding<'db> {
         nonce_generator: &TypeVarNonceGenerator<'db>,
     ) {
         let instance_type = self.constructed_instance_type();
-        let Some((_, specialization)) = instance_type.class_specialization(db, env) else {
+        let Some(specialization) = instance_type.class_specialization(db, env) else {
             return;
         };
         let generic_context = specialization.generic_context(db);
@@ -390,8 +390,9 @@ impl<'db> ConstructorBinding<'db> {
         // non-specialized generic class (`C(...)`), it'll be the identity specialization. If we're
         // constructing an already-specialized generic alias (`C[str](...)`), it'll be the
         // specialization of that alias.
-        let (class_literal, class_specialization) =
-            constructed_instance_type.class_specialization(db, env)?;
+        let class = constructed_instance_type.specialized_class(db, env)?;
+        let class_literal = class.origin(db);
+        let class_specialization = class.specialization(db);
         let class_context = class_specialization.generic_context(db);
 
         let mut combined: Option<Vec<Option<Type<'db>>>> = None;
@@ -407,7 +408,7 @@ impl<'db> ConstructorBinding<'db> {
             // class bindings to a marker so we can distinguish them from inferred types, including
             // an inferred `Unknown`. The overload's instance type contains call-local typevars.
             let partial_specialization = overload.inference.and_then(|inference| {
-                let (_, class_specialization) = overload
+                let class_specialization = overload
                     .constructor_context?
                     .instance_type()
                     .class_specialization(db, env)?;
@@ -532,7 +533,7 @@ impl<'db> ConstructorBinding<'db> {
         combined.map(|types| {
             class_context
                 .specialize_partial(db, types)
-                .apply_optional_specialization(db, Some(class_specialization))
+                .apply_specialization(db, class_specialization)
         })
     }
 
@@ -675,7 +676,7 @@ impl<'db> ConstructorBinding<'db> {
         overload: &Binding<'db>,
         specialization: Specialization<'db>,
     ) -> Specialization<'db> {
-        let Some((_, class_specialization)) = overload
+        let Some(class_specialization) = overload
             .constructor_context
             .and_then(|context| context.instance_type().class_specialization(db, env))
         else {

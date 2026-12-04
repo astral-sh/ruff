@@ -1888,9 +1888,8 @@ impl<'db> Signature<'db> {
         }
 
         // A specialized receiver can make generic receiver annotations concrete enough to compare.
-        if let Some((_, self_specialization)) = self_type.class_specialization(db, env) {
-            expected_self_ty =
-                expected_self_ty.apply_optional_specialization(db, Some(self_specialization));
+        if let Some(self_specialization) = self_type.class_specialization(db, env) {
+            expected_self_ty = expected_self_ty.apply_specialization(db, self_specialization);
 
             // Specialization can also make the receiver annotation trivially compatible.
             if accepts_any_or_exact_self(expected_self_ty) {

@@ -3018,24 +3018,31 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         expected_class: StaticClassLiteral<'_>,
     ) -> Option<Specialization<'db>> {
-        self.class_specialization(db, env)
-            .filter(|(class_literal, _)| *class_literal == expected_class)
-            .map(|(_, specialization)| specialization)
+        self.specialized_class(db, env)
+            .filter(|alias| alias.origin(db) == expected_class)
+            .map(|alias| alias.specialization(db))
     }
 
-    /// If this type is a class instance or class-backed `TypedDict`, returns its specialization.
     fn class_specialization(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-    ) -> Option<(StaticClassLiteral<'db>, Specialization<'db>)> {
+    ) -> Option<Specialization<'db>> {
+        self.specialized_class(db, env)
+            .map(|alias| alias.specialization(db))
+    }
+
+    /// Returns the specialized class of an instance or class-backed `TypedDict`, if generic.
+    fn specialized_class(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<GenericAlias<'db>> {
         let class = match self {
             Type::TypedDict(typed_dict) => typed_dict.defining_class()?,
             _ => self.nominal_class(db, env)?,
         };
-
-        let alias = class.into_generic_alias()?;
-        Some((alias.origin(db), alias.specialization(db)))
+        class.into_generic_alias()
     }
 
     /// If this type is a class instance, returns its class.
@@ -3075,8 +3082,7 @@ impl<'db> Type<'db> {
     /// This is the case for any type which may contain types in non-covariant position within it,
     /// e.g., nominal instances of a generic class, or callables.
     fn may_prefer_declared_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
-        self.class_specialization(db, env).is_some()
-            || self.expand_eagerly(db, env).is_callable_type()
+        self.specialized_class(db, env).is_some() || self.expand_eagerly(db, env).is_callable_type()
     }
 
     /// Returns the top materialization (or upper bound materialization) of this type, which is the
@@ -4275,7 +4281,7 @@ impl<'db> Type<'db> {
         f(self, polarity);
 
         visitor.visit(db, (self, polarity), || {
-            let Some((_, specialization)) = self.class_specialization(db, env) else {
+            let Some(specialization) = self.class_specialization(db, env) else {
                 match self {
                     Type::Union(union) => {
                         for element in union.elements(db) {
