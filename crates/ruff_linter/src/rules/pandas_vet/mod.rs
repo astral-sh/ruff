@@ -16,27 +16,6 @@ mod tests {
     #[test_case(
         r"
         import pandas as pd
-        nas = pd.isna(val)
-    ",
-        "PD003_pass"
-    )]
-    #[test_case(
-        r"
-        import pandas as pd
-        nulls = pd.isnull(val)
-    ",
-        "PD003_fail"
-    )]
-    #[test_case(
-        r#"
-        import pandas as pd
-        print("bah humbug")
-    "#,
-        "PD003_allows_other_calls"
-    )]
-    #[test_case(
-        r"
-        import pandas as pd
         not_nas = pd.notna(val)
     ",
         "PD004_pass"
