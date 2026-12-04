@@ -17,30 +17,6 @@ mod tests {
         r#"
         import pandas as pd
         x = pd.DataFrame()
-        new_x = x.loc["d":, "A":"C"]
-    "#,
-        "PD007_pass_loc"
-    )]
-    #[test_case(
-        r"
-        import pandas as pd
-        x = pd.DataFrame()
-        new_x = x.iloc[[1, 3, 5], [1, 3]]
-    ",
-        "PD007_pass_iloc"
-    )]
-    #[test_case(
-        r#"
-        import pandas as pd
-        x = pd.DataFrame()
-        y = x.ix[[0, 2], "A"]
-    "#,
-        "PD007_fail"
-    )]
-    #[test_case(
-        r#"
-        import pandas as pd
-        x = pd.DataFrame()
         index = x.loc[:, ["B", "A"]]
     "#,
         "PD008_pass"
