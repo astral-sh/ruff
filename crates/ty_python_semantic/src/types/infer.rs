@@ -493,9 +493,9 @@ pub(crate) fn infer_function_default_types<'db>(
 /// Use when checking a scope, or needing to provide a type for an arbitrary expression in the
 /// scope.
 ///
-/// Unlike [`infer_scope_types`], this function does not take a type context, as it may infer
+/// Unlike `infer_scope_types`, this function does not take a type context, as it may infer
 /// the parent scope to obtain the necessary type context by which to infer the inner scope.
-pub(crate) fn infer_complete_scope_types<'db>(
+pub fn infer_complete_scope_types<'db>(
     db: &'db dyn Db,
     scope: ScopeId<'db>,
 ) -> &'db ScopeInference<'db> {
@@ -1019,7 +1019,7 @@ impl<'db> InferenceRegion<'db> {
 
 /// The inferred types for a scope region.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-pub(crate) struct ScopeInference<'db> {
+pub struct ScopeInference<'db> {
     /// The types of every expression in this region.
     expressions: FrozenValueMap<ExpressionNodeKey, Type<'db>>,
 
