@@ -7920,6 +7920,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         KnownClass::EllipsisType.to_instance(db, self.program_environment())
     }
 
+    // Keep the speculative builder for union members off the stack for other expressions.
+    #[inline(never)]
     fn infer_tuple_expression(
         &mut self,
         tuple: &ast::ExprTuple,
