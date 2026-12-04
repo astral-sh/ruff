@@ -1112,9 +1112,7 @@ impl<'db> UnionBuilder<'db> {
             || self.cycle_recovery
             || self.recursively_defined.is_yes()
             || self.checks.is_some()
-            || !elements
-                .iter()
-                .all(|ty| matches!(ty, Type::NominalInstance(_)))
+            || !elements.iter().all(|ty| ty.is_nominal_instance())
         {
             return false;
         }
@@ -3334,6 +3332,33 @@ mod tests {
                 assert!(union.elements(db).contains(&right));
             }
         }
+    }
+
+    #[test]
+    fn extending_a_union_normalizes_members_kept_during_cycle_recovery() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let members = [
+            KnownClass::Bool,
+            KnownClass::Int,
+            KnownClass::Str,
+            KnownClass::Range,
+            KnownClass::Bytearray,
+            KnownClass::Exception,
+            KnownClass::Memoryview,
+            KnownClass::Slice,
+        ]
+        .map(|class| class.to_instance(&db, &env));
+
+        // Cycle recovery keeps both `bool` and `int`. An ordinary union must drop `bool`
+        // even when the builder can reuse the entire prefix.
+        let prefix = UnionType::from_elements_cycle_recovery(&db, &env, members);
+        assert_eq!(prefix.expect_union().elements(&db), members);
+
+        let bytes = KnownClass::Bytes.to_instance(&db, &env);
+        let extended = UnionBuilder::new(&db, &env).add(prefix).add(bytes).build();
+        let expected = [&members[1..], &[bytes]].concat();
+        assert_eq!(extended.expect_union().elements(&db), expected);
     }
 
     #[test]

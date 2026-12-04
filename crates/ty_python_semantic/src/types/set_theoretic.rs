@@ -78,9 +78,19 @@ impl<'db> OrderedUnionInput<'db> {
             // A chain of dictionary merges often adds just one new member at each step.
             // Clear the lowest set bit to reuse a shorter input while bounding recursion
             // on a cache miss (e.g. 39 -> 38 -> 36 -> 32).
-            let split = elements.len() & (elements.len() - 1);
-            if builder.try_add_nominal_prefix(&elements[..split]) {
-                elements = &elements[split..];
+            let (prefix, suffix) = elements.split_at(elements.len() & (elements.len() - 1));
+
+            // Iterating a large tuple can repeat the same few types thousands of times.
+            // Avoid interning overlapping copies of those inputs. Each prefix owns its
+            // entire slice, even when all the prefixes simplify to the same type.
+            let distinct_nominals = {
+                let mut seen = FxHashSet::default();
+                prefix
+                    .iter()
+                    .all(|ty| ty.is_nominal_instance() && seen.insert(ty))
+            };
+            if distinct_nominals && builder.try_add_nominal_prefix(prefix) {
+                elements = suffix;
             }
         }
         for &ty in elements {
