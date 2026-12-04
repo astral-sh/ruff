@@ -9,6 +9,7 @@ PLC3002 Lambda expression called directly. Execute the expression inline instead
 4 | y = (lambda x: x**2 + 2*x + 1)(a)  # [unnecessary-direct-lambda-call]
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 5 | y = max((lambda x: x**2)(a), (lambda x: x+1)(a))  # [unnecessary-direct-lambda-call,unnecessary-direct-lambda-call]
+6 | y = (lambda test: [_ for _ in [1] if test])(a)  # [unnecessary-direct-lambda-call]
   |
 
 PLC3002 Lambda expression called directly. Execute the expression inline instead.
@@ -17,6 +18,8 @@ PLC3002 Lambda expression called directly. Execute the expression inline instead
 4 | y = (lambda x: x**2 + 2*x + 1)(a)  # [unnecessary-direct-lambda-call]
 5 | y = max((lambda x: x**2)(a), (lambda x: x+1)(a))  # [unnecessary-direct-lambda-call,unnecessary-direct-lambda-call]
   |         ^^^^^^^^^^^^^^^^^^^
+6 | y = (lambda test: [_ for _ in [1] if test])(a)  # [unnecessary-direct-lambda-call]
+  |
 
 PLC3002 Lambda expression called directly. Execute the expression inline instead.
  --> unnecessary_direct_lambda_call.py:5:30
@@ -24,3 +27,150 @@ PLC3002 Lambda expression called directly. Execute the expression inline instead
 4 | y = (lambda x: x**2 + 2*x + 1)(a)  # [unnecessary-direct-lambda-call]
 5 | y = max((lambda x: x**2)(a), (lambda x: x+1)(a))  # [unnecessary-direct-lambda-call,unnecessary-direct-lambda-call]
   |                              ^^^^^^^^^^^^^^^^^^
+6 | y = (lambda test: [_ for _ in [1] if test])(a)  # [unnecessary-direct-lambda-call]
+  |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+ --> unnecessary_direct_lambda_call.py:6:5
+  |
+4 | y = (lambda x: x**2 + 2*x + 1)(a)  # [unnecessary-direct-lambda-call]
+5 | y = max((lambda x: x**2)(a), (lambda x: x+1)(a))  # [unnecessary-direct-lambda-call,unnecessary-direct-lambda-call]
+6 | y = (lambda test: [_ for _ in [1] if test])(a)  # [unnecessary-direct-lambda-call]
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+7 |
+8 | GLOBAL_VAR = 1
+  |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:13:12
+   |
+11 | def func():
+12 |     x = 1
+13 |     return (lambda test: [_ for _ in [1] if test])(x)  # [unnecessary-direct-lambda-call]
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:38:10
+   |
+37 |     # Errors: lambda can be safely inlined in class scope
+38 |     z1 = (lambda x: x + 1)(1)  # [unnecessary-direct-lambda-call]
+   |          ^^^^^^^^^^^^^^^^^^^^
+39 |     z2 = (lambda v: v + 1)(x)  # [unnecessary-direct-lambda-call]
+40 |     z3 = (lambda xs: [i for i in xs])(items)  # [unnecessary-direct-lambda-call]
+   |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:39:10
+   |
+37 |     # Errors: lambda can be safely inlined in class scope
+38 |     z1 = (lambda x: x + 1)(1)  # [unnecessary-direct-lambda-call]
+39 |     z2 = (lambda v: v + 1)(x)  # [unnecessary-direct-lambda-call]
+   |          ^^^^^^^^^^^^^^^^^^^^
+40 |     z3 = (lambda xs: [i for i in xs])(items)  # [unnecessary-direct-lambda-call]
+41 |     z4 = (lambda: [_ for _ in [1]])()  # [unnecessary-direct-lambda-call]
+   |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:40:10
+   |
+38 |     z1 = (lambda x: x + 1)(1)  # [unnecessary-direct-lambda-call]
+39 |     z2 = (lambda v: v + 1)(x)  # [unnecessary-direct-lambda-call]
+40 |     z3 = (lambda xs: [i for i in xs])(items)  # [unnecessary-direct-lambda-call]
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+41 |     z4 = (lambda: [_ for _ in [1]])()  # [unnecessary-direct-lambda-call]
+42 |     z5 = (lambda v: [_ for _ in [1] if v])(1)  # [unnecessary-direct-lambda-call]
+   |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:41:10
+   |
+39 |     z2 = (lambda v: v + 1)(x)  # [unnecessary-direct-lambda-call]
+40 |     z3 = (lambda xs: [i for i in xs])(items)  # [unnecessary-direct-lambda-call]
+41 |     z4 = (lambda: [_ for _ in [1]])()  # [unnecessary-direct-lambda-call]
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+42 |     z5 = (lambda v: [_ for _ in [1] if v])(1)  # [unnecessary-direct-lambda-call]
+43 |     z6 = (lambda v: [_ for _ in [1] if v])(GLOBAL_VAR)  # [unnecessary-direct-lambda-call]
+   |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:42:10
+   |
+40 |     z3 = (lambda xs: [i for i in xs])(items)  # [unnecessary-direct-lambda-call]
+41 |     z4 = (lambda: [_ for _ in [1]])()  # [unnecessary-direct-lambda-call]
+42 |     z5 = (lambda v: [_ for _ in [1] if v])(1)  # [unnecessary-direct-lambda-call]
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+43 |     z6 = (lambda v: [_ for _ in [1] if v])(GLOBAL_VAR)  # [unnecessary-direct-lambda-call]
+44 |     z7 = (lambda v: [v(i) for i in range(5)])(str)  # [unnecessary-direct-lambda-call]
+   |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:43:10
+   |
+41 |     z4 = (lambda: [_ for _ in [1]])()  # [unnecessary-direct-lambda-call]
+42 |     z5 = (lambda v: [_ for _ in [1] if v])(1)  # [unnecessary-direct-lambda-call]
+43 |     z6 = (lambda v: [_ for _ in [1] if v])(GLOBAL_VAR)  # [unnecessary-direct-lambda-call]
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+44 |     z7 = (lambda v: [v(i) for i in range(5)])(str)  # [unnecessary-direct-lambda-call]
+45 |     z8 = (lambda fn: [fn(i) for i in [1, 2]])(lambda v: v + 1)  # [unnecessary-direct-lambda-call]
+   |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:44:10
+   |
+42 |     z5 = (lambda v: [_ for _ in [1] if v])(1)  # [unnecessary-direct-lambda-call]
+43 |     z6 = (lambda v: [_ for _ in [1] if v])(GLOBAL_VAR)  # [unnecessary-direct-lambda-call]
+44 |     z7 = (lambda v: [v(i) for i in range(5)])(str)  # [unnecessary-direct-lambda-call]
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+45 |     z8 = (lambda fn: [fn(i) for i in [1, 2]])(lambda v: v + 1)  # [unnecessary-direct-lambda-call]
+46 |     z9 = (lambda x: [x for x in [1, 2]])(x)  # [unnecessary-direct-lambda-call]
+   |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:45:10
+   |
+43 |     z6 = (lambda v: [_ for _ in [1] if v])(GLOBAL_VAR)  # [unnecessary-direct-lambda-call]
+44 |     z7 = (lambda v: [v(i) for i in range(5)])(str)  # [unnecessary-direct-lambda-call]
+45 |     z8 = (lambda fn: [fn(i) for i in [1, 2]])(lambda v: v + 1)  # [unnecessary-direct-lambda-call]
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+46 |     z9 = (lambda x: [x for x in [1, 2]])(x)  # [unnecessary-direct-lambda-call]
+47 |     z10 = (lambda v: (lambda v: v)(2))(x)  # [unnecessary-direct-lambda-call]
+   |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:46:10
+   |
+44 |     z7 = (lambda v: [v(i) for i in range(5)])(str)  # [unnecessary-direct-lambda-call]
+45 |     z8 = (lambda fn: [fn(i) for i in [1, 2]])(lambda v: v + 1)  # [unnecessary-direct-lambda-call]
+46 |     z9 = (lambda x: [x for x in [1, 2]])(x)  # [unnecessary-direct-lambda-call]
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+47 |     z10 = (lambda v: (lambda v: v)(2))(x)  # [unnecessary-direct-lambda-call]
+48 |     z11 = [(lambda v: [j for j in [1] if v])(1) for _ in [1]]  # [unnecessary-direct-lambda-call]
+   |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:47:11
+   |
+45 |     z8 = (lambda fn: [fn(i) for i in [1, 2]])(lambda v: v + 1)  # [unnecessary-direct-lambda-call]
+46 |     z9 = (lambda x: [x for x in [1, 2]])(x)  # [unnecessary-direct-lambda-call]
+47 |     z10 = (lambda v: (lambda v: v)(2))(x)  # [unnecessary-direct-lambda-call]
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+48 |     z11 = [(lambda v: [j for j in [1] if v])(1) for _ in [1]]  # [unnecessary-direct-lambda-call]
+   |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:47:22
+   |
+45 |     z8 = (lambda fn: [fn(i) for i in [1, 2]])(lambda v: v + 1)  # [unnecessary-direct-lambda-call]
+46 |     z9 = (lambda x: [x for x in [1, 2]])(x)  # [unnecessary-direct-lambda-call]
+47 |     z10 = (lambda v: (lambda v: v)(2))(x)  # [unnecessary-direct-lambda-call]
+   |                      ^^^^^^^^^^^^^^^^
+48 |     z11 = [(lambda v: [j for j in [1] if v])(1) for _ in [1]]  # [unnecessary-direct-lambda-call]
+   |
+
+PLC3002 Lambda expression called directly. Execute the expression inline instead.
+  --> unnecessary_direct_lambda_call.py:48:12
+   |
+46 |     z9 = (lambda x: [x for x in [1, 2]])(x)  # [unnecessary-direct-lambda-call]
+47 |     z10 = (lambda v: (lambda v: v)(2))(x)  # [unnecessary-direct-lambda-call]
+48 |     z11 = [(lambda v: [j for j in [1] if v])(1) for _ in [1]]  # [unnecessary-direct-lambda-call]
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
