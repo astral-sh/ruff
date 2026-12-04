@@ -1500,6 +1500,36 @@ fn first_public_binding<'db>(db: &'db TestDb, file: File, name: &str) -> Definit
 }
 
 #[test]
+fn mro_ancestors_do_not_force_type_parameter_defaults() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/main.py",
+        "
+        class Default: ...
+        class Box[T = Default]: ...
+        box: Box
+        ",
+    )?;
+    let file = system_path_to_file(&db, "/src/main.py")?;
+    let class = global_symbol(&db, file, "Box")
+        .place
+        .expect_type()
+        .expect_class_literal()
+        .as_static()
+        .unwrap();
+    class.try_mro_ancestors(&db, None).unwrap();
+    let mro_events = db.take_salsa_events();
+
+    // The default is only needed when we use the bare class as a type.
+    global_symbol(&db, file, "box").place.expect_type();
+    let annotation_events = db.take_salsa_events();
+    let default = first_public_binding(&db, file, "Default");
+    assert_function_query_was_not_run(&db, infer_definition_types, default, &mro_events);
+    assert_function_query_was_run(&db, infer_definition_types, default, &annotation_events);
+    Ok(())
+}
+
+#[test]
 fn star_import_infers_unused_bindings_on_demand() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_files([
