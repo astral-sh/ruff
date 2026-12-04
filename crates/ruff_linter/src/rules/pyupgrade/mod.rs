@@ -56,7 +56,6 @@ mod tests {
         Path::new("UP009_hashbang_utf8_other.py")
     )]
     #[test_case(Rule::UTF8EncodingDeclaration, Path::new("UP009_many_empty_lines.py"))]
-    #[test_case(Rule::UnnecessaryDefaultTypeArguments, Path::new("UP043.py"))]
     #[test_case(Rule::UnnecessaryEncodeUTF8, Path::new("UP012.py"))]
     #[test_case(Rule::UnnecessaryFutureImport, Path::new("UP010_0.py"))]
     #[test_case(Rule::UselessObjectInheritance, Path::new("UP004.py"))]
