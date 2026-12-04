@@ -1,6 +1,8 @@
+use std::borrow::Cow;
+
 use compact_str::ToCompactString;
 use ruff_db::parsed::parsed_module;
-use ruff_python_ast::{PythonVersion, helpers::is_sunder, name::Name};
+use ruff_python_ast::{Expr, PythonVersion, helpers::is_sunder, name::Name};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
@@ -15,21 +17,23 @@ use crate::{
         ApplyTypeMappingVisitor, ClassBase, ClassLiteral, DynamicType, EnumLiteralType,
         IntersectionType, KnownClass, LiteralValueTypeKind, MemberLookupPolicy,
         NegativeIntersectionElements, StaticClassLiteral, Type, TypeContext, TypeMapping,
-        UnionType, binding_type,
+        UnionType, binding_type, definition_expression_type,
         function::FunctionType,
         set_theoretic::{
             RecursivelyDefined,
             builder::{IntersectionBuilder, UnionBuilder},
         },
+        unpacker::unpacked_assignment_value,
     },
 };
 use ty_module_resolver::KnownModule;
 use ty_python_core::{
     ast_ids::HasScopedUseId,
-    definition::{Definition, DefinitionKind},
+    definition::{BindingsOwner, Definition, DefinitionKind},
+    expression::Expression,
     place_table,
     scope::ScopeId,
-    use_def_map,
+    semantic_index, use_def_map,
 };
 
 /// A resolved enum method, retaining both whether it is analyzable and who defines it.
@@ -232,7 +236,7 @@ pub(crate) struct EnumMetadata<'db> {
     /// Whether alias detection was precise for every member declaration.
     pub(super) aliases_are_known: bool,
 
-    /// Members whose values were defined using `auto()`.
+    /// Members whose entire value was defined using `auto()`.
     pub(crate) auto_members: FxHashSet<Name>,
 
     /// The effective `_value_` annotation, including where it was defined.
@@ -1073,6 +1077,103 @@ pub(super) enum EnumAutoHistory {
 }
 
 impl EnumAutoHistory {
+    /// Resolve `auto()` before calling the member constructors. A reference to an earlier
+    /// member in the class namespace already holds its generated value.
+    pub(super) fn resolve_member<'db>(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        value: Type<'db>,
+        previous_member: impl Fn(usize) -> Option<Type<'db>>,
+        next_value: impl Fn(Self) -> Type<'db>,
+    ) -> Type<'db> {
+        let generate = |history: &mut Self| {
+            let value = next_value(*history);
+            *history = history.with_value(db, env, value);
+            value
+        };
+        self.map_alternatives(db, env, value, |history, value| {
+            if enum_marker_class(db, env, value) == Some(KnownClass::Auto) {
+                return generate(history);
+            }
+
+            // Preserve the identity of tuple subclasses, which Python 3.12+ reconstructs
+            // by calling the subclass constructor.
+            let tuple = value.exact_tuple_instance_spec(db);
+            let Some(tuple) = tuple.as_deref().and_then(|tuple| tuple.as_fixed_length()) else {
+                *history = history.with_value(db, env, value);
+                return value;
+            };
+
+            // Since Python 3.11.1, EnumDict resolves direct tuple elements from left to right.
+            // Only generated elements enter last_values. After (auto(), 100), the next auto() is 2.
+            let resolve_auto = env.python_version(db) >= PythonVersion::PY311;
+            let mut has_definite_auto = false;
+            let mut elements = Cow::Borrowed(tuple.all_elements());
+            for (index, element) in tuple.iter_all_elements().enumerate() {
+                let resolved = if let Some(previous) = previous_member(index) {
+                    previous
+                } else if resolve_auto {
+                    let mut always_auto = true;
+                    let resolved = history.map_alternatives(db, env, element, |history, ty| {
+                        if enum_marker_class(db, env, ty) == Some(KnownClass::Auto) {
+                            generate(history)
+                        } else {
+                            always_auto = false;
+                            ty
+                        }
+                    });
+                    has_definite_auto |= always_auto;
+                    resolved
+                } else {
+                    continue;
+                };
+                if resolved != element {
+                    elements.to_mut()[index] = resolved;
+                }
+            }
+            // Without a definite auto(), the whole tuple may enter last_values.
+            if !has_definite_auto {
+                *history = Self::Unknown;
+            }
+            match elements {
+                Cow::Borrowed(_) => value,
+                Cow::Owned(elements) => Type::heterogeneous_tuple(db, env, elements),
+            }
+        })
+    }
+
+    /// Each alternative starts with the same preceding values. Join the possible histories
+    /// before processing the next element or member.
+    fn map_alternatives<'db>(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        value: Type<'db>,
+        mut resolve: impl FnMut(&mut Self, Type<'db>) -> Type<'db>,
+    ) -> Type<'db> {
+        let expanded = value.expand_top_level_aliases(db, env);
+        let resolved = if let Type::Union(union) = expanded {
+            let mut joined: Option<Self> = None;
+            let resolved = union.map(db, env, |&element| {
+                let mut branch = *self;
+                let value = resolve(&mut branch, element);
+                joined = Some(joined.map_or(branch, |previous| previous.join(branch)));
+                value
+            });
+            *self = joined.unwrap_or(Self::Unknown);
+            resolved
+        } else {
+            resolve(self, expanded)
+        };
+        // Preserve the original alias when no marker was replaced.
+        if resolved == expanded {
+            value
+        } else {
+            resolved
+        }
+    }
+
     pub(super) fn with_value<'db>(
         self,
         db: &'db dyn Db,
@@ -1115,7 +1216,13 @@ impl EnumAutoHistory {
         env: &ProgramEnvironment<'db>,
         base: KnownClass,
         name: &str,
+        first_member: bool,
     ) -> Type<'db> {
+        // Flag checks the number of preceding members, which stays zero for every
+        // auto() in the first tuple even as last_values grows.
+        if first_member && matches!(base, KnownClass::Flag | KnownClass::IntFlag) {
+            return Type::int_literal(1);
+        }
         if base == KnownClass::StrEnum {
             return Type::string_literal(db, &*name.to_lowercase());
         }
@@ -1179,18 +1286,69 @@ fn enum_value_generator<'db>(
     }
 }
 
-/// A bare name reads the earlier member's generated value from the class namespace.
+/// Parts of an assignment that can reuse an earlier member's generated value.
+#[derive(Debug, Default, PartialEq, Eq, salsa::SalsaValue, get_size2::GetSize)]
+struct EnumAssignment<'db> {
+    name: Option<Name>,
+    elements: FxHashMap<usize, Name>,
+    /// All targets in a chained assignment share the same `auto()` objects.
+    shared: Option<Expression<'db>>,
+}
+
 #[salsa::tracked(returns(as_ref), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-fn assigned_local_name<'db>(db: &'db dyn Db, definition: Definition<'db>) -> Option<Name> {
+fn enum_assignment<'db>(
+    db: &'db dyn Db,
+    definition: Definition<'db>,
+) -> Option<EnumAssignment<'db>> {
     let module = parsed_module(db, definition.python_file(db)).load(db);
-    let rhs = definition.kind(db).value(&module)?.as_name_expr()?;
+    let kind = definition.kind(db);
+    let mut rhs = kind.value(&module)?;
+    let mut result = EnumAssignment::default();
+    if let DefinitionKind::Assignment(assignment) = kind {
+        if let Some(unpack) = assignment.unpack() {
+            rhs = unpacked_assignment_value(
+                unpack.target(db, &module),
+                rhs,
+                assignment.target(&module),
+            )?;
+        } else if assignment.owner() == BindingsOwner::Statement {
+            result.shared = semantic_index(db, definition.program_file(db)).try_expression(rhs);
+        }
+    }
+
+    if let Expr::Call(call) = rhs
+        && let Some(value) = call.arguments.find_argument_value("value", 0)
+        && definition_expression_type(db, definition, &call.func)
+            .as_class_literal()
+            .is_some_and(|class| class.is_known(db, KnownClass::Member))
+    {
+        rhs = value;
+    }
+
     let scope = definition.scope(db);
-    let bindings =
-        use_def_map(db, scope).bindings_at_use(rhs.scoped_use_id(db, definition.program_file(db)));
-    place_from_bindings(db, &ProgramEnvironment::from_scope(scope), bindings)
-        .place
-        .is_definitely_bound()
-        .then(|| rhs.id.clone())
+    let local_name = |expr: &Expr| {
+        let name = expr.as_name_expr()?;
+        let bindings = use_def_map(db, scope)
+            .bindings_at_use(name.scoped_use_id(db, definition.program_file(db)));
+        place_from_bindings(db, &ProgramEnvironment::from_scope(scope), bindings)
+            .place
+            .is_definitely_bound()
+            .then(|| name.id.clone())
+    };
+    if let Some(tuple) = rhs.as_tuple_expr() {
+        // After a starred expression, source indices need not match tuple indices.
+        result.elements = tuple
+            .elts
+            .iter()
+            .take_while(|element| !element.is_starred_expr())
+            .enumerate()
+            .filter_map(|(index, element)| Some((index, local_name(element)?)))
+            .collect();
+        result.elements.shrink_to_fit();
+    } else {
+        result.name = local_name(rhs);
+    }
+    Some(result)
 }
 
 /// List all members of an enum.
@@ -1284,7 +1442,11 @@ pub(crate) fn enum_metadata<'db>(
     let mut enum_values: FxHashMap<LiteralValueTypeKind<'db>, Name> = FxHashMap::default();
     let mut uncertain_members = FxHashSet::default();
     let mut auto_history = EnumAutoHistory::Empty;
-    let mut auto_values = FxHashMap::<Name, Type<'db>>::default();
+    // Later references can reuse any generated value, including a tuple. Only standalone
+    // auto() members skip constructor validation.
+    let mut auto_values = FxHashMap::<&Name, Type<'db>>::default();
+    let mut shared_values = FxHashMap::default();
+    let mut auto_members = FxHashSet::default();
     let mut aliases_are_known = true;
     let ignored_names = enum_ignored_names(db, scope_id);
 
@@ -1308,22 +1470,13 @@ pub(crate) fn enum_metadata<'db>(
     });
     let metaclass_may_transform_values = enum_metaclass_may_transform_values(db, class);
     let generator = enum_value_generator(db, class);
-    // Other data types may coerce a generated integer in a way we cannot model.
-    let generates_integer_values = matches!(
-        data_type,
-        InheritedEnumDataType::None | InheritedEnumDataType::Known(KnownEnumDataTypeMixin::Int)
-    );
-    let generate_value = |history: EnumAutoHistory, name: &Name| match generator {
-        EnumValueGenerator::Builtin(base)
-            if base == KnownClass::StrEnum || generates_integer_values =>
-        {
-            history.next_value(db, &env, base, name.as_str())
-        }
-        EnumValueGenerator::Custom(function) => function
-            .signature(db)
-            .overload_return_type_or_unknown(db, &env),
-        EnumValueGenerator::Builtin(_) | EnumValueGenerator::Opaque => Type::any(),
-    };
+    // A non-integer mixin may coerce a standalone generated integer in a way we cannot
+    // model. Keep the raw value for references in the class body and for constructor arguments.
+    let may_coerce_integer = matches!(generator, EnumValueGenerator::Builtin(base) if base != KnownClass::StrEnum)
+        && !matches!(
+            data_type,
+            InheritedEnumDataType::None | InheritedEnumDataType::Known(KnownEnumDataTypeMixin::Int)
+        );
     let value_construction = EnumValueConstruction {
         init,
         new,
@@ -1386,7 +1539,7 @@ pub(crate) fn enum_metadata<'db>(
                         }) && is_reachable(db, use_def_map, binding.reachability_constraint)
                     })
             };
-            let known_class = enum_marker_class(db, &env, ty);
+            let known_class = enum_marker_class(db, &env, ty.resolve_type_alias(db));
             let declarations = use_def_map.end_of_scope_symbol_declarations(symbol_id);
             if known_class != Some(KnownClass::Member)
                 && declarations.any_reachable(db, |declaration| {
@@ -1405,53 +1558,83 @@ pub(crate) fn enum_metadata<'db>(
                 return None;
             }
 
-            let mut auto_alias = None;
-            let value_ty = match known_class {
-                // enum.nonmember
+            let value = match known_class {
                 Some(KnownClass::Nonmember) => return None,
-
-                // enum.member
                 Some(KnownClass::Member) => enum_wrapper_value(db, &env, ty),
-
-                // enum.auto
-                Some(KnownClass::Auto) => {
-                    auto_alias = provenance
-                        .definition()
-                        .and_then(|definition| assigned_local_name(db, definition))
-                        .and_then(|source| auto_values.get(source).map(|&value| (source, value)));
-                    let value = if let Some((_, value)) = auto_alias {
-                        value
-                    } else {
-                        let history = if spans_next {
-                            EnumAutoHistory::Unknown
-                        } else {
-                            auto_history
-                        };
-                        generate_value(history, name)
-                    };
-                    auto_values.insert(name.clone(), value);
-                    value
-                }
+                Some(KnownClass::Auto) => ty,
                 _ if matches!(ty, Type::Callable(_)) || is_enum_descriptor(db, &env, ty) => {
                     return None;
                 }
                 _ => ty,
             };
+            let expanded = value.resolve_type_alias(db);
+            let is_auto = known_class == Some(KnownClass::Auto)
+                || (known_class == Some(KnownClass::Member)
+                    && enum_marker_class(db, &env, expanded) == Some(KnownClass::Auto));
+
+            let assignment = if is_auto
+                || expanded.is_union()
+                || expanded.exact_tuple_instance_spec(db).is_some()
+            {
+                provenance
+                    .definition()
+                    .and_then(|definition| enum_assignment(db, definition))
+            } else {
+                None
+            };
+            let chained =
+                assignment.and_then(|assignment| shared_values.insert(assignment.shared?, name));
+            let auto_alias = chained
+                .or_else(|| assignment?.name.as_ref())
+                .and_then(|source| auto_values.get(source).map(|&value| (source, value)));
+
+            let generate = |history: EnumAutoHistory| match generator {
+                EnumValueGenerator::Builtin(base) => {
+                    let first_member = !spans_next && auto_history == EnumAutoHistory::Empty;
+                    let history = if spans_next {
+                        EnumAutoHistory::Unknown
+                    } else {
+                        history
+                    };
+                    history.next_value(db, &env, base, name, first_member)
+                }
+                EnumValueGenerator::Custom(function) => function
+                    .signature(db)
+                    .overload_return_type_or_unknown(db, &env),
+                EnumValueGenerator::Opaque => Type::any(),
+            };
 
             // The generator sees the assigned value even if this member becomes an alias.
-            let with_member = auto_history.with_value(db, &env, value_ty);
+            let mut with_member = auto_history;
+            let value_ty = if let Some((_, value)) = auto_alias {
+                // A bare name contributes its resolved value. A chained assignment repeats
+                // the same generated elements, leaving the highest value unchanged.
+                if chained.is_none() {
+                    with_member = with_member.with_value(db, &env, value);
+                }
+                value
+            } else {
+                let previous = |index| auto_values.get(assignment?.elements.get(&index)?).copied();
+                with_member.resolve_member(db, &env, value, previous, generate)
+            };
+            if is_auto {
+                auto_members.insert(name.clone());
+            }
+            if is_auto || value_ty != value {
+                auto_values.insert(name, value_ty);
+            }
             auto_history = if inferred.is_definitely_bound() && order_is_known {
                 with_member
             } else {
                 auto_history.join(with_member)
             };
 
-            let alias_value = value_construction.alias_detection_value(
-                db,
-                &env,
-                value_ty,
-                auto_values.contains_key(name),
-            );
+            let value_ty = if is_auto && may_coerce_integer {
+                Type::any()
+            } else {
+                value_ty
+            };
+            let alias_value = value_construction.alias_detection_value(db, &env, value_ty, is_auto);
             if let Some((source, _)) = auto_alias
                 && data_type == InheritedEnumDataType::None
                 && alias_value.is_some()
@@ -1517,7 +1700,7 @@ pub(crate) fn enum_metadata<'db>(
         aliases,
         uncertain_members,
         aliases_are_known,
-        auto_members: auto_values.into_keys().collect(),
+        auto_members,
         value_annotation,
         value_construction,
     })
