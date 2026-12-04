@@ -3826,7 +3826,7 @@ mod tests {
     use super::{
         IntersectionBuilder, IntersectionPolarity, IntersectionType,
         MAX_NON_RECURSIVE_UNION_LITERALS, MAX_RECURSIVE_UNION_LITERALS,
-        NegativeIntersectionElements, RecursivelyDefined, Type, UnionBuilder, UnionType,
+        NegativeIntersectionElements, RecursivelyDefined, Type, UnionBuilder, UnionType, WIDE_UNION,
         simplify_intersection_pair, simplify_intersection_pair_impl,
     };
 
@@ -3880,6 +3880,28 @@ mod tests {
         let union = UnionType::from_elements(db, &env, [t0, t1]).expect_union();
 
         assert_eq!(union.elements(db), &[t0, t1]);
+    }
+
+    #[test]
+    fn wide_literal_inputs_share_storage_when_bool_survives() {
+        let db = setup_db();
+        let env = db.program_environment();
+        // A string pattern eliminated one alternative and left `bool` intact.
+        let mut inputs = vec![KnownClass::Bool.to_instance(&db, &env), Type::Never];
+        inputs.extend(["a", "b", "c", "d", "e", "f", "g"].map(|s| Type::string_literal(&db, s)));
+
+        let result = UnionType::from_elements(&db, &env, inputs.iter().copied());
+        let key = UnionType::compact_wide_elements(&db, inputs);
+        assert_eq!(key.as_ref(), &[result]);
+    }
+
+    #[test]
+    fn compact_repeated_bool_inputs() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let bool_ty = KnownClass::Bool.to_instance(&db, &env);
+        let key = UnionType::compact_wide_elements(&db, vec![bool_ty; WIDE_UNION]);
+        assert_eq!(key.as_ref(), &[bool_ty]);
     }
 
     #[test]
