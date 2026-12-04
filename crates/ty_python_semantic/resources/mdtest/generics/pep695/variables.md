@@ -1673,6 +1673,64 @@ class Child[T = Child.Item](Parent[T]): ...
 reveal_type(Child[int]())  # revealed: Child[int]
 ```
 
+### Recursive alias through a subclass
+
+Looking up `Leaf.Default` can require the ancestors of `Base`, whose own default is `Leaf.Default`.
+Inference still converges when `Tree` refers to itself through `Child`.
+
+```py
+from typing import TypeAlias
+
+class Base[T = Leaf.Default]:
+    Values: TypeAlias = "Base[int] | int"
+    type Tree = Leaf.Default | list[Child.Tree]
+    Default: TypeAlias = "Values | Child[str]"
+
+class Child[T = Base.Default](Base[T]): ...
+class Leaf(Child): ...
+```
+
+### Exhaustive narrowing of an inherited default
+
+`Child.Other` supplies the default for `Root`. Every member of the union is an instance of `Root` or
+`int`, since `Child` inherits from `Root`.
+
+```py
+from typing import TypeAlias
+
+class Root[T = Child.Other]:
+    Item: TypeAlias = "Root[int] | int"
+    Other: TypeAlias = "Item | Child[str]"
+    value: T
+
+class Child[T = Root](Root[T]): ...
+
+def f(x: Root) -> int:
+    reveal_type(x.value)  # revealed: Root[int] | int | Child[str]
+    if isinstance(x.value, (Root, int)):
+        return 1
+```
+
+### A default that excludes a specialization of a subclass
+
+When inferring the default for `Parent`, we can compare `Child[int]` with `int` using the explicit
+type argument. Looking up the default for `Child` here would lead back to `Parent`.
+
+```py
+from typing import TypeAlias
+from ty_extensions import Not
+
+class Root: ...
+
+class Parent[T = Child.Item](Root):
+    Item: TypeAlias = "Not[Child[int] | int]"
+
+class Child[T = Parent](Parent[T]): ...
+
+parent: Parent  # Infer the default for Parent first.
+reveal_type(Child())  # revealed: Child[Parent[~Child[int] & ~int]]
+```
+
 ### A generic default with an inherited type argument
 
 A bare `Parent` defaults to `Child`, which takes its own default from `Root.Item`.

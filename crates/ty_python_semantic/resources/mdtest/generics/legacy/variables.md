@@ -1646,6 +1646,32 @@ class Child(Parent[C]): ...
 reveal_type(Child[int]())  # revealed: Child[int]
 ```
 
+### A default that excludes a specialization of a subclass
+
+When inferring the default for `Parent`, we can compare `Child[int]` with `int` using the explicit
+type argument. Looking up the default for `Child` here would lead back to `Parent`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeAlias, TypeVar
+from ty_extensions import Not
+
+T = TypeVar("T", default="Child.Item")
+U = TypeVar("U", default="Parent")
+
+class Parent(Generic[T]):
+    Item: TypeAlias = "Not[Child[int] | int]"
+
+class Child(Parent[U]): ...
+
+parent: Parent  # Infer the default for Parent first.
+reveal_type(Child())  # revealed: Child[Parent[~Child[int] & ~int]]
+```
+
 ### A generic default with an inherited type argument
 
 A bare `Parent` defaults to `Child`, which takes its own default from `Root.Item`.

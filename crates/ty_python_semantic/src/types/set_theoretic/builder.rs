@@ -2330,6 +2330,10 @@ fn simplify_intersection_pair<'db>(
     // Unrelated classes can still overlap through multiple inheritance.
     if matches!(polarity, IntersectionPolarity::Negative)
         && let (Type::NominalInstance(left), Type::NominalInstance(right)) = (first, second)
+        // Looking up the unspecialized MRO of a generic class can force a type
+        // parameter default that is still being inferred.
+        && !left.is_definition_generic(db)
+        && !right.is_definition_generic(db)
         && left.has_unrelated_class(db, right)
     {
         return IntersectionSimplification::Unchanged;
