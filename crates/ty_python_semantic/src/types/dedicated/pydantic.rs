@@ -1349,19 +1349,18 @@ fn root_model_input_type<'db>(
     field_type: Type<'db>,
     expanding_types: &mut FxHashSet<Type<'db>>,
 ) -> Option<Type<'db>> {
-    let (class, specialization) = field_type
-        .nominal_class(db, env)?
-        .static_class_literal_and_specialization(db)?;
-    if !is_root_model(db, class) {
+    let class = field_type.nominal_class(db, env)?;
+    let literal = class.static_class_literal(db)?;
+    if !is_root_model(db, literal) {
         return None;
     }
 
     let Some(field_policy @ CodeGeneratorKind::Pydantic(_)) =
-        CodeGeneratorKind::from_class(db, class.into())
+        CodeGeneratorKind::from_class(db, literal.into())
     else {
         return Some(Type::any());
     };
-    let Some(root_field) = class.fields(db, specialization, field_policy).get("root") else {
+    let Some(root_field) = class.fields(db, field_policy)?.get("root") else {
         return Some(Type::any());
     };
 
@@ -1374,7 +1373,7 @@ fn root_model_input_type<'db>(
     // In lax mode, Pydantic accepts a Box[str] when a Box[int] is expected, so we widen
     // to a gradual specialization here. Widening to `Box[LaxStr]` would only work for
     // covariant generics.
-    let model_instance = Type::instance(db, env, class.unknown_specialization(db));
+    let model_instance = Type::instance(db, env, literal.unknown_specialization(db));
     Some(UnionType::from_two_elements(
         db,
         env,

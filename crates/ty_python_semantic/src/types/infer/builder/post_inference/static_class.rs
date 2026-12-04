@@ -1259,18 +1259,20 @@ fn has_inherited_dataclass_field_order_violation<'db>(
         .iter_mro(db, None)
         .skip(1)
         .filter_map(ClassBase::into_class)
-        .filter_map(|ancestor| ancestor.static_class_literal_and_specialization(db))
-        .any(|(ancestor, specialization)| {
+        .filter_map(|ancestor| {
+            let literal = ancestor.static_class_literal(db)?;
             let Some(field_policy @ CodeGeneratorKind::DataclassLike(_)) =
-                CodeGeneratorKind::from_class(db, ancestor.into())
+                CodeGeneratorKind::from_class(db, literal.into())
             else {
-                return false;
+                return None;
             };
-            if !ancestor.has_dataclass_param(db, field_policy, DataclassFlags::INIT) {
-                return false;
+            if !literal.has_dataclass_param(db, field_policy, DataclassFlags::INIT) {
+                return None;
             }
 
-            let fields = ancestor.fields(db, specialization, field_policy);
+            ancestor.fields(db, field_policy)
+        })
+        .any(|fields| {
             let Some((default_index, _, inherited_default_field)) = fields.get_full(default_name)
             else {
                 return false;

@@ -139,7 +139,8 @@ pub(super) fn check_class<'db>(
             .iter_mro(db, None)
             .skip(1)
             .filter_map(ClassBase::into_class)
-            .filter(|base| CodeGeneratorKind::NamedTuple.matches(db, base.class_literal(db)))
+            .map(|base| base.class_literal(db))
+            .filter(|base| CodeGeneratorKind::NamedTuple.matches(db, *base))
             .collect()
     } else {
         Vec::new()
@@ -704,34 +705,27 @@ fn enum_class_creation_manages_conflict<'db>(
 /// Returns the first inherited `NamedTuple` field in the MRO for `field_name`.
 fn conflicting_named_tuple_field<'db>(
     db: &'db dyn Db,
-    named_tuple_bases: &[ClassType<'db>],
+    named_tuple_bases: &[ClassLiteral<'db>],
     field_name: &Name,
-) -> Option<(ClassType<'db>, Option<Definition<'db>>)> {
-    for &superclass in named_tuple_bases {
-        let (superclass_literal, superclass_specialization) =
-            superclass.class_literal_and_specialization(db);
-
-        match superclass_literal {
-            ClassLiteral::Static(superclass_literal) => {
-                if let Some(field) = superclass_literal
-                    .own_fields(db, superclass_specialization, CodeGeneratorKind::NamedTuple)
-                    .get(field_name)
-                {
-                    return Some((superclass, field.first_declaration));
-                }
+) -> Option<(ClassLiteral<'db>, Option<Definition<'db>>)> {
+    named_tuple_bases.iter().find_map(|&base| {
+        let declaration = match base {
+            ClassLiteral::Static(literal) => {
+                literal
+                    .own_fields(db, None, CodeGeneratorKind::NamedTuple)
+                    .get(field_name)?
+                    .first_declaration
             }
             ClassLiteral::DynamicNamedTuple(namedtuple) => {
-                if namedtuple.field(db, field_name).is_some() {
-                    return Some((superclass, namedtuple.definition(db)));
-                }
+                namedtuple.field(db, field_name)?;
+                namedtuple.definition(db)
             }
             ClassLiteral::Dynamic(_)
             | ClassLiteral::DynamicTypedDict(_)
-            | ClassLiteral::DynamicEnum(_) => {}
-        }
-    }
-
-    None
+            | ClassLiteral::DynamicEnum(_) => return None,
+        };
+        Some((base, declaration))
+    })
 }
 
 struct OverrideClass<'db> {
@@ -741,7 +735,7 @@ struct OverrideClass<'db> {
     enum_info: Option<&'db EnumMetadata<'db>>,
     receiver_written_names: &'db [Name],
     bases: Vec<OverrideBase<'db>>,
-    named_tuple_bases: Vec<ClassType<'db>>,
+    named_tuple_bases: Vec<ClassLiteral<'db>>,
 }
 
 /// One base in the search for overridden members.
@@ -2348,13 +2342,12 @@ fn check_post_init_signature<'db>(
     if !configuration.check_invalid_dataclass_post_init() {
         return;
     }
-    let Some((static_class, spec)) = class.static_class_literal_and_specialization(db) else {
+    let Some(fields) = class.fields(db, policy) else {
         return;
     };
     let env = &context.program_environment();
 
-    let init_var_parameters = static_class
-        .fields(db, spec, policy)
+    let init_var_parameters = fields
         .values()
         .filter(|field| {
             matches!(

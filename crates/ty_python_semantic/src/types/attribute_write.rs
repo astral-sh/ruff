@@ -187,11 +187,8 @@ pub(super) fn instance_setattr_dispatch<'db>(
     attribute: &str,
 ) -> Option<FrozenDataclassDispatch<'db>> {
     object_ty
-        .nominal_class(db, env)
-        .and_then(|class| class.static_class_literal_and_specialization(db))
-        .and_then(|(class, specialization)| {
-            class.inherited_frozen_dataclass_dispatch(db, specialization, "__setattr__", attribute)
-        })
+        .nominal_class(db, env)?
+        .inherited_frozen_dataclass_dispatch(db, "__setattr__", attribute)
 }
 
 /// Resolve `__setattr__` on the selected lookup alternative, preserving the original receiver
