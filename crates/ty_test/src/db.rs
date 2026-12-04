@@ -137,7 +137,9 @@ impl ty_module_resolver::Db for Db {}
 #[salsa::db]
 impl ty_python_core::Db for Db {
     fn should_check_file(&self, file: File) -> bool {
-        !file.path(self).is_vendored_path()
+        file.path(self)
+            .as_system_path()
+            .is_some_and(|path| path.starts_with(crate::PROJECT_ROOT))
     }
 }
 

@@ -244,6 +244,10 @@ this is a feature we will want to add in the future.
 So the above test creates two files, `/src/mdtest_snippet.py` and `/src/b.py`, and sets the workspace
 root to `/src/`, allowing imports from `b.py` using the module name `b`.
 
+To test an unchecked dependency, give it an absolute path outside `/src/`, such as
+`/deps/library.py`, and add `extra-paths = ["/deps"]` under `[environment]`. Put assertions
+in the file that imports it.
+
 ## Multi-test suites
 
 A single test suite (Markdown file) can contain multiple tests, by demarcating them using Markdown
