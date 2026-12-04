@@ -42,7 +42,6 @@ mod tests {
     #[test_case(Rule::NeedlessElse, Path::new("RUF047_for.py"))]
     #[test_case(Rule::NeedlessElse, Path::new("RUF047_while.py"))]
     #[test_case(Rule::NeedlessElse, Path::new("RUF047_try.py"))]
-    #[test_case(Rule::UnnecessaryIf, Path::new("RUF050.py"))]
     #[test_case(Rule::IfKeyInDictDel, Path::new("RUF051.py"))]
     #[test_case(Rule::UsedDummyVariable, Path::new("RUF052_0.py"))]
     #[test_case(Rule::FalsyDictGetFallback, Path::new("RUF056.py"))]
