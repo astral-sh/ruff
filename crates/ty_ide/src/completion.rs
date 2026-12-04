@@ -3440,7 +3440,9 @@ mod tests {
 
     use crate::CompletionCapabilities;
     use crate::completion::{Completion, completion};
-    use crate::tests::{CursorTest, CursorTestBuilder, SitePackagesCursorTestBuilder};
+    use crate::tests::{
+        CursorTest, CursorTestBuilder, SitePackagesCursorTestBuilder, pytest_cursor_test_builder,
+    };
 
     use super::{CompletionKind, CompletionSettings, token_suffix_by_kinds};
 
@@ -5866,6 +5868,28 @@ Re<CURSOR>
             .build()
             .contains("Reversible")
             .not_contains("ReadableBuffer");
+    }
+
+    #[test]
+    fn completes_members_of_injected_pytest_fixture() {
+        let builder = pytest_cursor_test_builder()
+            .source(
+                "test_user.py",
+                r#"
+                import pytest
+
+                @pytest.fixture
+                def username() -> str:
+                    return "Ada"
+
+                def test_username(username):
+                    username.up<CURSOR>
+                "#,
+            )
+            .completion_test_builder()
+            .filter(|completion| completion.name == "upper");
+
+        assert_snapshot!(builder.build().snapshot(), @"upper");
     }
 
     #[test]
