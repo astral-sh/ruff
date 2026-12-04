@@ -270,6 +270,62 @@ def cast_gradual_tuple_class(value: type[tuple[object, Unknown]]) -> None:
     cast(type[tuple[object, Unknown]], value)
 ```
 
+## Redundant casts with recursive bounds
+
+Each recursive reference in `Recursive[int]` nests another `list` in its type argument. We cannot
+fully inspect this bound, so we omit the redundant-cast diagnostic:
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Protocol, cast
+
+class Recursive[T](Protocol):
+    next: "Recursive[list[T]]"
+
+def _[T: Recursive[int]](value: T) -> None:
+    cast(T, value)  # no diagnostic
+```
+
+A finite set of specializations can also be too large to inspect. Rotating and swapping the
+arguments of `Permuted` reaches all 720 permutations. We leave the cast alone when the search cannot
+establish that all of them are static.
+
+```py
+class Permuted[A, B, C, D, E, F](Protocol):
+    def rotate(self) -> "Permuted[B, C, D, E, F, A]": ...
+    def swap(self) -> "Permuted[B, A, C, D, E, F]": ...
+
+def _(value: Permuted[int, str, bytes, bool, float, complex]) -> None:
+    cast(Permuted[int, str, bytes, bool, float, complex], value)  # no diagnostic
+```
+
+Several methods can bind the same type variable. Its bound refers back to the same protocol each
+time, so checking the methods should only require inspecting that bound once.
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T", bound="Shared")
+
+class Shared(Protocol):
+    def a(self, x: T) -> T: ...
+    def b(self, x: T) -> T: ...
+    def c(self, x: T) -> T: ...
+    def d(self, x: T) -> T: ...
+    def e(self, x: T) -> T: ...
+    def f(self, x: T) -> T: ...
+    def g(self, x: T) -> T: ...
+    def h(self, x: T) -> T: ...
+    def i(self, x: T) -> T: ...
+
+def _(value: T) -> None:
+    cast(T, value)  # error: [redundant-cast]
+```
+
 ## Disjoint casts
 
 ### Basics

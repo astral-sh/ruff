@@ -393,6 +393,42 @@ pub(crate) fn walk_type_with_recursion_guard<'db>(
     }
 }
 
+/// Bound the work spent expanding different specializations of recursive definitions.
+///
+/// Callers skip exact repeats first. A second visit to an active definition can still expose new
+/// types, as when `P[str]` refers to `P[int]`. But arguments can keep growing, and even a finite
+/// set of permutations can exhaust the stack. Share a small allowance across the whole search so
+/// branching recursion cannot multiply the work. Independent uses of a definition cost nothing.
+#[derive(Default)]
+pub(super) struct RecursiveTypeGuard<'db> {
+    active: ActiveRecursionDetector<Definition<'db>>,
+    revisits: Cell<u8>,
+}
+
+impl<'db> RecursiveTypeGuard<'db> {
+    pub(super) fn visit(
+        &self,
+        definition: Definition<'db>,
+        on_limit: impl FnOnce(),
+        visit: impl Fn(),
+    ) {
+        const MAX_REVISITS: u8 = 8;
+
+        self.active.visit(
+            &definition,
+            || {
+                let revisits = self.revisits.get();
+                if revisits == MAX_REVISITS {
+                    return on_limit();
+                }
+                self.revisits.set(revisits + 1);
+                visit();
+            },
+            &visit,
+        );
+    }
+}
+
 #[derive(Default, Debug)]
 pub(crate) struct TypeCollector<'db>(RefCell<CollectedTypes<'db>>);
 
@@ -496,9 +532,11 @@ pub(super) fn dynamic_content<'db>(
 
 /// Determine whether `ty` contains a dynamic type other than `Any`.
 ///
-/// Class-based protocol interfaces can be recursively specialized. An exact recursive cycle adds
-/// no new information, but revisiting the same protocol definition under a different
-/// specialization may expose different members and is therefore indeterminate.
+/// Type-variable bounds and constraints are included. A bound of `Unknown` prevents a redundant-cast
+/// diagnostic even when the source and target types are considered equivalent.
+///
+/// Follow recursive specializations until an exact type repeats. If the search reaches the
+/// limit in [`RecursiveTypeGuard`], the result is indeterminate.
 ///
 /// ```python
 /// class Exact[T](Protocol):
@@ -527,15 +565,27 @@ pub(super) fn dynamic_content_impl<'db>(
     struct DynamicContentVisitor<'a, 'db> {
         env: &'a ProgramEnvironment<'db>,
         recursion_guard: TypeCollector<'db>,
-        active_class_protocols: ActiveRecursionDetector<StaticClassLiteral<'db>>,
-        active_class_typed_dicts: ActiveRecursionDetector<StaticClassLiteral<'db>>,
-        active_type_aliases: ActiveRecursionDetector<Definition<'db>>,
-        active_recursive_types: ActiveRecursionDetector<RecursiveType<'db>>,
+        recursive: RecursiveTypeGuard<'db>,
         content: Cell<DynamicContent>,
         mode: DynamicContentMode,
     }
 
-    impl DynamicContentVisitor<'_, '_> {
+    impl<'db> DynamicContentVisitor<'_, 'db> {
+        fn visit_definition(&self, definition: Option<Definition<'db>>, visit: impl Fn()) {
+            if !self.content.get().is_absent() {
+                return;
+            }
+            if let Some(definition) = definition {
+                self.recursive.visit(
+                    definition,
+                    || self.record(DynamicContent::Indeterminate),
+                    visit,
+                );
+            } else {
+                visit();
+            }
+        }
+
         fn record(&self, content: DynamicContent) {
             debug_assert!(self.content.get().is_absent());
             debug_assert!(!content.is_absent());
@@ -549,7 +599,7 @@ pub(super) fn dynamic_content_impl<'db>(
         }
 
         fn should_visit_lazy_type_attributes(&self) -> bool {
-            true
+            false
         }
 
         fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
@@ -601,6 +651,21 @@ pub(super) fn dynamic_content_impl<'db>(
             }
         }
 
+        fn visit_bound_type_var_type(&self, db: &'db dyn Db, bound: BoundTypeVarInstance<'db>) {
+            // Different signatures can bind the same type variable. Visit its shared bounds and
+            // default once, even when a generic context visits the binding directly.
+            self.visit_type(
+                db,
+                Type::KnownInstance(KnownInstanceType::TypeVar(bound.typevar(db))),
+            );
+        }
+
+        fn visit_type_var_type(&self, db: &'db dyn Db, typevar: TypeVarInstance<'db>) {
+            self.visit_definition(typevar.definition(db), || {
+                walk_type_var_attributes(db, typevar, self);
+            });
+        }
+
         fn visit_generic_alias_type(&self, db: &'db dyn Db, alias: GenericAlias<'db>) {
             // Use `walk_specialization_types` rather than `walk_specialization` to avoid walking
             // the bounds/constraints/defaults of the generic context.
@@ -615,20 +680,26 @@ pub(super) fn dynamic_content_impl<'db>(
             }
         }
 
+        fn visit_type_alias_object(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+            self.visit_type_alias_type(db, alias);
+        }
+
         fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
-            self.active_type_aliases.visit(
-                &alias.definition(db),
-                || self.record(DynamicContent::Indeterminate),
-                || walk_type_alias_type(db, alias, self),
-            );
+            self.visit_definition(Some(alias.definition(db)), || {
+                self.visit_type(db, alias.value_type(db));
+            });
         }
 
         fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
-            self.active_recursive_types.visit(
-                &recursive.constructor(db),
-                || self.record(DynamicContent::Indeterminate),
-                || self.visit_type(db, recursive.unfold(db, self.env).into_type()),
-            );
+            self.visit_definition(Some(recursive.definition(db)), || {
+                self.visit_type(db, recursive.unfold(db, self.env).into_type());
+            });
+        }
+
+        fn visit_newtype_instance_type(&self, db: &'db dyn Db, newtype: NewType<'db>) {
+            self.visit_definition(Some(newtype.definition(db)), || {
+                walk_newtype_base(db, newtype, self);
+            });
         }
 
         fn visit_protocol_instance_type(
@@ -636,63 +707,37 @@ pub(super) fn dynamic_content_impl<'db>(
             db: &'db dyn Db,
             protocol: ProtocolInstanceType<'db>,
         ) {
-            let protocol_ty = Type::ProtocolInstance(protocol);
-            let Some((origin, specialization)) = protocol
-                .class_origin(db)
-                .and_then(|class| class.static_class_literal_and_specialization(db))
-            else {
-                // The synthesized interface is immutable. A changed member produces a different
-                // protocol type; lazy types inside its members are still inspected here.
-                walk_protocol_instance_interface(db, protocol.interface(db), protocol_ty, self);
-                return;
-            };
-
-            if let Some(specialization) = specialization {
-                // Bounds and defaults in the generic context do not describe the specialized
-                // instance; only inspect the types assigned to its parameters.
-                for ty in specialization.types(db) {
-                    self.visit_type(db, *ty);
-                    if !self.content.get().is_absent() {
-                        return;
-                    }
-                }
+            let class = protocol.class_origin(db);
+            if let Some(specialization) = class.and_then(|class| class.specialization(db)) {
+                walk_specialization_types(db, specialization, self);
             }
-
-            self.active_class_protocols.visit(
-                &origin,
-                || self.record(DynamicContent::Indeterminate),
-                || {
-                    walk_protocol_instance_interface(db, protocol.interface(db), protocol_ty, self);
-                },
-            );
+            self.visit_definition(class.and_then(|class| class.definition(db)), || {
+                walk_protocol_instance_interface(
+                    db,
+                    protocol.interface(db),
+                    Type::ProtocolInstance(protocol),
+                    self,
+                );
+            });
         }
 
         fn visit_typed_dict_type(&self, db: &'db dyn Db, typed_dict: TypedDictType<'db>) {
-            let Some(origin) = typed_dict
+            if let Some(specialization) = typed_dict
                 .defining_class()
-                .and_then(|class| class.static_class_literal(db))
-            else {
-                // Synthesized schemas and inline functional TypedDict schemas are immutable
-                // snapshots; definition-backed schemas re-read their tracked field queries.
-                walk_typed_dict_type(db, typed_dict, self);
-                return;
-            };
-
-            self.active_class_typed_dicts.visit(
-                &origin,
-                || self.record(DynamicContent::Indeterminate),
-                || walk_typed_dict_type(db, typed_dict, self),
-            );
+                .and_then(|class| class.specialization(db))
+            {
+                walk_specialization_types(db, specialization, self);
+            }
+            self.visit_definition(typed_dict.definition(db), || {
+                walk_typed_dict_fields(db, typed_dict, self);
+            });
         }
     }
 
     let visitor = DynamicContentVisitor {
         env,
         recursion_guard: TypeCollector::default(),
-        active_class_protocols: ActiveRecursionDetector::default(),
-        active_class_typed_dicts: ActiveRecursionDetector::default(),
-        active_type_aliases: ActiveRecursionDetector::default(),
-        active_recursive_types: ActiveRecursionDetector::default(),
+        recursive: RecursiveTypeGuard::default(),
         content: Cell::new(DynamicContent::Absent),
         mode,
     };
