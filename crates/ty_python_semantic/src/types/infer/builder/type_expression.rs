@@ -2567,8 +2567,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         result
     }
 
-    /// Return the single argument of a subscripted special form, e.g. `Not[T]`.
-    /// Report a diagnostic if the subscript contains zero or multiple arguments.
+    /// Return the single argument of a subscripted special form, e.g. `T` from `Not[T]`.
+    /// Report a diagnostic if the subscript does not contain exactly one argument.
     fn expect_single_argument<'a>(
         &mut self,
         subscript: &'a ast::ExprSubscript,
