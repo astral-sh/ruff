@@ -8,6 +8,7 @@ mod attributes;
 use std::cell::{LazyCell, OnceCell};
 
 use bitflags::bitflags;
+use itertools::{Either, Itertools};
 use ruff_db::{
     diagnostic::{Annotation, Span},
     files::FileRange,
@@ -16,6 +17,7 @@ use ruff_db::{
 use ruff_python_ast::{PythonVersion, helpers::is_dunder, name::Name};
 use ruff_python_stdlib::identifiers::is_mangled_private;
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use crate::{
     Db, FxIndexMap, FxIndexSet, Program, ProgramEnvironment,
@@ -208,6 +210,7 @@ fn check_inherited_conflicts<'db>(
         mro
     };
 
+    let sparse_owners = LazyCell::new(|| InheritedMemberIndex::new(db, &contracts));
     for (index, candidate_owner) in contracts[..mro_len].iter().copied().enumerate() {
         if first_dynamic_base.is_some_and(|position| index >= position) {
             break;
@@ -231,22 +234,16 @@ fn check_inherited_conflicts<'db>(
         // class Conflict(Ordered, AcceptsObject): ...
         // ```
         let candidates = inherited_member_candidates(db, literal);
-        // An empty base, or one whose names were all overridden, needs no pairwise lookups.
-        let mut owners_by_name = LazyCell::new(|| {
-            let mut owners: FxHashMap<&Name, smallvec::SmallVec<[usize; 4]>> = FxHashMap::default();
+        // Reuse cached pairs across subclasses when a base contributes enough names to
+        // justify one cache entry per other contract. For sparse bases this could retain
+        // quadratically many empty lists, so look up possible owners by name instead.
+        let mut cached_owners = LazyCell::new(|| {
+            let mut owners: FxHashMap<&Name, SmallVec<[usize; 4]>> = FxHashMap::default();
             for (other_index, &other) in contracts.iter().enumerate() {
-                if index == other_index {
-                    continue;
-                }
-                let mut add = |name| owners.entry(name).or_default().push(other_index);
-                // Bound the number of cached pairs per base by the number of names it contributes.
-                // Otherwise a wide hierarchy of single-member mixins can cache mostly empty lists.
-                if candidates.len() >= contracts.len() - 1 {
-                    shared_inherited_names(db, env.program(db), literal, other)
-                        .iter()
-                        .for_each(add);
-                } else {
-                    visit_shared_inherited_names(db, env, candidates, other, &mut add);
+                if index != other_index {
+                    for name in shared_inherited_names(db, env.program(db), literal, other) {
+                        owners.entry(name).or_default().push(other_index);
+                    }
                 }
             }
             owners
@@ -255,10 +252,22 @@ fn check_inherited_conflicts<'db>(
             if is_mangled_private(name) || name == "__hash__" || !seen.insert(name.clone()) {
                 continue;
             }
-            let Some(owners) = owners_by_name.get_mut(name) else {
+            let mut owners = if candidates.len() >= contracts.len() - 1 {
+                cached_owners.remove(name).unwrap_or_default()
+            } else {
+                sparse_owners
+                    .possible_owners(name, contracts.len())
+                    .filter(|&other| {
+                        other != index
+                            && inherited_name_filter(db, env, contracts[other])
+                                .is_some_and(|accepts| accepts(name))
+                    })
+                    .collect()
+            };
+            if owners.is_empty() {
                 // A conflict requires two bases to supply this name.
                 continue;
-            };
+            }
             if class
                 .own_synthesized_member(db, env, None, None, name)
                 .is_some()
@@ -570,6 +579,63 @@ fn inherited_member_candidates<'db>(
     names
 }
 
+/// Restrict ordinary member lookups to contracts that mention the name. The index is
+/// local to one hierarchy and stores positions so different specializations stay distinct.
+#[derive(Default)]
+struct InheritedMemberIndex {
+    by_name: FxHashMap<Name, SmallVec<[usize; 1]>>,
+    unindexed: Vec<usize>,
+}
+
+impl InheritedMemberIndex {
+    fn new<'db>(db: &'db dyn Db, contracts: &[ClassType<'db>]) -> Self {
+        let mut index = Self::default();
+        for (position, &contract) in contracts.iter().enumerate() {
+            let Some(literal) = contract.static_class_literal(db) else {
+                continue;
+            };
+            let listed = inherited_member_candidates(db, literal);
+            let table = place_table(db, literal.body_scope(db));
+            // Avoid copying a large base's entire namespace to check a few small mixins.
+            // Generated members can also supply names absent from both inventories.
+            if listed.len() >= contracts.len()
+                || table.symbols().len() >= contracts.len()
+                || literal.may_generate_non_dunder_members(db)
+            {
+                index.unindexed.push(position);
+                continue;
+            }
+            for name in listed
+                .keys()
+                .chain(table.symbols().map(|symbol| symbol.name()))
+            {
+                let owners = index.by_name.entry(name.clone()).or_default();
+                if owners.last() != Some(&position) {
+                    owners.push(position);
+                }
+            }
+        }
+        index
+    }
+
+    fn possible_owners(&self, name: &Name, count: usize) -> impl Iterator<Item = usize> {
+        if is_dunder(name) {
+            // Even ordinary classes can implicitly provide dunders.
+            Either::Left(0..count)
+        } else {
+            // The first owner selects the effective member. Keep the original contract order.
+            Either::Right(
+                self.by_name
+                    .get(name)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .merge(self.unindexed.iter().copied()),
+            )
+        }
+    }
+}
+
 /// Names listed by one base that could participate in an override check with another.
 ///
 /// A declaration, receiver use, or slot on both bases is enough to retain a name; the normal
@@ -582,61 +648,51 @@ fn shared_inherited_names<'db>(
     source: StaticClassLiteral<'db>,
     other: ClassType<'db>,
 ) -> Box<[Name]> {
-    let mut names = Vec::new();
-    visit_shared_inherited_names(
-        db,
-        &ProgramEnvironment::from_program(program),
-        inherited_member_candidates(db, source),
-        other,
-        |name| names.push(name.clone()),
-    );
-    names.into_boxed_slice()
+    let env = ProgramEnvironment::from_program(program);
+    let Some(accepts) = inherited_name_filter(db, &env, other) else {
+        return Box::default();
+    };
+    inherited_member_candidates(db, source)
+        .keys()
+        .filter(|name| !is_mangled_private(name) && *name != "__hash__" && accepts(name))
+        .cloned()
+        .collect()
 }
 
-/// Collect the same candidate names for cached and uncached base pairs.
-fn visit_shared_inherited_names<'db>(
+/// Use the same membership test for cached pairs and indexed lookups.
+fn inherited_name_filter<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    candidates: &'db FxIndexMap<Name, Option<Definition<'db>>>,
     other: ClassType<'db>,
-    visit: impl FnMut(&'db Name),
-) {
-    let Some((literal, specialization)) = other.static_class_literal_and_specialization(db) else {
-        // All the MRO entries are static. Extra specializations only supply attribute contracts,
-        // which require a static class literal.
-        return;
-    };
+) -> Option<impl Fn(&Name) -> bool> {
+    // Extra specializations only supply attribute contracts for static class literals.
+    let (literal, specialization) = other.static_class_literal_and_specialization(db)?;
     let listed = inherited_member_candidates(db, literal);
-    let code_generator = LazyCell::new(|| CodeGeneratorKind::from_class(db, literal.into()));
+    let code_generator = LazyCell::new(move || CodeGeneratorKind::from_class(db, literal.into()));
     let table = place_table(db, literal.body_scope(db));
     let specialization = specialization.map(|s| s.tuple_runtime_element_specialization(db));
-    candidates
-        .keys()
-        .filter(|name| !is_mangled_private(name) && *name != "__hash__")
-        .filter(|name| {
-            if listed.contains_key(*name) {
-                return true;
-            }
-            // Checking for a shared name doesn't require building a constructor signature.
-            if *name == "__init__"
-                && table.symbol_id(name).is_none()
-                && code_generator.is_some_and(|kind| {
-                    kind.synthesizes_constructor_signature_from_fields(db, literal)
-                })
-            {
-                return true;
-            }
-            // The inventory includes every slot and receiver attribute. If the class body
-            // has no symbol either, a non-dunder can only come from member synthesis.
-            if !is_dunder(name) && table.symbol_id(name).is_none() {
-                return literal
-                    .own_generated_member(db, env, specialization, None, name, || *code_generator)
-                    .is_some();
-            }
-            !other.own_class_member(db, env, None, name).is_undefined()
-                || !other.own_instance_member(db, env, name).is_undefined()
-        })
-        .for_each(visit);
+    Some(move |name: &Name| {
+        if listed.contains_key(name) {
+            return true;
+        }
+        // Checking for a shared name doesn't require building a constructor signature.
+        if name == "__init__"
+            && table.symbol_id(name).is_none()
+            && code_generator
+                .is_some_and(|kind| kind.synthesizes_constructor_signature_from_fields(db, literal))
+        {
+            return true;
+        }
+        // The inventory includes every slot and receiver attribute. If the class body
+        // has no symbol either, a non-dunder can only come from member synthesis.
+        if !is_dunder(name) && table.symbol_id(name).is_none() {
+            return literal
+                .own_generated_member(db, env, specialization, None, name, || *code_generator)
+                .is_some();
+        }
+        !other.own_class_member(db, env, None, name).is_undefined()
+            || !other.own_instance_member(db, env, name).is_undefined()
+    })
 }
 
 /// Returns a source-defined method bound to the class whose MRO is being checked.
@@ -2313,7 +2369,7 @@ fn extract_local_override_definitions<'db>(
     context: &InferContext<'db, '_>,
     member: &Member<'db>,
     subclass_scope: ScopeId<'db>,
-) -> smallvec::SmallVec<[LocalOverrideDefinition; 1]> {
+) -> SmallVec<[LocalOverrideDefinition; 1]> {
     member
         .local_functions(context.db(), subclass_scope)
         .into_iter()

@@ -1068,6 +1068,26 @@ class EmptyMiddle(ReturnsStr, Empty, ReturnsInt): ...  # error: [incompatible-me
 class EmptyLast(ReturnsStr, ReturnsInt, Empty): ...  # error: [incompatible-method-override]
 ```
 
+### A class body can refer to a global with the same name
+
+Reading the global `render` to define an alias does not give `Alias` its own `render` method. The
+two inherited methods still conflict.
+
+```pyi
+def render(value: object) -> str: ...
+
+class Alias:
+    format_value = render
+
+class Text:
+    def render(self) -> str: ...
+
+class Number:
+    def render(self) -> int: ...
+
+class Combined(Alias, Text, Number): ...  # error: [incompatible-method-override]
+```
+
 ### An earlier compatible method satisfies both contracts
 
 `SatisfiesBoth.method` is compatible with both later definitions because it returns `NoReturn`. It

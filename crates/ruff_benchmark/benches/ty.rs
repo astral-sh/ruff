@@ -1167,6 +1167,28 @@ fn benchmark_many_protocol_members_mismatch(criterion: &mut Criterion) {
     });
 }
 
+/// Like Pyrogram, group single-method mixins under a few direct bases. The final
+/// class inherits hundreds of distinct names without any conflicting contracts.
+fn benchmark_disjoint_mixins(criterion: &mut Criterion) {
+    let mut code = String::new();
+    for group in 0..20 {
+        for method in 0..20 {
+            writeln!(
+                code,
+                "class M{group}_{method}:\n    def f{group}_{method}(self): ..."
+            )
+            .unwrap();
+        }
+        let bases = (0..20)
+            .map(|method| format!("M{group}_{method}"))
+            .join(", ");
+        writeln!(code, "class Group{group}({bases}): ...").unwrap();
+    }
+    let bases = (0..20).map(|group| format!("Group{group}")).join(", ");
+    writeln!(code, "class Client({bases}): ...").unwrap();
+    benchmark_micro_case(criterion, "ty_micro[disjoint_mixins]", &code);
+}
+
 /// Each call copies the same schema and overrides a different field. Interning a new
 /// schema for each override retains a quadratic number of fields.
 fn benchmark_typed_dict_copy_with_overrides(criterion: &mut Criterion) {
@@ -3532,6 +3554,7 @@ criterion_group!(
     benchmark_string_literal_union_comparison,
     benchmark_many_enum_members_2,
     benchmark_many_protocol_members_mismatch,
+    benchmark_disjoint_mixins,
     benchmark_typed_dict_copy_with_overrides,
     benchmark_typed_dict_get_many_groups,
     benchmark_inherited_recursive_protocol,
