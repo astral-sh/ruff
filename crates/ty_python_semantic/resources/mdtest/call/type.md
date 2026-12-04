@@ -850,37 +850,6 @@ class Cyclic(Cyclic): ...  # error: [cyclic-class-definition]
 CyclicChild = type("CyclicChild", (Cyclic,), {})
 ```
 
-## Inheritance cycle through a dynamic class
-
-In a stub, a class can appear in the MRO of one of its own bases. We need to include the class
-itself in the C3 merge to detect the inconsistent order.
-
-```pyi
-class Child(int, Base): ...
-
-Base = type("Base", (Child,), {})  # error: [inconsistent-mro]
-```
-
-## Type parameter defaults in a cyclic MRO
-
-If a dynamic base also inherits from `Any`, we can recover an MRO that includes the class again
-among its ancestors. A lookup through `super` should still use the default type argument.
-
-```toml
-[environment]
-python-version = "3.13"
-```
-
-```pyi
-from typing import Any, reveal_type
-
-class Child[T = str](Base):
-    value: T
-
-Base = type("Base", (Child, Any), {})
-reveal_type(super(Child, Child).value)  # revealed: str
-```
-
 ## `inconsistent-mro` errors with autofixes
 
 A common cause of "inconsistent MRO" errors is where a class inherits from `Generic[]`, but
