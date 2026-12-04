@@ -4,7 +4,7 @@ use std::sync::Arc;
 use anyhow::anyhow;
 use camino::Utf8Path;
 
-use mdtest::{Failures, MarkdownEdit, TestFile, TestOutcome, attempt_test, matcher, parser};
+use mdtest::{Failures, MarkdownEdits, TestFile, TestOutcome, attempt_test, matcher, parser};
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::files::{File, system_path_to_file};
 use ruff_db::source::source_text;
@@ -53,7 +53,7 @@ fn run_test(
     relative_fixture_path: &Utf8Path,
     snapshot_path: &Utf8Path,
     test: &parser::MarkdownTest<Options>,
-) -> Result<(TestOutcome, Vec<MarkdownEdit>), Failures> {
+) -> Result<(TestOutcome, MarkdownEdits), Failures> {
     // Initialize the system and remove all files and directories to reset the system to a clean state.
     db.use_in_memory_system();
 
@@ -99,7 +99,7 @@ fn run_test(
     let mut all_diagnostics = vec![];
 
     // Edits for updating changed inline snapshots.
-    let mut markdown_edits = vec![];
+    let mut markdown_edits = MarkdownEdits::default();
 
     let mut panic_info = None;
 

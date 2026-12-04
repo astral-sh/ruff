@@ -4,7 +4,7 @@ use camino::Utf8Path;
 pub use mdtest::RunOptions;
 use mdtest::matcher::{self, Failure};
 use mdtest::parser::{self};
-use mdtest::{Failures, MarkdownEdit, OutputFormat, TestFile, TestOutcome, attempt_test};
+use mdtest::{Failures, MarkdownEdits, OutputFormat, TestFile, TestOutcome, attempt_test};
 use ruff_db::Db;
 use ruff_db::cancellation::CancellationTokenSource;
 use ruff_db::diagnostic::DiagnosticId;
@@ -94,7 +94,7 @@ fn run_test(
     assertion: &mut String,
     output_format: OutputFormat,
     options: RunOptions,
-) -> Result<(TestOutcome, Vec<MarkdownEdit>), Failures> {
+) -> Result<(TestOutcome, MarkdownEdits), Failures> {
     let FixturePaths {
         absolute: absolute_fixture_path,
         relative: relative_fixture_path,
@@ -140,7 +140,7 @@ fn run_test(
     let venv_for_external_dependencies = SystemPathBuf::from("/.venv");
     if let Some(dependencies) = test.configuration().dependencies() {
         if !std::env::var(MDTEST_EXTERNAL).is_ok_and(|v| v == "1") {
-            return Ok((TestOutcome::Skipped, vec![]));
+            return Ok((TestOutcome::Skipped, MarkdownEdits::default()));
         }
 
         let python_platform = test.configuration().python_platform().expect(
@@ -312,7 +312,7 @@ fn run_test(
     let mut all_diagnostics = vec![];
 
     // Edits for updating changed inline snapshots.
-    let mut markdown_edits = vec![];
+    let mut markdown_edits = MarkdownEdits::default();
 
     let mut any_pull_types_failures = false;
     let mut panic_info = None;

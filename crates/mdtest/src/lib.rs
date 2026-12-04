@@ -57,11 +57,11 @@ pub fn run<C>(
         &parser::MarkdownTest<'_, '_, C>,
         &mut String,
         OutputFormat,
-    ) -> Result<(TestOutcome, Vec<MarkdownEdit>), Failures>,
+    ) -> Result<(TestOutcome, MarkdownEdits), Failures>,
 ) -> anyhow::Result<()> {
     let output_format = output_format();
 
-    let mut markdown_edits = vec![];
+    let mut markdown_edits = MarkdownEdits::default();
 
     let filter = std::env::var(MDTEST_TEST_FILTER).ok();
     let mut any_failures = false;
@@ -148,9 +148,7 @@ pub fn run<C>(
         }
     }
 
-    if !markdown_edits.is_empty() {
-        try_apply_markdown_edits(absolute_fixture_path, source, markdown_edits);
-    }
+    markdown_edits.apply(absolute_fixture_path, source);
 
     assert!(!any_failures, "{}", &assertion);
 
@@ -403,7 +401,7 @@ pub fn validate_inline_snapshot(
     tool_name: &'static str,
     test_file: &TestFile<'_>,
     inline_diagnostics: &[Diagnostic],
-    markdown_edits: &mut Vec<MarkdownEdit>,
+    markdown_edits: &mut MarkdownEdits,
     snapshot_filter: impl Fn(&str) -> String,
 ) -> Result<(), matcher::FailuresByLine> {
     let update_snapshots = is_update_inline_snapshots_enabled();
@@ -444,10 +442,11 @@ pub fn validate_inline_snapshot(
             // diagnostics section, mark it as unnecessary or remove it.
             if let Some(snapshot_code_block) = code_block.inline_snapshot_block() {
                 if update_snapshots {
-                    markdown_edits.push(MarkdownEdit {
+                    let edit = MarkdownEdit {
                         range: snapshot_code_block.range(),
                         replacement: String::new(),
-                    });
+                    };
+                    markdown_edits.propose(edit);
                 } else {
                     failures.push(
                         failure_line,
@@ -468,10 +467,11 @@ pub fn validate_inline_snapshot(
 
         let Some(snapshot_code_block) = code_block.inline_snapshot_block() else {
             if update_snapshots {
-                markdown_edits.push(MarkdownEdit {
+                let edit = MarkdownEdit {
                     range: TextRange::empty(code_block.backtick_offsets().end()),
                     replacement: format!("\n\n```snapshot\n{actual}\n```"),
-                });
+                };
+                markdown_edits.propose(edit);
             } else {
                 let first_range = first_diagnostic.primary_span().unwrap().range().unwrap();
                 let line = line_index.line_index(first_range.start());
@@ -491,10 +491,11 @@ pub fn validate_inline_snapshot(
         }
 
         if update_snapshots {
-            markdown_edits.push(MarkdownEdit {
+            let edit = MarkdownEdit {
                 range: snapshot_code_block.range(),
                 replacement: format!("```snapshot\n{actual}\n```"),
-            });
+            };
+            markdown_edits.propose(edit);
         } else {
             failures.push(
                 failure_line,
@@ -545,24 +546,47 @@ fn render_diff(f: &mut dyn std::fmt::Write, expected: &str, actual: &str) -> std
     Ok(())
 }
 
-fn try_apply_markdown_edits(
-    absolute_fixture_path: &Utf8Path,
-    source: &str,
-    mut edits: Vec<MarkdownEdit>,
-) {
-    edits.sort_unstable_by_key(|edit| edit.range.start());
+/// Proposed inline snapshot updates.
+#[derive(Debug, Default)]
+pub struct MarkdownEdits {
+    edits: Vec<MarkdownEdit>,
+}
 
-    let mut updated = source.to_string();
-    for edit in edits.into_iter().rev() {
-        updated.replace_range(
-            edit.range.start().to_usize()..edit.range.end().to_usize(),
-            &edit.replacement,
-        );
+impl MarkdownEdits {
+    fn propose(&mut self, edit: MarkdownEdit) {
+        self.edits.push(edit);
     }
 
-    if let Err(err) = std::fs::write(absolute_fixture_path, updated) {
-        tracing::error!("Failed to write updated inline snapshots in: {err}");
+    /// Collect the edits from a passing section, whose ranges are disjoint from other sections.
+    fn extend(&mut self, section: Self) {
+        self.edits.extend(section.edits);
     }
+
+    fn apply(mut self, absolute_fixture_path: &Utf8Path, source: &str) {
+        if self.edits.is_empty() {
+            return;
+        }
+
+        self.edits.sort_unstable_by_key(|edit| edit.range.start());
+
+        let mut updated = source.to_string();
+        for edit in self.edits.into_iter().rev() {
+            updated.replace_range(
+                edit.range.start().to_usize()..edit.range.end().to_usize(),
+                &edit.replacement,
+            );
+        }
+
+        if let Err(err) = std::fs::write(absolute_fixture_path, updated) {
+            tracing::error!("Failed to write updated inline snapshots in: {err}");
+        }
+    }
+}
+
+#[derive(Debug)]
+struct MarkdownEdit {
+    range: TextRange,
+    replacement: String,
 }
 
 fn create_diagnostic_snapshot<'d, C>(
@@ -625,12 +649,6 @@ fn create_diagnostic_snapshot<'d, C>(
         writeln!(snapshot, "```").unwrap();
     }
     snapshot
-}
-
-#[derive(Debug, Clone)]
-pub struct MarkdownEdit {
-    range: TextRange,
-    replacement: String,
 }
 
 /// Run a function over an embedded test file, catching any panics that occur in the process.
