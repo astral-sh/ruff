@@ -1190,6 +1190,32 @@ pub(crate) fn walk_intersection_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 
 #[salsa::tracked]
 impl<'db> IntersectionType<'db> {
+    /// Return the same positives and all but the last chunk of exclusions.
+    ///
+    /// Returns `None` if there is no nonempty chunk prefix or if interning the
+    /// prefix would leave as many or more chunks as the original intersection.
+    fn shared_prefix(self, db: &'db dyn Db) -> Option<Self> {
+        let NegativeIntersectionElements::Shared(chunks) = self.negative(db) else {
+            return None;
+        };
+        let (_, prefix) = chunks.split_last()?;
+        let negative = match prefix {
+            [] => return None,
+            [first] => NegativeIntersectionElements::Multiple(Arc::clone(first)),
+            _ => NegativeIntersectionElements::Shared(prefix.to_vec()),
+        };
+        let prefix = Self::new(db, self.positive(db).clone(), negative);
+
+        // Interning can return the same elements with different chunk boundaries.
+        // Require fewer chunks at each step to keep recursion logarithmic.
+        if let NegativeIntersectionElements::Shared(other) = prefix.negative(db)
+            && other.len() >= chunks.len()
+        {
+            return None;
+        }
+        Some(prefix)
+    }
+
     /// Returns whether a direct positive or negative element is a type alias.
     pub(crate) fn has_aliases(self, db: &'db dyn Db) -> bool {
         self.positive(db)
@@ -1714,11 +1740,7 @@ fn expand_intersection_typevars_and_newtypes<'db>(
         }
     }
 
-    if !builder.try_add_literal_exclusions(negative) {
-        for &element in negative {
-            builder.add_negative_in_place(element);
-        }
-    }
+    builder.add_exclusions_after_expansion(negative);
 
     builder.build()
 }
