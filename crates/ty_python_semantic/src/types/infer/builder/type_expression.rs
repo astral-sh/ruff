@@ -2047,7 +2047,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             ctx: _,
         } = subscript;
 
-        let mut invalid_type_form = |error: InvalidTypeExpression<'db>| {
+        let mut report_invalid_type_form = |error: InvalidTypeExpression<'db>| {
             if !self.in_string_annotation() {
                 self.infer_expression(slice, TypeContext::default());
             }
@@ -2074,26 +2074,28 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
             Type::KnownInstance(known_instance) => match known_instance {
                 KnownInstanceType::SubscriptedProtocol(_) => {
-                    invalid_type_form(InvalidTypeExpression::Protocol)
+                    report_invalid_type_form(InvalidTypeExpression::Protocol)
                 }
                 KnownInstanceType::SubscriptedGeneric(_) => {
-                    invalid_type_form(InvalidTypeExpression::Generic)
+                    report_invalid_type_form(InvalidTypeExpression::Generic)
                 }
                 KnownInstanceType::Deprecated(_) => {
-                    invalid_type_form(InvalidTypeExpression::Deprecated)
+                    report_invalid_type_form(InvalidTypeExpression::Deprecated)
                 }
-                KnownInstanceType::Field(_) => invalid_type_form(InvalidTypeExpression::Field),
+                KnownInstanceType::Field(_) => {
+                    report_invalid_type_form(InvalidTypeExpression::Field)
+                }
                 KnownInstanceType::ConstraintSet(_) => {
-                    invalid_type_form(InvalidTypeExpression::ConstraintSet)
+                    report_invalid_type_form(InvalidTypeExpression::ConstraintSet)
                 }
                 KnownInstanceType::ConstraintSetSolution(_) => {
-                    invalid_type_form(InvalidTypeExpression::ConstraintSetSolution)
+                    report_invalid_type_form(InvalidTypeExpression::ConstraintSetSolution)
                 }
                 KnownInstanceType::GenericContext(_) => {
-                    invalid_type_form(InvalidTypeExpression::GenericContext)
+                    report_invalid_type_form(InvalidTypeExpression::GenericContext)
                 }
                 KnownInstanceType::Specialization(_) => {
-                    invalid_type_form(InvalidTypeExpression::Specialization)
+                    report_invalid_type_form(InvalidTypeExpression::Specialization)
                 }
                 KnownInstanceType::TypeAliasType(type_alias) => {
                     match type_alias.generic_context(self.db()) {
