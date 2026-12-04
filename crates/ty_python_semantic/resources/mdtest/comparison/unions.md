@@ -93,7 +93,11 @@ from typing import Literal
 
 Digit = Literal[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 
-def _(tens: Digit, ones: Digit, other_ones: Digit, missing: bool):
+class AlwaysEqual:
+    def __eq__(self, other: object) -> Literal[True]:
+        return True
+
+def _(tens: Digit, ones: Digit, other_ones: Digit, missing: bool, extra: int, match_all: AlwaysEqual):
     low = 10 * tens + ones  # 0 through 99
     high = 100 + low  # 100 through 199
     reveal_type(low != high)  # revealed: Literal[True]
@@ -101,6 +105,24 @@ def _(tens: Digit, ones: Digit, other_ones: Digit, missing: bool):
 
     if low == 42:
         reveal_type(low)  # revealed: Literal[42]
+```
+
+Membership in a fixed container can rule out disjoint values. A shared value, including an integer
+equal to a boolean, makes membership possible.
+
+```py
+    code = 100 * other_ones + low  # 0 through 999
+    outside = (1000, 1001, 1002, 1003, 1004)
+    reveal_type(code not in outside)  # revealed: Literal[True]
+    reveal_type(code in [*outside, False])  # revealed: bool
+```
+
+Other elements can change the result. An arbitrary integer might match, and a custom equality method
+can guarantee a match even after an ambiguous comparison.
+
+```py
+    reveal_type(code in {*outside, extra})  # revealed: bool
+    reveal_type(code in (*outside, False, match_all))  # revealed: Literal[True]
 ```
 
 If the overlap is itself wide, narrowing by builtin type can retain values outside it.

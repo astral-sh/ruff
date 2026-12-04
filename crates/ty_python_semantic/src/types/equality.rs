@@ -337,6 +337,13 @@ impl<'db> ContainerElementEqualityEvaluator<'db> {
             return Ok(truthiness);
         }
 
+        // Both the normal and reflected methods on these builtins return `bool`.
+        // Calling them cannot refine an ambiguous result, and binding a reflected
+        // method to every literal in a wide union can itself be quadratic.
+        if has_builtin_scalar_equality(db, left) && has_builtin_scalar_equality(db, right) {
+            return Ok(Truthiness::Ambiguous);
+        }
+
         let Some(result) = RichCompareOperator::Eq.try_call(
             db,
             &self.evaluator.env,
@@ -354,6 +361,27 @@ impl<'db> ContainerElementEqualityEvaluator<'db> {
             Truthiness::Uninhabited => Truthiness::AlwaysTrue,
             Truthiness::AlwaysFalse | Truthiness::Ambiguous => Truthiness::Ambiguous,
         })
+    }
+}
+
+fn has_builtin_scalar_equality<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    let is_scalar = |ty: Type<'db>| match ty {
+        Type::LiteralValue(literal) => literal.kind().known_class().is_some(),
+        Type::NominalInstance(instance) => matches!(
+            instance.known_class(db),
+            Some(
+                KnownClass::Int
+                    | KnownClass::Bool
+                    | KnownClass::Str
+                    | KnownClass::Bytes
+                    | KnownClass::NoneType
+            )
+        ),
+        _ => false,
+    };
+    match ty.resolve_type_alias(db) {
+        Type::Union(union) => union.elements(db).iter().copied().all(is_scalar),
+        ty => is_scalar(ty),
     }
 }
 
