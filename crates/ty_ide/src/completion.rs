@@ -120,13 +120,14 @@ pub fn completion<'db>(
                             .module_dependency_kind(module_dependency_kind),
                     );
                 }
-                if let Some(ctx) = context.cursor.match_case_context() {
+                let match_case = context.cursor.match_case_context();
+                if let Some(ctx) = &match_case {
                     add_match_case_completions(
                         &model,
                         &parsed,
                         scoped,
                         settings.auto_import,
-                        &ctx,
+                        ctx,
                         &mut completions,
                     );
                 }
@@ -138,7 +139,11 @@ pub fn completion<'db>(
                     &context.cursor,
                     &mut completions,
                 );
-                if settings.auto_import {
+                // In a top-level `case` pattern, a bare name is a capture pattern: `case N:`
+                // matches every value and binds it to `N`. Importing a name only to write that is
+                // never what the user wants, so don't offer unimported names there. Enum members
+                // from other modules are still imported by `add_match_case_completions`.
+                if settings.auto_import && match_case.is_none() {
                     add_unimported_completions(
                         db,
                         program_file,
@@ -10336,6 +10341,28 @@ def f(value: A | B):
         C :: <no import edit>
         f :: <no import edit>
         ",
+        );
+    }
+
+    #[test]
+    fn match_case_does_not_offer_unimported_capture_names() {
+        let builder = completion_test_builder(
+            "\
+def f(flag: bool | None):
+    match flag:
+        case True:
+            pass
+        case N<CURSOR>
+",
+        );
+
+        assert_snapshot!(
+            builder
+                .filter(|completion| completion.name.starts_with('N'))
+                .imports()
+                .build()
+                .snapshot(),
+            @"None :: <no import edit>",
         );
     }
 
