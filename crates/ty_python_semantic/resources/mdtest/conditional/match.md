@@ -784,9 +784,9 @@ def parent(x: object, kind: type[T]):
 ```
 
 The subject can belong to several subclasses of `Base`. Splitting every failed guard by every
-subclass would give exponentially many alternatives. Once we have enough alternatives, we keep the
-ones that already exclude `Ready` intact. For example, a `B` that failed its guard can fall through
-regardless of whether it also matches `F`, `G`, or `H`.
+subclass would give exponentially many alternatives. When many alternatives differ only in whether
+they match the latest pattern, we combine those pairs. For example, a `B` that failed its guard can
+fall through regardless of whether it also matches `F`, `G`, or `H`.
 
 We still test the remaining alternatives against each new pattern. This lets us track an `H` that
 missed every earlier pattern and diagnose the missing argument to its inherited `__call__`.
@@ -898,8 +898,8 @@ def different_guards(x: object):
 ```
 
 The sixteen exception types already exclude `ReadyText`, but none can match `TextHandler`. They
-shouldn't count toward the split limit. A tagged string can also be a handler, so we still need the
-split on `TextHandler` to diagnose the missing argument.
+don't contribute any pairs. A tagged string can also be a handler, so we still need the split on
+`TextHandler` to diagnose the missing argument.
 
 ```py
 Errors = (
@@ -954,17 +954,13 @@ def dispatch_unhandled_text(x: Errors | str | None):
         x()  # error: [missing-argument] "data"
 ```
 
-## Loss of precision with two guarded cases
+## Many inputs can narrow to the same handler
 
-The split limit counts alternatives in the narrowed type. Even two cases can exceed it.
-
-Here the first case splits each of the seven exception types into tagged and untagged alternatives.
-None of them can be a string. Together with the tagged, non-string plugins, that gives us 15
-alternatives that already exclude `str` and could split on `Handler`. We keep the split and catch
-the missing argument.
-
-Adding `SyntaxError` to `Event` raises the count to 17. We then skip the split and miss the error,
-even though `dispatch(Callback())` still raises `TypeError`.
+The first case splits each exception type into tagged and untagged alternatives. Any of them could
+also be a `Handler`. But every handler is already a `Plugin`, so only two alternatives remain on the
+path where the second pattern matches and its guard fails. We have tagged and untagged handlers that
+aren't strings. Keeping the distinction between handlers and other plugins lets us diagnose the
+missing argument.
 
 ```py
 class Plugin: ...
@@ -973,7 +969,7 @@ class Tagged: ...
 class Handler(Plugin):
     def __call__(self, data: bytes) -> None: ...
 
-Event = Plugin | OSError | TypeError | ValueError | LookupError | RuntimeError | NameError | ImportError
+Event = Plugin | OSError | TypeError | ValueError | LookupError | RuntimeError | NameError | ImportError | SyntaxError
 
 def dispatch(x: Event | None):
     if x is None:

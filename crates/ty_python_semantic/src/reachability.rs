@@ -1078,6 +1078,19 @@ struct ProjectedNarrowingNode {
     if_false: ProjectedNarrowingNodeId,
 }
 
+impl ProjectedNarrowingNode {
+    /// The only live conditional branch and the polarity needed to take it.
+    /// The unconditional edge is handled separately.
+    fn single_branch(self) -> Option<(ProjectedNarrowingNodeId, bool)> {
+        type Id = ProjectedNarrowingNodeId;
+        match (self.if_true, self.if_false) {
+            (branch, Id::ALWAYS_FALSE) if !branch.is_terminal() => Some((branch, true)),
+            (Id::ALWAYS_FALSE, branch) if !branch.is_terminal() => Some((branch, false)),
+            _ => None,
+        }
+    }
+}
+
 /// A projected predicate or a suffix whose projection can be deferred until it is needed.
 #[derive(Clone, Copy, Debug)]
 enum ProjectedNarrowingEntry<'db> {
@@ -1086,6 +1099,7 @@ enum ProjectedNarrowingEntry<'db> {
     Checkpoint {
         constraint: ScopedNarrowingConstraint,
         ty: Type<'db>,
+        condition: Option<(ScopedPredicateId, bool)>,
     },
 }
 
@@ -1096,10 +1110,7 @@ struct ProjectedNarrowingGraph<'db> {
     referenced: Vec<bool>,
     joins: Vec<bool>,
     node_cache: FxHashMap<ProjectedNarrowingNode, ProjectedNarrowingNodeId>,
-    /// Keep the original edges. Only evaluate the input to a repeated condition if
-    /// its node survives projection and narrowing reaches it.
-    repeated_conditions:
-        FxHashMap<ProjectedNarrowingNode, (ProjectedNarrowingNodeId, ConditionalSplit<'db>)>,
+    repeated_conditions: FxHashMap<ProjectedNarrowingNodeId, ConditionalSplit<'db>>,
     or_cache:
         FxHashMap<(ProjectedNarrowingNodeId, ProjectedNarrowingNodeId), ProjectedNarrowingNodeId>,
     predicate_constraints_cache: FxHashMap<
@@ -1117,6 +1128,23 @@ impl<'db> ProjectedNarrowingGraph<'db> {
         self.nodes[id.0]
     }
 
+    /// A condition that one path must satisfy before rejoining the other path.
+    /// Only remember predicates that survived projection. Looking up a discarded
+    /// predicate can be expensive, especially when negating a `TypeIs` constraint.
+    fn condition(&self, id: ProjectedNarrowingNodeId) -> Option<(ScopedPredicateId, bool)> {
+        if id.is_terminal() {
+            return None;
+        }
+        match self.node(id) {
+            ProjectedNarrowingEntry::Checkpoint { condition, .. } => condition,
+            ProjectedNarrowingEntry::Predicate(node) if !node.if_uncertain.is_terminal() => {
+                let (_, when_true) = node.single_branch()?;
+                Some((node.atom, when_true))
+            }
+            ProjectedNarrowingEntry::Predicate(_) => None,
+        }
+    }
+
     /// Marks a projected node as shared once multiple paths or binding roots reach it.
     fn record_reference(&mut self, id: ProjectedNarrowingNodeId) {
         if !id.is_terminal() && std::mem::replace(&mut self.referenced[id.0], true) {
@@ -1125,7 +1153,9 @@ impl<'db> ProjectedNarrowingGraph<'db> {
     }
 }
 
-/// A cached type together with the terminal shape of its canonical projected graph.
+/// A cached type together with the shape of its canonical projected graph.
+/// Remember the last condition and its polarity so placing a checkpoint between
+/// two tests doesn't prevent us from recognizing a repeated condition.
 ///
 /// Joins need to recognize an unconstrained suffix before applying `TypeGuard` replacement.
 /// Similarly, an unreachable graph must be eliminated before a later predicate can replace `Never`.
@@ -1133,7 +1163,10 @@ impl<'db> ProjectedNarrowingGraph<'db> {
 enum ProjectedNarrowingCheckpoint<'db> {
     Unreachable,
     Unconstrained,
-    Narrowed(Type<'db>),
+    Narrowed {
+        ty: Type<'db>,
+        condition: Option<(ScopedPredicateId, bool)>,
+    },
 }
 
 impl<'db> ProjectedNarrowingCheckpoint<'db> {
@@ -1141,7 +1174,7 @@ impl<'db> ProjectedNarrowingCheckpoint<'db> {
         match self {
             Self::Unreachable => Type::Never,
             Self::Unconstrained => base_ty,
-            Self::Narrowed(ty) => ty,
+            Self::Narrowed { ty, .. } => ty,
         }
     }
 }
@@ -1153,12 +1186,13 @@ impl<'db> ProjectedNarrowingCheckpoint<'db> {
 /// when simplifying a join requires their predicates.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, id, _, _, _, _, _| ProjectedNarrowingCheckpoint::Narrowed(Type::divergent(id)),
+    cycle_initial = |_, id, _, _, _, _, _| ProjectedNarrowingCheckpoint::Narrowed { ty: Type::divergent(id), condition: None },
     cycle_fn = |db: &'db dyn Db, cycle, previous: &ProjectedNarrowingCheckpoint<'db>, result: ProjectedNarrowingCheckpoint<'db>, scope: ScopeId<'db>, _, _, base_ty| {
         match result {
-            ProjectedNarrowingCheckpoint::Narrowed(ty) => ProjectedNarrowingCheckpoint::Narrowed(
-                ty.cycle_normalized(db, &ProgramEnvironment::from_scope(scope), previous.ty(base_ty), cycle)
-            ),
+            ProjectedNarrowingCheckpoint::Narrowed { ty, condition } => ProjectedNarrowingCheckpoint::Narrowed {
+                ty: ty.cycle_normalized(db, &ProgramEnvironment::from_scope(scope), previous.ty(base_ty), cycle),
+                condition,
+            },
             _ => result,
         }
     },
@@ -1187,7 +1221,10 @@ fn evaluate_projected_narrowing_checkpoint<'db>(
     match root {
         ProjectedNarrowingNodeId::ALWAYS_FALSE => ProjectedNarrowingCheckpoint::Unreachable,
         ProjectedNarrowingNodeId::ALWAYS_TRUE => ProjectedNarrowingCheckpoint::Unconstrained,
-        _ => ProjectedNarrowingCheckpoint::Narrowed(projector.narrow_projected(root, base_ty)),
+        _ => ProjectedNarrowingCheckpoint::Narrowed {
+            ty: projector.narrow_projected(root, base_ty),
+            condition: projector.graph.condition(root),
+        },
     }
 }
 
@@ -1389,6 +1426,10 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         self.graph.joins.push(false);
         self.graph.node_cache.insert(node, id);
 
+        if let Some(split) = self.repeated_condition(node) {
+            self.graph.repeated_conditions.insert(id, split);
+        }
+
         for next in [node.if_true, node.if_uncertain, node.if_false] {
             self.graph.record_reference(next);
         }
@@ -1493,79 +1534,65 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         self.project(constraint, false)
     }
 
-    /// Return the only live conditional branch and whether it requires the
-    /// predicate to be true. The unconditional edge is handled separately.
-    fn single_branch(node: &NarrowingNode) -> Option<(ScopedNarrowingConstraint, bool)> {
-        type Id = ScopedNarrowingConstraint;
-        match (node.if_true, node.if_false) {
-            (branch, Id::ALWAYS_FALSE) if !branch.is_terminal() => Some((branch, true)),
-            (Id::ALWAYS_FALSE, branch) if !branch.is_terminal() => Some((branch, false)),
-            _ => None,
+    /// Combining the two branches in `add_node` already opened any checkpoints
+    /// hiding the test. Inspect those predicates without evaluating their common input.
+    fn branch_predicate(&self, id: ProjectedNarrowingNodeId) -> Option<ProjectedNarrowingNode> {
+        let mut entry = self.graph.node(id);
+        if let ProjectedNarrowingEntry::Checkpoint { constraint, .. } = entry {
+            let expanded = *self.project_cache.get(&constraint)?;
+            if expanded.is_terminal() {
+                return None;
+            }
+            entry = self.graph.node(expanded);
+        }
+        match entry {
+            ProjectedNarrowingEntry::Predicate(node) => Some(node),
+            ProjectedNarrowingEntry::Checkpoint { .. } => None,
         }
     }
 
     /// Look for two paths from the same input. One outcome of a test reaches
-    /// the join directly. The other must satisfy an additional condition.
-    /// Inspect the original edges because a checkpoint can hide the shared input.
+    /// the join directly. The other must satisfy the same condition as the previous join.
     fn repeated_condition(
         &mut self,
-        node: &NarrowingNode,
-        positive: Option<&NarrowingConstraint<'db>>,
-        negative: Option<&NarrowingConstraint<'db>>,
-    ) -> Option<(ProjectedNarrowingNodeId, ConditionalSplit<'db>)> {
-        type Id = ScopedNarrowingConstraint;
+        node: ProjectedNarrowingNode,
+    ) -> Option<ConditionalSplit<'db>> {
         if node.if_uncertain.is_terminal() {
             return None;
         }
-        let (branch, when_true) = Self::single_branch(node)?;
-        let condition = if when_true { positive } else { negative }?;
-        let tested = self.constraints.get_interior_node(branch);
-        let bypass = self.constraints.get_interior_node(node.if_uncertain);
+        let (branch, when_true) = node.single_branch()?;
+        let tested = self.branch_predicate(branch)?;
+        let bypass = self.branch_predicate(node.if_uncertain)?;
         if tested.atom != bypass.atom
-            || tested.if_uncertain != Id::ALWAYS_FALSE
-            || bypass.if_uncertain != Id::ALWAYS_FALSE
+            || tested.if_uncertain != ProjectedNarrowingNodeId::ALWAYS_FALSE
+            || bypass.if_uncertain != ProjectedNarrowingNodeId::ALWAYS_FALSE
             || tested.if_true != bypass.if_false
             || tested.if_false != bypass.if_true
         {
             return None;
         }
-        let (input, test_is_positive) = Self::single_branch(tested)?;
-
-        // Preserve the split when the condition changes. A later overload
-        // can use the distinction even if both paths admit the same values.
-        let previous = self.constraints.get_interior_node(input);
-        if previous.if_uncertain.is_terminal() {
-            return None;
-        }
-        let (_, previous_when_true) = Self::single_branch(previous)?;
-
-        // This is the same join that `add_node` needs. Projection can discard
-        // the entire input, in which case we can skip inferring its predicates.
-        let incoming = self.or(
-            self.projected_node(branch),
-            self.projected_node(node.if_uncertain),
-        );
-        if incoming.is_terminal() {
-            return None;
-        }
-
-        let (positive, negative) = self.predicate_constraints(previous.atom);
-        let previous_condition = if previous_when_true {
+        let (incoming, test_positive) = tested.single_branch()?;
+        // A checkpoint can hide the previous predicate's constraints from our
+        // local cache. We know its projection already needed them.
+        let (previous, previous_positive) = self.graph.condition(incoming)?;
+        let (positive, negative) = self.predicate_constraints(previous);
+        let previous_condition = if previous_positive {
             positive
         } else {
             negative
         }?;
+        let (positive, negative) = self.graph.predicate_constraints_cache.get(&node.atom)?;
+        let condition = if when_true { positive } else { negative }.as_ref()?;
         if &previous_condition != condition {
             return None;
         }
-        let (positive, negative) = self.predicate_constraints(tested.atom);
-        let (tested, bypass) = if test_is_positive {
-            (positive?, negative?)
+        let (positive, negative) = self.graph.predicate_constraints_cache.get(&tested.atom)?;
+        let (tested, bypass) = if test_positive {
+            (positive, negative)
         } else {
-            (negative?, positive?)
+            (negative, positive)
         };
-        let split = ConditionalSplit::new(self.db, &tested, &bypass, condition)?;
-        Some((incoming, split))
+        ConditionalSplit::new(self.db, tested.as_ref()?, bypass.as_ref()?, condition)
     }
 
     /// Projects one constraint node into the graph for this place.
@@ -1622,11 +1649,12 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                             ProjectedNarrowingCheckpoint::Unconstrained => {
                                 ProjectedNarrowingNodeId::ALWAYS_TRUE
                             }
-                            ProjectedNarrowingCheckpoint::Narrowed(ty) => {
+                            ProjectedNarrowingCheckpoint::Narrowed { ty, condition } => {
                                 let projected = ProjectedNarrowingNodeId(self.graph.nodes.len());
                                 self.graph.nodes.push(ProjectedNarrowingEntry::Checkpoint {
                                     constraint: id,
                                     ty,
+                                    condition,
                                 });
                                 self.graph.referenced.push(false);
                                 self.graph.joins.push(false);
@@ -1719,13 +1747,6 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                             if_uncertain,
                             if_false,
                         };
-                        if let Some(split) = self.repeated_condition(
-                            node,
-                            pos_constraint.as_ref(),
-                            neg_constraint.as_ref(),
-                        ) {
-                            self.graph.repeated_conditions.insert(projected, split);
-                        }
                         self.add_node(projected)
                     };
                     self.project_cache.insert(id, projected);
@@ -1789,6 +1810,48 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
         self.narrow_uncached(id, accumulated)
     }
 
+    /// Decide whether to combine alternatives before later constraints can introduce
+    /// their own alternatives. In particular, a later `TypeGuard` can replace the type.
+    fn narrow_repeated_condition(
+        &mut self,
+        node: ProjectedNarrowingNode,
+        split: ConditionalSplit<'db>,
+        accumulated: Option<&NarrowingConstraint<'db>>,
+    ) -> Option<Type<'db>> {
+        if accumulated.is_some_and(|constraint| !constraint.depends_on_input()) {
+            return None;
+        }
+        let (branch, when_true) = node.single_branch()?;
+        let (positive, negative) = &self.graph.predicate_constraints_cache[&node.atom];
+        let condition = if when_true { positive } else { negative };
+        let tested = self.narrow(branch, condition.clone());
+        if accumulated.is_some() && !ConditionalSplit::is_wide(self.db, tested) {
+            return None;
+        }
+        let bypass = self.narrow(node.if_uncertain, None);
+        if let Some(ty) = split.join(self.db, self.env, tested, bypass) {
+            return Some(apply_accumulated_narrowing(
+                self.db,
+                self.env,
+                ty,
+                accumulated.cloned(),
+            ));
+        }
+
+        // Without later constraints we already have the ordinary branch results.
+        // Otherwise let the caller apply the constraints on each path before
+        // joining them. That can make the union much smaller.
+        if accumulated.is_some() {
+            return None;
+        }
+        let (left, right) = if when_true {
+            (tested, bypass)
+        } else {
+            (bypass, tested)
+        };
+        Some(UnionType::from_two_elements(self.db, self.env, left, right))
+    }
+
     /// Recursively evaluates an unshared projected path while accumulating narrowing constraints.
     fn narrow_uncached(
         &mut self,
@@ -1823,10 +1886,11 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
                 let true_accumulated = accumulate_constraint(accumulated, pos_constraint);
                 self.narrow(node.if_true, true_accumulated)
             } else {
-                if let Some(&(incoming, split)) = self.graph.repeated_conditions.get(&node)
-                    && let Some(ty) = split.narrow(db, self.env, self.narrow_join(incoming))
+                if let Some(&split) = self.graph.repeated_conditions.get(&id)
+                    && let Some(ty) =
+                        self.narrow_repeated_condition(node, split, accumulated.as_ref())
                 {
-                    return apply_accumulated_narrowing(db, self.env, ty, accumulated);
+                    return ty;
                 }
 
                 let true_accumulated = accumulate_constraint(accumulated.clone(), pos_constraint);

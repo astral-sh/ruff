@@ -206,3 +206,27 @@ def check(x: object):
     if not isinstance(x, Earlier):
         reveal_type(x)  # revealed: (~Last & ~Earlier) | (Ready & ~Earlier)
 ```
+
+Here a `Handler` can never be a `ReadyText`. Applying the check for `Extra` on each path before
+combining them lets us retain the handler's signature and diagnose the missing argument.
+
+```py
+class Text(str): ...
+class ReadyText(str): ...
+class Extra: ...
+
+class Handler(bytes):
+    def __call__(self, data: bytes) -> None: ...
+
+def dispatch(x: object):
+    if x is None:
+        return
+    if isinstance(x, Text):
+        if isinstance(x, ReadyText):
+            return
+    if isinstance(x, Handler):
+        if isinstance(x, ReadyText):
+            return
+    if isinstance(x, Extra) and callable(x):
+        x()  # error: [missing-argument] "data"
+```

@@ -27,7 +27,7 @@ use crate::types::{
     pattern_binding_fallthrough_type, same_enum_or_pattern_type, sequence_pattern_type_builder,
     singleton_pattern_type, starred_sequence_pattern_type, typed_dict_matches_class_pattern,
 };
-use crate::{Db, ProgramEnvironment};
+use crate::{Db, FxIndexMap, FxIndexSet, ProgramEnvironment};
 use ty_python_core::ast_ids::HasScopedUseId;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::expression::Expression;
@@ -57,6 +57,7 @@ use super::equality::{
 };
 use super::literal::{LiteralComparisonKind, WideLiteralComparison};
 use super::match_pattern::is_typed_dict_runtime_domain;
+use super::set_theoretic::builder::remove_covered_exclusions;
 use itertools::{Either, Itertools};
 use ruff_python_ast as ast;
 use ruff_python_ast::{BoolOp, ExprBoolOp};
@@ -777,16 +778,14 @@ impl<'db> Conjunctions<'db> {
         }
     }
 
-    fn and_with(mut self, other: Self) -> Self {
-        if self
-            .conjuncts
+    fn contains_never(&self) -> bool {
+        self.conjuncts
             .iter()
             .any(|conjunct| conjunct.ty().is_never())
-            || other
-                .conjuncts
-                .iter()
-                .any(|conjunct| conjunct.ty().is_never())
-        {
+    }
+
+    fn and_with(mut self, other: Self) -> Self {
+        if self.contains_never() || other.contains_never() {
             return Self::singleton(Type::Never);
         }
 
@@ -1176,13 +1175,13 @@ impl<'db> NarrowingInput<'db> {
     }
 }
 
-/// Two paths that rejoin after one applies an additional condition. For example,
-/// after `case A() if isinstance(x, Ready): return`, the bypass excludes `A`,
-/// the tested path requires `A`, and the condition for continuing excludes `Ready`.
+/// After a test on `P`, one path excludes `P` and the other must satisfy a
+/// repeated condition. For example, after `case P() if isinstance(x, Ready): return`,
+/// the bypass excludes `P` and the tested path excludes `Ready`.
 #[derive(Clone, Copy)]
 pub(crate) struct ConditionalSplit<'db> {
-    tested: Type<'db>,
-    bypass: Type<'db>,
+    excluded: Type<'db>,
+    tested_excludes: bool,
     condition: Type<'db>,
 }
 
@@ -1198,78 +1197,115 @@ fn is_non_generic_nominal_intersection<'db>(db: &'db dyn Db, ty: Type<'db>) -> b
 }
 
 impl<'db> ConditionalSplit<'db> {
+    // Keeping the split can help call checking and overload resolution.
+    // Only give up those distinctions when many alternatives actually split.
+    const MAX_PAIRS: usize = 16;
+
+    pub(crate) fn is_wide(db: &'db dyn Db, ty: Type<'db>) -> bool {
+        ty.as_union()
+            .is_some_and(|union| union.elements(db).len() > Self::MAX_PAIRS)
+    }
+
     pub(crate) fn new(
         db: &'db dyn Db,
         tested: &NarrowingConstraint<'db>,
         bypass: &NarrowingConstraint<'db>,
         condition: &NarrowingConstraint<'db>,
     ) -> Option<Self> {
+        let condition = condition.nominal_intersection_target(db)?;
+        let tested = tested.nominal_intersection_target(db)?;
+        let bypass = bypass.nominal_intersection_target(db)?;
+        let exclusion = |ty| match ty {
+            Type::Intersection(i) if i.is_simple_negation(db) => i.iter_negative(db).next(),
+            _ => None,
+        };
+        let (excluded, tested_excludes) = if let Some(excluded) = exclusion(bypass) {
+            (excluded, false)
+        } else {
+            (exclusion(tested)?, true)
+        };
         Some(Self {
-            tested: tested.nominal_intersection_target(db)?,
-            bypass: bypass.nominal_intersection_target(db)?,
-            condition: condition.nominal_intersection_target(db)?,
+            excluded,
+            tested_excludes,
+            condition,
         })
     }
 
-    /// For an incoming alternative `S`, the two paths give
-    /// `(S & bypass) | (S & tested & condition)`. If `S` already satisfies the
-    /// condition and the two outcomes of the test cover `S`, their union is `S`.
-    pub(crate) fn narrow(
+    /// Combine `S & ~P` with `S & P` only when both occur in the narrowed paths.
+    /// Reconstructing the type before the test can be much more expensive than
+    /// either path, even when there are no pairs to combine.
+    pub(crate) fn join(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        subject: Type<'db>,
+        tested: Type<'db>,
+        bypass: Type<'db>,
     ) -> Option<Type<'db>> {
-        // Splitting helps call checking and overload resolution, but each
-        // repetition can double the number of alternatives.
-        const MAX_ALTERNATIVES_TO_SPLIT: usize = 16;
-
-        let union = subject.as_union()?;
-        let elements = union.elements(db);
-        if elements.len() <= MAX_ALTERNATIVES_TO_SPLIT
-            || !elements
+        let (negative, positive) = if self.tested_excludes {
+            (tested, bypass)
+        } else {
+            (bypass, tested)
+        };
+        let positive = positive.as_union()?.elements(db);
+        let negative = negative.as_union()?.elements(db);
+        if positive.len().min(negative.len()) <= Self::MAX_PAIRS
+            || !positive
                 .iter()
+                .chain(negative)
                 .all(|&ty| is_non_generic_nominal_intersection(db, ty))
         {
             return None;
         }
-        let satisfies = |ty: Type<'db>| ty.is_subtype_of(db, env, self.condition);
 
-        // Only count alternatives that could take both paths. A wide union can
-        // contain many alternatives that satisfy the condition but cannot split.
-        elements
-            .iter()
-            .filter(|&&ty| {
-                satisfies(ty)
-                    && !ty.is_disjoint_from(db, env, self.tested)
-                    && !ty.is_disjoint_from(db, env, self.bypass)
-            })
-            .nth(MAX_ALTERNATIVES_TO_SPLIT)?;
+        // The two intersections can list their terms in different orders.
+        let mut terms = FxIndexSet::default();
+        let mut key = |ty: Type<'db>| {
+            let mut ids = SmallVec::<[usize; 8]>::new();
+            let mut add = |term| ids.push(terms.insert_full(term).0);
+            if let Type::Intersection(i) = ty {
+                for t in i.iter_positive(db) {
+                    add((true, t));
+                }
+                for t in i.iter_negative(db) {
+                    add((false, t));
+                }
+            } else {
+                add((true, ty));
+            }
+            ids.sort_unstable();
+            ids
+        };
+        let mut remaining: FxIndexMap<_, _> =
+            positive.iter().map(|&ty| (key(ty), Some(ty))).collect();
+        let mut take_counterpart = |common| {
+            let counterpart = IntersectionType::from_two_elements(db, env, common, self.excluded);
+            remaining.get_mut(&key(counterpart)).and_then(Option::take)
+        };
 
-        // The tested path can include exclusions from before the split. It
-        // only needs to cover the part of the subject that cannot bypass it.
-        let required = self.bypass.negate(db, env);
-        if required != self.tested
-            && !IntersectionType::from_two_elements(db, env, subject, required).is_subtype_of(
-                db,
-                env,
-                self.tested,
-            )
-        {
+        // Start with the exclusion. Intersecting a base class with its subclass
+        // can erase the base class, so removing the subclass from the positive
+        // alternative wouldn't necessarily recover the common type.
+        let mut merged = Vec::with_capacity(negative.len());
+        let mut pairs = 0;
+        for &ty in negative {
+            if let Some(common) = remove_covered_exclusions(db, env, ty, |t| t == self.excluded)
+                && common.is_subtype_of(db, env, self.condition)
+                && take_counterpart(common).is_some()
+            {
+                merged.push(common);
+                pairs += 1;
+            } else {
+                merged.push(ty);
+            }
+        }
+        if pairs <= Self::MAX_PAIRS {
             return None;
         }
-        Some(union.map(db, env, |&ty| {
-            if satisfies(ty) {
-                return ty;
-            }
-
-            // Keep the test on other alternatives. It can rule out a path
-            // entirely, for example when successive classes are disjoint.
-            let bypass = IntersectionType::from_two_elements(db, env, ty, self.bypass);
-            let tested = IntersectionType::from_two_elements(db, env, ty, self.tested);
-            let conditional = IntersectionType::from_two_elements(db, env, tested, self.condition);
-            UnionType::from_two_elements(db, env, bypass, conditional)
-        }))
+        Some(UnionType::from_elements(
+            db,
+            env,
+            merged.into_iter().chain(remaining.into_values().flatten()),
+        ))
     }
 }
 
@@ -1355,6 +1391,12 @@ impl<'db> NarrowingConstraint<'db> {
                 combined.replacement_disjuncts,
             ),
         }
+    }
+
+    /// A replacement or an intersection with `Never` discards the earlier constraints.
+    pub(crate) fn depends_on_input(&self) -> bool {
+        self.disjuncts(true)
+            .any(|disjunct| !disjunct.contains_never())
     }
 
     fn has_intersection_disjuncts(&self) -> bool {

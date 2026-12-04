@@ -2175,8 +2175,8 @@ fn benchmark_guarded_class_match(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
 }
 
-/// Computing the input to a repeated guard can cost extra work when we keep the split.
-/// The slotted classes are mutually disjoint, so fewer alternatives can split on them.
+/// The slotted classes are mutually disjoint, so few alternatives form pairs.
+/// Keep the split without reconstructing the input to the repeated guard.
 /// The conditional returns affect where ty caches intermediate narrowing results.
 fn benchmark_guarded_match_fallback(criterion: &mut Criterion) {
     benchmark_micro_case(
@@ -2213,6 +2213,81 @@ fn benchmark_guarded_match_fallback(criterion: &mut Criterion) {
             return x
         ",
     );
+}
+
+/// When the callback is absent, any non-`None` value can reach the second nested test.
+/// Only the initial exclusion of `None` needs to survive projection onto `x`. Negating
+/// the callback's predicate to compare the guards would expand it into 256 alternatives.
+fn benchmark_discarded_typeis_predicate(criterion: &mut Criterion) {
+    const NUM_PAIRS: usize = 8;
+
+    let classes = (0..NUM_PAIRS)
+        .map(|i| format!("class A{i}: ...\nclass B{i}: ..."))
+        .join("\n");
+    let pairs = (0..NUM_PAIRS)
+        .map(|i| format!("Intersection[A{i}, B{i}]"))
+        .join(" | ");
+    let code = format!(
+        "from collections.abc import Callable
+from typing_extensions import TypeIs
+from ty_extensions import Intersection
+
+{classes}
+
+Special = {pairs}
+
+def dispatch(x: object, special: Callable[[object], TypeIs[Special]] | None):
+    if x is None: return
+    if special is not None:
+        if special(x): return
+    if isinstance(x, A0):
+        if isinstance(x, B0): return
+    return x
+"
+    );
+
+    benchmark_micro_case(criterion, "ty_micro[discarded_typeis_predicate]", &code);
+}
+
+/// The first two modes leave `Priority` and its complement. After the final split on
+/// `priority`, one of these paths subsumes the individual class exclusions on each side.
+/// Rebuilding the union before the split compares all those exclusions with each other.
+fn benchmark_repeated_guard_checkpoints(criterion: &mut Criterion) {
+    const LAST_GROUP: usize = 16;
+
+    let mut code = String::from("class Event: ...\nclass Priority: ...\nclass Ready: ...\n");
+    // Use aliases so that the final tests don't read the unfiltered type of `x`.
+    let mut body = String::from(
+        "def dispatch(x: Event, group: int, mode: int):
+    priority = isinstance(x, Priority)
+    ready = isinstance(x, Ready)
+",
+    );
+    // Alternating three and four modes puts a narrowing checkpoint on the final
+    // priority test while keeping checkpoints off the individual class exclusions.
+    for group in 0..=LAST_GROUP {
+        let branch = if group == 0 { "if" } else { "elif" };
+        writeln!(body, "    {branch} group == {group}:").unwrap();
+        for mode in 0..(3 + group % 2) {
+            let test = match (group, mode) {
+                (0, 0) => "priority".to_owned(),
+                (0, 1) => "not priority".to_owned(),
+                (LAST_GROUP, 2) => "ready".to_owned(),
+                _ => {
+                    writeln!(code, "class C{group}_{mode}: ...").unwrap();
+                    format!("isinstance(x, C{group}_{mode})")
+                }
+            };
+            let branch = if mode == 0 { "if" } else { "elif" };
+            writeln!(body, "        {branch} mode == {mode}:").unwrap();
+            writeln!(body, "            if {test}: return").unwrap();
+        }
+        body.push_str("        else: return\n");
+    }
+    code.push_str(&body);
+    code.push_str("    else: return\n    if priority:\n        if ready: return\n    return x\n");
+
+    benchmark_micro_case(criterion, "ty_micro[repeated_guard_checkpoints]", &code);
 }
 
 /// Nested tests of overlapping subclasses produce the same repeated condition
@@ -3523,6 +3598,8 @@ criterion_group!(
     benchmark_class_or_pattern_captures,
     benchmark_guarded_class_match,
     benchmark_guarded_match_fallback,
+    benchmark_discarded_typeis_predicate,
+    benchmark_repeated_guard_checkpoints,
     benchmark_nested_isinstance,
     benchmark_discarded_guarded_match,
     benchmark_mapping_class_pattern_fallthrough,
