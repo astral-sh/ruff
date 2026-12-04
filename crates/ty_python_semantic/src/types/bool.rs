@@ -348,6 +348,8 @@ impl<'db> Type<'db> {
             Type::Intersection(intersection) => {
                 if let Some(alternatives) = intersection.finite_alternative_union(db, env) {
                     alternatives.try_bool_impl(db, env, allow_short_circuit, visitor)?
+                } else if intersection.is_nonempty_literal_string(db) {
+                    Truthiness::AlwaysTrue
                 } else {
                     // TODO
                     Truthiness::Ambiguous
