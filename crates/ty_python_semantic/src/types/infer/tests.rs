@@ -823,6 +823,70 @@ fn check_attribute_read_orders(
 }
 
 #[test]
+fn nested_records_are_independent_of_file_order() -> anyhow::Result<()> {
+    // Staging a report adds templates once. The original cells stay numeric.
+    let diagnostics = check_attribute_read_orders(
+        r#"
+        ROW = {"name": "Units", "cells": [42], "prior": (42,)}
+        TABLE = {"name": "Totals", "rows": [ROW], "prior": (ROW,)}
+        DEFAULT = {"name": "Sales", "tables": [TABLE], "prior": (TABLE,)}
+
+        class C:
+            def __init__(self):
+                self.x = DEFAULT
+                self.y = self.x
+
+            def stage(self):
+                self.y = self.x | {"templates": [DEFAULT]}
+
+            def commit(self):
+                self.x = self.y
+        "#,
+        r#"
+        from model import C
+
+        def read(report: C):
+            match report.x:
+                case {"tables": [{"rows": [{"cells": [value]}]}]}:
+                    return value.strip()
+        "#,
+    )?;
+    assert_matches!(
+        diagnostics.as_slice(),
+        [("missing-attribute", message)] if message.contains("strip")
+    );
+    Ok(())
+}
+
+#[test]
+fn branching_specializations_are_independent_of_file_order() -> anyhow::Result<()> {
+    // Each specialization has two successors. The depth limit can hide the
+    // difference between them, but subsequent updates still branch in two.
+    let diagnostics = check_attribute_read_orders(
+        r#"
+        from typing import TypeVar
+
+        U = TypeVar("U")
+        Wrap = tuple[tuple[tuple[U] | None] | None] | None
+
+        class Box[T]:
+            next: Box[Wrap[tuple[T] | None]] | Box[Wrap[list[T] | None]]
+
+        class C:
+            def __init__(self):
+                self.x = Box[bytes]()
+
+            def update(self, other: C):
+                self.x = other.y.next
+                self.y = other.x.next
+        "#,
+        "from model import C\ndef read(c: C): c.x.missing\n",
+    )?;
+    assert_matches!(diagnostics.as_slice(), [("missing-attribute", _)]);
+    Ok(())
+}
+
+#[test]
 fn finite_attribute_cycle_preserves_deep_arguments() -> anyhow::Result<()> {
     let diagnostics = check_attribute_read_orders(
         r#"

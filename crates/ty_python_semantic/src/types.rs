@@ -12293,7 +12293,9 @@ impl DivergentType {
     Copy, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, get_size2::GetSize, salsa::SalsaValue,
 )]
 pub enum WideningLimit {
-    Depth,
+    /// Remember when several growing union elements required a tighter depth
+    /// bound. Projecting them can merge them into a single type.
+    Depth { branching_union: bool },
     /// Absorbs further alternatives at this position, including an unknown from a depth cutoff.
     UnionWidth,
 }

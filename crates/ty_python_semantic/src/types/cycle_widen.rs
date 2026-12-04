@@ -7,7 +7,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 
-use rustc_hash::FxHashMap;
+use itertools::Itertools;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
     ApplyTypeMappingVisitor, BoundTypeVarInstance, ClassType, DynamicType, KnownBoundMethodType,
@@ -25,9 +26,9 @@ const MAX_CONSTRUCTOR_DEPTH: u8 = 16;
 const MAX_UNION_ELEMENTS: usize = 64;
 
 impl<'db> Type<'db> {
-    /// A deep annotation can move through a cycle without growing. Keep exact types until
-    /// the structure grows beyond a limit and the projection can no longer distinguish
-    /// successive results. Two types that differ only at a leaf can still form a finite union.
+    /// Keep exact types until the structure grows and the projection can no longer
+    /// distinguish successive results. A deep annotation can pass through a cycle
+    /// unchanged, and two types that differ only at a leaf can form a finite union.
     pub(super) fn widen_growing_inference(
         self,
         db: &'db dyn Db,
@@ -37,18 +38,33 @@ impl<'db> Type<'db> {
         if self == previous || !has_widening_children(db, self) {
             return self;
         }
-        let cache = RefCell::default();
-        let widening = CycleWidening::new(&cache);
-        let visitor = ApplyTypeMappingVisitor::new(env);
-        let bounded = widening.project(db, self, &visitor);
-        if bounded == self {
+        let cache = WideningCache::default();
+        let shapes = ShapeVisitor::new(env, &cache.shapes);
+        let current = shapes.measure(db, self);
+        let old = shapes.measure(db, previous);
+        let growing_width =
+            current.union_width > MAX_UNION_ELEMENTS && current.union_width > old.union_width;
+
+        // If `Box[T].next` always returns `Box[Deep]`, the first update can add a
+        // deeper alternative to the initializer and then stop. Give the first union
+        // of different depths a chance to stabilize, even if both alternatives have
+        // the same projection. Further growth can widen from that union.
+        let growing_depth = current.depth > old.depth
+            && (!shapes.has_distinct_depths(db, self) || shapes.has_distinct_depths(db, previous));
+        if !current.widened && !growing_width && !growing_depth {
             return self;
         }
-        let shapes = ShapeVisitor::new(env);
-        let current = shapes.measure(db, self);
-        if current.widened
-            || (bounded == widening.project(db, previous, &visitor)
-                && current.grew_from(shapes.measure(db, previous)))
+
+        // If each Box has two possible successors, the number of specializations
+        // can double even when each argument is a single chain of nested lists.
+        // Two alternatives at the same new depth suggest this kind of growth.
+        // Use the same bound for both projections and carry it through later reads.
+        let branching_union = current.has_branching_marker
+            || (current.depth > old.depth && shapes.branches_beyond(db, self, old.depth));
+        let widening = CycleWidening::new(&cache, branching_union);
+        let visitor = ApplyTypeMappingVisitor::new(env);
+        let bounded = widening.project(db, self, &visitor);
+        if bounded == self || current.widened || bounded == widening.project(db, previous, &visitor)
         {
             bounded
         } else {
@@ -62,8 +78,13 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Self {
-        if has_widening_children(db, self) && ShapeVisitor::new(env).measure(db, self).widened {
-            CycleWidening::new(&RefCell::default()).project(
+        if !has_widening_children(db, self) {
+            return self;
+        }
+        let cache = WideningCache::default();
+        let shape = ShapeVisitor::new(env, &cache.shapes).measure(db, self);
+        if shape.widened {
+            CycleWidening::new(&cache, shape.has_branching_marker).project(
                 db,
                 self,
                 &ApplyTypeMappingVisitor::new(env),
@@ -74,40 +95,67 @@ impl<'db> Type<'db> {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, get_size2::GetSize)]
 struct InferenceShape {
     depth: usize,
     union_width: usize,
     widened: bool,
-}
-
-impl InferenceShape {
-    fn grew_from(self, previous: Self) -> bool {
-        self.depth > previous.depth
-            || (self.union_width > MAX_UNION_ELEMENTS && self.union_width > previous.union_width)
-    }
+    has_branching_marker: bool,
+    /// Some node in this subtree has two children that each contain a constructor.
+    has_multiple_paths: bool,
 }
 
 /// Measure stored arguments, receivers and callable defaults without evaluating declarations.
 struct ShapeVisitor<'env, 'db> {
     env: &'env ProgramEnvironment<'db>,
     children: Cell<InferenceShape>,
-    cache: RefCell<FxHashMap<Type<'db>, InferenceShape>>,
+    cache: &'env RefCell<FxHashMap<Type<'db>, InferenceShape>>,
 }
 
 impl<'env, 'db> ShapeVisitor<'env, 'db> {
-    fn new(env: &'env ProgramEnvironment<'db>) -> Self {
+    fn new(
+        env: &'env ProgramEnvironment<'db>,
+        cache: &'env RefCell<FxHashMap<Type<'db>, InferenceShape>>,
+    ) -> Self {
         Self {
             env,
             children: Cell::default(),
-            cache: RefCell::default(),
+            cache,
         }
+    }
+
+    fn union_depths(&self, db: &'db dyn Db, ty: Type<'db>) -> impl Iterator<Item = usize> {
+        ty.as_union()
+            .into_iter()
+            .flat_map(move |union| union.elements(db))
+            .map(move |&element| self.measure(db, element).depth)
+    }
+
+    fn has_distinct_depths(&self, db: &'db dyn Db, ty: Type<'db>) -> bool {
+        !self.union_depths(db, ty).all_equal()
+    }
+
+    fn branches_beyond(&self, db: &'db dyn Db, ty: Type<'db>, previous_depth: usize) -> bool {
+        let mut depths = FxHashSet::default();
+        self.union_depths(db, ty)
+            .any(|depth| depth > previous_depth && !depths.insert(depth))
     }
 
     fn measure(&self, db: &'db dyn Db, ty: Type<'db>) -> InferenceShape {
         if !has_widening_children(db, ty) {
+            let Type::Dynamic(DynamicType::Widened(limit)) = ty else {
+                return InferenceShape::default();
+            };
+            // A projected child still represents a branch when its parent wraps it again.
             return InferenceShape {
-                widened: matches!(ty, Type::Dynamic(DynamicType::Widened(_))),
+                depth: 1,
+                widened: true,
+                has_branching_marker: matches!(
+                    limit,
+                    WideningLimit::Depth {
+                        branching_union: true
+                    }
+                ),
                 ..InferenceShape::default()
             };
         }
@@ -151,6 +199,10 @@ impl<'db> TypeVisitor<'db> for ShapeVisitor<'_, 'db> {
             depth: child.depth.max(siblings.depth),
             union_width: child.union_width.max(siblings.union_width),
             widened: child.widened || siblings.widened,
+            has_branching_marker: child.has_branching_marker || siblings.has_branching_marker,
+            has_multiple_paths: child.has_multiple_paths
+                || siblings.has_multiple_paths
+                || (child.depth > 0 && siblings.depth > 0),
         });
     }
 
@@ -242,18 +294,32 @@ fn has_widening_children<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
     }
 }
 
+#[derive(Debug, Default, Eq, PartialEq, get_size2::GetSize)]
+struct WideningCache<'db> {
+    shapes: RefCell<FxHashMap<Type<'db>, InferenceShape>>,
+    projections: RefCell<FxHashMap<(Type<'db>, u8), Type<'db>>>,
+}
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq, get_size2::GetSize)]
 pub struct CycleWidening<'a, 'db> {
     remaining: u8,
-    cache: &'a RefCell<FxHashMap<(Type<'db>, u8), Type<'db>>>,
+    branching_union: bool,
+    cache: &'a WideningCache<'db>,
 }
 
 impl<'a, 'db> CycleWidening<'a, 'db> {
-    fn new(cache: &'a RefCell<FxHashMap<(Type<'db>, u8), Type<'db>>>) -> Self {
+    fn new(cache: &'a WideningCache<'db>, branching_union: bool) -> Self {
         Self {
             remaining: MAX_CONSTRUCTOR_DEPTH,
+            branching_union,
             cache,
         }
+    }
+
+    fn depth_limit(self) -> Type<'db> {
+        Type::Dynamic(DynamicType::Widened(WideningLimit::Depth {
+            branching_union: self.branching_union,
+        }))
     }
 
     pub(super) fn project(
@@ -267,7 +333,7 @@ impl<'a, 'db> CycleWidening<'a, 'db> {
         }
 
         let key = (ty, self.remaining);
-        if let Some(&widened) = self.cache.borrow().get(&key) {
+        if let Some(&widened) = self.cache.projections.borrow().get(&key) {
             return widened;
         }
         let widened = if let Type::Union(union) = ty {
@@ -279,10 +345,15 @@ impl<'a, 'db> CycleWidening<'a, 'db> {
             if elements.len() > MAX_UNION_ELEMENTS {
                 return widened;
             }
-            // A loop such as `x = [x]` can accumulate a union of all earlier results in
-            // each new element type. Those nested alternatives grow exponentially in size.
-            // A flat union of unrelated alternatives does not add any constructor nesting.
-            let branch = if self.remaining < MAX_CONSTRUCTOR_DEPTH {
+            // `list[T] | None` has only one recursive path. Halving the budget there
+            // truncates ordinary optional data after just a few levels. Keep the tighter
+            // bound when paths can multiply, as in `int | tuple[T, T]`.
+            let branch = if self.remaining < MAX_CONSTRUCTOR_DEPTH
+                && (self.branching_union
+                    || ShapeVisitor::new(visitor.env, &self.cache.shapes)
+                        .measure(db, ty)
+                        .has_multiple_paths)
+            {
                 Self {
                     remaining: self.remaining / 2,
                     ..self
@@ -318,16 +389,13 @@ impl<'a, 'db> CycleWidening<'a, 'db> {
             } else if let Some(remaining) = self.remaining.checked_sub(1) {
                 remaining
             } else {
-                return Type::Dynamic(DynamicType::Widened(WideningLimit::Depth));
+                return self.depth_limit();
             };
             let child = Self { remaining, ..self };
             if let Type::BoundSuper(bound_super) = ty {
                 bound_super
                     .widen(db, |ty| child.project(db, ty, visitor))
-                    .map_or(
-                        Type::Dynamic(DynamicType::Widened(WideningLimit::Depth)),
-                        Type::BoundSuper,
-                    )
+                    .map_or(self.depth_limit(), Type::BoundSuper)
             } else {
                 ty.map_type(
                     db,
@@ -337,7 +405,7 @@ impl<'a, 'db> CycleWidening<'a, 'db> {
                 )
             }
         };
-        self.cache.borrow_mut().insert(key, widened);
+        self.cache.projections.borrow_mut().insert(key, widened);
         widened
     }
 }

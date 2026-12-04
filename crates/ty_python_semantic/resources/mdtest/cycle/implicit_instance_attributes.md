@@ -136,6 +136,54 @@ class C:
         self.value = other.value.next
 ```
 
+## A type argument that gets deeper only once
+
+Following `next` always gives a `Box[Deep]`. Even when we start inference by reading `x`, we retain
+the initial `Box[Shallow]` as a possible value.
+
+```toml
+[environment]
+python-version = "3.14"
+```
+
+```py
+Shallow = list[list[list[list[int] | None] | None] | None] | None
+Deep = list[Shallow] | None
+
+class Box[T]:
+    next: Box[Deep]
+
+def read(c: C):
+    only_deep: Box[Deep] = c.x  # error: [invalid-assignment]
+
+class C:
+    def __init__(self, start: Box[Shallow]):
+        self.x = start
+
+    def update(self, other: C):
+        self.x = other.y
+        self.y = other.x.next
+```
+
+## A fixed type beside a growing tuple element
+
+Each iteration wraps `values` in another list. When we store the result alongside `data`, widening
+preserves the integers inside the nested optional lists.
+
+```py
+Data = list[list[list[list[int] | None] | None] | None] | None
+
+class Row:
+    def __init__(self, n: int, data: Data):
+        values = (0,)
+        for _ in range(n):
+            values = (list(values),)
+        self.pair = values, data
+
+def read(row: Row):
+    reveal_type(row.pair[1])  # revealed: list[list[list[list[int] | None] | None] | None] | None
+```
+
 ## Unwrapping a finite nest of tuples
 
 Each update removes one layer until indexing a string yields another string. The inferred type
