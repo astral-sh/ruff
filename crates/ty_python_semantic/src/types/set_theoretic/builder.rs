@@ -44,7 +44,7 @@ use std::hint::cold_path;
 use std::ops::ControlFlow;
 
 use super::generic_gradual_intersections::{GenericIntersection, generic_gradual_intersection};
-use super::{RecursivelyDefined, WIDE_UNION};
+use super::{OrderedUnionInput, RecursivelyDefined, WIDE_UNION};
 use crate::types::enums::EnumComplement;
 use crate::types::function::FunctionLiteral;
 use crate::types::set_theoretic::expand_intersection_typevars_and_newtypes;
@@ -1100,6 +1100,45 @@ impl<'db> UnionBuilder<'db> {
         }
     }
 
+    /// Resume from the normalized prefix, including any removals or replacements.
+    ///
+    /// In general, finishing a union loses information needed to extend it (e.g. literal
+    /// groups). For nominal instances, adding members can only leave nominal instances,
+    /// and neither complement reduction in `try_build` applies. The result therefore
+    /// contains exactly the builder's ordered members, even if only one survived.
+    pub(super) fn try_add_nominal_prefix(&mut self, elements: &[Type<'db>]) -> bool {
+        if elements.len() < WIDE_UNION
+            || !self.elements.is_empty()
+            || self.cycle_recovery
+            || self.recursively_defined.is_yes()
+            || self.checks.is_some()
+            || !elements.iter().all(|ty| ty.is_nominal_instance())
+        {
+            return false;
+        }
+        let input = OrderedUnionInput::new(
+            self.db,
+            self.env.program(self.db),
+            elements,
+            self.unpack_aliases,
+            RecursivelyDefined::No,
+        );
+        // Ask the query directly so a cycle can decline reuse and let the caller replay
+        // the original members in its own inference context.
+        match input.try_normalize(self.db) {
+            Some(ty @ Type::NominalInstance(_)) => self.elements.push(UnionElement::Type(ty)),
+            Some(Type::Union(union)) => {
+                let members = union.elements(self.db);
+                debug_assert!(!union.recursively_defined(self.db).is_yes());
+                debug_assert!(members.iter().all(|ty| ty.is_nominal_instance()));
+                self.elements
+                    .extend(members.iter().copied().map(UnionElement::Type));
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn add_in_place_impl(&mut self, ty: Type<'db>, seen_aliases: &mut Vec<Type<'db>>) {
         let db = self.db;
         let cycle_recovery = self.cycle_recovery;
@@ -1113,12 +1152,18 @@ impl<'db> UnionBuilder<'db> {
         match ty {
             Type::Union(union) => {
                 let new_elements = union.elements(db);
+                let recursive = union.recursively_defined(db);
+                if seen_aliases.is_empty()
+                    && !recursive.is_yes()
+                    && self.try_add_nominal_prefix(new_elements)
+                {
+                    return;
+                }
                 self.elements.reserve(new_elements.len());
                 for element in new_elements {
                     self.add_in_place_impl(*element, seen_aliases);
                 }
-                self.recursively_defined =
-                    self.recursively_defined.or(union.recursively_defined(db));
+                self.recursively_defined = self.recursively_defined.or(recursive);
                 if self.cycle_recovery && self.recursively_defined.is_yes() {
                     let literals = self.elements.iter().fold(0, |acc, elem| match elem {
                         UnionElement::IntLiterals(literals) => acc + literals.len(),
@@ -3287,6 +3332,33 @@ mod tests {
                 assert!(union.elements(db).contains(&right));
             }
         }
+    }
+
+    #[test]
+    fn extending_a_union_normalizes_members_kept_during_cycle_recovery() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let members = [
+            KnownClass::Bool,
+            KnownClass::Int,
+            KnownClass::Str,
+            KnownClass::Range,
+            KnownClass::Bytearray,
+            KnownClass::Exception,
+            KnownClass::Memoryview,
+            KnownClass::Slice,
+        ]
+        .map(|class| class.to_instance(&db, &env));
+
+        // Cycle recovery keeps both `bool` and `int`. An ordinary union must drop `bool`
+        // even when the builder can reuse the entire prefix.
+        let prefix = UnionType::from_elements_cycle_recovery(&db, &env, members);
+        assert_eq!(prefix.expect_union().elements(&db), members);
+
+        let bytes = KnownClass::Bytes.to_instance(&db, &env);
+        let extended = UnionBuilder::new(&db, &env).add(prefix).add(bytes).build();
+        let expected = [&members[1..], &[bytes]].concat();
+        assert_eq!(extended.expect_union().elements(&db), expected);
     }
 
     #[test]
