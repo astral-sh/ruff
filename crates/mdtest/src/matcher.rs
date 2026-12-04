@@ -112,9 +112,10 @@ pub fn match_file(
         (assertions, diagnostics)
     } else {
         let parsed = parsed_module(db, PythonFile::new(db, file, python_version)).load(db);
+        let tokens = parsed.tokens(db);
         let assertions = InlineFileAssertions::from_file(
             source.as_str(),
-            AssertionSource::Python(&parsed),
+            AssertionSource::Python(tokens),
             &line_index,
         );
 
@@ -122,10 +123,7 @@ pub fn match_file(
         // which the diagnostic appears. This can differ from the line containing the start of the
         // diagnostic range, for example for syntax errors inside stringized annotations.
         let diagnostics = SortedDiagnostics::new(diagnostics, &|diagnostic_range| {
-            let token_start = parsed
-                .tokens()
-                .token_range(diagnostic_range.start())
-                .start();
+            let token_start = tokens.token_range(diagnostic_range.start()).start();
             line_index.line_index(token_start)
         });
         (assertions, diagnostics)

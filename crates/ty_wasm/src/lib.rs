@@ -307,7 +307,7 @@ impl Workspace {
         )
         .load(&self.db);
 
-        Ok(format!("{:#?}", parsed.tokens()))
+        Ok(format!("{:#?}", parsed.tokens(&self.db)))
     }
 
     #[wasm_bindgen(js_name = "sourceText")]

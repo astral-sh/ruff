@@ -807,7 +807,7 @@ impl<'m> Context<'m> {
         source: &'m SourceText,
         offset: TextSize,
     ) -> Option<Context<'m>> {
-        let cursor = ContextCursor::new(parsed, source, offset);
+        let cursor = ContextCursor::new(db, parsed, source, offset);
         if cursor.is_in_comment() {
             return None;
         }
@@ -900,6 +900,8 @@ struct ContextCursor<'m> {
     /// When empty, this is just an empty range at the
     /// position of the cursor.
     range: TextRange,
+    /// All tokens in the module.
+    tokens: &'m Tokens,
     /// The tokens that appear before the cursor.
     tokens_before: &'m [Token],
     /// The covering node based on `parsed` and `range`.
@@ -939,11 +941,13 @@ impl RangeEndPosition {
 impl<'m> ContextCursor<'m> {
     /// Returns information about the context of the cursor.
     fn new(
+        db: &dyn Db,
         parsed: &'m ParsedModuleRef,
         source: &'m SourceText,
         offset: TextSize,
     ) -> ContextCursor<'m> {
-        let tokens_before = tokens_start_before(parsed.tokens(), offset);
+        let tokens = parsed.tokens(db);
+        let tokens_before = tokens_start_before(tokens, offset);
         let Some(range) = ContextCursor::find_typed_text_range(tokens_before, offset) else {
             let range = TextRange::empty(offset);
             let covering_node = covering_node(parsed.syntax().into(), range);
@@ -953,6 +957,7 @@ impl<'m> ContextCursor<'m> {
                 typed: None,
                 offset,
                 range,
+                tokens,
                 tokens_before,
                 covering_node,
             };
@@ -971,6 +976,7 @@ impl<'m> ContextCursor<'m> {
             typed: Some(text),
             offset,
             range,
+            tokens,
             tokens_before,
             covering_node,
         }
@@ -1088,8 +1094,7 @@ impl<'m> ContextCursor<'m> {
     }
 
     fn next_token_is_open_parenthesis(&self) -> bool {
-        self.parsed
-            .tokens()
+        self.tokens
             .at_offset(self.offset)
             .last()
             .is_some_and(|token| token.kind() == TokenKind::Lpar)
@@ -1196,15 +1201,13 @@ impl<'m> ContextCursor<'m> {
         parent: AnyNodeRef,
     ) -> impl Iterator<Item = &Token> {
         let right_parentheses = self
-            .parsed
-            .tokens()
+            .tokens
             .in_range(TextRange::new(range.end(), parent.end()))
             .iter()
             .filter(|token| !token.kind().is_trivia())
             .take_while(|token| token.kind() == TokenKind::Rpar);
         let left_parentheses = self
-            .parsed
-            .tokens()
+            .tokens
             .before(range.start())
             .iter()
             .rev()
@@ -1262,8 +1265,7 @@ impl<'m> ContextCursor<'m> {
         }
 
         let Some(next) = self
-            .parsed
-            .tokens()
+            .tokens
             .after(self.offset)
             .iter()
             .find(|token| !token.kind().is_trivia())
@@ -1318,8 +1320,7 @@ impl<'m> ContextCursor<'m> {
         if token.kind() == TokenKind::Newline
             || token.end() >= start
             || self
-                .parsed
-                .tokens()
+                .tokens
                 .in_range(TextRange::new(token.end(), start))
                 .iter()
                 .any(|token| !token.kind().is_trivia())
