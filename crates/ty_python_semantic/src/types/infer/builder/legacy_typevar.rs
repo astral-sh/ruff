@@ -1,26 +1,128 @@
-use crate::{
-    lint::LintMetadata,
-    reachability::is_reachable,
-    types::{
-        KnownClass, KnownInstanceType, Truthiness, Type, TypeContext, TypeVarBoundOrConstraints,
-        TypeVarKind, TypeVarVariance, TypingModule,
-        context::InferContext,
-        diagnostic::{
-            INVALID_LEGACY_TYPE_VARIABLE, INVALID_PARAMSPEC, INVALID_TYPE_VARIABLE_BOUND,
-            INVALID_TYPE_VARIABLE_CONSTRAINTS, MISMATCHED_PARAMSPEC_NAME, MISMATCHED_TYPEVAR_NAME,
-            MISMATCHED_TYPEVARTUPLE_NAME, report_mismatched_type_name,
-        },
-        infer::{TypeInferenceBuilder, builder::typevar::BoundOrConstraintsNodes},
-        typevar::{
-            TypeVarBoundOrConstraintsEvaluation, TypeVarConstraints, TypeVarDefaultEvaluation,
-            TypeVarIdentity, TypeVarInstance,
-        },
-    },
-};
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::{self as ast, PythonVersion};
 use ruff_text_size::Ranged;
 use ty_python_core::definition::{Definition, DefinitionKind};
+
+use super::TypeInferenceBuilder;
+use super::typevar::BoundOrConstraintsNodes;
+use crate::lint::LintMetadata;
+use crate::reachability::is_reachable;
+use crate::types::context::InferContext;
+use crate::types::diagnostic::{
+    INVALID_LEGACY_TYPE_VARIABLE, INVALID_PARAMSPEC, INVALID_TYPE_VARIABLE_BOUND,
+    INVALID_TYPE_VARIABLE_CONSTRAINTS, MISMATCHED_PARAMSPEC_NAME, MISMATCHED_TYPEVAR_NAME,
+    MISMATCHED_TYPEVARTUPLE_NAME, report_mismatched_type_name,
+};
+use crate::types::typevar::{
+    TypeVarBoundOrConstraintsEvaluation, TypeVarConstraints, TypeVarDefaultEvaluation,
+    TypeVarIdentity, TypeVarInstance,
+};
+use crate::types::{
+    KnownClass, KnownInstanceType, Truthiness, Type, TypeContext, TypeVarBoundOrConstraints,
+    TypeVarKind, TypeVarVariance, TypingModule,
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum LegacyTypeVarKind {
+    /// `T = TypeVar("T")`
+    TypeVar,
+    /// `P = ParamSpec("P")`
+    ParamSpec,
+    /// `Ts = TypeVarTuple("Ts")`
+    TypeVarTuple,
+}
+
+/// A legacy type variable constructor and its defining module.
+#[derive(Clone, Copy)]
+pub(super) struct LegacyTypeVarConstructor {
+    pub(super) kind: LegacyTypeVarKind,
+    module: TypingModule,
+}
+
+impl LegacyTypeVarConstructor {
+    pub(super) fn from_known_class(class: KnownClass) -> Option<Self> {
+        let (kind, module) = match class {
+            KnownClass::TypeVar => (LegacyTypeVarKind::TypeVar, TypingModule::Typing),
+            KnownClass::ExtensionsTypeVar => {
+                (LegacyTypeVarKind::TypeVar, TypingModule::TypingExtensions)
+            }
+            KnownClass::ParamSpec => (LegacyTypeVarKind::ParamSpec, TypingModule::Typing),
+            KnownClass::ExtensionsParamSpec => {
+                (LegacyTypeVarKind::ParamSpec, TypingModule::TypingExtensions)
+            }
+            KnownClass::TypeVarTuple => (LegacyTypeVarKind::TypeVarTuple, TypingModule::Typing),
+            KnownClass::ExtensionsTypeVarTuple => (
+                LegacyTypeVarKind::TypeVarTuple,
+                TypingModule::TypingExtensions,
+            ),
+            _ => return None,
+        };
+        Some(Self { kind, module })
+    }
+}
+
+impl LegacyTypeVarKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::TypeVar => "TypeVar",
+            Self::ParamSpec => "ParamSpec",
+            Self::TypeVarTuple => "TypeVarTuple",
+        }
+    }
+
+    fn keyword_added_in(self, keyword: &str) -> Option<PythonVersion> {
+        match (self, keyword) {
+            (_, "default") => Some(PythonVersion::PY313),
+            (Self::TypeVarTuple, "bound" | "covariant" | "contravariant" | "infer_variance") => {
+                Some(PythonVersion::PY315)
+            }
+            (_, "infer_variance") => Some(PythonVersion::PY312),
+            _ => None,
+        }
+    }
+
+    fn invalid_lint(self) -> &'static LintMetadata {
+        match self {
+            Self::ParamSpec => &INVALID_PARAMSPEC,
+            Self::TypeVar | Self::TypeVarTuple => &INVALID_LEGACY_TYPE_VARIABLE,
+        }
+    }
+
+    pub(super) fn report_invalid_assignment(
+        self,
+        context: &InferContext<'_, '_>,
+        node: impl Ranged,
+    ) {
+        if let Some(builder) = context.report_lint(self.invalid_lint(), node) {
+            builder.into_diagnostic(format_args!(
+                "A `{}` definition must be a simple variable assignment",
+                self.name()
+            ));
+        }
+    }
+
+    // Even for typing_extensions, recover with an ordinary instance of the typing class.
+    fn fallback<'db>(self, context: &InferContext<'db, '_>) -> Type<'db> {
+        let class = match self {
+            Self::TypeVar => KnownClass::TypeVar,
+            Self::ParamSpec => KnownClass::ParamSpec,
+            Self::TypeVarTuple => KnownClass::TypeVarTuple,
+        };
+        class.to_instance(context.db(), context.program_environment())
+    }
+
+    fn error<'db>(
+        self,
+        context: &InferContext<'db, '_>,
+        message: impl std::fmt::Display,
+        node: impl Ranged,
+    ) -> Type<'db> {
+        if let Some(builder) = context.report_lint(self.invalid_lint(), node) {
+            builder.into_diagnostic(message);
+        }
+        self.fallback(context)
+    }
+}
 
 impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     pub(super) fn infer_legacy_typevar(
@@ -33,10 +135,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let env = self.program_environment();
         let db = self.db();
         let arguments = &call_expr.arguments;
-        let assume_all_features =
-            self.in_stub() || constructor.module() == TypingModule::TypingExtensions;
-        let name = constructor.name();
-        let is_typevar = matches!(constructor, LegacyTypeVarConstructor::TypeVar(_));
+        let LegacyTypeVarConstructor { kind, module } = constructor;
+        let assume_all_features = self.in_stub() || module == TypingModule::TypingExtensions;
+        let name = kind.name();
+        let is_typevar = matches!(kind, LegacyTypeVarKind::TypeVar);
 
         let mut has_bound = false;
         let mut default = None;
@@ -46,7 +148,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let mut name_argument = None;
 
         if !is_typevar && arguments.args.len() > 1 {
-            return constructor.error(
+            return kind.error(
                 &self.context,
                 format_args!("`{name}` can only have one positional argument"),
                 call_expr,
@@ -54,7 +156,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         if let Some(starred) = arguments.args.iter().find(|arg| arg.is_starred_expr()) {
-            return constructor.error(
+            return kind.error(
                 &self.context,
                 format_args!("Starred arguments are not supported in `{name}` creation"),
                 starred,
@@ -63,7 +165,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         for kwarg in &arguments.keywords {
             let Some(identifier) = kwarg.arg.as_ref() else {
-                return constructor.error(
+                return kind.error(
                     &self.context,
                     format_args!("Starred arguments are not supported in `{name}` creation"),
                     kwarg,
@@ -71,18 +173,20 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             };
             let keyword = identifier.id().as_str();
             if !assume_all_features
-                && let Some(version) = constructor.keyword_added_in(keyword)
+                && let Some(version) = kind.keyword_added_in(keyword)
                 && env.python_version(db) < version
             {
-                let fallback = constructor.error(
+                let fallback = kind.error(
                     &self.context,
                     format_args!(
                         "The `{keyword}` parameter of `typing.{name}` was added in Python {version}"
                     ),
                     kwarg,
                 );
-                // We can still infer variance and defaults on older targets. A TypeVarTuple
-                // bound is unsupported even on newer targets, so report only the version error.
+                // For variance and defaults, the call will fail at runtime, but the user's
+                // intent is plain, so we may as well respect it and continue inference.
+                // We don't support `TypeVarTuple` bounds even on newer targets, so in that
+                // case we return here to report only the version error.
                 if keyword == "bound" {
                     return fallback;
                 }
@@ -93,19 +197,21 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 "contravariant" => &mut contravariant,
                 "infer_variance" => &mut infer_variance,
                 "name" => {
+                    // A duplicate keyword argument is a syntax error, so we don't have to
+                    // check `name_argument.is_some()` here.
                     if !arguments.args.is_empty() {
-                        let message = match constructor {
-                            LegacyTypeVarConstructor::TypeVar(_) => {
+                        let message = match kind {
+                            LegacyTypeVarKind::TypeVar => {
                                 "The `name` parameter of `TypeVar` can only be provided once."
                             }
-                            LegacyTypeVarConstructor::ParamSpec(_) => {
+                            LegacyTypeVarKind::ParamSpec => {
                                 "The `name` parameter of `ParamSpec` can only be provided once"
                             }
-                            LegacyTypeVarConstructor::TypeVarTuple(_) => {
+                            LegacyTypeVarKind::TypeVarTuple => {
                                 "The `name` parameter of `TypeVarTuple` can only be provided once"
                             }
                         };
-                        return constructor.error(&self.context, message, kwarg);
+                        return kind.error(&self.context, message, kwarg);
                     }
                     let ty = self.infer_expression(&kwarg.value, TypeContext::default());
                     name_argument = Some((&kwarg.value, ty));
@@ -113,7 +219,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
                 "bound" => {
                     if !is_typevar {
-                        return constructor.error(
+                        return kind.error(
                             &self.context,
                             format_args!("The `bound` argument for `{name}` is not supported"),
                             call_expr,
@@ -128,7 +234,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
                 _ => {
                     // Keep inferring the type variable to avoid cascading errors.
-                    constructor.error(
+                    kind.error(
                         &self.context,
                         format_args!("Unknown keyword argument `{keyword}` in `{name}` creation"),
                         kwarg,
@@ -146,7 +252,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 Truthiness::AlwaysFalse => {}
                 Truthiness::Uninhabited => return Type::Never,
                 Truthiness::Ambiguous => {
-                    return constructor.error(
+                    return kind.error(
                         &self.context,
                         format_args!("The `{keyword}` parameter of `{name}` cannot have an ambiguous truthiness"),
                         &kwarg.value,
@@ -157,14 +263,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let variance = match (covariant, contravariant, infer_variance) {
             (true, true, _) => {
-                return constructor.error(
+                return kind.error(
                     &self.context,
                     format_args!("A `{name}` cannot be both covariant and contravariant"),
                     call_expr,
                 );
             }
             (true, false, true) | (false, true, true) => {
-                return constructor.error(
+                return kind.error(
                     &self.context,
                     format_args!("A `{name}` cannot specify variance when `infer_variance=True`"),
                     call_expr,
@@ -181,7 +287,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 .find_positional(0)
                 .map(|arg| (arg, self.infer_expression(arg, TypeContext::default())))
         }) else {
-            return constructor.error(
+            return kind.error(
                 &self.context,
                 format_args!("The `name` parameter of `{name}` is required."),
                 call_expr,
@@ -194,7 +300,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if name_param.is_none()
             && !name_param_ty.is_assignable_to(db, env, KnownClass::Str.to_instance(db, env))
         {
-            return constructor.error(
+            return kind.error(
                 &self.context,
                 format_args!("The first argument to `{name}` must be a string"),
                 call_expr,
@@ -202,18 +308,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         let ast::Expr::Name(target_name) = target else {
-            constructor.report_invalid_assignment(&self.context, target);
-            return constructor.fallback(&self.context);
+            kind.report_invalid_assignment(&self.context, target);
+            return kind.fallback(&self.context);
         };
 
-        let (kind, mismatch_lint) = match constructor {
-            LegacyTypeVarConstructor::TypeVar(_) => {
-                (TypeVarKind::LegacyTypeVar, &MISMATCHED_TYPEVAR_NAME)
-            }
-            LegacyTypeVarConstructor::ParamSpec(_) => {
+        let (typevar_kind, mismatch_lint) = match kind {
+            LegacyTypeVarKind::TypeVar => (TypeVarKind::LegacyTypeVar, &MISMATCHED_TYPEVAR_NAME),
+            LegacyTypeVarKind::ParamSpec => {
                 (TypeVarKind::LegacyParamSpec, &MISMATCHED_PARAMSPEC_NAME)
             }
-            LegacyTypeVarConstructor::TypeVarTuple(_) => (
+            LegacyTypeVarKind::TypeVarTuple => (
                 TypeVarKind::LegacyTypeVarTuple,
                 &MISMATCHED_TYPEVARTUPLE_NAME,
             ),
@@ -239,7 +343,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 (false, []) => None,
                 (true, []) => Some(TypeVarBoundOrConstraintsEvaluation::LazyUpperBound),
                 (true, _) => {
-                    return constructor.error(
+                    return kind.error(
                         &self.context,
                         "A `TypeVar` cannot have both a bound and constraints",
                         call_expr,
@@ -252,7 +356,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     {
                         builder.into_diagnostic("A `TypeVar` cannot have exactly one constraint");
                     }
-                    return constructor.fallback(&self.context);
+                    return kind.fallback(&self.context);
                 }
                 (false, _) => Some(TypeVarBoundOrConstraintsEvaluation::LazyConstraints),
             }
@@ -264,7 +368,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.deferred.insert(definition);
         }
 
-        let identity = TypeVarIdentity::new(db, &target_name.id, Some(definition), kind);
+        let identity = TypeVarIdentity::new(db, &target_name.id, Some(definition), typevar_kind);
         Type::KnownInstance(KnownInstanceType::TypeVar(TypeVarInstance::new(
             db,
             identity,
@@ -278,7 +382,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         &mut self,
         target: &ast::Expr,
         arguments: &'ast ast::Arguments,
-        constructor: Option<LegacyTypeVarConstructor>,
+        kind: LegacyTypeVarKind,
     ) {
         let db = self.db();
         let env = self.program_environment();
@@ -318,19 +422,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let Some(default) = arguments.find_keyword("default") else {
             return;
         };
-        match constructor {
-            Some(LegacyTypeVarConstructor::TypeVarTuple(_)) => {
+        match kind {
+            LegacyTypeVarKind::TypeVarTuple => {
                 self.infer_typevartuple_default(&default.value, None);
             }
-            Some(LegacyTypeVarConstructor::ParamSpec(_)) => {
+            LegacyTypeVarKind::ParamSpec => {
                 // The outer-scope check in `infer_paramspec_default` only applies to PEP 695
                 // type parameter scopes. Legacy defaults are checked by `check_legacy_typevar_defaults`
                 // (for functions) and `report_invalid_typevar_default_reference` (for classes).
                 self.infer_paramspec_default(&default.value, None);
             }
-            // Deferred inference resolves the callee again. If we can't identify it here,
-            // still infer the default as an ordinary type expression.
-            Some(LegacyTypeVarConstructor::TypeVar(_)) | None => {
+            LegacyTypeVarKind::TypeVar => {
                 let default_ty = self.infer_type_expression(&default.value);
                 let bound_or_constraints_node = arguments
                     .find_keyword("bound")
@@ -430,97 +532,5 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     .message("Previously defined here"),
             );
         }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum LegacyTypeVarConstructor {
-    TypeVar(TypingModule),
-    ParamSpec(TypingModule),
-    TypeVarTuple(TypingModule),
-}
-
-impl LegacyTypeVarConstructor {
-    pub(super) fn from_known_class(class: KnownClass) -> Option<Self> {
-        match class {
-            KnownClass::TypeVar => Some(Self::TypeVar(TypingModule::Typing)),
-            KnownClass::ExtensionsTypeVar => Some(Self::TypeVar(TypingModule::TypingExtensions)),
-            KnownClass::ParamSpec => Some(Self::ParamSpec(TypingModule::Typing)),
-            KnownClass::ExtensionsParamSpec => {
-                Some(Self::ParamSpec(TypingModule::TypingExtensions))
-            }
-            KnownClass::TypeVarTuple => Some(Self::TypeVarTuple(TypingModule::Typing)),
-            KnownClass::ExtensionsTypeVarTuple => {
-                Some(Self::TypeVarTuple(TypingModule::TypingExtensions))
-            }
-            _ => None,
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::TypeVar(_) => "TypeVar",
-            Self::ParamSpec(_) => "ParamSpec",
-            Self::TypeVarTuple(_) => "TypeVarTuple",
-        }
-    }
-
-    fn module(self) -> TypingModule {
-        match self {
-            Self::TypeVar(module) | Self::ParamSpec(module) | Self::TypeVarTuple(module) => module,
-        }
-    }
-
-    fn keyword_added_in(self, keyword: &str) -> Option<PythonVersion> {
-        match (self, keyword) {
-            (_, "default") => Some(PythonVersion::PY313),
-            (Self::TypeVarTuple(_), "bound" | "covariant" | "contravariant" | "infer_variance") => {
-                Some(PythonVersion::PY315)
-            }
-            (_, "infer_variance") => Some(PythonVersion::PY312),
-            _ => None,
-        }
-    }
-
-    fn invalid_lint(self) -> &'static LintMetadata {
-        match self {
-            Self::ParamSpec(_) => &INVALID_PARAMSPEC,
-            Self::TypeVar(_) | Self::TypeVarTuple(_) => &INVALID_LEGACY_TYPE_VARIABLE,
-        }
-    }
-
-    pub(super) fn report_invalid_assignment(
-        self,
-        context: &InferContext<'_, '_>,
-        node: impl Ranged,
-    ) {
-        if let Some(builder) = context.report_lint(self.invalid_lint(), node) {
-            builder.into_diagnostic(format_args!(
-                "A `{}` definition must be a simple variable assignment",
-                self.name()
-            ));
-        }
-    }
-
-    // Even for typing_extensions, recover with an ordinary instance of the typing class.
-    fn fallback<'db>(self, context: &InferContext<'db, '_>) -> Type<'db> {
-        let class = match self {
-            Self::TypeVar(_) => KnownClass::TypeVar,
-            Self::ParamSpec(_) => KnownClass::ParamSpec,
-            Self::TypeVarTuple(_) => KnownClass::TypeVarTuple,
-        };
-        class.to_instance(context.db(), context.program_environment())
-    }
-
-    fn error<'db>(
-        self,
-        context: &InferContext<'db, '_>,
-        message: impl std::fmt::Display,
-        node: impl Ranged,
-    ) -> Type<'db> {
-        if let Some(builder) = context.report_lint(self.invalid_lint(), node) {
-            builder.into_diagnostic(message);
-        }
-        self.fallback(context)
     }
 }

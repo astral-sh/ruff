@@ -107,7 +107,7 @@ use crate::types::infer::builder::binary_expressions::{
     BinaryInferenceState, has_in_place_operator,
 };
 use crate::types::infer::builder::expression_map::ExpressionMap;
-use crate::types::infer::builder::legacy_typevar::LegacyTypeVarConstructor;
+use crate::types::infer::builder::legacy_typevar::{LegacyTypeVarConstructor, LegacyTypeVarKind};
 use crate::types::infer::builder::named_tuple::NamedTupleKind;
 use crate::types::infer::builder::paramspec_validation::validate_paramspec_components;
 use crate::types::infer::{
@@ -4194,11 +4194,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         }
 
-        self.infer_legacy_typevar_deferred(
-            target,
-            arguments,
-            known_class.and_then(LegacyTypeVarConstructor::from_known_class),
-        );
+        // Deferred inference resolves the callee again. If we can't identify it here,
+        // infer the default as an ordinary type expression, as we do for `TypeVar`.
+        let kind = known_class
+            .and_then(LegacyTypeVarConstructor::from_known_class)
+            .map_or(LegacyTypeVarKind::TypeVar, |constructor| constructor.kind);
+        self.infer_legacy_typevar_deferred(target, arguments, kind);
     }
 
     // Infer the deferred base type of a NewType.
@@ -10534,7 +10535,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     if let Some(constructor) =
                         LegacyTypeVarConstructor::from_known_class(class) =>
                 {
-                    constructor.report_invalid_assignment(&self.context, call_expression);
+                    constructor
+                        .kind
+                        .report_invalid_assignment(&self.context, call_expression);
                 }
                 Some(KnownClass::NewType) => {
                     if let Some(builder) =
