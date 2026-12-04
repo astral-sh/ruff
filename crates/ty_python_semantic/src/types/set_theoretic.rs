@@ -968,21 +968,6 @@ impl<'db> NegativeIntersectionElements<'db> {
         }
     }
 
-    /// Take a nonempty prefix for checking whether we can reuse these exclusions.
-    fn prefix(&self, len: usize) -> Self {
-        debug_assert!(len > 0 && len < self.len());
-        // In a chain of exclusions, clearing the lowest set bit of the length
-        // usually removes exactly the last chunk. The first chunk can have any
-        // size, so the requested prefix can also end in the middle of a chunk.
-        if let Self::Shared(chunks) = self
-            && let Some((last, rest)) = chunks.split_last()
-            && self.len() - last.len() == len
-        {
-            return Self::Shared(rest.to_vec());
-        }
-        Self::Multiple(Arc::new(self.iter().take(len).copied().collect()))
-    }
-
     pub(crate) fn contains(&self, ty: &Type<'db>) -> bool {
         match self {
             Self::Empty => false,
@@ -1205,6 +1190,30 @@ pub(crate) fn walk_intersection_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 
 #[salsa::tracked]
 impl<'db> IntersectionType<'db> {
+    /// Reuse all but the last chunk of an intersection built by successive exclusions.
+    /// Splitting a flat set would copy and intern prefixes that may never be used again.
+    fn shared_prefix(self, db: &'db dyn Db) -> Option<Self> {
+        let NegativeIntersectionElements::Shared(chunks) = self.negative(db) else {
+            return None;
+        };
+        let (_, prefix) = chunks.split_last()?;
+        let negative = match prefix {
+            [] => return None,
+            [first] => NegativeIntersectionElements::Multiple(Arc::clone(first)),
+            _ => NegativeIntersectionElements::Shared(prefix.to_vec()),
+        };
+        let prefix = Self::new(db, self.positive(db).clone(), negative);
+
+        // Interning can return the same elements with different chunk boundaries.
+        // Require fewer chunks at each step to keep recursion logarithmic.
+        if let NegativeIntersectionElements::Shared(other) = prefix.negative(db)
+            && other.len() >= chunks.len()
+        {
+            return None;
+        }
+        Some(prefix)
+    }
+
     /// Returns whether a direct positive or negative element is a type alias.
     pub(crate) fn has_aliases(self, db: &'db dyn Db) -> bool {
         self.positive(db)
