@@ -1884,6 +1884,42 @@ mod tests {
     }
 
     #[test]
+    fn hover_recursive_decorator() {
+        // Hovering in the body before checking the file can make decorator inference
+        // the head of the cycle. In either order, hovering over `f` and the lambda
+        // returned by its decorator should agree. See https://github.com/astral-sh/ty/issues/5228.
+        for (lambda, expected) in [
+            ("lambda: f", "() -> Divergent"),
+            ("lambda n: [f(0), [f(0)]] if n else 0", "(n) -> Divergent"),
+        ] {
+            let source = format!(
+                "
+                @lambda _: {lambda}
+                def f(x: int):
+                    return <CURSOR>f
+                "
+            );
+            for check_first in [false, true] {
+                let test = cursor_test(&source);
+                if check_first {
+                    assert!(
+                        ty_python_semantic::Db::check_file(&test.db, test.cursor.file).is_empty()
+                    );
+                }
+                let hover_at = |offset| {
+                    hover(&test.db, test.program_file(test.cursor.file), offset)
+                        .unwrap()
+                        .display(&test.db, MarkupKind::PlainText)
+                        .to_string()
+                };
+                assert_eq!(hover_at(test.cursor.offset), expected);
+                let lambda_offset = test.cursor.source.find(lambda).unwrap();
+                assert_eq!(hover_at(lambda_offset.try_into().unwrap()), expected);
+            }
+        }
+    }
+
+    #[test]
     fn hover_non_callable_decorated_function_shows_docstring() {
         let test = cursor_test(
             r#"
