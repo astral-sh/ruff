@@ -1115,6 +1115,23 @@ fn benchmark_many_protocol_members_mismatch(criterion: &mut Criterion) {
     });
 }
 
+/// Each call copies the same schema and overrides a different field. Interning a new
+/// schema for each override retains a quadratic number of fields.
+fn benchmark_typed_dict_copy_with_overrides(criterion: &mut Criterion) {
+    const FIELDS: usize = 256;
+
+    let mut code =
+        "from typing import TypedDict\n\nclass Row(TypedDict, total=False):\n".to_string();
+    for i in 0..FIELDS {
+        writeln!(code, "    field{i}: int").ok();
+    }
+    code.push_str("\ndef variants(row: Row):\n");
+    for i in 0..FIELDS {
+        writeln!(code, "    yield Row(row, field{i}=1)").ok();
+    }
+    benchmark_micro_case(criterion, "ty_micro[typed_dict_copy_with_overrides]", &code);
+}
+
 /// Literal-key groups should skip generic default inference for unrelated keys.
 fn benchmark_typed_dict_get_many_groups(criterion: &mut Criterion) {
     let mut code =
@@ -3411,6 +3428,7 @@ criterion_group!(
     benchmark_string_literal_union_comparison,
     benchmark_many_enum_members_2,
     benchmark_many_protocol_members_mismatch,
+    benchmark_typed_dict_copy_with_overrides,
     benchmark_typed_dict_get_many_groups,
     benchmark_inherited_recursive_protocol,
     benchmark_nested_generic_constructor_arguments,
