@@ -13,8 +13,8 @@ use ty_python_core::predicate::{
 use crate::place::{DefinedPlace, Place};
 use crate::types::callable::CallableTypeKind;
 use crate::types::equality::{
-    ComparisonSoundnessPolicy, enum_has_distinct_member_equality, evaluate_type_equality,
-    is_same_enum_domain,
+    ComparisonSoundnessPolicy, enum_has_distinct_member_equality, is_same_enum_domain,
+    narrow_after_failed_equality,
 };
 use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::signatures::CallableSignature;
@@ -927,50 +927,25 @@ fn pattern_fallthrough_type<'db>(
 ) -> Type<'db> {
     if let PatternPredicateKind::Value(value) = kind {
         let value_ty = infer_same_file_expression_type(db, *value, TypeContext::default());
+        let policy =
+            ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(value.file(db)));
+
         // A subject confined to the same enum cannot contain cross-type values that compare equal
         // to the pattern, so direct subtraction avoids repeated equality evaluation in large enum
         // matches. This includes narrowed intersections containing `Self` or another type variable
         // whose upper bound is that enum.
         if let Some(enum_literal) = value_ty.as_enum_literal()
             && is_same_enum_pattern_domain(db, env, subject_ty, enum_literal)
-            && equality_truthiness(
-                db,
-                env,
-                value_ty,
-                value_ty,
-                ComparisonSoundnessPolicy::from_analysis_settings(
-                    db.analysis_settings(value.file(db)),
-                ),
-            ) == Truthiness::AlwaysTrue
+            && equality_truthiness(db, env, value_ty, value_ty, policy) == Truthiness::AlwaysTrue
         {
             return IntersectionBuilder::new(db, env)
                 .add_positive(subject_ty)
                 .add_negative(value_ty)
                 .build();
         }
-        if let Some(constraint) = evaluate_type_equality(
-            db,
-            env,
-            subject_ty,
-            value_ty,
-            false,
-            ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(value.file(db))),
-        ) {
-            // Reuse the intersection before distribution when a literal is removed.
-            // A tuple pattern can try every alternative against every subject. Caching
-            // even the misses would retain a separate pair for each combination.
-            if let Type::LiteralValue(literal) = value_ty.resolve_type_alias(db)
-                && literal.is_concrete_builtin()
-                && let subject @ Type::Union(union) = subject_ty.resolve_type_alias(db)
-                && let Type::Intersection(exclusions) = constraint
-                && union.is_wide_literal_union_narrowed_by(db, exclusions)
-            {
-                return IntersectionType::from_two_elements(db, env, subject, constraint);
-            }
-            return IntersectionBuilder::new(db, env)
-                .add_positive(subject_ty)
-                .add_positive(constraint)
-                .build();
+        if let Some(remaining) = narrow_after_failed_equality(db, env, subject_ty, value_ty, policy)
+        {
+            return remaining;
         }
     }
 

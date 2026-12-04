@@ -3491,6 +3491,15 @@ impl<'db> Type<'db> {
         self.as_bool_literal().is_some()
     }
 
+    /// Whether this type is a concrete built-in literal or `bool`, whose only values
+    /// are `Literal[True]` and `Literal[False]`. This does not expand aliases.
+    fn is_builtin_literal_or_bool(self, db: &'db dyn Db) -> bool {
+        match self {
+            Type::LiteralValue(literal) => literal.is_concrete_builtin(),
+            _ => self.is_bool(db),
+        }
+    }
+
     pub(crate) fn as_enum_literal(self) -> Option<EnumLiteralType<'db>> {
         match self {
             Type::LiteralValue(literal) => literal.as_enum(),
