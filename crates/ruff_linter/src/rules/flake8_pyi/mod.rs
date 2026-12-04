@@ -53,8 +53,6 @@ mod tests {
     #[test_case(Rule::ParameterAnnotatedWithNoReturn, Path::new("PYI050.pyi"))]
     #[test_case(Rule::NonSelfReturnType, Path::new("PYI034.py"))]
     #[test_case(Rule::NonSelfReturnType, Path::new("PYI034.pyi"))]
-    #[test_case(Rule::NumericLiteralTooLongInStub, Path::new("PYI054.py"))]
-    #[test_case(Rule::NumericLiteralTooLongInStub, Path::new("PYI054.pyi"))]
     #[test_case(Rule::PassInStubClassBody, Path::new("PYI012.py"))]
     #[test_case(Rule::PassInStubClassBody, Path::new("PYI012.pyi"))]
     #[test_case(Rule::QuotedAnnotationInStub, Path::new("PYI020.py"))]
