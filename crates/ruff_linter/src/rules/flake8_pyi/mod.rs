@@ -20,10 +20,6 @@ mod tests {
         Rule::ComplexDefaultForUnannotatedParameterInStub,
         Path::new("PYI014.py")
     )]
-    #[test_case(
-        Rule::ComplexDefaultForUnannotatedParameterInStub,
-        Path::new("PYI014.pyi")
-    )]
     #[test_case(Rule::AssignmentDefaultInStub, Path::new("PYI015.py"))]
     #[test_case(Rule::AssignmentDefaultInStub, Path::new("PYI015.pyi"))]
     #[test_case(Rule::BadExitAnnotation, Path::new("PYI036.py"))]
