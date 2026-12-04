@@ -121,6 +121,7 @@ fn run_test(
                 PreviewMode::Disabled => "stable",
                 PreviewMode::Enabled => "preview",
             }),
+            qualifiers: run_both.then_some(&["stable", "preview"]),
             ..RunOptions::default()
         };
 
