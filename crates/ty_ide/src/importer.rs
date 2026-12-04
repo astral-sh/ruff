@@ -602,8 +602,8 @@ def func():
 
         __version__ = "0.1.0"
         __all__ = ["func"]
-        import itertools
 
+        import itertools
         import functools
 
         @functools.cache

@@ -131,6 +131,7 @@ impl<'a> Insertion<'a> {
     /// module docstring and after any `from __future__` imports, but before all other imports.
     /// This is used when the insertion is anchored on a `from __future__` import, which is itself
     /// followed by those declarations in a compliant module.
+    #[must_use]
     pub fn after_dunders(mut self, body: &[Stmt], contents: &str) -> Self {
         // An inline insertion (e.g. after a semicolon) must stay on its own line.
         if matches!(self.placement, Placement::OwnLine) {
@@ -406,6 +407,7 @@ fn is_dunder_declaration(stmt: &Stmt) -> bool {
 /// after the module docstring and before any imports.
 fn skip_dunder_declarations(body: &[Stmt], contents: &str, location: TextSize) -> TextSize {
     let mut location = location;
+    let mut found = false;
     for stmt in body {
         if stmt.start() < location {
             continue;
@@ -414,7 +416,23 @@ fn skip_dunder_declarations(body: &[Stmt], contents: &str, location: TextSize) -
             break;
         }
         location = contents.full_line_end(stmt.end());
+        found = true;
     }
+
+    if found {
+        // Consume the blank lines that separate the dunder block from the imports that
+        // follow it, so the new import joins that block instead of splitting it.
+        for line in
+            UniversalNewlineIterator::with_offset(&contents[location.to_usize()..], location)
+        {
+            if line.trim_whitespace().is_empty() {
+                location = line.full_end();
+            } else {
+                break;
+            }
+        }
+    }
+
     location
 }
 
@@ -453,19 +471,32 @@ mod tests {
 
     use super::Insertion;
 
+    fn insert(contents: &str) -> Result<Insertion<'_>> {
+        let parsed = parse_module(contents)?;
+        let stylist = Stylist::from_tokens(parsed.tokens(), contents);
+        Ok(Insertion::start_of_file(
+            parsed.suite(),
+            contents,
+            &stylist,
+            None,
+        ))
+    }
+
+    fn insert_text(contents: &str, content: &str) -> Result<String> {
+        let insertion = insert(contents)?;
+        let at = insertion.location.to_usize();
+        Ok(format!(
+            "{}{}{}{}{}",
+            &contents[..at],
+            insertion.prefix,
+            content,
+            insertion.suffix,
+            &contents[at..]
+        ))
+    }
+
     #[test]
     fn start_of_file() -> Result<()> {
-        fn insert(contents: &str) -> Result<Insertion<'_>> {
-            let parsed = parse_module(contents)?;
-            let stylist = Stylist::from_tokens(parsed.tokens(), contents);
-            Ok(Insertion::start_of_file(
-                parsed.suite(),
-                contents,
-                &stylist,
-                None,
-            ))
-        }
-
         let contents = "";
         assert_eq!(
             insert(contents)?,
@@ -617,19 +648,6 @@ import datetime as dt
 
         // Module-level dunder declarations are inserted after, not before, because
         // PEP 8 places them between the module docstring and the imports.
-        fn insert_text(contents: &str, content: &str) -> Result<String> {
-            let insertion = insert(contents)?;
-            let at = insertion.location.to_usize();
-            Ok(format!(
-                "{}{}{}{}{}",
-                &contents[..at],
-                insertion.prefix,
-                content,
-                insertion.suffix,
-                &contents[at..]
-            ))
-        }
-
         let contents = r#"
 """Hello, world!"""
 
@@ -646,8 +664,8 @@ import os
 
 __version__ = "0.1.0"
 __all__ = ["foo"]
-import itertools
 
+import itertools
 import os
 "#
             .trim_start()
@@ -664,8 +682,8 @@ x = 1
             insert_text(contents, "import os")?,
             r#"
 __all__ = ["foo"]
-import os
 
+import os
 x = 1
 "#
             .trim_start()
@@ -700,6 +718,48 @@ __version__ = "0.1.0"
 import sys
 LIMIT = 3
 
+import os
+"#
+            .trim_start()
+        );
+
+        // Comments and multi-line declarations are part of the dunder block.
+        let contents = r#"
+__version__ = "0.1.0"
+# Public API.
+__all__ = [
+    "foo",
+]
+
+import os
+"#
+        .trim_start();
+        assert_eq!(
+            insert_text(contents, "import sys")?,
+            r#"
+__version__ = "0.1.0"
+# Public API.
+__all__ = [
+    "foo",
+]
+
+import sys
+import os
+"#
+            .trim_start()
+        );
+
+        // Without a blank line after the dunder block, the import follows directly.
+        let contents = r#"
+__all__ = ["foo"]
+import os
+"#
+        .trim_start();
+        assert_eq!(
+            insert_text(contents, "import sys")?,
+            r#"
+__all__ = ["foo"]
+import sys
 import os
 "#
             .trim_start()
@@ -781,8 +841,8 @@ from __future__ import annotations
 
 __version__ = "0.1.0"
 __all__ = ["foo"]
-import os
 
+import os
 x = 1
 "#
             .trim_start()

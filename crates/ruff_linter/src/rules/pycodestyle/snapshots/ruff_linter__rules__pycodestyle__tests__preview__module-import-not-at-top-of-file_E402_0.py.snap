@@ -10,9 +10,9 @@ E402 [*] Module level import not at top of file
    | ^^^^^^^^
 help: Move module level imports to top of file
    |
-1  | """Top-level docstring."""
-2  + import h
-3  |
+5  |
+6  + import h
+7  | import a
 --------------------------------------------------------------------------------
 35 |
    - import h
