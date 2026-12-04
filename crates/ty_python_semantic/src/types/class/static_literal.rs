@@ -321,13 +321,8 @@ impl<'db> StaticClassLiteral<'db> {
 
     /// Returns `true` if any class in this class's MRO (excluding `object`) defines an ordering
     /// method (`__lt__`, `__le__`, `__gt__`, `__ge__`). Used by `@total_ordering` validation.
-    pub(crate) fn has_ordering_method_in_mro(
-        self,
-        db: &'db dyn Db,
-        specialization: Option<Specialization<'db>>,
-    ) -> bool {
-        self.total_ordering_root_method(db, specialization)
-            .is_some()
+    pub(crate) fn has_ordering_method_in_mro(self, db: &'db dyn Db) -> bool {
+        self.total_ordering_root_method(db, None).is_some()
     }
 
     /// Returns the type of the ordering method used by `@total_ordering`, if any.
@@ -1030,16 +1025,10 @@ impl<'db> StaticClassLiteral<'db> {
     }
 
     /// Return `true` if `other` is present in this class's MRO.
-    pub(super) fn is_subclass_of(
-        self,
-        db: &'db dyn Db,
-        specialization: Option<Specialization<'db>>,
-        other: ClassType<'db>,
-    ) -> bool {
+    pub(super) fn is_subclass_of(self, db: &'db dyn Db, other: ClassType<'db>) -> bool {
         // `is_subclass_of` is checking the subtype relation, in which gradual types do not
         // participate, so we should not return `True` if we find `Any/Unknown` in the MRO.
-        self.iter_mro(db, specialization)
-            .contains(&ClassBase::Class(other))
+        self.iter_mro(db, None).contains(&ClassBase::Class(other))
     }
 
     /// Return whether this class defines its own non-default `__getattribute__`.
@@ -2004,7 +1993,6 @@ impl<'db> StaticClassLiteral<'db> {
                         .ignore_possibly_undefined()
                         .is_some()
                 })
-            && self.has_ordering_method_in_mro(db, specialization)
             && let Some(root_method_ty) = self.total_ordering_root_method(db, specialization)
             && let Some(callables) = root_method_ty.try_upcast_to_callable(db, env)
         {

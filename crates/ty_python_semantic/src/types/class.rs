@@ -1147,11 +1147,10 @@ impl<'db> ClassLiteral<'db> {
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        specialization: Option<Specialization<'db>>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
         match self {
-            Self::Static(class) => class.instance_member(db, env, specialization, name),
+            Self::Static(class) => class.instance_member(db, env, None, name),
             Self::Dynamic(class) => class.instance_member(db, env, name),
             Self::DynamicNamedTuple(namedtuple) => namedtuple.instance_member(db, env, name),
             Self::DynamicTypedDict(_) => PlaceAndQualifiers::default(),
@@ -2195,26 +2194,15 @@ impl<'db> ClassType<'db> {
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
         match self {
-            Self::NonGeneric(ClassLiteral::Dynamic(class)) => class.instance_member(db, env, name),
-            Self::NonGeneric(ClassLiteral::DynamicNamedTuple(namedtuple)) => {
-                namedtuple.instance_member(db, env, name)
-            }
-            Self::NonGeneric(ClassLiteral::DynamicTypedDict(_)) => PlaceAndQualifiers::default(),
-            Self::NonGeneric(ClassLiteral::DynamicEnum(enum_lit)) => {
-                enum_lit.instance_member(db, env, name)
-            }
-            Self::NonGeneric(ClassLiteral::Static(class)) => {
-                class.instance_member(db, env, None, name)
-            }
-            Self::Generic(generic) => {
-                let class_literal = generic.origin(db);
-                let specialization = Some(generic.specialization(db));
-
+            Self::NonGeneric(class) => class.instance_member(db, env, name),
+            Self::Generic(alias) => {
                 // MRO lookup already specializes each member in the class that defines it.
                 // Applying the receiver's specialization again would also substitute type
                 // variables inside the replacement types. For example, applying `T -> list[T]`
                 // twice changes an attribute's type from `list[T]` to `list[list[T]]`.
-                class_literal.instance_member(db, env, specialization, name)
+                alias
+                    .origin(db)
+                    .instance_member(db, env, Some(alias.specialization(db)), name)
             }
         }
     }

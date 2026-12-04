@@ -1192,7 +1192,7 @@ impl KnownClass {
         other: ClassType<'db>,
     ) -> bool {
         self.lookup_class_literal(db, env)
-            .is_ok_and(|class| class.is_some_and(|class| class.is_subclass_of(db, None, other)))
+            .is_ok_and(|class| class.is_some_and(|class| class.is_subclass_of(db, other)))
     }
 
     pub(crate) fn when_subclass_of<'db, 'c>(
