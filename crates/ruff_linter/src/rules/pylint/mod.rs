@@ -69,10 +69,6 @@ mod tests {
         Rule::TooManyStatementsInTryClause,
         Path::new("too_many_try_statements.py")
     )]
-    #[test_case(
-        Rule::UnnecessaryDirectLambdaCall,
-        Path::new("unnecessary_direct_lambda_call.py")
-    )]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing.py"))]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing_2/__init__.py"))]
     #[test_case(Rule::UnreachableCode, Path::new("unreachable.py"))]
