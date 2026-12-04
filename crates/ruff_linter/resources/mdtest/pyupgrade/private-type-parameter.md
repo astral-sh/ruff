@@ -557,3 +557,56 @@ help: Rename type parameter to remove leading underscores
 ```
 
 <!-- fmt:on -->
+
+## Escaped quoted references
+
+Renaming the type parameter also updates quoted references whose private name uses an escape sequence.
+
+<!-- fmt:off -->
+
+```py
+from typing import cast, Literal
+
+
+# snapshot: private-type-parameter
+class C[_T]:
+    v1 = cast(_T, ...)
+    v2 = cast('_T', ...)
+    v3 = cast("\u005fT", ...)
+
+    def _(self):
+        v1 = cast(_T, ...)
+        v2 = cast('_T', ...)
+        v3 = cast("\u005fT", ...)
+```
+
+```snapshot
+error[UP049]: Generic class uses private type parameters
+ --> src/mdtest_snippet.py:5:9
+  |
+5 | class C[_T]:
+  |         ^^
+help: Rename type parameter to remove leading underscores
+   |
+4  | # snapshot: private-type-parameter
+   - class C[_T]:
+   -     v1 = cast(_T, ...)
+   -     v2 = cast('_T', ...)
+   -     v3 = cast("\u005fT", ...)
+5  + class C[T]:
+6  +     v1 = cast(T, ...)
+7  +     v2 = cast('T', ...)
+8  +     v3 = cast(T, ...)
+9  |
+10 |     def _(self):
+   -         v1 = cast(_T, ...)
+   -         v2 = cast('_T', ...)
+   -         v3 = cast("\u005fT", ...)
+11 +         v1 = cast(T, ...)
+12 +         v2 = cast('T', ...)
+13 +         v3 = cast(T, ...)
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```
+
+<!-- fmt:on -->
