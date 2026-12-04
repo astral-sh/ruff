@@ -942,6 +942,21 @@ impl<'db> NegativeIntersectionElements<'db> {
         }
     }
 
+    /// Take a nonempty prefix for checking whether we can reuse these exclusions.
+    fn prefix(&self, len: usize) -> Self {
+        debug_assert!(len > 0 && len < self.len());
+        // In a chain of exclusions, clearing the lowest set bit of the length
+        // usually removes exactly the last chunk. The first chunk can have any
+        // size, so the requested prefix can also end in the middle of a chunk.
+        if let Self::Shared(chunks) = self
+            && let Some((last, rest)) = chunks.split_last()
+            && self.len() - last.len() == len
+        {
+            return Self::Shared(rest.to_vec());
+        }
+        Self::Multiple(Arc::new(self.iter().take(len).copied().collect()))
+    }
+
     pub(crate) fn contains(&self, ty: &Type<'db>) -> bool {
         match self {
             Self::Empty => false,

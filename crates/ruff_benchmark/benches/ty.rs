@@ -2246,6 +2246,24 @@ fn benchmark_large_isinstance_narrowing(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[large_isinstance_narrowing]", &code);
 }
 
+/// Regression benchmark for <https://github.com/astral-sh/ty/issues/5227>.
+///
+/// Reaching each class pattern excludes every preceding class. Rechecking all
+/// pairs of exclusions at every case makes the whole function cubic.
+fn benchmark_class_pattern_fallthrough(criterion: &mut Criterion) {
+    let mut code = String::new();
+    for i in 0..128 {
+        writeln!(code, "class C{i}: ...").ok();
+    }
+    code.push_str("def dispatch(x: object) -> int:\n    match x:\n");
+    for i in 0..128 {
+        writeln!(code, "        case C{i}(): return {i}").ok();
+    }
+    code.push_str("        case _: return -1\n");
+
+    benchmark_micro_case(criterion, "ty_micro[class_pattern_fallthrough]", &code);
+}
+
 const NUM_LITERAL_FALLTHROUGH_ARMS: usize = 40;
 const NUM_LITERAL_OR_PATTERN_ALTERNATIVES: usize = 23;
 
@@ -3405,6 +3423,7 @@ criterion_group!(
     benchmark_class_or_pattern_captures,
     benchmark_mapping_class_pattern_fallthrough,
     benchmark_large_isinstance_narrowing,
+    benchmark_class_pattern_fallthrough,
     benchmark_literal_match_fallthrough,
     benchmark_int_match_fallthrough,
     benchmark_literal_match_fallthrough_guarded_any,
