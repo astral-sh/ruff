@@ -177,7 +177,18 @@ impl ParsedModule {
     pub fn load_then_clear_on_drop(&self, db: &dyn Db) -> ParsedModuleGuard {
         ParsedModuleGuard {
             module: self.load(db),
-            clear_on_drop: (!db.system().is_file_open(self.file.path(db))).then(|| self.clone()),
+            clear_on_drop: self.is_file_closed(db).then(|| self.clone()),
+        }
+    }
+
+    fn is_file_closed(&self, db: &dyn Db) -> bool {
+        !db.system().is_file_open(self.file.path(db))
+    }
+
+    /// Clears the cached AST if the file is closed. This never loads the AST.
+    pub fn clear_if_closed(&self, db: &dyn Db) {
+        if self.is_file_closed(db) {
+            self.clear();
         }
     }
 
