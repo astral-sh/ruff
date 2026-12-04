@@ -3338,6 +3338,29 @@ fn benchmark_distinct_writes_in_try(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[distinct_writes_in_try]", &code);
 }
 
+/// Each call can raise after a different assignment to `value`. Merging the
+/// resulting checkpoints visits many locals that still share the same state.
+fn benchmark_interleaved_assignments_and_calls_in_try(criterion: &mut Criterion) {
+    let mut code = String::from("def validate(value: int) -> None: ...\n\ndef f() -> None:\n");
+    for index in 0..1_800 {
+        writeln!(&mut code, "    v{index} = {index}").ok();
+    }
+    code.push_str("    try:\n");
+    for index in 0..350 {
+        writeln!(
+            &mut code,
+            "        value = v{index}\n        validate(value)"
+        )
+        .ok();
+    }
+    code.push_str("    except ValueError:\n        return\n");
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[interleaved_assignments_and_calls_in_try]",
+        &code,
+    );
+}
+
 /// Rebinding the owner invalidates every tracked attribute between checkpoints.
 /// In this case a full snapshot costs less than storing the ID of each changed place.
 fn benchmark_rebinding_in_try(criterion: &mut Criterion) {
@@ -3352,6 +3375,25 @@ fn benchmark_rebinding_in_try(criterion: &mut Criterion) {
     code.push_str(&"        row = read()\n".repeat(COUNT));
     code.push_str("    except Exception:\n        pass\n");
     benchmark_micro_case(criterion, "ty_micro[rebinding_in_try]", &code);
+}
+
+/// Rebinding `a` invalidates half the tracked attributes. Each short `try` block
+/// records and merges these changes while the attributes of `b` stay unchanged.
+fn benchmark_rebinding_in_short_try_blocks(criterion: &mut Criterion) {
+    let mut code = String::from(
+        "from typing import Any\ndef read() -> Any: ...\ndef f(a: Any, b: Any) -> None:\n",
+    );
+    for owner in ["a", "b"] {
+        for index in 0..500 {
+            writeln!(&mut code, "    {owner}.f{index} = {index}").ok();
+        }
+    }
+    for _ in 0..100 {
+        code.push_str(
+            "    try:\n        a = read()\n        a = read()\n    except Exception:\n        return\n",
+        );
+    }
+    benchmark_micro_case(criterion, "ty_micro[rebinding_in_short_try_blocks]", &code);
 }
 
 /// Each call adds a reachability constraint for the next statement. Passing an extra argument
@@ -3711,7 +3753,9 @@ criterion_group!(
     benchmark_repeated_statement_calls,
     benchmark_conditional_assignments_to_many_locals,
     benchmark_distinct_writes_in_try,
+    benchmark_interleaved_assignments_and_calls_in_try,
     benchmark_rebinding_in_try,
+    benchmark_rebinding_in_short_try_blocks,
     benchmark_diagnostic_range_reachability,
     benchmark_repeated_suppressing_context_managers,
     benchmark_repeated_narrowed_assignments,

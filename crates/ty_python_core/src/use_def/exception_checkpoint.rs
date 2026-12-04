@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use ruff_index::{Idx, IndexSlice, IndexVec};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use super::{
@@ -125,23 +125,57 @@ struct CheckpointUpdate {
 #[derive(Debug)]
 pub(super) struct CheckpointChanges {
     since: Revision,
-    touched: FxHashSet<ScopedPlaceId>,
+    symbols: Vec<ScopedSymbolId>,
+    members: Vec<ScopedMemberId>,
 }
 
 impl CheckpointChanges {
     pub(super) fn touch(log: &mut Option<Box<Self>>, place: ScopedPlaceId, place_count: usize) {
+        Self::record(log, place_count, |changes| match place {
+            ScopedPlaceId::Symbol(id) => changes.symbols.push(id),
+            ScopedPlaceId::Member(id) => changes.members.push(id),
+        });
+    }
+
+    pub(super) fn touch_members(
+        log: &mut Option<Box<Self>>,
+        members: &[ScopedMemberId],
+        place_count: usize,
+    ) {
+        Self::record(log, place_count, |changes| {
+            changes.members.extend_from_slice(members);
+        });
+    }
+
+    fn record(log: &mut Option<Box<Self>>, place_count: usize, append: impl FnOnce(&mut Self)) {
         let Some(changes) = log else {
             return;
         };
-        // A sparse entry also stores the place ID. Stop tracking as soon as the
-        // entries would cost as much as copying both place tables. The next full
-        // checkpoint starts tracking again, even on the same control-flow path.
-        if changes.touched.insert(place)
-            && changes.touched.len() * size_of::<(ScopedPlaceId, PendingPlaceState)>()
-                >= place_count * size_of::<PendingPlaceState>()
+        append(changes);
+        // Repeated reads can touch a place many times without another checkpoint.
+        // Compact once the log reaches the size of the scope. If we keep tracking,
+        // the sparse size limit below leaves room for more writes before compacting again.
+        if changes.symbols.len() + changes.members.len() >= place_count
+            && !changes.compact(place_count)
         {
             *log = None;
         }
+    }
+
+    /// Deduplicate the log and return whether an update is cheaper than a full snapshot.
+    /// Keep symbols and members separate so a batch of member invalidations stays
+    /// sorted even when interleaved with symbol accesses.
+    fn compact(&mut self, place_count: usize) -> bool {
+        self.symbols.sort_unstable();
+        self.symbols.dedup();
+        self.members.sort_unstable();
+        self.members.dedup();
+        // A sparse entry also stores the place ID. Prefer a full checkpoint
+        // when the entries would cost as much as copying both place tables.
+        let touched = self.symbols.len() + self.members.len();
+        touched == 0
+            || touched * size_of::<(ScopedPlaceId, PendingPlaceState)>()
+                < place_count * size_of::<PendingPlaceState>()
     }
 }
 
@@ -156,37 +190,35 @@ impl UseDefMapBuilder<'_> {
     /// updates inherit the first checkpoint's reachability and pending constraints.
     pub(crate) fn take_checkpoint(&mut self) -> Checkpoint {
         let revision = self.checkpoint_state.fresh_revision();
-        let Some(mut changes) = self.places.changes.take() else {
+        let place_count = self.places.symbols.len() + self.places.members.len();
+        let update = if let Some(changes) = &mut self.places.changes
+            && changes.compact(place_count)
+        {
+            // Replay symbols, then members, in ID order. This preserves the order in
+            // which a full merge allocates constraints, including at the arena limits.
+            let symbols = changes
+                .symbols
+                .drain(..)
+                .map(|id| (ScopedPlaceId::Symbol(id), self.places.symbols[id].clone()));
+            let members = changes
+                .members
+                .drain(..)
+                .map(|id| (ScopedPlaceId::Member(id), self.places.members[id].clone()));
+            let previous = std::mem::replace(&mut changes.since, revision);
+            let update = CheckpointUpdate {
+                state: self.checkpoint_state.snapshot(),
+                places: symbols.chain(members).collect(),
+            };
+            Some((previous, update))
+        } else {
             self.places.changes = Some(Box::new(CheckpointChanges {
                 since: revision,
-                touched: FxHashSet::default(),
+                symbols: Vec::new(),
+                members: Vec::new(),
             }));
-            return Checkpoint {
-                revision,
-                update: None,
-            };
+            None
         };
-
-        // Replay symbols, then members, in ID order. This preserves the order in
-        // which a full merge allocates constraints, including at the arena limits.
-        let mut touched: Vec<_> = std::mem::take(&mut changes.touched).into_iter().collect();
-        touched.sort_unstable();
-        let places = touched
-            .into_iter()
-            .map(|place| (place, self.places[place].clone()))
-            .collect();
-        let previous = std::mem::replace(&mut changes.since, revision);
-        self.places.changes = Some(changes);
-        Checkpoint {
-            revision,
-            update: Some((
-                previous,
-                CheckpointUpdate {
-                    state: self.checkpoint_state.snapshot(),
-                    places,
-                },
-            )),
-        }
+        Checkpoint { revision, update }
     }
 }
 
@@ -426,50 +458,64 @@ impl<'a, I: Idx> MergePlaces<'a, I> {
     }
 }
 
-impl<I: Idx> CheckpointPlaces<'_, I> {
-    /// Returns the next place to merge, its incoming state and whether an earlier
-    /// checkpoint already contributed that state.
-    pub(super) fn next_place(
+impl<'a, I: Idx> CheckpointPlaces<'a, I> {
+    /// Find the next place that needs merging and whether an earlier checkpoint
+    /// already contributed it. A missing incoming state means the place was undefined.
+    /// Shared places need neither a coverage check nor a clone of the incoming state.
+    pub(super) fn next_distinct(
         &mut self,
-        next: usize,
+        current: &IndexSlice<I, PendingPlaceState>,
+        mut next: usize,
         can_use_coverage: bool,
-    ) -> Option<(usize, Option<PendingPlaceState>, bool)> {
+    ) -> Option<(I, Option<&'a PendingPlaceState>, bool)> {
         match self {
             Self::Full { states, previous } => {
-                let id = I::new(next);
-                let incoming = states.get(id);
-                // Place tables only grow. An absent place was undefined at both checkpoints.
-                let covered = can_use_coverage
-                    && previous.is_some_and(|previous| {
-                        incoming.is_none_or(|state| {
-                            previous
-                                .get(id)
-                                .is_some_and(|old| state.shares_state_with(old))
-                        })
-                    });
-                Some((next, incoming.cloned(), covered))
+                for (index, current) in current.iter().enumerate().skip(next) {
+                    let id = I::new(index);
+                    let incoming = states.get(id);
+                    if incoming.is_some_and(|other| current.shares_state_with(other)) {
+                        continue;
+                    }
+                    // Place tables only grow. An absent place was undefined at both checkpoints.
+                    let covered = can_use_coverage
+                        && previous.is_some_and(|previous| {
+                            incoming.is_none_or(|state| {
+                                previous
+                                    .get(id)
+                                    .is_some_and(|old| state.shares_state_with(old))
+                            })
+                        });
+                    return Some((id, incoming, covered));
+                }
+                None
             }
             Self::Update {
                 states,
                 changed,
                 same_path,
             } => {
-                // While the accumulator stays at the same pending node as the checkpoint,
-                // unchanged places either still share their state or were
-                // already merged at this node, so they have no pending gates to apply.
-                // After a branch, even a covered place may need to resume at a different join.
-                let id = if can_use_coverage && *same_path {
-                    *changed.first()?
-                } else {
-                    I::new(next)
-                };
-                let covered = if changed.first() == Some(&id) {
-                    *changed = &changed[1..];
-                    false
-                } else {
-                    can_use_coverage
-                };
-                Some((id.index(), states.get(id).cloned(), covered))
+                while next < current.len() {
+                    // On the same pending path, unchanged places have no gates to apply.
+                    // After a branch, even a covered place may need to resume at a different join.
+                    let id = if can_use_coverage && *same_path {
+                        *changed.first()?
+                    } else {
+                        I::new(next)
+                    };
+                    let covered = if changed.first() == Some(&id) {
+                        *changed = &changed[1..];
+                        false
+                    } else {
+                        can_use_coverage
+                    };
+                    let incoming = states.get(id);
+                    if incoming.is_some_and(|other| current[id].shares_state_with(other)) {
+                        next = id.index() + 1;
+                        continue;
+                    }
+                    return Some((id, incoming, covered));
+                }
+                None
             }
         }
     }
@@ -553,24 +599,98 @@ mod tests {
     }
 
     #[test]
+    fn repeated_invalidations_stay_sparse_and_ordered() {
+        let mut builder = UseDefMapBuilder::new(ScopeKind::Function);
+        let symbol = ScopedSymbolId::new(0).into();
+        builder.add_place(symbol);
+        for i in 0..8 {
+            builder.add_place(ScopedMemberId::new(i).into());
+        }
+        let first = builder.take_checkpoint();
+
+        // Touch enough places to compact the log several times, but only change
+        // four distinct places. The checkpoint must capture their latest states.
+        let [a, b, c] = [1, 3, 5].map(ScopedMemberId::new);
+        for _ in 0..10 {
+            builder.delete_associated_bindings(&[b, c]);
+            builder.delete_binding(symbol);
+            builder.delete_associated_bindings(&[a, b]);
+        }
+        let (previous, update) = builder.take_checkpoint().update.unwrap();
+        assert_eq!(previous, first.revision);
+        let expected = [symbol, a.into(), b.into(), c.into()];
+        assert_eq!(update.places.len(), expected.len());
+        for ((place, state), expected) in update.places.iter().zip(expected) {
+            assert_eq!(*place, expected);
+            assert!(state.shares_state_with(&builder.places[*place]));
+        }
+        assert!(
+            builder
+                .take_checkpoint()
+                .update
+                .unwrap()
+                .1
+                .places
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn full_checkpoint_skips_shared_places_but_visits_missing_ones() {
+        let mut builder = UseDefMapBuilder::new(ScopeKind::Function);
+        for i in 0..3 {
+            builder.add_place(ScopedSymbolId::new(i).into());
+        }
+        let snapshot = builder.snapshot();
+        let changed = ScopedSymbolId::new(1);
+        let added = ScopedSymbolId::new(3);
+        builder.delete_binding(changed.into());
+        builder.add_place(added.into());
+
+        let mut places = CheckpointPlaces::Full {
+            states: &snapshot.symbol_states,
+            previous: Some(&snapshot.symbol_states),
+        };
+        let current = &builder.places.symbols;
+        let (id, state, covered) = places.next_distinct(current, 0, true).unwrap();
+        assert_eq!(id, changed);
+        assert!(state.is_some() && covered);
+        let (id, state, covered) = places.next_distinct(current, 2, false).unwrap();
+        assert_eq!(id, added);
+        assert!(state.is_none() && !covered);
+    }
+
+    #[test]
     fn losing_coverage_mid_update_resumes_at_the_next_place() {
         let mut builder = UseDefMapBuilder::new(ScopeKind::Function);
         for i in 0..5 {
             builder.add_place(ScopedSymbolId::new(i).into());
         }
-        let changed = [ScopedSymbolId::new(1), ScopedSymbolId::new(4)];
+        let mut current = UseDefMapBuilder::new(ScopeKind::Function);
+        for i in 0..6 {
+            current.add_place(ScopedSymbolId::new(i).into());
+        }
+        // The first changed ID is still shared with the destination. Skipping it
+        // must also advance the cursor through the changed IDs.
+        let shared = ScopedSymbolId::new(0);
+        current.places.symbols[shared] = builder.places.symbols[shared].clone();
+        let current = &current.places.symbols;
+        let changed = [shared, ScopedSymbolId::new(1), ScopedSymbolId::new(4)];
         let mut places = CheckpointPlaces::Update {
             states: &builder.places.symbols,
             changed: &changed,
             same_path: true,
         };
-        assert_eq!(places.next_place(0, true).unwrap().0, 1);
+        assert_eq!(
+            places.next_distinct(current, 0, true).unwrap().0,
+            changed[1]
+        );
 
         // An arena filled while merging place 1. Even unchanged places must now
         // contribute, including places added after this checkpoint.
         for index in 2..=5 {
-            let (id, state, covered) = places.next_place(index, false).unwrap();
-            assert_eq!(id, index);
+            let (id, state, covered) = places.next_distinct(current, index, false).unwrap();
+            assert_eq!(id.index(), index);
             assert_eq!(state.is_some(), index < 5);
             assert!(!covered);
         }
