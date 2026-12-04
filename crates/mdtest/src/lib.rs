@@ -3,6 +3,7 @@ use std::fmt::{Display, Write};
 
 use camino::Utf8Path;
 use colored::Colorize;
+use path_slash::PathExt;
 use similar::{ChangeTag, TextDiff};
 
 use ruff_db::Db;
@@ -333,9 +334,46 @@ fn is_update_inline_snapshots_enabled() -> bool {
 }
 
 fn apply_snapshot_filters(rendered: &str) -> std::borrow::Cow<'_, str> {
-    static INLINE_SNAPSHOT_PATH_FILTER: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r#"\\(\w\w|\.|")"#).unwrap());
-    INLINE_SNAPSHOT_PATH_FILTER.replace_all(rendered, "/$1")
+    // Normalize displayed file paths across platforms, but preserve backslashes in Python
+    // source, diagnostic messages, and fixes so snapshots assert their exact spelling.
+    if !rendered.contains('\\') {
+        return std::borrow::Cow::Borrowed(rendered);
+    }
+
+    static LOCATION_PATH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?m)^[ \t]*(?:-->|:::)[ \t]+(.+?):\d+(?::\d+)?$").unwrap()
+    });
+    static SOURCE_OR_FIX_LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^[ \t]*(?:\d+[ \t]*[|+-]|[+-][ \t])").unwrap()
+    });
+
+    let paths: Vec<_> = LOCATION_PATH
+        .captures_iter(rendered)
+        .filter_map(|captures| captures.get(1))
+        .map(|capture| capture.as_str())
+        .filter(|path| path.contains('\\'))
+        .map(|path| (path, path.replace('\\', "/")))
+        .collect();
+
+    let mut result = String::with_capacity(rendered.len());
+    for line in rendered.split_inclusive('\n') {
+        if SOURCE_OR_FIX_LINE.is_match(line) {
+            result.push_str(line);
+            continue;
+        }
+
+        let mut normalized = matcher::normalize_paths(line).into_owned();
+        for (path, replacement) in &paths {
+            normalized = normalized.replace(path, replacement);
+        }
+        result.push_str(&normalized);
+    }
+
+    if result == rendered {
+        std::borrow::Cow::Borrowed(rendered)
+    } else {
+        std::borrow::Cow::Owned(result)
+    }
 }
 
 pub fn validate_inline_snapshot(
@@ -516,7 +554,12 @@ fn create_diagnostic_snapshot<'d, C>(
     writeln!(snapshot).unwrap();
     writeln!(snapshot, "---").unwrap();
     writeln!(snapshot, "mdtest name: {}", test.uncontracted_name()).unwrap();
-    writeln!(snapshot, "mdtest path: {relative_fixture_path}").unwrap();
+    writeln!(
+        snapshot,
+        "mdtest path: {}",
+        relative_fixture_path.as_std_path().to_slash_lossy()
+    )
+    .unwrap();
     writeln!(snapshot, "---").unwrap();
     writeln!(snapshot).unwrap();
 
@@ -531,7 +574,7 @@ fn create_diagnostic_snapshot<'d, C>(
     writeln!(snapshot, "# {source_heading}").unwrap();
     writeln!(snapshot).unwrap();
     for file in test.files() {
-        writeln!(snapshot, "## {}", file.relative_path()).unwrap();
+        writeln!(snapshot, "## {}", file.relative_path().replace('\\', "/")).unwrap();
         writeln!(snapshot).unwrap();
         // Note that we don't use ```py here because the line numbering
         // we add makes it invalid Python. This sacrifices syntax
@@ -706,13 +749,13 @@ pub fn snapshot_diagnostics<C>(
                 .iter()
                 .filter(|diagnostic| snapshot_filter(diagnostic)),
         );
+        let snapshot = apply_snapshot_filters(&snapshot);
 
         let name = test.name().replace(' ', "_").replace(':', "__");
         insta::with_settings!(
             {
                 snapshot_path => snapshot_path,
                 input_file => name.clone(),
-                filters => vec![(r"\\", "/")],
                 prepend_module_to_snapshot => false,
             },
             { insta::assert_snapshot!(name, snapshot) }
@@ -780,5 +823,29 @@ pub(crate) mod tests {
         let rendered = " ::: .venv/lib/python3.10/site-packages/dependency.py:1:5";
 
         assert_eq!(apply_snapshot_filters(rendered), rendered);
+    }
+
+    #[test]
+    fn normalizes_paths_without_changing_python_escapes() {
+        let rendered = "error: invalid escape `\\x41`\n  --> src\\example.py:1:1\n ::: src\\other.py:2:1\n1 | value = b\"\\x41\"\n  - value = b\"\\033\"\n1 + value = b\"\\a\"";
+        let expected = "error: invalid escape `\\x41`\n  --> src/example.py:1:1\n ::: src/other.py:2:1\n1 | value = b\"\\x41\"\n  - value = b\"\\033\"\n1 + value = b\"\\a\"";
+
+        assert_eq!(apply_snapshot_filters(rendered), expected);
+        assert_eq!(
+            apply_snapshot_filters(&format!("{rendered}\nhelp: See src\\other.py")),
+            format!("{expected}\nhelp: See src/other.py")
+        );
+        assert_eq!(
+            apply_snapshot_filters(
+                "error: Widget @ src\\pkg.with.dot\\widget.py:1:1\n --> src\\main.py:2:1"
+            ),
+            "error: Widget @ src/pkg.with.dot/widget.py:1:1\n --> src/main.py:2:1"
+        );
+        assert_eq!(
+            apply_snapshot_filters(
+                "error: escaped path\n --> C:\\src\\example.py:1:1\n ::: \\\\server\\share\\other.py:2:1\n1 | value = \"C:\\src\\example.py\""
+            ),
+            "error: escaped path\n --> C:/src/example.py:1:1\n ::: //server/share/other.py:2:1\n1 | value = \"C:\\src\\example.py\""
+        );
     }
 }
