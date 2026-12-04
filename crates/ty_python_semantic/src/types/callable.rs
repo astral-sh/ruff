@@ -936,16 +936,6 @@ impl<'db> CallableType<'db> {
             .then(|| Self::new(db, signatures, CallableTypeKind::Regular))
     }
 
-    /// Reifies this callable as the nominal `functools.partial[T]` instance for its return type.
-    pub(crate) fn into_functools_partial_instance(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-    ) -> Type<'db> {
-        let return_ty = self.signatures(db).overload_return_type_or_unknown(db, env);
-        KnownClass::FunctoolsPartial.to_specialized_instance(db, env, &[return_ty])
-    }
-
     /// Wraps this reduced callable as a synthetic `functools.partial(...)` instance type.
     pub(crate) fn into_precise_functools_partial_instance(
         self,

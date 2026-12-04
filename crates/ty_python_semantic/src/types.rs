@@ -6968,8 +6968,7 @@ impl<'db> Type<'db> {
                 Type::KnownInstance(KnownInstanceType::FunctoolsPartial(partial)) => {
                     let wrapped = partial.wrapped(db).inner(db);
                     let nominal_lookup = partial
-                        .partial(db)
-                        .into_functools_partial_instance(db, env)
+                        .instance_fallback(db, env)
                         .member_lookup_with_policy_and_receiver(
                             db, env, name_str, policy, receiver,
                         );

@@ -1155,7 +1155,7 @@ impl<'db> Signature<'db> {
 
     /// Returns whether this is the top signature, which is assignable from all other signatures.
     /// (It permits no calls, and has return type `object`.)
-    fn is_top(&self) -> bool {
+    pub(super) fn is_top(&self) -> bool {
         self.return_ty.is_object()
             && self.parameters.is_top()
             && self.receiver_constraints().is_none()

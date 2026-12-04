@@ -2962,19 +2962,6 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 })
             }
 
-            // When checking `FunctoolsPartial <: functools.partial[T]`, we need to specialize
-            // the nominal instance with the partial's return type so the check is precise.
-            (
-                Type::KnownInstance(KnownInstanceType::FunctoolsPartial(partial)),
-                Type::NominalInstance(target_instance),
-            ) if target_instance
-                .class(db, env)
-                .is_known(db, KnownClass::FunctoolsPartial) =>
-            {
-                let specialized = partial.partial(db).into_functools_partial_instance(db, env);
-                self.check_type_pair(db, specialized, target)
-            }
-
             // Dynamic is only a subtype of `object` and only a supertype of `Never`; both were
             // handled above. It's always assignable, though.
             //
@@ -4784,7 +4771,23 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
             (Type::KnownInstance(known_instance), Type::NominalInstance(instance))
             | (Type::NominalInstance(instance), Type::KnownInstance(known_instance)) => {
                 nontrivial_check(self, || {
-                    self.when(!known_instance.is_instance_of(db, env, instance.class(db, env)))
+                    let KnownInstanceType::FunctoolsPartial(partial) = known_instance else {
+                        return self.when(!known_instance.is_instance_of(
+                            db,
+                            env,
+                            instance.class(db, env),
+                        ));
+                    };
+                    let fallback = partial.instance_fallback(db, env);
+                    let Some(class) = fallback.nominal_class(db, env) else {
+                        return self.never();
+                    };
+                    self.with_recursion_guard(db, left, right, || {
+                        let target = instance.class(db, env);
+                        let possible =
+                            try_constraint!(target.could_exist_in_mro_of(db, class, self));
+                        self.when(!possible)
+                    })
                 })
             }
 
