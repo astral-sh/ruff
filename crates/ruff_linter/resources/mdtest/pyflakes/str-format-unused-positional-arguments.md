@@ -381,4 +381,36 @@ help: Remove unused positional arguments at position(s): 1
    |
 ```
 
+## Escaped quotation marks
+
+Escaped quotation marks in the format string are preserved when unused arguments are removed.
+
+```toml
+target-version = "py315"
+lint.select = ["F523"]
+```
+
+<!-- fmt:off -->
+
+```py
+# snapshot: str-format-unused-positional-arguments
+"\"\"{1}{0}".format(1, 2, 3)  # F523
+```
+
+```snapshot
+error[F523]: `.format` call has unused arguments at position(s): 2
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | "\"\"{1}{0}".format(1, 2, 3)  # F523
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove unused positional arguments at position(s): 2
+  |
+1 | # snapshot: str-format-unused-positional-arguments
+  - "\"\"{1}{0}".format(1, 2, 3)  # F523
+2 + "\"\"{1}{0}".format(1, 2, )  # F523
+  |
+```
+
+<!-- fmt:on -->
+
 [#15557]: https://github.com/astral-sh/ruff/issues/15557
