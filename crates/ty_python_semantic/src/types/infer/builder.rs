@@ -6703,13 +6703,40 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         }
 
-        // Otherwise, we first infer the argument types speculatively.
+        self.infer_and_check_overloaded_argument_types(
+            ast_arguments,
+            argument_types,
+            &arguments_tcx,
+            infer_argument_ty,
+            bindings,
+            constraints,
+            call_expression_tcx,
+        )
+    }
+
+    // Keep the speculative builder off the stack when inferring single-signature arguments.
+    #[inline(never)]
+    #[expect(clippy::too_many_arguments)]
+    fn infer_and_check_overloaded_argument_types(
+        &mut self,
+        ast_arguments: ArgumentsIter<'_>,
+        argument_types: &mut CallArguments<'_, 'db>,
+        arguments_tcx: &[Option<MatchingArgumentTypeContext<'db>>],
+        infer_argument_ty: &mut dyn FnMut(&mut Self, ArgExpr<'db, '_>) -> Type<'db>,
+        bindings: &mut Bindings<'db>,
+        constraints: &ConstraintSetBuilder<'db>,
+        call_expression_tcx: TypeContext<'db>,
+    ) -> Result<(), CallErrorKind> {
+        let db = self.db();
+        let env = self.program_environment();
+
+        // First infer the argument types speculatively.
         let mut speculative_builder = self.speculate();
         let mut checked_argument_types = argument_types.clone();
         speculative_builder.infer_all_argument_types(
             ast_arguments.clone(),
             &mut checked_argument_types,
-            &arguments_tcx,
+            arguments_tcx,
             infer_argument_ty,
             // If there are multiple matching overloads, we will re-infer with the final set
             // of matching overloads after overload evaluation, and so can avoid the default
@@ -6750,6 +6777,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     /// Infer generic call arguments under fixpoint iteration, allowing arguments to contribute
     /// type context constraints to other siblings.
+    #[inline(never)]
     #[expect(clippy::too_many_arguments)]
     fn infer_and_check_argument_types_unified(
         &mut self,
