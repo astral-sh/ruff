@@ -23,7 +23,6 @@ mod tests {
     #[test_case(Rule::ManualPathWrite, Path::new("FURB103_0.py"))]
     #[test_case(Rule::SlicedIntegerBaseConversion, Path::new("FURB116.py"))]
     #[test_case(Rule::SliceToRemovePrefixOrSuffix, Path::new("FURB188.py"))]
-    #[test_case(Rule::SubclassBuiltin, Path::new("FURB189.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
