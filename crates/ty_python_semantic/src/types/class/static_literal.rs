@@ -956,7 +956,7 @@ impl<'db> StaticClassLiteral<'db> {
 
         #[salsa::tracked(
             returns(as_ref),
-            cycle_initial=|db, id, _, input| mro_ancestors_cycle_initial(db, id, input),
+            cycle_initial=|db, _, _, class| Err(Box::new(StaticMroError::cycle(db, class))),
             heap_size=ruff_memory_usage::heap_size
         )]
         fn named_tuple_ancestors<'db>(
@@ -1003,7 +1003,7 @@ impl<'db> StaticClassLiteral<'db> {
 
     #[salsa::tracked(
         returns(as_ref),
-        cycle_initial=|db, id, _, input| mro_ancestors_cycle_initial(db, id, input),
+        cycle_initial=|db, _, _, class| Err(Box::new(StaticMroError::cycle(db, class))),
         heap_size=ruff_memory_usage::heap_size
     )]
     fn try_mro_ancestors_unspecialized(
@@ -4035,19 +4035,6 @@ impl InheritanceCycle {
     pub(crate) const fn is_participant(self) -> bool {
         matches!(self, InheritanceCycle::Participant)
     }
-}
-
-fn mro_ancestors_cycle_initial<'db>(
-    db: &'db dyn Db,
-    _: salsa::Id,
-    class: StaticClassLiteral<'db>,
-) -> Result<Box<[ClassBase<'db>]>, Box<StaticMroError<'db>>> {
-    let env = ProgramEnvironment::from_scope(class.body_scope(db));
-    Err(Box::new(StaticMroError::cycle(
-        db,
-        &env,
-        class.apply_optional_specialization(db, None),
-    )))
 }
 
 fn explicit_bases_cycle_initial<'db>(
