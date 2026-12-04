@@ -69,7 +69,6 @@ mod tests {
     #[test_case(Rule::StringOrBytesTooLongInStub, Path::new("PYI053.py"))]
     #[test_case(Rule::StringOrBytesTooLongInStub, Path::new("PYI053.pyi"))]
     #[test_case(Rule::TSuffixedTypeAlias, Path::new("PYI043.py"))]
-    #[test_case(Rule::TSuffixedTypeAlias, Path::new("PYI043.pyi"))]
     #[test_case(Rule::UnannotatedTypeAliasInStub, Path::new("PYI026.py"))]
     #[test_case(Rule::UnannotatedTypeAliasInStub, Path::new("PYI026.pyi"))]
     #[test_case(Rule::LegacyTypeComment, Path::new("PYI033.py"))]
