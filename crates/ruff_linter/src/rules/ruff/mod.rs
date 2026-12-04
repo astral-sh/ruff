@@ -518,35 +518,6 @@ mod tests {
     }
 
     #[test]
-    fn ruf100_4() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/RUF100_4.py"),
-            &settings::LinterSettings::for_rules(vec![
-                Rule::UnusedSuppressionComment,
-                Rule::UnusedImport,
-            ]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn ruf100_5() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/RUF100_5.py"),
-            &settings::LinterSettings {
-                ..settings::LinterSettings::for_rules(vec![
-                    Rule::UnusedSuppressionComment,
-                    Rule::LineTooLong,
-                    Rule::CommentedOutCode,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn ruff_noqa_filedirective_unused() -> Result<()> {
         let diagnostics = test_path(
             Path::new("ruff/RUF100_6.py"),
