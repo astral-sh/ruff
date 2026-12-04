@@ -1247,7 +1247,8 @@ parameter.
 
 ```py
 def combine_union(left: Box[int], right: Box[str | None]) -> Box[int | str | None]:
-    result = Box(left, right)  # ok
+    # revealed: Box[None | str | int]
+    result = reveal_type(Box(left, right))
     return result
 ```
 

@@ -536,3 +536,22 @@ def check(ints: list[int], strs: list[str]):
     # revealed: tuple[int, str]
     reveal_type(infer(identity, ints, strs))
 ```
+
+## Union order in an inferred constructor result
+
+The arguments fix `A` to `int` and `B` to `str | None`. The constraint order can affect the order in
+which we display the elements of `A | B`.
+
+```py
+class Box[T]:
+    value: T
+
+    def __init__[A, B](self: "Box[A | B]", left: "Box[A]", right: "Box[B]") -> None: ...
+
+def combine(left: Box[int], right: Box[str | None]):
+    # TODO: sometimes: revealed Box[int | str | None]
+    # TODO: sometimes: revealed Box[int | None | str]
+    # TODO: sometimes: revealed Box[str | None | int]
+    # revealed: Box[None | str | int]
+    reveal_type(Box(left, right))
+```
