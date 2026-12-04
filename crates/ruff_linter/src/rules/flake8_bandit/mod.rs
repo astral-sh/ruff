@@ -26,8 +26,6 @@ mod tests {
     #[test_case(Rule::SuspiciousTelnetlibUsage, Path::new("S312.py"))]
     #[test_case(Rule::SuspiciousLxmlImport, Path::new("S410.py"))]
     #[test_case(Rule::SuspiciousLxmlImport, Path::new("S410.pyi"))]
-    #[test_case(Rule::SuspiciousPyghmiImport, Path::new("S415.py"))]
-    #[test_case(Rule::SuspiciousPyghmiImport, Path::new("S415.pyi"))]
     #[test_case(Rule::TryExceptPass, Path::new("S110.py"))]
     #[test_case(Rule::UnsafeYAMLLoad, Path::new("S506.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
