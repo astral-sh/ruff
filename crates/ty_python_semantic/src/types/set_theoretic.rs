@@ -1190,8 +1190,10 @@ pub(crate) fn walk_intersection_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 
 #[salsa::tracked]
 impl<'db> IntersectionType<'db> {
-    /// Reuse all but the last chunk of an intersection built by successive exclusions.
-    /// Splitting a flat set would copy and intern prefixes that may never be used again.
+    /// Return the same positives and all but the last chunk of exclusions.
+    ///
+    /// Returns `None` if there is no nonempty chunk prefix or if interning the
+    /// prefix would leave as many or more chunks as the original intersection.
     fn shared_prefix(self, db: &'db dyn Db) -> Option<Self> {
         let NegativeIntersectionElements::Shared(chunks) = self.negative(db) else {
             return None;

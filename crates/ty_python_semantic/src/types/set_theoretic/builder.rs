@@ -2490,8 +2490,15 @@ fn replay_exclusions<'db>(
         only_appended &= effect == ExclusionEffect::Appended;
     }
 
+    let state = if only_appended {
+        input
+    } else {
+        builder.positive.shrink_to_fit();
+        builder.negative.shrink_to_fit();
+        IntersectionType::new(db, builder.positive, builder.negative)
+    };
     Some(ReplayedIntersection {
-        state: IntersectionType::new(db, builder.positive, builder.negative),
+        state,
         only_appended,
     })
 }
@@ -2923,6 +2930,12 @@ impl<'db> InnerIntersectionBuilder<'db> {
         };
         if positives.next().is_some() || instance.has_known_class(db, KnownClass::Bool) {
             return false;
+        }
+
+        // `can_use_set_membership` already checked that all excluded members belong
+        // to the same enum. Each exclusion survives against that enum's instance.
+        if let Some(member) = exclusions.iter().next().and_then(|ty| ty.as_enum_literal()) {
+            return instance.class_literal(db, env) == member.enum_class(db);
         }
 
         let class = instance.class(db, env);
@@ -4056,6 +4069,15 @@ mod tests {
                 .add_negative(l_unsafe)
                 .build();
             let negatives = excluded.as_intersection().unwrap().negative(db);
+
+            // We can copy both exclusions when narrowing the enum itself.
+            let uuid = IntersectionBuilder::new(db, &env).add_positive(safe_uuid);
+            assert!(uuid.intersections[0].can_copy_literal_exclusions(db, &env, negatives));
+            let actual = uuid.add_positive(excluded).build();
+            assert_eq!(
+                actual.display(db, &env).to_string(),
+                "Literal[SafeUUID.unknown]"
+            );
 
             // Set membership handles the exclusions, but each still has to be
             // checked against the positive member.
