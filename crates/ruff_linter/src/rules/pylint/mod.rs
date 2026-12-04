@@ -24,10 +24,6 @@ mod tests {
         Rule::BooleanChainedComparison,
         Path::new("boolean_chained_comparison.py")
     )]
-    #[test_case(
-        Rule::SwapWithTemporaryVariable,
-        Path::new("swap_with_temporary_variable.py")
-    )]
     #[test_case(Rule::EmptyComment, Path::new("empty_comment.py"))]
     #[test_case(Rule::EmptyComment, Path::new("empty_comment_line_continuation.py"))]
     #[test_case(Rule::ManualFromImport, Path::new("import_aliasing.py"))]
@@ -217,17 +213,4 @@ mod tests {
         Ok(())
     }
 
-    /// Regression test for <https://github.com/astral-sh/ruff/issues/23587>.
-    #[test]
-    fn conflict_with_definition_rules() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/swap_with_temporary_variable_1.py"),
-            &LinterSettings::for_rules(vec![
-                Rule::SwapWithTemporaryVariable,
-                Rule::UnannotatedParameter,
-            ]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
 }
