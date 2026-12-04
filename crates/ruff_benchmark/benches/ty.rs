@@ -2064,6 +2064,22 @@ fn benchmark_union_construction(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[split_literal_union_1024]", &split);
 }
 
+/// Regression benchmark for <https://github.com/astral-sh/ty/issues/5208>.
+///
+/// Each dictionary merge adds one member to the union of possible registry values.
+fn benchmark_dict_merge_chain(criterion: &mut Criterion) {
+    const COUNT: usize = 128;
+
+    let mut code = String::new();
+    for i in 0..COUNT {
+        writeln!(code, "class C{i}: ...").ok();
+        writeln!(code, "cfg{i} = {{'{i}': {{'cls': C{i}, 'enabled': True}}}}").ok();
+    }
+    let operands = (0..COUNT).map(|i| format!("cfg{i}")).join(" | ");
+    writeln!(code, "registry = {operands}").ok();
+    benchmark_micro_case(criterion, "ty_micro[dict_merge_chain_128]", &code);
+}
+
 fn benchmark_literal_union_aliases(criterion: &mut Criterion) {
     let members = (1..=4000).join(", ");
 
@@ -3521,6 +3537,7 @@ criterion_group!(
     benchmark_very_large_tuple,
     benchmark_nested_tuple_comparison,
     benchmark_union_construction,
+    benchmark_dict_merge_chain,
     benchmark_literal_union_aliases,
     benchmark_large_union_narrowing,
     benchmark_class_or_pattern_captures,

@@ -51,30 +51,44 @@ struct OrderedUnionInput<'db> {
 }
 
 impl<'db> OrderedUnionInput<'db> {
+    fn normalize(self, db: &'db dyn Db) -> Type<'db> {
+        // A provisional redundancy check can drop a union member on one iteration and retain it
+        // on the next. Build the union in the caller when normalization participates in a cycle.
+        self.try_normalize(db).unwrap_or_else(|| self.build(db))
+    }
+
     #[expect(
         clippy::unnecessary_wraps,
         reason = "Salsa supplies None while the normalization query is resolving a cycle"
     )]
-    fn normalize(self, db: &'db dyn Db) -> Type<'db> {
-        fn build<'db>(db: &'db dyn Db, input: OrderedUnionInput<'db>) -> Type<'db> {
-            let env = ProgramEnvironment::from_program(input.program(db));
-            let mut builder = UnionBuilder::new(db, &env).unpack_aliases(input.unpack_aliases(db));
-            for &ty in input.elements(db) {
-                builder.add_in_place(ty);
-            }
-            builder
-                .or_recursively_defined(input.recursively_defined(db))
-                .build()
-        }
-
-        // A provisional redundancy check can drop a union member on one iteration and retain it
-        // on the next. Build the union in the caller when normalization participates in a cycle.
+    fn try_normalize(self, db: &'db dyn Db) -> Option<Type<'db>> {
         #[salsa::tracked(returns(copy), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn normalized<'db>(db: &'db dyn Db, input: OrderedUnionInput<'db>) -> Option<Type<'db>> {
-            Some(build(db, input))
+            Some(input.build(db))
         }
 
-        normalized(db, self).unwrap_or_else(|| build(db, self))
+        normalized(db, self)
+    }
+
+    fn build(self, db: &'db dyn Db) -> Type<'db> {
+        let env = ProgramEnvironment::from_program(self.program(db));
+        let mut builder = UnionBuilder::new(db, &env).unpack_aliases(self.unpack_aliases(db));
+        let mut elements = self.elements(db);
+        if elements.len() > WIDE_UNION && !self.recursively_defined(db).is_yes() {
+            // A chain of dictionary merges often adds just one new member at each step.
+            // Clear the lowest set bit to reuse a shorter input while bounding recursion
+            // on a cache miss (e.g. 39 -> 38 -> 36 -> 32).
+            let split = elements.len() & (elements.len() - 1);
+            if builder.try_add_nominal_prefix(&elements[..split]) {
+                elements = &elements[split..];
+            }
+        }
+        for &ty in elements {
+            builder.add_in_place(ty);
+        }
+        builder
+            .or_recursively_defined(self.recursively_defined(db))
+            .build()
     }
 }
 
