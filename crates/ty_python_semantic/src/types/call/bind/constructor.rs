@@ -310,6 +310,19 @@ impl<'db> ConstructorBinding<'db> {
         self.downstream_constructor.as_deref_mut()
     }
 
+    /// Visits every downstream constructor binding in call order, including the downstream
+    /// constructors of downstream constructors. For example, for a class with a metaclass
+    /// `__call__`, a `__new__`, and an `__init__`, this visits the `__new__` binding and then the
+    /// `__init__` binding.
+    fn visit_downstream_constructors<'a>(&'a self, visit: &mut impl FnMut(&'a Self)) {
+        if let Some(downstream) = self.downstream_constructor() {
+            for downstream_binding in downstream.iter_constructor_items() {
+                visit(downstream_binding);
+                downstream_binding.visit_downstream_constructors(visit);
+            }
+        }
+    }
+
     pub(super) fn init_argument_matches_keyword_variadic(&self, argument_index: usize) -> bool {
         if self.constructor_kind().is_init() {
             self.entry.argument_matches_keyword_variadic(argument_index)
@@ -519,15 +532,9 @@ impl<'db> ConstructorBinding<'db> {
         };
 
         combine_binding_types(self, explicit_return);
-
-        if let Some(downstream) = self.downstream_constructor() {
-            for downstream_binding in downstream
-                .iter_callable_items()
-                .filter_map(CallableItem::as_constructor)
-            {
-                combine_binding_types(downstream_binding, None);
-            }
-        }
+        self.visit_downstream_constructors(&mut |downstream_binding| {
+            combine_binding_types(downstream_binding, None);
+        });
 
         combined.map(|types| {
             class_context
