@@ -13,6 +13,7 @@ use ruff_linter::message::{RenderContext, create_panic_diagnostic};
 use ruff_python_ast::{SourceType, TomlSourceType};
 use rustc_hash::FxHashMap;
 
+use ruff_db::diagnostic::Diagnostic;
 use ruff_db::panic::catch_unwind;
 use ruff_linter::package::PackageRoot;
 use ruff_linter::registry::Rule;
@@ -165,25 +166,11 @@ pub(crate) fn check(
         }))
     });
 
-    // Aggregate the diagnostics of all checked files and count the checked files.
-    // This can't be a regular for loop because we use `par_iter`.
-    let (mut all_diagnostics, checked_files) = diagnostics_per_file
-        .fold(
-            || (Diagnostics::default(), 0u64),
-            |(all_diagnostics, checked_files), file_diagnostics| {
-                (all_diagnostics + file_diagnostics, checked_files + 1)
-            },
-        )
-        .reduce(
-            || (Diagnostics::default(), 0u64),
-            |a, b| (a.0 + b.0, a.1 + b.1),
-        );
-
-    let context = RenderContext::new(&all_diagnostics.notebook_indexes);
-    all_diagnostics.inner.sort_by(|a, b| {
-        a.rendering_sort_key(&context)
-            .cmp(&b.rendering_sort_key(&context))
-    });
+    let results = diagnostics_per_file
+        .fold(CheckResults::default, CheckResults::add_file)
+        .reduce(CheckResults::default, CheckResults::combine);
+    let checked_files = results.checked_files;
+    let all_diagnostics = results.finish();
 
     // Store the caches.
     caches.persist()?;
@@ -192,6 +179,69 @@ pub(crate) fn check(
     debug!("Checked {checked_files:?} files in: {duration:?}");
 
     Ok(all_diagnostics)
+}
+
+#[derive(Default)]
+struct CheckResults {
+    checked_files: usize,
+    /// Fix counts and notebook indexes accumulated in discovery order.
+    combined: Diagnostics,
+    /// Non-empty diagnostic lists, each sorted by rendering order on its worker.
+    batches: Vec<Vec<Diagnostic>>,
+}
+
+impl CheckResults {
+    fn add_file(mut self, mut file: Diagnostics) -> Self {
+        self.checked_files += 1;
+        if !file.inner.is_empty() {
+            file.sort();
+            self.batches.push(std::mem::take(&mut file.inner));
+        }
+        self.combined += file;
+        self
+    }
+
+    fn combine(mut self, other: Self) -> Self {
+        self.checked_files += other.checked_files;
+        self.combined += other.combined;
+        self.batches.extend(other.batches);
+        self
+    }
+
+    fn finish(self) -> Diagnostics {
+        // Rendering groups diagnostics by path, so each file usually occupies a
+        // disjoint range. Order these batches by their first diagnostic.
+        let Self {
+            mut combined,
+            mut batches,
+            ..
+        } = self;
+        let context = RenderContext::new(&combined.notebook_indexes);
+        let mut ordered: Vec<_> = batches.iter_mut().collect();
+        ordered.sort_by(|left, right| {
+            left[0]
+                .rendering_sort_key(&context)
+                .cmp(&right[0].rendering_sort_key(&context))
+        });
+
+        combined
+            .inner
+            .reserve(ordered.iter().map(|batch| batch.len()).sum());
+        if ordered.is_sorted_by(|left, right| {
+            left[left.len() - 1].rendering_sort_key(&context)
+                < right[0].rendering_sort_key(&context)
+        }) {
+            for batch in ordered {
+                combined.inner.append(batch);
+            }
+        } else {
+            // Distinct paths can have the same lossy display name. Start from discovery
+            // order so the stable sort preserves ties across overlapping batches.
+            combined.inner.extend(batches.into_iter().flatten());
+            combined.sort();
+        }
+        combined
+    }
 }
 
 /// Wraps [`lint_path`](crate::diagnostics::lint_path) in a [`catch_unwind`](std::panic::catch_unwind) and emits
@@ -320,5 +370,38 @@ mod test {
             insta::assert_snapshot!(snapshot, messages);
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod ordering_tests {
+    use super::{CheckResults, Diagnostics};
+    use ruff_db::diagnostic::Diagnostic;
+    use ruff_source_file::SourceFileBuilder;
+    use ruff_text_size::TextRange;
+    use rustc_hash::FxHashMap;
+
+    #[test]
+    fn merge_preserves_ties_between_overlapping_batches() {
+        let file = SourceFileBuilder::new("a.py", "abc").finish();
+        let diagnostic = |start: u32, end: u32| {
+            Diagnostic::invalid_syntax(
+                file.clone(),
+                "error",
+                TextRange::new(start.into(), end.into()),
+            )
+        };
+        // Rendering order compares the start offset and ignores the end offset.
+        let first = diagnostic(1, 2);
+        let tied = diagnostic(1, 3);
+        let earlier = diagnostic(0, 1);
+        let merged = [
+            Diagnostics::new(vec![first.clone()], FxHashMap::default()),
+            Diagnostics::new(vec![earlier.clone(), tied.clone()], FxHashMap::default()),
+        ]
+        .into_iter()
+        .fold(CheckResults::default(), CheckResults::add_file)
+        .finish();
+        assert_eq!(merged.inner, [earlier, first, tied]);
     }
 }

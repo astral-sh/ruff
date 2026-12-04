@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::fs::File;
 use std::io;
 use std::io::Write;
-use std::ops::{Add, AddAssign};
+use std::ops::AddAssign;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -13,6 +13,7 @@ use log::{debug, warn};
 use ruff_db::diagnostic::Diagnostic;
 use ruff_linter::codes::Rule;
 use ruff_linter::linter::{FixTable, FixerResult, LinterResult, ParseSource, lint_fix, lint_only};
+use ruff_linter::message::RenderContext;
 use ruff_linter::package::PackageRoot;
 use ruff_linter::packaging::detect_package_root;
 use ruff_linter::settings::types::UnsafeFixes;
@@ -54,6 +55,14 @@ impl Diagnostics {
             fixed: FixMap::default(),
             notebook_indexes,
         }
+    }
+
+    pub(crate) fn sort(&mut self) {
+        let context = RenderContext::new(&self.notebook_indexes);
+        self.inner.sort_by(|a, b| {
+            a.rendering_sort_key(&context)
+                .cmp(&b.rendering_sort_key(&context))
+        });
     }
 
     /// Generate [`Diagnostics`] based on a [`SourceError`].
@@ -110,15 +119,6 @@ impl Diagnostics {
                 )
             }
         }
-    }
-}
-
-impl Add for Diagnostics {
-    type Output = Diagnostics;
-
-    fn add(mut self, other: Self) -> Self::Output {
-        self += other;
-        self
     }
 }
 
