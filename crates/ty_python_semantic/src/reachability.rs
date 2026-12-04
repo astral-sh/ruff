@@ -193,12 +193,10 @@
 //! [Kleene]: <https://en.wikipedia.org/wiki/Three-valued_logic#Kleene_and_Priest_logics>
 //! [bdd]: https://en.wikipedia.org/wiki/Binary_decision_diagram
 
-use crate::ProgramEnvironment;
-use crate::types::narrow::GuardedClassPattern;
 use std::cell::RefCell;
 
 use crate::{
-    Db,
+    Db, ProgramEnvironment,
     dunder_all::dunder_all_names,
     place::{DefinedPlace, Definedness, Place, RequiresExplicitReExport, imported_symbol},
     types::{
@@ -207,8 +205,8 @@ use crate::{
         class_pattern_coverage_target, definite_match_pattern_type,
         definite_match_pattern_type_for_subject, equality_truthiness, expand_type,
         infer_narrowing_constraints, infer_predicate_truthiness, infer_same_file_expression_type,
-        mapping_pattern_type, pattern_binding_fallthrough_type, same_enum_or_pattern_type,
-        sequence_pattern_type_builder, singleton_pattern_type,
+        mapping_pattern_type, narrow::ConditionalSplit, pattern_binding_fallthrough_type,
+        same_enum_or_pattern_type, sequence_pattern_type_builder, singleton_pattern_type,
     },
 };
 use ruff_index::{Idx, IndexSlice};
@@ -1098,10 +1096,10 @@ struct ProjectedNarrowingGraph<'db> {
     referenced: Vec<bool>,
     joins: Vec<bool>,
     node_cache: FxHashMap<ProjectedNarrowingNode, ProjectedNarrowingNodeId>,
-    /// Keep the original edges. Only evaluate the input to a repeated guard if
+    /// Keep the original edges. Only evaluate the input to a repeated condition if
     /// its node survives projection and narrowing reaches it.
-    guard_failures:
-        FxHashMap<ProjectedNarrowingNode, (ProjectedNarrowingNodeId, GuardedClassPattern<'db>)>,
+    repeated_conditions:
+        FxHashMap<ProjectedNarrowingNode, (ProjectedNarrowingNodeId, ConditionalSplit<'db>)>,
     or_cache:
         FxHashMap<(ProjectedNarrowingNodeId, ProjectedNarrowingNodeId), ProjectedNarrowingNodeId>,
     predicate_constraints_cache: FxHashMap<
@@ -1495,68 +1493,79 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         self.project(constraint, false)
     }
 
-    /// Find the failed class pattern that bypasses this guard. Inspect the
-    /// original paths because projection can hide the pattern in a checkpoint.
-    fn skipped_class_pattern(&self, node: &NarrowingNode) -> Option<NarrowingNode> {
+    /// Return the only live conditional branch and whether it requires the
+    /// predicate to be true. The unconditional edge is handled separately.
+    fn single_branch(node: &NarrowingNode) -> Option<(ScopedNarrowingConstraint, bool)> {
         type Id = ScopedNarrowingConstraint;
-        if node.if_true != Id::ALWAYS_FALSE || node.if_uncertain.is_terminal() {
-            return None;
+        match (node.if_true, node.if_false) {
+            (branch, Id::ALWAYS_FALSE) if !branch.is_terminal() => Some((branch, true)),
+            (Id::ALWAYS_FALSE, branch) if !branch.is_terminal() => Some((branch, false)),
+            _ => None,
         }
-        let missed = self.constraints.get_interior_node(node.if_uncertain);
-        let (PredicateNode::Pattern(pattern), PredicateNode::Expression(guard)) = (
-            self.predicates.entries[missed.atom].node,
-            self.predicates.entries[node.atom].node,
-        ) else {
-            return None;
-        };
-        (missed.if_true == Id::ALWAYS_FALSE
-            && missed.if_uncertain == Id::ALWAYS_FALSE
-            && pattern.guard(self.db) == Some(guard)
-            && matches!(pattern.kind(self.db), PatternPredicateKind::Class(class) if class.is_empty()))
-        .then_some(*missed)
     }
 
-    /// Recognize the two paths to the next case. Either the pattern missed, or
-    /// it matched and the guard failed. Both must start with the same input.
-    fn guard_failure(
+    /// Look for two paths from the same input. One outcome of a test reaches
+    /// the join directly. The other must satisfy an additional condition.
+    /// Inspect the original edges because a checkpoint can hide the shared input.
+    fn repeated_condition(
         &mut self,
         node: &NarrowingNode,
-        failed_guard: &NarrowingConstraint<'db>,
-    ) -> Option<(ProjectedNarrowingNodeId, GuardedClassPattern<'db>)> {
+        positive: Option<&NarrowingConstraint<'db>>,
+        negative: Option<&NarrowingConstraint<'db>>,
+    ) -> Option<(ProjectedNarrowingNodeId, ConditionalSplit<'db>)> {
         type Id = ScopedNarrowingConstraint;
-        if node.if_false.is_terminal() {
+        if node.if_uncertain.is_terminal() {
             return None;
         }
-        let missed = self.skipped_class_pattern(node)?;
-        let matched = self.constraints.get_interior_node(node.if_false);
-        if matched.atom != missed.atom
-            || matched.if_true != missed.if_false
-            || matched.if_false != Id::ALWAYS_FALSE
-            || matched.if_uncertain != Id::ALWAYS_FALSE
-            || matched.if_true.is_terminal()
+        let (branch, when_true) = Self::single_branch(node)?;
+        let condition = if when_true { positive } else { negative }?;
+        let tested = self.constraints.get_interior_node(branch);
+        let bypass = self.constraints.get_interior_node(node.if_uncertain);
+        if tested.atom != bypass.atom
+            || tested.if_uncertain != Id::ALWAYS_FALSE
+            || bypass.if_uncertain != Id::ALWAYS_FALSE
+            || tested.if_true != bypass.if_false
+            || tested.if_false != bypass.if_true
         {
             return None;
         }
+        let (input, test_is_positive) = Self::single_branch(tested)?;
 
-        // An exclusion can also come from a failed pattern. Only combine
-        // consecutive cases whose guards impose the same negative constraint.
-        let previous = self.constraints.get_interior_node(matched.if_true);
-        self.skipped_class_pattern(previous)?;
-        let (Some(positive), Some(negative)) = self.predicate_constraints(missed.atom) else {
+        // Preserve the split when the condition changes. A later overload
+        // can use the distinction even if both paths admit the same values.
+        let previous = self.constraints.get_interior_node(input);
+        if previous.if_uncertain.is_terminal() {
             return None;
-        };
-        let pattern =
-            GuardedClassPattern::from_constraints(self.db, &positive, &negative, failed_guard)?;
-        if self.predicate_constraints(previous.atom).1.as_ref() != Some(failed_guard) {
+        }
+        let (_, previous_when_true) = Self::single_branch(previous)?;
+
+        // This is the same join that `add_node` needs. Projection can discard
+        // the entire input, in which case we can skip inferring its predicates.
+        let incoming = self.or(
+            self.projected_node(branch),
+            self.projected_node(node.if_uncertain),
+        );
+        if incoming.is_terminal() {
             return None;
         }
 
-        // This is the same join that `add_node` needs for the false branch.
-        let incoming = self.or(
-            self.projected_node(node.if_false),
-            self.projected_node(node.if_uncertain),
-        );
-        (!incoming.is_terminal()).then_some((incoming, pattern))
+        let (positive, negative) = self.predicate_constraints(previous.atom);
+        let previous_condition = if previous_when_true {
+            positive
+        } else {
+            negative
+        }?;
+        if &previous_condition != condition {
+            return None;
+        }
+        let (positive, negative) = self.predicate_constraints(tested.atom);
+        let (tested, bypass) = if test_is_positive {
+            (positive?, negative?)
+        } else {
+            (negative?, positive?)
+        };
+        let split = ConditionalSplit::new(self.db, &tested, &bypass, condition)?;
+        Some((incoming, split))
     }
 
     /// Projects one constraint node into the graph for this place.
@@ -1710,10 +1719,12 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                             if_uncertain,
                             if_false,
                         };
-                        if let Some(guard) = neg_constraint.as_ref()
-                            && let Some(failure) = self.guard_failure(node, guard)
-                        {
-                            self.graph.guard_failures.insert(projected, failure);
+                        if let Some(split) = self.repeated_condition(
+                            node,
+                            pos_constraint.as_ref(),
+                            neg_constraint.as_ref(),
+                        ) {
+                            self.graph.repeated_conditions.insert(projected, split);
                         }
                         self.add_node(projected)
                     };
@@ -1812,8 +1823,8 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
                 let true_accumulated = accumulate_constraint(accumulated, pos_constraint);
                 self.narrow(node.if_true, true_accumulated)
             } else {
-                if let Some(&(incoming, pattern)) = self.graph.guard_failures.get(&node)
-                    && let Some(ty) = pattern.fallthrough(db, self.env, self.narrow_join(incoming))
+                if let Some(&(incoming, split)) = self.graph.repeated_conditions.get(&node)
+                    && let Some(ty) = split.narrow(db, self.env, self.narrow_join(incoming))
                 {
                     return apply_accumulated_narrowing(db, self.env, ty, accumulated);
                 }

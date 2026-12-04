@@ -2175,6 +2175,23 @@ fn benchmark_guarded_class_match(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
 }
 
+/// Nested tests of overlapping subclasses produce the same repeated condition
+/// as a guarded match. Reading `x` at the end forces ty to narrow both paths.
+fn benchmark_nested_isinstance(criterion: &mut Criterion) {
+    let mut code = String::from("class Event: pass\nclass Ready: pass\n");
+    for i in 0..10 {
+        writeln!(code, "class C{i}(Event): pass").unwrap();
+    }
+    code.push_str("def dispatch(x: Event):\n");
+    for i in 0..10 {
+        writeln!(code, "    if isinstance(x, C{i}):").unwrap();
+        writeln!(code, "        if isinstance(x, Ready): return {i}").unwrap();
+    }
+    code.push_str("    return x\n");
+
+    benchmark_micro_case(criterion, "ty_micro[nested_isinstance]", &code);
+}
+
 /// The version check rules out every event before the final use of `x`.
 /// Projecting the guards should not construct the type that falls through the match.
 /// The conditional returns keep narrowing checkpoints off the expensive paths.
@@ -3465,6 +3482,7 @@ criterion_group!(
     benchmark_large_union_narrowing,
     benchmark_class_or_pattern_captures,
     benchmark_guarded_class_match,
+    benchmark_nested_isinstance,
     benchmark_discarded_guarded_match,
     benchmark_mapping_class_pattern_fallthrough,
     benchmark_large_isinstance_narrowing,

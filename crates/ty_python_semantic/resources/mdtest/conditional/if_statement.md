@@ -162,3 +162,47 @@ if NotBoolable():
 elif NotBoolable():
     pass
 ```
+
+## Repeated checks in nested conditions
+
+An object can belong to several of these classes. Each outer test can split the remaining
+possibilities again, even though the inner test always checks the same condition. Once we rule out
+the earlier classes, the only restriction is that an instance of `Last` must be `Ready`.
+
+```py
+class Ready: ...
+class Earlier: ...
+class A(Earlier): ...
+class B(Earlier): ...
+class C(Earlier): ...
+class D(Earlier): ...
+class E(Earlier): ...
+class F(Earlier): ...
+class Last: ...
+
+def check(x: object):
+    if isinstance(x, A):
+        if not isinstance(x, Ready):
+            return
+    if isinstance(x, B):
+        if not isinstance(x, Ready):
+            return
+    if isinstance(x, C):
+        if not isinstance(x, Ready):
+            return
+    if isinstance(x, D):
+        if not isinstance(x, Ready):
+            return
+    if isinstance(x, E):
+        if not isinstance(x, Ready):
+            return
+    if isinstance(x, F):
+        if not isinstance(x, Ready):
+            return
+    if isinstance(x, Last):
+        if not isinstance(x, Ready):
+            return
+
+    if not isinstance(x, Earlier):
+        reveal_type(x)  # revealed: (~Last & ~Earlier) | (Ready & ~Earlier)
+```

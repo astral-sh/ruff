@@ -750,14 +750,13 @@ alternative lets us diagnose the missing argument.
 
 ```py
 class Ready: ...
-class A: ...
 
 class Handler:
     def __call__(self, data: bytes) -> None: ...
 
 def dispatch(x: object):
     match x:
-        case A() if isinstance(x, Ready):
+        case str() if isinstance(x, Ready):
             return
         case Handler() if isinstance(x, Ready):
             return
@@ -784,25 +783,30 @@ def parent(x: object, kind: type[T]):
             reveal_type(os.path.dirname(x))  # revealed: bytes | str
 ```
 
-In a longer match, splitting every failed guard by every class would give exponentially many
-alternatives. A `Ready` subject must have missed every pattern. For other subjects, once we rule out
-the first five classes, the remaining type should no longer depend on the later patterns. Both paths
-retain the exclusion from before the match.
+The subject can belong to several subclasses of `Base`. Splitting every failed guard by every
+subclass would give exponentially many alternatives. Once we have enough alternatives, we keep the
+ones that already exclude `Ready` intact. For example, a `B` that failed its guard can fall through
+regardless of whether it also matches `F`, `G`, or `H`.
+
+We still test the remaining alternatives against each new pattern. This lets us track an `H` that
+missed every earlier pattern and diagnose the missing argument to its inherited `__call__`.
 
 ```py
 from ty_extensions import Intersection, Not
 from typing_extensions import assert_type
 
 class Excluded: ...
-class B: ...
-class C: ...
-class D: ...
-class E: ...
-class F: ...
-class G: ...
-class H: ...
+class Base: ...
+class A(Base): ...
+class B(Base): ...
+class C(Base): ...
+class D(Base): ...
+class E(Base): ...
+class F(Base): ...
+class G(Base): ...
+class H(Base, Handler): ...
 
-def already_narrowed(x: object):
+def already_narrowed(x: Base):
     if isinstance(x, Excluded):
         return
     match x:
@@ -824,9 +828,11 @@ def already_narrowed(x: object):
             return
 
     if isinstance(x, Ready):
-        assert_type(x, Intersection[Ready, Not[Excluded | A | B | C | D | E | F | G | H]])
-    elif not isinstance(x, (A, B, C, D, E)):
-        assert_type(x, Not[Excluded | A | B | C | D | E | Ready])
+        assert_type(x, Intersection[Base, Ready, Not[Excluded | A | B | C | D | E | F | G | H]])
+    elif isinstance(x, B) and not isinstance(x, (A, C, D, E)):
+        reveal_type(x)  # revealed: B & ~Excluded & ~A & ~Ready & ~C & ~D & ~E
+    elif callable(x):
+        x()  # error: [missing-argument] "data"
 ```
 
 Keep the alternatives separate when they can materialize independently. Here the two paths can use
