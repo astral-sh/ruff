@@ -39,9 +39,9 @@ use crate::rules::refurb::helpers::generate_method_call;
 /// ## Fix safety
 /// This rule's fix is always marked as unsafe because replacing a full-slice
 /// deletion with `clear()` can change runtime behavior for `list` subclasses
-/// that override `__delitem__` differently from `clear`, or for objects
-/// annotated as `list` that do not implement `clear`. Additionally, any
-/// comments inside the `del` statement will be removed.
+/// that override `__delitem__` or `clear`, or for objects annotated as `list`
+/// that do not implement `clear`. Additionally, any comments inside the `del`
+/// statement will be removed.
 ///
 /// ## References
 /// - [Python documentation: Mutable Sequence Types](https://docs.python.org/3/library/stdtypes.html#typesseq-mutable)
