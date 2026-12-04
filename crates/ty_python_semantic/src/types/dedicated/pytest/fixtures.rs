@@ -52,8 +52,8 @@ use ruff_python_ast::{self as ast, name::Name};
 use ruff_text_size::TextRange;
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{
-    KnownModule, ModuleName, file_to_module, resolve_module_for_import_from, resolve_real_module,
-    resolve_real_module_confident, stub_file_to_real_module,
+    KnownModule, ModuleName, SearchPath, file_to_module, resolve_module_for_import_from,
+    resolve_real_module, resolve_real_module_confident, stub_file_to_real_module,
 };
 use ty_python_core::ast_node_ref::AstNodeRef;
 use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
@@ -1560,6 +1560,15 @@ fn fixture_exposures_from_import<'db>(
         return Vec::new();
     };
 
+    // The standard library doesn't provide pytest fixtures. Following imports like
+    // `from typing import Any` can otherwise take us from a stub into the full runtime module.
+    if imported_module
+        .search_path(db)
+        .is_some_and(SearchPath::is_standard_library)
+    {
+        return Vec::new();
+    }
+
     let Some(imported_file) = imported_module.file(db) else {
         return Vec::new();
     };
@@ -2591,6 +2600,33 @@ def test_use(value): ...
         let test_use = test.function("test_use");
 
         assert_snapshot!(test_use.fixture_resolution("value"), @"No fixture resolved for parameter `value`");
+    }
+
+    #[test]
+    fn resolves_fixtures_from_modules_that_shadow_the_standard_library() {
+        let mut test = PytestTestCase::new(
+            "/src/test_example.py",
+            r#"
+            from calendar import monthrange
+
+            def test_use(monthrange): ...
+            "#,
+        );
+
+        assert_snapshot!(test.function("test_use").fixture_resolution("monthrange"), @"No fixture resolved for parameter `monthrange`");
+
+        test.write_file(
+            "/src/calendar.py",
+            r#"
+            import pytest
+
+            @pytest.fixture
+            def monthrange(): ...
+            "#,
+        );
+
+        test.function("test_use")
+            .assert_fixture("monthrange", "/src/calendar.py", "monthrange");
     }
 
     #[test]
