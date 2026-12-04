@@ -7284,14 +7284,18 @@ impl<'db> Type<'db> {
             _ => return None,
         };
 
-        // Calling an overloaded `TypedDict.__getitem__` with an unknown key can lose
-        // its value type. Each alternative supplies the values of its own keys.
+        // Calling an overloaded `TypedDict.__getitem__` with an unknown key can
+        // lose its value type. Use the schema when it accounts for every key.
+        // An implicitly open schema can have hidden keys. In particular, using
+        // `object` for all its values would reject forwarding `**kwargs`.
         let value_type = |ty: &Type<'db>| match ty {
-            Type::TypedDict(td) => td.value_type(db, env),
+            Type::TypedDict(td) if !td.openness(db).is_implicitly_open() => td.value_type(db, env),
             _ => ty.unpacked_value_type(db, env, None),
         };
         let value_ty = match self.expand_top_level_aliases(db, env) {
-            Type::Union(union) => union.map(db, env, value_type),
+            Type::Union(union) if union.elements(db).iter().any(Type::is_typed_dict) => {
+                union.map(db, env, value_type)
+            }
             ty => value_type(&ty),
         };
         Some((key_ty, value_ty))
