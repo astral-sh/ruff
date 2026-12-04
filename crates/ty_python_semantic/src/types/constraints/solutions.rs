@@ -1957,17 +1957,18 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                     self.unspecialized_type_var_policy,
                 )
             });
-            let indices = subjects.map(|subject| {
-                let typevar = subject?;
+            let mut add_bound = |typevar| {
                 let entry = mappings.entry(typevar);
                 let index = entry.index();
                 entry.or_default().add_constraint(db, typevar, constraint);
-                Some((typevar, index))
-            });
+                (typevar, index)
+            };
+            let left = subjects[0].map(&mut add_bound);
+            let right = subjects[1].map(add_bound);
 
             // A fixed or preserved endpoint is a symbolic bound. Deferring that bound
             // would assume we can still choose a specialization for it later.
-            if let [Some((left, i)), Some((right, j))] = indices
+            if let (Some((left, i)), Some((right, j))) = (left, right)
                 && left.is_inferable(db, self.inferable)
                 && right.is_inferable(db, self.inferable)
                 && self.declared_constraint(db, left) != DeclaredConstraintSolution::Preserve
@@ -1983,7 +1984,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                     dependencies[i].predecessors += 1;
                 }
             } else if is_original && constraint.provenance().is_evidence() {
-                for (_, index) in indices.into_iter().flatten() {
+                for (_, index) in [left, right].into_iter().flatten() {
                     mappings[index].has_original_evidence = true;
                 }
             }
