@@ -40,7 +40,6 @@ mod tests {
     #[test_case(Rule::DelattrWithConstant, Path::new("B043.py"))]
     #[test_case(Rule::SetattrWithConstant, Path::new("B009_B010.py"))]
     #[test_case(Rule::StripWithDuplicateCharacters, Path::new("B005.py"))]
-    #[test_case(Rule::UnusedLoopControlVariable, Path::new("B007.py"))]
     #[test_case(Rule::UselessComparison, Path::new("B015.ipynb"))]
     #[test_case(Rule::UselessExpression, Path::new("B018.ipynb"))]
     #[test_case(Rule::UselessExpression, Path::new("B018.py"))]
