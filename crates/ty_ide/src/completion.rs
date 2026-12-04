@@ -20,7 +20,7 @@ use ty_module_resolver::{
 };
 use ty_python_core::{ProgramFile, semantic_index};
 use ty_python_semantic::HasType;
-use ty_python_semantic::importer::{ImportRequest, Importer};
+use ty_python_semantic::importer::{ImportAction, ImportRequest, Importer, MembersInScope};
 use ty_python_semantic::types::{SpecialFormType, UnionType};
 use ty_python_semantic::{
     Completion as SemanticCompletion, MatchCaseLiteralValue, NameKind, SemanticModel,
@@ -58,8 +58,8 @@ pub fn completion<'db>(
             UserQuery::fuzzy(context.cursor.typed_string_prefix()),
         );
 
-        // In a `case` pattern (`case "<CURSOR>"`), the literal can only usefully be one of the
-        // subject's values. Elsewhere, offer values from a string's expected type.
+        // In a `case` pattern, the literal can only usefully be one of the subject's values.
+        // Elsewhere, offer values from a string's expected type.
         if let Some(ctx) = context.cursor.match_case_context() {
             add_match_case_string_completions(
                 &model,
@@ -120,14 +120,13 @@ pub fn completion<'db>(
                             .module_dependency_kind(module_dependency_kind),
                     );
                 }
-                let match_case = context.cursor.match_case_context();
-                if let Some(ctx) = &match_case {
+                if let Some(ctx) = context.cursor.match_case_context() {
                     add_match_case_completions(
                         &model,
                         &parsed,
                         scoped,
                         settings.auto_import,
-                        ctx,
+                        &ctx,
                         &mut completions,
                     );
                 }
@@ -139,11 +138,11 @@ pub fn completion<'db>(
                     &context.cursor,
                     &mut completions,
                 );
-                // In a top-level `case` pattern, a bare name is a capture pattern: `case N:`
-                // matches every value and binds it to `N`. Importing a name only to write that is
-                // never what the user wants, so don't offer unimported names there. Enum members
-                // from other modules are still imported by `add_match_case_completions`.
-                if settings.auto_import && match_case.is_none() {
+                // In a `case` pattern, a bare name is a capture pattern. Importing a name only to
+                // write that is never what the user wants, so don't offer unimported names there.
+                // Enum members from other modules are still imported by
+                // `add_match_case_completions`.
+                if settings.auto_import && !context.cursor.is_in_case_pattern() {
                     add_unimported_completions(
                         db,
                         program_file,
@@ -264,9 +263,6 @@ impl<'db> Completions<'db> {
     }
 
     /// Returns whether a completion with the given name has already been added.
-    ///
-    /// This scans every completion added so far (at most [`Completions::LIMIT`]), so use it
-    /// sparingly.
     fn contains_name(&self, name: &str) -> bool {
         self.items
             .iter()
@@ -648,6 +644,18 @@ impl<'db> CompletionBuilder<'db> {
     fn import(mut self, edit: impl Into<Option<Edit>>) -> CompletionBuilder<'db> {
         self.import = edit.into();
         self
+    }
+
+    /// Refers to a symbol from `module_name` as `action` says: inserts the action's symbol text
+    /// and adds its import edit, if any.
+    fn import_action(
+        self,
+        module_name: &'db ModuleName,
+        action: &ImportAction,
+    ) -> CompletionBuilder<'db> {
+        self.insert(action.symbol_text())
+            .module_name(module_name)
+            .import(action.import().cloned())
     }
 
     fn deprecated(mut self, deprecated: bool) -> CompletionBuilder<'db> {
@@ -1156,6 +1164,43 @@ impl<'m> ContextCursor<'m> {
         })
     }
 
+    /// Whether the cursor is in a `case` pattern, at any depth, rather than in the case's guard
+    /// or body.
+    ///
+    /// ```python
+    /// match value:
+    ///     case <CURSOR>              # true
+    ///     case [1, <CURSOR>]         # true
+    ///     case Point(x=<CURSOR>)     # true
+    ///     case {"key": <CURSOR>}     # true
+    ///     case x if <CURSOR>         # false: in a guard
+    ///     case x: <CURSOR>           # false: in the body
+    /// ```
+    fn is_in_case_pattern(&self) -> bool {
+        let Some(last_token) = self.tokens_before.last() else {
+            return false;
+        };
+
+        let covering_node = self.covering_node(last_token.range());
+
+        let Some(case) = covering_node.ancestors().find_map(|node| match node {
+            ast::AnyNodeRef::MatchCase(case) => Some(case),
+            _ => None,
+        }) else {
+            return false;
+        };
+
+        match last_token.kind() {
+            // `case <CURSOR>` starts the pattern, but `case<CURSOR>` is still the keyword.
+            TokenKind::Case => last_token.end() < self.offset,
+
+            // Any other token of the pattern, such as `[`, `,`, `|` or a partly typed name. A
+            // missing pattern after `[` or `|` gets an empty range right after that token, so the
+            // token still falls within the enclosing pattern's range.
+            _ => case.pattern.range().contains_range(last_token.range()),
+        }
+    }
+
     /// Returns the subscript whose complete slice is this string.
     fn subscript_for_string(
         &self,
@@ -1452,12 +1497,11 @@ impl<'m> ContextCursor<'m> {
         {
             return None;
         }
-        // A `|` is always followed by another operand or pattern alternative, never a keyword. The
-        // parser gives a missing alternative an empty range right after the `|`, so without this
-        // check `case "a" | <CURSOR>` would look like a complete pattern followed by `as` or `if`.
+
         if token.kind() == TokenKind::Vbar {
             return None;
         }
+
         let covering_node = self.covering_node(token.range());
 
         // Phase 3: Determine which contextual keywords can follow that token from its
@@ -1608,12 +1652,10 @@ impl<'m> ContextCursor<'m> {
     /// Returns None if no context-based exclusions can
     /// be identified. Meaning that all keywords are valid.
     fn valid_keywords(&self) -> Option<FxHashSet<&'static str>> {
-        // A top-level `case` pattern can't contain expressions such as `lambda` or `await`, and
-        // `for` or `if` can't start a pattern. The only keywords that can are the values `None`,
-        // `True` and `False`.
-        if self.match_case_context().is_some() {
+        if self.is_in_case_pattern() {
             return Some(FxHashSet::from_iter(["None", "True", "False"]));
         }
+
         if self.is_in_decorator_name() {
             return Some(FxHashSet::from_iter(["lambda"]));
         }
@@ -2555,27 +2597,25 @@ fn add_match_case_completions<'db>(
             let top_level_text = if member.file == file {
                 Some(top_level.to_string())
             } else if let Some(module) = file_to_module(db, member.file.resolver_file(db)) {
-                let (importer, members) = importer.get_or_insert_with(|| {
-                    let importer = Importer::new(db, file, parsed);
-                    let members = importer.members_in_scope_at(scoped.node, scoped.node.start());
-                    (importer, members)
-                });
+                let importer = importer
+                    .get_or_insert_with(|| CompletionImporter::new(db, file, parsed, scoped));
                 let module_name = module.name(db);
-                let action = importer.import(
-                    ImportRequest::import_from(module_name.as_str(), top_level.as_str()),
-                    members,
-                );
-                match action.import() {
-                    // Adding an import needs auto-import, so fall back to the bare name.
-                    Some(_) if !auto_import => None,
-                    import => {
-                        builder = builder.module_name(module_name).import(import.cloned());
-                        Some(action.symbol_text().to_string())
-                    }
+                let action = importer.import(ImportRequest::import_from(
+                    module_name.as_str(),
+                    top_level.as_str(),
+                ));
+                // Adding an import needs auto-import, so fall back to the bare name.
+                if action.import().is_some() && !auto_import {
+                    None
+                } else {
+                    builder = builder.import_action(module_name, &action);
+                    Some(action.symbol_text().to_string())
                 }
             } else {
                 None
             };
+            // `top_level_text` names the enum class (or the class enclosing it); append the rest
+            // of the member path, such as `.RED` in `Color.RED`.
             if let Some(mut insert) = top_level_text {
                 for name in rest {
                     insert.push('.');
@@ -2754,6 +2794,32 @@ fn add_string_literal_completions<'db>(
     }
 }
 
+/// The importer for the cursor's scope, used by completions that refer to symbols from other
+/// modules.
+struct CompletionImporter<'a> {
+    importer: Importer<'a>,
+    /// The imports and other bindings visible at the cursor, which decide whether a symbol needs
+    /// a new import and what name to insert for it.
+    members: MembersInScope<'a>,
+}
+
+impl<'a> CompletionImporter<'a> {
+    fn new(
+        db: &'a dyn Db,
+        file: ProgramFile<'a>,
+        parsed: &'a ParsedModuleRef,
+        scoped: ScopedTarget<'_>,
+    ) -> Self {
+        let importer = Importer::new(db, file, parsed);
+        let members = importer.members_in_scope_at(scoped.node, scoped.node.start());
+        Self { importer, members }
+    }
+
+    fn import(&self, request: ImportRequest<'_>) -> ImportAction {
+        self.importer.import(request, &self.members)
+    }
+}
+
 /// Adds completions not in scope.
 ///
 /// `scoped` should be information about the identified scope
@@ -2778,8 +2844,7 @@ fn add_unimported_completions<'db>(
     }
 
     let source_file = file.file(db);
-    let importer = Importer::new(db, file, parsed);
-    let members = importer.members_in_scope_at(scoped.node, scoped.node.start());
+    let importer = CompletionImporter::new(db, file, parsed, scoped);
     let importing_file = ImportingFile::File(source_file, file.resolver_environment(db));
 
     for symbol in all_symbols(db, file, &completions.query.pattern) {
@@ -2797,21 +2862,19 @@ fn add_unimported_completions<'db>(
             });
 
         // Don't suggest symbols that are already imported.
-        if members.satisfies(db, importing_file, &request) {
+        if importer.members.satisfies(db, importing_file, &request) {
             continue;
         }
 
-        let import_action = importer.import(request, &members);
+        let import_action = importer.import(request);
 
         // N.B. We use `add_skip_query` here because `all_symbols`
         // already takes our query into account.
         completions.add_skip_query(
             Completion::builder(name)
                 .qualified(symbol.qualified())
-                .insert(import_action.symbol_text())
+                .import_action(module_name, &import_action)
                 .kind(symbol.kind().to_completion_kind())
-                .module_name(module_name)
-                .import(import_action.import().cloned())
                 .deprecated(symbol.deprecated())
                 .type_check_only(is_type_check_only_module(db, file, symbol.module()))
                 .module_dependency_kind(ModuleDependencyKind::from_module(db, symbol.module())),
@@ -9795,15 +9858,26 @@ match a<CURSOR>
 
     #[test]
     fn no_statement_keywords_in_match_case() {
-        for case in ["case a<CURSOR>", "case True | F<CURSOR>"] {
-            completion_test_builder(&format!("match m:\n    {case}\n"))
-                .build()
-                .contains("False")
-                .not_contains("lambda")
-                .not_contains("await")
-                .not_contains("for")
-                .not_contains("if")
-                .not_contains("raise");
+        for case in [
+            "case {}<CURSOR>",
+            "case True | {}<CURSOR>",
+            "case [1, {}<CURSOR>]",
+            "case Point(x={}<CURSOR>)",
+            "case {\"key\": {}<CURSOR>}",
+        ] {
+            // `a` also matches `lambda`, `await` and `and`, and `F` also matches `for` and `if`.
+            for typed in ["a", "F"] {
+                let case = case.replace("{}", typed);
+                completion_test_builder(&format!("match m:\n    {case}\n"))
+                    .build()
+                    .contains("False")
+                    .not_contains("lambda")
+                    .not_contains("await")
+                    .not_contains("and")
+                    .not_contains("for")
+                    .not_contains("if")
+                    .not_contains("raise");
+            }
         }
     }
 
@@ -10369,6 +10443,32 @@ def f(flag: bool | None):
                 .snapshot(),
             @"None :: <no import edit>",
         );
+    }
+
+    #[test]
+    fn match_case_nested_patterns_do_not_offer_unimported_capture_names() {
+        let auto_imports_n = |source: &str| {
+            completion_test_builder(source)
+                .build()
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "N" && completion.import.is_some())
+        };
+
+        // Outside a pattern, `N` can be imported (from `tkinter`).
+        assert!(auto_imports_n("x = N<CURSOR>\n"));
+
+        for case in [
+            "case [N<CURSOR>]",
+            "case (1, N<CURSOR>)",
+            "case Point(x=N<CURSOR>)",
+            "case {\"key\": N<CURSOR>}",
+        ] {
+            assert!(
+                !auto_imports_n(&format!("match value:\n    {case}\n")),
+                "Expected no import of `N` for `{case}`",
+            );
+        }
     }
 
     #[test]
