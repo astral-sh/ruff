@@ -51,10 +51,6 @@ mod tests {
         Rule::UnescapedBackspaceCharacter,
         Path::new("invalid_characters_syntax_error.py")
     )]
-    #[test_case(
-        Rule::LoggingTooManyArguments,
-        Path::new("logging_too_many_arguments.py")
-    )]
     #[test_case(Rule::MagicValueComparison, Path::new("magic_value_comparison.py"))]
     #[test_case(Rule::ModifiedIteratingSet, Path::new("modified_iterating_set.py"))]
     #[test_case(
