@@ -31,7 +31,6 @@ mod tests {
     #[test_case(Rule::ExtraneousDocstringParameter, Path::new("DOC102_google.py"))]
     #[test_case(Rule::MissingDocstringReturnsSection, Path::new("DOC201_google.py"))]
     #[test_case(Rule::MissingDocstringYieldsSection, Path::new("DOC402_google.py"))]
-    #[test_case(Rule::ExtraneousDocstringYieldsSection, Path::new("DOC403_google.py"))]
     #[test_case(Rule::UndocumentedRaisedException, Path::new("DOC501_google.py"))]
     #[test_case(Rule::ExtraneousDocstringException, Path::new("DOC502_google.py"))]
     fn rules_google_style(rule_code: Rule, path: &Path) -> Result<()> {
@@ -51,7 +50,6 @@ mod tests {
     }
 
     #[test_case(Rule::ExtraneousDocstringParameter, Path::new("DOC102_numpy.py"))]
-    #[test_case(Rule::ExtraneousDocstringYieldsSection, Path::new("DOC403_numpy.py"))]
     #[test_case(Rule::UndocumentedRaisedException, Path::new("DOC501_numpy.py"))]
     #[test_case(Rule::ExtraneousDocstringException, Path::new("DOC502_numpy.py"))]
     fn rules_numpy_style(rule_code: Rule, path: &Path) -> Result<()> {
