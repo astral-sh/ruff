@@ -2058,7 +2058,7 @@ impl<'db> IntersectionBuilder<'db> {
                 if self.try_add_literal_exclusions(negatives) {
                     return ControlFlow::Continue(());
                 }
-                if negatives.len() >= 16
+                if negatives.len() >= NegativeIntersectionElements::MIN_SHARED_LEN
                     && let [inner] = &mut self.intersections[..]
                     && inner.negative.is_empty()
                     && !inner.contains_never()
@@ -2095,8 +2095,46 @@ impl<'db> IntersectionBuilder<'db> {
         ControlFlow::Continue(())
     }
 
+    pub(super) fn add_exclusions_after_expansion(
+        &mut self,
+        exclusions: &NegativeIntersectionElements<'db>,
+    ) {
+        if self.try_add_literal_exclusions(exclusions) {
+            return;
+        }
+
+        // Expanding e.g. `Self & ~A & ~B` changes the bound we compare A and B
+        // against. We can still share the comparisons between the exclusions
+        // across different bounds. Only copy them if every comparison preserves
+        // both elements, including those against the new bound.
+        if exclusions.len() >= NegativeIntersectionElements::MIN_SHARED_LEN
+            && let [inner] = &mut self.intersections[..]
+            && inner.negative.is_empty()
+            && let Ok(positive @ Type::NominalInstance(_)) =
+                inner.positive.iter().copied().exactly_one()
+            && exclusions.iter().all(|ty| ty.is_nominal_instance())
+            && exclusions_only_append(self.db, self.env.program(self.db), exclusions) == Some(true)
+            && exclusions.iter().all(|&negative| {
+                simplify_intersection_pair(
+                    self.db,
+                    &self.env,
+                    positive,
+                    negative,
+                    IntersectionPolarity::Mixed,
+                ) == IntersectionSimplification::Unchanged
+            })
+        {
+            inner.negative = exclusions.clone();
+            return;
+        }
+
+        for &element in exclusions {
+            self.add_negative_in_place(element);
+        }
+    }
+
     /// Add a group of literal exclusions if we can handle them together.
-    pub(super) fn try_add_literal_exclusions(
+    fn try_add_literal_exclusions(
         &mut self,
         exclusions: &NegativeIntersectionElements<'db>,
     ) -> bool {
@@ -2432,6 +2470,16 @@ impl<'db> ReplayedIntersection<'db> {
     }
 }
 
+/// Check whether the exclusions simplify one another, independently of any positives.
+fn exclusions_only_append<'db>(
+    db: &'db dyn Db,
+    program: crate::Program<'db>,
+    negative: &NegativeIntersectionElements<'db>,
+) -> Option<bool> {
+    let exclusions = IntersectionType::new(db, FxOrderSet::default(), negative.clone());
+    Some(replay_exclusions(db, program, exclusions)?.only_appended)
+}
+
 /// Start from the caller's positives and apply the exclusions in order. Salsa
 /// tracks the comparisons so an edit can change which elements survive.
 #[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
@@ -2475,10 +2523,8 @@ fn replay_exclusions<'db>(
     // Branches of a union can share the comparisons between exclusions. If every
     // exclusion simply appended in isolation, none simplifies an earlier one.
     // We can skip those comparisons until a positive changes what we inserted.
-    let independent = only_appended && !positive.is_empty() && {
-        let exclusions = IntersectionType::new(db, FxOrderSet::default(), negative.clone());
-        replay_exclusions(db, program, exclusions)?.only_appended
-    };
+    let independent =
+        only_appended && !positive.is_empty() && exclusions_only_append(db, program, negative)?;
     let env = ProgramEnvironment::from_program(program);
     for ty in negative.iter().skip(prefix_len) {
         let comparison = if independent && only_appended {

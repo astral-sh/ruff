@@ -1740,11 +1740,7 @@ fn expand_intersection_typevars_and_newtypes<'db>(
         }
     }
 
-    if !builder.try_add_literal_exclusions(negative) {
-        for &element in negative {
-            builder.add_negative_in_place(element);
-        }
-    }
+    builder.add_exclusions_after_expansion(negative);
 
     builder.build()
 }
