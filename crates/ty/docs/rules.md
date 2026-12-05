@@ -51,14 +51,18 @@ Added in <a href="https://github.com/astral-sh/ty/releases/tag/0.0.100">0.0.100<
 **What it does**
 
 
-Checks for direct instantiation of protocol classes and classes with unimplemented abstract methods.
+Checks for direct instantiation of protocol classes and classes with unimplemented abstract methods
+or missing protocol attributes.
 
 **Why is this bad?**
 
 
 Abstract methods describe behavior that a subclass must implement before it can be instantiated.
-Classes using `ABCMeta` enforce this at runtime. ty also checks classes without `ABCMeta` and
-rejects direct instantiation of protocols.
+Classes using `ABCMeta` enforce this at runtime for methods marked with `@abstractmethod`. ty also
+checks classes without `ABCMeta` and rejects direct instantiation of protocols.
+
+A concrete subclass of a protocol must also provide any attributes the protocol declares without a
+default. Otherwise, reading those attributes can raise `AttributeError`.
 
 **Examples**
 
@@ -93,6 +97,21 @@ class HasName(Protocol):
 
 
 HasName()  # error
+
+
+class Incomplete(HasName):
+    pass
+
+
+Incomplete()  # error
+
+
+class Person(HasName):
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+Person("Alice")  # OK
 ```
 
 <a id="call-abstract-method"></a>
@@ -169,19 +188,20 @@ Added in <a href="https://github.com/astral-sh/ty/releases/tag/0.0.14">0.0.14</a
 **What it does**
 
 
-Checks for `@final` classes that have unimplemented abstract methods.
+Checks for `@final` classes that leave abstract methods or required protocol attributes
+unimplemented.
 
 **Why is this bad?**
 
 
-A class decorated with `@final` cannot be subclassed. If such a class has abstract methods that are
-not implemented, the class can never be properly instantiated, as the abstract methods can never be
-implemented (since subclassing is prohibited).
+A class decorated with `@final` cannot rely on a subclass to implement its abstract members. For
+example, if a final class explicitly inherits from a protocol that declares `name: str` without a
+default, the class must provide `name`, such as by assigning `self.name` in `__init__`.
 
-At runtime, instantiation of classes with unimplemented abstract methods is only prevented for
-classes that have `ABCMeta` (or a subclass of it) as their metaclass. However, type checkers also
-enforce this for classes that do not use `ABCMeta`, since the intent for the class to be abstract is
-clear from the use of `@abstractmethod`.
+ty checks methods marked with `@abstractmethod` even on classes that lack the runtime enforcement
+provided by `ABCMeta`. It also checks implicitly abstract protocol members. Protocol classes
+themselves are exempt from this rule because other classes can implement a protocol without
+inheriting from it.
 
 **Example**
 
