@@ -17,7 +17,7 @@ use salsa::plumbing::AsId;
 
 use crate::types::{
     BoundTypeVarIdentity, ClassType, FunctionType, GenericAlias, RecursiveType, StaticClassLiteral,
-    TypeAliasType, TypeVarVariance, TypedDictType,
+    Type, TypeAliasType, TypeVarVariance, TypedDictType,
 };
 use crate::{Db, ProgramEnvironment};
 
@@ -94,6 +94,31 @@ impl<'db> VarianceTerm<'db> {
             (Self::Constant(TypeVarVariance::Covariant), _) => other,
             (_, Self::Constant(TypeVarVariance::Covariant)) => self,
             _ => Self::Compose(VarianceProduct::new(db, self, other)),
+        }
+    }
+
+    /// Keep the inner argument on the left of a nested specialization. For
+    /// `Outer[Inner[Node]]`, write `Node × (Inner × Outer)` so evaluating
+    /// `Node` needs a single query frame for the entire annotation. The
+    /// formal parameters are still evaluated in order, only if the argument
+    /// contributes. Limit substitution to a single direct argument so it
+    /// stops at class definitions and preserves the order of alternatives.
+    fn compose_parameters(self, db: &'db dyn Db, alias: GenericAlias<'db>) -> Self {
+        if let Self::Compose(outer) = self
+            && matches!(
+                alias.specialization(db).types(db),
+                [Type::NominalInstance(_) | Type::GenericAlias(_)]
+            )
+            && let Self::Variable(argument) = outer.left(db)
+            && matches!(outer.right(db), Self::Variable(_))
+            && matches!(argument.origin(db), VarianceOrigin::GenericAlias(_))
+            && let Self::Compose(inner) = argument.equation(db)
+        {
+            inner
+                .left(db)
+                .compose_thunk(db, || inner.right(db).compose_thunk(db, || outer.right(db)))
+        } else {
+            self
         }
     }
 
@@ -281,7 +306,9 @@ impl<'db> VarianceVariable<'db> {
             VarianceOrigin::Class(class) | VarianceOrigin::ProtocolParameter(class, _) => {
                 class.variance_equation(db, typevar)
             }
-            VarianceOrigin::GenericAlias(alias) => alias.variance_equation(db, typevar),
+            VarianceOrigin::GenericAlias(alias) => alias
+                .variance_equation(db, typevar)
+                .compose_parameters(db, alias),
             VarianceOrigin::TypeAlias(alias) => alias.variance_equation(db, typevar),
             VarianceOrigin::Recursive(recursive) => recursive.variance_equation(db, typevar),
             VarianceOrigin::Function(function) => function.variance_equation(db, typevar),
