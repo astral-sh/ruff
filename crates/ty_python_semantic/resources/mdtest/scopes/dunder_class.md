@@ -92,6 +92,88 @@ class D:
         reveal_type(__class__)  # revealed: <class 'int'>
 ```
 
+## `nonlocal __class__`
+
+Because a class scope implicitly provides a `__class__` closure cell for nested scopes,
+`nonlocal __class__` inside a method is valid syntax and refers to that cell.
+
+```py
+class C:
+    def method(self) -> None:
+        nonlocal __class__
+        reveal_type(__class__)  # revealed: <class 'C'>
+
+    @staticmethod
+    def static_method() -> None:
+        nonlocal __class__
+        reveal_type(__class__)  # revealed: <class 'C'>
+
+    @classmethod
+    def class_method(cls) -> None:
+        nonlocal __class__
+        reveal_type(__class__)  # revealed: <class 'C'>
+```
+
+Assigning to `nonlocal __class__` inside a method modifies the class's implicit cell rather than an
+enclosing function's `__class__` variable.
+
+```py
+def outer() -> None:
+    __class__: int = 1
+
+    class C:
+        def replace(self) -> None:
+            nonlocal __class__
+            __class__ = str
+
+        in_body = __class__
+        reveal_type(in_body)  # revealed: Literal[1]
+
+    reveal_type(__class__)  # revealed: Literal[1]
+```
+
+A `nonlocal __class__` declaration directly in a class body still resolves in an enclosing scope
+and is a syntax error at module level.
+
+```py
+def outer() -> None:
+    __class__: int = 1
+
+    class C:
+        nonlocal __class__
+        __class__ = 2
+        # error: [invalid-assignment]
+        __class__ = "not an int"
+
+    reveal_type(__class__)  # revealed: int
+
+class TopLevel:
+    # error: [invalid-syntax] "no binding for nonlocal `__class__` found"
+    nonlocal __class__
+```
+
+An intervening `global __class__` still breaks the `nonlocal` chain, and an enclosing method's local
+`__class__` takes precedence over the class's implicit cell.
+
+```py
+__class__ = int
+
+class D:
+    def breaks_chain(self) -> None:
+        global __class__
+
+        def inner() -> None:
+            # error: [invalid-syntax] "no binding for nonlocal `__class__` found"
+            nonlocal __class__
+
+    def shadows_cell(self) -> None:
+        __class__ = 1
+
+        def inner() -> None:
+            nonlocal __class__
+            reveal_type(__class__)  # revealed: Literal[1]
+```
+
 ## Known limitations
 
 The implicit cell is currently only modeled in direct method bodies and lazy scopes defined directly

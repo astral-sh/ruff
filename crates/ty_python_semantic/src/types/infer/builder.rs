@@ -1926,6 +1926,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // Walk up parent scopes looking for the enclosing scope that defines this name.
         // `ancestor_scopes` includes the current scope, so skip that one.
         for (enclosing_scope, enclosing) in self.index.ancestor_scopes(scope).skip(1) {
+            if enclosing.kind().is_class() && scoped_symbol.name() == "__class__" {
+                // Nested `nonlocal __class__` binds to the class's implicit `__class__` cell,
+                // not an enclosing function's `__class__` variable.
+                break;
+            }
             // Ignore class scopes and the global scope.
             if !enclosing.kind().is_function_like() {
                 continue;

@@ -1042,6 +1042,22 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             }
         }
 
+        // Every class scope implicitly provides a `__class__` closure cell for nested scopes
+        // (such as methods). Resolve nested `nonlocal __class__` declarations against this cell,
+        // while keeping `global __class__` declarations and any `nonlocal __class__` declaration
+        // in the class body itself (which targets an enclosing scope).
+        if popped_scope_kind.is_class()
+            && let Some(nested_declarations) =
+                nested_global_or_nonlocal_declarations.get_mut("__class__")
+        {
+            nested_declarations.retain(|declaration| {
+                declaration.is_global() || declaration.file_scope_id == popped_scope_id
+            });
+            if nested_declarations.is_empty() {
+                nested_global_or_nonlocal_declarations.remove("__class__");
+            }
+        }
+
         // If the enclosing scope is the module scope, it's a semantic syntax error error to have
         // any remaining unresolved `nonlocal` declarations.
         if self.scope_stack.len() == 1 {
@@ -1949,6 +1965,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         &mut self,
         nested_bindings: NestedGlobalOrNonlocalDeclarations,
     ) {
+        let is_class_scope = self.scopes[self.current_scope()].kind().is_class();
         let mut nested_bindings = nested_bindings.into_iter().collect::<Vec<_>>();
         nested_bindings.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
 
@@ -1957,7 +1974,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             // skip synthesizing a definition for this symbol. (The reason we track these at all is
             // that we reuse some of the same machinery to report semantic syntax errors for
             // invalid `nonlocal`s, and those don't necessarily need a binding.)
-            declarations.retain(|d| d.is_bound);
+            // In a class body, nested `nonlocal __class__` writes target the class's implicit
+            // `__class__` cell rather than an enclosing scope, so exclude them from class-body
+            // nested bindings.
+            declarations.retain(|d| {
+                d.is_bound && !(is_class_scope && name == "__class__" && !d.is_global())
+            });
             declarations.shrink_to_fit();
             if declarations.is_empty() {
                 continue;
