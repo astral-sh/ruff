@@ -1309,3 +1309,34 @@ help: Remove unnecessary `int` call
 ```
 
 <!-- fmt:on -->
+
+## LF line break in a unary literal
+
+When a unary literal spans an LF line break, removing `int` preserves parentheses around the expression.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: unnecessary-cast-to-int
+int(-
+    1)
+
+```
+
+```snapshot
+error[RUF046]: Value being cast to `int` is already an integer
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | / int(-
+3 | |     1)
+  | |______^
+help: Remove unnecessary `int` call
+  |
+1 | # snapshot: unnecessary-cast-to-int
+  - int(-
+2 + (-
+3 |     1)
+  |
+```
+
+<!-- fmt:on -->
