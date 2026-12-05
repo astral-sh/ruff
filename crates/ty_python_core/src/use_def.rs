@@ -2508,8 +2508,8 @@ impl PendingPlaceState {
 }
 
 /// While recording consecutive exception checkpoints on the same path, remember which
-/// places might have changed. Even reads can materialize pending constraints. A restore,
-/// merge or new path ends the sequence and takes the next checkpoint in full.
+/// places might have changed. Even reads can materialize pending constraints. Restoring
+/// or merging paths ends the sequence and takes the next checkpoint in full.
 #[derive(Debug)]
 struct CurrentPlaceStates {
     symbols: IndexVec<ScopedSymbolId, PendingPlaceState>,
@@ -3476,7 +3476,6 @@ impl<'db> UseDefMapBuilder<'db> {
         reachability_constraint: ScopedReachabilityConstraintId,
         narrowing_constraint: ScopedNarrowingConstraint,
     ) {
-        self.places.changes = None;
         let previous_scope_reachability = self.reachability;
         self.reachability = self
             .reachability_constraints
