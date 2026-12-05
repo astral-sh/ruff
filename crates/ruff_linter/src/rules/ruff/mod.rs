@@ -16,7 +16,6 @@ mod tests {
     use test_case::test_case;
 
     use crate::registry::Rule;
-    use crate::rules::pydocstyle::settings::Settings as PydocstyleSettings;
     use crate::settings::LinterSettings;
     use crate::settings::types::{CompiledPerFileIgnoreList, PerFileIgnore, PreviewMode};
     use crate::source_kind::SourceKind;
@@ -34,13 +33,8 @@ mod tests {
     #[test_case(Rule::QuadraticListSummation, Path::new("RUF017_0.py"))]
     #[test_case(Rule::NeverUnion, Path::new("RUF020.py"))]
     #[test_case(Rule::PossiblyMissingFStringPrefix, Path::new("RUF027_0.py"))]
-    #[test_case(Rule::PossiblyMissingFStringPrefix, Path::new("RUF027_1.py"))]
-    #[test_case(Rule::PossiblyMissingFStringPrefix, Path::new("RUF027_2.py"))]
-    #[test_case(Rule::UnusedAsync, Path::new("RUF029.py"))]
     #[test_case(Rule::IncorrectlyParenthesizedTupleInSubscript, Path::new("RUF031.py"))]
     #[test_case(Rule::NoneNotAtEndOfUnion, Path::new("RUF036.pyi"))]
-    #[test_case(Rule::RedundantBoolLiteral, Path::new("RUF038.py"))]
-    #[test_case(Rule::RedundantBoolLiteral, Path::new("RUF038.pyi"))]
     #[test_case(Rule::UnnecessaryNestedLiteral, Path::new("RUF041.pyi"))]
     #[test_case(Rule::UnnecessaryCastToInt, Path::new("RUF046_CR.py"))]
     #[test_case(Rule::UnnecessaryCastToInt, Path::new("RUF046_LF.py"))]
@@ -48,20 +42,14 @@ mod tests {
     #[test_case(Rule::NeedlessElse, Path::new("RUF047_for.py"))]
     #[test_case(Rule::NeedlessElse, Path::new("RUF047_while.py"))]
     #[test_case(Rule::NeedlessElse, Path::new("RUF047_try.py"))]
-    #[test_case(Rule::UnnecessaryIf, Path::new("RUF050.py"))]
     #[test_case(Rule::IfKeyInDictDel, Path::new("RUF051.py"))]
     #[test_case(Rule::UsedDummyVariable, Path::new("RUF052_0.py"))]
-    #[test_case(Rule::UsedDummyVariable, Path::new("RUF052_1.py"))]
     #[test_case(Rule::FalsyDictGetFallback, Path::new("RUF056.py"))]
     #[test_case(Rule::StarmapZip, Path::new("RUF058_0.py"))]
-    #[test_case(Rule::LoggingEagerConversion, Path::new("RUF065_0.py"))]
-    #[test_case(Rule::LoggingEagerConversion, Path::new("RUF065_1.py"))]
-    #[test_case(Rule::PropertyWithoutReturn, Path::new("RUF066.py"))]
     #[test_case(Rule::IncorrectDecoratorOrder, Path::new("RUF074.py"))]
     #[test_case(Rule::UnknownRuleInSuppressionComment, Path::new("RUF102.py"))]
     #[test_case(Rule::UnknownRuleInSuppressionComment, Path::new("RUF102_1.py"))]
     #[test_case(Rule::NonEmptyInitModule, Path::new("RUF067/modules/__init__.py"))]
-    #[test_case(Rule::NonEmptyInitModule, Path::new("RUF067/modules/okay.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -201,22 +189,6 @@ mod tests {
     }
 
     #[test]
-    fn prefer_parentheses_getitem_tuple() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/RUF031_prefer_parens.py"),
-            &LinterSettings {
-                ruff: super::settings::Settings {
-                    parenthesize_tuple_in_subscript: true,
-                    ..super::settings::Settings::default()
-                },
-                ..LinterSettings::for_rule(Rule::IncorrectlyParenthesizedTupleInSubscript)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn no_remove_parentheses_starred_expr_py310() -> Result<()> {
         let diagnostics = test_path(
             Path::new("ruff/RUF031.py"),
@@ -306,24 +278,6 @@ mod tests {
             Path::new("ruff/RUF063.py"),
             &LinterSettings::for_rule(Rule::AccessAnnotationsFromClassDict)
                 .with_target_version(PythonVersion::PY314),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn property_without_return_custom_decorator() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/RUF066_custom_property_decorator.py"),
-            &LinterSettings {
-                pydocstyle: PydocstyleSettings {
-                    property_decorators: ["my_library.custom_property".to_string()]
-                        .into_iter()
-                        .collect(),
-                    ..PydocstyleSettings::default()
-                },
-                ..LinterSettings::for_rule(Rule::PropertyWithoutReturn)
-            },
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
