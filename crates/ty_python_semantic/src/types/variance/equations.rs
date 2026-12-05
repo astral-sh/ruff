@@ -289,11 +289,11 @@ impl<'db> VarianceVariable<'db> {
             {
                 declared.into()
             }
-            VarianceOrigin::Class(class) | VarianceOrigin::ProtocolParameter(class, _) => {
-                class.variance_equation(db, typevar)
-            }
             VarianceOrigin::InstanceAttributes(class) => {
                 class.instance_attribute_variance_equation(db, typevar)
+            }
+            VarianceOrigin::Class(class) | VarianceOrigin::ProtocolParameter(class, _) => {
+                class.variance_equation(db, typevar)
             }
             VarianceOrigin::GenericAlias(alias) => alias.variance_equation(db, typevar),
             VarianceOrigin::TypeAlias(alias) => alias.variance_equation(db, typevar),
