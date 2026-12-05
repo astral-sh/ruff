@@ -17,3 +17,12 @@ N807 Function name should not start and end with `__`
    |         ^^^^^^^
 15 |         pass
    |
+
+N807 Function name should not start and end with `__`
+  --> N807.py:44:9
+   |
+43 | def nested_reducer():
+44 |     def __reduce_ex__(protocol):
+   |         ^^^^^^^^^^^^^
+45 |         pass
+   |
