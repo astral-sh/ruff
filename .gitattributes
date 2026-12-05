@@ -54,3 +54,6 @@ crates/ruff_linter/src/rules/pycodestyle/snapshots/ruff_linter__rules__pycodesty
 
 # F401 preserves a trailing space after deleting a semicolon-delimited import.
 crates/ruff_linter/resources/mdtest/pyflakes/unused-import-whitespace.md whitespace=-blank-at-eol
+
+# RUF054 accepts an unindented form feed followed by two spaces.
+crates/ruff_linter/resources/mdtest/ruff/indented-form-feed.md whitespace=-blank-at-eol
