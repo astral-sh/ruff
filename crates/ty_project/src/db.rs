@@ -97,6 +97,7 @@ fn is_open_file_impl(db: &dyn Db, file: File) -> bool {
 #[salsa::db]
 #[derive(Clone)]
 pub struct ProjectDatabase {
+    storage: salsa::Storage<Self>,
     // This handle must remain stable for the lifetime of the database.
     //
     // Many tracked queries branch on the untracked `db.project()` read before
@@ -112,13 +113,14 @@ pub struct ProjectDatabase {
 
     // IMPORTANT: Never return clones of `system` outside `ProjectDatabase` (only return references)
     // or the "trick" to get a mutable `Arc` in `Self::system_mut` is no longer guaranteed to work.
-    system: Arc<dyn System + Send + Sync + RefUnwindSafe>,
+    system: Option<Arc<dyn System + Send + Sync + RefUnwindSafe>>,
+}
 
-    // IMPORTANT: This field must be the last because we use `trigger_cancellation` (drops all other storage references)
-    // to drop all other references to the database, which gives us exclusive access to other `Arc`s stored on this db.
-    // However, for this to work it's important that the `storage` is dropped AFTER any `Arc` that
-    // we try to mutably borrow using `Arc::get_mut` (like `system`).
-    storage: salsa::Storage<ProjectDatabase>,
+impl Drop for ProjectDatabase {
+    // Release the system before storage signals that this database handle was dropped.
+    fn drop(&mut self) {
+        self.system.take();
+    }
 }
 
 impl ProjectDatabase {
@@ -160,8 +162,8 @@ impl ProjectDatabase {
 
     /// Skips dropping cached Salsa data when the CLI is about to exit. The remaining fields
     /// drop normally so the uv worker pool receives its shutdown signal.
-    pub fn forget_storage_on_exit(self) {
-        std::mem::forget(self.storage);
+    pub fn forget_storage_on_exit(mut self) {
+        std::mem::forget(std::mem::take(&mut self.storage));
     }
 
     fn new<S, Strategy: MisconfigurationStrategy>(
@@ -189,7 +191,7 @@ impl ProjectDatabase {
             }),
             files: Files::default(),
             uv_environments: UvEnvironments::default(),
-            system: Arc::new(system),
+            system: Some(Arc::new(system)),
         };
 
         // TODO: Use the `program_settings` to compute the key for the database's persistent
@@ -286,7 +288,7 @@ impl ProjectDatabase {
     pub fn system_mut(&mut self) -> &mut dyn System {
         self.trigger_cancellation();
 
-        Arc::get_mut(&mut self.system).expect(
+        Arc::get_mut(self.system.as_mut().unwrap()).expect(
             "ref count should be 1 because `trigger_cancellation` drops all other DB references.",
         )
     }
@@ -680,7 +682,7 @@ impl SourceDb for ProjectDatabase {
     }
 
     fn system(&self) -> &dyn System {
-        &*self.system
+        self.system.as_deref().unwrap()
     }
 
     fn files(&self) -> &Files {

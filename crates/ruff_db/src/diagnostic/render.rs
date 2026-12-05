@@ -772,7 +772,7 @@ where
     T: Db,
 {
     fn path(&self, file: File) -> &str {
-        file.path(self).as_str()
+        file.path(salsa::plumbing::as_storage(self)).as_str()
     }
 
     fn input(&self, file: File) -> Input {
