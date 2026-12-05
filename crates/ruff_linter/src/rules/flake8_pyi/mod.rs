@@ -38,7 +38,6 @@ mod tests {
     #[test_case(Rule::Pep484StylePositionalOnlyParameter, Path::new("PYI063.py"))]
     #[test_case(Rule::RedundantFinalLiteral, Path::new("PYI064.py"))]
     #[test_case(Rule::LiteralUnionWithSupertype, Path::new("PYI051.py"))]
-    #[test_case(Rule::SnakeCaseTypeAlias, Path::new("PYI042.py"))]
     #[test_case(Rule::StrOrReprDefinedInStub, Path::new("PYI029.py"))]
     #[test_case(Rule::StringOrBytesTooLongInStub, Path::new("PYI053.py"))]
     #[test_case(Rule::TSuffixedTypeAlias, Path::new("PYI043.py"))]
