@@ -1461,6 +1461,29 @@ def check_hashable_or_universal(x: Hashable | UniversalSet):
     reveal_type(x)  # revealed: UniversalSet
 ```
 
+The same distinction applies to a `NewType` based on `object`. For example, `Tag([])` is still an
+unhashable list, so the negative branch of the `isinstance` check is reachable.
+
+```py
+from typing import NewType
+
+Tag = NewType("Tag", object)
+NestedTag = NewType("NestedTag", Tag)
+
+static_assert(is_assignable_to(Tag, Hashable))
+static_assert(not is_subtype_of(Tag, Hashable))
+static_assert(is_assignable_to(NestedTag, Hashable))
+static_assert(not is_subtype_of(NestedTag, Hashable))
+
+def check_tag_or_hashable(x: Tag | Hashable):
+    reveal_type(x)  # revealed: Tag | Hashable
+
+tag = Tag([])
+if not isinstance(tag, Hashable):
+    reveal_type(tag)  # revealed: Tag & ~Hashable
+    tag.missing  # error: [missing-attribute]
+```
+
 ty checks whether a type actually provides a callable `__hash__` method instead of assuming all
 subtypes of `object` are hashable. It also preserves a non-final nominal type in a union with
 `Hashable` instead of discarding it as redundant, since a subclass can disable hashing. For example,
@@ -5148,6 +5171,31 @@ class Foo:
 
 static_assert(not is_assignable_to(Foo, SupportsFooMethod))
 static_assert(is_assignable_to(Foo, SupportsFooAttr))
+```
+
+The same distinction applies when `__getattr__` supplies a callable. A read-only property can use
+the fallback. An ordinary method must be present on the class, including through inheritance.
+
+```py
+class SupportsFooProperty(Protocol):
+    @property
+    def foo(self) -> Callable[..., object]: ...
+
+class Dynamic:
+    def __getattr__(self, name: str) -> Callable[..., object]:
+        return lambda: None
+
+class Base:
+    def foo(self) -> None: ...
+
+class Inherited(Base, Dynamic): ...
+
+static_assert(not is_assignable_to(Dynamic, SupportsFooMethod))
+static_assert(is_assignable_to(Dynamic, SupportsFooProperty))
+static_assert(is_assignable_to(Inherited, SupportsFooMethod))
+
+def use_dynamic(value: Dynamic) -> SupportsFooMethod:
+    return value  # error: [invalid-explicit-return]
 ```
 
 The reason for this is that some methods, such as Python's special methods, are always looked up on

@@ -1,4 +1,5 @@
 use compact_str::ToCompactString;
+use ruff_diagnostics::Applicability;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::{self as ast, PythonVersion};
 use rustc_hash::FxHashSet;
@@ -56,35 +57,12 @@ fn classify_enum_value<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     value: Type<'db>,
-    next_value: impl Fn() -> Type<'db>,
 ) -> Option<(EnumEntryKind, Type<'db>)> {
-    let resolve_auto = |ty| {
-        if enum_marker_class(db, env, ty) == Some(KnownClass::Auto) {
-            next_value()
-        } else {
-            ty
-        }
-    };
-    let classify = |ty| {
-        let marker = enum_marker_class(db, env, ty);
-        if marker == Some(KnownClass::Nonmember) {
-            (EnumEntryKind::Nonmember, enum_wrapper_value(db, env, ty))
-        } else if is_enum_descriptor(db, env, ty) {
-            (EnumEntryKind::Nonmember, ty)
-        } else {
-            let value = match marker {
-                Some(KnownClass::Auto) => next_value(),
-                Some(KnownClass::Member) => {
-                    let inner = enum_wrapper_value(db, env, ty);
-                    match inner.as_union_like(db) {
-                        Some(union) => union.map(db, env, |&ty| resolve_auto(ty)),
-                        None => resolve_auto(inner),
-                    }
-                }
-                _ => ty,
-            };
-            (EnumEntryKind::Member, value)
-        }
+    let classify = |ty| match enum_marker_class(db, env, ty) {
+        Some(KnownClass::Nonmember) => (EnumEntryKind::Nonmember, enum_wrapper_value(db, env, ty)),
+        _ if is_enum_descriptor(db, env, ty) => (EnumEntryKind::Nonmember, ty),
+        Some(KnownClass::Member) => (EnumEntryKind::Member, enum_wrapper_value(db, env, ty)),
+        _ => (EnumEntryKind::Member, ty),
     };
     let Some(union) = value.as_union_like(db) else {
         return Some(classify(value));
@@ -236,7 +214,7 @@ fn enum_members_from_names<'db>(
         let value = if index == 0 && base_class != KnownClass::StrEnum {
             start
         } else {
-            history.next_value(db, env, base_class, name.as_str())
+            history.next_value(db, env, base_class, name.as_str(), index == 0)
         };
         history = history.with_value(db, env, value);
         members.push((name, value));
@@ -420,8 +398,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 name_arg,
                 base_class.name(env.python_version(db)),
                 &assigned_name,
-                Some(actual_name),
-                name_type,
+                Ok(actual_name),
+                Some(Applicability::Unsafe),
             );
         }
 
@@ -627,17 +605,20 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             {
                 (EnumEntryKind::Nonmember, value)
             } else if value_form == EnumMemberValueForm::Explicit {
-                let next_value = || {
+                let next_value = |history: EnumAutoHistory, _| {
                     if nonmembers.contains_key("_generate_next_value_") {
                         Type::unknown()
                     } else {
-                        history.next_value(db, env, base_class, &name)
+                        history.next_value(db, env, base_class, &name, members.is_empty())
                     }
                 };
-                let Some(entry) = classify_enum_value(db, env, value, next_value) else {
+                let Some((kind, mut value)) = classify_enum_value(db, env, value) else {
                     return unknown();
                 };
-                entry
+                if kind == EnumEntryKind::Member {
+                    value = history.resolve_member(db, env, value, |_| None, next_value);
+                }
+                (kind, value)
             } else {
                 (EnumEntryKind::Member, value)
             };
@@ -647,7 +628,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         // A member cannot overwrite an existing class attribute either.
                         return unknown();
                     }
-                    history = history.with_value(db, env, value);
                     members.insert(name, value);
                 }
                 EnumEntryKind::Nonmember => {

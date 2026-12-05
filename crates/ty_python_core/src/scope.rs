@@ -41,14 +41,7 @@ impl<'db> ScopeId<'db> {
 
     /// Returns `true` if this scope may require type context from its parent scope.
     pub fn accepts_type_context(self, db: &'db dyn Db) -> bool {
-        matches!(
-            self.node(db),
-            NodeWithScopeKind::Lambda(_)
-                | NodeWithScopeKind::ListComprehension(_)
-                | NodeWithScopeKind::SetComprehension(_)
-                | NodeWithScopeKind::DictComprehension(_)
-                | NodeWithScopeKind::GeneratorExpression(_)
-        )
+        self.scope(db).accepts_type_context()
     }
 
     pub fn scope(self, db: &'db dyn Db) -> &'db Scope {
@@ -57,7 +50,8 @@ impl<'db> ScopeId<'db> {
 
     /// Returns the class definition for the enclosing class if this scope is a method body.
     fn class_definition_of_method(self, db: &'db dyn Db) -> Option<Definition<'db>> {
-        semantic_index(db, self.program_file(db)).class_definition_of_method(self.file_scope_id(db))
+        semantic_index(db, self.program_file(db))
+            .class_definition_of_method(db, self.file_scope_id(db))
     }
 
     pub fn is_method_scope(self, db: &'db dyn Db) -> bool {
@@ -153,6 +147,18 @@ impl Scope {
 
     pub fn kind(&self) -> ScopeKind {
         self.node().scope_kind()
+    }
+
+    /// Returns `true` if this scope may require type context from its parent scope.
+    pub(super) fn accepts_type_context(&self) -> bool {
+        matches!(
+            self.node(),
+            NodeWithScopeKind::Lambda(_)
+                | NodeWithScopeKind::ListComprehension(_)
+                | NodeWithScopeKind::SetComprehension(_)
+                | NodeWithScopeKind::DictComprehension(_)
+                | NodeWithScopeKind::GeneratorExpression(_)
+        )
     }
 
     pub fn visibility(&self) -> ScopeVisibility {

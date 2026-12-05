@@ -6,12 +6,21 @@
       "id": 523043277,
       "oidc_subject": "legacy"
     },
+    "ruff-dev": {
+      "name": "astral-sh/ruff-dev",
+      "id": 1478517682,
+      "oidc_subject": "immutable",
+      "owner_id": 115962839
+    },
     "ruff-security": {
       "name": "astral-sh/ruff-security",
       "id": 1373465128,
       "oidc_subject": "immutable",
       "owner_id": 115962839
     }
+  },
+  "installations": {
+    "automations": 146796415
   },
   "rules": [
     {
@@ -83,6 +92,27 @@
     {
       "caller": "ruff",
       "environment": "automations",
+      "caller_workflow": "sync-ruff-dev.yml",
+      "on": ["push", "workflow_dispatch"],
+      "permissions": { "contents": "write", "workflows": "write" },
+      "target": "ruff-dev"
+    },
+    {
+      "caller": "ruff-dev",
+      "environment": "automations",
+      "caller_workflow": "promote-pull-request.yml",
+      "on": ["workflow_dispatch"],
+      "permissions": {
+        "contents": "write",
+        "pull_requests": "write",
+        "workflows": "write"
+      },
+      "targets": ["ruff", "ruff-dev"],
+      "installation": "automations"
+    },
+    {
+      "caller": "ruff",
+      "environment": "automations",
       "caller_workflow": "sync-ruff-security.yml",
       "on": ["push", "workflow_dispatch"],
       "permissions": { "contents": "write", "workflows": "write" },
@@ -109,7 +139,7 @@
       "environment": "automations",
       "caller_ref": "refs/pull/*/merge",
       "caller_workflow": "ci.yaml",
-      "reusable_workflow": "astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@6c1398e34f646a0470c5bf2a7c3476d19e435bd7",
+      "reusable_workflow": "astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@1a088778ee5c2ece6b042d5e9144318b9713de46",
       "on": ["pull_request"],
       "permissions": { "pull_requests": "write" },
       "target": "ruff"

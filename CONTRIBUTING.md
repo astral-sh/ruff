@@ -403,7 +403,7 @@ Finally, regenerate the documentation and generated code with `cargo dev generat
 ### Opening a PR
 
 After you finish your changes, the next step is to open a PR. By default, two
-sections will be filled into the PR body: the summary and the test plan.
+sections will be filled into the PR body: the summary and optional notes to reviewers.
 
 #### The summary
 
@@ -422,12 +422,17 @@ You can find examples of excellent issues and PRs by searching for the
 [`great writeup`](https://github.com/astral-sh/ruff/issues?q=label%3A%22great%20writeup%22)
 label.
 
-#### The test plan
+#### Notes to reviewers (optional)
 
-The test plan is likely to be shorter than the summary and can be as simple as
-"Added new snapshot tests for `RUF123`," at least for rule bugs. For LSP or some
-types of CLI changes, in particular, it can also be helpful to include
-screenshots or recordings of your change in action.
+Omit this section if you have nothing to add to the summary. You can use it to
+explain how your PR fits into a larger effort.
+
+If you tested something manually that CI doesn't cover, describe what you found
+and why the check couldn't be automated. For LSP or CLI changes, screenshots or
+recordings can help reviewers see the change in action.
+
+Reviewers can see the CI results on the PR, so don't list checks that CI
+already runs.
 
 #### Ecosystem report
 

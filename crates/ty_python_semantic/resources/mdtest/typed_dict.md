@@ -701,6 +701,45 @@ def _(
     Target(maybe, b=2)
 ```
 
+When copying a `TypedDict`, we still check keyword overrides for invalid values and duplicate
+arguments.
+
+```py
+def _(target: Target):
+    reveal_type(Target(target, b=2))  # revealed: Target
+    Target(target, b="wrong")  # error: [invalid-argument-type]
+    Target(target, **{"b": 1}, b=2)  # error: [parameter-already-assigned]
+```
+
+The positional argument still gets the declared types of fields that the keywords leave intact. Here
+the constructor supplies the lambda's parameter type and replaces the original `count`.
+
+```py
+from typing import Callable
+
+class Factory(TypedDict):
+    make: Callable[[int], str]
+    count: int
+
+def _(factory: Factory, cond: bool):
+    Factory(
+        factory if cond else {"make": lambda n: str(reveal_type(n)), "count": "ignored"},  # revealed: int
+        count=1,
+    )
+```
+
+An unannotated dictionary keeps its inferred type. The diagnostic shows the keys left after the
+overrides.
+
+```py
+def _():
+    mapping = {}
+    mapping["a"] = 1
+    # error: [invalid-argument-type] "Argument of type `dict[str, int]` is not assignable to `<TypedDict with items 'a'>`"
+    Target(mapping, b=2)
+    reveal_type(mapping)  # revealed: dict[str, int]
+```
+
 Mixed constructors should stay lenient for non-`TypedDict` positional mappings once the keyword
 arguments cover the full schema:
 
@@ -1248,6 +1287,35 @@ reveal_type(union_alias_in_union)  # revealed: Person
 
 alias_type_in_union: PersonOrIdAliasType | str = {"name": "Alice", "age": 30}
 reveal_type(alias_type_in_union)  # revealed: Person
+```
+
+A mapping can accept a literal even when it precedes an aliased `TypedDict`. If the mapping rejects
+the literal, the single `TypedDict` still reports errors for its fields.
+
+```py
+from collections.abc import Mapping
+
+type Names = Mapping[str, str]
+
+fallback_first: Names | PersonOrId = {"nickname": "Ali"}  # ok
+
+# error: [unknown-typed-dict-constructor-key]
+bad_fallback: Names | PersonOrId = {"name": "Alice", "age": 30, "nickname": "Ali"}
+```
+
+With multiple `TypedDict`s, a matching field takes precedence over a compatible mapping. Errors in
+the chosen field's value are reported once.
+
+```py
+class Label(TypedDict):
+    label: str
+
+def make_label(name: str) -> str:
+    return name
+
+# error: [too-many-positional-arguments]
+label: Names | PersonOrId | Label = {"label": make_label("name", "extra")}
+reveal_type(label)  # revealed: Label
 ```
 
 A dictionary constructed with keyword arguments uses the same aliased `TypedDict` context:
@@ -3187,6 +3255,55 @@ def _(payload: Payload | Payload2) -> None:
     takes_resolved(payload.get("resolved", {}))
 ```
 
+Keys with identical declared types retain their common value type when the key is a union of
+literals. Required and non-required fields remain separate because only non-required fields can
+return the default:
+
+```py
+from typing import Literal, NotRequired, TypedDict
+
+class Counts(TypedDict):
+    first: int
+    second: int
+    optional_first: NotRequired[int]
+    optional_second: NotRequired[int]
+
+def equivalent_keys(
+    data: Counts,
+    required: Literal["first", "second"],
+    optional: Literal["optional_first", "optional_second"],
+    default: bytes,
+) -> None:
+    reveal_type(data.get(required))  # revealed: int
+    reveal_type(data.get(required, default))  # revealed: int
+    reveal_type(data.get(optional))  # revealed: int | None
+    reveal_type(data.get(optional, default))  # revealed: int | bytes
+    reveal_type(data.get("optional_second", default))  # revealed: int | bytes
+```
+
+The field type also provides context for an empty dictionary default with a union of optional keys:
+
+```py
+class ResolvedPayload(TypedDict, total=False):
+    first: ResolvedData
+    second: ResolvedData
+
+def _(data: ResolvedPayload, key: Literal["first", "second"]):
+    reveal_type(data.get(key, {}))  # revealed: ResolvedData
+```
+
+Grouping currently uses type identity. Reordered unions get separate overloads, as do a PEP 695 type
+alias and its target. TODO: Group keys with equivalent declared types.
+
+```py
+class ReorderedFields(TypedDict):
+    first: int | str
+    second: str | int
+
+def _(data: ReorderedFields, key: Literal["first", "second"]):
+    reveal_type(data.get(key))  # revealed: Unknown | None
+```
+
 Nested calls can infer different defaults even when the overloads for different keys share a
 synthetic type variable.
 
@@ -3244,9 +3361,20 @@ def _(u: HasX | NoX) -> None:
     # Key "x" is missing from `NoX`, so specialization does not apply.
     reveal_type(u.get("x"))  # revealed: int | Unknown | None
 
-def union_get(u: HasX | OptX) -> None:
+def union_get(u: HasX | OptX, default: bytes) -> None:
     # `HasX.x` is required (returns `int`), `OptX.x` is not (returns `int | None`).
     reveal_type(u.get("x"))  # revealed: int | None
+    reveal_type(u.get("x", default))  # revealed: int | bytes
+
+def mixed_get(u: OptX | dict[str, bytes]) -> None:
+    reveal_type(u.get("x"))  # revealed: int | None | bytes
+
+class Wrapper:
+    def __init__(self, record: OptX):
+        self.get = record.pop
+
+def stored_method(wrapper: Wrapper) -> None:
+    reveal_type(wrapper.get("x"))  # revealed: int
 ```
 
 `pop()` also uses the field type as bidirectional context for the default argument:
@@ -3296,6 +3424,28 @@ class StrX(TypedDict):
 def _(u: IntX | StrX) -> None:
     # error: [invalid-argument-type]
     reveal_type(u.setdefault("x", 1))  # revealed: int | str
+```
+
+## `get()` with an overloaded method on another union member
+
+Both alternatives of the default are valid for `Row`. When checking `Other.get`, we expand the
+default so that each alternative can match a different overload.
+
+```py
+from typing import Protocol, TypedDict, overload
+
+class Row(TypedDict):
+    count: int
+    items: list[object]
+
+class Other(Protocol):
+    @overload
+    def get(self, key: str, default: list[int]) -> list[object]: ...
+    @overload
+    def get(self, key: str, default: int) -> list[object]: ...
+
+def get_items(row: Row | Other, flag: bool) -> list[object]:
+    return row.get("items", [1] if flag else 0)
 ```
 
 ## `get()` with literal union defaults

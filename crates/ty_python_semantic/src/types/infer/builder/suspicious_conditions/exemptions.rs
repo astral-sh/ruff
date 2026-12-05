@@ -486,6 +486,21 @@ impl<'db> ConditionDefinitionInfo<'db> {
         self.contains_special_cased_condition |= other.contains_special_cased_condition;
     }
 
+    /// Only imports can resolve to another definition. For other bindings, the guard query
+    /// already caches everything we need to follow an assignment chain.
+    fn from_binding(db: &'db dyn Db, definition: Definition<'db>) -> Self {
+        if definition.kind(db).is_import() {
+            return imported_condition_definition_info(db, definition);
+        }
+
+        Self {
+            provenance: Provenance::SingleDefinition(definition),
+            contains_special_cased_condition: definition_contains_special_cased_condition(
+                db, definition,
+            ),
+        }
+    }
+
     /// Follow only bindings retained at the read. Keep environment-dependent alternatives even
     /// when their predicates are false for the configured platform or Python version.
     fn from_bindings(db: &'db dyn Db, bindings: BindingWithConstraintsIterator<'_, 'db>) -> Self {
@@ -497,7 +512,7 @@ impl<'db> ConditionDefinitionInfo<'db> {
             let Some(definition) = binding.binding.definition() else {
                 continue;
             };
-            info.merge(resolved_condition_definition_info(db, definition));
+            info.merge(Self::from_binding(db, definition));
         }
         info
     }
@@ -559,12 +574,14 @@ fn definition_reachability<'db>(
     reachability
 }
 
+/// Resolve an import behind a query boundary so callers do not depend directly on the
+/// definitions in the imported file.
 #[salsa::tracked(
     returns(copy),
     cycle_initial = |_, _, _, _| ConditionDefinitionInfo::default(),
     heap_size = ruff_memory_usage::heap_size
 )]
-fn resolved_condition_definition_info<'db>(
+fn imported_condition_definition_info<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> ConditionDefinitionInfo<'db> {
@@ -602,7 +619,7 @@ fn owning_scope_condition_definition_info<'db>(
     let mut info = ConditionDefinitionInfo::from_bindings(db, use_def.reachable_bindings(place));
     for declaration in use_def.reachable_declarations(place) {
         if let Some(definition) = declaration.declaration.definition() {
-            info.merge(resolved_condition_definition_info(db, definition));
+            info.merge(ConditionDefinitionInfo::from_binding(db, definition));
         }
     }
     let definitely_bound = place_by_id(
@@ -739,12 +756,14 @@ fn definition_contains_special_cased_condition<'db>(
                 })
                 .filter_map(|binding| use_def.definition(binding.binding()).definition())
                 .any(|source| {
-                    resolved_condition_definition_info(db, source).contains_special_cased_condition
+                    ConditionDefinitionInfo::from_binding(db, source)
+                        .contains_special_cased_condition
                 });
         }
         DefinitionKind::NestedBindings(nested) => {
             return nested
                 .visible_binding_sources(
+                    db,
                     semantic_index(db, program_file),
                     definition.file_scope(db),
                 )

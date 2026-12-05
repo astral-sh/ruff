@@ -40,7 +40,7 @@ declare_lint! {
     #[doc = include_str!("../resources/lint_docs/unused-type-ignore-comment.md")]
     pub(crate) static UNUSED_TYPE_IGNORE_COMMENT = {
         summary: "detects unused `type: ignore` comments",
-        status: LintStatus::stable("0.0.14"),
+        status: LintStatus::stable("0.0.15"),
         default_level: Level::Warn,
     }
 }
@@ -58,7 +58,7 @@ declare_lint! {
     #[doc = include_str!("../resources/lint_docs/renamed-rule-in-ignore-comment.md")]
     pub(crate) static RENAMED_RULE_IN_IGNORE_COMMENT = {
         summary: "detects ignore comments that use a rule's old name",
-        status: LintStatus::stable("0.0.97"),
+        status: LintStatus::stable("0.0.98"),
         default_level: Level::Warn,
     }
 }
@@ -76,7 +76,7 @@ declare_lint! {
     #[doc = include_str!("../resources/lint_docs/blanket-ignore-comment.md")]
     pub(crate) static BLANKET_IGNORE_COMMENT = {
         summary: "detects blanket `ty: ignore` comments",
-        status: LintStatus::stable("0.0.57"),
+        status: LintStatus::stable("0.0.58"),
         default_level: Level::Ignore,
     }
 }
@@ -98,7 +98,8 @@ pub(crate) fn suppressions(db: &dyn Db, file: PythonFile<'_>) -> Suppressions {
     let mut builder = SuppressionsBuilder::new(&source, db.lint_registry());
     let mut line_start = TextSize::default();
 
-    for token in parsed.tokens() {
+    let tokens = parsed.tokens(db);
+    for token in tokens {
         if !token.kind().is_trivia() {
             builder.set_seen_non_trivia_token();
         }
@@ -116,7 +117,7 @@ pub(crate) fn suppressions(db: &dyn Db, file: PythonFile<'_>) -> Suppressions {
                             builder.add_comment(
                                 comment,
                                 TextRange::new(line_start, token.end()),
-                                parsed.tokens(),
+                                tokens,
                             );
                         }
                         Err(error) => match error.kind {

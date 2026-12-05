@@ -614,7 +614,8 @@ impl<'db> KnownInstanceType<'db> {
                 | TypeMapping::EagerExpansion
                 | TypeMapping::GeneralizeLocalTypes(_)
                 | TypeMapping::RescopeReturnCallables(_)
-                | TypeMapping::ApplyRecursiveSubstitution(_) => Type::KnownInstance(self),
+                | TypeMapping::ApplyRecursiveSubstitution(_)
+                | TypeMapping::WidenRecursiveInference(_) => Type::KnownInstance(self),
             },
             KnownInstanceType::UnionType(instance) => {
                 Type::KnownInstance(KnownInstanceType::UnionType(
@@ -672,6 +673,13 @@ impl<'db> KnownInstanceType<'db> {
                 )))
             }
 
+            KnownInstanceType::TypeAliasType(alias)
+                if matches!(type_mapping, TypeMapping::WidenRecursiveInference(_)) =>
+            {
+                Type::KnownInstance(KnownInstanceType::TypeAliasType(
+                    alias.map_stored_specialization(db, type_mapping, visitor),
+                ))
+            }
             KnownInstanceType::SubscriptedProtocol(_)
             | KnownInstanceType::SubscriptedGeneric(_)
             | KnownInstanceType::TypeAliasType(_)
@@ -776,6 +784,29 @@ pub struct FieldInstance<'db> {
 impl get_size2::GetSize for FieldInstance<'_> {}
 
 impl<'db> FieldInstance<'db> {
+    pub(super) fn with_default_type(self, db: &'db dyn Db, default_type: Type<'db>) -> Self {
+        self.with_default_and_converter(db, Some(default_type), self.converter(db))
+    }
+
+    fn with_default_and_converter(
+        self,
+        db: &'db dyn Db,
+        default_type: Option<Type<'db>>,
+        converter: Option<(Type<'db>, Type<'db>)>,
+    ) -> Self {
+        Self::new(
+            db,
+            self.kind(db),
+            default_type,
+            self.init(db),
+            self.kw_only(db),
+            self.alias(db),
+            converter,
+            self.strict(db),
+            self.frozen(db),
+        )
+    }
+
     fn apply_type_mapping_impl(
         self,
         db: &'db dyn Db,
@@ -793,17 +824,7 @@ impl<'db> FieldInstance<'db> {
                 output_ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor),
             )
         });
-        Self::new(
-            db,
-            self.kind(db),
-            default_type,
-            self.init(db),
-            self.kw_only(db),
-            self.alias(db),
-            converter,
-            self.strict(db),
-            self.frozen(db),
-        )
+        self.with_default_and_converter(db, default_type, converter)
     }
 
     fn recursive_type_normalized_impl(
@@ -839,17 +860,7 @@ impl<'db> FieldInstance<'db> {
             )),
             None => None,
         };
-        Some(FieldInstance::new(
-            db,
-            self.kind(db),
-            default_type,
-            self.init(db),
-            self.kw_only(db),
-            self.alias(db),
-            converter,
-            self.strict(db),
-            self.frozen(db),
-        ))
+        Some(self.with_default_and_converter(db, default_type, converter))
     }
 }
 

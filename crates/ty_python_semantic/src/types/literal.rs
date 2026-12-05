@@ -480,6 +480,86 @@ pub(super) enum LiteralComparisonKind {
     Identity,
 }
 
+impl LiteralComparisonKind {
+    fn bool_key<'db>(self, value: bool) -> Type<'db> {
+        match self {
+            Self::Equality => Type::int_literal(i64::from(value)),
+            Self::Identity => Type::bool_literal(value),
+        }
+    }
+
+    fn keys<'db>(self, db: &'db dyn Db, ty: Type<'db>) -> impl Iterator<Item = Type<'db>> {
+        let (first, second) = match ty.as_literal_value_kind() {
+            Some(LiteralValueTypeKind::Bool(value)) => (self.bool_key(value), None),
+            Some(kind) => (Type::LiteralValue(LiteralValueType::promotable(kind)), None),
+            None if ty.is_bool(db) => (self.bool_key(false), Some(self.bool_key(true))),
+            None => (ty, None), // NoneType
+        };
+        std::iter::once(first).chain(second)
+    }
+
+    fn key_set<'db>(self, db: &'db dyn Db, literals: &[Type<'db>]) -> FxHashSet<Type<'db>> {
+        literals.iter().flat_map(|&ty| self.keys(db, ty)).collect()
+    }
+}
+
+const MAX_LITERAL_COMPARISON_PAIRS: usize = 4096;
+
+fn comparison_class<'db>(db: &'db dyn Db, ty: Type<'db>) -> Option<KnownClass> {
+    match ty.as_literal_value_kind() {
+        Some(LiteralValueTypeKind::LiteralString) => None,
+        Some(literal) => literal.known_class(),
+        // Both boolean literals together simplify to `bool`.
+        None if ty.is_bool(db) => Some(KnownClass::Bool),
+        None if ty.is_none(db) => Some(KnownClass::NoneType),
+        _ => None,
+    }
+}
+
+/// Index the needle once so that each builtin container element needs just a lookup.
+pub(super) struct LiteralMembership<'db> {
+    keys: FxHashSet<Type<'db>>,
+}
+
+impl<'db> LiteralMembership<'db> {
+    pub(super) fn new(db: &'db dyn Db, needle: Type<'db>, num_elements: usize) -> Option<Self> {
+        if num_elements < 2 || !matches!(needle, Type::Union(_) | Type::TypeAlias(_)) {
+            return None;
+        }
+        // Expanding aliases inside the union can change which comparisons the
+        // element-wise evaluator proves disjoint.
+        let union = needle.resolve_type_alias(db).as_union()?;
+        let literals = union.elements(db);
+        if literals.len().saturating_mul(num_elements) <= MAX_LITERAL_COMPARISON_PAIRS
+            || union.has_aliases(db)
+            || !literals
+                .iter()
+                .all(|&ty| comparison_class(db, ty).is_some())
+        {
+            return None;
+        }
+
+        // With multiple distinct equality keys, no single builtin element can prove
+        // membership. A union like `Literal[0, False]` has only one key.
+        let keys = LiteralComparisonKind::Equality.key_set(db, literals);
+        (keys.len() > 1).then_some(Self { keys })
+    }
+
+    pub(super) fn element_truthiness(
+        &self,
+        db: &'db dyn Db,
+        element: Type<'db>,
+    ) -> Option<Truthiness> {
+        comparison_class(db, element)?;
+        let mut keys = LiteralComparisonKind::Equality.keys(db, element);
+        Some(if keys.any(|key| self.keys.contains(&key)) {
+            Truthiness::Ambiguous
+        } else {
+            Truthiness::AlwaysFalse
+        })
+    }
+}
+
 /// Two unions of builtin literal values whose Cartesian product is expensive to compare.
 #[derive(Clone, Copy)]
 pub(super) struct WideLiteralComparison<'db> {
@@ -488,8 +568,6 @@ pub(super) struct WideLiteralComparison<'db> {
 }
 
 impl<'db> WideLiteralComparison<'db> {
-    const MAX_PAIRS: usize = 4096;
-
     pub(super) fn new(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -510,11 +588,11 @@ impl<'db> WideLiteralComparison<'db> {
         };
         let left = elements(left)?;
         let right = elements(right)?;
-        (left.len().saturating_mul(right.len()) > Self::MAX_PAIRS
+        (left.len().saturating_mul(right.len()) > MAX_LITERAL_COMPARISON_PAIRS
             && left
                 .iter()
                 .chain(right)
-                .all(|&ty| Self::comparison_class(db, ty).is_some()))
+                .all(|&ty| comparison_class(db, ty).is_some()))
         .then_some(Self { left, right })
     }
 
@@ -537,52 +615,29 @@ impl<'db> WideLiteralComparison<'db> {
         db: &'db dyn Db,
         kind: LiteralComparisonKind,
     ) -> impl Iterator<Item = Type<'db>> {
-        let bool_key = move |value| match kind {
-            LiteralComparisonKind::Equality => Type::int_literal(i64::from(value)),
-            LiteralComparisonKind::Identity => Type::bool_literal(value),
-        };
-        let keys = move |ty: Type<'db>| {
-            let (first, second) = match ty.as_literal_value_kind() {
-                Some(LiteralValueTypeKind::Bool(value)) => (bool_key(value), None),
-                Some(kind) => (Type::LiteralValue(LiteralValueType::promotable(kind)), None),
-                None if ty.is_bool(db) => (bool_key(false), Some(bool_key(true))),
-                None => (ty, None), // NoneType
-            };
-            std::iter::once(first).chain(second)
-        };
-
         // Equality filters the left operand. An identity check constrains it by the right
         // operand's type, including its union order and the promotability of its literals.
         let (candidates, other) = match kind {
             LiteralComparisonKind::Equality => (self.left, self.right),
             LiteralComparisonKind::Identity => (self.right, self.left),
         };
-        let other_keys: FxHashSet<_> = other.iter().copied().flat_map(keys).collect();
+        let other_keys = kind.key_set(db, other);
         candidates.iter().copied().filter_map(move |ty| {
             // For identity, intersecting the left operand with the right-hand `bool` already
             // preserves the literal flags of any matching left-hand boolean.
             if matches!(kind, LiteralComparisonKind::Equality) && ty.is_bool(db) {
                 let [matches_false, matches_true] =
-                    [false, true].map(|value| other_keys.contains(&bool_key(value)));
+                    [false, true].map(|value| other_keys.contains(&kind.bool_key(value)));
                 return match (matches_false, matches_true) {
                     (true, true) => Some(ty),
                     (false, false) => None,
                     _ => Some(Type::bool_literal(matches_true)),
                 };
             }
-            keys(ty).any(|key| other_keys.contains(&key)).then_some(ty)
+            kind.keys(db, ty)
+                .any(|key| other_keys.contains(&key))
+                .then_some(ty)
         })
-    }
-
-    fn comparison_class(db: &'db dyn Db, ty: Type<'db>) -> Option<KnownClass> {
-        match ty.as_literal_value_kind() {
-            Some(LiteralValueTypeKind::LiteralString) => None,
-            Some(literal) => literal.known_class(),
-            // Both boolean literals together simplify to `bool`.
-            None if ty.is_bool(db) => Some(KnownClass::Bool),
-            None if ty.is_none(db) => Some(KnownClass::NoneType),
-            _ => None,
-        }
     }
 
     /// Check operator support once per pair of builtin classes. Their methods accept the same
@@ -604,7 +659,7 @@ impl<'db> WideLiteralComparison<'db> {
             env,
             elements
                 .iter()
-                .filter_map(|&ty| Self::comparison_class(db, ty))
+                .filter_map(|&ty| comparison_class(db, ty))
                 .unique()
                 .map(|class| class.to_instance(db, env)),
         )
@@ -624,7 +679,8 @@ impl<'db> WideLiteralComparison<'db> {
             return None;
         }
         Some(
-            if shared.len() <= 1 || shared.len().saturating_mul(self.left.len()) <= Self::MAX_PAIRS
+            if shared.len() <= 1
+                || shared.len().saturating_mul(self.left.len()) <= MAX_LITERAL_COMPARISON_PAIRS
             {
                 UnionType::from_elements(db, env, shared)
             } else {

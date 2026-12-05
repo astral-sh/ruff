@@ -24,6 +24,22 @@ class BAD_CLASS:
     pass
 
 
+class bad_:
+    pass
+
+
+class Bad_Class_:
+    pass
+
+
+class _:
+    pass
+
+
+class __:
+    pass
+
+
 class Good:
     pass
 
@@ -40,4 +56,20 @@ class GOOD:
     pass
 
 class __GoodClass:
+    pass
+
+
+class Fine_:
+    pass
+
+
+class Fine__:
+    pass
+
+
+class _Fine_:
+    pass
+
+
+class __Fine__:
     pass

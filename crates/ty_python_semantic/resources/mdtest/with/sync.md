@@ -36,6 +36,23 @@ with suppress(ValueError):
 reveal_type(result)  # revealed: None | str
 ```
 
+If either conversion raises `ValueError`, `state.step` keeps its last assigned value. If both
+succeed, it reaches `2`.
+
+```py
+class State:
+    step: int
+
+def parse(state: State, first: str, second: str) -> None:
+    state.step = 0
+    with suppress(ValueError):
+        int(first)
+        state.step = 1
+        int(second)
+        state.step = 2
+    reveal_type(state.step)  # revealed: Literal[0, 1, 2]
+```
+
 A new name may remain undefined when an exception interrupts its assignment:
 
 ```py

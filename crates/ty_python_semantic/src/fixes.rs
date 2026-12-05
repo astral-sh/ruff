@@ -1,4 +1,5 @@
 use crate::{SuppressFix, is_unused_ignore_comment_lint, suppress_all};
+use rayon::prelude::*;
 use ruff_db::PythonFile;
 use ruff_db::cancellation::{Canceled, CancellationToken};
 use ruff_db::diagnostic::DisplayDiagnosticConfig;
@@ -21,19 +22,31 @@ use thiserror::Error;
 
 use crate::Db;
 
-pub struct FixAllResults {
-    /// The non-lint diagnostics that can't be fixed or the diagnostics of files
-    /// that couldn't be fixed because ty failed to write the result back to disk,
-    /// or the file contains a syntax errors after fixing.
-    pub diagnostics: Vec<Diagnostic>,
+/// Progress across all iterations of the fix loop.
+pub trait FixProgress: Sync {
+    /// Start counting files once the number with applicable edits is known.
+    fn start_fixing(&self, files: usize);
 
-    /// The number of diagnostics that were fixed across all files.
-    pub count: usize,
+    /// Called by a worker once a file needs no further iterations, including on failure.
+    fn file_finished(&self);
+
+    /// The fix loop is ready to write the staged edits to disk.
+    fn start_writing(&self);
+}
+
+pub enum FixAllResult {
+    /// No edits were attempted, so the original diagnostics are still current.
+    Unchanged(Vec<Diagnostic>),
+    /// The fix loop finished. Recheck the project to get the remaining diagnostics.
+    Fixed {
+        /// The number of diagnostics fixed across all files. Can be zero if all edits were reverted.
+        count: usize,
+        /// Errors from applying or writing fixes that a project check can't reproduce.
+        errors: Vec<Diagnostic>,
+    },
 }
 
 /// Adds suppressions to all lint diagnostics and writes the changed files back to disk.
-///
-/// Returns how many diagnostics were suppressed along the remaining, non-suppressed diagnostics.
 ///
 /// ## Panics
 /// If the `db`'s system isn't [writable](WritableSystem).
@@ -41,19 +54,19 @@ pub fn suppress_all_diagnostics(
     db: &mut dyn Db,
     diagnostics: Vec<Diagnostic>,
     cancellation_token: &CancellationToken,
-) -> Result<FixAllResults, Canceled> {
+    progress: Option<&dyn FixProgress>,
+) -> Result<FixAllResult, Canceled> {
     fix_all(
         db,
         diagnostics,
         FixMode::Suppress,
         cancellation_token,
+        progress,
         Db::check_file,
     )
 }
 
-/// Applies the safe fixes for all diagnostics and writes the changed files back to disk.
-///
-/// Returns how many diagnostics were fixed along with the remaining, unfixed diagnostics.
+/// Applies fixes with the requested applicability and writes the changed files back to disk.
 ///
 /// ## Panics
 /// If the `db`'s system isn't [writable](WritableSystem).
@@ -62,12 +75,14 @@ pub fn fix_all_diagnostics(
     diagnostics: Vec<Diagnostic>,
     applicability: Applicability,
     cancellation_token: &CancellationToken,
-) -> Result<FixAllResults, Canceled> {
+    progress: Option<&dyn FixProgress>,
+) -> Result<FixAllResult, Canceled> {
     fix_all(
         db,
         diagnostics,
         FixMode::ApplyFixes(applicability),
         cancellation_token,
+        progress,
         Db::check_file,
     )
 }
@@ -76,14 +91,21 @@ const MAX_ITERATIONS: usize = 10;
 
 /// Applies all fixes for the given fix mode.
 ///
+/// A fix in one file can depend on uncommitted edits to another. For example,
+/// an edit to `a.py` can make an ignore in `b.py` redundant, so a later iteration
+/// removes it. If the fixes in `a.py` fail to converge or the write to `a.py`
+/// fails, only the edits to `a.py` are reverted. The final project check reports
+/// the error in `b.py` but does not restore the ignore.
+///
 /// `check_file` is a separate parameter so that tests can easily mock out a file's diagnostics.
 fn fix_all<F>(
     db: &mut dyn Db,
-    mut diagnostics: Vec<Diagnostic>,
+    diagnostics: Vec<Diagnostic>,
     fix_mode: FixMode,
     cancellation_token: &CancellationToken,
+    progress: Option<&dyn FixProgress>,
     check_file: F,
-) -> Result<FixAllResults, Canceled>
+) -> Result<FixAllResult, Canceled>
 where
     F: Fn(&dyn Db, File) -> Vec<Diagnostic> + Sync,
 {
@@ -93,79 +115,35 @@ where
             .expect("System should be writable"),
     );
 
-    let has_fixable = diagnostics
-        .iter()
-        .any(|diagnostic| fix_mode.is_fixable(diagnostic));
-
-    // Early return if there are no diagnostics that can be suppressed to avoid all the heavy work below.
-    if !has_fixable {
-        return Ok(FixAllResults {
-            diagnostics,
-            count: 0,
-        });
-    }
-
+    // Group the fixable diagnostics by file.
     let mut by_file: BTreeMap<File, Vec<_>> = BTreeMap::new();
-
-    // Group the diagnostics by file, leave the file-agnostic diagnostics in `diagnostics`.
-    for diagnostic in diagnostics.extract_if(.., |diagnostic| diagnostic.primary_span().is_some()) {
-        let span = diagnostic
-            .primary_span()
-            .expect("should be set because `extract_if` only yields elements with a primary_span");
-
-        by_file
-            .entry(span.expect_ty_file())
-            .or_default()
-            .push(diagnostic);
+    for diagnostic in &diagnostics {
+        if let Some(file) = fix_mode.fixable_file(diagnostic) {
+            by_file.entry(file).or_default().push(diagnostic);
+        }
     }
 
     // Identify all files with fixes and queue them for fixing.
-    let mut queue: Vec<(QueuedFile, Vec<ApplicableFix>)> = Vec::new();
-    let mut source_texts = SourceTexts::default();
+    let mut queue = prepare_fixes(db, by_file, fix_mode, cancellation_token)?;
 
-    for (&file, diagnostics) in &by_file {
-        let path = file.path(db);
-        let Some(path) = path.as_system_path() else {
-            tracing::debug!("Skipping read-only file `{path}`");
-            continue;
-        };
-
-        // Match the path formatting used by `UnifiedFile::relative_path`.
-        let display_path = path
-            .strip_prefix(db.system().current_directory())
-            .unwrap_or(path);
-
-        if !diagnostics
-            .iter()
-            .any(|diagnostic| fix_mode.is_fixable(diagnostic))
-        {
-            tracing::debug!("Skipping file `{display_path}` without applicable fixes.");
-            continue;
-        }
-
-        let python_file = db.program_file(file).python_file(db);
-        let parsed = parsed_module(db, python_file);
-        if parsed.load(db).has_syntax_errors() {
-            tracing::warn!("Skipping file `{display_path}` with syntax errors");
-            continue;
-        }
-
-        let fixes = fix_mode.fixes(db, python_file, diagnostics);
-
-        if fixes.is_empty() {
-            continue;
-        }
-
-        queue.push((QueuedFile::new(file, path, diagnostics), fixes));
+    // Avoid rechecking the project if there are no applicable fixes.
+    if queue.is_empty() {
+        return Ok(FixAllResult::Unchanged(diagnostics));
     }
 
-    // Try applying the fixes. Iterate at most `MAX_ITERATIONS` times.
-    let mut remaining_iterations = MAX_ITERATIONS;
-    let mut completed: Vec<FixedFile> = Vec::with_capacity(queue.len());
+    if let Some(progress) = progress {
+        progress.start_fixing(queue.len());
+    }
 
-    while !queue.is_empty() {
-        let is_last_iteration = remaining_iterations == 1;
-        let mut unstaged_fixes = Vec::with_capacity(queue.len());
+    let mut source_texts = SourceTexts::default();
+    let mut completed = Vec::with_capacity(queue.len());
+    let mut errors = Vec::new();
+
+    // Try applying the fixes. Iterate at most `MAX_ITERATIONS` times.
+    for iteration in 1..=MAX_ITERATIONS {
+        let start = ruff_db::Instant::now();
+        let file_count = queue.len();
+        let mut unstaged_fixes = Vec::with_capacity(file_count);
 
         for (file, fixes) in queue.drain(..) {
             if cancellation_token.is_cancelled() {
@@ -187,13 +165,15 @@ where
             unstaged_fixes.push((file, applied_fixes));
         }
 
-        // Check if applying the files introduced any syntax errors, compute the remaining diagnostics and any new fixes.
+        // Check if applying the fixes introduced any syntax errors, compute the remaining diagnostics and any new fixes.
         // This is done outside the above loop so that it can run in parallel.
         let check_results = recheck_files(
             &*db,
             unstaged_fixes,
             fix_mode,
+            iteration,
             cancellation_token,
+            progress,
             &check_file,
         );
 
@@ -202,57 +182,53 @@ where
             return Err(Canceled);
         }
 
-        for result in check_results {
+        for (file, result) in check_results {
             if cancellation_token.is_cancelled() {
                 source_texts.revert_all(db);
                 return Err(Canceled);
             }
 
             match result {
-                CheckResult::Checked { mut file, fixes } => {
+                CheckResult::Checked => source_texts.stage(file.file),
+                CheckResult::Requeue(fixes) => {
                     source_texts.stage(file.file);
-
-                    if fixes.is_empty() {
-                        completed.push(file.into_fixed());
-                        continue;
-                    }
-
-                    if is_last_iteration {
-                        let diagnostic = create_too_many_iterations_diagnostics(
-                            file.file,
-                            fix_mode,
-                            file.diagnostics(),
-                        );
-                        file.push_diagnostic(diagnostic);
-                        completed.push(file.into_fixed());
-                        continue;
-                    }
 
                     // Requeue the file for another round of fixes.
                     queue.push((file, fixes));
+                    continue;
                 }
-
-                CheckResult::SyntaxError {
-                    mut file,
-                    diagnostic,
-                } => {
+                CheckResult::DidNotConverge(diagnostic) => {
+                    // Writing these edits in watch mode could trigger the same fixes indefinitely.
+                    source_texts.revert(db, file.file);
+                    errors.push(diagnostic);
+                    continue;
+                }
+                CheckResult::SyntaxError(diagnostic) => {
                     // Reset the file's state to the last staged changes (or the original source text if this is the first iteration)
                     source_texts.reset_unstaged(db, file.file);
-                    file.push_diagnostic(diagnostic);
-
-                    completed.push(file.into_fixed());
+                    errors.push(diagnostic);
                 }
             }
+
+            completed.push(file);
         }
 
-        if is_last_iteration {
+        tracing::debug!(
+            target: "ty::fix",
+            "Fix iteration {iteration} took {:.3}s for {file_count} files",
+            start.elapsed().as_secs_f64(),
+        );
+
+        if queue.is_empty() {
             break;
         }
-
-        remaining_iterations -= 1;
     }
 
-    // commit the changes: Write the changes to disk
+    // Commit the changes by writing them to disk.
+    if let Some(progress) = progress {
+        progress.start_writing();
+    }
+
     let mut fix_count = 0;
 
     for file in completed {
@@ -263,11 +239,9 @@ where
 
         if let Some(fixed) = source_texts.uncommitted(file.file) {
             if let Err(error) = write_changes(db, &*system, file.file, &file.path, fixed) {
-                // revert the source text back to its original content.
+                // Writing failed, revert the source text override back to the file's original source.
                 source_texts.revert(db, file.file);
 
-                // Writing failed, revert the source text override back to the file's original source.
-                let mut diagnostics = by_file.remove(&file.file).unwrap_or_default();
                 let mut diag = Diagnostic::new(
                     DiagnosticId::Io,
                     Severity::Error,
@@ -275,29 +249,17 @@ where
                 );
 
                 diag.annotate(Annotation::primary(Span::from(file.file)));
-                diagnostics.push(diag);
-                by_file.insert(file.file, diagnostics);
-
+                errors.push(diag);
                 continue;
             }
 
             source_texts.commit(file.file);
+            fix_count += file.applied_fixes;
         }
-
-        fix_count += file.applied_fixes;
-        by_file.insert(file.file, file.remaining_diagnostics);
     }
 
-    // Stitch the remaining diagnostics back together.
-    diagnostics.extend(by_file.into_values().flatten());
-    let resolver: &dyn ruff_db::Db = db;
-    diagnostics.sort_by(|left, right| {
-        left.rendering_sort_key(&resolver)
-            .cmp(&right.rendering_sort_key(&resolver))
-    });
-
-    Ok(FixAllResults {
-        diagnostics,
+    Ok(FixAllResult::Fixed {
+        errors,
         count: fix_count,
     })
 }
@@ -336,17 +298,7 @@ fn create_fix_introduced_syntax_error_diagnostic(
     diag
 }
 
-fn create_too_many_iterations_diagnostics(
-    file: File,
-    fix_mode: FixMode,
-    diagnostics: &[Diagnostic],
-) -> Diagnostic {
-    let mut fixable_ids = diagnostics
-        .iter()
-        .filter(|diagnostic| fix_mode.is_fixable(diagnostic))
-        .map(|diagnostic| diagnostic.id().as_str())
-        .collect::<Vec<_>>();
-
+fn create_too_many_iterations_diagnostics(file: File, mut fixable_ids: Vec<&str>) -> Diagnostic {
     fixable_ids.sort_unstable();
     let codes = fixable_ids.join(", ");
 
@@ -376,18 +328,19 @@ enum FixMode {
 
 impl FixMode {
     fn is_fixable(self, diagnostic: &Diagnostic) -> bool {
+        self.fixable_file(diagnostic).is_some()
+    }
+
+    fn fixable_file(self, diagnostic: &Diagnostic) -> Option<File> {
         // The baseline demotes matching lint diagnostics to hints. Rechecking a file after an edit
         // can return those hints again, so skip them here to keep `--fix` and `--add-ignore` from
         // editing code for diagnostics the baseline already suppresses.
         if diagnostic.severity() == Severity::Hint && diagnostic.id().is_lint() {
-            return false;
+            return None;
         }
 
-        let Some(primary_span) = diagnostic.primary_span() else {
-            return false;
-        };
-
-        match self {
+        let primary_span = diagnostic.primary_span()?;
+        let fixable = match self {
             FixMode::Suppress => {
                 // Don't suppress unused ignore comments.
                 primary_span.range().is_some()
@@ -397,19 +350,17 @@ impl FixMode {
                         .is_some_and(|name| !is_unused_ignore_comment_lint(name))
             }
             FixMode::ApplyFixes(applicability) => diagnostic.has_applicable_fix(applicability),
-        }
+        };
+
+        fixable.then(|| primary_span.expect_ty_file())
     }
 
-    fn fixes(
+    fn fixes<'a>(
         self,
         db: &dyn Db,
         file: PythonFile<'_>,
-        file_diagnostics: &[Diagnostic],
+        fixable_diagnostics: impl Iterator<Item = &'a Diagnostic>,
     ) -> Vec<ApplicableFix> {
-        let fixable_diagnostics = file_diagnostics
-            .iter()
-            .filter(|diagnostic| self.is_fixable(diagnostic));
-
         match self {
             FixMode::Suppress => {
                 let suppressable_diagnostics: Vec<_> = fixable_diagnostics
@@ -669,15 +620,14 @@ impl SourceTexts {
         }
     }
 
-    /// Revert `file` back to its original source text.
-    ///
-    /// ## Panics
-    /// If `file` has no override.
+    /// Discard all edits to `file` and restore its original source text.
     fn revert(&mut self, db: &mut dyn Db, file: File) {
         let Some(original) = self.originals.remove(&file) else {
             return;
         };
 
+        self.staged_changes.remove(&file);
+        self.unstaged_changes.remove(&file);
         file.set_source_text_override(db).to(Some(original));
     }
 
@@ -692,84 +642,107 @@ impl SourceTexts {
 }
 
 /// A file that's queued for fixing
-struct QueuedFile<'a> {
+struct QueuedFile {
     file: File,
-
     path: SystemPathBuf,
-
-    /// The original diagnostics of the source text as on disk.
-    original_diagnostics: &'a [Diagnostic],
-
-    /// The new diagnostics for this after fixes were applied or `None` if it's still the original diagnostics.
-    diagnostics: Option<Vec<Diagnostic>>,
-
     applied_fixes: usize,
 }
 
-impl<'a> QueuedFile<'a> {
-    fn new(file: File, path: &SystemPath, original_diagnostics: &'a [Diagnostic]) -> Self {
+impl QueuedFile {
+    fn new(file: File, path: &SystemPath) -> Self {
         Self {
             file,
             path: path.to_path_buf(),
-            original_diagnostics,
-            diagnostics: None,
             applied_fixes: 0,
         }
     }
-
-    fn diagnostics(&self) -> &[Diagnostic] {
-        match &self.diagnostics {
-            None => self.original_diagnostics,
-            Some(diagnostics) => diagnostics,
-        }
-    }
-
-    fn push_diagnostic(&mut self, diagnostic: Diagnostic) {
-        let diagnostics = self
-            .diagnostics
-            .get_or_insert_with(|| self.original_diagnostics.to_vec());
-
-        diagnostics.push(diagnostic);
-    }
-
-    fn into_fixed(self) -> FixedFile {
-        FixedFile {
-            file: self.file,
-            path: self.path,
-            remaining_diagnostics: self.diagnostics.unwrap_or_default(),
-            applied_fixes: self.applied_fixes,
-        }
-    }
 }
 
-struct FixedFile {
-    file: File,
-    path: SystemPathBuf,
-    remaining_diagnostics: Vec<Diagnostic>,
-    applied_fixes: usize,
-}
-
-enum CheckResult<'a> {
-    /// The unstaged fixes introduced a syntax error.
-    SyntaxError {
-        diagnostic: Diagnostic,
-        file: QueuedFile<'a>,
-    },
-    /// The fixes were successfully applied without introducing any syntax errors.
-    Checked {
-        file: QueuedFile<'a>,
-        /// The fixes for the next round (may be empty)
-        fixes: Vec<ApplicableFix>,
-    },
-}
-
-fn recheck_files<'a, F>(
+fn prepare_fixes(
     db: &dyn Db,
-    changes: Vec<(QueuedFile<'a>, usize)>,
+    by_file: BTreeMap<File, Vec<&Diagnostic>>,
     fix_mode: FixMode,
     cancellation_token: &CancellationToken,
+) -> Result<Vec<(QueuedFile, Vec<ApplicableFix>)>, Canceled> {
+    let mut files = Vec::with_capacity(by_file.len());
+    for (file, fixable) in by_file {
+        let path = file.path(db);
+        let Some(path) = path.as_system_path() else {
+            tracing::debug!("Skipping read-only file `{path}`");
+            continue;
+        };
+
+        files.push((QueuedFile::new(file, path), fixable, None));
+    }
+
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // The project check clears closed files' ASTs. Reparse them and plan the edits in
+    // parallel, keeping the queue and syntax warnings in file order.
+    files
+        .par_iter_mut()
+        .for_each_with(db.dyn_clone(), |db, (file, fixable, fixes)| {
+            if cancellation_token.is_cancelled() {
+                return;
+            }
+
+            let db = db.as_ref();
+            salsa::attach_allow_change(db, || {
+                let python_file = db.program_file(file.file).python_file(db);
+                let parsed = parsed_module(db, python_file);
+
+                if !parsed.load(db).has_syntax_errors() {
+                    *fixes = Some(fix_mode.fixes(db, python_file, fixable.iter().copied()));
+                }
+            });
+        });
+
+    if cancellation_token.is_cancelled() {
+        return Err(Canceled);
+    }
+
+    let mut queue = Vec::with_capacity(files.len());
+    for (file, _, fixes) in files {
+        let Some(fixes) = fixes else {
+            // Match the path formatting used by `UnifiedFile::relative_path`.
+            let display_path = file
+                .path
+                .strip_prefix(db.system().current_directory())
+                .unwrap_or(&file.path);
+            tracing::warn!("Skipping file `{display_path}` with syntax errors");
+            continue;
+        };
+
+        if !fixes.is_empty() {
+            queue.push((file, fixes));
+        }
+    }
+
+    Ok(queue)
+}
+
+enum CheckResult {
+    /// The edits are valid and there are no remaining fixes.
+    Checked,
+    /// The edits are valid. Apply the remaining fixes in the next iteration.
+    Requeue(Vec<ApplicableFix>),
+    /// The edits are valid, but there are still fixes after the last iteration.
+    DidNotConverge(Diagnostic),
+    /// The unstaged edits introduced a syntax error and must be reverted.
+    SyntaxError(Diagnostic),
+}
+
+fn recheck_files<F>(
+    db: &dyn Db,
+    changes: Vec<(QueuedFile, usize)>,
+    fix_mode: FixMode,
+    iteration: usize,
+    cancellation_token: &CancellationToken,
+    progress: Option<&dyn FixProgress>,
     check_file: &F,
-) -> Vec<CheckResult<'a>>
+) -> Vec<(QueuedFile, CheckResult)>
 where
     F: Fn(&dyn Db, File) -> Vec<Diagnostic> + Sync,
 {
@@ -783,12 +756,10 @@ where
             for (mut file, applied_fixes) in changes {
                 let db = db.dyn_clone();
 
-                scope.spawn(move |_| {
+                let check = move |db: &dyn Db| {
                     if cancellation_token.is_cancelled() {
                         return;
                     }
-
-                    let db = &*db;
 
                     let python_file = db.program_file(file.file).python_file(db);
                     let parsed = parsed_module(db, python_file);
@@ -798,19 +769,36 @@ where
                         let diagnostic =
                             create_fix_introduced_syntax_error_diagnostic(db, file.file, &parsed);
 
-                        CheckResult::SyntaxError { diagnostic, file }
+                        CheckResult::SyntaxError(diagnostic)
                     } else {
                         let diagnostics = check_file(db, file.file);
-                        let fixes = fix_mode.fixes(db, python_file, &diagnostics);
+                        let fixable = diagnostics.iter().filter(|d| fix_mode.is_fixable(d));
+                        let fixes = fix_mode.fixes(db, python_file, fixable.clone());
 
                         file.applied_fixes += applied_fixes;
-                        file.diagnostics = Some(diagnostics);
 
-                        CheckResult::Checked { file, fixes }
+                        if fixes.is_empty() {
+                            CheckResult::Checked
+                        } else if iteration == MAX_ITERATIONS {
+                            CheckResult::DidNotConverge(create_too_many_iterations_diagnostics(
+                                file.file,
+                                fixable.map(|diagnostic| diagnostic.id().as_str()).collect(),
+                            ))
+                        } else {
+                            CheckResult::Requeue(fixes)
+                        }
                     };
 
-                    outcomes.lock().unwrap().push(result);
-                });
+                    if let Some(progress) = progress
+                        && !matches!(result, CheckResult::Requeue(_))
+                    {
+                        progress.file_finished();
+                    }
+
+                    outcomes.lock().unwrap().push((file, result));
+                };
+
+                scope.spawn(move |_| salsa::attach_allow_change(&*db, || check(&*db)));
             }
         });
     }
@@ -821,6 +809,7 @@ where
 #[cfg(test)]
 mod tests {
     use insta::assert_snapshot;
+    use ruff_db::Db as _;
     use ruff_db::cancellation::CancellationTokenSource;
     use ruff_db::diagnostic::render::{FullRenderer, Renderer};
     use ruff_db::diagnostic::{
@@ -832,11 +821,10 @@ mod tests {
     use ruff_db::system::SystemPath;
     use ruff_diagnostics::{Applicability, Edit, Fix};
     use ruff_text_size::{TextLen as _, TextRange, TextSize};
-    use rustc_hash::FxHashMap;
-    use std::collections::hash_map::Entry;
-    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::collections::BTreeMap;
+    use std::fmt::Write as _;
 
-    use super::suppress_all_diagnostics;
+    use super::{FixAllResult, suppress_all_diagnostics};
     use crate::Db;
     use crate::db::tests::TestDbBuilder;
     use crate::fixes::{FixMode, fix_all};
@@ -1688,40 +1676,34 @@ class B(A):
         );
     }
 
-    /// Tests that the `fix_all` doesn't end up in an infinite loop
-    /// if the fixes never converge and that it emits a diagnostic in that case.
+    /// Only discard edits to files whose fixes fail to converge.
     #[test]
     fn fix_non_convergence() {
         const LINT_ID: DiagnosticId = DiagnosticId::lint("unsatisfiable-lint");
 
         let mut db = TestDbBuilder::new()
-            .with_file("test.py", "a = 10")
+            .with_file("fixed.py", "c = 10")
+            .with_file("cycling.py", "c = 10")
             .build()
             .unwrap();
 
-        let file = system_path_to_file(&db, "test.py").unwrap();
+        let fixed = system_path_to_file(&db, "fixed.py").unwrap();
+        let cycling = system_path_to_file(&db, "cycling.py").unwrap();
 
-        // For this test, we intentionally keep renaming a variable form `a` -> `b` and
-        // from `b` -> `a`. This ensures that the fix never converges.
+        // Both files rename `c` to `a`. Only cycling.py keeps alternating between
+        // `a` and `b`, so no iteration can restore its original contents.
         let check_file = |db: &dyn Db, file: File| {
             let text = source_text(db, file);
+            if file == fixed && text.starts_with('a') {
+                return Vec::new();
+            }
 
-            let message = if text.contains('a') {
-                "Variable `a` should be named `b`."
-            } else {
-                "Variable `b` should be named `a`."
-            };
-
-            let mut diag = Diagnostic::new(LINT_ID, Severity::Warning, message);
-
+            let new_name = if text.starts_with('a') { "b" } else { "a" };
             let variable_range = TextRange::new(TextSize::new(0), TextSize::new(1));
-
+            let mut diag = Diagnostic::new(LINT_ID, Severity::Warning, "Rename the variable");
             diag.annotate(Annotation::primary(
                 Span::from(file).with_range(variable_range),
             ));
-
-            let new_name = if text.contains('a') { "b" } else { "a" };
-
             diag.set_fix(Fix::safe_edit(Edit::range_replacement(
                 new_name.to_string(),
                 variable_range,
@@ -1730,38 +1712,36 @@ class B(A):
             vec![diag]
         };
 
-        let initial_diagnostics = check_file(&db, file);
+        let mut initial_diagnostics = check_file(&db, fixed);
+        initial_diagnostics.extend(check_file(&db, cycling));
 
         let cancellation_token_source = CancellationTokenSource::new();
+
         let fixes = fix_all(
             &mut db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
+            None,
             check_file,
         )
         .expect("operation never gets cancelled");
 
-        // Returns two diagnostic: One is the not fixed diagnostic, the other a fatal diagnostic
-        // making the user aware of the non convergence.
-        let [convergence_diagnostic, diagnostic] = &*fixes.diagnostics else {
-            panic!(
-                "Expected `fix_all` to return two diagnostics but it returned  {}",
-                fixes.diagnostics.len()
-            );
-        };
-
-        assert_eq!(diagnostic.id(), LINT_ID);
-        assert_eq!(
-            diagnostic.headline_message(),
-            "Variable `a` should be named `b`."
-        );
-
-        assert_eq!(convergence_diagnostic.id(), DiagnosticId::InternalError);
+        let convergence_diagnostic = single_fix_error(fixes, 1);
         assert_snapshot!(convergence_diagnostic.headline_message(), @"Fixes failed to converge after 10 iterations.");
 
-        // It should keep the source text from the last allowed fix iteration.
-        assert_eq!(&*source_text(&db, file), "a = 10");
+        assert_eq!(&*source_text(&db, cycling), "c = 10");
+        let metadata = db
+            .system()
+            .path_metadata(SystemPath::new("cycling.py"))
+            .unwrap();
+        assert_eq!(metadata.revision(), cycling.revision(&db));
+
+        let written = db
+            .system()
+            .read_to_string(SystemPath::new("fixed.py"))
+            .unwrap();
+        assert_eq!(written, "a = 10");
     }
 
     /// Tests that `fix_all` reverts fixes that introduce a syntax error.
@@ -1776,8 +1756,7 @@ class B(A):
 
         let file = system_path_to_file(&db, "test.py").unwrap();
 
-        // For this test, we intentionally keep renaming a variable form `a` -> `b` and
-        // from `b` -> `a`. This ensures that the fix never converges.
+        // The first rename succeeds. The second introduces a syntax error.
         let check_file = |db: &dyn Db, file: File| {
             let text = source_text(db, file);
 
@@ -1810,31 +1789,18 @@ class B(A):
         let initial_diagnostics = check_file(&db, file);
 
         let cancellation_token_source = CancellationTokenSource::new();
+
         let fixes = fix_all(
             &mut db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
+            None,
             check_file,
         )
         .expect("operation never gets cancelled");
 
-        // Returns two diagnostic: One is the not fixed diagnostic, the other a fatal diagnostic
-        // making the user aware of the non convergence.
-        let [syntax_error, diagnostic] = &*fixes.diagnostics else {
-            panic!(
-                "Expected `fix_all` to return two diagnostics but it returned  {}",
-                fixes.diagnostics.len()
-            );
-        };
-
-        assert_eq!(diagnostic.id(), LINT_ID);
-        assert_eq!(
-            diagnostic.headline_message(),
-            "Variable `b` should be named `c`."
-        );
-
-        assert_eq!(syntax_error.id(), DiagnosticId::InternalError);
+        let syntax_error = single_fix_error(fixes, 1);
         assert_snapshot!(syntax_error.headline_message(), @"Applying fixes introduced a syntax error. Reverting changes.");
 
         // It should revert the source to the last known error free version.
@@ -1888,6 +1854,7 @@ class B(A):
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
+            None,
             check_file,
         );
 
@@ -1985,17 +1952,18 @@ class B(A):
         let initial_diagnostics = check_file(&db, file);
 
         let cancellation_token_source = CancellationTokenSource::new();
+
         let fixes = fix_all(
             &mut db,
             initial_diagnostics,
             FixMode::ApplyFixes(Applicability::Safe),
             &cancellation_token_source.token(),
+            None,
             check_file,
         )
         .expect("operation never gets cancelled");
 
-        assert!(fixes.diagnostics.is_empty());
-        assert_eq!(fixes.count, 2);
+        assert!(matches!(fixes, FixAllResult::Fixed { count: 2, errors } if errors.is_empty()));
         assert_eq!(
             &*source_text(&db, file),
             "from typing import Optional\n\
@@ -2005,9 +1973,21 @@ class B(A):
     }
 
     #[track_caller]
-    fn suppress_all_in(source: &str) -> String {
-        use std::fmt::Write as _;
+    fn single_fix_error(result: FixAllResult, expected_count: usize) -> Diagnostic {
+        let FixAllResult::Fixed { count, errors } = result else {
+            panic!("Expected ty to attempt the fix");
+        };
 
+        assert_eq!(count, expected_count);
+
+        let [error]: [Diagnostic; 1] = errors.try_into().expect("Expected a single fix error");
+        assert_eq!(error.id(), DiagnosticId::InternalError);
+
+        error
+    }
+
+    #[track_caller]
+    fn suppress_all_in(source: &str) -> String {
         let mut db = TestDbBuilder::new()
             .with_file(
                 "test.py",
@@ -2023,46 +2003,56 @@ class B(A):
 
         let diagnostics = db.check_file(file);
         let total_diagnostics = diagnostics.len();
-        let suppressible_diagnostics = diagnostics
-            .iter()
-            .filter(|diagnostic| FixMode::Suppress.is_fixable(diagnostic))
-            .count();
-        let unsuppressible_diagnostics: Vec<_> = diagnostics
-            .iter()
-            .filter(|diagnostic| !FixMode::Suppress.is_fixable(diagnostic))
-            .cloned()
-            .collect();
+
+        let mut unsuppressible = BTreeMap::new();
+        let mut suppressible_count = 0;
+        for diagnostic in &diagnostics {
+            if FixMode::Suppress.is_fixable(diagnostic) {
+                suppressible_count += 1;
+            } else {
+                *unsuppressible.entry(diagnostic.id()).or_insert(0usize) += 1;
+            }
+        }
+
         let cancellation_token_source = CancellationTokenSource::new();
-        let fixes =
-            suppress_all_diagnostics(&mut db, diagnostics, &cancellation_token_source.token())
-                .expect("operation never gets cancelled");
+        let fixes = suppress_all_diagnostics(
+            &mut db,
+            diagnostics,
+            &cancellation_token_source.token(),
+            None,
+        )
+        .expect("operation never gets cancelled");
+
+        let (fixed_count, remaining) = match fixes {
+            FixAllResult::Unchanged(diagnostics) => (0, diagnostics),
+            FixAllResult::Fixed { count, errors } => {
+                assert!(errors.is_empty());
+                (count, db.check_file(file))
+            }
+        };
 
         if had_syntax_errors {
-            assert_eq!(fixes.count, 0);
-            assert_eq!(fixes.diagnostics.len(), total_diagnostics);
+            assert_eq!(fixed_count, 0);
+            assert_eq!(remaining.len(), total_diagnostics);
         } else {
-            assert_eq!(fixes.count, suppressible_diagnostics);
-            assert!(
-                fixes
-                    .diagnostics
-                    .iter()
-                    .all(|diagnostic| !FixMode::Suppress.is_fixable(diagnostic))
-            );
+            assert_eq!(fixed_count, suppressible_count);
 
-            let unexpected_diagnostics =
-                diff_diagnostics(&unsuppressible_diagnostics, &fixes.diagnostics);
-            assert!(unexpected_diagnostics.is_empty());
+            for diagnostic in &remaining {
+                assert!(!FixMode::Suppress.is_fixable(diagnostic));
 
-            let incidentally_fixed_diagnostics =
-                diff_diagnostics(&fixes.diagnostics, &unsuppressible_diagnostics);
+                let id = diagnostic.id();
+                let expected = unsuppressible.entry(id).or_default();
+                assert!(*expected > 0, "Unexpected diagnostic: {id:?}");
+                *expected -= 1;
+            }
+
             // Adding a code to an empty suppression also resolves its
             // `unused-ignore-comment`, without adding another suppression.
-            assert!(incidentally_fixed_diagnostics.iter().all(|diagnostic| {
-                diagnostic
-                    .id()
-                    .as_lint()
-                    .is_some_and(is_unused_ignore_comment_lint)
-            }));
+            for (id, missing) in unsuppressible {
+                if !id.as_lint().is_some_and(is_unused_ignore_comment_lint) {
+                    assert_eq!(missing, 0, "Missing diagnostic: {id:?}");
+                }
+            }
         }
 
         File::sync_path(&mut db, SystemPath::new("test.py"));
@@ -2072,24 +2062,25 @@ class B(A):
         let parsed = parsed_module(&db, db.program_file(file).python_file(&db));
         let parsed = parsed.load(&db);
 
-        let diagnostics_after_applying_fixes = db.check_file(file);
+        // Reading the written file should give the same diagnostics as the source override.
+        assert_eq!(db.check_file(file), remaining);
 
         let mut output = String::new();
 
         writeln!(
             output,
             "Added {} suppressions\n\n## Fixed source\n\n```py\n{}\n```\n",
-            fixes.count,
+            fixed_count,
             fixed.as_str()
         )
         .unwrap();
 
-        if !fixes.diagnostics.is_empty() {
+        if !remaining.is_empty() {
             writeln!(
                 output,
                 "## Diagnostics after applying fixes\n\n{diagnostics}\n",
-                diagnostics = FullRenderer::new(&db, &DisplayDiagnosticConfig::new("ty"))
-                    .display(&fixes.diagnostics)
+                diagnostics =
+                    FullRenderer::new(&db, &DisplayDiagnosticConfig::new("ty")).display(&remaining)
             )
             .unwrap();
         }
@@ -2099,70 +2090,6 @@ class B(A):
             "Fixed introduced syntax errors\n\n{output}"
         );
 
-        let new_diagnostics =
-            diff_diagnostics(&fixes.diagnostics, &diagnostics_after_applying_fixes);
-
-        if !new_diagnostics.is_empty() {
-            writeln!(
-                &mut output,
-                "## New diagnostics after re-checking file\n\n{diagnostics}\n",
-                diagnostics = FullRenderer::new(&db, &DisplayDiagnosticConfig::new("ty"))
-                    .display(&new_diagnostics)
-            )
-            .unwrap();
-        }
-
         output
-    }
-
-    fn diff_diagnostics<'a>(before: &'a [Diagnostic], after: &'a [Diagnostic]) -> Vec<Diagnostic> {
-        let before = DiagnosticFingerprint::group_diagnostics(before);
-        let after = DiagnosticFingerprint::group_diagnostics(after);
-
-        after
-            .into_iter()
-            .filter(|(key, _)| !before.contains_key(key))
-            .map(|(_, diagnostic)| diagnostic.clone())
-            .collect()
-    }
-
-    #[derive(Copy, Clone, Eq, PartialEq, Hash)]
-    struct DiagnosticFingerprint(u64);
-
-    impl DiagnosticFingerprint {
-        fn group_diagnostics(diagnostics: &[Diagnostic]) -> FxHashMap<Self, &Diagnostic> {
-            let mut result = FxHashMap::default();
-
-            for diagnostic in diagnostics {
-                Self::from_diagnostic(diagnostic, &mut result);
-            }
-
-            result
-        }
-
-        fn from_diagnostic<'a>(
-            diagnostic: &'a Diagnostic,
-            seen: &mut FxHashMap<DiagnosticFingerprint, &'a Diagnostic>,
-        ) -> DiagnosticFingerprint {
-            let mut disambiguator = 0u64;
-
-            loop {
-                let mut h = DefaultHasher::default();
-                disambiguator.hash(&mut h);
-
-                diagnostic.id().hash(&mut h);
-
-                let key = DiagnosticFingerprint(h.finish());
-                match seen.entry(key) {
-                    Entry::Occupied(_) => {
-                        disambiguator += 1;
-                    }
-                    Entry::Vacant(entry) => {
-                        entry.insert(diagnostic);
-                        return key;
-                    }
-                }
-            }
-        }
     }
 }

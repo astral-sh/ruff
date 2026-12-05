@@ -53,6 +53,7 @@
 
 use itertools::{EitherOrBoth, Itertools};
 use ruff_index::newtype_index;
+use thin_vec::{ThinVec, thin_vec};
 
 use crate::ReachabilityConstraintsBuilder;
 use crate::narrowing_constraints::{NarrowingConstraintsBuilder, ScopedNarrowingConstraint};
@@ -83,10 +84,9 @@ impl ScopedDefinitionId {
 enum LiveDefinitions<T> {
     #[default]
     Empty,
-    Pair([T; 2]),
     Single(T),
-    // Always contains at least three definitions so equality is independent of history.
-    Multiple(Vec<T>),
+    // Always contains at least two definitions so equality is independent of history.
+    Multiple(ThinVec<T>),
 }
 
 impl<T: Copy> LiveDefinitions<T> {
@@ -94,7 +94,6 @@ impl<T: Copy> LiveDefinitions<T> {
         match self {
             Self::Empty => &[],
             Self::Single(value) => std::slice::from_ref(value),
-            Self::Pair(values) => values,
             Self::Multiple(values) => values,
         }
     }
@@ -103,7 +102,6 @@ impl<T: Copy> LiveDefinitions<T> {
         match self {
             Self::Empty => &mut [],
             Self::Single(value) => std::slice::from_mut(value),
-            Self::Pair(values) => values,
             Self::Multiple(values) => values,
         }
     }
@@ -111,8 +109,7 @@ impl<T: Copy> LiveDefinitions<T> {
     fn push(&mut self, value: T) {
         match self {
             Self::Empty => *self = Self::Single(value),
-            Self::Single(first) => *self = Self::Pair([*first, value]),
-            Self::Pair([a, b]) => *self = Self::Multiple(vec![*a, *b, value]),
+            Self::Single(first) => *self = Self::Multiple(thin_vec![*first, value]),
             Self::Multiple(values) => values.push(value),
         }
     }
@@ -120,18 +117,11 @@ impl<T: Copy> LiveDefinitions<T> {
     fn retain(&mut self, keep: impl Fn(&T) -> bool) {
         match self {
             Self::Single(value) if !keep(value) => *self = Self::Empty,
-            Self::Pair([a, b]) => match (keep(a), keep(b)) {
-                (true, true) => {}
-                (true, false) => *self = Self::Single(*a),
-                (false, true) => *self = Self::Single(*b),
-                (false, false) => *self = Self::Empty,
-            },
             Self::Multiple(values) => {
                 values.retain(keep);
                 match values.as_slice() {
                     [] => *self = Self::Empty,
                     [value] => *self = Self::Single(*value),
-                    [a, b] => *self = Self::Pair([*a, *b]),
                     _ => {}
                 }
             }
@@ -851,6 +841,10 @@ impl PlaceState {
         binding.reachability_constraint = constraints.reachability;
         self.declarations.live_declarations.as_mut_slice()[0].reachability_constraint =
             constraints.reachability;
+    }
+
+    pub(super) fn retain_bindings(&mut self, keep: impl Fn(ScopedDefinitionId) -> bool) {
+        self.bindings.live_bindings.retain(|b| keep(b.binding()));
     }
 
     pub(super) fn bindings(&self) -> &Bindings {

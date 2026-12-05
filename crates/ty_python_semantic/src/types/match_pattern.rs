@@ -684,8 +684,8 @@ fn sequence_pattern_is_exhaustive_for_subject<'pattern, 'db>(
 /// answer depends on the subject.
 ///
 /// This is an under-approximation used for negative narrowing and ordered alternatives: callers
-/// may subtract the result from `subject_ty`. A subject-independent pattern can return a type wider
-/// than `subject_ty`; for example, `case Base()` returns `Base` even for a `Child` subject. Class
+/// may subtract the result from `subject_ty`. The definite-match type can be wider
+/// than `subject_ty`. For example, `case Base()` returns `Base` even for a `Child` subject. Class
 /// patterns need the current subject type when member extraction depends on the subject's statically
 /// known members.
 /// A subject-independent pattern can return its context-free definite-match type directly. A
@@ -695,8 +695,8 @@ fn sequence_pattern_is_exhaustive_for_subject<'pattern, 'db>(
 /// could raise at runtime. The same rule is propagated through nested sequence, `or`, and `as`
 /// patterns.
 ///
-/// When a pattern exhausts a gradual subject, the definite-match type is the subject's top
-/// materialization. Negative narrowing can then eliminate every materialization of the subject,
+/// When a pattern exhausts a gradual subject, the definite-match type should cover the subject's
+/// top materialization. Negative narrowing can then eliminate every materialization of the subject,
 /// including when exhaustiveness depends on a nested pattern.
 ///
 /// ```python
@@ -806,6 +806,17 @@ fn definite_match_pattern_type_for_subject_impl<'pattern, 'db>(
             {
                 return subject_ty;
             }
+        }
+        // For `case dict()` on `A | B`, return `dict` for both arms. Negating
+        // `(A & dict) | (B & dict)` can grow exponentially with the number of arms.
+        // A TypedDict needs separate handling if it matches only at runtime.
+        PatternPredicateKind::Class(pattern)
+            if pattern.is_empty()
+                && let class_ty = definite_match_pattern_type(db, env, kind)
+                && (!is_typed_dict_runtime_domain(db, env, resolved_subject_ty)
+                    || resolved_subject_ty.is_subtype_of(db, env, class_ty)) =>
+        {
+            return class_ty;
         }
         PatternPredicateKind::Class(kind) => {
             let class_ty = class_pattern_coverage_target(db, kind);

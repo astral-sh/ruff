@@ -16,10 +16,11 @@ use crate::{AnalysisSettings, Db, Program, ProgramEnvironment, place::PlaceAndQu
 use super::{
     CallArguments, EnumLiteralType, IntersectionBuilder, KnownBoundMethodType, KnownClass,
     LiteralValueType, LiteralValueTypeKind, MemberLookupPolicy, SubclassOfInner, Truthiness, Type,
-    TypeContext, TypeVarBoundOrConstraints, UnionBuilder,
+    TypeContext, TypeVarBoundOrConstraints, UnionBuilder, UnionType,
     bool::BoolError,
     cyclic::ActiveRecursionDetector,
     enums::{enum_member_literals, enum_metadata},
+    infer::RichCompareOperator,
     literal::{LiteralComparisonKind, WideLiteralComparison},
 };
 
@@ -336,13 +337,18 @@ impl<'db> ContainerElementEqualityEvaluator<'db> {
             return Ok(truthiness);
         }
 
-        let Some(result) = Type::try_call_rich_comparison_dunder(
+        // Both the normal and reflected methods on these builtins return `bool`.
+        // Calling them cannot refine an ambiguous result, and binding a reflected
+        // method to every literal in a wide union can itself be quadratic.
+        if has_builtin_scalar_equality(db, left) && has_builtin_scalar_equality(db, right) {
+            return Ok(Truthiness::Ambiguous);
+        }
+
+        let Some(result) = RichCompareOperator::Eq.try_call(
             db,
             &self.evaluator.env,
             left,
             right,
-            "__eq__",
-            "__eq__",
             MemberLookupPolicy::default(),
         ) else {
             return Ok(Truthiness::Ambiguous);
@@ -355,6 +361,39 @@ impl<'db> ContainerElementEqualityEvaluator<'db> {
             Truthiness::Uninhabited => Truthiness::AlwaysTrue,
             Truthiness::AlwaysFalse | Truthiness::Ambiguous => Truthiness::Ambiguous,
         })
+    }
+}
+
+fn is_builtin_scalar<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    match ty {
+        Type::LiteralValue(literal) => literal.kind().known_class().is_some(),
+        Type::NominalInstance(instance) => matches!(
+            instance.known_class(db),
+            Some(
+                KnownClass::Int
+                    | KnownClass::Bool
+                    | KnownClass::Str
+                    | KnownClass::Bytes
+                    | KnownClass::NoneType
+            )
+        ),
+        _ => false,
+    }
+}
+
+fn has_builtin_scalar_equality<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    // Membership can compare the same union against every element in a container.
+    #[salsa::tracked(returns(copy))]
+    fn all_builtin_scalars<'db>(db: &'db dyn Db, union: UnionType<'db>) -> bool {
+        union
+            .elements(db)
+            .iter()
+            .all(|&ty| is_builtin_scalar(db, ty))
+    }
+
+    match ty.resolve_type_alias(db) {
+        Type::Union(union) => all_builtin_scalars(db, union),
+        ty => is_builtin_scalar(db, ty),
     }
 }
 
@@ -1394,6 +1433,7 @@ fn evaluate_against_results<'db>(
     let mut all_false = true;
     let mut builder = UnionBuilder::new(db, env);
     let mut any = false;
+    let mut excluded_member = None;
 
     for result in results {
         any = true;
@@ -1411,6 +1451,30 @@ fn evaluate_against_results<'db>(
                 }
             }
             ComparisonResult::CanNarrow(narrowed) => {
+                // Suppose `text` is a `str` and `code` is a member of a `StrEnum` called
+                // `Code`, either `Code.A` or `Code.B`. Then `text != code` constrains
+                // `text` to `~Literal[Code.A] | ~Literal[Code.B]`.
+                //
+                // If we know `A` and `B` are distinct, the union of their negations
+                // simplifies to `object`, just as it does for two distinct non-enum
+                // literals. If we know they are aliases, both names resolve to the
+                // same member, so we only have a single exclusion.
+                //
+                // The expensive case is when we can't tell whether the names are
+                // aliases, for example because their values are computed at runtime.
+                // Neither simplification applies, so building the union can require
+                // comparing every pair of exclusions in a large enum. To avoid this,
+                // we conservatively stop narrowing `text` as soon as we see two
+                // different enum literals.
+                if let Type::Intersection(exclusion) = narrowed
+                    && exclusion.is_simple_negation(db)
+                    && let Some(excluded) = exclusion.iter_negative(db).next()
+                    && let Some(member) = excluded.as_enum_literal()
+                    && let Some(previous) = excluded_member.replace(member)
+                    && previous != member
+                {
+                    return ComparisonResult::Ambiguous;
+                }
                 all_true = false;
                 all_false = false;
                 builder = builder.add(narrowed);

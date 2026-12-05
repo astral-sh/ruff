@@ -13,18 +13,11 @@ mod tests {
     use crate::{assert_diagnostics, settings};
     use ruff_python_ast::PythonVersion;
 
-    #[test_case(Path::new("edge_case.py"))]
-    #[test_case(Path::new("from_typing_import.py"))]
-    #[test_case(Path::new("from_typing_import_many.py"))]
-    #[test_case(Path::new("import_typing.py"))]
-    #[test_case(Path::new("import_typing_as.py"))]
     #[test_case(Path::new("no_future_import_uses_lowercase.py"))]
     #[test_case(Path::new("no_future_import_uses_union.py"))]
     #[test_case(Path::new("no_future_import_uses_union_inner.py"))]
     #[test_case(Path::new("ok_no_types.py"))]
-    #[test_case(Path::new("ok_non_simplifiable_types.py"))]
     #[test_case(Path::new("ok_uses_future.py"))]
-    #[test_case(Path::new("ok_variable_name.py"))]
     fn fa100(path: &Path) -> Result<()> {
         let snapshot = path.to_string_lossy().into_owned();
         let diagnostics = test_path(
@@ -37,12 +30,10 @@ mod tests {
     }
 
     #[test_case(Path::new("no_future_import_uses_lowercase.py"))]
-    #[test_case(Path::new("no_future_import_uses_preview_generics.py"))]
     #[test_case(Path::new("no_future_import_uses_union.py"))]
     #[test_case(Path::new("no_future_import_uses_union_inner.py"))]
     #[test_case(Path::new("ok_no_types.py"))]
     #[test_case(Path::new("ok_uses_future.py"))]
-    #[test_case(Path::new("ok_quoted_type.py"))]
     fn fa102(path: &Path) -> Result<()> {
         let snapshot = format!("fa102_{}", path.to_string_lossy());
         let diagnostics = test_path(

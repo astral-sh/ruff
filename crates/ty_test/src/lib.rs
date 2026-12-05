@@ -27,11 +27,13 @@ use ty_python_core::program::{FallibleStrategy, ProgramSettings};
 use ty_python_semantic::pull_types::pull_types;
 use ty_python_semantic::types::UNDEFINED_REVEAL;
 use ty_python_semantic::{
-    Db as _, PythonEnvironment, PythonVersionSource, PythonVersionWithSource, SysPrefixPathOrigin,
-    fix_all_diagnostics,
+    Db as _, FixAllResult, PythonEnvironment, PythonVersionSource, PythonVersionWithSource,
+    SysPrefixPathOrigin, fix_all_diagnostics,
 };
 
 mod config;
+mod corpus;
+pub use corpus::run_ruff_pull_types;
 mod db;
 mod external_dependencies;
 
@@ -427,12 +429,18 @@ fn run_test(
             all_diagnostics,
             Applicability::Unsafe,
             &token_source.token(),
+            None,
         )
         .expect("to succeed because fixing is never cancelled");
 
-        tracing::debug!("Fixed {} diagnostics", result.count);
+        let mut fatals = match result {
+            FixAllResult::Unchanged(diagnostics) => diagnostics,
+            FixAllResult::Fixed { count, errors } => {
+                tracing::debug!("Fixed {count} diagnostics");
+                errors
+            }
+        };
 
-        let mut fatals = result.diagnostics;
         fatals.retain(|diagnostic| diagnostic.id() == DiagnosticId::InternalError);
 
         for diagnostic in fatals {

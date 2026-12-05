@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use crate::types::cyclic::{CycleDetector, HasIdentity, TypeIdentity};
 use crate::types::generics::Specialization;
+use crate::types::known_instance::KnownInstanceType;
 use crate::types::tuple::{TupleSpec, TupleType, VariableSegment};
 use crate::types::visitor::any_over_type;
 use crate::types::{
@@ -118,6 +119,26 @@ impl<'db> AmbiguousReturnMerger<'_, 'db> {
                 Type::Recursive(recursive) => recursive.unfold(db, env).into_type(),
                 _ => *ty,
             })));
+        }
+
+        // Overloads of a field specifier can disagree on the type of the default.
+        // If the `Field` instances otherwise have the same metadata, combine them
+        // into a single `Field` instance that uses the merged default type.
+        if let Type::KnownInstance(KnownInstanceType::Field(first)) = first {
+            let mut defaults = Vec::with_capacity(types.len());
+            defaults.push(first.default_type(db)?);
+            for ty in &types[1..] {
+                let Type::KnownInstance(KnownInstanceType::Field(other)) = ty else {
+                    return None;
+                };
+                let default = other.default_type(db)?;
+                if first.with_default_type(db, default) != *other {
+                    return None;
+                }
+                defaults.push(default);
+            }
+            let field = first.with_default_type(db, self.merge(&defaults));
+            return Some(Type::KnownInstance(KnownInstanceType::Field(field)));
         }
 
         if let Some(tuples) = types

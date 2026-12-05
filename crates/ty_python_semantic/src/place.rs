@@ -30,9 +30,9 @@ use ty_python_core::reachability_constraints::{
 use ty_python_core::scope::ScopeId;
 use ty_python_core::{
     BindingKind, BindingWithConstraints, BindingWithConstraintsIterator, BoundnessAnalysis,
-    DeclarationSources, DeclarationWithConstraint, DeclarationsIterator,
-    ImportedFinalCandidatesIterator, ProgramFile, Truthiness, global_scope, place_table,
-    use_def_map,
+    DeclarationSources, DeclarationWithConstraint, DeclarationsIterator, FileScopeId,
+    ImportedFinalCandidatesIterator, PlaceTable, ProgramFile, SemanticIndex, Truthiness,
+    global_scope, place_table, semantic_index, use_def_map,
 };
 
 pub(crate) use implicit_globals::{
@@ -484,6 +484,7 @@ pub(crate) fn symbol<'db>(
     symbol_impl(
         db,
         scope,
+        None,
         name,
         RequiresExplicitReExport::No,
         considered_definitions,
@@ -500,12 +501,14 @@ pub(crate) fn symbol<'db>(
 /// Use [`imported_symbol`] to perform the lookup as seen from outside the file (e.g. via imports).
 pub(crate) fn explicit_global_symbol<'db>(
     db: &'db dyn Db,
-    file: ProgramFile<'db>,
+    index: &SemanticIndex<'db>,
     name: &str,
 ) -> PlaceAndQualifiers<'db> {
+    let global = FileScopeId::global();
     symbol_impl(
         db,
-        global_scope(db, file),
+        index.scope_id(global),
+        Some(index.place_table(global)),
         name,
         RequiresExplicitReExport::No,
         ConsideredDefinitions::AllReachable,
@@ -526,7 +529,7 @@ pub(crate) fn global_symbol<'db>(
     name: &str,
 ) -> PlaceAndQualifiers<'db> {
     let env = ProgramEnvironment::from_file(file);
-    explicit_global_symbol(db, file, name).or_fall_back_to(db, &env, || {
+    explicit_global_symbol(db, semantic_index(db, file), name).or_fall_back_to(db, &env, || {
         module_type_implicit_global_symbol(db, file, name)
     })
 }
@@ -593,6 +596,7 @@ pub(crate) fn imported_symbol<'db>(
         symbol_impl(
             db,
             global_scope(db, file),
+            None,
             name,
             requires_explicit_reexport,
             ConsideredDefinitions::EndOfScope,
@@ -697,6 +701,7 @@ fn builtins_symbol_impl<'db>(
         let found_symbol = symbol_impl(
             db,
             scope,
+            None,
             symbol,
             RequiresExplicitReExport::Yes,
             ConsideredDefinitions::EndOfScope,
@@ -1589,6 +1594,7 @@ impl<'db> DeclarationsBoundnessEvaluator<'_, 'db> {
 fn symbol_impl<'db>(
     db: &'db dyn Db,
     scope: ScopeId<'db>,
+    table: Option<&PlaceTable>,
     name: &str,
     requires_explicit_reexport: RequiresExplicitReExport,
     considered_definitions: ConsideredDefinitions,
@@ -1631,7 +1637,8 @@ fn symbol_impl<'db>(
         }
     }
 
-    place_table(db, scope)
+    table
+        .unwrap_or_else(|| place_table(db, scope))
         .symbol_id(name)
         .map_or_default(|symbol| {
             place_by_id(

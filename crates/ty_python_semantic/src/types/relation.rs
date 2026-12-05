@@ -1,9 +1,10 @@
 use crate::ProgramEnvironment;
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::hash::BuildHasher;
 
 use itertools::Itertools;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use crate::place::{DefinedPlace, Place};
 use crate::types::callable::CallableTypeKind;
@@ -571,13 +572,9 @@ impl<'db> Type<'db> {
     ) -> bool {
         let constraints = ConstraintSetBuilder::new();
         TypeRelationChecker::new(
-            env,
             TypeRelation::Assignability,
-            constraints.unlimited(),
             TypeVarSet::None,
-            &HasRelationToVisitor::default(&constraints),
-            &IsDisjointVisitor::default(&constraints),
-            &SignatureRelationVisitor::default(),
+            &RelationVisitors::new(constraints.unlimited()),
             &ApplyTypeMappingVisitor::new(env),
         )
         .check_attribute_write(db, self, name, value_ty)
@@ -639,20 +636,15 @@ impl<'db> Type<'db> {
             return ErrorContextTree::new(relation);
         }
         let builder = ConstraintSetBuilder::new();
-        let checker = TypeRelationChecker {
-            env,
-            constraints: builder.unlimited(),
-            inferable: TypeVarSet::None,
+        let visitors = RelationVisitors::new(builder.unlimited());
+        let materialization_visitor = ApplyTypeMappingVisitor::new(env);
+        let checker = TypeRelationChecker::new(
             relation,
-            typevar_evaluation: TypeVarEvaluation::Eager,
-            context_tree: Some(ErrorContextTree::new(relation)),
-            provenance: ConstraintProvenance::INFERRED,
-            perform_expensive_checks: true,
-            relation_visitor: &HasRelationToVisitor::default(&builder),
-            disjointness_visitor: &IsDisjointVisitor::default(&builder),
-            signature_relation_visitor: &SignatureRelationVisitor::default(),
-            materialization_visitor: &ApplyTypeMappingVisitor::new(env),
-        };
+            TypeVarSet::None,
+            &visitors,
+            &materialization_visitor,
+        )
+        .with_error_context();
         checker.check_type_pair(db, self, target);
         checker.into_error_context()
     }
@@ -1056,31 +1048,6 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
     ) -> bool {
-        // Comparing inferred signatures can depend on the union being simplified. Preserve
-        // failed redundancy checks during a cycle so changes to that union cannot make the
-        // comparison alternate between true and false. Keeping an extra alternative is safe.
-        #[salsa::tracked(
-            returns(copy),
-            cycle_initial=|_, _, _, _| true,
-            cycle_fn=|_, _, previous: &bool, current: bool, _| *previous && current,
-            heap_size=ruff_memory_usage::heap_size,
-        )]
-        fn is_redundant_with_impl<'db>(db: &'db dyn Db, types: TypePair<'db>) -> bool {
-            let program = types.program(db);
-            let env = ProgramEnvironment::from_program(program);
-            types
-                .first(db)
-                .has_relation_to(
-                    db,
-                    &env,
-                    types.second(db),
-                    ConstraintSetBuilder::new().unlimited(),
-                    TypeVarSet::None,
-                    TypeRelation::Redundancy { pure: false },
-                )
-                .is_always_satisfied(db, &env, TypeVarSet::None)
-        }
-
         if self == other {
             return true;
         }
@@ -1094,7 +1061,34 @@ impl<'db> Type<'db> {
         }
 
         let program = env.program(db);
-        is_redundant_with_impl(db, TypePair::new(db, program, self, other))
+        // Order only the storage key. A hash collision simply means that the two
+        // directions get separate keys, since Salsa still compares the full types.
+        if FxBuildHasher.hash_one(self) <= FxBuildHasher.hash_one(other) {
+            RedundancyPair::new(db, program, self, other).first_redundant_with_second(db)
+        } else {
+            RedundancyPair::new(db, program, other, self).second_redundant_with_first(db)
+        }
+    }
+
+    /// Evaluate the relation directly when the caller caches several comparisons together.
+    pub(super) fn is_redundant_with_uncached(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        target: Self,
+    ) -> bool {
+        if self == target {
+            return true;
+        }
+        self.has_relation_to(
+            db,
+            env,
+            target,
+            ConstraintSetBuilder::new().unlimited(),
+            TypeVarSet::None,
+            TypeRelation::Redundancy { pure: false },
+        )
+        .is_always_satisfied(db, env, TypeVarSet::None)
     }
 
     /// Return `true` if `self` is redundant with `other` under the pure redundancy relation.
@@ -1157,22 +1151,18 @@ impl<'db> Type<'db> {
         typevar_evaluation: TypeVarEvaluation,
         provenance: ConstraintProvenance,
     ) -> ConstraintSet<'db, 'c> {
-        let relation_visitor = HasRelationToVisitor::default(constraints.builder);
-        let disjointness_visitor = IsDisjointVisitor::default(constraints.builder);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints);
         let materialization_visitor = ApplyTypeMappingVisitor::new(env);
         let checker = TypeRelationChecker {
             env,
-            constraints,
+            constraints: visitors.constraints,
             inferable,
             relation,
             typevar_evaluation,
-            context_tree: None,
             provenance,
+            context_tree: None,
             perform_expensive_checks: true,
-            relation_visitor: &relation_visitor,
-            disjointness_visitor: &disjointness_visitor,
-            signature_relation_visitor: &signature_relation_visitor,
+            visitors: &visitors,
             materialization_visitor: &materialization_visitor,
         };
         checker.check_type_pair(db, self, target)
@@ -1333,19 +1323,14 @@ impl<'db> Type<'db> {
         typevar_evaluation: TypeVarEvaluation,
         inferable: TypeVarSet<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        let relation_visitor = HasRelationToVisitor::default(constraints.builder);
-        let disjointness_visitor = IsDisjointVisitor::default(constraints.builder);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints);
         let checker = EquivalenceChecker {
-            env: materialization_visitor.env,
-            constraints,
+            inferable,
+            constraints: visitors.constraints,
             provenance: ConstraintProvenance::INFERRED,
             perform_expensive_checks: true,
             typevar_evaluation,
-            inferable,
-            relation_visitor: &relation_visitor,
-            disjointness_visitor: &disjointness_visitor,
-            signature_relation_visitor: &signature_relation_visitor,
+            visitors: &visitors,
             materialization_visitor,
         };
         checker.check_type_pair(db, self, other)
@@ -1385,22 +1370,9 @@ impl<'db> Type<'db> {
         constraints: Construction<'_, 'c, 'db>,
         inferable: TypeVarSet<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        let relation_visitor = HasRelationToVisitor::default(constraints.builder);
-        let disjointness_visitor = IsDisjointVisitor::default(constraints.builder);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints);
         let materialization_visitor = ApplyTypeMappingVisitor::new(env);
-        let checker = DisjointnessChecker {
-            env,
-            constraints,
-            inferable,
-            context_tree: None,
-            provenance: ConstraintProvenance::INFERRED,
-            perform_expensive_checks: true,
-            disjointness_visitor: &disjointness_visitor,
-            relation_visitor: &relation_visitor,
-            signature_relation_visitor: &signature_relation_visitor,
-            materialization_visitor: &materialization_visitor,
-        };
+        let checker = DisjointnessChecker::new(inferable, &visitors, &materialization_visitor);
         checker.check_type_pair(db, self, other)
     }
 
@@ -1413,17 +1385,17 @@ impl<'db> Type<'db> {
     ) -> ErrorContextTree<'db> {
         let constraints = ConstraintSetBuilder::new();
         let context = ErrorContextTree::new(ErrorRelation::Disjointness);
+        let visitors = RelationVisitors::new(constraints.unlimited());
+        let materialization_visitor = ApplyTypeMappingVisitor::new(env);
         let checker = DisjointnessChecker {
             env,
-            constraints: constraints.unlimited(),
+            constraints: visitors.constraints,
             inferable: TypeVarSet::None,
             context_tree: Some(context.clone()),
             provenance: ConstraintProvenance::INFERRED,
             perform_expensive_checks: true,
-            relation_visitor: &HasRelationToVisitor::default(&constraints),
-            disjointness_visitor: &IsDisjointVisitor::default(&constraints),
-            signature_relation_visitor: &SignatureRelationVisitor::default(),
-            materialization_visitor: &ApplyTypeMappingVisitor::new(env),
+            visitors: &visitors,
+            materialization_visitor: &materialization_visitor,
         };
         checker.check_type_pair(db, self, other);
         context
@@ -1440,20 +1412,16 @@ impl<'db> Type<'db> {
         constraints: Construction<'_, 'c, 'db>,
         inferable: TypeVarSet<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        let relation_visitor = HasRelationToVisitor::default(constraints.builder);
-        let disjointness_visitor = IsDisjointVisitor::default(constraints.builder);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints);
         let materialization_visitor = ApplyTypeMappingVisitor::new(env);
         let checker = DisjointnessChecker {
             env,
-            constraints,
+            constraints: visitors.constraints,
             inferable,
             context_tree: None,
             provenance: ConstraintProvenance::INFERRED,
             perform_expensive_checks: false,
-            disjointness_visitor: &disjointness_visitor,
-            relation_visitor: &relation_visitor,
-            signature_relation_visitor: &signature_relation_visitor,
+            visitors: &visitors,
             materialization_visitor: &materialization_visitor,
         };
         checker.check_type_pair(db, self, other)
@@ -1478,14 +1446,6 @@ type TypedDictUnionCache<'db, 'c> = FxHashMap<
     (TypedDictType<'db>, TypeRelation, TypeVarEvaluation),
     (UnionType<'db>, TypeVarSet<'db>, ConstraintSet<'db, 'c>),
 >;
-
-/// Results shared within a relation check.
-pub(crate) struct HasRelationToVisitor<'db, 'c> {
-    pairs: TypePairVisitor<'db, 'c>,
-    /// Recursive schemas often compare a source against the same union many times.
-    /// Keep the last reusable union per source and mode to bound memory when targets vary.
-    typed_dict_unions: RefCell<TypedDictUnionCache<'db, 'c>>,
-}
 
 impl<'db> HasIdentity<'db>
     for (
@@ -1522,26 +1482,39 @@ impl<'db> HasIdentity<'db>
     }
 }
 
-impl<'db, 'c> HasRelationToVisitor<'db, 'c> {
-    pub(crate) fn default(constraints: &'c ConstraintSetBuilder<'db>) -> Self {
+/// Recursion guards and cached results shared by all type-relation checks.
+pub(super) struct RelationVisitors<'a, 'c, 'db> {
+    constraints: Construction<'a, 'c, 'db>,
+
+    // N.B. these fields are private to reduce the risk of
+    // "double-visiting" a given pair of types. You should
+    // generally only ever call `self.visitors.pairs.try_visit()`
+    // or `self.visitors.disjoint_pairs.visit()` from
+    // `check_type_pair` (via `with_recursion_guard`), never from
+    // `check_typeddict_pair` or any other more "low-level" method.
+    pairs: TypePairVisitor<'db, 'c>,
+    disjoint_pairs: PairVisitor<'db, IsDisjoint, ConstraintSet<'db, 'c>>,
+
+    pub(super) signatures: SignatureRelationVisitor<'db>,
+    /// Recursive schemas often compare a source against the same union many times.
+    /// Keep the last reusable union per source and mode to bound memory when targets vary.
+    typed_dict_unions: RefCell<TypedDictUnionCache<'db, 'c>>,
+}
+
+impl<'a, 'c, 'db> RelationVisitors<'a, 'c, 'db> {
+    pub(super) fn new(constraints: Construction<'a, 'c, 'db>) -> Self {
         Self {
-            pairs: TypePairVisitor::new(ConstraintSet::always(constraints)),
+            constraints,
+            pairs: TypePairVisitor::new(ConstraintSet::always(constraints.builder)),
+            disjoint_pairs: PairVisitor::new(ConstraintSet::never(constraints.builder)),
+            signatures: SignatureRelationVisitor::default(),
             typed_dict_unions: RefCell::default(),
         }
     }
 }
 
-/// A [`PairVisitor`] that is used in `is_disjoint_from` methods.
-pub(crate) type IsDisjointVisitor<'db, 'c> = PairVisitor<'db, IsDisjoint, ConstraintSet<'db, 'c>>;
-
 #[derive(Debug)]
-pub(crate) struct IsDisjoint;
-
-impl<'db, 'c> IsDisjointVisitor<'db, 'c> {
-    pub(crate) fn default(constraints: &'c ConstraintSetBuilder<'db>) -> Self {
-        IsDisjointVisitor::new(ConstraintSet::never(constraints))
-    }
-}
+struct IsDisjoint;
 
 #[derive(Clone)]
 pub(super) struct TypeRelationChecker<'a, 'c, 'db> {
@@ -1553,138 +1526,51 @@ pub(super) struct TypeRelationChecker<'a, 'c, 'db> {
     pub(super) provenance: ConstraintProvenance,
     context_tree: Option<ErrorContextTree<'db>>,
     perform_expensive_checks: bool,
-
-    // N.B. these fields are private to reduce the risk of
-    // "double-visiting" a given pair of types. You should
-    // generally only ever call `self.relation_visitor.visit()`
-    // or `self.disjointness_visitor.visit()` from
-    // `check_type_pair`, never from `check_typeddict_pair` or
-    // any other more "low-level" method.
-    relation_visitor: &'a HasRelationToVisitor<'db, 'c>,
-    disjointness_visitor: &'a IsDisjointVisitor<'db, 'c>,
-    pub(super) signature_relation_visitor: &'a SignatureRelationVisitor<'db>,
+    pub(super) visitors: &'a RelationVisitors<'a, 'c, 'db>,
     pub(super) materialization_visitor: &'a ApplyTypeMappingVisitor<'a, 'db>,
 }
 
 impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     /// Create a relation checker that eagerly evaluates type variables.
-    #[expect(clippy::too_many_arguments)]
     pub(super) fn new(
-        env: &'a ProgramEnvironment<'db>,
         relation: TypeRelation,
-        constraints: Construction<'a, 'c, 'db>,
         inferable: TypeVarSet<'db>,
-        relation_visitor: &'a HasRelationToVisitor<'db, 'c>,
-        disjointness_visitor: &'a IsDisjointVisitor<'db, 'c>,
-        signature_relation_visitor: &'a SignatureRelationVisitor<'db>,
+        visitors: &'a RelationVisitors<'a, 'c, 'db>,
         materialization_visitor: &'a ApplyTypeMappingVisitor<'a, 'db>,
     ) -> Self {
         Self {
-            env,
-            constraints,
+            env: materialization_visitor.env,
+            constraints: visitors.constraints,
             inferable,
             relation,
             typevar_evaluation: TypeVarEvaluation::Eager,
-            context_tree: None,
             provenance: ConstraintProvenance::INFERRED,
+            context_tree: None,
             perform_expensive_checks: true,
-            relation_visitor,
-            disjointness_visitor,
-            signature_relation_visitor,
+            visitors,
             materialization_visitor,
         }
     }
 
-    pub(super) fn subtyping(
-        env: &'a ProgramEnvironment<'db>,
-        constraints: Construction<'a, 'c, 'db>,
-        inferable: TypeVarSet<'db>,
-        relation_visitor: &'a HasRelationToVisitor<'db, 'c>,
-        disjointness_visitor: &'a IsDisjointVisitor<'db, 'c>,
-        signature_relation_visitor: &'a SignatureRelationVisitor<'db>,
-        materialization_visitor: &'a ApplyTypeMappingVisitor<'a, 'db>,
-    ) -> Self {
-        Self::new(
-            env,
-            TypeRelation::Subtyping,
-            constraints,
-            inferable,
-            relation_visitor,
-            disjointness_visitor,
-            signature_relation_visitor,
-            materialization_visitor,
-        )
-    }
-
     pub(super) fn constraint_set_assignability(
-        env: &'a ProgramEnvironment<'db>,
-        constraints: Construction<'a, 'c, 'db>,
         inferable: TypeVarSet<'db>,
-        relation_visitor: &'a HasRelationToVisitor<'db, 'c>,
-        disjointness_visitor: &'a IsDisjointVisitor<'db, 'c>,
-        signature_relation_visitor: &'a SignatureRelationVisitor<'db>,
+        visitors: &'a RelationVisitors<'a, 'c, 'db>,
         materialization_visitor: &'a ApplyTypeMappingVisitor<'a, 'db>,
     ) -> Self {
         Self {
             typevar_evaluation: TypeVarEvaluation::Lazy,
             ..Self::new(
-                env,
                 TypeRelation::Assignability,
-                constraints,
                 inferable,
-                relation_visitor,
-                disjointness_visitor,
-                signature_relation_visitor,
+                visitors,
                 materialization_visitor,
             )
         }
     }
 
-    pub(super) fn constraint_set_assignability_with_context(
-        env: &'a ProgramEnvironment<'db>,
-        constraints: Construction<'a, 'c, 'db>,
-        inferable: TypeVarSet<'db>,
-        relation_visitor: &'a HasRelationToVisitor<'db, 'c>,
-        disjointness_visitor: &'a IsDisjointVisitor<'db, 'c>,
-        signature_relation_visitor: &'a SignatureRelationVisitor<'db>,
-        materialization_visitor: &'a ApplyTypeMappingVisitor<'a, 'db>,
-    ) -> Self {
-        Self {
-            context_tree: Some(ErrorContextTree::new(TypeRelation::Assignability)),
-            ..Self::constraint_set_assignability(
-                env,
-                constraints,
-                inferable,
-                relation_visitor,
-                disjointness_visitor,
-                signature_relation_visitor,
-                materialization_visitor,
-            )
-        }
-    }
-
-    pub(super) fn assignability_with_context(
-        env: &'a ProgramEnvironment<'db>,
-        constraints: Construction<'a, 'c, 'db>,
-        relation_visitor: &'a HasRelationToVisitor<'db, 'c>,
-        disjointness_visitor: &'a IsDisjointVisitor<'db, 'c>,
-        signature_relation_visitor: &'a SignatureRelationVisitor<'db>,
-        materialization_visitor: &'a ApplyTypeMappingVisitor<'a, 'db>,
-    ) -> Self {
-        Self {
-            env,
-            constraints,
-            inferable: TypeVarSet::None,
-            relation: TypeRelation::Assignability,
-            typevar_evaluation: TypeVarEvaluation::Eager,
-            context_tree: Some(ErrorContextTree::new(TypeRelation::Assignability)),
-            provenance: ConstraintProvenance::INFERRED,
-            perform_expensive_checks: true,
-            relation_visitor,
-            disjointness_visitor,
-            signature_relation_visitor,
-            materialization_visitor,
-        }
+    pub(super) fn with_error_context(mut self) -> Self {
+        self.context_tree = Some(ErrorContextTree::new(self.relation));
+        self
     }
 
     pub(super) fn with_inferable_typevars(&self, inferable: TypeVarSet<'db>) -> Self {
@@ -1721,18 +1607,17 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         source: ClassType<'db>,
         target: ClassType<'db>,
     ) -> Result<bool, ProjectionError> {
-        let env = self.env;
         let checker = Self {
+            env: self.env,
+            constraints: self.visitors.constraints,
+            inferable: TypeVarSet::None,
+            relation: TypeRelation::Subtyping,
+            typevar_evaluation: TypeVarEvaluation::Eager,
             provenance: self.provenance,
-            ..Self::subtyping(
-                env,
-                self.constraints,
-                TypeVarSet::None,
-                self.relation_visitor,
-                self.disjointness_visitor,
-                self.signature_relation_visitor,
-                self.materialization_visitor,
-            )
+            context_tree: None,
+            perform_expensive_checks: true,
+            visitors: self.visitors,
+            materialization_visitor: self.materialization_visitor,
         };
         checker.try_is_always_satisfied(db, checker.check_class_pair(db, source, target))
     }
@@ -1813,6 +1698,55 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db).is_union(),
                 _ => false,
             })
+    }
+
+    fn check_target_callable(
+        &self,
+        db: &'db dyn Db,
+        source: Type<'db>,
+        target_callable: CallableType<'db>,
+    ) -> ConstraintSet<'db, 'c> {
+        let env = self.env;
+        self.with_recursion_guard(db, source, Type::Callable(target_callable), || {
+            // Bound methods can be assigned to inferred function-like callback types,
+            // but are not nominal subtypes of functions.
+            let target_callable = if self.relation.is_assignability()
+                && matches!(source, Type::BoundMethod(_))
+                && target_callable.is_function_like(db)
+            {
+                target_callable.into_regular(db)
+            } else {
+                target_callable
+            };
+            let Some(callables) = source.try_upcast_to_callable_with_policy(
+                db,
+                env,
+                UpcastPolicy::from(self.relation),
+            ) else {
+                return self.never();
+            };
+
+            let result = self.check_callables_vs_callable(db, &callables, target_callable);
+
+            if let Some(context) = self.report_context()
+                && self.should_provide_callable_upcast_context(source)
+                && result.is_never_satisfied(db, env, self.inferable)
+            {
+                context.push(ErrorContext::InferredCallableType {
+                    source,
+                    callable: callables.to_type(db, env),
+                });
+            }
+
+            result
+        })
+    }
+
+    // Instances of classes that inherit from an explicit `Any` base retain their nominal
+    // identity and precise members, but have the same assignability as `Any`.
+    fn is_assignable_via_any_base(&self, source: Type<'db>) -> bool {
+        self.relation.is_assignability()
+            && matches!(source, Type::NominalInstance(instance) if instance.inherits_from_explicit_any())
     }
 
     fn check_source_typevar_bounds(
@@ -2065,7 +1999,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 // disabled, the pair guard accepts every completed TypedDict result.
                 if cache_source.is_some()
                     && element.is_typed_dict()
-                    && let Some(result) = self.relation_visitor.pairs.completed(&(
+                    && let Some(result) = self.visitors.pairs.completed(&(
                         source,
                         element,
                         self.relation,
@@ -2129,7 +2063,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             });
 
         if let Some(source) = cache_source {
-            self.relation_visitor.typed_dict_unions.borrow_mut().insert(
+            self.visitors.typed_dict_unions.borrow_mut().insert(
                 (source, self.relation, self.typevar_evaluation),
                 (union, self.inferable, result),
             );
@@ -2417,7 +2351,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         work: impl FnOnce() -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c> {
         let collect_context = self.is_context_collection_enabled();
-        self.relation_visitor
+        self.visitors
             .pairs
             .try_visit(
                 db,
@@ -2751,13 +2685,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 })
             }
 
-            // Instances of classes that inherit from an explicit `Any` base retain their nominal
-            // identity and precise members, but have the same assignability as `Any`.
-            (Type::NominalInstance(source), _)
-                if self.relation.is_assignability() && source.inherits_from_explicit_any() =>
-            {
-                self.always()
-            }
+            (source, _) if self.is_assignable_via_any_base(source) => self.always(),
 
             (Type::TypeAlias(source_alias), _) => {
                 self.with_recursion_guard(db, source, target, || {
@@ -2788,7 +2716,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             (Type::TypedDict(source), Type::Union(union))
                 if !self.is_context_collection_enabled()
                     && let Some(&(previous, inferable, result)) = self
-                        .relation_visitor
+                        .visitors
                         .typed_dict_unions
                         .borrow()
                         .get(&(source, self.relation, self.typevar_evaluation))
@@ -3187,11 +3115,17 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 Type::NominalInstance(_) | Type::SubclassOf(_) | Type::Callable(_),
             ) if source.is_object() => self.never(),
 
-            // `object` is not a subtype of a non-universal protocol because some subclasses
-            // might not implement it. For assignability, still inspect its actual members:
-            // `object()` is hashable and commonly used as a sentinel for `Hashable` parameters.
+            // `object` and `NewType`s based on it can hold instances of any class, so they
+            // aren't subtypes of non-universal protocols. For assignability, still inspect
+            // the actual members because `object()` is commonly used as a `Hashable` sentinel.
             (Type::NominalInstance(source), Type::ProtocolInstance(_))
                 if source.is_object() && !self.relation.is_assignability() =>
+            {
+                self.never()
+            }
+            (Type::NewTypeInstance(newtype), Type::ProtocolInstance(_))
+                if !self.relation.is_assignability()
+                    && newtype.concrete_base_type(db).is_object() =>
             {
                 self.never()
             }
@@ -3278,6 +3212,22 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 // All inferable cases should have been handled above
                 assert!(!bound_typevar.is_inferable(db, inferable));
                 self.never()
+            }
+
+            // Check a `NewType` against a protocol using the `NewType` itself as the receiver of its
+            // members, so that a base-type method returning `Self` returns the `NewType` rather
+            // than the concrete base type.
+            (Type::NewTypeInstance(_), Type::ProtocolInstance(target_proto)) => self
+                .with_recursion_guard(db, source, target, || {
+                    self.check_type_satisfies_protocol(db, source, source, target_proto)
+                }),
+
+            // Likewise, upcast the `NewType` itself to bind `Self` in `__call__`, unless its
+            // base already permits assignment regardless of the signature.
+            (Type::NewTypeInstance(newtype), Type::Callable(target_callable))
+                if !self.is_assignable_via_any_base(newtype.concrete_base_type(db)) =>
+            {
+                self.check_target_callable(db, source, target_callable)
             }
 
             // All other `NewType` assignments fall back to the concrete base type.
@@ -3393,39 +3343,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             }
 
             (_, Type::Callable(target_callable)) => {
-                self.with_recursion_guard(db, source, target, || {
-                    // Bound methods can be assigned to inferred function-like callback types,
-                    // but are not nominal subtypes of functions.
-                    let target_callable = if self.relation.is_assignability()
-                        && matches!(source, Type::BoundMethod(_))
-                        && target_callable.is_function_like(db)
-                    {
-                        target_callable.into_regular(db)
-                    } else {
-                        target_callable
-                    };
-                    let Some(callables) = source.try_upcast_to_callable_with_policy(
-                        db,
-                        env,
-                        UpcastPolicy::from(self.relation),
-                    ) else {
-                        return self.never();
-                    };
-
-                    let result = self.check_callables_vs_callable(db, &callables, target_callable);
-
-                    if let Some(context) = self.report_context()
-                        && self.should_provide_callable_upcast_context(source)
-                        && result.is_never_satisfied(db, env, self.inferable)
-                    {
-                        context.push(ErrorContext::InferredCallableType {
-                            source,
-                            callable: callables.to_type(db, env),
-                        });
-                    }
-
-                    result
-                })
+                self.check_target_callable(db, source, target_callable)
             }
 
             // `type[Any]` is assignable to arbitrary protocols as it has arbitrary attributes
@@ -3912,15 +3830,12 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     pub(super) fn as_equivalence_checker(&self) -> EquivalenceChecker<'_, 'c, 'db> {
         EquivalenceChecker {
-            env: self.env,
-            constraints: self.constraints,
+            inferable: TypeVarSet::None,
+            constraints: self.visitors.constraints,
             provenance: self.provenance,
             perform_expensive_checks: self.perform_expensive_checks,
             typevar_evaluation: TypeVarEvaluation::Eager,
-            inferable: TypeVarSet::None,
-            relation_visitor: self.relation_visitor,
-            disjointness_visitor: self.disjointness_visitor,
-            signature_relation_visitor: self.signature_relation_visitor,
+            visitors: self.visitors,
             materialization_visitor: self.materialization_visitor,
         }
     }
@@ -3928,14 +3843,12 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     pub(super) fn as_disjointness_checker(&self) -> DisjointnessChecker<'_, 'c, 'db> {
         DisjointnessChecker {
             env: self.env,
-            constraints: self.constraints,
+            constraints: self.visitors.constraints,
             inferable: self.inferable.explicit_typevars(),
             context_tree: None,
             provenance: self.provenance,
             perform_expensive_checks: self.perform_expensive_checks,
-            relation_visitor: self.relation_visitor,
-            disjointness_visitor: self.disjointness_visitor,
-            signature_relation_visitor: self.signature_relation_visitor,
+            visitors: self.visitors,
             materialization_visitor: self.materialization_visitor,
         }
     }
@@ -3961,21 +3874,11 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
 pub(super) struct EquivalenceChecker<'a, 'c, 'db> {
     inferable: TypeVarSet<'db>,
-    env: &'a ProgramEnvironment<'db>,
     pub(super) constraints: Construction<'a, 'c, 'db>,
     provenance: ConstraintProvenance,
     perform_expensive_checks: bool,
     typevar_evaluation: TypeVarEvaluation,
-
-    // N.B. these fields are private to reduce the risk of
-    // "double-visiting" a given pair of types. You should
-    // generally only ever call `self.relation_visitor.visit()`
-    // or `self.disjointness_visitor.visit()` from
-    // `check_type_pair`, never from `check_typeddict_pair` or
-    // any other more "low-level" method.
-    relation_visitor: &'a HasRelationToVisitor<'db, 'c>,
-    disjointness_visitor: &'a IsDisjointVisitor<'db, 'c>,
-    signature_relation_visitor: &'a SignatureRelationVisitor<'db>,
+    visitors: &'a RelationVisitors<'a, 'c, 'db>,
     materialization_visitor: &'a ApplyTypeMappingVisitor<'a, 'db>,
 }
 
@@ -3985,17 +3888,15 @@ impl<'c, 'db> EquivalenceChecker<'_, 'c, 'db> {
         materialization_visitor: &'a ApplyTypeMappingVisitor<'a, 'db>,
     ) -> TypeRelationChecker<'a, 'c, 'db> {
         TypeRelationChecker {
-            env: self.env,
+            env: materialization_visitor.env,
+            constraints: self.visitors.constraints,
+            inferable: self.inferable,
             relation: TypeRelation::Redundancy { pure: true },
             typevar_evaluation: self.typevar_evaluation,
-            constraints: self.constraints,
-            context_tree: None,
             provenance: self.provenance,
+            context_tree: None,
             perform_expensive_checks: self.perform_expensive_checks,
-            inferable: self.inferable,
-            relation_visitor: self.relation_visitor,
-            disjointness_visitor: self.disjointness_visitor,
-            signature_relation_visitor: self.signature_relation_visitor,
+            visitors: self.visitors,
             materialization_visitor,
         }
     }
@@ -4041,39 +3942,24 @@ pub(super) struct DisjointnessChecker<'a, 'c, 'db> {
     context_tree: Option<ErrorContextTree<'db>>,
     provenance: ConstraintProvenance,
     perform_expensive_checks: bool,
-
-    // N.B. these fields are private to reduce the risk of
-    // "double-visiting" a given pair of types. You should
-    // generally only ever call `self.relation_visitor.visit()`
-    // or `self.disjointness_visitor.visit()` from
-    // `check_type_pair`, never from `check_typeddict_pair` or
-    // any other more "low-level" method.
-    disjointness_visitor: &'a IsDisjointVisitor<'db, 'c>,
-    relation_visitor: &'a HasRelationToVisitor<'db, 'c>,
-    signature_relation_visitor: &'a SignatureRelationVisitor<'db>,
+    visitors: &'a RelationVisitors<'a, 'c, 'db>,
     materialization_visitor: &'a ApplyTypeMappingVisitor<'a, 'db>,
 }
 
 impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
     pub(super) fn new(
-        env: &'a ProgramEnvironment<'db>,
-        constraints: Construction<'a, 'c, 'db>,
         inferable: TypeVarSet<'db>,
-        relation_visitor: &'a HasRelationToVisitor<'db, 'c>,
-        disjointness_visitor: &'a IsDisjointVisitor<'db, 'c>,
-        signature_relation_visitor: &'a SignatureRelationVisitor<'db>,
+        visitors: &'a RelationVisitors<'a, 'c, 'db>,
         materialization_visitor: &'a ApplyTypeMappingVisitor<'a, 'db>,
     ) -> Self {
         Self {
-            env,
-            constraints,
+            env: materialization_visitor.env,
+            constraints: visitors.constraints,
             inferable,
             context_tree: None,
             provenance: ConstraintProvenance::INFERRED,
             perform_expensive_checks: true,
-            disjointness_visitor,
-            relation_visitor,
-            signature_relation_visitor,
+            visitors,
             materialization_visitor,
         }
     }
@@ -4084,16 +3970,14 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
     ) -> TypeRelationChecker<'_, 'c, 'db> {
         TypeRelationChecker {
             env: self.env,
+            constraints: self.visitors.constraints,
+            inferable: self.inferable,
             relation,
             typevar_evaluation: TypeVarEvaluation::Eager,
-            constraints: self.constraints,
-            inferable: self.inferable,
-            context_tree: None,
             provenance: self.provenance,
+            context_tree: None,
             perform_expensive_checks: self.perform_expensive_checks,
-            relation_visitor: self.relation_visitor,
-            disjointness_visitor: self.disjointness_visitor,
-            signature_relation_visitor: self.signature_relation_visitor,
+            visitors: self.visitors,
             materialization_visitor: self.materialization_visitor,
         }
     }
@@ -4126,15 +4010,12 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
 
     fn as_equivalence_checker(&self) -> EquivalenceChecker<'_, 'c, 'db> {
         EquivalenceChecker {
-            env: self.env,
-            constraints: self.constraints,
+            inferable: TypeVarSet::None,
+            constraints: self.visitors.constraints,
             provenance: self.provenance,
             perform_expensive_checks: self.perform_expensive_checks,
             typevar_evaluation: TypeVarEvaluation::Eager,
-            inferable: TypeVarSet::None,
-            relation_visitor: self.relation_visitor,
-            disjointness_visitor: self.disjointness_visitor,
-            signature_relation_visitor: self.signature_relation_visitor,
+            visitors: self.visitors,
             materialization_visitor: self.materialization_visitor,
         }
     }
@@ -4146,7 +4027,9 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
         target: Type<'db>,
         work: impl FnOnce() -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c> {
-        self.disjointness_visitor.visit(db, (source, target), work)
+        self.visitors
+            .disjoint_pairs
+            .visit(db, (source, target), work)
     }
 
     fn any_protocol_members_absent_or_disjoint(
@@ -5329,4 +5212,73 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
             )
         })
     }
+}
+
+/// Union simplification usually asks about both directions of a pair. Share the
+/// operands, but keep the answers lazy and independent, including during cycles.
+#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+struct RedundancyPair<'db> {
+    #[returns(copy)]
+    program: Program<'db>,
+    #[returns(copy)]
+    first: Type<'db>,
+    #[returns(copy)]
+    second: Type<'db>,
+}
+
+#[salsa::tracked]
+impl<'db> RedundancyPair<'db> {
+    #[salsa::tracked(
+        returns(copy),
+        cycle_initial=redundancy_cycle_initial,
+        cycle_fn=redundancy_cycle_recover,
+        heap_size=ruff_memory_usage::heap_size,
+    )]
+    fn first_redundant_with_second(self, db: &'db dyn Db) -> bool {
+        self.check(db, self.first(db), self.second(db))
+    }
+
+    #[salsa::tracked(
+        returns(copy),
+        cycle_initial=redundancy_cycle_initial,
+        cycle_fn=redundancy_cycle_recover,
+        heap_size=ruff_memory_usage::heap_size,
+    )]
+    fn second_redundant_with_first(self, db: &'db dyn Db) -> bool {
+        self.check(db, self.second(db), self.first(db))
+    }
+
+    fn check(self, db: &'db dyn Db, source: Type<'db>, target: Type<'db>) -> bool {
+        source.is_redundant_with_uncached(
+            db,
+            &ProgramEnvironment::from_program(self.program(db)),
+            target,
+        )
+    }
+}
+
+fn redundancy_cycle_initial(
+    _db: &dyn Db,
+    _id: salsa::Id,
+    _previous: Option<&bool>,
+    _pair: RedundancyPair<'_>,
+) -> bool {
+    true
+}
+
+// Comparing inferred signatures can depend on the union being simplified. Preserve
+// failed redundancy checks during a cycle so changes to that union cannot make the
+// comparison alternate between true and false. Keeping an extra alternative is safe.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "Salsa passes the previous value by reference"
+)]
+fn redundancy_cycle_recover(
+    _db: &dyn Db,
+    _cycle: &salsa::Cycle,
+    previous: &bool,
+    current: bool,
+    _pair: RedundancyPair<'_>,
+) -> bool {
+    *previous && current
 }

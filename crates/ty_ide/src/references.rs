@@ -16,7 +16,6 @@ use rayon::prelude::*;
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::find_node::CoveringNode;
-use ruff_python_ast::token::Tokens;
 use ruff_python_ast::{
     self as ast, AnyNodeRef,
     name::Name,
@@ -98,7 +97,7 @@ pub(crate) fn references(
     mode: ReferencesMode,
 ) -> Option<Vec<ReferenceTarget>> {
     let model = SemanticModel::new(db, file);
-    let target_text = goto_target.to_string()?.into_owned();
+    let target_text = goto_target.to_string()?;
 
     let target_definitions = goto_target
         .definitions(&model, mode.to_import_alias_resolution())?
@@ -124,7 +123,8 @@ pub(crate) fn references(
     });
 
     let search = LocalReferenceSearch {
-        target_text,
+        target_text: &target_text,
+        matcher: NameMatcher::new(&target_text),
         target_definitions,
         import_alias_resolution,
         fixture_resolution,
@@ -184,13 +184,12 @@ fn references_for_search(
                 .collect()
         };
         let minimum_job_len = minimum_parallel_job_len(files.len(), MAX_MIN_FILES_PER_PARALLEL_JOB);
-        let matcher = NameMatcher::new(search.target_text.as_str());
         let other_references = files
             .into_par_iter()
             .with_min_len(minimum_job_len)
             .map_with_db(db, |db, other_file| {
                 let source = ruff_db::source::source_text(db, other_file);
-                if !matcher.may_match(&source) {
+                if !search.matcher.may_match(&source) {
                     return Vec::new();
                 }
 
@@ -267,7 +266,6 @@ fn references_for_keyword_arguments_in_file(
 
     let mut finder = KeywordArgumentReferencesFinder(LocalReferencesFinder {
         model: &model,
-        tokens: module.tokens(),
         search,
         references: &mut references,
         mode,
@@ -325,7 +323,6 @@ fn references_for_file(
         search,
         references: &mut references,
         mode,
-        tokens: module.tokens(),
         fixture_match_cache: FxHashMap::default(),
         ancestors: Vec::new(),
     };
@@ -413,7 +410,8 @@ impl<'db> FixtureReferenceTarget<'db> {
         mode: ReferencesMode,
     ) -> Option<Vec<ReferenceTarget>> {
         let search = LocalReferenceSearch {
-            target_text: self.name.to_string(),
+            target_text: &self.name,
+            matcher: NameMatcher::new(&self.name),
             target_definitions: Definitions::new(Vec::new()),
             import_alias_resolution: ImportAliasResolution::PreserveAliases,
             fixture_resolution: Some(self.resolution),
@@ -459,7 +457,8 @@ impl<'db> FixtureReferenceTarget<'db> {
 }
 
 struct LocalReferenceSearch<'db> {
-    target_text: String,
+    target_text: &'db str,
+    matcher: NameMatcher<'db>,
     target_definitions: Definitions<'db>,
     import_alias_resolution: ImportAliasResolution,
     fixture_resolution: Option<FixtureReferenceResolution<'db>>,
@@ -594,7 +593,6 @@ fn collect_fixture_reference_roots<'db>(
 /// AST visitor to find all references to a specific symbol by comparing semantic definitions
 struct LocalReferencesFinder<'a> {
     model: &'a SemanticModel<'a>,
-    tokens: &'a Tokens,
     search: &'a LocalReferenceSearch<'a>,
     references: &'a mut Vec<ReferenceTarget>,
     mode: ReferencesMode,
@@ -680,15 +678,19 @@ impl<'a> SourceOrderVisitor<'a> for LocalReferencesFinder<'a> {
                 // the matching slot string too.
                 self.check_slots_string_literal(string_expr);
 
-                // Highlight the sub-AST of a string annotation
-                if let Some((sub_ast, sub_model)) = self.model.enter_string_annotation(string_expr)
+                // Checking whether a string is an annotation can require inferring its entire
+                // scope. First look for the name in the literal: ty only parses annotations
+                // whose decoded value matches the source between the quotes.
+                if let Some(literal) = string_expr.as_single_part_string()
+                    && self.search.matcher.may_match(literal.as_str())
+                    && let Some((sub_ast, sub_model)) =
+                        self.model.enter_string_annotation(string_expr)
                 {
                     let mut sub_finder = LocalReferencesFinder {
                         model: &sub_model,
                         search: self.search,
                         references: self.references,
                         mode: self.mode,
-                        tokens: sub_ast.tokens(),
                         fixture_match_cache: FxHashMap::default(),
                         ancestors: Vec::new(),
                     };
@@ -768,19 +770,8 @@ impl<'a> LocalReferencesFinder<'a> {
         self.check_covering_node(&covering_node, kind);
     }
 
-    fn goto_target_for_covering_node<'node>(
-        &self,
-        covering_node: &CoveringNode<'node>,
-    ) -> Option<GotoTarget<'node>> {
-        // Use the start of the covering node as the offset. Any offset within
-        // the node is fine here. Offsets matter only for import statements
-        // where the identifier might be a multi-part module name.
-        let offset = covering_node.node().start();
-        GotoTarget::from_covering_node(self.model, covering_node, offset, self.tokens)
-    }
-
     fn check_covering_node(&mut self, covering_node: &CoveringNode<'_>, kind: OccurrenceKind) {
-        let Some(goto_target) = self.goto_target_for_covering_node(covering_node) else {
+        let Some(goto_target) = GotoTarget::from_name(covering_node) else {
             return;
         };
 
@@ -862,7 +853,7 @@ impl<'a> LocalReferencesFinder<'a> {
                 let resolution = fixture_reference_resolution_for_definition(
                     self.model.db(),
                     definition,
-                    &self.search.target_text,
+                    self.search.target_text,
                 );
                 !resolution.roots.is_disjoint(&fixture_resolution.roots)
             })

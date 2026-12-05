@@ -1159,7 +1159,7 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
                     .object_ty
                     .nominal_class(db, env)
                     .and_then(|class| class.static_class_literal(db))
-                    .is_some_and(|(class, _)| class.lacks_instance_storage(db, self.attribute))
+                    .is_some_and(|class| class.lacks_instance_storage(db, self.attribute))
                     && !self
                         .object_ty
                         .class_member(db, env, self.attribute)

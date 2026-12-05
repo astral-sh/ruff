@@ -140,6 +140,11 @@ pub struct NarrowingConstraintsBuilder {
 }
 
 impl NarrowingConstraintsBuilder {
+    /// Whether uncached combinations may lose precision at the arena limit.
+    pub(crate) fn is_saturated(&self) -> bool {
+        self.interiors.len() >= MAX_INTERIOR_NODES
+    }
+
     pub(crate) fn build(self) -> NarrowingConstraints {
         let (used_interiors, used_indices) = self.interiors.into_used_nodes();
         NarrowingConstraints {
@@ -262,7 +267,7 @@ impl NarrowingConstraintsBuilder {
         if let Some(cached) = self.interiors.find(&node) {
             return cached;
         }
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
+        if self.is_saturated() {
             return ALWAYS_TRUE;
         }
 
@@ -295,7 +300,7 @@ impl NarrowingConstraintsBuilder {
         a: ScopedNarrowingConstraint,
         b: ScopedNarrowingConstraint,
     ) -> ScopedNarrowingConstraint {
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
+        if self.is_saturated() {
             return ALWAYS_TRUE;
         }
 
@@ -362,7 +367,7 @@ impl NarrowingConstraintsBuilder {
         a: ScopedNarrowingConstraint,
         b: ScopedNarrowingConstraint,
     ) -> ScopedNarrowingConstraint {
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
+        if self.is_saturated() {
             // A conjunction implies either operand. Keep the more recently interned one
             // so a new check can still narrow a binding after a complex merge.
             return b;

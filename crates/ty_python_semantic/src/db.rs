@@ -37,6 +37,12 @@ pub trait Db: PythonCoreDb {
     fn dyn_clone(&self) -> Box<dyn Db>;
 }
 
+impl Clone for Box<dyn Db> {
+    fn clone(&self) -> Self {
+        self.as_ref().dyn_clone()
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

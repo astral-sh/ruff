@@ -197,6 +197,32 @@ def check(closure: Closure, partial: Partial) -> None:
     assert_type(partial.entries, int | Leaf)
 ```
 
+### Recursive fields with a shared union prefix
+
+Resolving the first eight members leads back to both fields through `Leaf`. Each field retains
+`Leaf` and its own final member.
+
+```py
+from typing import NamedTuple, Union
+
+class Leaf(NamedTuple):
+    value: "Metadata"
+
+class Closure(NamedTuple):
+    entries: Union[int, Leaf, str, bytes, range, bytearray, Exception, memoryview, list[int]]
+
+class Partial(NamedTuple):
+    entries: Union[int, Leaf, str, bytes, range, bytearray, Exception, memoryview, set[int]]
+
+Metadata = Closure | Partial
+
+def check(closure: Closure, partial: Partial) -> None:
+    # revealed: int | Leaf | str | bytes | range | bytearray | Exception | memoryview[int] | list[int]
+    reveal_type(closure.entries)
+    # revealed: int | Leaf | str | bytes | range | bytearray | Exception | memoryview[int] | set[int]
+    reveal_type(partial.entries)
+```
+
 ### Explicit dataclass-transform metaclass
 
 `models.pyi`:
@@ -312,6 +338,21 @@ Keyword = namedtuple(typename="class", field_names="x", rename=True)
 
 # Soft keywords are valid type names.
 match = namedtuple("match", "x")  # ok
+```
+
+Python normalizes the fullwidth identifier `ｃｌａｓｓ` to `class`. Since `namedtuple` rejects `"class"`
+as a type name, ty reports the mismatch without suggesting a replacement.
+
+```py
+ｃｌａｓｓ = namedtuple("Record", [])  # snapshot: mismatched-namedtuple-name
+```
+
+```snapshot
+info[mismatched-namedtuple-name]: The name passed to `namedtuple` must match the variable it is assigned to
+  --> src/mdtest_snippet.py:12:20
+   |
+12 | ｃｌａｓｓ = namedtuple("Record", [])  # snapshot: mismatched-namedtuple-name
+   |                         ^^^^^^^^ Expected "class", got "Record"
 ```
 
 ### Functional syntax with string annotations

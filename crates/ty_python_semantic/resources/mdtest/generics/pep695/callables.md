@@ -1348,7 +1348,7 @@ def wrap_sum[T](fn: Callable[[T], int]) -> Callable[[T], int]:
 stage: Callable[[list[int]], int] = wrap_sum(sum)  # ok
 ```
 
-## Inference from a bounded callable type variable
+## Inferring a callback's return type
 
 The upper bound of a bounded type variable is used to infer the signature of a callable type:
 
@@ -1401,6 +1401,23 @@ class ClassClone:
 def _[F: ClassClone](callback: F) -> F:
     reveal_type(apply(callback))  # revealed: F@_
     return apply(callback)
+```
+
+When a `NewType` wraps `Clone`, a generic callback protocol also preserves the receiver type:
+
+```py
+from typing import NewType, Protocol
+
+NewClone = NewType("NewClone", Clone)
+
+class Callback[T](Protocol):
+    def __call__(self, value: int) -> T: ...
+
+def invoke[T](callback: Callback[T]) -> T:
+    return callback(1)
+
+def _(clone: NewClone):
+    reveal_type(invoke(clone))  # revealed: NewClone
 ```
 
 ## Explicit receivers in callable bounds

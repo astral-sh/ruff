@@ -389,6 +389,25 @@ def restored_branches(value: int | None) -> None:
         reveal_type(value)  # revealed: int | None
 ```
 
+The handler can see values from either branch. Both calls in the `else` branch see `None`, but only
+the second can raise after we bind `late`.
+
+```py
+def repeated_in_branch(value: int | None) -> None:
+    try:
+        if value is not None:
+            value = 1
+            may_raise()
+        else:
+            may_raise()
+            late = 2
+            may_raise()
+    except:
+        reveal_type(value)  # revealed: None | Literal[1]
+        # error: [possibly-unresolved-reference]
+        reveal_type(late)  # revealed: Literal[2]
+```
+
 Match guards also distinguish successful and failed branches without introducing a new binding:
 
 ```py
