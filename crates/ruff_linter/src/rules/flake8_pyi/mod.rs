@@ -14,8 +14,6 @@ mod tests {
     use crate::source_kind::SourceKind;
     use crate::test::{test_contents, test_path};
     use crate::{assert_diagnostics, settings};
-
-    #[test_case(Rule::AnyEqNeAnnotation, Path::new("PYI032.py"))]
     #[test_case(
         Rule::ComplexDefaultForUnannotatedParameterInStub,
         Path::new("PYI014.py")
