@@ -3327,6 +3327,23 @@ fn benchmark_repeated_statement_calls(criterion: &mut Criterion) {
     }
 }
 
+/// Each write adds a member and can raise. Copying the entire place table at
+/// each exception checkpoint would retain a quadratic number of entries.
+fn benchmark_distinct_writes_in_try(criterion: &mut Criterion) {
+    let mut code = String::from(
+        "def convert(row: dict[str, str]) -> dict[str, int] | None:\n    out: dict[str, int] = {}\n    try:\n",
+    );
+    for index in 0..1_600 {
+        writeln!(
+            &mut code,
+            "        out['field_{index}'] = int(row['field_{index}'])"
+        )
+        .ok();
+    }
+    code.push_str("    except ValueError:\n        return None\n    return out\n");
+    benchmark_micro_case(criterion, "ty_micro[distinct_writes_in_try]", &code);
+}
+
 /// Each call adds a reachability constraint for the next statement. Passing an extra argument
 /// forces a diagnostic at every call, so scanning all ranges for each diagnostic is quadratic.
 fn benchmark_diagnostic_range_reachability(criterion: &mut Criterion) {
@@ -3683,6 +3700,7 @@ criterion_group!(
     benchmark_nested_mapping_pattern_exhaustiveness,
     benchmark_typeis_narrowing,
     benchmark_repeated_statement_calls,
+    benchmark_distinct_writes_in_try,
     benchmark_diagnostic_range_reachability,
     benchmark_repeated_suppressing_context_managers,
     benchmark_repeated_narrowed_assignments,
