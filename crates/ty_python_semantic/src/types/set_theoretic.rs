@@ -52,9 +52,19 @@ struct OrderedUnionInput<'db> {
 
 impl<'db> OrderedUnionInput<'db> {
     fn normalize(self, db: &'db dyn Db) -> Type<'db> {
-        // A provisional redundancy check can drop a union member on one iteration and retain it
-        // on the next. Build the union in the caller when normalization participates in a cycle.
-        self.try_normalize(db).unwrap_or_else(|| self.build(db))
+        self.normalize_with_metaclass_recovery(db, false)
+    }
+
+    fn normalize_with_metaclass_recovery(
+        self,
+        db: &'db dyn Db,
+        recover_metaclasses: bool,
+    ) -> Type<'db> {
+        // Ordinary annotations can share the cached result with inferred unions. A provisional
+        // redundancy check can drop a member on one iteration and retain it on the next, so
+        // rebuild in the caller during a cycle. Only then can a metaclass need recovery.
+        self.try_normalize(db)
+            .unwrap_or_else(|| self.build(db, recover_metaclasses))
     }
 
     #[expect(
@@ -64,15 +74,17 @@ impl<'db> OrderedUnionInput<'db> {
     fn try_normalize(self, db: &'db dyn Db) -> Option<Type<'db>> {
         #[salsa::tracked(returns(copy), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn normalized<'db>(db: &'db dyn Db, input: OrderedUnionInput<'db>) -> Option<Type<'db>> {
-            Some(input.build(db))
+            Some(input.build(db, false))
         }
 
         normalized(db, self)
     }
 
-    fn build(self, db: &'db dyn Db) -> Type<'db> {
+    fn build(self, db: &'db dyn Db, recover_metaclasses: bool) -> Type<'db> {
         let env = ProgramEnvironment::from_program(self.program(db));
-        let mut builder = UnionBuilder::new(db, &env).unpack_aliases(self.unpack_aliases(db));
+        let mut builder = UnionBuilder::new(db, &env)
+            .unpack_aliases(self.unpack_aliases(db))
+            .recover_metaclasses(recover_metaclasses);
         let mut elements = self.elements(db);
         if elements.len() > WIDE_UNION && !self.recursively_defined(db).is_yes() {
             // A chain of dictionary merges often adds just one new member at each step.
@@ -230,6 +242,32 @@ impl<'db> UnionType<'db> {
         union_from_two_elements(db, TypePair::new(db, env.program(db), a, b))
     }
 
+    /// In an annotation, `type[object]` covers `type[C]` even while the metaclass of
+    /// `C` is unresolved. Apply this rule before another arm can absorb `type[object]`.
+    pub(super) fn from_two_elements_in_annotation(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        left: Type<'db>,
+        right: Type<'db>,
+    ) -> Type<'db> {
+        OrderedUnionInput::new(
+            db,
+            env.program(db),
+            [left, right].as_slice(),
+            false,
+            RecursivelyDefined::No,
+        )
+        .normalize_with_metaclass_recovery(db, true)
+    }
+
+    pub(super) fn from_elements_in_annotation(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        elements: impl Iterator<Item = Type<'db>>,
+    ) -> Type<'db> {
+        Self::normalize_leave_aliases(db, env, elements, RecursivelyDefined::No, true)
+    }
+
     /// Normalize a pair without unpacking aliases. Repeated annotations often share the
     /// same operand types even when their enclosing function signatures differ.
     pub(crate) fn from_two_elements_leave_aliases(
@@ -263,6 +301,7 @@ impl<'db> UnionType<'db> {
             env,
             elements.into_iter().map(Into::into),
             RecursivelyDefined::No,
+            false,
         )
     }
 
@@ -271,6 +310,7 @@ impl<'db> UnionType<'db> {
         env: &ProgramEnvironment<'db>,
         elements: impl Iterator<Item = Type<'db>>,
         recursively_defined: RecursivelyDefined,
+        recover_metaclasses: bool,
     ) -> Type<'db> {
         let mut elements = elements.peekable();
         let (min, max) = elements.size_hint();
@@ -288,9 +328,11 @@ impl<'db> UnionType<'db> {
                 false,
                 recursively_defined,
             )
-            .normalize(db);
+            .normalize_with_metaclass_recovery(db, recover_metaclasses);
         }
-        let mut builder = UnionBuilder::new(db, env).unpack_aliases(false);
+        let mut builder = UnionBuilder::new(db, env)
+            .unpack_aliases(false)
+            .recover_metaclasses(recover_metaclasses);
         for element in elements {
             builder.add_in_place(element);
         }
@@ -329,21 +371,38 @@ impl<'db> UnionType<'db> {
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         // Relation checks expand the same target union for many different source types.
-        self.cached_expand_aliases(db, env.program(db))
+        self.cached_expand_aliases(db, env.program(db), false)
+    }
+
+    /// Expanding aliases in `type[T]` can expose a `type[C] | type[object]` union.
+    /// Simplify it before distributing the outer `type[...]` over the alternatives.
+    pub(super) fn expand_aliases_in_annotation(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Type<'db> {
+        self.cached_expand_aliases(db, env.program(db), true)
     }
 
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, id, _, _, _| Type::divergent(id),
-        cycle_fn=|db, cycle, previous: &Type<'db>, result: Type<'db>, _, program| {
+        cycle_initial=|_, id, _, _, _, _| Type::divergent(id),
+        cycle_fn=|db, cycle, previous: &Type<'db>, result: Type<'db>, _, program, _| {
             result.cycle_normalized(db, &ProgramEnvironment::from_program(program), *previous, cycle)
         },
         heap_size=ruff_memory_usage::heap_size
     )]
-    fn cached_expand_aliases(self, db: &'db dyn Db, program: Program<'db>) -> Type<'db> {
+    fn cached_expand_aliases(
+        self,
+        db: &'db dyn Db,
+        program: Program<'db>,
+        recover_metaclasses: bool,
+    ) -> Type<'db> {
         let env = &ProgramEnvironment::from_program(program);
         // Expose both alias forms without expanding aliases inside containers during reduction.
-        let mut builder = UnionBuilder::new(db, env).unpack_aliases(false);
+        let mut builder = UnionBuilder::new(db, env)
+            .unpack_aliases(false)
+            .recover_metaclasses(recover_metaclasses);
         self.for_each_expanded_element(db, |ty| builder.add_in_place(ty));
         builder.build()
     }
@@ -488,7 +547,13 @@ impl<'db> UnionType<'db> {
     ) -> Type<'db> {
         let map = |ty: &Type<'db>| ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor);
         if !type_mapping.can_preserve_set_structure() {
-            return self.map_leave_aliases(db, visitor.env, map);
+            // A type argument can supply the `type[object]` arm of a union annotation.
+            let recover_metaclasses = matches!(
+                type_mapping,
+                TypeMapping::ApplySpecialization(_)
+                    | TypeMapping::ApplySpecializationWithMaterialization { .. }
+            );
+            return self.map_leave_aliases_impl(db, visitor.env, recover_metaclasses, map);
         }
         let (mapped, expanded) = visitor.track_alias_expansion(|| {
             self.map_changed_elements(db, map)
@@ -499,7 +564,7 @@ impl<'db> UnionType<'db> {
         };
         let recursive = self.recursively_defined(db);
         if expanded {
-            Self::normalize_leave_aliases(db, visitor.env, mapped.into_iter(), recursive)
+            Self::normalize_leave_aliases(db, visitor.env, mapped.into_iter(), recursive, false)
         } else {
             Type::Union(Self::new(db, mapped, recursive))
         }
@@ -526,10 +591,26 @@ impl<'db> UnionType<'db> {
         env: &ProgramEnvironment<'db>,
         transform_fn: impl FnMut(&Type<'db>) -> Type<'db>,
     ) -> Type<'db> {
+        self.map_leave_aliases_impl(db, env, false, transform_fn)
+    }
+
+    fn map_leave_aliases_impl(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        recover_metaclasses: bool,
+        transform_fn: impl FnMut(&Type<'db>) -> Type<'db>,
+    ) -> Type<'db> {
         let Some(mapped) = self.map_changed_elements(db, transform_fn) else {
             return Type::Union(self);
         };
-        Self::normalize_leave_aliases(db, env, mapped, self.recursively_defined(db))
+        Self::normalize_leave_aliases(
+            db,
+            env,
+            mapped,
+            self.recursively_defined(db),
+            recover_metaclasses,
+        )
     }
 
     /// Return the mapped elements only if at least one element changed.

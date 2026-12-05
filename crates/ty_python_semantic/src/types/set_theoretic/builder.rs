@@ -772,6 +772,7 @@ pub(crate) struct UnionBuilder<'db> {
     db: &'db dyn Db,
     env: ProgramEnvironment<'db>,
     unpack_aliases: bool,
+    recover_metaclasses: bool,
     /// This is enabled when joining types in a `cycle_recovery` function. Because recovery cannot
     /// introduce a new cycle, relation-based union simplifications are skipped in this mode.
     cycle_recovery: bool,
@@ -849,9 +850,30 @@ impl<'db> UnionBuilder<'db> {
             elements: vec![],
             checks: None,
             unpack_aliases: true,
+            recover_metaclasses: false,
             cycle_recovery: false,
             recursively_defined: RecursivelyDefined::No,
         }
+    }
+
+    pub(super) fn recover_metaclasses(mut self, recover: bool) -> Self {
+        self.recover_metaclasses = recover;
+        self
+    }
+
+    fn is_redundant(&self, ty: Type<'db>, other: Type<'db>) -> bool {
+        // In an annotation, `type[object]` covers `type[C]` even while we are inferring
+        // the metaclass of `C`. Only use that bound when comparing the two arms directly.
+        // A protocol can absorb `type` without covering the unresolved class object.
+        // In an inferred union of values, keep the class until we know its metaclass.
+        ty.is_redundant_with(self.db, &self.env, other)
+            || (self.recover_metaclasses
+                && other.is_instance_of(self.db, KnownClass::Type)
+                && matches!(
+                    ty,
+                    Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)
+                )
+                && ty.to_meta_type(self.db, &self.env).is_divergent_metaclass())
     }
 
     pub(crate) fn unpack_aliases(mut self, val: bool) -> Self {
@@ -1678,11 +1700,11 @@ impl<'db> UnionBuilder<'db> {
                     self.add_in_place_impl(ty, seen_aliases);
                     return;
                 }
-                if ty.is_redundant_with(db, &self.env, element_type) {
+                if self.is_redundant(ty, element_type) {
                     return;
                 }
 
-                if element_type.is_redundant_with(db, &self.env, ty) {
+                if self.is_redundant(element_type, ty) {
                     reductions.to_remove.push(i);
                     continue;
                 }
