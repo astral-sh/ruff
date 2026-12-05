@@ -11801,14 +11801,7 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
             }
             Type::TypedDict(typed_dict) => typed_dict.variance_of(db, env, typevar),
             // unions are covariant in their disjuncts
-            Type::Union(union_type) => VarianceTerm::union(
-                db,
-                typevar,
-                union_type
-                    .elements(db)
-                    .iter()
-                    .map(|ty| ty.variance_of(db, env, typevar)),
-            ),
+            Type::Union(union_type) => union_type.variance_of(db, env, typevar),
 
             // Products are covariant in their conjuncts. For negative
             // conjuncts, they're contravariant. To see this, suppose we have
