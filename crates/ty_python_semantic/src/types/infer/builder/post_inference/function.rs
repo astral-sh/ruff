@@ -16,7 +16,7 @@ use crate::{
         member::class_member,
         signatures::ReturnCallableTypeVarScope,
         typevar::TypeVarInstance,
-        variance::{MemberVariance, VarianceInferable},
+        variance::{MemberVariance, VarianceInferable, VarianceTerm},
         visitor::find_over_type,
     },
 };
@@ -182,6 +182,19 @@ fn exclude_from_variance<'db>(db: &'db dyn Db, function: FunctionType<'db>) -> b
     })
 }
 
+/// A method returning `Node[T_co]` remains valid if an imported `Node[T]`
+/// starts returning its previously unused `T`. Returning `None` for both
+/// cases lets Salsa reuse the importing scope's diagnostics across the edit.
+#[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
+fn incompatible_method_variance<'db>(
+    db: &'db dyn Db,
+    equation: VarianceTerm<'db>,
+    declared: TypeVarVariance,
+) -> Option<TypeVarVariance> {
+    let required = equation.evaluate(db);
+    (declared.join(required) != declared).then_some(required)
+}
+
 fn check_method_typevar_variance<'db>(
     context: &InferContext<'db, '_>,
     generic_context: GenericContext<'db>,
@@ -213,12 +226,12 @@ fn check_method_typevar_variance<'db>(
         if declared_variance == TypeVarVariance::Invariant {
             continue;
         }
-        let required_variance = member
-            .variance_of(db, env, typevar.identity(db))
-            .evaluate(db);
-        if declared_variance.join(required_variance) == declared_variance
-            || !reported.insert((function.definition(db), typevar.identity(db)))
-        {
+        let equation = member.variance_of(db, env, typevar.identity(db));
+        let Some(required_variance) = incompatible_method_variance(db, equation, declared_variance)
+        else {
+            continue;
+        };
+        if !reported.insert((function.definition(db), typevar.identity(db))) {
             continue;
         }
         let node = last_definition.node(db, context.file(), context.module());
@@ -241,8 +254,7 @@ fn check_method_typevar_variance<'db>(
                         annotation.range(),
                         parameter_type
                             .with_polarity(TypeVarVariance::Contravariant)
-                            .variance_of(db, env, typevar.identity(db))
-                            .evaluate(db),
+                            .variance_of(db, env, typevar.identity(db)),
                     ))
                 });
                 let returns = node.returns.iter().map(|annotation| {
@@ -250,12 +262,11 @@ fn check_method_typevar_variance<'db>(
                         annotation.range(),
                         signature
                             .return_ty
-                            .variance_of(db, env, typevar.identity(db))
-                            .evaluate(db),
+                            .variance_of(db, env, typevar.identity(db)),
                     )
                 });
-                parameters.chain(returns).find_map(|(range, variance)| {
-                    (declared_variance.join(variance) != declared_variance).then_some(range)
+                parameters.chain(returns).find_map(|(range, equation)| {
+                    incompatible_method_variance(db, equation, declared_variance).map(|_| range)
                 })
             })
             .unwrap_or_else(|| node.name.range());

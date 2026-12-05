@@ -1807,6 +1807,42 @@ fn inserting_a_binding_before_a_function_preserves_importer_inference() -> anyho
 }
 
 #[test]
+fn compatible_variance_change_preserves_importer_inference() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY312)
+        .build()?;
+    let node = |result| format!("class Node[T]:\n    def get(self) -> {result}: ...\n");
+    db.write_file("/src/api.pyi", node("int"))?;
+    db.write_dedented(
+        "/src/main.pyi",
+        r#"
+        from typing import Generic, TypeVar
+        from api import Node
+
+        T_co = TypeVar("T_co", covariant=True)
+        class Reader(Generic[T_co]):
+            def read(self) -> Node[T_co]: ...
+        "#,
+    )?;
+    assert_file_diagnostics(&db, "/src/main.pyi", &[]);
+
+    // Returning T makes Node covariant, which is still compatible with Reader.
+    db.write_file("/src/api.pyi", node("T"))?;
+    db.clear_salsa_events();
+    assert_file_diagnostics(&db, "/src/main.pyi", &[]);
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, "infer_scope_types_impl", None, &events);
+
+    db.write_file("/src/api.pyi", node("list[T]"))?;
+    assert_file_diagnostics(
+        &db,
+        "/src/main.pyi",
+        &["Variance of type variable `T_co` is incompatible with method `read`"],
+    );
+    Ok(())
+}
+
+#[test]
 fn overload_signatures_track_imported_annotations() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_dedented(
