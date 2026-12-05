@@ -2,7 +2,7 @@
 
 import sys
 from _queue import Empty as Empty, SimpleQueue as SimpleQueue
-from _typeshed import SupportsRichComparisonT
+from _typeshed import FloatInt, SupportsRichComparisonT
 from threading import Condition, Lock
 from types import GenericAlias
 from typing import Any, Generic, TypeVar
@@ -61,7 +61,7 @@ class Queue(Generic[_T]):
         qsize() can be used.
         """
 
-    def get(self, block: bool = True, timeout: float | None = None) -> _T:
+    def get(self, block: bool = True, timeout: FloatInt | None = None) -> _T:
         """Remove and return an item from the queue.
 
         If optional args 'block' is true and 'timeout' is None (the default),
@@ -98,7 +98,7 @@ class Queue(Generic[_T]):
             """
 
     def _get(self) -> _T: ...
-    def put(self, item: _T, block: bool = True, timeout: float | None = None) -> None:
+    def put(self, item: _T, block: bool = True, timeout: FloatInt | None = None) -> None:
         """Put an item into the queue.
 
         If optional args 'block' is true and 'timeout' is None (the default),

@@ -105,7 +105,7 @@ A single exception is defined: StatisticsError is a subclass of ValueError.
 """
 
 import sys
-from _typeshed import SupportsRichComparisonT
+from _typeshed import FloatInt, SupportsRichComparisonT
 from collections.abc import Callable, Hashable, Iterable, Sequence, Sized
 from decimal import Decimal
 from fractions import Fraction
@@ -139,14 +139,14 @@ if sys.version_info >= (3, 13):
     __all__ += ["kde", "kde_random"]
 
 # Most functions in this module accept homogeneous collections of one of these types
-_Number: TypeAlias = float | Decimal | Fraction
-_NumberT = TypeVar("_NumberT", float, Decimal, Fraction)
+_Number: TypeAlias = float | int | Decimal | Fraction
+_NumberT = TypeVar("_NumberT", float, int, Decimal, Fraction)
 
 # Used in mode, multimode
 _HashableT = TypeVar("_HashableT", bound=Hashable)
 
 # Used in NormalDist.samples and kde_random
-_Seed: TypeAlias = int | float | str | bytes | bytearray  # noqa: Y041
+_Seed: TypeAlias = float | int | str | bytes | bytearray
 
 # Used in linear_regression
 _T_co = TypeVar("_T_co", covariant=True)
@@ -324,7 +324,7 @@ if sys.version_info >= (3, 11):
         """
 
 else:
-    def median_grouped(data: Iterable[_NumberT], interval: _NumberT | float = 1) -> _NumberT | float:
+    def median_grouped(data: Iterable[_NumberT], interval: _NumberT | FloatInt = 1) -> _NumberT | float:
         """Return the 50th percentile (median) of grouped continuous data.
 
         >>> median_grouped([1, 2, 2, 3, 4, 4, 4, 4, 4, 5])
@@ -507,7 +507,7 @@ class NormalDist:
     """Normal distribution of a random variable"""
 
     __slots__ = {"_mu": "Arithmetic mean of a normal distribution", "_sigma": "Standard deviation of a normal distribution"}
-    def __init__(self, mu: float = 0.0, sigma: float = 1.0) -> None:
+    def __init__(self, mu: FloatInt = 0.0, sigma: FloatInt = 1.0) -> None:
         """NormalDist where mu is the mean and sigma is the standard deviation."""
 
     @property
@@ -541,13 +541,13 @@ class NormalDist:
     def samples(self, n: SupportsIndex, *, seed: _Seed | None = None) -> list[float]:
         """Generate *n* samples for a given mean and standard deviation."""
 
-    def pdf(self, x: float) -> float:
+    def pdf(self, x: FloatInt) -> float:
         """Probability density function.  P(x <= X < x+dx) / dx"""
 
-    def cdf(self, x: float) -> float:
+    def cdf(self, x: FloatInt) -> float:
         """Cumulative distribution function.  P(X <= x)"""
 
-    def inv_cdf(self, p: float) -> float:
+    def inv_cdf(self, p: FloatInt) -> float:
         """Inverse cumulative distribution function.  x : P(X <= x) = p
 
         Finds the value of the random variable such that the probability of
@@ -581,7 +581,7 @@ class NormalDist:
         separate the normal distribution in to 100 equal sized groups.
         """
 
-    def zscore(self, x: float) -> float:
+    def zscore(self, x: FloatInt) -> float:
         """Compute the Standard Score.  (x - mean) / stdev
 
         Describes *x* in terms of the number of standard deviations
@@ -591,7 +591,7 @@ class NormalDist:
     def __eq__(x1, x2: object) -> bool:
         """Two NormalDist objects are equal if their mu and sigma are both equal."""
 
-    def __add__(x1, x2: float | NormalDist) -> NormalDist:
+    def __add__(x1, x2: FloatInt | NormalDist) -> NormalDist:
         """Add a constant or another NormalDist instance.
 
         If *other* is a constant, translate mu by the constant,
@@ -602,7 +602,7 @@ class NormalDist:
         independent or if they are jointly normally distributed.
         """
 
-    def __sub__(x1, x2: float | NormalDist) -> NormalDist:
+    def __sub__(x1, x2: FloatInt | NormalDist) -> NormalDist:
         """Subtract a constant or another NormalDist instance.
 
         If *other* is a constant, translate by the constant mu,
@@ -613,14 +613,14 @@ class NormalDist:
         independent or if they are jointly normally distributed.
         """
 
-    def __mul__(x1, x2: float) -> NormalDist:
+    def __mul__(x1, x2: FloatInt) -> NormalDist:
         """Multiply both mu and sigma by a constant.
 
         Used for rescaling, perhaps to change measurement units.
         Sigma is scaled with the absolute value of the constant.
         """
 
-    def __truediv__(x1, x2: float) -> NormalDist:
+    def __truediv__(x1, x2: FloatInt) -> NormalDist:
         """Divide both mu and sigma by a constant.
 
         Used for rescaling, perhaps to change measurement units.
@@ -634,7 +634,7 @@ class NormalDist:
         """Negates mu while keeping sigma the same."""
 
     __radd__ = __add__
-    def __rsub__(x1, x2: float | NormalDist) -> NormalDist:
+    def __rsub__(x1, x2: FloatInt | NormalDist) -> NormalDist:
         """Subtract a NormalDist from a constant or another NormalDist."""
 
     __rmul__ = __mul__
@@ -707,8 +707,8 @@ def covariance(x: Sequence[_Number], y: Sequence[_Number], /) -> float:
 class LinearRegression(NamedTuple):
     """LinearRegression(slope, intercept)"""
 
-    slope: float
-    intercept: float
+    slope: FloatInt
+    intercept: FloatInt
 
 if sys.version_info >= (3, 11):
     def linear_regression(
@@ -795,7 +795,9 @@ if sys.version_info >= (3, 13):
         "triweight",
         "cosine",
     ]
-    def kde(data: Sequence[float], h: float, kernel: _Kernel = "normal", *, cumulative: bool = False) -> Callable[[float], float]:
+    def kde(
+        data: Sequence[FloatInt], h: FloatInt, kernel: _Kernel = "normal", *, cumulative: bool = False
+    ) -> Callable[[float], float]:
         """Kernel Density Estimation:  Create a continuous probability density
         function or cumulative distribution function from discrete samples.
 
@@ -896,7 +898,7 @@ if sys.version_info >= (3, 13):
         """
 
     def kde_random(
-        data: Sequence[float], h: float, kernel: _Kernel = "normal", *, seed: _Seed | None = None
+        data: Sequence[FloatInt], h: FloatInt, kernel: _Kernel = "normal", *, seed: _Seed | None = None
     ) -> Callable[[], float]:
         """Return a function that makes a random selection from the estimated
         probability density function created by kde(data, h, kernel).
