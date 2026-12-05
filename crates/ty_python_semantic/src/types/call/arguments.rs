@@ -13,7 +13,7 @@ use crate::FxIndexMap;
 use crate::ProgramEnvironment;
 use crate::subscript::PyIndex;
 use crate::types::tuple::{TupleLength, TupleSpec};
-use crate::types::type_expansion::expand_elements;
+use crate::types::type_expansion::{expand_elements, expand_typevar_bounds};
 use crate::types::typed_dict::{
     TypedDictOpenness, UnpackedTypedDictKey, extract_unpacked_typed_dict_from_value_type,
 };
@@ -891,6 +891,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
             db,
             env,
             types: OnceCell::new(),
+            typevar_bounds: OnceCell::new(),
         }
     }
 
@@ -962,6 +963,7 @@ pub(super) struct CallArgumentExpansions<'s, 'a, 'db> {
     db: &'db dyn Db,
     env: &'s ProgramEnvironment<'db>,
     types: OnceCell<Box<[OnceCell<ArgumentExpansion<'a, 'db>>]>>,
+    typevar_bounds: OnceCell<Option<Vec<ArgumentExpansion<'a, 'db>>>>,
 }
 
 impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
@@ -994,10 +996,71 @@ impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
         })
     }
 
+    fn expand_argument_bounds(&self, index: usize) -> ArgumentExpansion<'a, 'db> {
+        let argument = &self.arguments.items[index];
+        argument.ordinary_types()?;
+        let alternatives = self
+            .argument_alternatives(index)
+            .unwrap_or_else(|| std::slice::from_ref(argument));
+        let mut expanded = None;
+        for (i, alternative) in alternatives.iter().enumerate() {
+            if let Some(bounds) =
+                expand_typevar_bounds(self.db, self.env, alternative.source_type()?)
+            {
+                let expanded = expanded.get_or_insert_with(|| alternatives[..i].to_vec());
+                if expanded.len() + bounds.len() + (alternatives.len() - i - 1)
+                    > MAX_TOTAL_EXPANSION
+                {
+                    return None;
+                }
+                expanded.extend(
+                    bounds
+                        .into_iter()
+                        .map(|ty| CallArgument::new(argument.kind(), Some(ty))),
+                );
+            } else if let Some(expanded) = expanded.as_mut() {
+                expanded.push(alternative.clone());
+            }
+        }
+        expanded
+    }
+
+    fn typevar_bounds(&self) -> Option<&[ArgumentExpansion<'a, 'db>]> {
+        self.typevar_bounds
+            .get_or_init(|| {
+                let mut result = None;
+                for index in 0..self.arguments.len() {
+                    if let Some(expanded) = self.expand_argument_bounds(index) {
+                        let result = result.get_or_insert_with(|| vec![None; self.arguments.len()]);
+                        result[index] = Some(expanded);
+                    }
+                }
+                result
+            })
+            .as_deref()
+    }
+
+    pub(super) fn can_expand_bounds(&self, index: usize) -> bool {
+        self.typevar_bounds()
+            .is_some_and(|bounds| bounds[index].is_some())
+    }
+
     /// Iterates over argument lists with successively more argument types expanded.
     ///
     /// See [argument type expansion](https://typing.python.org/en/latest/spec/overload.html#argument-type-expansion).
     pub(super) fn iter(&self) -> impl Iterator<Item = Expansion<'a, 'db>> + '_ {
+        // Split bounds only after standard expansion fails. For instance, a
+        // generic overload accepting T can infer list[T] from a T | None argument.
+        let with_bounds = std::iter::once_with(|| self.typevar_bounds())
+            .flatten()
+            .flat_map(|bounds| self.iter_with(Some(bounds)));
+        self.iter_with(None).chain(with_bounds)
+    }
+
+    fn iter_with<'s>(
+        &'s self,
+        bounds: Option<&'s [ArgumentExpansion<'a, 'db>]>,
+    ) -> impl Iterator<Item = Expansion<'a, 'db>> + 's {
         /// Represents the state of the expansion process.
         enum State<'a, 'db> {
             LimitReached(usize),
@@ -1045,7 +1108,10 @@ impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
                 // Find the next type that can be expanded.
                 let expanded_types = loop {
                     self.arguments.get(index)?;
-                    if let Some(expanded_types) = self.argument_alternatives(index) {
+                    if let Some(expanded_types) = bounds
+                        .and_then(|bounds| bounds[index].as_deref())
+                        .or_else(|| self.argument_alternatives(index))
+                    {
                         break expanded_types;
                     }
                     index += 1;
