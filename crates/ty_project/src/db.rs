@@ -966,7 +966,6 @@ mod tests {
     use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
     use ruff_python_trivia::textwrap::dedent;
-    use salsa::plumbing::current_revision;
     use ty_module_resolver::list_modules;
     use ty_python_semantic::Db as _;
 
@@ -1021,14 +1020,14 @@ mod tests {
         let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/project"));
         let mut db = ProjectDatabase::fallible(metadata, system)?;
         db.project().files(&db);
-        let revision = current_revision(&db);
+        let revision = db.current_revision();
 
         fs.write_file_all("/project/unrelated.log", "after")?;
         db.apply_changes(&[ChangeEvent::file_content_changed(SystemPathBuf::from(
             "/project/unrelated.log",
         ))]);
 
-        assert_eq!(current_revision(&db), revision);
+        assert_eq!(db.current_revision(), revision);
 
         Ok(())
     }
