@@ -249,7 +249,14 @@ impl<T> OptionConstraintsExtension<T> for Option<T> {
 }
 
 /// What a caller needs from a conjunction. Inference needs the full set of
-/// constraints. A universal check can stop at the first counterexample.
+/// constraints. When checking whether subtyping always holds, we can stop
+/// at the first counterexample.
+///
+/// TODO: We are considering constructing constraint set BDDs on demand
+/// during sat-checking and solving, rather than eagerly as part of
+/// operators like `ConstraintSet::and`. Each operator could retain thunks
+/// for its operands, allowing the solver to decide which ones it needs to
+/// evaluate. If we do this, we should be able to remove this trait.
 pub(super) trait ConstraintGoal<'db, 'c> {
     /// Why this query can stop before it has a complete constraint set.
     type Break;
@@ -282,13 +289,13 @@ impl<'db, 'c> ConstraintGoal<'db, 'c> for CollectConstraints {
 /// Only the outermost conjunction in [`ConstraintSetBuilder::is_always`] can
 /// use this goal. A nested comparison may contribute to an alternative or
 /// supply bounds for inference.
-pub(super) struct CheckUniversal<'c, 'db>(&'c ConstraintSetBuilder<'db>);
+pub(super) struct CheckAlwaysSatisfied<'c, 'db>(&'c ConstraintSetBuilder<'db>);
 
 /// One required term fails for some specialization. Other specializations
 /// may still satisfy it, so we must never cache this as a constraint set.
 pub(super) struct Counterexample;
 
-impl<'db, 'c> ConstraintGoal<'db, 'c> for CheckUniversal<'c, 'db> {
+impl<'db, 'c> ConstraintGoal<'db, 'c> for CheckAlwaysSatisfied<'c, 'db> {
     type Break = Counterexample;
 
     fn when_all<T>(
@@ -1604,11 +1611,11 @@ impl<'db> ConstraintSetBuilder<'db> {
         env: &ProgramEnvironment<'db>,
         check: impl for<'c> FnOnce(
             &'c Self,
-            CheckUniversal<'c, 'db>,
+            CheckAlwaysSatisfied<'c, 'db>,
         ) -> Result<ConstraintSet<'db, 'c>, Counterexample>,
     ) -> bool {
         let builder = Self::new();
-        check(&builder, CheckUniversal(&builder))
+        check(&builder, CheckAlwaysSatisfied(&builder))
             .is_ok_and(|constraints| constraints.is_always_satisfied_in_isolation(db, env))
     }
 
@@ -7265,7 +7272,7 @@ class E: ...
     }
 
     #[test]
-    fn universal_conjunction_stops_building_after_a_counterexample() {
+    fn checking_always_satisfied_stops_building_after_a_counterexample() {
         let db = &setup_db();
         let env = db.program_environment();
         let t = create_typevar(db, "T");

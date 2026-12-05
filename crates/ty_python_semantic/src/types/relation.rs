@@ -657,31 +657,17 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
     ) -> bool {
-        self.satisfies_relation(db, env, target, TypeRelation::Assignability)
-    }
-
-    /// Check a universal relation in an isolated builder. No caller can reuse partial
-    /// constraints after we find a counterexample.
-    fn satisfies_relation(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        target: Type<'db>,
-        relation: TypeRelation,
-    ) -> bool {
-        ConstraintSetBuilder::is_always(db, env, |constraints, goal| {
-            self.query_relation(
-                db,
-                env,
-                target,
-                constraints.unlimited(),
-                TypeVarSet::All,
-                relation,
-                TypeVarEvaluation::Lazy,
-                ConstraintProvenance::INFERRED,
-                goal,
-            )
-        })
+        // For assignability, a later bound like `T ≤ object` can prove that an earlier
+        // gradual bound like `T ≤ Any` holds. Collect both before looking for a counterexample.
+        let constraints = ConstraintSetBuilder::new();
+        self.when_constraint_set_assignable_to(
+            db,
+            env,
+            target,
+            constraints.unlimited(),
+            TypeVarSet::All,
+        )
+        .is_always_satisfied_in_isolation(db, env)
     }
 
     /// Return true if this type is a subtype of `target` for every specialization of the type
@@ -695,9 +681,19 @@ impl<'db> Type<'db> {
         #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| false, heap_size=ruff_memory_usage::heap_size)]
         fn is_constraint_set_subtype_of_impl<'db>(db: &'db dyn Db, types: TypePair<'db>) -> bool {
             let env = ProgramEnvironment::from_program(types.program(db));
-            types
-                .first(db)
-                .satisfies_relation(db, &env, types.second(db), TypeRelation::Subtyping)
+            ConstraintSetBuilder::is_always(db, &env, |constraints, goal| {
+                types.first(db).query_relation(
+                    db,
+                    &env,
+                    types.second(db),
+                    constraints.unlimited(),
+                    TypeVarSet::All,
+                    TypeRelation::Subtyping,
+                    TypeVarEvaluation::Lazy,
+                    ConstraintProvenance::INFERRED,
+                    goal,
+                )
+            })
         }
 
         is_constraint_set_subtype_of_impl(db, TypePair::new(db, env.program(db), self, target))
@@ -2622,6 +2618,10 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         result
     }
 
+    // TODO: If we construct constraint set BDDs on demand (see `ConstraintGoal`),
+    // the relation checker should no longer need to know how the caller intends
+    // to use the resulting constraints. We should be able to remove the goal
+    // parameter and the distinction between complete and aborted comparisons.
     fn check_type_pair_with_goal<G: ConstraintGoal<'db, 'c>>(
         &self,
         db: &'db dyn Db,

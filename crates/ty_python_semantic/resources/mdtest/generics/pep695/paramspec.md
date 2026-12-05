@@ -3712,8 +3712,8 @@ class Box[C]:
 
 ## Inferring a shared `ParamSpec` from overloaded methods
 
-Matching the first overload does not guarantee that the other overloads accept the same arguments.
-In the second comparison, the methods have no shared leading overload.
+The methods in each pair accept some of the same calls, but we currently fail to infer a shared `P`
+for `choose` in either argument order.
 
 `overloaded.pyi`:
 
@@ -3750,8 +3750,13 @@ class Scope[T]:
 from overloaded import Scope, choose
 
 def f[T](s: Scope[T]):
+    # Both first overloads accept `int`. Only `left` accepts every `A`, and only
+    # `right` is guaranteed to accept `str`.
     choose(s.left, s.right)  # error: [invalid-argument-type]
     choose(s.right, s.left)  # error: [invalid-argument-type]
+
+    # The first overloads differ, but both methods accept `A` in a later overload.
+    # `other` rejects `int`, and `left` need not accept `bytes`.
     choose(s.left, s.other)  # error: [invalid-argument-type]
     choose(s.other, s.left)  # error: [invalid-argument-type]
 ```

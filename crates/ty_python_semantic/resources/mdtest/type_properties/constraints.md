@@ -1142,6 +1142,30 @@ def f[T]():
     static_assert(c1 == c2)
 ```
 
+### Union bounds with an alias of `object`
+
+Every specialization of `T` is a subtype of both `Top` and `object`, whichever union member we check
+first.
+
+```py
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet
+
+type Top = object
+
+def check[T, U]() -> None:
+    expected = ConstraintSet.upper_bound(U, tuple[Top, object])
+    forward = ConstraintSet.upper_bound(U, tuple[T, int] | tuple[int, T])
+    reverse = ConstraintSet.upper_bound(U, tuple[int, T] | tuple[T, int])
+
+    # TODO(#31237): no error
+    # error: [static-assert-error]
+    static_assert(forward.satisfies(expected))
+    # TODO(#31237): no error
+    # error: [static-assert-error]
+    static_assert(reverse.satisfies(expected))
+```
+
 ### Implication with gradual bounds
 
 A constraint implies another when every specialization allowed by the first also satisfies the
@@ -1207,6 +1231,37 @@ def _[T]():
     alternatives = is_constraint_set_assignable_to(Any, T) | ConstraintSet.lower_bound(object, T)
     constraints = alternatives & ConstraintSet.upper_bound(T, int)
     static_assert(constraints.solutions_for(T, inferable=tuple[T]) is not None)
+```
+
+### Gradual upper bounds for unions and overloaded callables
+
+Both members of the union are assignable to `tuple[Any, object]` for every specialization of `T`.
+The first member places `T` in the `Any` position and the second places it in the `object` position.
+
+```pyi
+from collections.abc import Callable
+from typing import Any, overload
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet, RegularCallableTypeOf
+
+def check_union[T, U]() -> None:
+    actual = ConstraintSet.equality(U, tuple[T, int] | tuple[int, T])
+    expected = ConstraintSet.upper_bound(U, tuple[Any, object])
+    static_assert(actual.satisfies(expected))
+```
+
+The callable accepts both `int` and `str` arguments. Its return type `T` is assignable to both
+overloads' return types, `Any` and `object`.
+
+```pyi
+@overload
+def callback(x: int, /) -> Any: ...
+@overload
+def callback(x: str, /) -> object: ...
+def check_overloads[T, F]() -> None:
+    actual = ConstraintSet.equality(F, Callable[[object], T])
+    expected = ConstraintSet.upper_bound(F, RegularCallableTypeOf[callback])
+    static_assert(actual.satisfies(expected))
 ```
 
 ### Constraints on the same typevar
@@ -2490,7 +2545,7 @@ def missing_bounds[**P]() -> None:
     reveal_type(ConstraintSet.range(Callable[..., None], P, Callable[[int], None]).with_detailed_display())
 ```
 
-## Universal relation between generic callable bounds
+## Implication between generic callable bounds
 
 A generic callable can choose a specialization for each candidate in the upper bound. For
 `with_int`, choosing `T = int` satisfies the second callable. The return of `with_str` always
