@@ -2648,7 +2648,12 @@ fn normalize_exclusions<'db>(
             normalized == prefix,
         )
     } else {
-        if positive.is_empty() && are_unrelated_instances(db, negative) {
+        // Smaller groups already have a tracked comparison for every pair.
+        // Walking their MROs again can be expensive for deep class hierarchies.
+        if positive.is_empty()
+            && negative.len() > NegativeIntersectionElements::MIN_SHARED_LEN
+            && are_unrelated_instances(db, negative)
+        {
             return Some(input);
         }
         (None, 0, true)
