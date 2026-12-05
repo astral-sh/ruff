@@ -798,3 +798,46 @@ note: This is an unsafe fix and may change runtime behavior
 ```
 
 <!-- fmt:on -->
+
+## Membership in a continued expression
+
+The fix replaces the continued membership expression and removes comments inside its one-item
+container.
+
+<!-- fmt:off -->
+
+```py
+foo = lorem() \
+    .ipsum() \
+    .dolor(lambda sit: sit in (  # snapshot: single-item-membership-test
+        # Foo1
+        # Foo2
+        amet,
+    ))
+```
+
+```snapshot
+error[FURB171]: Membership test against single-item container
+ --> src/mdtest_snippet.py:3:24
+  |
+3 |       .dolor(lambda sit: sit in (  # snapshot: single-item-membership-test
+  |  ________________________^
+4 | |         # Foo1
+5 | |         # Foo2
+6 | |         amet,
+7 | |     ))
+  | |_____^
+help: Convert to equality test
+  |
+2 |     .ipsum() \
+  -     .dolor(lambda sit: sit in (  # snapshot: single-item-membership-test
+  -         # Foo1
+  -         # Foo2
+  -         amet,
+  -     ))
+3 +     .dolor(lambda sit: sit == amet)
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
