@@ -840,13 +840,25 @@ impl<'db> GenericContext<'db> {
             }
 
             fn visit_type_alias_type(&self, db: &'db dyn Db, type_alias: TypeAliasType<'db>) {
-                // The default implementation would do this for us if we returned `true` from
-                // `should_visit_lazy_type_attributes`. However, this is the _only_ lazy type
-                // attribute that we want to recurse into, so we do it by hand.
+                let ty = Type::TypeAlias(type_alias);
+                let identity = ty.to_type_identity(db);
                 self.active_aliases.visit(
-                    &Type::TypeAlias(type_alias).to_type_identity(db),
+                    &identity,
                     || (),
-                    || self.visit_type(db, type_alias.value_type(db)),
+                    || {
+                        // A growing alias can first expose a parameter on a later expansion.
+                        // Query its free variables before the recursive arguments grow. In the
+                        // return annotation we need the enclosing callable of each occurrence.
+                        if !self.in_return_type
+                            && matches!(identity, TypeIdentity::GrowingTypeAlias(_))
+                        {
+                            let (variables, _) = ty.free_typevars(db, self.env);
+                            for variable in variables.iter(db) {
+                                self.visit_bound_type_var_type(db, variable);
+                            }
+                        }
+                        self.visit_type(db, type_alias.value_type(db));
+                    },
                 );
             }
 
