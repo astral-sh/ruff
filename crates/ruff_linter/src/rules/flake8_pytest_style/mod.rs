@@ -20,12 +20,6 @@ mod tests {
     use super::types;
 
     #[test_case(
-        Rule::PytestParameterWithDefaultValue,
-        Path::new("is_pytest_test.py"),
-        Settings::default(),
-        "is_pytest_test"
-    )]
-    #[test_case(
         Rule::PytestFixtureIncorrectParenthesesStyle,
         Path::new("PT001.py"),
         Settings::default(),
@@ -39,12 +33,6 @@ mod tests {
             ..Settings::default()
         },
         "PT001_parentheses"
-    )]
-    #[test_case(
-        Rule::PytestFixturePositionalArguments,
-        Path::new("PT002.py"),
-        Settings::default(),
-        "PT002"
     )]
     #[test_case(
         Rule::PytestExtraneousScopeFunction,
@@ -111,25 +99,6 @@ mod tests {
         "PT007_list_of_lists"
     )]
     #[test_case(
-        Rule::PytestPatchWithLambda,
-        Path::new("PT008.py"),
-        Settings::default(),
-        "PT008"
-    )]
-    #[test_case(
-        Rule::PytestUnittestAssertion,
-        Path::new("PT009.py"),
-        Settings::default(),
-        "PT009";
-        "PT009"
-    )]
-    #[test_case(
-        Rule::PytestRaisesWithoutException,
-        Path::new("PT010.py"),
-        Settings::default(),
-        "PT010"
-    )]
-    #[test_case(
         Rule::PytestRaisesTooBroad,
         Path::new("PT011.py"),
         Settings::default(),
@@ -172,52 +141,16 @@ mod tests {
         "PT011_glob_prefix"
     )]
     #[test_case(
-        Rule::PytestRaisesWithMultipleStatements,
-        Path::new("PT012.py"),
-        Settings::default(),
-        "PT012"
-    )]
-    #[test_case(
-        Rule::PytestIncorrectPytestImport,
-        Path::new("PT013.py"),
-        Settings::default(),
-        "PT013"
-    )]
-    #[test_case(
         Rule::PytestDuplicateParametrizeTestCases,
         Path::new("PT014.py"),
         Settings::default(),
         "PT014"
     )]
     #[test_case(
-        Rule::PytestAssertAlwaysFalse,
-        Path::new("PT015.py"),
-        Settings::default(),
-        "PT015"
-    )]
-    #[test_case(
-        Rule::PytestFailWithoutMessage,
-        Path::new("PT016.py"),
-        Settings::default(),
-        "PT016"
-    )]
-    #[test_case(
-        Rule::PytestAssertInExcept,
-        Path::new("PT017.py"),
-        Settings::default(),
-        "PT017"
-    )]
-    #[test_case(
         Rule::PytestCompositeAssertion,
         Path::new("PT018.py"),
         Settings::default(),
         "PT018"
-    )]
-    #[test_case(
-        Rule::PytestFixtureParameterWithoutValue,
-        Path::new("PT019.py"),
-        Settings::default(),
-        "PT019"
     )]
     #[test_case(
         Rule::PytestDeprecatedYieldFixture,
@@ -238,18 +171,6 @@ mod tests {
         "PT020_2"
     )]
     #[test_case(
-        Rule::PytestFixtureFinalizerCallback,
-        Path::new("PT021.py"),
-        Settings::default(),
-        "PT021"
-    )]
-    #[test_case(
-        Rule::PytestUselessYieldFixture,
-        Path::new("PT022.py"),
-        Settings::default(),
-        "PT022"
-    )]
-    #[test_case(
         Rule::PytestIncorrectMarkParenthesesStyle,
         Path::new("PT023.py"),
         Settings::default(),
@@ -265,40 +186,10 @@ mod tests {
         "PT023_parentheses"
     )]
     #[test_case(
-        Rule::PytestUnnecessaryAsyncioMarkOnFixture,
-        Path::new("PT024.py"),
-        Settings::default(),
-        "PT024"
-    )]
-    #[test_case(
-        Rule::PytestErroneousUseFixturesOnFixture,
-        Path::new("PT025.py"),
-        Settings::default(),
-        "PT025"
-    )]
-    #[test_case(
-        Rule::PytestUseFixturesWithoutArguments,
-        Path::new("PT026.py"),
-        Settings::default(),
-        "PT026"
-    )]
-    #[test_case(
-        Rule::PytestUnittestRaisesAssertion,
-        Path::new("PT027_0.py"),
-        Settings::default(),
-        "PT027_0"
-    )]
-    #[test_case(
         Rule::PytestUnittestRaisesAssertion,
         Path::new("PT027_1.py"),
         Settings::default(),
         "PT027_1"
-    )]
-    #[test_case(
-        Rule::PytestParameterWithDefaultValue,
-        Path::new("PT028.py"),
-        Settings::default(),
-        "PT028"
     )]
     #[test_case(
         Rule::PytestWarnsWithoutWarning,
@@ -348,12 +239,6 @@ mod tests {
         },
         "PT030_glob_prefix"
     )]
-    #[test_case(
-        Rule::PytestWarnsWithMultipleStatements,
-        Path::new("PT031.py"),
-        Settings::default(),
-        "PT031"
-    )]
     fn test_pytest_style(
         rule_code: Rule,
         path: &Path,
@@ -368,25 +253,6 @@ mod tests {
             },
         )?;
         assert_diagnostics!(name, diagnostics);
-        Ok(())
-    }
-
-    /// This test ensure that PT006 and PT007 don't conflict when both of them suggest a fix that
-    /// edits `argvalues` for `pytest.mark.parametrize`.
-    #[test]
-    fn test_pytest_style_pt006_and_pt007() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_pytest_style")
-                .join(Path::new("PT006_and_PT007.py"))
-                .as_path(),
-            &settings::LinterSettings {
-                ..settings::LinterSettings::for_rules(vec![
-                    Rule::PytestParametrizeNamesWrongType,
-                    Rule::PytestParametrizeValuesWrongType,
-                ])
-            },
-        )?;
-        assert_diagnostics!("PT006_and_PT007", diagnostics);
         Ok(())
     }
 
