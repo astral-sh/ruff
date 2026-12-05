@@ -480,6 +480,34 @@ def call_never_returns() -> None:
         reveal_type(state)  # revealed: Literal[0]
 ```
 
+The handler can still see `"second"` if the second call raises before we overwrite `stage`. An
+exception from `stop()` exposes the write of `1` to the handler. The write of `2` is unreachable,
+and only the branch that writes `3` can finish normally.
+
+```py
+def writes_between_calls(row: dict[str, int], flag: bool) -> None:
+    stage = "first"
+    row["value"] = 0
+    try:
+        may_raise()
+        stage = "second"
+        may_raise()
+        stage = "write"
+        if flag:
+            row["value"] = 1
+            stop()
+            row["value"] = 2
+            may_raise()
+        else:
+            row["value"] = 3
+            may_raise()
+    except Exception:
+        reveal_type(stage)  # revealed: Literal["first", "second", "write"]
+        reveal_type(row["value"])  # revealed: Literal[0, 1, 3]
+    else:
+        reveal_type(row["value"])  # revealed: Literal[3]
+```
+
 The second lookup can fail with either branch's assignments in place. Later failures can expose both
 a simultaneous update and a subsequent change to just one variable.
 
