@@ -37,13 +37,11 @@ mod tests {
     #[test_case(Rule::PossiblyMissingFStringPrefix, Path::new("RUF027_1.py"))]
     #[test_case(Rule::PossiblyMissingFStringPrefix, Path::new("RUF027_2.py"))]
     #[test_case(Rule::UnusedAsync, Path::new("RUF029.py"))]
-    #[test_case(Rule::AssertWithPrintMessage, Path::new("RUF030.py"))]
     #[test_case(Rule::IncorrectlyParenthesizedTupleInSubscript, Path::new("RUF031.py"))]
     #[test_case(Rule::NoneNotAtEndOfUnion, Path::new("RUF036.pyi"))]
     #[test_case(Rule::RedundantBoolLiteral, Path::new("RUF038.py"))]
     #[test_case(Rule::RedundantBoolLiteral, Path::new("RUF038.pyi"))]
     #[test_case(Rule::UnnecessaryNestedLiteral, Path::new("RUF041.pyi"))]
-    #[test_case(Rule::PytestRaisesAmbiguousPattern, Path::new("RUF043.py"))]
     #[test_case(Rule::UnnecessaryCastToInt, Path::new("RUF046_CR.py"))]
     #[test_case(Rule::UnnecessaryCastToInt, Path::new("RUF046_LF.py"))]
     #[test_case(Rule::NeedlessElse, Path::new("RUF047_if.py"))]
@@ -638,9 +636,6 @@ mod tests {
 
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008.py"))]
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008_attrs.py"))]
-    #[test_case(Rule::UnrawRePattern, Path::new("RUF039.py"))]
-    #[test_case(Rule::UnrawRePattern, Path::new("RUF039_concat.py"))]
-    #[test_case(Rule::UnnecessaryRegularExpression, Path::new("RUF055_0.py"))]
     #[test_case(Rule::IndentedFormFeed, Path::new("RUF054.py"))]
     #[test_case(Rule::UselessFinally, Path::new("RUF072.py"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {

@@ -26,10 +26,8 @@ mod tests {
     // E741 is disapplied for `.pyi` files (see #13119 for rationale);
     // this fixture tests that we emit no errors there
     #[test_case(Rule::AmbiguousVariableName, Path::new("E741.pyi"))]
-    #[test_case(Rule::LambdaAssignment, Path::new("E731.py"))]
     #[test_case(Rule::BlankLineWithWhitespace, Path::new("W29.py"))]
     #[test_case(Rule::BlankLineWithWhitespace, Path::new("W293.py"))]
-    #[test_case(Rule::InvalidEscapeSequence, Path::new("W605_0.py"))]
     #[test_case(Rule::InvalidEscapeSequence, Path::new("W605_1.py"))]
     #[test_case(Rule::LineTooLong, Path::new("E501.py"))]
     #[test_case(Rule::LineTooLong, Path::new("E501_4.py"))]
@@ -48,7 +46,6 @@ mod tests {
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_1.py"))]
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_2.py"))]
     #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_3.py"))]
-    #[test_case(Rule::NotIsTest, Path::new("E714.py"))]
     #[test_case(Rule::TabIndentation, Path::new("W19.py"))]
     #[test_case(Rule::TrailingWhitespace, Path::new("W29.py"))]
     #[test_case(Rule::TrailingWhitespace, Path::new("W291.py"))]

@@ -327,3 +327,33 @@ note: This is an unsafe fix and may change runtime behavior
 ```
 
 <!-- fmt:on -->
+
+## Nested escaped forward references
+
+Quoting a nested type expression handles escaped quotes inside its forward references.
+
+<!-- fmt:off -->
+
+```py
+def f():
+    from typing import cast, Annotated, Literal
+
+    # snapshot: cast-with-unquoted-type
+    cast(list[Annotated["list['Literal[\"A\"]']", "Foo"]], ['A'])
+```
+
+```snapshot
+error[TC006]: Add quotes to type expression in `typing.cast()`
+ --> src/mdtest_snippet.py:5:10
+  |
+5 |     cast(list[Annotated["list['Literal[\"A\"]']", "Foo"]], ['A'])
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Add quotes
+  |
+4 |     # snapshot: cast-with-unquoted-type
+  -     cast(list[Annotated["list['Literal[\"A\"]']", "Foo"]], ['A'])
+5 +     cast("list[Annotated[list[Literal['A']], 'Foo']]", ['A'])
+  |
+```
+
+<!-- fmt:on -->

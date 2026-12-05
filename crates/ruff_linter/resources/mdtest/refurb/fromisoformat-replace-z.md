@@ -310,3 +310,35 @@ datetime.fromisoformat(date[:-1] * "-00"'00')
 datetime.fromisoformat(date[-1:] + "+00")
 datetime.fromisoformat(date[-1::1] + "+00")
 ```
+
+## Escapes in adjacent offset literals
+
+Adjacent escaped literals are decoded to the same zero UTC offset.
+
+<!-- fmt:off -->
+
+```py
+from datetime import datetime
+
+date = ""
+
+# snapshot: fromisoformat-replace-z
+datetime.fromisoformat(date.rstrip("Z") + "+\x30\60" '\u0030\N{DIGIT ZERO}')
+```
+
+```snapshot
+error[FURB162]: Unnecessary timezone replacement with zero offset
+ --> src/mdtest_snippet.py:6:24
+  |
+6 | datetime.fromisoformat(date.rstrip("Z") + "+\x30\60" '\u0030\N{DIGIT ZERO}')
+  |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove `.replace()` call
+  |
+5 | # snapshot: fromisoformat-replace-z
+  - datetime.fromisoformat(date.rstrip("Z") + "+\x30\60" '\u0030\N{DIGIT ZERO}')
+6 + datetime.fromisoformat(date)
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->

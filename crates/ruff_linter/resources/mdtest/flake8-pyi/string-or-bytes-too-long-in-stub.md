@@ -208,3 +208,65 @@ __all__ = [
     "aaaaaaaaaabbbbbbbbbbccccccccccddddddddddeeeeeeeeeef",
 ]
 ```
+
+## Escaped literal lengths
+
+The limit counts decoded characters and bytes rather than the number of characters used to spell an escape. Values at 50 are accepted; values at 51 are replaced with `...`.
+
+```pyi
+def f3(
+    x: str = "50 character stringgggggggggggggggggggggggggggggg\U0001f600",  # OK
+) -> None: ...
+def f7(
+    x: bytes = b"50 character byte stringggggggggggggggggggggggggg\xff",  # OK
+) -> None: ...
+```
+
+```pyi
+def f4(
+    # snapshot: string-or-bytes-too-long-in-stub
+    x: str = "51 character stringggggggggggggggggggggggggggggggg\U0001f600",  # Error: PYI053
+) -> None: ...
+```
+
+```snapshot
+error[PYI053]: String and bytes literals longer than 50 characters are not permitted
+ --> src/mdtest_snippet.pyi:9:14
+  |
+9 |     x: str = "51 character stringggggggggggggggggggggggggggggggg\U0001f600",  # Error: PYI053
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `...`
+   |
+8  |     # snapshot: string-or-bytes-too-long-in-stub
+   -     x: str = "51 character stringggggggggggggggggggggggggggggggg\U0001f600",  # Error: PYI053
+9  +     x: str = ...,  # Error: PYI053
+10 | ) -> None: ...
+   |
+```
+
+```pyi
+def f8(
+    # snapshot: string-or-bytes-too-long-in-stub
+    x: bytes = b"51 character byte stringgggggggggggggggggggggggggg\xff",  # Error: PYI053
+) -> None: ...
+```
+
+```snapshot
+error[PYI053]: String and bytes literals longer than 50 characters are not permitted
+  --> src/mdtest_snippet.pyi:13:16
+   |
+13 |     x: bytes = b"51 character byte stringgggggggggggggggggggggggggg\xff",  # Error: PYI053
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `...`
+   |
+12 |     # snapshot: string-or-bytes-too-long-in-stub
+   -     x: bytes = b"51 character byte stringgggggggggggggggggggggggggg\xff",  # Error: PYI053
+13 +     x: bytes = ...,  # Error: PYI053
+14 | ) -> None: ...
+   |
+```
+
+```pyi
+# error: 14 [string-or-bytes-too-long-in-stub]
+qux: bytes = b"51 character byte stringggggggggggggggggggggggggggg\xff"  # Error: PYI053
+```

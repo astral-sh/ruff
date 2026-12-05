@@ -215,3 +215,30 @@ def func():
         print("yes")
 
 ```
+
+## Unrelated escaped regular expressions
+
+Merging adjacent `startswith` calls preserves an unrelated regular-expression argument verbatim ([#9663](https://github.com/astral-sh/ruff/issues/9663)).
+
+```py
+def func():
+    # snapshot: multiple-starts-ends-with
+    if x.startswith("a") or x.startswith("b") or re.match(r"a\.b", x):
+        print("yes")
+```
+
+```snapshot
+error[PIE810]: Call `startswith` once with a `tuple`
+ --> src/mdtest_snippet.py:3:8
+  |
+3 |     if x.startswith("a") or x.startswith("b") or re.match(r"a\.b", x):
+  |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Merge into a single `startswith` call
+  |
+2 |     # snapshot: multiple-starts-ends-with
+  -     if x.startswith("a") or x.startswith("b") or re.match(r"a\.b", x):
+3 +     if x.startswith(("a", "b")) or re.match(r"a\.b", x):
+4 |         print("yes")
+  |
+note: This is an unsafe fix and may change runtime behavior
+```

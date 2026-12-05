@@ -52,7 +52,6 @@ mod tests {
         Path::new("sections.py")
     )]
     #[test_case(Rule::BlankLineAfterFunctionDocstring, Path::new("D.py"))]
-    #[test_case(Rule::UnnecessaryMultilineDocstring, Path::new("D200.py"))]
     #[test_case(Rule::BlankLineBeforeClassDocstring, Path::new("D.py"))]
     #[test_case(Rule::BlankLineBeforeFunctionDocstring, Path::new("D.py"))]
     #[test_case(
@@ -120,10 +119,8 @@ mod tests {
     #[test_case(Rule::OverloadWithDocstring, Path::new("D.py"))]
     #[test_case(Rule::OverloadWithDocstring, Path::new("D418.pyi"))]
     #[test_case(Rule::EscapeSequenceInDocstring, Path::new("D.py"))]
-    #[test_case(Rule::EscapeSequenceInDocstring, Path::new("D301.py"))]
     #[test_case(Rule::PropertyDocstringStartsWithVerb, Path::new("D421.py"))]
     #[test_case(Rule::UnconventionalDocstringQuotes, Path::new("D.py"))]
-    #[test_case(Rule::UnconventionalDocstringQuotes, Path::new("D300.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(

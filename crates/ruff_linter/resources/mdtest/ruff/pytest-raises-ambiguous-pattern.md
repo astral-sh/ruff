@@ -243,3 +243,78 @@ def test_accepted_patterns():
     with pytest.raises(OctalEscape, match="\\042"):
         ...
 ```
+
+## Escaped paths and metasequences
+
+Ruff reports ambiguous regular-expression metacharacters or metasequences in ordinary strings,
+including escaped Windows paths.
+
+```py
+import pytest
+
+
+def test_foo():
+
+    with pytest.raises(
+        ManuallyEscapedWindowsPathToDotFile,
+        # snapshot: pytest-raises-ambiguous-pattern
+        match="C:\\\\Users\\\\Foo\\\\.config",
+    ):
+        ...
+    # snapshot: pytest-raises-ambiguous-pattern
+    with pytest.raises(EscapedFollowedByUnescaped, match="foo\\.*bar"):
+        ...
+
+    ## Metasequences inside the pattern
+
+    # error: [pytest-raises-ambiguous-pattern]
+    with pytest.raises(StartOfInput, match="foo\\Abar"):
+        ...
+    # error: [pytest-raises-ambiguous-pattern]
+    with pytest.raises(WordBoundary, match="foo\\bbar"):
+        ...
+    # error: [pytest-raises-ambiguous-pattern]
+    with pytest.raises(NonWordBoundary, match="foo\\Bbar"):
+        ...
+    # error: [pytest-raises-ambiguous-pattern]
+    with pytest.raises(Digit, match="foo\\dbar"):
+        ...
+    # error: [pytest-raises-ambiguous-pattern]
+    with pytest.raises(NonDigit, match="foo\\Dbar"):
+        ...
+    # error: [pytest-raises-ambiguous-pattern]
+    with pytest.raises(Whitespace, match="foo\\sbar"):
+        ...
+    # error: [pytest-raises-ambiguous-pattern]
+    with pytest.raises(NonWhitespace, match="foo\\Sbar"):
+        ...
+    # error: [pytest-raises-ambiguous-pattern]
+    with pytest.raises(WordCharacter, match="foo\\wbar"):
+        ...
+    # error: [pytest-raises-ambiguous-pattern]
+    with pytest.raises(NonWordCharacter, match="foo\\Wbar"):
+        ...
+    # error: [pytest-raises-ambiguous-pattern]
+    with pytest.raises(EndOfInput, match="foo\\zbar"):
+        ...
+    # error: [pytest-raises-ambiguous-pattern]
+    with pytest.raises(EndOfInputZ, match="foo\\Zbar"):
+        ...
+```
+
+```snapshot
+error[RUF043]: Pattern passed to `match=` contains metacharacters but is neither escaped nor raw
+ --> src/mdtest_snippet.py:9:15
+  |
+9 |         match="C:\\\\Users\\\\Foo\\\\.config",
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Use a raw string or `re.escape()` to make the intention explicit
+
+
+error[RUF043]: Pattern passed to `match=` contains metacharacters but is neither escaped nor raw
+  --> src/mdtest_snippet.py:13:58
+   |
+13 |     with pytest.raises(EscapedFollowedByUnescaped, match="foo\\.*bar"):
+   |                                                          ^^^^^^^^^^^^
+help: Use a raw string or `re.escape()` to make the intention explicit
+```

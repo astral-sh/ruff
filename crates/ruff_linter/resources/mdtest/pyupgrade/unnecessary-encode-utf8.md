@@ -1004,3 +1004,95 @@ help: Rewrite as bytes literal
 <!-- fmt:on -->
 
 <!-- markdownlint-enable MD010 -->
+
+## Escapes in encoded literals
+
+Converting a string literal to bytes preserves its original escape spelling.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: unnecessary-encode-utf8
+'\x20\\'.encode()
+# snapshot: unnecessary-encode-utf8
+'\0\b0'.encode()
+# snapshot: unnecessary-encode-utf8
+'\01\fc'.encode()
+# snapshot: unnecessary-encode-utf8
+'\143\\'.encode()
+
+# snapshot: unnecessary-encode-utf8
+'\"'.encode()
+```
+
+```snapshot
+error[UP012]: Unnecessary call to `encode` as UTF-8
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | '\x20\\'.encode()
+  | ^^^^^^^^^^^^^^^^^
+help: Rewrite as bytes literal
+  |
+1 | # snapshot: unnecessary-encode-utf8
+  - '\x20\\'.encode()
+2 + b'\x20\\'
+3 | # snapshot: unnecessary-encode-utf8
+  |
+
+
+error[UP012]: Unnecessary call to `encode` as UTF-8
+ --> src/mdtest_snippet.py:4:1
+  |
+4 | '\0\b0'.encode()
+  | ^^^^^^^^^^^^^^^^
+help: Rewrite as bytes literal
+  |
+3 | # snapshot: unnecessary-encode-utf8
+  - '\0\b0'.encode()
+4 + b'\0\b0'
+5 | # snapshot: unnecessary-encode-utf8
+  |
+
+
+error[UP012]: Unnecessary call to `encode` as UTF-8
+ --> src/mdtest_snippet.py:6:1
+  |
+6 | '\01\fc'.encode()
+  | ^^^^^^^^^^^^^^^^^
+help: Rewrite as bytes literal
+  |
+5 | # snapshot: unnecessary-encode-utf8
+  - '\01\fc'.encode()
+6 + b'\01\fc'
+7 | # snapshot: unnecessary-encode-utf8
+  |
+
+
+error[UP012]: Unnecessary call to `encode` as UTF-8
+ --> src/mdtest_snippet.py:8:1
+  |
+8 | '\143\\'.encode()
+  | ^^^^^^^^^^^^^^^^^
+help: Rewrite as bytes literal
+  |
+7 | # snapshot: unnecessary-encode-utf8
+  - '\143\\'.encode()
+8 + b'\143\\'
+9 |
+  |
+
+
+error[UP012]: Unnecessary call to `encode` as UTF-8
+  --> src/mdtest_snippet.py:11:1
+   |
+11 | '\"'.encode()
+   | ^^^^^^^^^^^^^
+help: Rewrite as bytes literal
+   |
+10 | # snapshot: unnecessary-encode-utf8
+   - '\"'.encode()
+11 + b'\"'
+   |
+```
+
+<!-- fmt:on -->

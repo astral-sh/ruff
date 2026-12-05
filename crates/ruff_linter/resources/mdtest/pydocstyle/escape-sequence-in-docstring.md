@@ -160,3 +160,76 @@ def shouldnt_add_raw_for_docstring_contains_escaped_single_triple_quotes():
 ```
 
 <!-- fmt:on -->
+
+## Escapes and prefix compatibility
+
+A backslash in an ordinary docstring receives an unsafe raw-string fix. A Unicode-prefixed docstring is reported without a fix because the prefixes cannot be combined.
+
+```py
+def double_quotes_backslash():
+    # snapshot: escape-sequence-in-docstring
+    """Sum\\mary."""
+```
+
+```snapshot
+error[D301]: Use `r"""` if any backslashes in a docstring
+ --> src/mdtest_snippet.py:3:5
+  |
+3 |     """Sum\\mary."""
+  |     ^^^^^^^^^^^^^^^^
+help: Add `r` prefix
+  |
+2 |     # snapshot: escape-sequence-in-docstring
+  -     """Sum\\mary."""
+3 +     r"""Sum\\mary."""
+4 | def shouldnt_add_raw_here2():
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:off -->
+
+```py
+def shouldnt_add_raw_here2():
+    # snapshot: escape-sequence-in-docstring
+    u"Sum\\mary."
+```
+
+```snapshot
+error[D301]: Use `r"""` if any backslashes in a docstring
+ --> src/mdtest_snippet.py:6:5
+  |
+6 |     u"Sum\\mary."
+  |     ^^^^^^^^^^^^^
+help: Add `r` prefix
+```
+
+<!-- fmt:on -->
+
+An escaped double quote in a multiline docstring also receives the raw prefix.
+
+```py
+def should_add_raw_for_single_double_quote_escape():
+    # snapshot: escape-sequence-in-docstring
+    """
+    This is single quote escape \".
+    """
+```
+
+```snapshot
+error[D301]: Use `r"""` if any backslashes in a docstring
+  --> src/mdtest_snippet.py:9:5
+   |
+ 9 | /     """
+10 | |     This is single quote escape \".
+11 | |     """
+   | |_______^
+help: Add `r` prefix
+   |
+8  |     # snapshot: escape-sequence-in-docstring
+   -     """
+9  +     r"""
+10 |     This is single quote escape \".
+   |
+note: This is an unsafe fix and may change runtime behavior
+```

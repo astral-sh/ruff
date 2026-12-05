@@ -19,7 +19,6 @@ mod tests {
     use super::settings::Quote;
 
     #[test_case(Path::new("doubles_escaped.py"))]
-    #[test_case(Path::new("doubles_escaped_unnecessary.py"))]
     #[test_case(Path::new("doubles_implicit.py"))]
     fn require_singles(path: &Path) -> Result<()> {
         let snapshot = format!("require_singles_over_{}", path.to_string_lossy());
@@ -84,7 +83,6 @@ mod tests {
     }
 
     #[test_case(Path::new("singles_escaped.py"))]
-    #[test_case(Path::new("singles_escaped_unnecessary.py"))]
     #[test_case(Path::new("singles_implicit.py"))]
     fn require_doubles(path: &Path) -> Result<()> {
         let snapshot = format!("require_doubles_over_{}", path.to_string_lossy());

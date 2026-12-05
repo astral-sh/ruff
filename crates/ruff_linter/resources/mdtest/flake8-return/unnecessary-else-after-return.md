@@ -771,3 +771,32 @@ help: Remove unnecessary `else`
 ```
 
 <!-- fmt:on -->
+
+### Escaped strings in an inline branch
+
+Removing an inline `else` preserves the source spelling of octal escapes and both semicolon-separated assignments ([#9732](https://github.com/astral-sh/ruff/issues/9732)).
+
+<!-- fmt:off -->
+
+```py
+def sb(self):
+    if self._sb is not None: return self._sb
+    # snapshot: unnecessary-else-after-return
+    else: self._sb = '\033[01;%dm'; self._sa = '\033[0;0m';
+```
+
+```snapshot
+error[RET505]: Unnecessary `else` after `return` statement
+ --> src/mdtest_snippet.py:4:5
+  |
+4 |     else: self._sb = '\033[01;%dm'; self._sa = '\033[0;0m';
+  |     ^^^^
+help: Remove unnecessary `else`
+  |
+3 |     # snapshot: unnecessary-else-after-return
+  -     else: self._sb = '\033[01;%dm'; self._sa = '\033[0;0m';
+4 +     self._sb = '\033[01;%dm'; self._sa = '\033[0;0m';
+  |
+```
+
+<!-- fmt:on -->

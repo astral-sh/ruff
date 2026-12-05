@@ -16,13 +16,9 @@ mod tests {
     use crate::{assert_diagnostics, settings};
 
     #[test_case(Rule::HardcodedStringCharset, Path::new("FURB156.py"))]
-    #[test_case(Rule::VerboseDecimalConstructor, Path::new("FURB157.py"))]
-    #[test_case(Rule::FromisoformatReplaceZ, Path::new("FURB162.py"))]
-    #[test_case(Rule::UnnecessaryFromFloat, Path::new("FURB164.py"))]
     #[test_case(Rule::SingleItemMembershipTest, Path::new("FURB171_0.py"))]
     #[test_case(Rule::ManualPathWrite, Path::new("FURB103_0.py"))]
     #[test_case(Rule::SlicedIntegerBaseConversion, Path::new("FURB116.py"))]
-    #[test_case(Rule::SliceToRemovePrefixOrSuffix, Path::new("FURB188.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(

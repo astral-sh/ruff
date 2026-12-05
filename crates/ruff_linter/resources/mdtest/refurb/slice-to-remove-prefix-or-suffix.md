@@ -499,3 +499,58 @@ help: Use removeprefix instead of assignment conditional upon startswith.
 6 +     text = text.removeprefix("ř")
   |
 ```
+
+## Surrogate pairs and Unicode scalars
+
+A surrogate pair occupies two code points, while the corresponding Unicode scalar occupies one. The slice must remove the entire prefix.
+
+```py
+def handle_surrogates():
+    # should be linted
+    text = "\ud800\udc00heythere"
+    # snapshot: slice-to-remove-prefix-or-suffix
+    if text.startswith("\ud800\udc00"):
+        text = text[2:]
+    text = "\U00010000heythere"
+    # snapshot: slice-to-remove-prefix-or-suffix
+    if text.startswith("\U00010000"):
+        text = text[1:]
+
+    # should not be linted
+    text = "\ud800\udc00heythere"
+    if text.startswith("\ud800\udc00"):
+        text = text[1:]
+```
+
+```snapshot
+error[FURB188]: Prefer `str.removeprefix()` over conditionally replacing with slice.
+ --> src/mdtest_snippet.py:5:5
+  |
+5 | /     if text.startswith("\ud800\udc00"):
+6 | |         text = text[2:]
+  | |_______________________^
+help: Use removeprefix instead of assignment conditional upon startswith.
+  |
+4 |     # snapshot: slice-to-remove-prefix-or-suffix
+  -     if text.startswith("\ud800\udc00"):
+  -         text = text[2:]
+5 +     text = text.removeprefix("\ud800\udc00")
+6 |     text = "\U00010000heythere"
+  |
+
+
+error[FURB188]: Prefer `str.removeprefix()` over conditionally replacing with slice.
+  --> src/mdtest_snippet.py:9:5
+   |
+ 9 | /     if text.startswith("\U00010000"):
+10 | |         text = text[1:]
+   | |_______________________^
+help: Use removeprefix instead of assignment conditional upon startswith.
+   |
+8  |     # snapshot: slice-to-remove-prefix-or-suffix
+   -     if text.startswith("\U00010000"):
+   -         text = text[1:]
+9  +     text = text.removeprefix("\U00010000")
+10 |
+   |
+```
