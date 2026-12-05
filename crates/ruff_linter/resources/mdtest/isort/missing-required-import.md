@@ -185,3 +185,59 @@ help: Remove unused import: `pathlib`
 10 |
    |
 ```
+
+## Required identity alias on an import
+
+```toml
+target-version = "py315"
+src = []
+lint.select = ["I002", "PLC0414"]
+lint.isort.required-imports = ["import this as this"]
+```
+
+An import using the configured identity alias satisfies the required import. The alias is still
+reported by `PLC0414`, but Ruff withholds its normal fix because removing it would violate the
+required-import setting.
+
+`required_imports/this_this.py`:
+
+```py
+# snapshot: useless-import-alias
+import this as this
+```
+
+```snapshot
+error[PLC0414]: Required import does not rename original package.
+ --> src/required_imports/this_this.py:2:8
+  |
+2 | import this as this
+  |        ^^^^^^^^^^^^
+help: Change required import or disable rule.
+```
+
+## Required identity alias on a from-import
+
+```toml
+target-version = "py315"
+src = []
+lint.select = ["I002", "PLC0414"]
+lint.isort.required-imports = ["from module import this as this"]
+```
+
+The same restriction applies when the required identity alias belongs to a `from` import.
+
+`required_imports/this_this_from.py`:
+
+```py
+# snapshot: useless-import-alias
+from module import this as this
+```
+
+```snapshot
+error[PLC0414]: Required import does not rename original package.
+ --> src/required_imports/this_this_from.py:2:20
+  |
+2 | from module import this as this
+  |                    ^^^^^^^^^^^^
+help: Change required import or disable rule.
+```
