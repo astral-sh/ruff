@@ -9,6 +9,7 @@ use ruff_db::{
 use ruff_python_ast as ast;
 use ruff_python_ast::{PythonVersion, name::Name};
 use ruff_text_size::{Ranged, TextRange};
+use salsa::plumbing::AsId;
 use std::cell::{LazyCell, RefCell};
 
 use super::implicit_attributes::{ClassMemberSources, implicit_attribute_names};
@@ -922,13 +923,34 @@ impl<'db> StaticClassLiteral<'db> {
 
     /// Whether a known MRO rules out `target` as an ancestor.
     pub(in crate::types) fn excludes_ancestor(self, db: &'db dyn Db, target: Self) -> bool {
-        self.try_mro_ancestors(db, None).is_ok_and(|bases| {
-            bases.iter().all(|base| match base {
-                ClassBase::Class(class) => class.class_literal(db) != ClassLiteral::Static(target),
-                ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => false,
-                ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => true,
-            })
+        self.static_ancestors(db).is_some_and(|ancestors| {
+            ancestors
+                .binary_search_by_key(&target.as_id(), AsId::as_id)
+                .is_err()
         })
+    }
+
+    /// Return the static classes among our proper ancestors if the MRO is complete.
+    ///
+    /// Wide unions compare each class with many others. Resolve generic bases to their
+    /// origins once per class, and sort the ancestors by Salsa ID for binary search.
+    #[salsa::tracked(returns(as_deref), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+    fn static_ancestors(self, db: &'db dyn Db) -> Option<Box<[StaticClassLiteral<'db>]>> {
+        let bases = self.try_mro_ancestors(db, None).ok()?;
+        let mut ancestors = Vec::with_capacity(bases.len());
+        for base in bases {
+            match base {
+                ClassBase::Class(class) => {
+                    if let Some(literal) = class.static_class_literal(db) {
+                        ancestors.push(literal);
+                    }
+                }
+                ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => return None,
+                ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => {}
+            }
+        }
+        ancestors.sort_unstable_by_key(AsId::as_id);
+        Some(ancestors.into_boxed_slice())
     }
 
     /// Whether every generic ancestor takes a prefix of this class's type arguments

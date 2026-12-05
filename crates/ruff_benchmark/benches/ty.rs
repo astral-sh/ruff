@@ -2127,6 +2127,41 @@ fn benchmark_union_construction(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[split_literal_union_1024]", &split);
 }
 
+fn benchmark_coroutine_union_shared_generic_bases(criterion: &mut Criterion) {
+    const NUM_BASES: usize = 32;
+    const NUM_RESULTS: usize = 40;
+
+    let mut code = String::from(
+        "from types import CoroutineType\nfrom typing import Any, TypeAlias, Union\n\nclass Base0[T]: ...\n",
+    );
+    for i in 1..NUM_BASES {
+        writeln!(code, "class Base{i}[T](Base{}[T]): ...", i - 1).unwrap();
+    }
+    let mut coroutines = Vec::with_capacity(NUM_RESULTS);
+    for i in 0..NUM_RESULTS {
+        writeln!(code, "class Result{i}(Base{}[int]): ...", NUM_BASES - 1).unwrap();
+        writeln!(
+            code,
+            "Coro{i}: TypeAlias = 'CoroutineType[Any, Any, Result{i}]'"
+        )
+        .unwrap();
+        coroutines.push(format!("Coro{i}"));
+    }
+
+    // Rotating the coroutines gives each annotation a distinct ordered union. The same pairs of
+    // result classes recur, so checking redundancy can repeatedly traverse their shared bases.
+    for i in 0..NUM_RESULTS {
+        let members = coroutines.join(", ");
+        writeln!(code, "def use{i}(coro: Union[{members}]): return coro").unwrap();
+        coroutines.rotate_left(1);
+    }
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[coroutine_union_shared_generic_bases]",
+        &code,
+    );
+}
+
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/5208>.
 ///
 /// Each dictionary merge adds one member to the union of possible registry values.
@@ -3699,6 +3734,7 @@ criterion_group!(
     benchmark_very_large_tuple,
     benchmark_nested_tuple_comparison,
     benchmark_union_construction,
+    benchmark_coroutine_union_shared_generic_bases,
     benchmark_dict_merge_chain,
     benchmark_literal_union_aliases,
     benchmark_large_union_narrowing,
