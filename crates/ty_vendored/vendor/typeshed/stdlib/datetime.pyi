@@ -743,8 +743,6 @@ class datetime(date, Generic[_TzInfoT]):
     ) -> bool: ...  # type: ignore[misc]
     @overload
     def __le__(self: datetime[None] | datetime[_TzInfo | None], value: datetime[None] | datetime[_TzInfo | None], /) -> bool: ...  # type: ignore[misc]
-    @overload
-    def __le__(self: datetime[Any], value: datetime[Any], /) -> Never: ...
 
     @overload  # type: ignore[override]
     def __lt__(  # type: ignore[overload-overlap]
@@ -752,8 +750,6 @@ class datetime(date, Generic[_TzInfoT]):
     ) -> bool: ...  # type: ignore[misc]
     @overload
     def __lt__(self: datetime[None] | datetime[_TzInfo | None], value: datetime[None] | datetime[_TzInfo | None], /) -> bool: ...  # type: ignore[misc]
-    @overload
-    def __lt__(self: datetime[Any], value: datetime[Any], /) -> Never: ...
 
     @overload  # type: ignore[override]
     def __ge__(  # type: ignore[overload-overlap]
@@ -761,8 +757,6 @@ class datetime(date, Generic[_TzInfoT]):
     ) -> bool: ...  # type: ignore[misc]
     @overload
     def __ge__(self: datetime[None] | datetime[_TzInfo | None], value: datetime[None] | datetime[_TzInfo | None], /) -> bool: ...  # type: ignore[misc]
-    @overload
-    def __ge__(self: datetime[Any], value: datetime[Any], /) -> Never: ...
 
     @overload  # type: ignore[override]
     def __gt__(  # type: ignore[overload-overlap]
@@ -770,8 +764,6 @@ class datetime(date, Generic[_TzInfoT]):
     ) -> bool: ...  # type: ignore[misc]
     @overload
     def __gt__(self: datetime[None] | datetime[_TzInfo | None], value: datetime[None] | datetime[_TzInfo | None], /) -> bool: ...  # type: ignore[misc]
-    @overload
-    def __gt__(self: datetime[Any], value: datetime[Any], /) -> Never: ...
 
     def __eq__(self, value: object, /) -> bool: ...
     def __hash__(self) -> int: ...
@@ -785,8 +777,6 @@ class datetime(date, Generic[_TzInfoT]):
     def __sub__(  # type: ignore[overload-overlap]
         self: datetime[None] | datetime[_TzInfo | None], value: datetime[None] | datetime[_TzInfo | None], /
     ) -> timedelta: ...
-    @overload
-    def __sub__(self: datetime[Any], value: datetime[Any], /) -> Never: ...
     @overload
     def __sub__(self, value: timedelta, /) -> Self: ...
 
