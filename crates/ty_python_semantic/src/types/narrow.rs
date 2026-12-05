@@ -1186,7 +1186,14 @@ pub(crate) struct ConditionalSplit<'db> {
     condition: Type<'db>,
 }
 
-fn can_merge_nominal<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> bool {
+// Many intersections and subsequent tests can refer to the same class. Walk
+// its explicit ancestors once, even when the next test differs across branches.
+#[salsa::tracked(
+    returns(copy),
+    cycle_result=|_, _, _, _| false,
+    heap_size=ruff_memory_usage::heap_size,
+)]
+fn can_merge_nominal<'db>(db: &'db dyn Db, program: crate::Program<'db>, ty: Type<'db>) -> bool {
     let Some(instance) = ty.as_nominal_instance() else {
         return false;
     };
@@ -1199,6 +1206,7 @@ fn can_merge_nominal<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Ty
     // A non-generic subclass of list[Any] can still be assigned to different
     // list specializations on the two paths. Multiple bases can contribute
     // different specializations of the same class, only one of which is in its MRO.
+    let env = &ProgramEnvironment::from_program(program);
     instance
         .class(db, env)
         .iter_explicit_ancestors(db, env)
@@ -1274,9 +1282,8 @@ impl<'db> ConditionalSplit<'db> {
         };
         let positive = positive.as_union()?.elements(db);
         let negative = negative.as_union()?.elements(db);
-        // Many intersections mention the same classes. Check their bases once.
-        let mut seen = FxHashSet::default();
-        let mut can_merge = |term| !seen.insert(term) || can_merge_nominal(db, env, term);
+        let program = env.program(db);
+        let can_merge = |term| can_merge_nominal(db, program, term);
         if ![self.condition, self.excluded, next_test]
             .into_iter()
             .chain(positive.iter().chain(negative).copied())
@@ -1284,7 +1291,7 @@ impl<'db> ConditionalSplit<'db> {
                 Type::Intersection(i) => i
                     .iter_positive(db)
                     .chain(i.iter_negative(db))
-                    .all(&mut can_merge),
+                    .all(can_merge),
                 _ => can_merge(ty),
             })
         {
