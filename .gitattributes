@@ -51,3 +51,6 @@ crates/ruff_linter/resources/mdtest/pycodestyle/trailing-whitespace.md whitespac
 # W293 asserts blank-line spaces in embedded strings and retained continuation fixes.
 crates/ruff_linter/resources/mdtest/pycodestyle/blank-line-with-whitespace.md whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/pycodestyle/snapshots/ruff_linter__rules__pycodestyle__tests__blank-line-with-whitespace_W293.py.snap whitespace=-blank-at-eol
+
+# F401 preserves a trailing space after deleting a semicolon-delimited import.
+crates/ruff_linter/resources/mdtest/pyflakes/unused-import-whitespace.md whitespace=-blank-at-eol

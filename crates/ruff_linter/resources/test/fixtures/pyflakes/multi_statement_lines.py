@@ -1,8 +1,4 @@
 if True:
-    x = 1; import foo5
-
-
-if True:
     x = 1; \
          import foo6
 
