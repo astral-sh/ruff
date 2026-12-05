@@ -124,7 +124,7 @@ impl ExceptionContextStackManager {
         for (scope_stack_index, exception_context_stack) in self.stacks.iter_mut().enumerate().rev()
         {
             let scope_id = builder.scope_stack[scope_stack_index].file_scope_id;
-            let use_def_map = &mut builder.use_def_maps[scope_id];
+            let use_def_map = &builder.use_def_maps[scope_id];
 
             // Each scope has an independent flow state, so an enclosing scope can still be
             // reachable while we analyze an unreachable nested scope.
@@ -285,11 +285,10 @@ impl ExceptionContextStack {
     /// constructed only if a handler has not already observed the current flow state.
     fn record_exception_checkpoint(
         &mut self,
-        use_def_map: &mut UseDefMapBuilder<'_>,
+        use_def_map: &UseDefMapBuilder<'_>,
         has_intervening_finally: &mut bool,
     ) -> bool {
         let checkpoint_key = use_def_map.exception_checkpoint_key();
-        let mut checkpoint = None;
 
         for context in self.0.iter_mut().rev() {
             if *has_intervening_finally && matches!(context.kind, ExceptionContextKind::With) {
@@ -301,9 +300,7 @@ impl ExceptionContextStack {
                 ExceptionHandlers::Propagating(snapshots)
                 | ExceptionHandlers::CatchAll(snapshots) => {
                     if context.last_checkpoint_key != Some(checkpoint_key) {
-                        let checkpoint =
-                            checkpoint.get_or_insert_with(|| use_def_map.take_checkpoint());
-                        snapshots.push(use_def_map, checkpoint);
+                        snapshots.push(use_def_map);
                         context.last_checkpoint_key = Some(checkpoint_key);
                     }
                     if context.exception_handlers.is_catch_all() {
