@@ -1125,17 +1125,20 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
     }
 
     impl<'db> AliasVisits<'db> {
-        fn remember(&self, ty: Type<'db>) {
-            // Predicates can recursively start independent searches. Limit the memory
-            // each one retains, keeping recent results for the next sibling.
+        fn remember_no_match(&self, ty: Type<'db>) {
+            // A predicate can start another search while this cache is still live.
             const MAX_CACHED_ALIASES: usize = 64;
-            let now = self.last_completion.get() + 1;
-            self.last_completion.set(now);
+
+            let completion = self.last_completion.get() + 1;
+            self.last_completion.set(completion);
+
             let mut completed = self.completed.borrow_mut();
-            completed.insert(ty, now);
+            completed.insert(ty, completion);
+
             if completed.len() > MAX_CACHED_ALIASES {
-                let cutoff = now - (MAX_CACHED_ALIASES / 2) as u64;
-                completed.retain(|_, at| *at > cutoff);
+                // Keep recent results for the next sibling and make room for new entries.
+                let cutoff = completion - (MAX_CACHED_ALIASES / 2) as u64;
+                completed.retain(|_, completed_at| *completed_at > cutoff);
             }
         }
     }
@@ -1158,25 +1161,29 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
             identity: TypeIdentity<'db>,
         ) -> Option<(Type<'db>, u64)> {
             let visits = self.visits();
-            let start = visits.scope_start.get();
+            let scope_start = visits.scope_start.get();
+
             // A negative result found since entering the innermost growing definition
             // has already ruled out cycles with every growing definition active here.
-            if let Some(&at) = visits.completed.borrow().get(&ty)
-                && at > start
+            if let Some(&completed_at) = visits.completed.borrow().get(&ty)
+                && completed_at > scope_start
             {
                 return None;
             }
+
             let value = match ty {
                 Type::TypeAlias(alias) => alias.value_type(self.db),
                 Type::Recursive(recursive) => recursive.unfold(self.db, self.env).into_type(),
                 _ => return None,
             };
-            // Entering a growing definition makes its other specializations match,
-            // so start its body with a new lower bound on reusable completions.
+
+            // Inside a growing definition, reaching another specialization of it counts
+            // as a cycle. Only reuse results found after entering its body.
             if !matches!(identity, TypeIdentity::Other(_)) {
                 visits.scope_start.set(visits.last_completion.get());
             }
-            Some((value, start))
+
+            Some((value, scope_start))
         }
 
         fn expand(&self, nested: Type<'db>) -> bool {
@@ -1185,15 +1192,17 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
                 &identity,
                 || true,
                 || {
-                    if let Some((value, start)) = self.begin_expansion(nested, identity) {
+                    if let Some((value, scope_start)) = self.begin_expansion(nested, identity) {
                         let matched = self.search(value);
-                        self.visits().scope_start.set(start);
+                        self.visits().scope_start.set(scope_start);
+
                         if matched {
                             return true;
                         }
                     }
-                    // Refresh hits too. Many different siblings can share the same child.
-                    self.visits().remember(nested);
+
+                    // Refresh cache hits too, since later siblings may share this child.
+                    self.visits().remember_no_match(nested);
                     false
                 },
             )
