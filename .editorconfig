@@ -53,3 +53,7 @@ trim_trailing_whitespace = false
 
 [crates/ruff_linter/resources/test/fixtures/ruff/RUF020.py]
 insert_final_newline = false
+
+[crates/ruff_linter/resources/mdtest/isort/missing-required-import-whitespace.md]
+generated_code = true
+ij_formatter_enabled = false
