@@ -39,10 +39,13 @@
 //! subtype of `str`, so checking one member suffices to remove the entire group. When a type can
 //! distinguish individual literals, we check each member of the group.
 
+mod intersection_index;
+
 use std::convert::Infallible;
 use std::hint::cold_path;
 use std::ops::{ControlFlow, Range};
 
+use self::intersection_index::IntersectionIndex;
 use super::generic_gradual_intersections::{GenericIntersection, generic_gradual_intersection};
 use super::{OrderedUnionInput, RecursivelyDefined, WIDE_UNION};
 use crate::types::enums::EnumComplement;
@@ -55,7 +58,7 @@ use crate::types::{
     NegativeIntersectionElements, StaticClassLiteral, StringLiteralType, SubclassOfInner,
     SubclassOfType, Type, TypePair, TypeVarBoundOrConstraints, UnionType,
 };
-use crate::{Db, FxIndexSet, FxOrderMap, FxOrderSet, Program, ProgramEnvironment};
+use crate::{Db, FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
 use itertools::Itertools;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -137,59 +140,6 @@ fn has_unrelated_nominal_bound<'db>(
         ty.as_nominal_instance()
             .is_some_and(|instance| bound.has_unrelated_class(db, instance))
     })
-}
-
-/// Check that a family of nominal bounds can be assigned independent signs
-/// for the purpose of union simplification. No class implies another class
-/// or its exclusion. In particular, with at least two signed bounds, no
-/// member covers an entire bound, and none is disjoint from its own positives.
-#[salsa::tracked(
-    returns(copy),
-    cycle_result=|_, _, _, _| false,
-    heap_size=ruff_memory_usage::heap_size,
-)]
-fn has_independent_nominal_bounds<'db>(
-    db: &'db dyn Db,
-    program: Program<'db>,
-    intersection: IntersectionType<'db>,
-) -> bool {
-    let env = ProgramEnvironment::from_program(program);
-    let type_class = KnownClass::Type.to_class_literal(db, &env);
-    let mut classes = SmallVec::<[_; 8]>::new();
-
-    for bound in intersection
-        .iter_positive(db)
-        .chain(intersection.iter_negative(db))
-    {
-        // Generic bases and custom metaclasses can compare types recursively,
-        // using a recursion guard shared across bounds of the intersection.
-        let Type::NominalInstance(instance) = bound else {
-            return false;
-        };
-        if instance.is_object() || instance.tuple_spec(db, &env).is_some() {
-            return false;
-        }
-        let class = instance.class(db, &env);
-        if !class.iter_mro(db).all(|base| {
-            matches!(
-                base,
-                ClassBase::Class(ClassType::NonGeneric(ClassLiteral::Static(_)))
-            )
-        }) || class.inferred_metaclass(db).for_inheritance(db, &env) != type_class
-        {
-            return false;
-        }
-
-        for &other in &classes {
-            if !instance.has_unrelated_class(db, other)
-                || bound.is_disjoint_from(db, &env, Type::NominalInstance(other))
-            {
-                return false;
-            }
-        }
-        classes.push(instance);
-    }
-    classes.len() >= 2
 }
 
 /// Fold `(T & ~A) | (T & ~B)` to `T` when `A` and `B` are disjoint.
@@ -783,55 +733,13 @@ struct LiteralChecks<'db> {
 #[derive(Clone, Default)]
 struct UnionChecks<'db> {
     prefix: Option<PrefixChecks<'db>>,
-    intersections: Option<Box<IntersectionChecks>>,
+    intersections: Option<Box<IntersectionIndex>>,
 }
 
 #[derive(Clone)]
 enum PrefixChecks<'db> {
     Literals(LiteralChecks<'db>),
     Members(MemberChecks<'db>),
-}
-
-/// A run of intersections over the same bounds, each required or excluded.
-/// If the classes are independent, we can skip comparisons between members
-/// like `A & B & ~C` and `A & ~B & ~C` that disagree on the sign of `B`.
-/// Neither subsumes the other, and merging disjoint exclusions requires equal
-/// positives. Neither covers a whole bound, so they cannot restore an exclusion
-/// or cover the incoming member's complement, which includes each excluded class.
-#[derive(Clone, Default)]
-struct IntersectionChecks {
-    first_by_mask: FxHashMap<u64, usize>,
-    run: Range<usize>,
-    independent: Option<bool>,
-}
-
-/// Use one member's order as coordinates, independent of the insertion order
-/// of the bounds in the other intersections. Fall back for larger families.
-fn exclusion_mask<'db>(
-    db: &'db dyn Db,
-    bounds: IntersectionType<'db>,
-    member: IntersectionType<'db>,
-) -> Option<u64> {
-    let count = bounds.positive(db).len() + bounds.negative(db).len();
-    let positive = member.positive(db);
-    let negative = member.negative(db);
-    if count > u64::BITS as usize || count != positive.len() + negative.len() {
-        return None;
-    }
-
-    let mut mask = 0;
-    for (bit, bound) in bounds
-        .iter_positive(db)
-        .chain(bounds.iter_negative(db))
-        .enumerate()
-    {
-        match (positive.contains(&bound), negative.contains(&bound)) {
-            (true, false) => {}
-            (false, true) => mask |= 1 << bit,
-            _ => return None,
-        }
-    }
-    Some(mask)
 }
 
 /// Index keys for a prefix of a wide union. A class object can match both
@@ -1560,9 +1468,21 @@ impl<'db> UnionBuilder<'db> {
         }
     }
 
+    /// Return the consecutive members that cannot simplify the incoming type.
+    fn skippable_members(&mut self, ty: Type<'db>) -> Range<usize> {
+        if self.elements.len() < WIDE_UNION {
+            return 0..0;
+        }
+        match ty {
+            Type::Intersection(incoming) => {
+                self.skippable_intersections(incoming).unwrap_or_default()
+            }
+            _ => 0..self.first_prefix_candidate(ty),
+        }
+    }
+
     /// Skip the prefix whose members cannot simplify the incoming type.
-    /// Small unions are cheaper to scan directly.
-    fn first_candidate(&mut self, ty: Type<'db>) -> usize {
+    fn first_prefix_candidate(&mut self, ty: Type<'db>) -> usize {
         let Some(key) = MemberKey::of(self.db, ty) else {
             return 0;
         };
@@ -1625,64 +1545,6 @@ impl<'db> UnionBuilder<'db> {
         first
     }
 
-    /// Skip a contiguous run of fully signed intersections. Other members,
-    /// including any prefix before the run, keep their original scan order.
-    fn skippable_intersections(&mut self, ty: IntersectionType<'db>) -> Option<Range<usize>> {
-        let db = self.db;
-        if self.cycle_recovery || ty.negative(db).is_empty() {
-            return None;
-        }
-
-        // Appends leave the first wide prefix intact. Using its last member
-        // as the reference lets incoming members share even a failed proof.
-        let seed = WIDE_UNION - 1;
-        let UnionElement::Type(Type::Intersection(bounds)) = self.elements[seed] else {
-            return None;
-        };
-        let bound_count = bounds.positive(db).len() + bounds.negative(db).len();
-        if self.elements.len() + 1 < bound_count {
-            return None;
-        }
-        let mask = exclusion_mask(db, bounds, ty)?;
-        let checks = self
-            .checks
-            .get_or_insert_default()
-            .intersections
-            .get_or_insert_default();
-        if checks.independent == Some(false) {
-            return None;
-        }
-        while let Some(element) = self.elements.get(checks.run.end) {
-            if let UnionElement::Type(Type::Intersection(existing)) = element
-                && let Some(key) = exclusion_mask(db, bounds, *existing)
-            {
-                checks.first_by_mask.entry(key).or_insert(checks.run.end);
-            } else if checks.run.end < seed {
-                // Only index the contiguous run containing the reference.
-                checks.first_by_mask.clear();
-                checks.run.start = checks.run.end + 1;
-            } else {
-                break;
-            }
-            checks.run.end += 1;
-        }
-        let end = checks
-            .first_by_mask
-            .get(&mask)
-            .copied()
-            .unwrap_or(checks.run.end);
-        let skip = checks.run.start..end;
-        // Proving independence compares every pair of bounds. Wait until the
-        // run plus the incoming member has at least that many member pairs.
-        if checks.independent.is_none() && skip.len() + 1 < bound_count {
-            return None;
-        }
-        let independent = checks.independent.get_or_insert_with(|| {
-            has_independent_nominal_bounds(db, self.env.program(db), bounds)
-        });
-        independent.then_some(skip)
-    }
-
     fn push_type(&mut self, ty: Type<'db>, seen_aliases: &mut Vec<Type<'db>>) {
         let db = self.db;
         let mut ty = ty;
@@ -1703,17 +1565,7 @@ impl<'db> UnionBuilder<'db> {
         let mut ty_negated: Option<Type> = None;
         let mut reductions = UnionReductions::default();
 
-        let skip = if self.elements.len() < WIDE_UNION {
-            0..0
-        } else if let Type::Intersection(intersection) = ty {
-            if matches!(self.elements[0], UnionElement::Type(first) if first == ty) {
-                return;
-            }
-            self.skippable_intersections(intersection)
-                .unwrap_or_default()
-        } else {
-            0..self.first_candidate(ty)
-        };
+        let skip = self.skippable_members(ty);
         for i in (0..skip.start).chain(skip.end..self.elements.len()) {
             let element = &self.elements[i];
             let UnionElement::Type(element_type) = *element else {
@@ -1879,7 +1731,6 @@ impl<'db> UnionBuilder<'db> {
                 {
                     continue;
                 }
-
                 if let Some(merged) = merge_disjoint_exclusions(db, &self.env, ty, element_type) {
                     reductions.to_remove.push(i);
                     reductions.apply(self, None);
