@@ -48,16 +48,9 @@ mod tests {
     #[test_case(Rule::PercentFormatPositionalCountMismatch, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatStarRequiresSequence, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatUnsupportedFormatCharacter, Path::new("F50x.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_21.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_32.py"))]
-    #[test_case(Rule::UndefinedName, Path::new("F821_11.pyi"))]
-    #[test_case(Rule::UndefinedName, Path::new("F821_12.py"))]
-    #[test_case(Rule::UndefinedName, Path::new("F821_19.py"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_22.ipynb"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_26.pyi"))]
-    #[test_case(Rule::UndefinedName, Path::new("F821_27.py"))]
     #[test_case(Rule::UnusedVariable, Path::new("F841_0.py"))]
-    #[test_case(Rule::UnusedVariable, Path::new("F841_3.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -320,16 +313,6 @@ mod tests {
                 typing_modules: vec!["airflow.typing_compat".to_string()],
                 ..LinterSettings::for_rules(vec![Rule::UndefinedName])
             },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn future_annotations() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyflakes/future_annotations.py"),
-            &LinterSettings::for_rules(vec![Rule::UnusedImport, Rule::UndefinedName]),
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())

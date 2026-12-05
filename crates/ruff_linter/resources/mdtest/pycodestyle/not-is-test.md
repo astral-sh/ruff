@@ -52,9 +52,9 @@ help: Convert to `is not`
   |
 ```
 
-## Accepted comparisons and escaped expressions
+## Other negated identity comparisons
 
-Other negation and membership forms are accepted. Rewriting a negated identity comparison preserves a regular-expression argument verbatim.
+Negating a chained identity comparison or an `is not` comparison is accepted.
 
 ```py
 if not X is Y is not Z:
@@ -62,14 +62,23 @@ if not X is Y is not Z:
 
 if not X is not Y:
     pass
+```
 
+## Other comparisons and membership tests
+
+The comparison rules accept these expressions. A negation inside a container does not negate the
+membership test itself.
+
+```toml
+target-version = "py315"
+lint.select = ["E711", "E712", "E713", "E714"]
+```
+
+```py
 if x not in y:
     pass
 
 if not (X in Y or X is Z):
-    pass
-
-if not (X in Y):
     pass
 
 if x is not y:
@@ -81,12 +90,49 @@ if X is not Y is not Z:
 if TrueElement.get_element(True) == TrueElement.get_element(False):
     pass
 
-if (True) == TrueElement or x == TrueElement:
-    pass
-
 assert (not foo) in bar
 assert {"x": not foo} in bar
 assert [42, not foo] in bar
+```
+
+## Parenthesized membership without `E713`
+
+Negated membership is accepted by the rules for comparisons to `None` and Boolean literals and by
+the negated-identity rule. `E713` is deliberately not selected here.
+
+```toml
+target-version = "py315"
+lint.select = ["E711", "E712", "E714"]
+```
+
+```py
+if not (X in Y):
+    pass
+```
+
+## Boolean comparison without `E712`
+
+A comparison to a Boolean literal is accepted by the selected rules; this section does not select
+the rule that diagnoses comparisons to Boolean literals.
+
+```toml
+target-version = "py315"
+lint.select = ["E711", "E713", "E714"]
+```
+
+```py
+if (True) == TrueElement or x == TrueElement:
+    pass
+```
+
+## Escaped argument in a negated identity test
+
+The membership rule accepts a negated identity comparison. The identity fix preserves the
+regular-expression argument verbatim.
+
+```toml
+target-version = "py315"
+lint.select = ["E713", "E714"]
 ```
 
 ```py
@@ -96,14 +142,14 @@ assert not (re.search(r"^.:\\Users\\[^\\]*\\Downloads\\.*") is None)
 
 ```snapshot
 error[E714]: Test for object identity should be `is not`
-  --> src/mdtest_snippet.py:32:13
-   |
-32 | assert not (re.search(r"^.:\\Users\\[^\\]*\\Downloads\\.*") is None)
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ --> src/mdtest_snippet.py:2:13
+  |
+2 | assert not (re.search(r"^.:\\Users\\[^\\]*\\Downloads\\.*") is None)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Convert to `is not`
-   |
-31 | # snapshot: not-is-test
-   - assert not (re.search(r"^.:\\Users\\[^\\]*\\Downloads\\.*") is None)
-32 + assert re.search(r"^.:\\Users\\[^\\]*\\Downloads\\.*") is not None
-   |
+  |
+1 | # snapshot: not-is-test
+  - assert not (re.search(r"^.:\\Users\\[^\\]*\\Downloads\\.*") is None)
+2 + assert re.search(r"^.:\\Users\\[^\\]*\\Downloads\\.*") is not None
+  |
 ```

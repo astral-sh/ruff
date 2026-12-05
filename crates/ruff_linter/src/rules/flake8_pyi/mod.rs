@@ -14,8 +14,6 @@ mod tests {
     use crate::source_kind::SourceKind;
     use crate::test::{test_contents, test_path};
     use crate::{assert_diagnostics, settings};
-
-    #[test_case(Rule::AnyEqNeAnnotation, Path::new("PYI032.py"))]
     #[test_case(
         Rule::ComplexDefaultForUnannotatedParameterInStub,
         Path::new("PYI014.py")
@@ -23,10 +21,7 @@ mod tests {
     #[test_case(Rule::AssignmentDefaultInStub, Path::new("PYI015.py"))]
     #[test_case(Rule::AssignmentDefaultInStub, Path::new("PYI015.pyi"))]
     #[test_case(Rule::BadExitAnnotation, Path::new("PYI036.py"))]
-    #[test_case(Rule::BadVersionInfoComparison, Path::new("PYI006.py"))]
     #[test_case(Rule::BadVersionInfoOrder, Path::new("PYI066.py"))]
-    #[test_case(Rule::DeprecatedByteStringType, Path::new("PYI057.py"))]
-    #[test_case(Rule::CollectionsNamedTuple, Path::new("PYI024.py"))]
     #[test_case(Rule::DocstringInStub, Path::new("PYI021.pyi"))]
     #[test_case(Rule::DuplicateLiteralMember, Path::new("PYI062.py"))]
     #[test_case(Rule::DuplicateLiteralMember, Path::new("PYI062.pyi"))]
@@ -41,28 +36,21 @@ mod tests {
     #[test_case(Rule::PassInStubClassBody, Path::new("PYI012.py"))]
     #[test_case(Rule::QuotedAnnotationInStub, Path::new("PYI020.py"))]
     #[test_case(Rule::Pep484StylePositionalOnlyParameter, Path::new("PYI063.py"))]
-    #[test_case(Rule::RedundantFinalLiteral, Path::new("PYI064.py"))]
     #[test_case(Rule::LiteralUnionWithSupertype, Path::new("PYI051.py"))]
-    #[test_case(Rule::SnakeCaseTypeAlias, Path::new("PYI042.py"))]
     #[test_case(Rule::StrOrReprDefinedInStub, Path::new("PYI029.py"))]
     #[test_case(Rule::StringOrBytesTooLongInStub, Path::new("PYI053.py"))]
-    #[test_case(Rule::TSuffixedTypeAlias, Path::new("PYI043.py"))]
     #[test_case(Rule::UnannotatedTypeAliasInStub, Path::new("PYI026.py"))]
     #[test_case(Rule::UnannotatedTypeAliasInStub, Path::new("PYI026.pyi"))]
     #[test_case(
         Rule::ComplexDefaultForAnnotatedParameterInStub,
         Path::new("PYI011.py")
     )]
-    #[test_case(Rule::UnaliasedCollectionsAbcSetImport, Path::new("PYI025_2.py"))]
-    #[test_case(Rule::UnaliasedCollectionsAbcSetImport, Path::new("PYI025_3.py"))]
     #[test_case(Rule::UnannotatedAssignmentInStub, Path::new("PYI052.py"))]
     #[test_case(Rule::UnnecessaryLiteralUnion, Path::new("PYI030.py"))]
     #[test_case(Rule::UnnecessaryTypeUnion, Path::new("PYI055.py"))]
     #[test_case(Rule::UnrecognizedVersionInfoCheckInStub, Path::new("PYI003.py"))]
-    #[test_case(Rule::UnsupportedMethodCallOnAll, Path::new("PYI056.py"))]
     #[test_case(Rule::UnusedPrivateProtocol, Path::new("PYI046.py"))]
     #[test_case(Rule::UnusedPrivateTypeAlias, Path::new("PYI047.py"))]
-    #[test_case(Rule::UnusedPrivateTypeVar, Path::new("PYI018.py"))]
     #[test_case(Rule::UnusedPrivateTypedDict, Path::new("PYI049.py"))]
     #[test_case(Rule::RedundantNoneLiteral, Path::new("PYI061.py"))]
     #[test_case(Rule::RedundantNoneLiteral, Path::new("PYI061.pyi"))]

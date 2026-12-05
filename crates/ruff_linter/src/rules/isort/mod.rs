@@ -325,7 +325,6 @@ mod tests {
     use super::categorize::ImportType;
     use super::settings::RelativeImportsOrder;
 
-    #[test_case(Path::new("add_newline_before_comments.py"))]
     #[test_case(Path::new("bom_sorted.py"))]
     #[test_case(Path::new("bom_unsorted.py"))]
     #[test_case(Path::new("combine_as_imports.py"))]
@@ -826,57 +825,6 @@ mod tests {
                     ..super::settings::Settings::default()
                 },
                 ..LinterSettings::for_rule(Rule::MissingRequiredImport)
-            },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Path::new("this_this_from.py"))]
-    fn required_importfrom_with_useless_alias(path: &Path) -> Result<()> {
-        let snapshot = format!(
-            "required_importfrom_with_useless_alias_{}",
-            path.to_string_lossy()
-        );
-        let diagnostics = test_path(
-            Path::new("isort/required_imports").join(path).as_path(),
-            &LinterSettings {
-                src: vec![test_resource_path("fixtures/isort")],
-                isort: super::settings::Settings {
-                    required_imports: BTreeSet::from_iter([NameImport::ImportFrom(
-                        MemberNameImport::alias(
-                            "module".to_string(),
-                            "this".to_string(),
-                            "this".to_string(),
-                        ),
-                    )]),
-                    ..super::settings::Settings::default()
-                },
-                ..LinterSettings::for_rules([Rule::MissingRequiredImport, Rule::UselessImportAlias])
-            },
-        )?;
-
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Path::new("this_this.py"))]
-    fn required_import_with_useless_alias(path: &Path) -> Result<()> {
-        let snapshot = format!(
-            "required_import_with_useless_alias_{}",
-            path.to_string_lossy()
-        );
-        let diagnostics = test_path(
-            Path::new("isort/required_imports").join(path).as_path(),
-            &LinterSettings {
-                src: vec![test_resource_path("fixtures/isort")],
-                isort: super::settings::Settings {
-                    required_imports: BTreeSet::from_iter([NameImport::Import(
-                        ModuleNameImport::alias("this".to_string(), "this".to_string()),
-                    )]),
-                    ..super::settings::Settings::default()
-                },
-                ..LinterSettings::for_rules([Rule::MissingRequiredImport, Rule::UselessImportAlias])
             },
         )?;
         assert_diagnostics!(snapshot, diagnostics);

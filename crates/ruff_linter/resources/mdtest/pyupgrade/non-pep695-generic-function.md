@@ -266,3 +266,24 @@ help: Use type parameters
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Backported type variable defaults on Python 3.12
+
+A default provided by `typing_extensions.TypeVar` cannot be expressed in Python 3.12 type
+parameter syntax, so Ruff leaves this generic function unchanged even in preview.
+
+```toml
+target-version = "py312"
+lint.select = ["UP047"]
+lint.preview = true
+```
+
+```py
+from typing_extensions import TypeVar
+
+T = TypeVar("T", default=int)
+
+
+def default_var(var: T) -> T:
+    return var
+```

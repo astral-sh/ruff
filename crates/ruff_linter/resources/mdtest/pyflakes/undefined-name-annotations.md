@@ -528,3 +528,232 @@ from typing import Callable
 
 Func = Callable[["Queue[str]"], None]
 ```
+
+## Postponed annotations and runtime evaluation
+
+```toml
+target-version = "py315"
+lint.select = ["F821"]
+```
+
+### Strings passed to calls in annotations
+
+Strings used by supported typing forms are resolved as forward references, even when they occur
+inside a call in a postponed annotation. An ordinary property call in another annotation does not
+turn its string arguments into names.
+
+```py
+from __future__ import annotations
+
+from typing import Callable
+
+import bpy
+from mypy_extensions import VarArg
+
+from foo import Bar
+
+
+class LightShow(bpy.types.Operator):
+    label = "Create Character"
+    name = "lightshow.letter_creation"
+
+    filepath: bpy.props.StringProperty(subtype="FILE_PATH")
+```
+
+An unresolved string passed to `VarArg` is highlighted without its quotes.
+
+```py
+# snapshot: undefined-name
+def f(x: Callable[[VarArg("os")], None]):
+    pass
+```
+
+```snapshot
+error[F821]: Undefined name `os`
+  --> src/mdtest_snippet.py:17:28
+   |
+17 | def f(x: Callable[[VarArg("os")], None]):
+   |                            ^^
+```
+
+The same forward-reference handling applies to a `Callable` expression passed to a call. Imported
+names resolve, but unknown names are reported.
+
+```py
+f(Callable[["Bar"], None])
+# snapshot: undefined-name
+f(Callable[["Baz"], None])
+```
+
+```snapshot
+error[F821]: Undefined name `Baz`
+  --> src/mdtest_snippet.py:21:14
+   |
+21 | f(Callable[["Baz"], None])
+   |              ^^^
+```
+
+### Strings passed to calls in stub annotations
+
+Stub annotations also resolve string arguments to supported typing forms as forward references.
+A string passed to an ordinary property factory remains accepted.
+
+```pyi
+from typing import Callable
+
+import bpy
+from mypy_extensions import VarArg
+
+class LightShow(bpy.types.Operator):
+    label = "Create Character"
+    name = "lightshow.letter_creation"
+
+    filepath: bpy.props.StringProperty(subtype="FILE_PATH")  # OK
+
+# snapshot: undefined-name
+def f(x: Callable[[VarArg("os")], None]):  # F821
+    pass
+```
+
+```snapshot
+error[F821]: Undefined name `os`
+  --> src/mdtest_snippet.pyi:13:28
+   |
+13 | def f(x: Callable[[VarArg("os")], None]):  # F821
+   |                            ^^
+```
+
+### Bindings created in annotations
+
+Ruff resolves the comprehension target within the annotation expression. Python rejects the
+annotation containing an assignment expression; Ruff reports the later load of `y` as undefined.
+
+```py
+from __future__ import annotations
+
+from typing import Annotated
+
+foo = [1, 2, 3, 4, 5]
+
+
+class Bar:
+    baz: Annotated[
+        str,
+        [qux for qux in foo],
+    ]
+
+
+x: (y := 1)
+# snapshot: undefined-name
+print(y)
+```
+
+```snapshot
+error[F821]: Undefined name `y`
+  --> src/mdtest_snippet.py:17:7
+   |
+17 | print(y)
+   |       ^
+```
+
+### Forward references and runtime expressions
+
+Postponed annotations can refer to the enclosing class or a class defined later in the module.
+Quoted forms are accepted too.
+
+```py
+from __future__ import annotations
+
+from typing import Optional, TypeAlias, Union
+
+__version__: str
+__author__: str
+
+
+class C:
+    other: C = ...
+    other2: "C" = ...
+
+    def from_str(self, s: str) -> C: ...
+    def from_str2(self, s: str) -> "C": ...
+
+
+class A:
+    foo: B
+    foo2: "B"
+    bar: dict[str, B]
+    bar2: dict[str, "A"]
+
+
+class B:
+    foo: A
+    bar: dict[str, A]
+```
+
+A bare annotation does not assign a value in a Python source file, so reading the name as a runtime
+expression is still an error in a class or module scope.
+
+```py
+class MyClass:
+    foo: int
+    # snapshot: undefined-name
+    bar = foo
+    bar = "foo"
+```
+
+```snapshot
+error[F821]: Undefined name `foo`
+  --> src/mdtest_snippet.py:30:11
+   |
+30 |     bar = foo
+   |           ^^^
+```
+
+```py
+baz: MyClass
+# error: 8 [undefined-name] "Undefined name `baz`"
+eggs = baz
+eggs = "baz"
+```
+
+The right-hand sides of `TypeAlias` assignments and class bases are evaluated eagerly. Quoting a
+forward reference avoids the undefined-name diagnostic in those expressions.
+
+```py
+# snapshot: undefined-name
+MaybeDStr: TypeAlias = Optional[DStr]
+MaybeDStr2: TypeAlias = Optional["DStr"]
+# error: 25 [undefined-name] "Undefined name `D`"
+DStr: TypeAlias = Union[D, str]
+DStr2: TypeAlias = Union["D", str]
+
+
+class D: ...
+```
+
+```snapshot
+error[F821]: Undefined name `DStr`
+  --> src/mdtest_snippet.py:37:33
+   |
+37 | MaybeDStr: TypeAlias = Optional[DStr]
+   |                                 ^^^^
+```
+
+```py
+class Leaf: ...
+
+
+# snapshot: undefined-name
+class Tree(list[Tree | Leaf]): ...
+
+
+class Tree2(list["Tree | Leaf"]): ...
+```
+
+```snapshot
+error[F821]: Undefined name `Tree`
+  --> src/mdtest_snippet.py:49:17
+   |
+49 | class Tree(list[Tree | Leaf]): ...
+   |                 ^^^^
+```
