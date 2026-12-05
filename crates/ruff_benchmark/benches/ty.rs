@@ -2079,6 +2079,13 @@ fn benchmark_union_construction(criterion: &mut Criterion) {
     .ok();
     benchmark_micro_case(criterion, "ty_micro[inherited_method_union_256]", &methods);
 
+    let class_methods = methods.replace("def link(self)", "@classmethod\n    def link(cls)");
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[inherited_classmethod_union_256]",
+        &class_methods,
+    );
+
     // A registry can mix a union of model instances with the model classes themselves.
     // Each class object has the same metaclass, unrelated to every instance in the union.
     let mut mixed = String::from("from typing import Union\n");

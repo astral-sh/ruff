@@ -31,6 +31,20 @@ pub(super) fn walk_subclass_of_type<'db, V: super::visitor::TypeVisitor<'db> + ?
 }
 
 impl<'db> SubclassOfType<'db> {
+    /// Comparisons of two ordinary `type[C]` bounds use the same class relation
+    /// as nominal instances. Protocols, dynamic bounds and type variables have
+    /// separate rules.
+    pub(super) fn has_unrelated_class(self, db: &'db dyn Db, other: Self) -> bool {
+        let (SubclassOfInner::Class(left), SubclassOfInner::Class(right)) =
+            (self.subclass_of, other.subclass_of)
+        else {
+            return false;
+        };
+        left.static_class_literal(db)
+            .zip(right.static_class_literal(db))
+            .is_some_and(|(left, right)| left.is_unrelated_to(db, right))
+    }
+
     /// Construct a new [`Type`] instance representing a given class object (or a given dynamic type)
     /// and all possible subclasses of that class object/dynamic type.
     ///

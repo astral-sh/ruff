@@ -1399,6 +1399,9 @@ impl<'db> UnionBuilder<'db> {
                 .has_incomparable_parameters(right.signatures(db)),
             (Type::ClassLiteral(_), Type::ClassLiteral(_))
             | (Type::ModuleLiteral(_), Type::ModuleLiteral(_)) => true,
+            (Type::SubclassOf(left), Type::SubclassOf(right)) => {
+                !self.cycle_recovery && left.has_unrelated_class(db, right)
+            }
             // Distributing `Any & Literal["a", "b"]` produces one intersection per
             // value. Each intersection is still bounded by its literal.
             (Type::Intersection(left), Type::Intersection(right))
@@ -1438,6 +1441,10 @@ impl<'db> UnionBuilder<'db> {
                 // Even when both methods wrap the same function, one can only subsume
                 // the other if its `__self__` type also subsumes the other receiver.
                 match (left.self_instance(db), right.self_instance(db)) {
+                    (Type::ClassLiteral(left), Type::ClassLiteral(right)) => left != right,
+                    (Type::SubclassOf(left), Type::SubclassOf(right)) => {
+                        !self.cycle_recovery && left.has_unrelated_class(db, right)
+                    }
                     (Type::LiteralValue(left), Type::LiteralValue(right)) => {
                         !left.is_literal_string()
                             && !right.is_literal_string()
