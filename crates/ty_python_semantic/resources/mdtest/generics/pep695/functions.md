@@ -6566,6 +6566,63 @@ def single_matching_constraint[U: list[Any]](value: U) -> None:
     reveal_type(single_constraint(value))  # revealed: list[int]
 ```
 
+## Passing a type variable to an overloaded function
+
+Different overloads can accept different members of a type variable's bound or constraints. The call
+is valid if the overloads cover every possible argument after narrowing.
+
+```py
+from typing import overload
+
+@overload
+def convert(value: int) -> str: ...
+@overload
+def convert(value: str) -> bytes: ...
+def convert(value: int | str) -> str | bytes:
+    raise NotImplementedError
+
+def bounded[T: int | str](value: object, kind: type[T]):
+    if isinstance(value, kind):
+        reveal_type(convert(value))  # revealed: str | bytes
+
+def constrained[C: (int, str)](value: C):
+    reveal_type(convert(value))  # revealed: str | bytes
+
+def narrowed[W: int | str | bytes](value: W):
+    convert(value)  # error: [no-matching-overload]
+    if not isinstance(value, bytes):
+        reveal_type(convert(value))  # revealed: str | bytes
+```
+
+A generic overload can return the caller's subtype of each bound member.
+
+```py
+@overload
+def identity[I: int](value: I) -> I: ...
+@overload
+def identity[S: str](value: S) -> S: ...
+def identity(value: int | str) -> int | str:
+    return value
+
+def preserve[T: int | str](value: T) -> T:
+    return identity(value)
+```
+
+If one overload covers the entire type variable after expanding a union, it can infer `list[T]` for
+that alternative.
+
+```py
+@overload
+def wrap[T: int | str](value: T) -> list[T]: ...
+@overload
+def wrap(value: None) -> None: ...
+def wrap(value):
+    raise NotImplementedError
+
+def maybe_wrap[T: int | str](value: T | None):
+    reveal_type(wrap(value))  # revealed: list[T@maybe_wrap] | None
+```
+
 ## Selecting constraints for narrowed caller type variables
 
 Caller type variables are not inferable when selecting a constraint for a callee's type variable:
