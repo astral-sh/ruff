@@ -323,6 +323,96 @@ def tagged_factory[T](tag: TypeOf[Tag[T]]) -> Callable[[T], T]:
 reveal_type(generic_context(tagged_factory))
 ```
 
+A recursive alias can expose a type variable on a later expansion. The first nested tuple in
+`Later[int, T]` starts with `T`, so the factory binds it.
+
+```py
+type Later[A, B] = tuple[A, list[Later[B, list[B]]]]
+
+def recursive_factory[T](value: Later[int, T]) -> Callable[[T], T]:
+    return lambda x: x
+
+def use_factory(tree: Later[int, str]) -> None:
+    reveal_type(recursive_factory(tree))  # revealed: (str, /) -> str
+    recursive_factory(tree)(1)  # error: [invalid-argument-type]
+```
+
+Here the recursive reference passes `B` to the unused parameter `C`. The returned callable stays
+generic whether we expand the alias once or leave it as written.
+
+```py
+type Discard[A, B, C] = list[Discard[list[A], int, B]]
+
+def direct[T](value: Discard[int, T, int]) -> Callable[[T], T]:
+    return lambda x: x
+
+def expanded[T](value: list[Discard[list[int], int, T]]) -> Callable[[T], T]:
+    return lambda x: x
+
+reveal_type(direct([])(1))  # revealed: Literal[1]
+reveal_type(expanded([])(1))  # revealed: Literal[1]
+```
+
+Specialization can also erase an occurrence. On every expansion of `Masked[object, int, T, int]`,
+`A | B` simplifies to `object`, including the step where `B` is `T`.
+
+```py
+type Masked[A, B, C, D] = tuple[A | B, list[Masked[object, C, int, list[D]]]]
+
+def masked_factory[T](value: Masked[object, int, T, int]) -> Callable[[T], T]:
+    return lambda x: x
+
+reveal_type(masked_factory((0, []))(1))  # revealed: Literal[1]
+```
+
+Swapping the first two arguments also preserves their union. Here `T` stays local to the returned
+callable even as the third argument grows.
+
+```py
+type Swap[A, B, C] = tuple[A | B, list[Swap[B, A, list[C]]]]
+
+def swap_factory[T](value: Swap[object, T, int]) -> Callable[[T], T]:
+    return lambda x: x
+
+reveal_type(swap_factory((0, []))(1))  # revealed: Literal[1]
+```
+
+In a recursive return annotation, `T` can still occur only inside callables. The outermost callable
+gets its own type parameter.
+
+```py
+type Tree[A] = tuple[Callable[[A], A], list[Tree[list[A]]]]
+
+def make_tree[T]() -> Tree[T]:
+    raise NotImplementedError
+
+reveal_type(make_tree()[0](1))  # revealed: Literal[1]
+```
+
+## Deep arguments in recursive parameter annotations
+
+The assignment aliases eagerly build 192 nested lists. Each expansion of `Later` adds another 192.
+We can determine that the factory binds `T` from the original arguments.
+
+```py
+from typing import Callable, TypeVar
+from ty_extensions._internal import generic_context
+
+X = TypeVar("X")
+Four = list[list[list[list[X]]]]
+Sixteen = Four[Four[Four[Four[X]]]]
+SixtyFour = Sixteen[Sixteen[Sixteen[Sixteen[X]]]]
+Deep = SixtyFour[SixtyFour[SixtyFour[X]]]
+
+type Later[A, B] = tuple[A, list[Later[B, Deep[B]]]]
+
+def factory[T](value: Later[int, T]) -> Callable[[T], T]:
+    return lambda x: x
+
+# revealed: ty_extensions._internal.GenericContext[T@factory]
+reveal_type(generic_context(factory))
+```
+
 ## Naming a generic `Callable` with paramspecs: function return values
 
 The same pattern holds if the callable involves a paramspec.
