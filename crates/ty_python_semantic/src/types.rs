@@ -2575,23 +2575,6 @@ impl<'db> Type<'db> {
             .is_some_and(|marker| marker.flags.contains(DivergentFlags::FROM_METACLASS))
     }
 
-    /// Attribute lookup and metaclass factories can feed the result back into the class
-    /// definition. For example, `class C(C.attr)` needs the type of `C.attr` to infer the
-    /// bases of `C`. In these positions we still know that the metaclass is a class object.
-    fn with_metaclass_fallback(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
-        let recover = |ty: &Self| {
-            if ty.is_divergent_metaclass() {
-                SubclassOfType::subclass_of_unknown()
-            } else {
-                *ty
-            }
-        };
-        match self {
-            Type::Union(union) => union.map_leave_aliases(db, env, recover),
-            _ => recover(&self),
-        }
-    }
-
     const fn pending_narrowing() -> Self {
         Self::Divergent(DivergentType {
             origin: DivergentOrigin::PendingNarrowing,
@@ -4799,8 +4782,7 @@ impl<'db> Type<'db> {
                 .class_namespace_member(db, env, class, name, policy),
 
             Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_) => ty
-                .to_meta_type(db, env)
-                .with_metaclass_fallback(db, env)
+                .to_meta_type_with_fallback(db, env)
                 .class_object_member(db, env, name, policy),
 
             _ => ty
@@ -9727,6 +9709,35 @@ impl<'db> Type<'db> {
     #[must_use]
     fn to_meta_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.to_meta_type_with_recursion(db, env, &TypeRecursionContext::default())
+    }
+
+    /// Like [`Self::to_meta_type`], but recover unresolved metaclasses as `type[Unknown]`.
+    /// Use this for attribute lookup and metaclass factories, which can feed the result back
+    /// into the class definition. For example, inferring the bases of `class C(C.attr)`
+    /// requires looking up `C.attr` while the metaclass of `C` is still unknown.
+    #[must_use]
+    fn to_meta_type_with_fallback(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+        let unknown = SubclassOfType::subclass_of_unknown();
+        match self.to_meta_type(db, env) {
+            Type::Union(union) => union.map_leave_aliases(db, env, |ty| {
+                if !ty.is_divergent_metaclass() {
+                    return *ty;
+                }
+
+                // If the factory returns `type[C] | type[object]`, the recursive arm adds
+                // nothing. Check the return type itself because `type[C] | type[int]` has
+                // the same provisional metaclasses but still needs the fallback.
+                if let Type::Union(returns) = self.expand_top_level_aliases(db, env)
+                    && returns.contains_member(db, KnownClass::Type.to_instance(db, env))
+                {
+                    Type::Never
+                } else {
+                    unknown
+                }
+            }),
+            ty if ty.is_divergent_metaclass() => unknown,
+            ty => ty,
+        }
     }
 
     fn to_meta_type_with_recursion(
