@@ -1,5 +1,4 @@
 use crate::ProgramEnvironment;
-use std::borrow::Cow;
 
 use itertools::Either;
 use ruff_db::diagnostic::Span;
@@ -104,7 +103,7 @@ pub(super) fn synthesize_typed_dict_method<'db>(
 #[derive(Debug, Copy, Clone)]
 pub(super) enum TypedDictFields<'db> {
     Dynamic(&'db TypedDictSchema<'db>),
-    Static(&'db FxIndexMap<Name, super::Field<'db>>),
+    Static(&'db [(Name, TypedDictField<'db>)]),
 }
 
 impl<'db> TypedDictFields<'db> {
@@ -115,18 +114,12 @@ impl<'db> TypedDictFields<'db> {
         }
     }
 
-    fn iter(self) -> impl Iterator<Item = (&'db Name, Cow<'db, TypedDictField<'db>>)> {
+    fn iter(self) -> impl Iterator<Item = (&'db Name, &'db TypedDictField<'db>)> {
         match self {
-            TypedDictFields::Dynamic(schema) => Either::Left(
-                schema
-                    .iter()
-                    .map(|(name, field)| (name, Cow::Borrowed(field))),
-            ),
-            TypedDictFields::Static(fields) => Either::Right(
-                fields
-                    .iter()
-                    .map(|(name, field)| (name, Cow::Owned(TypedDictField::from_field(field)))),
-            ),
+            TypedDictFields::Dynamic(schema) => Either::Left(schema.iter()),
+            TypedDictFields::Static(fields) => {
+                Either::Right(fields.iter().map(|(name, field)| (name, field)))
+            }
         }
     }
 }

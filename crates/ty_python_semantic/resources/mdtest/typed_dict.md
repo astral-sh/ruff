@@ -4341,6 +4341,32 @@ def check(child: Child):
     reveal_type(child["extra"])  # revealed: Child | Sibling
 ```
 
+## Calling `get` on a recursive `TypedDict`
+
+To infer the return type of `Left.get`, ty collects the inherited fields of `Left`. Resolving
+`Base.value` can lead back to those fields through `Child`.
+
+```py
+from __future__ import annotations
+from typing_extensions import ReadOnly, TypedDict
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    value: Child | None
+
+class Left(Base):
+    left: Left | None
+
+class Right(Base):
+    right: int | Child
+
+class Child(Left, Right): ...
+
+def make_left() -> Left:
+    return {"value": None, "left": None}
+
+reveal_type(make_left().get("value"))  # revealed: Child | None
+```
+
 ## Incompatible field overrides
 
 Overriding an inherited `TypedDict` field must preserve the compatibility rules from the typing

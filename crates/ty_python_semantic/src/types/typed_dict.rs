@@ -12,9 +12,7 @@ use ruff_python_ast::{self as ast, AnyNodeRef, StmtClassDef, name::Name};
 use ruff_text_size::Ranged;
 use rustc_hash::FxHashMap;
 
-use super::class::{
-    ClassLiteral, ClassType, CodeGeneratorKind, DynamicTypedDictLiteral, KnownClass,
-};
+use super::class::{ClassLiteral, ClassType, DynamicTypedDictLiteral, KnownClass};
 use super::context::InferContext;
 use super::diagnostic::{
     self, INVALID_ARGUMENT_TYPE, INVALID_ASSIGNMENT, INVALID_TYPED_DICT_KEY,
@@ -557,9 +555,9 @@ impl<'db> TypedDictType<'db> {
                 return TypedDictSchema::default();
             };
             class_literal
-                .collect_fields(db, specialization, CodeGeneratorKind::TypedDict)
-                .into_iter()
-                .map(|(name, field)| (name, TypedDictField::from_field(&field)))
+                .typed_dict_fields(db, specialization)
+                .iter()
+                .cloned()
                 .collect()
         }
 
@@ -3219,7 +3217,7 @@ impl<'db> TypedDictField<'db> {
         self.first_declaration
     }
 
-    /// Create a `TypedDictField` from a [`Field`] with `FieldKind::TypedDict`.
+    /// Create a `TypedDictField` from a [`Field`](super::class::Field) with `FieldKind::TypedDict`.
     pub(crate) fn from_field(field: &super::class::Field<'db>) -> Self {
         TypedDictFieldBuilder::new(field.declared_ty)
             .required(field.is_required())
