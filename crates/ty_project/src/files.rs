@@ -11,6 +11,23 @@ use ruff_db::files::File;
 use crate::Project;
 use crate::db::Db;
 
+#[derive(Debug, Copy, Clone, get_size2::GetSize)]
+pub enum OpenFileKind {
+    Included,
+    /// Outside the indexing roots. Track ordinary documents too, because
+    /// an edit can add a script block to the open buffer.
+    External,
+}
+
+impl OpenFileKind {
+    pub(super) fn should_check(self, db: &dyn Db, file: File) -> bool {
+        match self {
+            Self::Included => true,
+            Self::External => crate::script::has_inline_ty_config(db, file),
+        }
+    }
+}
+
 /// The indexed files of a project.
 ///
 /// The indexing happens lazily, but the files are then cached for subsequent reads.

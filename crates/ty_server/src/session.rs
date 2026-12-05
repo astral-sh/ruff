@@ -1484,13 +1484,7 @@ impl Session {
 
                 let db = self.project_db_mut(path);
                 match system_path_to_file(db, system_path) {
-                    Ok(file) => {
-                        let project = db.project();
-
-                        if project.should_check_open_path(db, system_path) {
-                            project.open_file(db, file);
-                        }
-                    }
+                    Ok(file) => db.project().open_document(db, file),
                     Err(err) => tracing::warn!("Failed to open file {system_path}: {err}"),
                 }
             }
@@ -1501,7 +1495,7 @@ impl Session {
 
                 let db = self.project_db_mut(path);
                 let virtual_file = db.files().virtual_file(db, virtual_path);
-                db.project().open_file(db, virtual_file.file());
+                db.project().open_document(db, virtual_file.file());
             }
         }
 
@@ -2289,6 +2283,13 @@ impl OpenDocumentHandle {
         system_path: &SystemPath,
         removed_document: &Document,
     ) -> bool {
+        // An external document may have been opened in a different project
+        // before the workspace folders or search paths changed.
+        for db in session.projects_mut() {
+            if let Some(file) = db.files().try_system(db, system_path) {
+                db.project().close_file(db, file);
+            }
+        }
         let db = session.project_db_mut(self.notebook_or_file_path());
 
         // The editor can delete the file before closing it and before its watcher
@@ -2299,8 +2300,6 @@ impl OpenDocumentHandle {
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
 
         if let Some(file) = db.files().try_system(db, system_path) {
-            db.project().close_file(db, file);
-
             // In case we preferred the language given by the Client
             // over the one detected by the file extension, remove the file
             // from the project to handle cases where a user changes the language

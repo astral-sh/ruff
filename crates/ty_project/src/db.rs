@@ -91,7 +91,7 @@ fn program_for_dependency<'db>(db: &'db dyn Db, path: &SystemPath) -> Option<Pro
 /// for files whose open state actually changed.
 #[salsa::tracked(heap_size=ruff_memory_usage::heap_size, returns(copy))]
 fn is_open_file_impl(db: &dyn Db, file: File) -> bool {
-    db.project().open_files(db).contains(&file)
+    db.project().open_files(db).contains_key(&file)
 }
 
 #[salsa::db]

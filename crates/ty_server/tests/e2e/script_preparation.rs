@@ -12,10 +12,9 @@ use ruff_python_trivia::textwrap::dedent;
 use ty_project::{UseUv, uv_test_env_vars};
 use ty_server::{ClientOptions, DiagnosticMode};
 
-use crate::TestServerBuilder;
-#[cfg(feature = "test-uv")]
 use crate::diagnostic_snapshots::condensed_document_diagnostic_snapshot;
 use crate::diagnostic_snapshots::condensed_workspace_diagnostic_snapshot;
+use crate::{TestServer, TestServerBuilder};
 
 #[test]
 #[cfg(feature = "test-uv")]
@@ -181,6 +180,115 @@ fn reopening_a_script_picks_up_project_uv_opt_in() -> Result<()> {
     let disabled =
         condensed_document_diagnostic_snapshot(server.document_diagnostic_request(script, None));
     assert_eq!(disabled, initial);
+    Ok(())
+}
+
+#[test]
+fn external_script_diagnostics_follow_inline_ty_configuration() -> Result<()> {
+    let script = SystemPath::new("outside/script.py");
+    let source = dedent(
+        r"
+        # /// script
+        # dependencies = []
+        # ///
+
+        missing
+        ",
+    );
+    let configured = dedent(
+        r"
+        # /// script
+        # dependencies = []
+        # [tool.ty]
+        # ///
+
+        missing
+        ",
+    );
+    let mut server = workspace_builder(DiagnosticMode::Workspace)?
+        .with_file("src/ty.toml", "rules.unresolved-reference = 'warn'")?
+        .with_file("src/main.py", "workspace_missing")?
+        .with_file(script, &configured)?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let document_diagnostics = |server: &mut TestServer| {
+        condensed_document_diagnostic_snapshot(server.document_diagnostic_request(script, None))
+    };
+    let workspace_diagnostics = |server: &mut TestServer| {
+        condensed_workspace_diagnostic_snapshot(server.workspace_diagnostic_request(None, None))
+    };
+    let edit = |text: &str| {
+        vec![
+            lsp_types::TextDocumentContentChangeWholeDocument {
+                text: text.to_owned(),
+            }
+            .into(),
+        ]
+    };
+
+    let workspace = workspace_diagnostics(&mut server);
+    assert!(!workspace.contains("script.py"));
+    server.open_text_document(script, "missing", 1);
+    assert!(document_diagnostics(&mut server).is_empty());
+    assert_eq!(workspace_diagnostics(&mut server), workspace);
+
+    server.change_text_document(script, edit(&configured), 2);
+    let diagnostic = document_diagnostics(&mut server);
+    assert!(
+        diagnostic.contains("[ERROR]: Name `missing`"),
+        "{diagnostic}"
+    );
+    assert!(workspace_diagnostics(&mut server).contains(&diagnostic));
+
+    let invalid = configured.replace("[tool.ty]", "[tool.ty]\n# unknown-option = true");
+    server.change_text_document(script, edit(&invalid), 3);
+    let diagnostic = document_diagnostics(&mut server);
+    assert!(diagnostic.contains("unknown-option"), "{diagnostic}");
+
+    server.change_text_document(script, edit(&source), 4);
+    assert!(document_diagnostics(&mut server).is_empty());
+    assert_eq!(workspace_diagnostics(&mut server), workspace);
+
+    // The saved script still declares [tool.ty].
+    server.close_text_document(script);
+    assert_eq!(workspace_diagnostics(&mut server), workspace);
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-uv")]
+fn external_script_resolves_synced_dependencies_without_diagnostics() -> Result<()> {
+    let script = SystemPath::new("outside/script.py");
+    let source = dedent(
+        r#"
+        # /// script
+        # dependencies = ["attrs==25.4.0"]
+        # ///
+
+        import attrs
+        missing
+        "#,
+    );
+    let mut server = workspace_builder(DiagnosticMode::OpenFilesOnly)?
+        .with_file(script, &source)?
+        .with_uv_script_manager()
+        .with_real_uv()?
+        .enable_workspace_diagnostic_refresh(true)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let attrs = lsp_types::Position::new(5, 7);
+    server.open_text_document(script, &source, 1);
+    server.await_diagnostic_refresh();
+    assert!(server.goto_definition_request(script, attrs).is_some());
+    assert!(
+        condensed_document_diagnostic_snapshot(server.document_diagnostic_request(script, None))
+            .is_empty()
+    );
+
+    server.close_text_document(script);
+    assert!(server.goto_definition_request(script, attrs).is_none());
     Ok(())
 }
 

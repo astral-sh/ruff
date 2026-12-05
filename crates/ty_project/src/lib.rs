@@ -10,7 +10,7 @@ use crate::walk::{ProjectFilesFilter, ProjectFilesWalker};
 #[cfg(feature = "testing")]
 pub use db::testing::TestDb;
 pub use db::{ChangeResult, CheckMode, Db, ProjectDatabase, SalsaMemoryDump};
-use files::{Index, Indexed, IndexedFiles};
+use files::{Index, Indexed, IndexedFiles, OpenFileKind};
 
 use metadata::settings::Settings;
 pub use metadata::{ProjectMetadata, ProjectMetadataError};
@@ -21,12 +21,11 @@ use ruff_db::diagnostic::{
 use ruff_db::files::{File, FilePath, system_path_to_directory, system_path_to_file};
 use ruff_db::parsed::parsed_module;
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use salsa::{Database, Durability, Setter};
 pub use script::script_tag;
 use std::backtrace::BacktraceStatus;
-use std::collections::{BTreeSet, hash_set};
-use std::iter::FusedIterator;
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 use ty_python_core::ProgramFile;
@@ -68,7 +67,7 @@ pub struct Project {
     /// The files that are open in the project.
     #[returns(ref)]
     #[default]
-    open_fileset: FxHashSet<File>,
+    open_fileset: OpenFiles,
 
     /// The first-party files of this project.
     #[default]
@@ -122,6 +121,8 @@ pub struct Project {
     #[returns(copy)]
     force_exclude_flag: bool,
 }
+
+type OpenFiles = FxHashMap<File, OpenFileKind>;
 
 /// Controls discovery of indexed project members.
 ///
@@ -402,7 +403,7 @@ impl Project {
     }
 
     /// Returns whether to type check an explicitly opened system path.
-    pub fn should_check_open_path(self, db: &dyn Db, path: &SystemPath) -> bool {
+    fn should_check_open_path(self, db: &dyn Db, path: &SystemPath) -> bool {
         let filter = ProjectFilesFilter::from_project(db, self);
         self.indexing_mode(db)
             .should_check_open_path(path, self.root(db), &filter)
@@ -556,7 +557,7 @@ impl Project {
         let mut diagnostics = self.check_settings(db);
 
         let files = ProjectFiles::new(db, self);
-        reporter.set_files(files.len());
+        reporter.set_files(files.to_check.len());
 
         diagnostics.extend_from_slice(files.diagnostics());
 
@@ -593,7 +594,7 @@ impl Project {
                         // a file invalidates the `check_file_impl` query of every file!
                         // Scripts with invalid settings are never parsed by `check_file_impl`, so
                         // they have no AST to clear.
-                        if !open_files.contains(&file)
+                        if !open_files.contains_key(&file)
                             && Script::for_file(db, file)
                                 .is_none_or(|script| script.has_valid_settings(db))
                         {
@@ -620,22 +621,44 @@ impl Project {
         );
     }
 
-    /// Opens a file in the project.
+    /// Tracks a document opened by the editor, applying the project's source filters.
+    /// External scripts use their own environment for navigation and opt into
+    /// diagnostics by declaring inline ty options.
+    pub fn open_document(self, db: &mut dyn Db, file: File) {
+        let kind = match file.path(db) {
+            FilePath::SystemVirtual(_) => OpenFileKind::Included,
+            FilePath::System(path) if self.should_check_open_path(db, path) => {
+                OpenFileKind::Included
+            }
+            FilePath::System(path) if !path.starts_with(self.root(db)) => OpenFileKind::External,
+            _ => return,
+        };
+        self.insert_open_file(db, file, kind);
+    }
+
+    /// Opens a file for checking regardless of the project's source filters.
     pub fn open_file(self, db: &mut dyn Db, file: File) {
+        self.insert_open_file(db, file, OpenFileKind::Included);
+    }
+
+    fn insert_open_file(self, db: &mut dyn Db, file: File, kind: OpenFileKind) {
         tracing::debug!("Opening file `{}`", file.path(db));
 
         let mut open_files = self.take_open_files(db);
-        open_files.insert(file);
-        self.set_open_files(db, open_files);
+        open_files.insert(file, kind);
+        self.set_open_fileset(db).to(open_files);
     }
 
     /// Closes a file in the project.
     pub fn close_file(self, db: &mut dyn Db, file: File) -> bool {
+        if !self.open_files(db).contains_key(&file) {
+            return false;
+        }
         tracing::debug!("Closing file `{}`", file.path(db));
 
         let mut open_files = self.take_open_files(db);
-        let removed = open_files.remove(&file);
-        self.set_open_files(db, open_files);
+        let removed = open_files.remove(&file).is_some();
+        self.set_open_fileset(db).to(open_files);
 
         removed
     }
@@ -698,7 +721,7 @@ impl Project {
     }
 
     /// Returns the open files in the project.
-    fn open_files(self, db: &dyn Db) -> &FxHashSet<File> {
+    fn open_files(self, db: &dyn Db) -> &OpenFiles {
         self.open_fileset(db)
     }
 
@@ -707,7 +730,10 @@ impl Project {
     pub fn set_open_files(self, db: &mut dyn Db, open_files: FxHashSet<File>) {
         tracing::debug!("Set open project files (count: {})", open_files.len());
 
-        self.set_open_fileset(db).to(open_files);
+        self.set_open_fileset(db).to(open_files
+            .into_iter()
+            .map(|file| (file, OpenFileKind::Included))
+            .collect());
     }
 
     /// Permanently marks the project as never having open files, so reads of the
@@ -715,16 +741,16 @@ impl Project {
     fn freeze_open_files(self, db: &mut dyn Db) {
         self.set_open_fileset(db)
             .with_durability(Durability::NEVER_CHANGE)
-            .to(FxHashSet::default());
+            .to(OpenFiles::default());
     }
 
     /// This takes the open files from the project and returns them.
-    fn take_open_files(self, db: &mut dyn Db) -> FxHashSet<File> {
+    fn take_open_files(self, db: &mut dyn Db) -> OpenFiles {
         tracing::debug!("Take open project files");
 
         // Salsa will cancel any pending queries and remove its own reference to `open_files`
         // so that the reference counter to `open_files` now drops to 1.
-        self.set_open_fileset(db).to(FxHashSet::default())
+        self.set_open_fileset(db).to(OpenFiles::default())
     }
 
     #[tracing::instrument(level = "debug", skip(self, db))]
@@ -921,7 +947,7 @@ impl Project {
 pub struct ScriptFiles<'db> {
     db: &'db dyn Db,
     indexed: Indexed<'db>,
-    open_files: &'db FxHashSet<File>,
+    open_files: &'db OpenFiles,
 }
 
 impl ScriptFiles<'_> {
@@ -929,7 +955,7 @@ impl ScriptFiles<'_> {
     pub fn iter(&self) -> impl Iterator<Item = File> + '_ {
         let indexed = self.indexed.scripts();
         indexed.iter().copied().chain(
-            self.open_files.iter().copied().filter(move |file| {
+            self.open_files.keys().copied().filter(move |file| {
                 !indexed.contains(file) && script_tag(self.db, *file).is_some()
             }),
         )
@@ -972,7 +998,7 @@ pub(crate) fn is_project_file(db: &dyn Db, file: File) -> bool {
 
     let project = db.project();
     // Indexed files should not depend on changes to the open-file set.
-    project.files(db).contains(file) || project.open_files(db).contains(&file)
+    project.files(db).contains(file) || project.open_files(db).contains_key(&file)
 }
 
 /// In open-files mode, only report diagnostics while the file is open, even if
@@ -982,7 +1008,7 @@ pub(crate) fn is_project_file(db: &dyn Db, file: File) -> bool {
 fn should_report_diagnostics(db: &dyn Db, file: File) -> bool {
     let project = db.project();
     if project.effective_check_mode(db) == CheckMode::OpenFiles
-        && !project.open_files(db).contains(&file)
+        && !project.open_files(db).contains_key(&file)
     {
         tracing::trace!(
             "Not reporting diagnostics for {} because it is not open",
@@ -1007,8 +1033,9 @@ fn should_check_file(db: &dyn Db, file: File) -> bool {
 
 /// Returns whether to collect diagnostics for a system file.
 ///
-/// Both modes check open files. For closed files, [`CheckMode::OpenFiles`] uses the
-/// language server's inclusion rules and [`CheckMode::AllFiles`] uses the project index.
+/// Both modes check included open files and external open scripts with inline ty settings.
+/// For closed files, [`CheckMode::OpenFiles`] uses the language server's inclusion rules
+/// and [`CheckMode::AllFiles`] uses the project index.
 ///
 /// This query provides a per-file backdating boundary around the project-wide file sets. Updating
 /// either set can revalidate this query, but Salsa can backdate unchanged results before invalidation
@@ -1027,16 +1054,21 @@ fn should_check_system_file(db: &dyn Db, file: File) -> bool {
     // be quite helpful for narrowing down the issue. The messages are at TRACE because they are
     // extremely noisy.
 
+    let check_open = || {
+        project
+            .open_files(db)
+            .get(&file)
+            .is_some_and(|kind| kind.should_check(db, file))
+    };
     match project.check_mode(db) {
         CheckMode::OpenFiles => {
             // Check the path first so we don't walk the project or depend on the open file set
             // for included files. Opening or closing one can then reuse its index and inferred types.
-            let should_check = project.is_file_included(db, path).is_included()
-                || project.open_files(db).contains(&file);
+            let should_check = project.is_file_included(db, path).is_included() || check_open();
             if !should_check {
                 tracing::trace!(
                     "Not checking {path} because check mode is `OpenFiles` \
-                     and it is neither included nor open"
+                     and it is neither included nor eligible for diagnostics while open"
                 );
             }
             should_check
@@ -1049,13 +1081,12 @@ fn should_check_system_file(db: &dyn Db, file: File) -> bool {
             // that a `file://...` scheme corresponds to a saved file on disk, and anything else is
             // "virtual." For example, neovim uses `file://...` even for an open buffer that does not
             // correspond to a file saved to disk yet.
-            let should_check =
-                project.files(db).contains(file) || project.open_files(db).contains(&file);
+            let should_check = project.files(db).contains(file) || check_open();
             if !should_check {
                 tracing::trace!(
                     "Not checking {path} because check mode is `AllFiles` \
                      and it is not a virtual path, in the project files \
-                     or in the open file set"
+                     or eligible for diagnostics while open"
                 );
             }
             should_check
@@ -1123,33 +1154,46 @@ pub(crate) fn check_file_impl(
 }
 
 #[derive(Debug)]
-enum ProjectFiles<'a> {
-    OpenFiles(&'a FxHashSet<File>),
-    Indexed(files::Indexed<'a>),
+struct ProjectFiles<'a> {
+    indexed: Option<Indexed<'a>>,
+    to_check: Vec<File>,
 }
 
 impl<'a> ProjectFiles<'a> {
     fn new(db: &'a dyn Db, project: Project) -> Self {
-        match project.effective_check_mode(db) {
-            CheckMode::OpenFiles => ProjectFiles::OpenFiles(project.open_files(db)),
-            CheckMode::AllFiles => ProjectFiles::Indexed(project.files(db)),
+        let indexed = match project.effective_check_mode(db) {
+            CheckMode::OpenFiles => None,
+            CheckMode::AllFiles => Some(project.files(db)),
+        };
+        let open = project.open_files(db);
+        let mut to_check = Vec::with_capacity(indexed.as_ref().map_or(open.len(), Indexed::len));
+        if let Some(index) = &indexed {
+            to_check.extend(index);
         }
+        to_check.extend(open.iter().filter_map(|(&file, &kind)| {
+            // In workspace mode, let the index decide which workspace files to check.
+            if let Some(index) = &indexed
+                && (matches!(kind, OpenFileKind::Included) || index.contains(file))
+            {
+                return None;
+            }
+            kind.should_check(db, file).then_some(file)
+        }));
+        Self { indexed, to_check }
     }
 
     /// Only parallel, one-shot project checks can benefit from a size-ordered queue
     /// without reading sources for open files or incremental checks.
     fn use_size_ordered_queue(&self, db: &dyn Db) -> bool {
-        matches!(self, Self::Indexed(_))
-            && db.files().is_frozen()
-            && rayon::current_num_threads() > 1
+        self.indexed.is_some() && db.files().is_frozen() && rayon::current_num_threads() > 1
     }
 
     /// Schedule one check per file, starting larger files first in parallel one-shot checks.
-    fn parallel_checks(&self, db: &dyn Db) -> impl ParallelIterator<Item = File> + use<> {
-        let mut files: Vec<_> = self.into_iter().collect();
+    fn parallel_checks(self, db: &dyn Db) -> impl ParallelIterator<Item = File> + use<> {
         if !self.use_size_ordered_queue(db) {
-            return rayon::iter::Either::Left(files.into_par_iter());
+            return rayon::iter::Either::Left(self.to_check.into_par_iter());
         }
+        let mut files = self.to_check;
 
         // A large file started late can leave most workers idle. Discovery has already
         // read ordinary sources to scan for script tags. Don't load notebooks just to sort.
@@ -1175,49 +1219,9 @@ impl<'a> ProjectFiles<'a> {
     }
 
     fn diagnostics(&self) -> &[Diagnostic] {
-        match self {
-            ProjectFiles::OpenFiles(_) => &[],
-            ProjectFiles::Indexed(files) => files.diagnostics(),
-        }
-    }
-
-    fn len(&self) -> usize {
-        match self {
-            ProjectFiles::OpenFiles(open_files) => open_files.len(),
-            ProjectFiles::Indexed(files) => files.len(),
-        }
+        self.indexed.as_ref().map_or(&[], Indexed::diagnostics)
     }
 }
-
-impl<'a> IntoIterator for &'a ProjectFiles<'a> {
-    type Item = File;
-    type IntoIter = ProjectFilesIter<'a>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        match self {
-            ProjectFiles::OpenFiles(files) => ProjectFilesIter::OpenFiles(files.iter()),
-            ProjectFiles::Indexed(files) => ProjectFilesIter::Indexed(files.into_iter()),
-        }
-    }
-}
-
-enum ProjectFilesIter<'db> {
-    OpenFiles(hash_set::Iter<'db, File>),
-    Indexed(files::IndexedIter<'db>),
-}
-
-impl Iterator for ProjectFilesIter<'_> {
-    type Item = File;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            ProjectFilesIter::OpenFiles(files) => files.next().copied(),
-            ProjectFilesIter::Indexed(files) => files.next(),
-        }
-    }
-}
-
-impl FusedIterator for ProjectFilesIter<'_> {}
 
 fn catch<F, R>(db: &dyn Db, file: File, f: F) -> Result<R, Diagnostic>
 where

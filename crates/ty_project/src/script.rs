@@ -230,6 +230,25 @@ pub(crate) fn use_uv_for_script(db: &dyn Db, file: File) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether this script declares its own ty configuration.
+#[salsa::tracked(returns(copy))]
+pub(crate) fn has_inline_ty_config(db: &dyn Db, file: File) -> bool {
+    let Some(tag) = script_tag(db, file) else {
+        return false;
+    };
+    match script_metadata(db, file) {
+        Some(Ok(metadata)) => metadata.ty().is_some(),
+        // A ty table with an invalid option still opts into configuration diagnostics.
+        Some(Err(_)) => toml::from_str::<toml::Table>(tag.metadata()).is_ok_and(|table| {
+            table
+                .get("tool")
+                .and_then(|tool| tool.get("ty"))
+                .is_some_and(toml::Value::is_table)
+        }),
+        None => false,
+    }
+}
+
 /// Returns the script's inline `[tool.ty]` options unless `--config-file` takes precedence.
 ///
 /// Callers can read these unmerged options before indexing the project.
