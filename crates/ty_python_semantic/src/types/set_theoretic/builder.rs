@@ -775,14 +775,59 @@ impl<'db> MemberKey<'db> {
     }
 }
 
-/// Remember the first position of each key. We can skip everything before the
-/// earliest matching key. Appends leave the index valid, but moving or replacing
-/// a member invalidates it.
+/// Remember the first position of each key in a contiguous run of union members.
+/// Appends leave the index valid, but moving or replacing a member invalidates it.
+#[derive(Clone)]
+struct IndexedRun<K> {
+    first: FxHashMap<K, usize>,
+    range: Range<usize>,
+}
+
+impl<K> Default for IndexedRun<K> {
+    fn default() -> Self {
+        Self {
+            first: FxHashMap::default(),
+            range: 0..0,
+        }
+    }
+}
+
+impl<K: Copy + Eq + std::hash::Hash> IndexedRun<K> {
+    /// Index consecutive members with keys around `anchor`. Before the anchor,
+    /// discard runs that end too soon. Once we reach it, stop at the first
+    /// member without a key. Appends must use the same anchor and key function.
+    fn extend<'db>(
+        &mut self,
+        elements: &[UnionElement<'db>],
+        anchor: usize,
+        mut key: impl FnMut(usize, Type<'db>) -> Option<K>,
+    ) {
+        while let Some(element) = elements.get(self.range.end) {
+            let index = self.range.end;
+            if let UnionElement::Type(ty) = element
+                && let Some(key) = key(index, *ty)
+            {
+                self.first.entry(key).or_insert(index);
+            } else if index < anchor {
+                self.first.clear();
+                self.range.start = index + 1;
+            } else {
+                break;
+            }
+            self.range.end += 1;
+        }
+    }
+
+    /// Resume the ordinary scan at the first match, or just after the run.
+    fn first_candidate(&self, key: K) -> usize {
+        self.first.get(&key).copied().unwrap_or(self.range.end)
+    }
+}
+
 #[derive(Clone)]
 struct MemberChecks<'db> {
     family: std::mem::Discriminant<MemberKey<'db>>,
-    first: FxHashMap<MemberKey<'db>, usize>,
-    checked: usize,
+    index: IndexedRun<MemberKey<'db>>,
     first_instance: Option<usize>,
 }
 
@@ -804,12 +849,7 @@ impl<'db> MemberChecks<'db> {
             .metaclass_instance_type(db, env)
             .as_nominal_instance()?
             .class_for_redundancy(db)?;
-        let lookup = |class| {
-            self.first
-                .get(&MemberKey::Instance(class))
-                .copied()
-                .unwrap_or(self.checked)
-        };
+        let lookup = |class| self.index.first_candidate(MemberKey::Instance(class));
         let mut first = lookup(metaclass);
         for base in metaclass.try_mro_ancestors(db, None).ok()? {
             match base {
@@ -1501,8 +1541,7 @@ impl<'db> UnionBuilder<'db> {
             self.checks.get_or_insert_default().prefix =
                 Some(PrefixChecks::Members(MemberChecks {
                     family,
-                    first: FxHashMap::default(),
-                    checked: 0,
+                    index: IndexedRun::default(),
                     first_instance: None,
                 }));
         }
@@ -1516,21 +1555,18 @@ impl<'db> UnionBuilder<'db> {
         if checks.family != family {
             return 0;
         }
-        while let Some(UnionElement::Type(existing)) = self.elements.get(checks.checked) {
-            let Some(existing) = key.prefix_key(self.db, *existing) else {
-                break;
-            };
+        checks.index.extend(&self.elements, 0, |index, ty| {
+            let existing = key.prefix_key(self.db, ty)?;
             if matches!(existing, MemberKey::Instance(_)) {
                 // During cycle recovery, avoid querying the incoming class's metaclass.
                 if self.cycle_recovery {
-                    break;
+                    return None;
                 }
-                checks.first_instance.get_or_insert(checks.checked);
+                checks.first_instance.get_or_insert(index);
             }
-            checks.first.entry(existing).or_insert(checks.checked);
-            checks.checked += 1;
-        }
-        let first = checks.first.get(&key).copied().unwrap_or(checks.checked);
+            Some(existing)
+        });
+        let first = checks.index.first_candidate(key);
         if let Some(first_instance) = checks.first_instance
             && first_instance < first
             && let MemberKey::Class(class) = key

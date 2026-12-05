@@ -10,17 +10,15 @@
 
 use std::ops::Range;
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-use super::{UnionBuilder, UnionElement, WIDE_UNION};
+use super::{IndexedRun, UnionBuilder, UnionElement, WIDE_UNION};
 use crate::types::{ClassBase, ClassLiteral, ClassType, IntersectionType, KnownClass, Type};
 use crate::{Db, Program, ProgramEnvironment};
 
 #[derive(Clone, Default)]
 pub(super) struct IntersectionIndex {
-    first_by_mask: FxHashMap<u64, usize>,
-    run: Range<usize>,
+    masks: IndexedRun<u64>,
     independent: Option<bool>,
 }
 
@@ -58,26 +56,10 @@ impl<'db> UnionBuilder<'db> {
         if index.independent == Some(false) {
             return None;
         }
-        while let Some(element) = self.elements.get(index.run.end) {
-            if let UnionElement::Type(Type::Intersection(existing)) = element
-                && let Some(key) = exclusion_mask(db, bounds, *existing)
-            {
-                index.first_by_mask.entry(key).or_insert(index.run.end);
-            } else if index.run.end < ANCHOR {
-                // Only index the contiguous run containing the reference.
-                index.first_by_mask.clear();
-                index.run.start = index.run.end + 1;
-            } else {
-                break;
-            }
-            index.run.end += 1;
-        }
-        let end = index
-            .first_by_mask
-            .get(&mask)
-            .copied()
-            .unwrap_or(index.run.end);
-        let skip = index.run.start..end;
+        index.masks.extend(&self.elements, ANCHOR, |_, member| {
+            exclusion_mask(db, bounds, member.as_intersection()?)
+        });
+        let skip = index.masks.range.start..index.masks.first_candidate(mask);
 
         // Proving independence compares every pair of bounds. Wait until the
         // run plus the incoming member has at least that many member pairs.
