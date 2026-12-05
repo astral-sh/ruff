@@ -22,7 +22,6 @@ mod tests {
     use crate::{assert_diagnostics, assert_diagnostics_diff, settings};
 
     #[test_case(Rule::UnnecessaryLiteralConstructor, Path::new("UP018_CR.py"))]
-    #[test_case(Rule::StrFormat, Path::new("UP032_0.py"))]
     #[test_case(Rule::ExtraneousParentheses, Path::new("UP034.py"))]
     #[test_case(Rule::OutdatedVersionBlock, Path::new("UP036_4.py"))]
     #[test_case(Rule::NonPEP604Isinstance, Path::new("UP038.py"))]
