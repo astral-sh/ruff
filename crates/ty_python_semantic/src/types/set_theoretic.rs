@@ -1825,6 +1825,7 @@ fn expand_intersection_typevars_and_newtypes<'db>(
     }
 
     builder.add_exclusions_after_expansion(negative);
+
     builder.build()
 }
 

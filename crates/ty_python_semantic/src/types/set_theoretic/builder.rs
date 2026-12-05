@@ -2516,13 +2516,13 @@ impl<'db> IntersectionBuilder<'db> {
             return ControlFlow::Continue(());
         }
         if negatives.len() >= IntersectionElements::MIN_SHARED_LEN
-                    && let [inner] = &mut self.intersections[..]
-                    && inner.negative.is_empty()
-                    && !inner.contains_never()
-                    // Reuse inputs we already have. Interning every combination of the
-                    // caller's positives and these exclusions can retain many one-off inputs.
-                    && inner.positive.iter().eq(source.positive(db))
-                    && let Some(result) = normalize_exclusions(db, self.env.program(db), source)
+            && let [inner] = &mut self.intersections[..]
+            && inner.negative.is_empty()
+            && !inner.contains_never()
+            // Reuse inputs we already have. Interning every combination of the
+            // caller's positives and these exclusions can retain many one-off inputs.
+            && inner.positive == *source.positive(db)
+            && let Some(result) = normalize_exclusions(db, self.env.program(db), source)
         {
             *inner = InnerIntersectionBuilder::from_intersection(db, result);
         } else {
