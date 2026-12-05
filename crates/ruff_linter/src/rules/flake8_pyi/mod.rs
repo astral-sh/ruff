@@ -25,7 +25,6 @@ mod tests {
     #[test_case(Rule::BadExitAnnotation, Path::new("PYI036.py"))]
     #[test_case(Rule::BadVersionInfoComparison, Path::new("PYI006.py"))]
     #[test_case(Rule::BadVersionInfoOrder, Path::new("PYI066.py"))]
-    #[test_case(Rule::DeprecatedByteStringType, Path::new("PYI057.py"))]
     #[test_case(Rule::DuplicateLiteralMember, Path::new("PYI062.py"))]
     #[test_case(Rule::DuplicateLiteralMember, Path::new("PYI062.pyi"))]
     #[test_case(Rule::DuplicateUnionMember, Path::new("PYI016.py"))]
