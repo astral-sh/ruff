@@ -6588,10 +6588,10 @@ def bounded[T: int | str](value: object, kind: type[T]):
 def constrained[C: (int, str)](value: C):
     reveal_type(convert(value))  # revealed: str | bytes
 
-def narrowed[W: int | str | bytes](value: W):
+def narrowed[W: int | str | bytes](value: W | int):
     convert(value)  # error: [no-matching-overload]
     if not isinstance(value, bytes):
-        reveal_type(convert(value))  # revealed: str | bytes
+        reveal_type(convert(value=value))  # revealed: str | bytes
 ```
 
 A generic overload can return the caller's subtype of each bound member.
