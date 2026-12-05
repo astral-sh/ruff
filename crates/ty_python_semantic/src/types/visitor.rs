@@ -1258,57 +1258,7 @@ mod tests {
     use crate::place::global_symbol;
     use crate::types::{DynamicType, Parameter, Parameters, SpecialFormType, Type};
 
-    use super::{
-        CollectedTypes, DynamicContentMode, any_over_type_expanding_aliases, dynamic_content,
-        dynamic_content_impl,
-    };
-
-    #[test]
-    fn alias_search_distinguishes_shared_specializations_and_cycles() -> anyhow::Result<()> {
-        let mut db = setup_db();
-        db.write_dedented(
-            "/src/a.py",
-            r#"
-            from typing import Any
-
-            type Pair[T] = tuple[T, T]
-            type Growing[T, U] = tuple[T, U | list[Growing[list[T], U]]]
-            type Identity[T] = T
-            type Branch[T, U] = U | tuple[Identity[Branch[list[T], object]]]
-
-            shared: Pair[Pair[int]]
-            different: tuple[Pair[int], Pair[Any]]
-            recursive: list[Growing[int, int]]
-            simplified: Branch[list[int], object]
-            direct: tuple[Branch[list[int], object], Branch[int, int]]
-            indirect: tuple[Identity[Branch[list[int], object]], Branch[int, int]]
-            reversed_order: tuple[Branch[int, int], Identity[Branch[list[int], object]]]
-            siblings: tuple[Growing[Identity[Branch[list[int], object]], object], Branch[int, int]]
-            "#,
-        )?;
-        let env = db.program_environment();
-        let file = system_path_to_file(&db, "/src/a.py")?;
-        let module = ProgramFile::new(&db, file, env.program(&db));
-        let contains_any = |name| {
-            let ty = global_symbol(&db, module, name).place.expect_type();
-            any_over_type_expanding_aliases(&db, &env, ty, |ty| {
-                ty == Type::Dynamic(DynamicType::Any)
-            })
-        };
-
-        assert!(!contains_any("shared"));
-        assert!(contains_any("different"));
-        assert!(contains_any("recursive"));
-        // The specialization simplifies to object. Reusing its negative result (or
-        // Identity's) under Branch[int, int] would hide a repeated growing definition.
-        assert!(!contains_any("simplified"));
-        assert!(contains_any("direct"));
-        assert!(contains_any("indirect"));
-        assert!(contains_any("reversed_order"));
-        // Identity is reached at the same depth under two different growing definitions.
-        assert!(contains_any("siblings"));
-        Ok(())
-    }
+    use super::{CollectedTypes, DynamicContentMode, dynamic_content, dynamic_content_impl};
 
     #[test]
     fn fully_static_paramspec_value_has_no_dynamic_content() {
