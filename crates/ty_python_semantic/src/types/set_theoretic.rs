@@ -1212,32 +1212,6 @@ pub(crate) fn walk_intersection_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 
 #[salsa::tracked]
 impl<'db> IntersectionType<'db> {
-    /// Return the same positives and all but the last chunk of exclusions.
-    ///
-    /// Returns `None` if there is no nonempty chunk prefix or if interning the
-    /// prefix would leave as many or more chunks as the original intersection.
-    fn shared_prefix(self, db: &'db dyn Db) -> Option<Self> {
-        let IntersectionElements::Shared(chunks) = self.negative(db) else {
-            return None;
-        };
-        let (_, prefix) = chunks.split_last()?;
-        let negative = match prefix {
-            [] => return None,
-            [first] => IntersectionElements::Multiple(Arc::clone(first)),
-            _ => IntersectionElements::Shared(prefix.to_vec()),
-        };
-        let prefix = Self::new(db, self.positive(db).clone(), negative);
-
-        // Interning can return the same elements with different chunk boundaries.
-        // Require fewer chunks at each step to keep recursion logarithmic.
-        if let IntersectionElements::Shared(other) = prefix.negative(db)
-            && other.len() >= chunks.len()
-        {
-            return None;
-        }
-        Some(prefix)
-    }
-
     pub(crate) fn new(
         db: &'db dyn Db,
         positive: IntersectionElements<'db>,
@@ -1250,6 +1224,44 @@ impl<'db> IntersectionType<'db> {
             .copied()
             .any(Type::is_alias_like);
         Self::new_internal(db, positive, negative, has_aliases)
+    }
+
+    /// Drop the last chunk of exclusions, or of positives for a positive-only intersection.
+    ///
+    /// Returns `None` if there is no nonempty chunk prefix or if interning the
+    /// prefix would leave as many or more chunks as the original intersection.
+    fn shared_prefix(self, db: &'db dyn Db) -> Option<Self> {
+        let positive_only = self.negative(db).is_empty();
+        let elements = |set: Self| {
+            if positive_only {
+                set.positive(db)
+            } else {
+                set.negative(db)
+            }
+        };
+        let IntersectionElements::Shared(chunks) = elements(self) else {
+            return None;
+        };
+        let (_, prefix) = chunks.split_last()?;
+        let shortened = match prefix {
+            [] => return None,
+            [first] => IntersectionElements::Multiple(Arc::clone(first)),
+            _ => IntersectionElements::Shared(prefix.to_vec()),
+        };
+        let prefix = if positive_only {
+            Self::new(db, shortened, IntersectionElements::Empty)
+        } else {
+            Self::new(db, self.positive(db).clone(), shortened)
+        };
+
+        // Interning can return the same elements with different chunk boundaries.
+        // Require fewer chunks at each step to keep recursion logarithmic.
+        if let IntersectionElements::Shared(other) = elements(prefix)
+            && other.len() >= chunks.len()
+        {
+            return None;
+        }
+        Some(prefix)
     }
 
     /// Normalize direct aliases without expanding aliases nested inside containers.
@@ -1394,8 +1406,9 @@ impl<'db> IntersectionType<'db> {
         )]
         fn intersection_from_two_elements<'db>(db: &'db dyn Db, types: TypePair<'db>) -> Type<'db> {
             let env = ProgramEnvironment::from_program(types.program(db));
-            IntersectionBuilder::new(db, &env)
-                .positive_elements([types.first(db), types.second(db)])
+            let next = types.second(db);
+            IntersectionBuilder::for_extension(db, &env, types.first(db), next)
+                .add_positive(next)
                 .build()
         }
 
@@ -1420,9 +1433,9 @@ impl<'db> IntersectionType<'db> {
         )]
         fn difference<'db>(db: &'db dyn Db, types: TypePair<'db>) -> Type<'db> {
             let env = ProgramEnvironment::from_program(types.program(db));
-            IntersectionBuilder::new(db, &env)
-                .add_positive(types.first(db))
-                .add_negative(types.second(db))
+            let next = types.second(db);
+            IntersectionBuilder::for_extension(db, &env, types.first(db), next)
+                .add_negative(next)
                 .build()
         }
 
@@ -1780,7 +1793,6 @@ fn expand_intersection_typevars_and_newtypes<'db>(
     }
 
     builder.add_exclusions_after_expansion(negative);
-
     builder.build()
 }
 

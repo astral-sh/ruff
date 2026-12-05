@@ -2120,25 +2120,7 @@ impl<'db> IntersectionBuilder<'db> {
                 for pos in other.positive(db) {
                     self.add_positive_impl::<L>(*pos, seen_aliases)?;
                 }
-                let negatives = other.negative(db);
-                if self.try_add_literal_exclusions(negatives) {
-                    return ControlFlow::Continue(());
-                }
-                if negatives.len() >= IntersectionElements::MIN_SHARED_LEN
-                    && let [inner] = &mut self.intersections[..]
-                    && inner.negative.is_empty()
-                    && !inner.contains_never()
-                    // Reuse inputs we already have. Interning every combination of the
-                    // caller's positives and these exclusions can retain many one-off inputs.
-                    && inner.positive.iter().eq(other.positive(db))
-                    && let Some(result) = replay_exclusions(db, self.env.program(db), other)
-                {
-                    *inner = result.into_builder(db);
-                } else {
-                    for neg in negatives {
-                        self.add_negative_impl::<L>(*neg, seen_aliases)?;
-                    }
-                }
+                self.add_intersection_exclusions::<L>(other, seen_aliases)?;
             }
             Type::EnumComplement(complement) => {
                 let intersection = complement.to_intersection(db, &self.env);
@@ -2156,6 +2138,75 @@ impl<'db> IntersectionBuilder<'db> {
                 for inner in &mut self.intersections {
                     inner.add_positive(db, &self.env, element);
                 }
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// Start a tracked intersection or difference with its first operand.
+    ///
+    /// The caller already has a distinct query for this pair. If it only adds
+    /// one element, the comparisons within its first operand can be factored
+    /// out and shared with other extensions. When distributing a union or
+    /// expanding a bound, the caller can already deduplicate comparisons
+    /// across the resulting sets. A validator for each would duplicate those
+    /// dependencies.
+    pub(super) fn for_extension(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        first: Type<'db>,
+        next: Type<'db>,
+    ) -> Self {
+        let mut builder = Self::new(db, env);
+        let Type::Intersection(source) = first else {
+            return builder.add_positive(first);
+        };
+        let expands = |ty| {
+            needs_individual_insertion(ty)
+                || matches!(ty, Type::TypeVar(_) | Type::NewTypeInstance(_))
+        };
+        let positives = source.positive(db);
+        if positives.len() < 2 || expands(next) || positives.iter().copied().any(expands) {
+            return builder.add_positive(first);
+        }
+
+        let input = if source.negative(db).is_empty() {
+            source
+        } else {
+            IntersectionType::new(db, positives.clone(), IntersectionElements::default())
+        };
+        if !preserves_positives(db, env.program(db), input) {
+            return builder.add_positive(first);
+        }
+        builder.intersections[0].positive.clone_from(positives);
+        let ControlFlow::Continue(()) =
+            builder.add_intersection_exclusions::<UnboundedIntersection>(source, &mut vec![]);
+        builder
+    }
+
+    fn add_intersection_exclusions<L: IntersectionLimits>(
+        &mut self,
+        source: IntersectionType<'db>,
+        seen_aliases: &mut Vec<Type<'db>>,
+    ) -> ControlFlow<L::Break> {
+        let db = self.db;
+        let negatives = source.negative(db);
+        if self.try_add_literal_exclusions(negatives) {
+            return ControlFlow::Continue(());
+        }
+        if negatives.len() >= IntersectionElements::MIN_SHARED_LEN
+                    && let [inner] = &mut self.intersections[..]
+                    && inner.negative.is_empty()
+                    && !inner.contains_never()
+                    // Reuse inputs we already have. Interning every combination of the
+                    // caller's positives and these exclusions can retain many one-off inputs.
+                    && inner.positive.iter().eq(source.positive(db))
+                    && let Some(result) = replay_exclusions(db, self.env.program(db), source)
+        {
+            *inner = result.into_builder(db);
+        } else {
+            for neg in negatives {
+                self.add_negative_impl::<L>(*neg, seen_aliases)?;
             }
         }
         ControlFlow::Continue(())
@@ -2709,6 +2760,45 @@ fn replay_exclusions<'db>(
         state,
         only_appended,
     })
+}
+
+/// Removing a redundant positive can reorder the surviving elements. A pair
+/// originally kept during cycle recovery can simplify in its new order once
+/// inference has finished. Use the same insertion rules as the receiving
+/// builder and share the result across intersections with the same positives.
+#[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| false, heap_size=ruff_memory_usage::heap_size)]
+fn preserves_positives<'db>(
+    db: &'db dyn Db,
+    program: crate::Program<'db>,
+    source: IntersectionType<'db>,
+) -> bool {
+    let positives = source.positive(db);
+    let mut probe = InnerIntersectionBuilder::default();
+    if let Some(prefix) = source.shared_prefix(db) {
+        if !preserves_positives(db, program, prefix) {
+            return false;
+        }
+        probe.positive.clone_from(prefix.positive(db));
+    }
+    let start = probe.positive.len();
+    let env = ProgramEnvironment::from_program(program);
+    for &ty in positives.iter().skip(start) {
+        probe.add_positive(db, &env, ty);
+    }
+    probe.positive == *positives && probe.negative.is_empty()
+}
+
+fn needs_individual_insertion(ty: Type<'_>) -> bool {
+    ty.is_alias_like()
+        || ty.is_object()
+        || matches!(
+            ty,
+            Type::Union(_)
+                | Type::Intersection(_)
+                | Type::EnumComplement(_)
+                | Type::Divergent(_)
+                | Type::Never
+        )
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
