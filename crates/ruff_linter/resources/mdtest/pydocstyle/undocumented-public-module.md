@@ -1,3 +1,17 @@
+# `undocumented-public-module` (`D100`)
+
+```toml
+target-version = "py315"
+lint.select = ["D100"]
+```
+
+## Notebook modules
+
+A notebook does not need a module docstring.
+
+`D100.ipynb`:
+
+```ipynb
 {
  "cells": [
   {
@@ -41,3 +55,4 @@
  "nbformat": 4,
  "nbformat_minor": 5
 }
+```
