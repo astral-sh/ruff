@@ -220,7 +220,7 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-UP030 Use implicit references for positional format fields
+UP030 [*] Use implicit references for positional format fields
   --> UP030_0.py:34:1
    |
 32 | )
@@ -231,6 +231,13 @@ UP030 Use implicit references for positional format fields
 36 | args = list(range(10))
    |
 help: Remove explicit positional indices
+   |
+33 |
+   - '{' '0}'.format(1)
+34 + '{' '}'.format(1)
+35 |
+   |
+note: This is an unsafe fix and may change runtime behavior
 
 UP030 [*] Use implicit references for positional format fields
   --> UP030_0.py:39:1
@@ -581,10 +588,80 @@ UP030 [*] Use implicit references for positional format fields
 74 |
 75 | "{{{0}}}{1}".format(1, 2)
    | ^^^^^^^^^^^^^^^^^^^^^^^^^
+76 |
+77 | "{0[{0}{1}]}".format({"{0}{1}": 42})
+   |
 help: Remove explicit positional indices
    |
 74 |
    - "{{{0}}}{1}".format(1, 2)
 75 + "{{{}}}{}".format(1, 2)
+76 |
    |
 note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:77:1
+   |
+75 | "{{{0}}}{1}".format(1, 2)
+76 |
+77 | "{0[{0}{1}]}".format({"{0}{1}": 42})
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+78 |
+79 | "{" "{{{{0} {1}".format(1, 2)
+   |
+help: Remove explicit positional indices
+   |
+76 |
+   - "{0[{0}{1}]}".format({"{0}{1}": 42})
+77 + "{[{0}{1}]}".format({"{0}{1}": 42})
+78 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:79:1
+   |
+77 | "{0[{0}{1}]}".format({"{0}{1}": 42})
+78 |
+79 | "{" "{{{{0} {1}".format(1, 2)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+80 |
+81 | "{" "0}".format(1)
+   |
+help: Remove explicit positional indices
+   |
+78 |
+   - "{" "{{{{0} {1}".format(1, 2)
+79 + "{" "{{{{} {}".format(1, 2)
+80 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 [*] Use implicit references for positional format fields
+  --> UP030_0.py:81:1
+   |
+79 | "{" "{{{{0} {1}".format(1, 2)
+80 |
+81 | "{" "0}".format(1)
+   | ^^^^^^^^^^^^^^^^^^
+82 |
+83 | "\x7b0}{1}".format(1, 2)
+   |
+help: Remove explicit positional indices
+   |
+80 |
+   - "{" "0}".format(1)
+81 + "{" "}".format(1)
+82 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP030 Use implicit references for positional format fields
+  --> UP030_0.py:83:1
+   |
+81 | "{" "0}".format(1)
+82 |
+83 | "\x7b0}{1}".format(1, 2)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices

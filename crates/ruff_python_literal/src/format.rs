@@ -1,6 +1,7 @@
 use itertools::{Itertools, PeekingNext};
 
 use std::error::Error;
+use std::ops::Range;
 use std::str::FromStr;
 
 use crate::Case;
@@ -700,21 +701,34 @@ impl FormatString {
     }
 
     fn parse(text: &str, is_raw: bool) -> Result<Self, FormatParseError> {
+        Ok(FormatString {
+            format_parts: FormatString::parse_with_ranges(text, is_raw)?
+                .into_iter()
+                .map(|(part, _)| part)
+                .collect(),
+        })
+    }
+
+    /// Parses `text` like [`FromTemplate::from_str`] (or [`FromTemplate::from_raw_str`] when
+    /// `is_raw` is set), and also returns the byte range that each part spans in `text`.
+    pub fn parse_with_ranges(
+        text: &str,
+        is_raw: bool,
+    ) -> Result<Vec<(FormatPart, Range<usize>)>, FormatParseError> {
         let mut cur_text: &str = text;
-        let mut parts: Vec<FormatPart> = Vec::new();
+        let mut parts = Vec::new();
         while !cur_text.is_empty() {
+            let start = text.len() - cur_text.len();
             // Try to parse both literals and bracketed format parts until we
             // run out of text
             cur_text = FormatString::parse_literal(cur_text, is_raw)
                 .or_else(|_| FormatString::parse_spec(cur_text, AllowPlaceholderNesting::Yes))
                 .map(|(part, new_text)| {
-                    parts.push(part);
+                    parts.push((part, start..text.len() - new_text.len()));
                     new_text
                 })?;
         }
-        Ok(FormatString {
-            format_parts: parts,
-        })
+        Ok(parts)
     }
 }
 
@@ -892,6 +906,17 @@ mod tests {
         });
 
         assert_eq!(FormatString::from_str("abcd{1}:{key}"), expected);
+    }
+
+    #[test]
+    fn test_format_parse_with_ranges() {
+        let ranges: Vec<_> = FormatString::parse_with_ranges("a{{{0}}}{1[{2}]}", false)
+            .unwrap()
+            .into_iter()
+            .map(|(_, range)| range)
+            .collect();
+
+        assert_eq!(ranges, vec![0..3, 3..6, 6..8, 8..16]);
     }
 
     #[test]
