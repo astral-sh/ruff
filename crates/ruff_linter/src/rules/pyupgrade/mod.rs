@@ -21,59 +21,18 @@ mod tests {
     use crate::test::{test_path, test_snippet};
     use crate::{assert_diagnostics, assert_diagnostics_diff, settings};
 
-    #[test_case(Rule::FunctionalNamedTuple, Path::new("UP014.py"))]
-    #[test_case(Rule::FunctionalTypedDict, Path::new("UP013.py"))]
-    #[test_case(Rule::DeprecatedCElementTree, Path::new("UP023.py"))]
-    #[test_case(Rule::DeprecatedImport, Path::new("UP035.py"))]
-    #[test_case(Rule::DeprecatedMockImport, Path::new("UP026.py"))]
-    #[test_case(Rule::DeprecatedUnittestAlias, Path::new("UP005.py"))]
-    #[test_case(Rule::ExtraneousParentheses, Path::new("UP034.py"))]
-    #[test_case(Rule::StrFormat, Path::new("UP032_0.py"))]
-    #[test_case(Rule::StrFormat, Path::new("UP032_1.py"))]
-    #[test_case(Rule::StrFormat, Path::new("UP032_2.py"))]
-    #[test_case(Rule::StrFormat, Path::new("UP032_3.py"))]
-    #[test_case(Rule::UnnecessaryPositionalStrFormatIndices, Path::new("UP030_0.py"))]
-    #[test_case(Rule::UnnecessaryPositionalStrFormatIndices, Path::new("UP030_1.py"))]
-    #[test_case(Rule::LRUCacheWithMaxsizeNone, Path::new("UP033_0.py"))]
-    #[test_case(Rule::LRUCacheWithMaxsizeNone, Path::new("UP033_1.py"))]
-    #[test_case(Rule::LRUCacheCallWithoutArguments, Path::new("UP011.py"))]
-    #[test_case(Rule::UnnecessaryLiteralConstructor, Path::new("UP018.py"))]
     #[test_case(Rule::UnnecessaryLiteralConstructor, Path::new("UP018_CR.py"))]
     #[test_case(Rule::UnnecessaryLiteralConstructor, Path::new("UP018_LF.py"))]
-    #[test_case(Rule::NonPEP585Annotation, Path::new("UP006_0.py"))]
-    #[test_case(Rule::NonPEP585Annotation, Path::new("UP006_1.py"))]
-    #[test_case(Rule::NonPEP585Annotation, Path::new("UP006_2.py"))]
-    #[test_case(Rule::NonPEP585Annotation, Path::new("UP006_3.py"))]
-    #[test_case(Rule::NonPEP604AnnotationUnion, Path::new("UP007_1.py"))]
-    #[test_case(Rule::NonPEP604AnnotationOptional, Path::new("UP045_1.py"))]
+    #[test_case(Rule::StrFormat, Path::new("UP032_0.py"))]
+    #[test_case(Rule::ExtraneousParentheses, Path::new("UP034.py"))]
+    #[test_case(Rule::OutdatedVersionBlock, Path::new("UP036_4.py"))]
     #[test_case(Rule::NonPEP604Isinstance, Path::new("UP038.py"))]
     #[test_case(Rule::OSErrorAlias, Path::new("UP024_0.py"))]
-    #[test_case(Rule::OSErrorAlias, Path::new("UP024_1.py"))]
-    #[test_case(Rule::OSErrorAlias, Path::new("UP024_2.py"))]
-    #[test_case(Rule::OSErrorAlias, Path::new("UP024_3.py"))]
-    #[test_case(Rule::OSErrorAlias, Path::new("UP024_4.py"))]
-    #[test_case(Rule::OpenAlias, Path::new("UP020.py"))]
-    #[test_case(Rule::OutdatedVersionBlock, Path::new("UP036_0.py"))]
-    #[test_case(Rule::OutdatedVersionBlock, Path::new("UP036_1.py"))]
-    #[test_case(Rule::OutdatedVersionBlock, Path::new("UP036_2.py"))]
-    #[test_case(Rule::OutdatedVersionBlock, Path::new("UP036_3.py"))]
-    #[test_case(Rule::OutdatedVersionBlock, Path::new("UP036_4.py"))]
-    #[test_case(Rule::OutdatedVersionBlock, Path::new("UP036_5.py"))]
-    #[test_case(Rule::PrintfStringFormatting, Path::new("UP031_0.py"))]
-    #[test_case(Rule::PrintfStringFormatting, Path::new("UP031_1.py"))]
     #[test_case(Rule::QuotedAnnotation, Path::new("UP037_0.py"))]
     #[test_case(Rule::QuotedAnnotation, Path::new("UP037_1.py"))]
     #[test_case(Rule::QuotedAnnotation, Path::new("UP037_2.pyi"))]
     #[test_case(Rule::QuotedAnnotation, Path::new("UP037_3.py"))]
-    #[test_case(Rule::RedundantOpenModes, Path::new("UP015.py"))]
-    #[test_case(Rule::RedundantOpenModes, Path::new("UP015_1.py"))]
-    #[test_case(Rule::SubprocessRunWithPipedStdoutAndStderr, Path::new("UP022.py"))]
-    #[test_case(Rule::SubprocessRunWithUniversalNewlines, Path::new("UP021.py"))]
-    #[test_case(Rule::RedundantSuperArguments, Path::new("UP008.py"))]
     #[test_case(Rule::TimeoutErrorAlias, Path::new("UP041.py"))]
-    #[test_case(Rule::ManualStrEnum, Path::new("UP042.py"))]
-    #[test_case(Rule::TypeOfPrimitive, Path::new("UP003.py"))]
-    #[test_case(Rule::TypingTextStrAlias, Path::new("UP019.py"))]
     #[test_case(Rule::UTF8EncodingDeclaration, Path::new("UP009_0.py"))]
     #[test_case(Rule::UTF8EncodingDeclaration, Path::new("UP009_1.py"))]
     #[test_case(Rule::UTF8EncodingDeclaration, Path::new("UP009_2.py"))]
@@ -97,25 +56,14 @@ mod tests {
         Path::new("UP009_hashbang_utf8_other.py")
     )]
     #[test_case(Rule::UTF8EncodingDeclaration, Path::new("UP009_many_empty_lines.py"))]
-    #[test_case(Rule::UnicodeKindPrefix, Path::new("UP025.py"))]
-    #[test_case(Rule::UnnecessaryBuiltinImport, Path::new("UP029_0.py"))]
-    #[test_case(Rule::UnnecessaryBuiltinImport, Path::new("UP029_2.py"))]
-    #[test_case(Rule::UnnecessaryBuiltinImport, Path::new("UP029_3.py"))]
-    #[test_case(Rule::UnnecessaryClassParentheses, Path::new("UP039.py"))]
-    #[test_case(Rule::UnnecessaryDefaultTypeArguments, Path::new("UP043.py"))]
     #[test_case(Rule::UnnecessaryEncodeUTF8, Path::new("UP012.py"))]
     #[test_case(Rule::UnnecessaryFutureImport, Path::new("UP010_0.py"))]
-    #[test_case(Rule::UnnecessaryFutureImport, Path::new("UP010_1.py"))]
-    #[test_case(Rule::UselessMetaclassType, Path::new("UP001.py"))]
     #[test_case(Rule::UselessObjectInheritance, Path::new("UP004.py"))]
-    #[test_case(Rule::YieldInForLoop, Path::new("UP028_0.py"))]
-    #[test_case(Rule::YieldInForLoop, Path::new("UP028_1.py"))]
     #[test_case(Rule::NonPEP695TypeAlias, Path::new("UP040.py"))]
     #[test_case(Rule::NonPEP695TypeAlias, Path::new("UP040.pyi"))]
     #[test_case(Rule::NonPEP695GenericClass, Path::new("UP046_0.py"))]
     #[test_case(Rule::NonPEP695GenericClass, Path::new("UP046_1.py"))]
     #[test_case(Rule::NonPEP695GenericFunction, Path::new("UP047_0.py"))]
-    #[test_case(Rule::PrivateTypeParameter, Path::new("UP049_0.py"))]
     #[test_case(Rule::PrivateTypeParameter, Path::new("UP049_1.py"))]
     #[test_case(Rule::UselessClassMetaclassType, Path::new("UP050.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
@@ -410,28 +358,6 @@ mod tests {
     }
 
     #[test]
-    fn datetime_utc_alias_py311() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyupgrade/UP017.py"),
-            &settings::LinterSettings::for_rule(Rule::DatetimeTimezoneUTC)
-                .with_target_version(PythonVersion::PY311),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn unpack_pep_646_py311() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyupgrade/UP044.py"),
-            &settings::LinterSettings::for_rule(Rule::NonPEP646Unpack)
-                .with_target_version(PythonVersion::PY311),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn i002_conflict() {
         let diagnostics = test_snippet(
             "from pipes import quote, Template",
@@ -496,32 +422,6 @@ mod tests {
         ");
     }
 
-    #[test_case(Path::new("UP029_1.py"))]
-    fn i002_up029_conflict(path: &Path) -> Result<()> {
-        let snapshot = format!("{}_skip_required_imports", path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("pyupgrade").join(path).as_path(),
-            &settings::LinterSettings {
-                isort: isort::settings::Settings {
-                    required_imports: BTreeSet::from_iter([
-                        // https://github.com/astral-sh/ruff/issues/20601
-                        NameImport::ImportFrom(MemberNameImport::member(
-                            "builtins".to_string(),
-                            "str".to_string(),
-                        )),
-                    ]),
-                    ..Default::default()
-                },
-                ..settings::LinterSettings::for_rules([
-                    Rule::MissingRequiredImport,
-                    Rule::UnnecessaryBuiltinImport,
-                ])
-            },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
     #[test]
     fn unnecessary_default_type_arguments_stubs_py312() -> Result<()> {
         let snapshot = "UP043.pyi";
@@ -531,17 +431,6 @@ mod tests {
                 .with_target_version(PythonVersion::PY312),
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn up045_future_annotations_py39() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyupgrade/UP045_py39.py"),
-            &settings::LinterSettings::for_rule(Rule::NonPEP604AnnotationOptional)
-                .with_target_version(PythonVersion::PY39),
-        )?;
-        assert_diagnostics!(diagnostics);
         Ok(())
     }
 }

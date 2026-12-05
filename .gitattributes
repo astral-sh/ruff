@@ -18,7 +18,7 @@ crates/ruff_python_parser/resources/invalid/re_lex_logical_token_mac_eol.py text
 crates/ruff_linter/resources/test/fixtures/ruff/RUF046_CR.py text eol=cr
 crates/ruff_linter/resources/test/fixtures/ruff/RUF046_LF.py text eol=lf
 
-crates/ruff_linter/resources/test/fixtures/pyupgrade/UP018_CR.py text eol=cr
+crates/ruff_linter/resources/test/fixtures/pyupgrade/UP018_CR.py -text -eol
 crates/ruff_linter/resources/test/fixtures/pyupgrade/UP018_LF.py text eol=lf
 
 crates/ruff_python_parser/resources/inline linguist-generated=true
@@ -40,6 +40,9 @@ crates/ruff_linter/src/rules/pycodestyle/snapshots/ruff_linter__rules__pycodesty
 crates/ruff_linter/src/rules/pydocstyle/snapshots/ruff_linter__rules__pydocstyle__tests__docstring-starts-with-lowercase-letter_D403.py.snap whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/pyflakes/snapshots/ruff_linter__rules__pyflakes__tests__multi_statement_lines.snap whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/pylint/snapshots/ruff_linter__rules__pylint__tests__boolean-chained-comparison_boolean_chained_comparison.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/pyupgrade/snapshots/ruff_linter__rules__pyupgrade__tests__UP032_0.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/pyupgrade/snapshots/ruff_linter__rules__pyupgrade__tests__UP034.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/pyupgrade/snapshots/ruff_linter__rules__pyupgrade__tests__UP036_4.py.snap whitespace=-blank-at-eol
 
 # E101 exercises spaces before tabs in indentation.
 crates/ruff_linter/resources/mdtest/pycodestyle/mixed-spaces-and-tabs.md whitespace=-space-before-tab
