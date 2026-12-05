@@ -1,39 +1,36 @@
+# `undocumented-public-module` (`D100`)
+
+```toml
+target-version = "py315"
+lint.select = ["D100"]
+```
+
+## Notebook modules
+
+A notebook does not need a module docstring.
+
+`D100.ipynb`:
+
+```ipynb
 {
  "cells": [
   {
    "cell_type": "code",
-   "execution_count": null,
+   "execution_count": 1,
    "id": "33faf7ad-a3fd-4ac4-a0c3-52e507ed49df",
    "metadata": {},
-   "outputs": [],
-   "source": [
-    "import os\n",
-    "import os.path as path"
-   ]
-  },
-  {
-   "cell_type": "code",
-   "execution_count": null,
-   "id": "481fb4bf-c1b9-47da-927f-3cfdfe4b49ec",
-   "metadata": {},
-   "outputs": [],
-   "source": [
-    "for os in range(3):\n",
-    "    pass"
-   ]
-  },
-  {
-   "cell_type": "code",
-   "execution_count": null,
-   "outputs": [],
-   "source": [
-    "for path in range(3):\n",
-    "    pass"
+   "outputs": [
+    {
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "Hello world!\n"
+     ]
+    }
    ],
-   "metadata": {
-    "collapsed": false
-   },
-   "id": "2f0c65a5-0a0e-4080-afce-5a8ed0d706df"
+   "source": [
+    "print(\"Hello world!\")"
+   ]
   }
  ],
  "metadata": {
@@ -58,3 +55,4 @@
  "nbformat": 4,
  "nbformat_minor": 5
 }
+```
