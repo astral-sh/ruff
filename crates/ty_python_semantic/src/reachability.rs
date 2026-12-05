@@ -1038,7 +1038,7 @@ pub(crate) fn narrow_type_by_constraint<'db>(
         place,
         base_ty,
     )
-    .narrow(id, base_ty, true)
+    .narrow(id, base_ty, ProjectionSharing::Isolated)
 }
 
 fn apply_accumulated_narrowing<'db>(
@@ -1132,8 +1132,8 @@ enum ProjectedNarrowingCheckpoint<'db> {
     Unconstrained,
     Narrowed {
         ty: Type<'db>,
-        /// The constraint before this guard, if it projected to `ALWAYS_TRUE`.
-        unconstrained_prefix: Option<ScopedNarrowingConstraint>,
+        /// The constraint before this guard, if it projected to `ALWAYS_TRUE` for this place.
+        prefix: Option<ScopedNarrowingConstraint>,
     },
 }
 
@@ -1156,13 +1156,13 @@ impl<'db> ProjectedNarrowingCheckpoint<'db> {
     returns(copy),
     cycle_initial = |_, id, _, _, _, _, _| ProjectedNarrowingCheckpoint::Narrowed {
         ty: Type::divergent(id),
-        unconstrained_prefix: None,
+        prefix: None,
     },
     cycle_fn = |db: &'db dyn Db, cycle, previous: &ProjectedNarrowingCheckpoint<'db>, result: ProjectedNarrowingCheckpoint<'db>, scope: ScopeId<'db>, _, _, base_ty| {
         match result {
             ProjectedNarrowingCheckpoint::Narrowed { ty, .. } => ProjectedNarrowingCheckpoint::Narrowed {
                 ty: ty.cycle_normalized(db, &ProgramEnvironment::from_scope(scope), previous.ty(base_ty), cycle),
-                unconstrained_prefix: None,
+                prefix: None,
             },
             _ => result,
         }
@@ -1193,12 +1193,12 @@ fn evaluate_projected_narrowing_checkpoint<'db>(
         ProjectedNarrowingNodeId::ALWAYS_FALSE => ProjectedNarrowingCheckpoint::Unreachable,
         ProjectedNarrowingNodeId::ALWAYS_TRUE => ProjectedNarrowingCheckpoint::Unconstrained,
         _ => ProjectedNarrowingCheckpoint::Narrowed {
-            unconstrained_prefix: guarded_prefix(
-                projector.constraints.get_interior_node(constraint),
-            )
-            .filter(|prefix| {
-                projector.project_cache.get(prefix) == Some(&ProjectedNarrowingNodeId::ALWAYS_TRUE)
-            }),
+            prefix: guarded_prefix(projector.constraints.get_interior_node(constraint)).filter(
+                |prefix| {
+                    projector.project_cache.get(prefix)
+                        == Some(&ProjectedNarrowingNodeId::ALWAYS_TRUE)
+                },
+            ),
             ty: projector.narrow_projected(root, base_ty),
         },
     }
@@ -1215,10 +1215,24 @@ fn guarded_prefix(node: &NarrowingNode) -> Option<ScopedNarrowingConstraint> {
     }
 }
 
+/// Whether another binding can reuse the same [`NarrowingProjector`].
+#[derive(Clone, Copy)]
+pub(crate) enum ProjectionSharing {
+    /// The projector narrows a single constraint in a fresh graph.
+    Isolated,
+    /// Several bindings may reuse the predicates expanded in this graph.
+    Shared,
+}
+
+/// Why the projector is visiting the root of a constraint.
 #[derive(Clone, Copy)]
 enum ProjectionRoot {
-    Binding { single: bool },
+    /// Narrow a type, using the root's checkpoint if available.
+    Binding(ProjectionSharing),
+    /// Compute a checkpoint in a fresh graph. Project the root directly to avoid querying itself.
     Checkpoint,
+    /// Expand a checkpoint in the current graph so a join can combine its predicates
+    /// with those of the other branch.
     Expansion,
 }
 
@@ -1280,7 +1294,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         &mut self,
         constraint: ScopedNarrowingConstraint,
         base_ty: Type<'db>,
-        single_binding: bool,
+        sharing: ProjectionSharing,
     ) -> Type<'db> {
         match constraint {
             ScopedNarrowingConstraint::ALWAYS_TRUE => return base_ty,
@@ -1303,12 +1317,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
             self.base_ty = base_ty;
         }
 
-        let root = self.project(
-            constraint,
-            ProjectionRoot::Binding {
-                single: single_binding,
-            },
-        );
+        let root = self.project(constraint, ProjectionRoot::Binding(sharing));
         self.narrow_projected(root, base_ty)
     }
 
@@ -1581,7 +1590,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         // descendants from this projector's sole root passes through the prefix.
         let mut common_prefix = matches!(
             origin,
-            ProjectionRoot::Binding { single: true } | ProjectionRoot::Checkpoint
+            ProjectionRoot::Binding(ProjectionSharing::Isolated) | ProjectionRoot::Checkpoint
         )
         .then_some(root);
         let mut actions = SmallVec::<[Action; 8]>::new();
@@ -1602,7 +1611,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                     let index = node.atom.index();
                     let checkpoint_position =
                         index ^ (index / NARROWING_EVALUATION_CHECKPOINT_INTERVAL);
-                    if (id != root || matches!(origin, ProjectionRoot::Binding { .. }))
+                    if (id != root || matches!(origin, ProjectionRoot::Binding(_)))
                         && (checkpoint_position + 1)
                             .is_multiple_of(NARROWING_EVALUATION_CHECKPOINT_INTERVAL)
                         && (self.can_narrow(node.atom)
@@ -1626,11 +1635,8 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                             ProjectedNarrowingCheckpoint::Unconstrained => {
                                 ProjectedNarrowingNodeId::ALWAYS_TRUE
                             }
-                            ProjectedNarrowingCheckpoint::Narrowed {
-                                ty,
-                                unconstrained_prefix,
-                            } => {
-                                if let Some(prefix) = unconstrained_prefix
+                            ProjectedNarrowingCheckpoint::Narrowed { ty, prefix } => {
+                                if let Some(prefix) = prefix
                                     && common_prefix == Some(prefix)
                                 {
                                     // Let the ordinary expansion combine both arms of
