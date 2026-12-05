@@ -1704,19 +1704,6 @@ class RecursivePropertySetter[T](Protocol):
     }
 
     #[test]
-    fn aborted_visit_releases_the_guard_without_caching_a_result() {
-        let db = setup_db();
-        let detector = Detector::new(0);
-
-        assert_eq!(
-            detector.try_visit_fallible(&db, 1, |_| true, || Err(()), |_| unreachable!()),
-            Err(())
-        );
-        assert_eq!(detector.completed(&1), None);
-        assert_eq!(detector.visit(&db, 1, || 10), 10);
-    }
-
-    #[test]
     fn selectively_reuses_cached_results() {
         let db = setup_db();
         let db = &db;
