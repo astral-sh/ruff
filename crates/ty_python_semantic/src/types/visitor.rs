@@ -460,6 +460,102 @@ impl<T, const INLINE_CAPACITY: usize> SmallSet<T, INLINE_CAPACITY> {
     }
 }
 
+/// Could binding a recursive reference or widening a cycle have replaced part of
+/// this type without simplifying the enclosing intersection?
+pub(super) fn may_have_been_substituted<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+) -> bool {
+    use super::{ClassLiteral, DynamicType};
+
+    match ty {
+        Type::AlwaysFalsy
+        | Type::AlwaysTruthy
+        | Type::Never
+        | Type::LiteralValue(_)
+        | Type::TypeVar(_)
+        | Type::KnownInstance(KnownInstanceType::Sentinel(_))
+        | Type::ClassLiteral(ClassLiteral::Static(_))
+        | Type::Dynamic(DynamicType::Any | DynamicType::Unknown) => false,
+        Type::NominalInstance(instance)
+            if instance.is_object() || instance.is_sys_version_info() =>
+        {
+            false
+        }
+        Type::NominalInstance(instance) if !instance.is_exact_tuple() => {
+            may_have_been_substituted(db, env, instance.class(db, env).into())
+        }
+        Type::NominalInstance(_)
+        | Type::GenericAlias(_)
+        | Type::SubclassOf(_)
+        | Type::ProtocolInstance(_)
+        | Type::TypedDict(_)
+        | Type::NewTypeInstance(_)
+        | Type::Callable(_)
+        | Type::TypeIs(_)
+        | Type::TypeGuard(_)
+        | Type::TypeForm(_)
+        | Type::Union(_)
+        | Type::Intersection(_)
+        | Type::TypeAlias(_) => parts_may_have_been_substituted(db, env.program(db), ty),
+        // Includes recursive and widened types, and shapes with substitutable
+        // parts that the visitor cannot see (e.g. the wrapped callable in a partial).
+        _ => true,
+    }
+}
+
+/// Many intersections can contain the same large type, even as an argument
+/// of different generic classes. Inspect each shared part once.
+#[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| true, heap_size=ruff_memory_usage::heap_size)]
+fn parts_may_have_been_substituted<'db>(
+    db: &'db dyn Db,
+    program: crate::Program<'db>,
+    ty: Type<'db>,
+) -> bool {
+    struct Visitor<'db> {
+        env: ProgramEnvironment<'db>,
+        changed: Cell<bool>,
+    }
+
+    impl<'db> TypeVisitor<'db> for Visitor<'db> {
+        fn program_environment(&self) -> &ProgramEnvironment<'db> {
+            &self.env
+        }
+
+        fn should_visit_lazy_type_attributes(&self) -> bool {
+            false
+        }
+
+        fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+            if !self.changed.get() && may_have_been_substituted(db, &self.env, ty) {
+                self.changed.set(true);
+            }
+        }
+
+        fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+            walk_type_alias_arguments(db, alias, self);
+        }
+
+        fn visit_parameter(&self, db: &'db dyn Db, parameter: &Parameter<'db>) {
+            self.visit_type(db, parameter.annotated_type());
+            if let Some(default) = parameter.eager_default_type() {
+                self.visit_type(db, default);
+            }
+        }
+    }
+
+    let visitor = Visitor {
+        env: ProgramEnvironment::from_program(program),
+        changed: Cell::new(false),
+    };
+    let TypeKind::NonAtomic(kind) = ty.into() else {
+        unreachable!("only compound types have parts to inspect")
+    };
+    walk_non_atomic_type(db, kind, &visitor);
+    visitor.changed.get()
+}
+
 /// Whether a type contains a dynamic type matching the requested filter.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub(super) enum DynamicContent {

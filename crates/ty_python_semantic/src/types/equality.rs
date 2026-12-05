@@ -1502,7 +1502,7 @@ fn evaluate_against_results<'db>(
 fn evaluate_intersection_left<'db>(
     evaluator: &mut ComparisonEvaluator<'db>,
     original: Type<'db>,
-    positive: &crate::FxOrderSet<Type<'db>>,
+    positive: &super::IntersectionElements<'db>,
     other: Type<'db>,
     branch: ComparisonBranch,
     operator: ComparisonOperator,

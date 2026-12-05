@@ -48,14 +48,14 @@ use super::{OrderedUnionInput, RecursivelyDefined, WIDE_UNION};
 use crate::types::enums::EnumComplement;
 use crate::types::function::FunctionLiteral;
 use crate::types::set_theoretic::expand_intersection_typevars_and_newtypes;
-use crate::types::visitor::any_over_type;
+use crate::types::visitor::{any_over_type, may_have_been_substituted};
 use crate::types::{
-    BytesLiteralType, ClassBase, ClassLiteral, ClassType, EnumLiteralType, IntersectionType,
-    KnownBoundMethodType, KnownClass, KnownInstanceType, LiteralValueType, LiteralValueTypeKind,
-    NegativeIntersectionElements, StaticClassLiteral, StringLiteralType, SubclassOfInner,
-    SubclassOfType, Type, TypePair, TypeVarBoundOrConstraints, UnionType,
+    BytesLiteralType, ClassBase, ClassLiteral, ClassType, EnumLiteralType, IntersectionElements,
+    IntersectionType, KnownBoundMethodType, KnownClass, KnownInstanceType, LiteralValueType,
+    LiteralValueTypeKind, StaticClassLiteral, StringLiteralType, SubclassOfInner, SubclassOfType,
+    Type, TypePair, TypeVarBoundOrConstraints, UnionType,
 };
-use crate::{Db, FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
+use crate::{Db, FxIndexSet, FxOrderMap, ProgramEnvironment};
 use itertools::Itertools;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -2117,24 +2117,13 @@ impl<'db> IntersectionBuilder<'db> {
             }
             // `(A & B & ~C) & (D & E & ~F)` -> `A & B & D & E & ~C & ~F`
             Type::Intersection(other) => {
-                for pos in other.positive(db) {
-                    self.add_positive_impl::<L>(*pos, seen_aliases)?;
+                if !self.try_copy_positives(other) {
+                    for &pos in other.positive(db) {
+                        self.add_positive_impl::<L>(pos, seen_aliases)?;
+                    }
                 }
                 let negatives = other.negative(db);
-                if self.try_add_literal_exclusions(negatives) {
-                    return ControlFlow::Continue(());
-                }
-                if negatives.len() >= NegativeIntersectionElements::MIN_SHARED_LEN
-                    && let [inner] = &mut self.intersections[..]
-                    && inner.negative.is_empty()
-                    && !inner.contains_never()
-                    // Reuse inputs we already have. Interning every combination of the
-                    // caller's positives and these exclusions can retain many one-off inputs.
-                    && inner.positive.iter().eq(other.positive(db))
-                    && let Some(result) = replay_exclusions(db, self.env.program(db), other)
-                {
-                    *inner = result.into_builder(db);
-                } else {
+                if !self.try_add_exclusions(negatives, Some(other)) {
                     for neg in negatives {
                         self.add_negative_impl::<L>(*neg, seen_aliases)?;
                     }
@@ -2161,70 +2150,105 @@ impl<'db> IntersectionBuilder<'db> {
         ControlFlow::Continue(())
     }
 
-    pub(super) fn add_exclusions_after_expansion(
-        &mut self,
-        exclusions: &NegativeIntersectionElements<'db>,
-    ) {
-        if self.try_add_literal_exclusions(exclusions) {
-            return;
+    /// Start an empty builder with the positives if inserting them in their
+    /// stored order would retain all of them.
+    fn try_copy_positives(&mut self, source: IntersectionType<'db>) -> bool {
+        let db = self.db;
+        let positives = source.positive(db);
+        let [inner] = &mut self.intersections[..] else {
+            return false;
+        };
+        if positives.len() < 2 || !inner.positive.is_empty() || !inner.negative.is_empty() {
+            return false;
         }
-
-        // Expanding e.g. `Self & ~A & ~B` changes the bound we compare A and B
-        // against. We can still share the comparisons between the exclusions
-        // across different bounds. Only copy them if every comparison preserves
-        // both elements, including those against the new bound.
-        if exclusions.len() >= NegativeIntersectionElements::MIN_SHARED_LEN
-            && let [inner] = &mut self.intersections[..]
-            && inner.negative.is_empty()
-            && let Ok(positive @ Type::NominalInstance(_)) =
-                inner.positive.iter().copied().exactly_one()
-            && exclusions.iter().all(|ty| ty.is_nominal_instance())
-            && exclusions_only_append(self.db, self.env.program(self.db), exclusions) == Some(true)
-            && exclusions.iter().all(|&negative| {
-                simplify_intersection_pair(
-                    self.db,
-                    &self.env,
-                    positive,
-                    negative,
-                    IntersectionPolarity::Mixed,
-                ) == IntersectionSimplification::Unchanged
-            })
-        {
-            inner.negative = exclusions.clone();
-            return;
+        let input = if source.negative(db).is_empty() {
+            source
+        } else {
+            IntersectionType::new(db, positives.clone(), IntersectionElements::default())
+        };
+        if !preserves_positives(db, self.env.program(db), input) {
+            return false;
         }
-
-        for &element in exclusions {
-            self.add_negative_in_place(element);
-        }
+        inner.positive.clone_from(positives);
+        true
     }
 
-    /// Add a group of literal exclusions if we can handle them together.
-    fn try_add_literal_exclusions(
+    /// Preserve the exclusions of an existing intersection. Comparing two exclusions
+    /// can only remove a redundant one. Doing that again can lose information if a
+    /// previous removal changed their order and the redundancy checks are asymmetric.
+    ///
+    /// If we have the same positives as the source intersection, we can copy the
+    /// ordinary exclusions too. Otherwise, check each exclusion against the positives.
+    /// For example, expanding `Self & ~A & ~B` changes the bound we compare to `A` and `B`.
+    pub(super) fn try_add_exclusions(
         &mut self,
-        exclusions: &NegativeIntersectionElements<'db>,
+        exclusions: &IntersectionElements<'db>,
+        source: Option<IntersectionType<'db>>,
     ) -> bool {
         let [inner] = &mut self.intersections[..] else {
             return false;
         };
-        if !inner.can_use_set_membership(self.db, exclusions) {
+        if exclusions.is_empty() {
+            return true;
+        }
+        let source = source.filter(|source| {
+            inner.negative.is_empty() && inner.positive == *source.positive(self.db)
+        });
+        let stable_positives = source.is_some()
+            && inner.positive.iter().all(|&ty| {
+                !needs_individual_insertion(ty)
+                    && !may_have_been_substituted(self.db, &self.env, ty)
+            });
+        if exclusions.len() == 1 && !stable_positives {
             return false;
         }
+        let can_copy = if inner.can_use_set_membership(self.db, exclusions) {
+            stable_positives || inner.can_copy_literal_exclusions(self.db, &self.env, exclusions)
+        } else {
+            if !inner.negative.is_empty() {
+                return false;
+            }
+            // LiteralString & ~AlwaysFalsy introduces a new exclusion, the empty string.
+            if exclusions.contains(&Type::AlwaysFalsy)
+                && inner.contains_positive(self.db, Type::literal_string())
+            {
+                return false;
+            }
+            let program = self.env.program(self.db);
+            let shared = (exclusions.len() >= IntersectionElements::MIN_SHARED_LEN).then(|| {
+                IntersectionType::new(self.db, IntersectionElements::default(), exclusions.clone())
+            });
+            let may_have_changed = match shared {
+                Some(set) => check_shared_exclusions(self.db, program, set),
+                None => check_exclusions(self.db, &self.env, exclusions),
+            };
+            let Some(may_have_changed) = may_have_changed else {
+                return false;
+            };
+            inner.positive.is_empty()
+                || (stable_positives && !may_have_changed)
+                || shared.is_some_and(|set| {
+                    // Group the checks when the positives already occur together in the source.
+                    // Different receivers can share checks for the positives they have in common.
+                    if let Some(source) = source {
+                        return preserves_exclusions(self.db, program, source, None);
+                    }
+                    inner.positive.iter().all(|&positive| {
+                        preserves_exclusions(self.db, program, set, Some(positive))
+                    })
+                })
+        };
 
-        if inner.can_copy_literal_exclusions(self.db, &self.env, exclusions) {
+        if can_copy {
             inner.negative = exclusions.clone();
             return true;
         }
-
         for &ty in exclusions {
             inner.add_negative_impl(self.db, &self.env, ty, ExclusionComparison::SetMembership);
         }
 
-        // Even when we had to simplify against the positives (e.g. Unknown), the
-        // exclusions often survive in the same order. Keep sharing their storage
-        // so the next comparison can extend this prefix without copying it.
-        if exclusions.len() >= NegativeIntersectionElements::MIN_SHARED_LEN
-            && inner.negative == *exclusions
+        // Keep sharing the original chunks if the positives left the exclusions intact.
+        if exclusions.len() >= IntersectionElements::MIN_SHARED_LEN && inner.negative == *exclusions
         {
             inner.negative = exclusions.clone();
         }
@@ -2367,17 +2391,8 @@ enum ExclusionComparison {
     Memoize,
     /// The enclosing query already caches the nominal comparisons and handles cycles.
     WithinBatch,
-    /// Exact duplicates are redundant, and distinct exclusions cannot simplify each other.
+    /// Keep the existing exclusions together, checking only for exact duplicates.
     SetMembership,
-}
-
-/// How adding an exclusion affected the intersection.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-enum ExclusionEffect {
-    /// The builder appended the exclusion and kept every existing element.
-    Appended,
-    /// The builder skipped or rewrote the exclusion, or removed an existing element.
-    Simplified,
 }
 
 /// The signs of a pair of intersection elements. For `Mixed`, the first is positive.
@@ -2525,6 +2540,23 @@ enum ExclusionUpdate {
     Remove(SmallVec<[usize; 1]>),
 }
 
+fn compare_exclusion_pair<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    old: Type<'db>,
+    new: Type<'db>,
+    batch_nominal_pairs: bool,
+) -> IntersectionSimplification {
+    if batch_nominal_pairs && old.is_nominal_instance() && new.is_nominal_instance() {
+        simplify_exclusion_pair(
+            old.is_redundant_with_uncached(db, env, new),
+            new.is_subtype_of(db, env, old),
+        )
+    } else {
+        simplify_intersection_pair(db, env, old, new, IntersectionPolarity::Negative)
+    }
+}
+
 impl ExclusionComparison {
     #[expect(
         clippy::unnecessary_wraps,
@@ -2534,7 +2566,7 @@ impl ExclusionComparison {
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        negatives: &NegativeIntersectionElements<'db>,
+        negatives: &IntersectionElements<'db>,
         new: Type<'db>,
         new_enum: Option<EnumLiteralType<'db>>,
     ) -> ExclusionUpdate {
@@ -2563,14 +2595,15 @@ impl ExclusionComparison {
                     ExclusionUpdate::Remove(SmallVec::new())
                 };
             }
-            _ if negatives.len() < NegativeIntersectionElements::MIN_SHARED_LEN
+            _ if negatives.len() < IntersectionElements::MIN_SHARED_LEN
                 || !new.is_nominal_instance() =>
             {
                 false
             }
             Self::WithinBatch => true,
             Self::Memoize => {
-                let prefix = IntersectionType::new(db, FxOrderSet::default(), negatives.clone());
+                let prefix =
+                    IntersectionType::new(db, IntersectionElements::default(), negatives.clone());
                 if let Some(update) = compare_nominal_exclusion(db, env.program(db), prefix, new) {
                     return update;
                 }
@@ -2592,14 +2625,7 @@ impl ExclusionComparison {
                 continue;
             }
 
-            let effect = if batch_nominal_pairs && old.is_nominal_instance() {
-                simplify_exclusion_pair(
-                    old.is_redundant_with_uncached(db, env, new),
-                    new.is_subtype_of(db, env, old),
-                )
-            } else {
-                simplify_intersection_pair(db, env, old, new, IntersectionPolarity::Negative)
-            };
+            let effect = compare_exclusion_pair(db, env, old, new, batch_nominal_pairs);
             match effect {
                 IntersectionSimplification::Unchanged => {}
                 IntersectionSimplification::SecondRedundant => return ExclusionUpdate::Skip,
@@ -2611,113 +2637,165 @@ impl ExclusionComparison {
     }
 }
 
-/// The state after applying an ordered sequence of exclusions. Keep this separate
-/// from the finished type: `build` can collapse an enum complement or simplify a
-/// constrained type variable, which would change how we handle the next exclusion.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, salsa::SalsaValue, get_size2::GetSize)]
-struct ReplayedIntersection<'db> {
-    // Reuse the interned storage for the two ordered sets.
-    state: IntersectionType<'db>,
-    // Every insertion appended its input without changing any earlier element.
-    only_appended: bool,
-}
-
-impl<'db> ReplayedIntersection<'db> {
-    fn into_builder(self, db: &'db dyn Db) -> InnerIntersectionBuilder<'db> {
-        InnerIntersectionBuilder {
-            positive: self.state.positive(db).clone(),
-            negative: self.state.negative(db).clone(),
-        }
-    }
-}
-
-/// Check whether the exclusions simplify one another, independently of any positives.
-fn exclusions_only_append<'db>(
+/// Removing a redundant positive can reorder the surviving elements. A pair
+/// originally kept during cycle recovery can simplify in its new order once
+/// inference has finished. Use the same insertion rules as the receiving
+/// builder and share the result across intersections with the same positives.
+#[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| false, heap_size=ruff_memory_usage::heap_size)]
+fn preserves_positives<'db>(
     db: &'db dyn Db,
     program: crate::Program<'db>,
-    negative: &NegativeIntersectionElements<'db>,
-) -> Option<bool> {
-    let exclusions = IntersectionType::new(db, FxOrderSet::default(), negative.clone());
-    Some(replay_exclusions(db, program, exclusions)?.only_appended)
+    source: IntersectionType<'db>,
+) -> bool {
+    let positives = source.positive(db);
+    let mut probe = InnerIntersectionBuilder::default();
+    if let Some(prefix) = source.shared_prefix(db) {
+        if !preserves_positives(db, program, prefix) {
+            return false;
+        }
+        probe.positive.clone_from(prefix.positive(db));
+    }
+    let start = probe.positive.len();
+    let env = ProgramEnvironment::from_program(program);
+    for &ty in positives.iter().skip(start) {
+        if needs_individual_insertion(ty) {
+            return false;
+        }
+        probe.add_positive(db, &env, ty);
+    }
+    probe.positive == *positives && probe.negative.is_empty()
 }
 
-/// Start from the caller's positives and apply the exclusions in order. Salsa
-/// tracks the comparisons so an edit can change which elements survive.
+/// Can we keep these exclusions together? If so, report whether any of them
+/// could have changed under substitution, so an extension knows whether to check pairs.
 #[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-fn replay_exclusions<'db>(
+fn check_shared_exclusions<'db>(
+    db: &'db dyn Db,
+    program: crate::Program<'db>,
+    exclusions: IntersectionType<'db>,
+) -> Option<bool> {
+    let env = ProgramEnvironment::from_program(program);
+    let Some(prefix) = exclusions.shared_prefix(db) else {
+        return check_exclusions(db, &env, exclusions.negative(db));
+    };
+    let mut may_have_changed = check_shared_exclusions(db, program, prefix)?;
+    let prefix = prefix.negative(db);
+    let suffix = || exclusions.iter_negative(db).skip(prefix.len());
+    for ty in suffix() {
+        may_have_changed |= exclusion_may_have_changed(db, &env, ty)?;
+    }
+    if !may_have_changed {
+        return Some(false);
+    }
+
+    // Reuse the comparisons from the original insertions. Repeating them here
+    // would record the same dependencies twice for every affected pair.
+    let mut previous = prefix.clone();
+    for ty in suffix() {
+        let update =
+            ExclusionComparison::Memoize.compare(db, &env, &previous, ty, ty.as_enum_literal());
+        if !matches!(update, ExclusionUpdate::Remove(indices) if indices.is_empty()) {
+            // The stored order may have changed. Only a simplification involving a
+            // potentially substituted element should prevent reuse.
+            return check_exclusions(db, &env, exclusions.negative(db));
+        }
+        previous.insert(ty);
+    }
+    Some(true)
+}
+
+/// Substituting a recursive type argument can make an exclusion redundant. Check
+/// pairs involving such an element in their original order. For a flat set, avoid
+/// interning every intermediate prefix just to check these pairs.
+fn check_exclusions<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    exclusions: &IntersectionElements<'db>,
+) -> Option<bool> {
+    let batch = exclusions.len() >= IntersectionElements::MIN_SHARED_LEN;
+    let mut affected = SmallVec::<[Type<'db>; 1]>::new();
+    for (index, &new) in exclusions.iter().enumerate() {
+        let unchanged = |&old: &Type<'db>| {
+            compare_exclusion_pair(db, env, old, new, batch)
+                == IntersectionSimplification::Unchanged
+        };
+        if exclusion_may_have_changed(db, env, new)? {
+            if !exclusions.iter().take(index).all(unchanged) {
+                return None;
+            }
+            affected.push(new);
+        } else if !affected.iter().all(unchanged) {
+            return None;
+        }
+    }
+    Some(!affected.is_empty())
+}
+
+/// Return `None` for exclusions that the receiving builder must handle individually.
+fn exclusion_may_have_changed<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+) -> Option<bool> {
+    // Widening can leave a dynamic type on the negative side that belongs on the positive side.
+    if needs_individual_insertion(ty) || matches!(ty, Type::Dynamic(_)) {
+        return None;
+    }
+    Some(may_have_been_substituted(db, env, ty))
+}
+
+fn needs_individual_insertion(ty: Type<'_>) -> bool {
+    ty.is_alias_like()
+        || ty.is_object()
+        || matches!(
+            ty,
+            Type::Union(_)
+                | Type::Intersection(_)
+                | Type::EnumComplement(_)
+                | Type::Divergent(_)
+                | Type::Never
+        )
+}
+
+/// Check each positive and exclusion in isolation, including the special
+/// narrowing rules for booleans, enums and truthiness. Cache the result for
+/// each shared prefix, using the positives of the original intersection or
+/// a single positive supplied by the receiving builder.
+#[salsa::tracked(returns(copy), cycle_result=|_, _, _, _, _| false, heap_size=ruff_memory_usage::heap_size)]
+fn preserves_exclusions<'db>(
     db: &'db dyn Db,
     program: crate::Program<'db>,
     input: IntersectionType<'db>,
-) -> Option<ReplayedIntersection<'db>> {
-    let positive = input.positive(db);
-    let negative = input.negative(db);
-    // Alias expansion and distribution depend on the surrounding builder.
-    if negative.iter().any(|ty| {
-        ty.is_alias_like()
-            || matches!(
-                ty,
-                Type::Union(_) | Type::Intersection(_) | Type::EnumComplement(_)
-            )
-    }) {
-        return None;
-    }
-
-    let (mut builder, mut only_appended, prefix_len) = if let Some(prefix) = input.shared_prefix(db)
-    {
-        let result = replay_exclusions(db, program, prefix)?;
-        (
-            result.into_builder(db),
-            result.only_appended,
-            prefix.negative(db).len(),
-        )
+    additional_positive: Option<Type<'db>>,
+) -> bool {
+    let start = if let Some(prefix) = input.shared_prefix(db) {
+        if !preserves_exclusions(db, program, prefix, additional_positive) {
+            return false;
+        }
+        prefix.negative(db).len()
     } else {
-        (
-            InnerIntersectionBuilder {
-                positive: positive.clone(),
-                negative: NegativeIntersectionElements::default(),
-            },
-            true,
-            0,
-        )
+        0
     };
-
-    // Branches of a union can share the comparisons between exclusions. If every
-    // exclusion simply appended in isolation, none simplifies an earlier one.
-    // We can skip those comparisons until a positive changes what we inserted.
-    let independent =
-        only_appended && !positive.is_empty() && exclusions_only_append(db, program, negative)?;
     let env = ProgramEnvironment::from_program(program);
-    for ty in negative.iter().skip(prefix_len) {
-        let comparison = if independent && only_appended {
-            ExclusionComparison::SetMembership
-        } else if prefix_len == 0 {
-            // A removal flattens the set. Caching each intermediate prefix while
-            // rebuilding it can retain a new sequence of prefixes for every removal.
-            ExclusionComparison::WithinBatch
-        } else {
-            ExclusionComparison::Memoize
-        };
-        let effect = builder.add_negative_impl(db, &env, *ty, comparison);
-        only_appended &= effect == ExclusionEffect::Appended;
-    }
-
-    let state = if only_appended {
-        input
-    } else {
-        builder.positive.shrink_to_fit();
-        builder.negative.shrink_to_fit();
-        IntersectionType::new(db, builder.positive, builder.negative)
-    };
-    Some(ReplayedIntersection {
-        state,
-        only_appended,
-    })
+    let mut pair = InnerIntersectionBuilder::default();
+    input
+        .iter_positive(db)
+        .chain(additional_positive)
+        .all(|positive| {
+            pair.positive = IntersectionElements::Single(positive);
+            input.iter_negative(db).skip(start).all(|negative| {
+                pair.negative = IntersectionElements::default();
+                pair.add_negative(db, &env, negative);
+                pair.positive.iter().copied().eq([positive])
+                    && pair.negative.iter().copied().eq([negative])
+            })
+        })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 struct InnerIntersectionBuilder<'db> {
-    positive: FxOrderSet<Type<'db>>,
-    negative: NegativeIntersectionElements<'db>,
+    positive: IntersectionElements<'db>,
+    negative: IntersectionElements<'db>,
 }
 
 impl<'db> InnerIntersectionBuilder<'db> {
@@ -2729,12 +2807,8 @@ impl<'db> InnerIntersectionBuilder<'db> {
     fn can_use_set_membership(
         &self,
         db: &'db dyn Db,
-        incoming: &NegativeIntersectionElements<'db>,
+        incoming: &IntersectionElements<'db>,
     ) -> bool {
-        // Only scan the existing set if we can reuse the result across multiple insertions.
-        if incoming.len() <= 1 {
-            return false;
-        }
         let Some(Type::LiteralValue(first)) = incoming.iter().next() else {
             return false;
         };
@@ -3127,7 +3201,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        exclusions: &NegativeIntersectionElements<'db>,
+        exclusions: &IntersectionElements<'db>,
     ) -> bool {
         if !self.negative.is_empty() {
             return false;
@@ -3178,22 +3252,22 @@ impl<'db> InnerIntersectionBuilder<'db> {
         env: &ProgramEnvironment<'db>,
         new_negative: Type<'db>,
         comparison: ExclusionComparison,
-    ) -> ExclusionEffect {
+    ) {
         // `Never & ~T` -> `Never`.
         if self.positive.contains(&Type::Never) {
-            return ExclusionEffect::Simplified;
+            return;
         }
 
         // `Divergent & ~T` -> `Divergent`.
         if self.positive.iter().any(Type::is_divergent) && !new_negative.is_pending_narrowing() {
             debug_assert_eq!(self.positive.len(), 1, "`Divergent` should be alone");
-            return ExclusionEffect::Simplified;
+            return;
         }
 
         if let Some(negated_divergent) = new_negative.resolve_type_alias(db).negated_divergent() {
             *self = Self::default();
             self.positive.insert(negated_divergent);
-            return ExclusionEffect::Simplified;
+            return;
         }
 
         let contains_bool = || {
@@ -3255,18 +3329,17 @@ impl<'db> InnerIntersectionBuilder<'db> {
                 let new_negative_enum = new_negative.resolve_type_alias(db).as_enum_literal();
                 let update =
                     comparison.compare(db, env, &self.negative, new_negative, new_negative_enum);
-                let kept_negatives = match update {
-                    ExclusionUpdate::Skip => return ExclusionEffect::Simplified,
+                match update {
+                    ExclusionUpdate::Skip => return,
                     ExclusionUpdate::Disjoint => {
                         *self = Self::default();
                         self.positive.insert(Type::Never);
-                        return ExclusionEffect::Simplified;
+                        return;
                     }
                     ExclusionUpdate::Remove(indices) => {
                         self.negative.swap_remove_indices(&indices);
-                        indices.is_empty()
                     }
-                };
+                }
 
                 let mut to_remove = SmallVec::<[usize; 1]>::new();
                 for (index, existing_positive) in self.positive.iter().enumerate() {
@@ -3279,7 +3352,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
                                 *self = Self::default();
                                 self.positive.insert(Type::Never);
                             }
-                            return ExclusionEffect::Simplified;
+                            return;
                         }
 
                         if existing_positive
@@ -3302,29 +3375,24 @@ impl<'db> InnerIntersectionBuilder<'db> {
                     ) {
                         IntersectionSimplification::Unchanged => {}
                         IntersectionSimplification::SecondRedundant => {
-                            return ExclusionEffect::Simplified;
+                            return;
                         }
                         IntersectionSimplification::FirstRedundant => to_remove.push(index),
                         IntersectionSimplification::Disjoint => {
                             *self = Self::default();
                             self.positive.insert(Type::Never);
-                            return ExclusionEffect::Simplified;
+                            return;
                         }
                     }
                 }
 
-                let kept_positives = to_remove.is_empty();
                 for index in to_remove.into_iter().rev() {
                     self.positive.swap_remove_index(index);
                 }
 
-                let inserted = self.negative.insert(new_negative);
-                if inserted && kept_negatives && kept_positives {
-                    return ExclusionEffect::Appended;
-                }
+                self.negative.insert(new_negative);
             }
         }
-        ExclusionEffect::Simplified
     }
 
     /// Tries to simplify any constrained typevars in the intersection.
@@ -3437,7 +3505,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
 
         match (self.positive.len(), self.negative.len()) {
             (0, 0) => Type::object(),
-            (1, 0) => self.positive[0],
+            (1, 0) => *self.positive.first().unwrap(),
             _ => {
                 self.positive.shrink_to_fit();
                 self.negative.shrink_to_fit();
@@ -3451,12 +3519,11 @@ impl<'db> InnerIntersectionBuilder<'db> {
 mod tests {
     use std::sync::Arc;
 
-    use super::NegativeIntersectionElements::{Multiple, Shared};
+    use super::IntersectionElements::{Multiple, Shared};
     use super::{
-        IntersectionBuilder, IntersectionPolarity, IntersectionType,
-        MAX_NON_RECURSIVE_UNION_LITERALS, MAX_RECURSIVE_UNION_LITERALS,
-        NegativeIntersectionElements, RecursivelyDefined, Type, UnionBuilder, UnionType,
-        simplify_intersection_pair, simplify_intersection_pair_impl,
+        IntersectionBuilder, IntersectionElements, IntersectionPolarity, IntersectionType,
+        MAX_NON_RECURSIVE_UNION_LITERALS, MAX_RECURSIVE_UNION_LITERALS, RecursivelyDefined, Type,
+        UnionBuilder, UnionType, simplify_intersection_pair, simplify_intersection_pair_impl,
     };
 
     use crate::FxOrderSet;
@@ -3938,7 +4005,11 @@ mod tests {
         // Building the exclusions in one flat set must find the same interned intersection.
         let intern = |n| {
             let flat = (0..n).map(Type::int_literal).collect();
-            IntersectionType::new(&db, FxOrderSet::default(), Multiple(Arc::new(flat)))
+            IntersectionType::new(
+                &db,
+                IntersectionElements::default(),
+                Multiple(Arc::new(flat)),
+            )
         };
         let full = intern(70);
         assert_eq!(ty, Type::Intersection(full));
@@ -3969,7 +4040,7 @@ mod tests {
             Arc::new((0..72).map(Type::int_literal).collect()),
             Arc::new(FxOrderSet::from_iter([Type::int_literal(72)])),
         ];
-        let longer = IntersectionType::new(&db, FxOrderSet::default(), Shared(chunks));
+        let longer = IntersectionType::new(&db, IntersectionElements::default(), Shared(chunks));
         assert_eq!(longer.shared_prefix(&db), None);
 
         // Removing elements across chunks must preserve the usual swap-remove order.
@@ -4012,7 +4083,7 @@ mod tests {
             let leaf = instance("leaf");
             let mut builder = IntersectionBuilder::new(&db, &env);
             // Pad the prefix so the builder batches the comparison of Leaf[int] with Base.
-            let count = NegativeIntersectionElements::MIN_SHARED_LEN;
+            let count = IntersectionElements::MIN_SHARED_LEN;
             for i in 0..count {
                 builder = builder.add_negative(Type::int_literal(i64::try_from(i)?));
             }
@@ -4028,10 +4099,10 @@ mod tests {
                 result.iter_negative(&db).count(),
                 count + 1 + usize::from(keep_leaf)
             );
-            let replayed = IntersectionBuilder::new(&db, &env)
+            let rebuilt = IntersectionBuilder::new(&db, &env)
                 .add_positive(Type::Intersection(result))
                 .build();
-            assert_eq!(replayed, Type::Intersection(result));
+            assert_eq!(rebuilt, Type::Intersection(result));
         }
         Ok(())
     }

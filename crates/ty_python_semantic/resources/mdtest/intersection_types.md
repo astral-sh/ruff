@@ -813,6 +813,22 @@ def _(
     reveal_type(i8)  # revealed: Never
 ```
 
+#### Narrowing preserves explicit exclusions
+
+Excluding `int` makes `~bool` redundant. Removing `~bool` moves `~Child` ahead of `~list[Any]`.
+Narrowing must still respect the explicit exclusion of `Child` in the original annotation.
+
+```py
+from typing import Any
+
+class Child(list[Any]): ...
+
+def f(x: ~bool & ~list[Any] & ~Child & ~int):
+    reveal_type(x)  # revealed: ~Child & ~list[Any] & ~int
+    if isinstance(x, Child):
+        reveal_type(x)  # revealed: Never
+```
+
 ### Simplifications of `bool`, `AlwaysTruthy` and `AlwaysFalsy`
 
 In general, intersections with `AlwaysTruthy` and `AlwaysFalsy` cannot be simplified. Naively, you

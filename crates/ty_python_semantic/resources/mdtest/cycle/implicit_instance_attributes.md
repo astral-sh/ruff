@@ -406,6 +406,28 @@ accepts_x(Base())
 reveal_type(Base().x())  # revealed: str
 ```
 
+## Narrowing a collection while inferring its header type
+
+Checking whether `DecodedHeader` satisfies `RawHeader` depends on the type of `self.header` inferred
+later in the constructor. Narrowing `rows` to a sequence replaces `Collection` in the intersection.
+The subsequent nonempty check should recognize that the two header types, `str` and `bytes`, are
+disjoint.
+
+```py
+from collections.abc import Collection, Sequence
+from typing import Protocol, assert_never
+from ty_extensions import Intersection
+
+class RawHeader(Protocol):
+    header: bytes
+
+class DecodedHeader:
+    def __init__(self, rows: Intersection[Collection[bytes], RawHeader]):
+        if isinstance(rows, DecodedHeader) and isinstance(rows, Sequence) and rows:
+            assert_never(rows)
+        self.header = rows.header.decode()
+```
+
 ## Nested and compound attribute guards when the base is checked first
 
 An unrelated condition can appear outside an attribute guard, inside it, or on either side of a
