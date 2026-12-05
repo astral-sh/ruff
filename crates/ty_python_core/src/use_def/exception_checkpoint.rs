@@ -5,8 +5,10 @@ use rustc_hash::FxHashMap;
 use super::{
     FlowSnapshot, PendingPlaceState, PendingReachability, PendingReachabilityId, UseDefMapBuilder,
 };
+use crate::member::ScopedMemberId;
 use crate::place::ScopedPlaceId;
 use crate::reachability_constraints::ScopedReachabilityConstraintId;
+use crate::symbol::ScopedSymbolId;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct Revision(u64);
@@ -245,41 +247,65 @@ impl UseDefMapBuilder<'_> {
         };
         let mut runs = checkpoints.runs.into_iter();
         let mut normal_exit = None;
+        let mut changed = ChangedPlaces::default();
         while let Some(run) = runs.next() {
             let later = runs.as_slice();
             let index = run_count - later.len() - 1;
             let mut snapshot = run.first;
-            let mut covered = coverage.changes.get_mut(index).and_then(Option::take);
-            let mut updates = run.updates.into_iter();
-            let mut offset = 0;
-            loop {
-                if self.can_cover_checkpoints() {
-                    coverage.prepare(index, offset, &snapshot, later);
-                }
-                // Reconstruct one successor before handing this snapshot to the merge.
-                let next = updates.next().map(|update| {
-                    let mut next = snapshot.clone();
-                    next.apply_update(&update);
-                    (next, update)
-                });
-                if normal_exit.is_none() {
+            if self.can_cover_checkpoints() {
+                coverage.prepare(index, 0, &snapshot, later);
+            }
+            if index == 0 {
+                if run.updates.is_empty() {
                     normal_exit = Some(self.restore(snapshot));
-                } else {
-                    self.merge_with_coverage(snapshot, covered.as_ref());
+                    continue;
                 }
-                let Some((next, update)) = next else {
-                    break;
-                };
-                offset += 1;
-                snapshot = next;
+                normal_exit = Some(self.restore(snapshot.clone()));
+            } else {
+                let changes = coverage
+                    .changes
+                    .get_mut(index)
+                    .and_then(Option::take)
+                    .map(|masks| {
+                        changed.set_from_coverage(&masks);
+                        &changed
+                    });
+                self.merge_checkpoint(&snapshot, changes);
+            }
+            for (offset, update) in run.updates.into_iter().enumerate() {
+                snapshot.apply_update(&update);
+                let changes = self.can_cover_checkpoints().then(|| {
+                    changed.set_from_update(&update);
+                    &changed
+                });
+                self.merge_checkpoint(&snapshot, changes);
                 if self.can_cover_checkpoints() {
-                    covered.get_or_insert_default().reset(&snapshot, &update);
-                } else {
-                    covered = None;
+                    coverage.prepare(index, offset + 1, &snapshot, later);
                 }
             }
         }
         normal_exit
+    }
+
+    fn merge_checkpoint(&mut self, snapshot: &FlowSnapshot, changes: Option<&ChangedPlaces>) {
+        let branch = self.start_merge(snapshot);
+        // Joining different tips creates a node newer than every checkpoint. While
+        // the tips still match, every checkpoint so far has had the same tip.
+        let same_tip = branch.joined == snapshot.pending_reachability;
+        self.finish_merge(
+            branch,
+            snapshot.checkpoint_flow,
+            MergePlaces::Checkpoint(CheckpointPlaces {
+                states: &snapshot.symbol_states,
+                changed: changes.map(|changes| changes.symbols.as_slice()),
+                same_tip,
+            }),
+            MergePlaces::Checkpoint(CheckpointPlaces {
+                states: &snapshot.member_states,
+                changed: changes.map(|changes| changes.members.as_slice()),
+                same_tip,
+            }),
+        );
     }
 
     fn can_cover_checkpoints(&self) -> bool {
@@ -289,17 +315,33 @@ impl UseDefMapBuilder<'_> {
     }
 }
 
-impl CheckpointCoverage {
-    /// The preceding checkpoint covers exactly the places omitted from the update.
-    fn reset(&mut self, snapshot: &FlowSnapshot, update: &CheckpointUpdate) {
-        self.symbols.resize(snapshot.symbol_states.len(), true);
-        self.symbols.fill(true);
-        self.members.resize(snapshot.member_states.len(), true);
-        self.members.fill(true);
+/// Reuse the same sorted place IDs for full checkpoints and their updates.
+/// Keeping only masks for later runs bounds memory when many siblings change
+/// most of their places.
+#[derive(Default)]
+struct ChangedPlaces {
+    symbols: Vec<ScopedSymbolId>,
+    members: Vec<ScopedMemberId>,
+}
+
+impl ChangedPlaces {
+    fn set_from_coverage(&mut self, coverage: &CheckpointCoverage) {
+        self.symbols.clear();
+        self.symbols
+            .extend(coverage.symbols.iter_zeros().map(ScopedSymbolId::new));
+        self.members.clear();
+        self.members
+            .extend(coverage.members.iter_zeros().map(ScopedMemberId::new));
+    }
+
+    fn set_from_update(&mut self, update: &CheckpointUpdate) {
+        // Updates already contain exactly the changed places, in ID order.
+        self.symbols.clear();
+        self.members.clear();
         for (place, _) in &update.places {
             match place {
-                ScopedPlaceId::Symbol(id) => self.symbols.set(id.index(), false),
-                ScopedPlaceId::Member(id) => self.members.set(id.index(), false),
+                ScopedPlaceId::Symbol(id) => self.symbols.push(*id),
+                ScopedPlaceId::Member(id) => self.members.push(*id),
             }
         }
     }
@@ -380,9 +422,9 @@ impl PendingReachability {
 
 /// Places whose contribution to an exception handler is already present in an earlier checkpoint.
 #[derive(Default)]
-pub(super) struct CheckpointCoverage {
-    pub(super) symbols: BitVec,
-    pub(super) members: BitVec,
+struct CheckpointCoverage {
+    symbols: BitVec,
+    members: BitVec,
 }
 
 impl CheckpointCoverage {
@@ -409,6 +451,65 @@ fn covered_places<I: Idx>(
         }
     }
     covered
+}
+
+/// Ordinary joins can consume their input. Exception joins borrow the checkpoint
+/// because subsequent updates need the original state, including its shared places.
+pub(super) enum MergePlaces<'a, I: Idx> {
+    Branch(std::vec::IntoIter<PendingPlaceState>),
+    Checkpoint(CheckpointPlaces<'a, I>),
+}
+
+pub(super) struct CheckpointPlaces<'a, I: Idx> {
+    states: &'a IndexSlice<I, PendingPlaceState>,
+    // None disables coverage. An empty slice means every place is covered.
+    changed: Option<&'a [I]>,
+    same_tip: bool,
+}
+
+impl<'a, I: Idx> CheckpointPlaces<'a, I> {
+    /// Find the next place that needs merging and whether an earlier checkpoint
+    /// already contributed it. A missing incoming state means the place was undefined.
+    /// Shared places need neither a coverage check nor a clone of the incoming state.
+    pub(super) fn next_distinct(
+        &mut self,
+        current: &IndexSlice<I, PendingPlaceState>,
+        next: usize,
+        can_use_coverage: bool,
+    ) -> Option<(I, Option<&'a PendingPlaceState>, bool)> {
+        // At the same tip, unchanged places have no gates to apply.
+        if can_use_coverage
+            && self.same_tip
+            && let Some(changed) = &mut self.changed
+        {
+            while let Some((&id, rest)) = changed.split_first() {
+                *changed = rest;
+                let incoming = &self.states[id];
+                if !current[id].shares_state_with(incoming) {
+                    return Some((id, Some(incoming), false));
+                }
+            }
+            return None;
+        }
+
+        // After a branch, even a covered place may need to resume at a different join.
+        for (index, current) in current.iter().enumerate().skip(next) {
+            let id = I::new(index);
+            let incoming = self.states.get(id);
+            if incoming.is_some_and(|other| current.shares_state_with(other)) {
+                continue;
+            }
+            let covered = can_use_coverage
+                && self.changed.as_mut().is_some_and(|changed| {
+                    while changed.first().is_some_and(|place| place.index() < index) {
+                        *changed = &changed[1..];
+                    }
+                    changed.first() != Some(&id)
+                });
+            return Some((id, incoming, covered));
+        }
+        None
+    }
 }
 
 #[cfg(test)]

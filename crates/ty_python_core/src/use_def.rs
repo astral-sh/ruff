@@ -246,7 +246,6 @@
 //! [`SemanticIndexBuilder`](crate::builder::SemanticIndexBuilder), e.g. where it
 //! visits a `StmtIf` node.
 
-use bitvec::slice::BitSlice;
 use hashbrown::hash_table::Entry;
 use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
 use std::ops::Index;
@@ -278,7 +277,7 @@ use crate::scope::{FileScopeId, ScopeId, ScopeKind, ScopeLaziness};
 use crate::symbol::ScopedSymbolId;
 use crate::use_def::place_state::{
     Bindings, Declarations, EnclosingSnapshot, LiveBindingsIterator, LiveDeclaration,
-    LiveDeclarationsIterator, PlaceState,
+    LiveDeclarationsIterator, PlaceState, SingletonConstraints,
 };
 use crate::{
     BoundnessAnalysis, Db, EnclosingSnapshotResult, LoopHeader, PossiblyNarrowedPlaces,
@@ -288,10 +287,8 @@ use crate::{
 mod exception_checkpoint;
 mod place_state;
 
-use exception_checkpoint::{
-    CheckpointCoverage, ExceptionCheckpointSnapshot, ExceptionCheckpointState,
-};
 pub(super) use exception_checkpoint::{ExceptionCheckpointKey, ExceptionCheckpoints};
+use exception_checkpoint::{ExceptionCheckpointSnapshot, ExceptionCheckpointState, MergePlaces};
 pub use place_state::LiveBinding;
 pub use place_state::ScopedDefinitionId;
 pub(super) use place_state::{FutureDefinitions, PreviousDefinitions};
@@ -2528,6 +2525,14 @@ struct PendingBranch {
     last_fork: PendingReachabilityId,
 }
 
+/// Inputs that determine the merged constraints for a pair of singleton states.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SingletonMergeInputs {
+    current: (PendingReachabilityId, PendingReachabilityId),
+    incoming: (PendingReachabilityId, PendingReachabilityId),
+    constraints: (SingletonConstraints, SingletonConstraints),
+}
+
 impl PendingReachability {
     /// Creates the pending path after a merge and locates the last fork of the incoming path.
     fn branch_to_merge(
@@ -2652,112 +2657,145 @@ impl PendingReachability {
     fn merge_place_states<I: Idx>(
         &mut self,
         current_states: &mut IndexVec<I, PendingPlaceState>,
-        branch_states: IndexVec<I, PendingPlaceState>,
-        covered: Option<&BitSlice>,
+        places: MergePlaces<'_, I>,
         branch: PendingBranch,
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
     ) {
         let mut last_singleton_merge = None;
-        let mut branch_states = branch_states.into_iter();
-        for (index, current) in current_states.iter_mut().enumerate() {
-            let incoming = branch_states.next();
-
-            // Both paths lead to the same place. Its pending gates now
-            // include the joined branch, so its state can remain shared.
-            if incoming
-                .as_ref()
-                .is_some_and(|other| current.shares_state_with(other))
-            {
-                continue;
+        match places {
+            MergePlaces::Branch(mut states) => {
+                // Ordinary joins often share nearly every place. Walk both tables directly
+                // without checking checkpoint coverage for each one. Keep visiting places
+                // added since the snapshot, which are undefined on the incoming branch.
+                for current in current_states.iter_mut() {
+                    let incoming = states.next();
+                    if incoming
+                        .as_ref()
+                        .is_some_and(|other| current.shares_state_with(other))
+                    {
+                        continue;
+                    }
+                    self.merge_distinct_place(
+                        current,
+                        incoming,
+                        branch,
+                        &mut last_singleton_merge,
+                        narrowing_constraints,
+                        reachability_constraints,
+                    );
+                }
             }
-
-            // An earlier checkpoint already contributed this place to the union.
-            // Place tables only grow, so a place beyond the incoming mask was
-            // undefined at both checkpoints and is also covered.
-            if let Some(covered) = covered
-                && covered.get(index).is_none_or(|bit| *bit)
-                && !reachability_constraints.is_saturated()
-                && !narrowing_constraints.is_saturated()
-            {
-                // Keep the destination's pending constraints before resuming at the join.
-                self.materialize_ref(
-                    current,
-                    self.current,
-                    narrowing_constraints,
-                    reachability_constraints,
-                );
-                current.resume_at(branch.joined);
-                continue;
+            MergePlaces::Checkpoint(mut places) => {
+                let mut next = 0;
+                while next < current_states.len() {
+                    // Only merging a distinct place can fill an arena. Recheck before
+                    // skipping any more places covered by an earlier checkpoint.
+                    let can_use_coverage = !reachability_constraints.is_saturated()
+                        && !narrowing_constraints.is_saturated();
+                    let Some((id, incoming, covered)) =
+                        places.next_distinct(current_states, next, can_use_coverage)
+                    else {
+                        break;
+                    };
+                    let current = &mut current_states[id];
+                    next = id.index() + 1;
+                    if covered {
+                        // An earlier checkpoint contributed this place. Keep the destination's
+                        // pending constraints before resuming at the join.
+                        self.materialize_ref(
+                            current,
+                            self.current,
+                            narrowing_constraints,
+                            reachability_constraints,
+                        );
+                        current.resume_at(branch.joined);
+                        continue;
+                    }
+                    self.merge_distinct_place(
+                        current,
+                        incoming.cloned(),
+                        branch,
+                        &mut last_singleton_merge,
+                        narrowing_constraints,
+                        reachability_constraints,
+                    );
+                }
             }
+        }
+    }
 
-            let Some(mut branch_state) = incoming else {
-                let state = self.materialize(
-                    current,
-                    self.current,
-                    narrowing_constraints,
-                    reachability_constraints,
-                );
-                state.merge(
-                    &PlaceState::undefined(branch.reachability),
-                    narrowing_constraints,
-                    reachability_constraints,
-                );
-                current.resume_at(branch.joined);
-                continue;
-            };
-
-            // Distinct definitions can carry the same path constraints. When both branches
-            // retain the same binding and declaration for a place, only these constraints
-            // change. Reuse an earlier eager merge with identical inputs and pending paths.
-            let inputs = current
-                .state
-                .singleton_merge_inputs(&branch_state.state)
-                .map(|constraints| {
-                    (
-                        current.reachability,
-                        current.narrowing,
-                        branch_state.reachability,
-                        branch_state.narrowing,
-                        constraints,
-                    )
-                });
-            if let (Some(inputs), Some((previous, merged))) = (inputs, last_singleton_merge)
-                && inputs == previous
-            {
-                Rc::make_mut(&mut current.state).set_singleton_constraints(merged);
-                current.resume_at(branch.joined);
-                continue;
-            }
-
-            let branch_state = self.materialize_branch(
-                &mut branch_state,
-                branch,
-                narrowing_constraints,
-                reachability_constraints,
-            );
+    fn merge_distinct_place(
+        &mut self,
+        current: &mut PendingPlaceState,
+        incoming: Option<PendingPlaceState>,
+        branch: PendingBranch,
+        last_singleton_merge: &mut Option<(SingletonMergeInputs, SingletonConstraints)>,
+        narrowing_constraints: &mut NarrowingConstraintsBuilder,
+        reachability_constraints: &mut ReachabilityConstraintsBuilder,
+    ) {
+        let Some(mut branch_state) = incoming else {
             let state = self.materialize(
                 current,
                 self.current,
                 narrowing_constraints,
                 reachability_constraints,
             );
-            if let Some(inputs) = inputs {
-                let merged = state.merge_singleton(
-                    branch_state,
-                    narrowing_constraints,
-                    reachability_constraints,
-                );
-                last_singleton_merge = Some((inputs, merged));
-            } else {
-                state.merge(
-                    branch_state,
-                    narrowing_constraints,
-                    reachability_constraints,
-                );
-            }
+            state.merge(
+                &PlaceState::undefined(branch.reachability),
+                narrowing_constraints,
+                reachability_constraints,
+            );
             current.resume_at(branch.joined);
+            return;
+        };
+
+        // Distinct definitions can carry the same path constraints. When both branches
+        // retain the same binding and declaration for a place, only these constraints
+        // change. Reuse an earlier eager merge with identical inputs and pending paths.
+        let inputs = current
+            .state
+            .singleton_merge_inputs(&branch_state.state)
+            .map(|constraints| SingletonMergeInputs {
+                current: (current.reachability, current.narrowing),
+                incoming: (branch_state.reachability, branch_state.narrowing),
+                constraints,
+            });
+        if let (Some(inputs), Some((previous, merged))) = (inputs, *last_singleton_merge)
+            && inputs == previous
+        {
+            Rc::make_mut(&mut current.state).set_singleton_constraints(merged);
+            current.resume_at(branch.joined);
+            return;
         }
+
+        let branch_state = self.materialize_branch(
+            &mut branch_state,
+            branch,
+            narrowing_constraints,
+            reachability_constraints,
+        );
+        let state = self.materialize(
+            current,
+            self.current,
+            narrowing_constraints,
+            reachability_constraints,
+        );
+        if let Some(inputs) = inputs {
+            let merged = state.merge_singleton(
+                branch_state,
+                narrowing_constraints,
+                reachability_constraints,
+            );
+            *last_singleton_merge = Some((inputs, merged));
+        } else {
+            state.merge(
+                branch_state,
+                narrowing_constraints,
+                reachability_constraints,
+            );
+        }
+        current.resume_at(branch.joined);
     }
 }
 
@@ -3898,14 +3936,6 @@ impl<'db> UseDefMapBuilder<'db> {
     /// path to get here. The new state for each place should include definitions from both the
     /// prior state and the snapshot.
     pub(super) fn merge(&mut self, snapshot: FlowSnapshot) {
-        self.merge_with_coverage(snapshot, None);
-    }
-
-    fn merge_with_coverage(
-        &mut self,
-        snapshot: FlowSnapshot,
-        covered: Option<&CheckpointCoverage>,
-    ) {
         // As an optimization, if we know statically that either of the snapshots is always
         // unreachable, we can leave it out of the merged result entirely. Note that we cannot
         // perform any type inference at this point, so this is largely limited to unreachability
@@ -3921,6 +3951,23 @@ impl<'db> UseDefMapBuilder<'db> {
             return;
         }
 
+        let branch = self.start_merge(&snapshot);
+        self.finish_merge(
+            branch,
+            snapshot.checkpoint_flow,
+            MergePlaces::Branch(snapshot.symbol_states.into_iter()),
+            MergePlaces::Branch(snapshot.member_states.into_iter()),
+        );
+    }
+
+    /// Prepare a join of two reachable paths. Exception checkpoints are only
+    /// recorded on reachable paths, so they can use this directly.
+    fn start_merge(&mut self, snapshot: &FlowSnapshot) -> PendingBranch {
+        debug_assert!(!snapshot.is_always_unreachable());
+        debug_assert_ne!(
+            self.reachability,
+            ScopedReachabilityConstraintId::ALWAYS_FALSE
+        );
         self.checkpoint_state.merge(snapshot.checkpoint_state);
 
         // We never remove places from `place_states` (it's an IndexVec, and the place
@@ -3932,15 +3979,23 @@ impl<'db> UseDefMapBuilder<'db> {
         self.reachability = self
             .reachability_constraints
             .add_or_constraint(self.reachability, snapshot.reachability);
-        let branch = self.pending_reachability.branch_to_merge(
-            &snapshot,
+        self.pending_reachability.branch_to_merge(
+            snapshot,
             self.reachability,
             &mut self.narrowing_constraints,
-        );
+        )
+    }
+
+    fn finish_merge(
+        &mut self,
+        branch: PendingBranch,
+        checkpoint_flow: ScopedReachabilityConstraintId,
+        symbols: MergePlaces<'_, ScopedSymbolId>,
+        members: MergePlaces<'_, ScopedMemberId>,
+    ) {
         self.pending_reachability.merge_place_states(
             &mut self.symbol_states,
-            snapshot.symbol_states,
-            covered.map(|coverage| coverage.symbols.as_bitslice()),
+            symbols,
             branch,
             &mut self.narrowing_constraints,
             &mut self.reachability_constraints,
@@ -3948,8 +4003,7 @@ impl<'db> UseDefMapBuilder<'db> {
         if !self.member_states.is_empty() {
             self.pending_reachability.merge_place_states(
                 &mut self.member_states,
-                snapshot.member_states,
-                covered.map(|coverage| coverage.members.as_bitslice()),
+                members,
                 branch,
                 &mut self.narrowing_constraints,
                 &mut self.reachability_constraints,
@@ -3959,7 +4013,7 @@ impl<'db> UseDefMapBuilder<'db> {
         self.pending_reachability.current = branch.joined;
         self.checkpoint_flow = self
             .reachability_constraints
-            .add_or_constraint(self.checkpoint_flow, snapshot.checkpoint_flow);
+            .add_or_constraint(self.checkpoint_flow, checkpoint_flow);
     }
 
     /// Records deferred stub parameters in definition order so duplicate names retain
