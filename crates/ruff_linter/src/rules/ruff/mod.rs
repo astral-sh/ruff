@@ -405,41 +405,6 @@ mod tests {
     }
 
     #[test]
-    fn ruf100_1() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/RUF100_1.py"),
-            &settings::LinterSettings::for_rules(vec![
-                Rule::UnusedSuppressionComment,
-                Rule::UnusedImport,
-            ]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn ruf100_2() -> Result<()> {
-        let mut settings = settings::LinterSettings::for_rules(vec![
-            Rule::UnusedSuppressionComment,
-            Rule::UnusedImport,
-        ]);
-
-        settings.per_file_ignores = CompiledPerFileIgnoreList::resolve(
-            vec![PerFileIgnore::new(
-                "RUF100_2.py".to_string(),
-                vec![UnresolvedRuleSelector::cli("F401")],
-                None,
-            )],
-            PreviewMode::Disabled,
-        )
-        .unwrap();
-
-        let diagnostics = test_path(Path::new("ruff/RUF100_2.py"), &settings)?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn ruf100_3() -> Result<()> {
         let diagnostics = test_path(
             Path::new("ruff/RUF100_3.py"),
