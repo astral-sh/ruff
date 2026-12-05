@@ -1208,25 +1208,37 @@ pub(crate) fn walk_intersection_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 
 #[salsa::tracked]
 impl<'db> IntersectionType<'db> {
-    /// Return the same positives and all but the last chunk of exclusions.
+    /// Drop the last chunk of exclusions, or of positives for a positive-only intersection.
     ///
     /// Returns `None` if there is no nonempty chunk prefix or if interning the
     /// prefix would leave as many or more chunks as the original intersection.
     fn shared_prefix(self, db: &'db dyn Db) -> Option<Self> {
-        let IntersectionElements::Shared(chunks) = self.negative(db) else {
+        let positive_only = self.negative(db).is_empty();
+        let elements = |set: Self| {
+            if positive_only {
+                set.positive(db)
+            } else {
+                set.negative(db)
+            }
+        };
+        let IntersectionElements::Shared(chunks) = elements(self) else {
             return None;
         };
         let (_, prefix) = chunks.split_last()?;
-        let negative = match prefix {
+        let shortened = match prefix {
             [] => return None,
             [first] => IntersectionElements::Multiple(Arc::clone(first)),
             _ => IntersectionElements::Shared(prefix.to_vec()),
         };
-        let prefix = Self::new(db, self.positive(db).clone(), negative);
+        let prefix = if positive_only {
+            Self::new(db, shortened, IntersectionElements::Empty)
+        } else {
+            Self::new(db, self.positive(db).clone(), shortened)
+        };
 
         // Interning can return the same elements with different chunk boundaries.
         // Require fewer chunks at each step to keep recursion logarithmic.
-        if let IntersectionElements::Shared(other) = prefix.negative(db)
+        if let IntersectionElements::Shared(other) = elements(prefix)
             && other.len() >= chunks.len()
         {
             return None;

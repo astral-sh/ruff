@@ -2117,8 +2117,10 @@ impl<'db> IntersectionBuilder<'db> {
             }
             // `(A & B & ~C) & (D & E & ~F)` -> `A & B & D & E & ~C & ~F`
             Type::Intersection(other) => {
-                for &pos in other.positive(db) {
-                    self.add_positive_impl::<L>(pos, seen_aliases)?;
+                if !self.try_copy_positives(other) {
+                    for &pos in other.positive(db) {
+                        self.add_positive_impl::<L>(pos, seen_aliases)?;
+                    }
                 }
                 let negatives = other.negative(db);
                 if !self.try_add_exclusions(negatives, Some(other)) {
@@ -2146,6 +2148,29 @@ impl<'db> IntersectionBuilder<'db> {
             }
         }
         ControlFlow::Continue(())
+    }
+
+    /// Start an empty builder with the positives if inserting them in their
+    /// stored order would retain all of them.
+    fn try_copy_positives(&mut self, source: IntersectionType<'db>) -> bool {
+        let db = self.db;
+        let positives = source.positive(db);
+        let [inner] = &mut self.intersections[..] else {
+            return false;
+        };
+        if positives.len() < 2 || !inner.positive.is_empty() || !inner.negative.is_empty() {
+            return false;
+        }
+        let input = if source.negative(db).is_empty() {
+            source
+        } else {
+            IntersectionType::new(db, positives, IntersectionElements::default())
+        };
+        if !preserves_positives(db, self.env.program(db), input) {
+            return false;
+        }
+        inner.positive.clone_from(positives);
+        true
     }
 
     /// Preserve the exclusions of an existing intersection. Comparing two exclusions
@@ -2610,6 +2635,35 @@ impl ExclusionComparison {
         }
         ExclusionUpdate::Remove(to_remove)
     }
+}
+
+/// Removing a redundant positive can reorder the surviving elements. A pair
+/// originally kept during cycle recovery can simplify in its new order once
+/// inference has finished. Use the same insertion rules as the receiving
+/// builder and share the result across intersections with the same positives.
+#[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| false, heap_size=ruff_memory_usage::heap_size)]
+fn preserves_positives<'db>(
+    db: &'db dyn Db,
+    program: crate::Program<'db>,
+    source: IntersectionType<'db>,
+) -> bool {
+    let positives = source.positive(db);
+    let mut probe = InnerIntersectionBuilder::default();
+    if let Some(prefix) = source.shared_prefix(db) {
+        if !preserves_positives(db, program, prefix) {
+            return false;
+        }
+        probe.positive.clone_from(prefix.positive(db));
+    }
+    let start = probe.positive.len();
+    let env = ProgramEnvironment::from_program(program);
+    for &ty in positives.iter().skip(start) {
+        if needs_individual_insertion(ty) {
+            return false;
+        }
+        probe.add_positive(db, &env, ty);
+    }
+    probe.positive == *positives && probe.negative.is_empty()
 }
 
 /// Can we keep these exclusions together? If so, report whether any of them
