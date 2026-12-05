@@ -3318,6 +3318,21 @@ fn benchmark_distinct_writes_in_try(criterion: &mut Criterion) {
     }
     code.push_str("    except ValueError:\n        return None\n    return out\n");
     benchmark_micro_case(criterion, "ty_micro[distinct_writes_in_try]", &code);
+
+    // Generated bindings may check the result of each lookup before installing
+    // a new attribute. Each failing lookup forks the path to the handler.
+    let mut code = String::from(
+        "from typing import Any, Callable\ndef setup(lib: Any, lookup: Callable[[str], int]) -> None:\n    try:\n",
+    );
+    for index in 0..800 {
+        writeln!(
+            &mut code,
+            "        err = lookup('fn{index}')\n        if err != 0: raise ValueError(err)\n        lib.fn{index} = lookup('address{index}')"
+        )
+        .ok();
+    }
+    code.push_str("    except AttributeError:\n        raise RuntimeError\n");
+    benchmark_micro_case(criterion, "ty_micro[guarded_writes_in_try]", &code);
 }
 
 /// Each call adds a reachability constraint for the next statement. Passing an extra argument
