@@ -35,6 +35,7 @@ pub(crate) fn deferred_scopes(checker: &Checker) {
         Rule::TypingOnlyFirstPartyImport,
         Rule::TypingOnlyStandardLibraryImport,
         Rule::TypingOnlyThirdPartyImport,
+        Rule::UnannotatedAttrsField,
         Rule::UndefinedLocal,
         Rule::UnusedAnnotation,
         Rule::UnusedClassMethodParameter,
@@ -148,6 +149,9 @@ pub(crate) fn deferred_scopes(checker: &Checker) {
             }
             if checker.is_rule_enabled(Rule::MutableDataclassFieldDefault) {
                 ruff::rules::mutable_dataclass_field_default(checker, class_def);
+            }
+            if checker.is_rule_enabled(Rule::UnannotatedAttrsField) {
+                ruff::rules::unannotated_attrs_field(checker, class_def, scope);
             }
         }
 
