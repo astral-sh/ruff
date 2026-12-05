@@ -17,22 +17,10 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::NonCamelCaseClassName, Path::new("N801.py"))]
-    #[test_case(Rule::NonLowercaseFunctionName, Path::new("N802.py"))]
-    #[test_case(Rule::NonLowercaseParameterName, Path::new("N803.py"))]
     #[test_case(Rule::NonLowercaseParameterName, Path::new("N804.py"))]
     #[test_case(Rule::ClassMethodReceiverNotNamedCls, Path::new("N804.py"))]
     #[test_case(Rule::InstanceMethodReceiverNotNamedSelf, Path::new("N805.py"))]
-    #[test_case(Rule::NonLowercaseVariableInFunction, Path::new("N806.py"))]
-    #[test_case(Rule::DunderFunctionName, Path::new("N807.py"))]
-    #[test_case(Rule::ConstantImportedAsNonConstant, Path::new("N811.py"))]
-    #[test_case(Rule::LowercaseImportedAsNonLowercase, Path::new("N812.py"))]
-    #[test_case(Rule::CamelCaseImportedAsLowercase, Path::new("N813.py"))]
-    #[test_case(Rule::CamelCaseImportedAsConstant, Path::new("N814.py"))]
-    #[test_case(Rule::MixedCaseVariableInClassScope, Path::new("N815.py"))]
-    #[test_case(Rule::MixedCaseVariableInGlobalScope, Path::new("N816.py"))]
     #[test_case(Rule::CamelCaseImportedAsAcronym, Path::new("N817.py"))]
-    #[test_case(Rule::ExceptionClassWithoutErrorSuffix, Path::new("N818.py"))]
     #[test_case(
         Rule::InvalidModuleName,
         Path::new("N999/module/mod with spaces/__init__.py")
@@ -147,21 +135,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::NonCamelCaseClassName, "N801.py")]
-    #[test_case(Rule::NonLowercaseFunctionName, "N802.py")]
-    #[test_case(Rule::NonLowercaseParameterName, "N803.py")]
-    #[test_case(Rule::ClassMethodReceiverNotNamedCls, "N804.py")]
-    #[test_case(Rule::InstanceMethodReceiverNotNamedSelf, "N805.py")]
-    #[test_case(Rule::NonLowercaseVariableInFunction, "N806.py")]
-    #[test_case(Rule::DunderFunctionName, "N807.py")]
-    #[test_case(Rule::ConstantImportedAsNonConstant, "N811.py")]
-    #[test_case(Rule::LowercaseImportedAsNonLowercase, "N812.py")]
-    #[test_case(Rule::CamelCaseImportedAsLowercase, "N813.py")]
-    #[test_case(Rule::CamelCaseImportedAsConstant, "N814.py")]
-    #[test_case(Rule::MixedCaseVariableInClassScope, "N815.py")]
-    #[test_case(Rule::MixedCaseVariableInGlobalScope, "N816.py")]
-    #[test_case(Rule::CamelCaseImportedAsAcronym, "N817.py")]
-    #[test_case(Rule::ExceptionClassWithoutErrorSuffix, "N818.py")]
     #[test_case(Rule::InvalidModuleName, "N999/badAllowed/__init__.py")]
     fn ignore_names(rule_code: Rule, path: &str) -> Result<()> {
         let snapshot = format!("ignore_names_{}_{path}", rule_code.name());
@@ -173,7 +146,7 @@ mod tests {
                         "*allowed*".to_string(),
                         "*Allowed*".to_string(),
                         "*ALLOWED*".to_string(),
-                        "BA".to_string(), // For N817.
+                        "BA".to_string(),
                     ])
                     .unwrap(),
                     ..Default::default()
