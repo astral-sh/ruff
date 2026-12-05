@@ -1063,6 +1063,7 @@ mod tests {
         	unmatched-suppression-comment (RUF104),
         	rule-codes-in-suppression-comments (RUF106),
         	renamed-rule (RUF202),
+        	empty-percent-format-cell,
         	shared-clock-mock,
         	unnecessary-regular-expression-compile,
         ]
