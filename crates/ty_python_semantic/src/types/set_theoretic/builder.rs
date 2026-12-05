@@ -868,12 +868,7 @@ impl<'db> UnionBuilder<'db> {
         // In an inferred union of values, keep the class until we know its metaclass.
         ty.is_redundant_with(self.db, &self.env, other)
             || (self.recover_metaclasses
-                && other.is_instance_of(self.db, KnownClass::Type)
-                && matches!(
-                    ty,
-                    Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)
-                )
-                && ty.to_meta_type(self.db, &self.env).is_divergent_metaclass())
+                && ty.has_pending_metaclass_bound(self.db, &self.env, other))
     }
 
     pub(crate) fn unpack_aliases(mut self, val: bool) -> Self {

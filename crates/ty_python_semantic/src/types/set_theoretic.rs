@@ -143,6 +143,19 @@ impl<'db> UnionType<'db> {
         I: IntoIterator<Item = T>,
         T: Into<Type<'db>>,
     {
+        Self::from_elements_with_metaclass_recovery(db, env, elements, false)
+    }
+
+    pub(super) fn from_elements_with_metaclass_recovery<I, T>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        elements: I,
+        recover_metaclasses: bool,
+    ) -> Type<'db>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<Type<'db>>,
+    {
         let mut iter_elements = elements.into_iter();
         if iter_elements.size_hint().0 >= WIDE_UNION {
             let elements = iter_elements.map(Into::into).collect::<Box<[_]>>();
@@ -153,12 +166,13 @@ impl<'db> UnionType<'db> {
                 true,
                 RecursivelyDefined::No,
             )
-            .normalize(db);
+            .normalize_with_metaclass_recovery(db, recover_metaclasses);
         }
 
         if let Some(first) = iter_elements.next() {
             if let Some(second) = iter_elements.next() {
-                let mut builder = UnionBuilder::new(db, env);
+                let mut builder =
+                    UnionBuilder::new(db, env).recover_metaclasses(recover_metaclasses);
                 builder.add_in_place(first.into());
                 builder.add_in_place(second.into());
                 for element in iter_elements {
