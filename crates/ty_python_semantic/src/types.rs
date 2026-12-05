@@ -56,8 +56,8 @@ pub(crate) use self::match_pattern::{
     starred_sequence_pattern_type, typed_dict_matches_class_pattern,
 };
 pub(crate) use self::relation_error::{ErrorContext, ErrorContextTree, ParameterDescription};
+use self::set_theoretic::IntersectionElements;
 use self::set_theoretic::KnownUnion;
-use self::set_theoretic::NegativeIntersectionElements;
 pub(crate) use self::set_theoretic::builder::{
     IntersectionBuilder, UnionAccumulator, UnionBuilder,
 };
@@ -3670,8 +3670,8 @@ impl<'db> Type<'db> {
             | Type::WrapperDescriptor(_)
             | Type::BoundMethod(_) => Type::Intersection(IntersectionType::new(
                 db,
-                FxOrderSet::default(),
-                NegativeIntersectionElements::Single(*self),
+                IntersectionElements::default(),
+                IntersectionElements::Single(*self),
             )),
 
             Type::TypeAlias(_)
