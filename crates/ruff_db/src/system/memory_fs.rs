@@ -7,6 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use filetime::FileTime;
 use rustc_hash::FxHashMap;
 
+use crate::files::cap_byte_len;
 use crate::system::{
     DirectoryEntry, FileType, Metadata, Result, SystemPath, SystemPathBuf, SystemVirtualPath,
     SystemVirtualPathBuf, file_time_now, walk_directory,
@@ -77,11 +78,13 @@ impl MemoryFileSystem {
             let metadata = match entry {
                 Entry::File(file) => Metadata {
                     revision: file.last_modified.into(),
+                    byte_len: cap_byte_len(file.content.len()),
                     permissions: Some(MemoryFileSystem::PERMISSION),
                     file_type: FileType::File,
                 },
                 Entry::Directory(directory) => Metadata {
                     revision: directory.last_modified.into(),
+                    byte_len: 0,
                     permissions: Some(MemoryFileSystem::PERMISSION),
                     file_type: FileType::Directory,
                 },
@@ -136,6 +139,13 @@ impl MemoryFileSystem {
         }
 
         read_to_string(self, path.as_ref())
+    }
+
+    pub(crate) fn virtual_path_byte_len(&self, path: &SystemVirtualPath) -> u32 {
+        let virtual_files = self.inner.virtual_files.read().unwrap();
+        virtual_files
+            .get(path)
+            .map_or(0, |file| cap_byte_len(file.content.len()))
     }
 
     pub(crate) fn read_virtual_path_to_string(

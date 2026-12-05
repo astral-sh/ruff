@@ -55,6 +55,12 @@ pub trait System: Debug + Sync + Send {
     /// This function will traverse symbolic links to query information about the destination file.
     fn path_metadata(&self, path: &SystemPath) -> Result<Metadata>;
 
+    /// The byte length of the virtual file at `path`, capped at [`u32::MAX`].
+    /// Returns zero if the file doesn't exist.
+    fn virtual_path_byte_len(&self, _path: &SystemVirtualPath) -> u32 {
+        0
+    }
+
     /// Returns the canonical, absolute form of a path with all intermediate components normalized
     /// and symbolic links resolved.
     ///
@@ -297,14 +303,21 @@ pub trait WritableSystem: System {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Metadata {
     revision: FileRevision,
+    byte_len: u32,
     permissions: Option<u32>,
     file_type: FileType,
 }
 
 impl Metadata {
-    pub fn new(revision: FileRevision, permissions: Option<u32>, file_type: FileType) -> Self {
+    pub fn new(
+        revision: FileRevision,
+        byte_len: u32,
+        permissions: Option<u32>,
+        file_type: FileType,
+    ) -> Self {
         Self {
             revision,
+            byte_len,
             permissions,
             file_type,
         }
@@ -312,6 +325,12 @@ impl Metadata {
 
     pub fn revision(&self) -> FileRevision {
         self.revision
+    }
+
+    /// The file length in bytes, capped at [`u32::MAX`]. For a notebook held as
+    /// structured cells, this counts bytes in the cell texts.
+    pub fn byte_len(&self) -> u32 {
+        self.byte_len
     }
 
     pub fn permissions(&self) -> Option<u32> {
