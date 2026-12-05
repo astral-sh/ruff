@@ -1,2 +1,3 @@
+# parse_options: {"target-version": "3.13"}
 match subject:
     case Box(p, _=x): ...

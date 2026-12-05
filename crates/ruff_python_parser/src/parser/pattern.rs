@@ -747,11 +747,18 @@ impl Parser<'_> {
                     }) = pattern
                     {
                         // test_ok match_class_pattern_underscore_keyword
+                        // # parse_options: {"target-version": "3.13"}
                         // match subject:
                         //     case Box(_=x): ...
                         //     case Box(p, attr=y, _=_): ...
 
                         // test_err match_class_pattern_underscore_keyword_after_positional
+                        // # parse_options: {"target-version": "3.13"}
+                        // match subject:
+                        //     case Box(p, _=x): ...
+
+                        // test_ok match_class_pattern_underscore_keyword_after_positional_py314
+                        // # parse_options: {"target-version": "3.14"}
                         // match subject:
                         //     case Box(p, _=x): ...
 
@@ -763,16 +770,8 @@ impl Parser<'_> {
                                 key_range,
                             );
                         } else if name.is_none() && !patterns.is_empty() && keywords.is_empty() {
-                            // CPython's class pattern grammar allows `positional_patterns ',' keyword_patterns`.
-                            // In `Box(p, _=x)`, the positional list consumes `p, _` because `_` matches
-                            // a wildcard even before `=`. That leaves `=` where the grammar requires the
-                            // comma between the two lists. In `Box(p, attr=y, _=x)`, the `=` prevents
-                            // `attr` from matching a capture, so the positional list ends at `p`.
-                            // `Box(_=x)` matches the rule with only `keyword_patterns`.
-                            parser.add_error(
-                                ParseErrorType::OtherError(
-                                    "Keyword pattern `_` cannot immediately follow a positional pattern".into(),
-                                ),
+                            parser.add_unsupported_syntax_error(
+                                UnsupportedSyntaxErrorKind::UnderscoreKeywordAfterPositionalPattern,
                                 range,
                             );
                         }

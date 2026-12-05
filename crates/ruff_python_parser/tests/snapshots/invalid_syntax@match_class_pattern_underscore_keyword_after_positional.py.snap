@@ -8,49 +8,49 @@ input_file: crates/ruff_python_parser/resources/inline/err/match_class_pattern_u
 Module(
     ModModule {
         node_index: NodeIndex(None),
-        range: 0..41,
+        range: 0..85,
         body: [
             Match(
                 StmtMatch {
                     node_index: NodeIndex(None),
-                    range: 0..40,
+                    range: 44..84,
                     subject: Name(
                         ExprName {
                             node_index: NodeIndex(None),
-                            range: 6..13,
+                            range: 50..57,
                             id: Name("subject"),
                             ctx: Load,
                         },
                     ),
                     cases: [
                         MatchCase {
-                            range: 19..40,
+                            range: 63..84,
                             node_index: NodeIndex(None),
                             pattern: MatchClass(
                                 PatternMatchClass {
                                     node_index: NodeIndex(None),
-                                    range: 24..35,
+                                    range: 68..79,
                                     cls: Name(
                                         ExprName {
                                             node_index: NodeIndex(None),
-                                            range: 24..27,
+                                            range: 68..71,
                                             id: Name("Box"),
                                             ctx: Load,
                                         },
                                     ),
                                     arguments: PatternArguments {
-                                        range: 27..35,
+                                        range: 71..79,
                                         node_index: NodeIndex(None),
                                         patterns: [
                                             MatchAs(
                                                 PatternMatchAs {
                                                     node_index: NodeIndex(None),
-                                                    range: 28..29,
+                                                    range: 72..73,
                                                     pattern: None,
                                                     name: Some(
                                                         Identifier {
                                                             id: Name("p"),
-                                                            range: 28..29,
+                                                            range: 72..73,
                                                             node_index: NodeIndex(None),
                                                         },
                                                     ),
@@ -59,22 +59,22 @@ Module(
                                         ],
                                         keywords: [
                                             PatternKeyword {
-                                                range: 31..34,
+                                                range: 75..78,
                                                 node_index: NodeIndex(None),
                                                 attr: Identifier {
                                                     id: Name("_"),
-                                                    range: 31..32,
+                                                    range: 75..76,
                                                     node_index: NodeIndex(None),
                                                 },
                                                 pattern: MatchAs(
                                                     PatternMatchAs {
                                                         node_index: NodeIndex(None),
-                                                        range: 33..34,
+                                                        range: 77..78,
                                                         pattern: None,
                                                         name: Some(
                                                             Identifier {
                                                                 id: Name("x"),
-                                                                range: 33..34,
+                                                                range: 77..78,
                                                                 node_index: NodeIndex(None),
                                                             },
                                                         ),
@@ -90,11 +90,11 @@ Module(
                                 Expr(
                                     StmtExpr {
                                         node_index: NodeIndex(None),
-                                        range: 37..40,
+                                        range: 81..84,
                                         value: EllipsisLiteral(
                                             ExprEllipsisLiteral {
                                                 node_index: NodeIndex(None),
-                                                range: 37..40,
+                                                range: 81..84,
                                             },
                                         ),
                                     },
@@ -108,9 +108,10 @@ Module(
     },
 )
 ```
-## Errors
+## Unsupported Syntax Errors
 
   |
-1 | match subject:
-2 |     case Box(p, _=x): ...
-  |                 ^ Syntax Error: Keyword pattern `_` cannot immediately follow a positional pattern
+1 | # parse_options: {"target-version": "3.13"}
+2 | match subject:
+3 |     case Box(p, _=x): ...
+  |                 ^ Syntax Error: Keyword pattern `_` cannot immediately follow a positional pattern on Python 3.13 (syntax was added in Python 3.14)

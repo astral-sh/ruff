@@ -8,58 +8,58 @@ input_file: crates/ruff_python_parser/resources/inline/ok/match_class_pattern_un
 Module(
     ModModule {
         node_index: NodeIndex(None),
-        range: 0..72,
+        range: 0..116,
         body: [
             Match(
                 StmtMatch {
                     node_index: NodeIndex(None),
-                    range: 0..71,
+                    range: 44..115,
                     subject: Name(
                         ExprName {
                             node_index: NodeIndex(None),
-                            range: 6..13,
+                            range: 50..57,
                             id: Name("subject"),
                             ctx: Load,
                         },
                     ),
                     cases: [
                         MatchCase {
-                            range: 19..37,
+                            range: 63..81,
                             node_index: NodeIndex(None),
                             pattern: MatchClass(
                                 PatternMatchClass {
                                     node_index: NodeIndex(None),
-                                    range: 24..32,
+                                    range: 68..76,
                                     cls: Name(
                                         ExprName {
                                             node_index: NodeIndex(None),
-                                            range: 24..27,
+                                            range: 68..71,
                                             id: Name("Box"),
                                             ctx: Load,
                                         },
                                     ),
                                     arguments: PatternArguments {
-                                        range: 27..32,
+                                        range: 71..76,
                                         node_index: NodeIndex(None),
                                         patterns: [],
                                         keywords: [
                                             PatternKeyword {
-                                                range: 28..31,
+                                                range: 72..75,
                                                 node_index: NodeIndex(None),
                                                 attr: Identifier {
                                                     id: Name("_"),
-                                                    range: 28..29,
+                                                    range: 72..73,
                                                     node_index: NodeIndex(None),
                                                 },
                                                 pattern: MatchAs(
                                                     PatternMatchAs {
                                                         node_index: NodeIndex(None),
-                                                        range: 30..31,
+                                                        range: 74..75,
                                                         pattern: None,
                                                         name: Some(
                                                             Identifier {
                                                                 id: Name("x"),
-                                                                range: 30..31,
+                                                                range: 74..75,
                                                                 node_index: NodeIndex(None),
                                                             },
                                                         ),
@@ -75,11 +75,11 @@ Module(
                                 Expr(
                                     StmtExpr {
                                         node_index: NodeIndex(None),
-                                        range: 34..37,
+                                        range: 78..81,
                                         value: EllipsisLiteral(
                                             ExprEllipsisLiteral {
                                                 node_index: NodeIndex(None),
-                                                range: 34..37,
+                                                range: 78..81,
                                             },
                                         ),
                                     },
@@ -87,33 +87,33 @@ Module(
                             ],
                         },
                         MatchCase {
-                            range: 42..71,
+                            range: 86..115,
                             node_index: NodeIndex(None),
                             pattern: MatchClass(
                                 PatternMatchClass {
                                     node_index: NodeIndex(None),
-                                    range: 47..66,
+                                    range: 91..110,
                                     cls: Name(
                                         ExprName {
                                             node_index: NodeIndex(None),
-                                            range: 47..50,
+                                            range: 91..94,
                                             id: Name("Box"),
                                             ctx: Load,
                                         },
                                     ),
                                     arguments: PatternArguments {
-                                        range: 50..66,
+                                        range: 94..110,
                                         node_index: NodeIndex(None),
                                         patterns: [
                                             MatchAs(
                                                 PatternMatchAs {
                                                     node_index: NodeIndex(None),
-                                                    range: 51..52,
+                                                    range: 95..96,
                                                     pattern: None,
                                                     name: Some(
                                                         Identifier {
                                                             id: Name("p"),
-                                                            range: 51..52,
+                                                            range: 95..96,
                                                             node_index: NodeIndex(None),
                                                         },
                                                     ),
@@ -122,22 +122,22 @@ Module(
                                         ],
                                         keywords: [
                                             PatternKeyword {
-                                                range: 54..60,
+                                                range: 98..104,
                                                 node_index: NodeIndex(None),
                                                 attr: Identifier {
                                                     id: Name("attr"),
-                                                    range: 54..58,
+                                                    range: 98..102,
                                                     node_index: NodeIndex(None),
                                                 },
                                                 pattern: MatchAs(
                                                     PatternMatchAs {
                                                         node_index: NodeIndex(None),
-                                                        range: 59..60,
+                                                        range: 103..104,
                                                         pattern: None,
                                                         name: Some(
                                                             Identifier {
                                                                 id: Name("y"),
-                                                                range: 59..60,
+                                                                range: 103..104,
                                                                 node_index: NodeIndex(None),
                                                             },
                                                         ),
@@ -145,17 +145,17 @@ Module(
                                                 ),
                                             },
                                             PatternKeyword {
-                                                range: 62..65,
+                                                range: 106..109,
                                                 node_index: NodeIndex(None),
                                                 attr: Identifier {
                                                     id: Name("_"),
-                                                    range: 62..63,
+                                                    range: 106..107,
                                                     node_index: NodeIndex(None),
                                                 },
                                                 pattern: MatchAs(
                                                     PatternMatchAs {
                                                         node_index: NodeIndex(None),
-                                                        range: 64..65,
+                                                        range: 108..109,
                                                         pattern: None,
                                                         name: None,
                                                     },
@@ -170,11 +170,11 @@ Module(
                                 Expr(
                                     StmtExpr {
                                         node_index: NodeIndex(None),
-                                        range: 68..71,
+                                        range: 112..115,
                                         value: EllipsisLiteral(
                                             ExprEllipsisLiteral {
                                                 node_index: NodeIndex(None),
-                                                range: 68..71,
+                                                range: 112..115,
                                             },
                                         ),
                                     },
