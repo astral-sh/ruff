@@ -1241,6 +1241,42 @@ fn unbound_symbol_no_reachability_constraint_check() {
     assert_eq!(cycles, expected);
 }
 
+#[test]
+fn variance_of_nested_generic_arguments() -> anyhow::Result<()> {
+    let handle = std::thread::Builder::new()
+        .stack_size(ruff_db::STACK_SIZE)
+        .spawn(|| {
+            let mut db = TestDbBuilder::new()
+                .with_python_version(PythonVersion::PY313)
+                .build()?;
+            let mut nodes = String::from(
+                "from typing import TypedDict\nclass Wrap[T]: value: T\nclass Node0(TypedDict): value: int\n",
+            );
+            // Checking the method below follows all the fields from Node180 to Node0.
+            // One query frame per Wrap used to exhaust the worker's stack.
+            let open = "Wrap[".repeat(24);
+            let close = "]".repeat(24);
+            for index in 1..=180 {
+                writeln!(nodes, "class Node{index}(TypedDict): child: {open}Node{}{close}", index - 1)?;
+            }
+            db.write_file("/src/nodes.pyi", &nodes)?;
+            db.write_dedented(
+                "/src/main.pyi",
+                r#"
+                from typing import Generic, TypeVar
+                from nodes import Node180
+
+                T_co = TypeVar("T_co", covariant=True)
+                class Producer(Generic[T_co]):
+                    def read(self, node: Node180) -> T_co: ...
+                "#,
+            )?;
+            assert_file_diagnostics(&db, "/src/main.pyi", &[]);
+            Ok(())
+        })?;
+    handle.join().expect("regression test thread panicked")
+}
+
 const MANY_WIDGETS: usize = 400;
 const MANY_NON_TERMINAL_CALLS: usize = 1_100;
 const FEW_NON_TERMINAL_CALLS: usize = 80;
