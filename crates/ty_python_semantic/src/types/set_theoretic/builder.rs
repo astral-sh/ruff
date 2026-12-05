@@ -1399,9 +1399,6 @@ impl<'db> UnionBuilder<'db> {
                 .has_incomparable_parameters(right.signatures(db)),
             (Type::ClassLiteral(_), Type::ClassLiteral(_))
             | (Type::ModuleLiteral(_), Type::ModuleLiteral(_)) => true,
-            (Type::SubclassOf(left), Type::SubclassOf(right)) => {
-                !self.cycle_recovery && left.has_unrelated_class(db, right)
-            }
             // Distributing `Any & Literal["a", "b"]` produces one intersection per
             // value. Each intersection is still bounded by its literal.
             (Type::Intersection(left), Type::Intersection(right))

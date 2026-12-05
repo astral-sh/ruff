@@ -3974,6 +3974,27 @@ T = TypeVar("T")
 class Derived(list[Derived[T]], Generic[T]): ...
 ```
 
+### Related class objects in a recursive list base
+
+`Child[int]` inherits from `Parent[int]`, so the list element type simplifies to `type[Parent[int]]`
+even when the type parameter constraints refer to the same union.
+
+```py
+from typing import Generic, TypeVar
+
+T = TypeVar("T", int, "type[Parent[int]] | type[Child[int]]")
+
+class Parent(list["type[Parent[int]] | type[Child[int]]"], Generic[T]):
+    value: T
+
+class Child(Parent[T]): ...
+
+def check(cls: type[Parent[int]]):
+    items = cls([cls])
+    reveal_type(items[0])  # revealed: type[Parent[int]]
+    items.append(1)  # error: [invalid-argument-type]
+```
+
 ### Direct cyclic inheritance
 
 Inheritance that would result in a cyclic MRO is detected as an error.
