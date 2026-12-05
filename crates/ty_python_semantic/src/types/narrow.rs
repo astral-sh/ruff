@@ -58,6 +58,7 @@ use super::equality::{
 use super::literal::{LiteralComparisonKind, WideLiteralComparison};
 use super::match_pattern::is_typed_dict_runtime_domain;
 use super::set_theoretic::builder::remove_covered_exclusions;
+use super::visitor::{DynamicContentMode, dynamic_content_impl};
 use itertools::{Either, Itertools};
 use ruff_python_ast as ast;
 use ruff_python_ast::{BoolOp, ExprBoolOp};
@@ -1185,24 +1186,41 @@ pub(crate) struct ConditionalSplit<'db> {
     condition: Type<'db>,
 }
 
-fn is_non_generic_nominal_intersection<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
-    let nominal = |t: Type<'db>| {
-        t.as_nominal_instance()
-            .is_some_and(|i| !i.is_definition_generic(db))
+fn can_merge_nominal<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> bool {
+    let Some(instance) = ty.as_nominal_instance() else {
+        return false;
     };
-    match ty {
-        Type::Intersection(i) => i.iter_positive(db).chain(i.iter_negative(db)).all(nominal),
-        _ => nominal(ty),
+    // On non-generic nominal types, generic filtering has no type arguments
+    // to specialize and acts as an ordinary intersection.
+    if instance.is_definition_generic(db) {
+        return false;
     }
+
+    // A non-generic subclass of list[Any] can still be assigned to different
+    // list specializations on the two paths. Multiple bases can contribute
+    // different specializations of the same class, only one of which is in its MRO.
+    instance
+        .class(db, env)
+        .iter_explicit_ancestors(db, env)
+        .filter_map(ClassType::into_generic_alias)
+        .all(|alias| {
+            dynamic_content_impl(
+                db,
+                env,
+                Type::GenericAlias(alias),
+                DynamicContentMode::Materialization,
+            )
+            .is_absent()
+        })
 }
 
 impl<'db> ConditionalSplit<'db> {
     // Keeping the split can help call checking and overload resolution.
-    // Only give up those distinctions when many alternatives actually split.
+    // Only give up those distinctions when the next test can split many pairs.
     const MAX_PAIRS: usize = 16;
 
-    pub(crate) fn condition(self) -> Type<'db> {
-        self.condition
+    pub(crate) fn repeated_test(self, next: Self) -> Option<Type<'db>> {
+        (self.condition == next.condition).then_some(next.excluded)
     }
 
     pub(crate) fn is_wide(db: &'db dyn Db, ty: Type<'db>) -> bool {
@@ -1218,22 +1236,16 @@ impl<'db> ConditionalSplit<'db> {
     ) -> Option<Self> {
         let tested = tested.intersection_target()?;
         let bypass = bypass.intersection_target()?;
-        // On non-generic nominal types, generic filtering has no type arguments
-        // to specialize and acts as an ordinary intersection.
-        if ![condition, tested, bypass]
-            .into_iter()
-            .all(|ty| is_non_generic_nominal_intersection(db, ty))
-        {
-            return None;
-        }
         let exclusion = |ty| match ty {
             Type::Intersection(i) if i.is_simple_negation(db) => i.iter_negative(db).next(),
             _ => None,
         };
-        let (excluded, tested_excludes) = if let Some(excluded) = exclusion(bypass) {
-            (excluded, false)
+        let (excluded, tested_excludes) = if exclusion(bypass) == Some(tested) {
+            (tested, false)
+        } else if exclusion(tested) == Some(bypass) {
+            (bypass, true)
         } else {
-            (exclusion(tested)?, true)
+            return None;
         };
         Some(Self {
             excluded,
@@ -1243,15 +1255,17 @@ impl<'db> ConditionalSplit<'db> {
     }
 
     /// If `S` already satisfies the guard, the two paths `S & ~P` and `S & P`
-    /// cover all of `S`. Only combine them when both occur in the narrowed paths
-    /// and we find more than `MAX_PAIRS` such pairs. Reconstructing the input to
-    /// the test can be expensive even when there are no pairs to combine.
+    /// cover all of `S`. Combine such pairs before the next test with the same
+    /// guard if that test could split more than `MAX_PAIRS` of their common types.
+    /// For example, a following `case object()` matches all of `S`, so we can
+    /// keep the distinction between `S & P` and `S & ~P` without further growth.
     pub(crate) fn join(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         tested: Type<'db>,
         bypass: Type<'db>,
+        next_test: Type<'db>,
     ) -> Option<Type<'db>> {
         let (negative, positive) = if self.tested_excludes {
             (tested, bypass)
@@ -1260,10 +1274,19 @@ impl<'db> ConditionalSplit<'db> {
         };
         let positive = positive.as_union()?.elements(db);
         let negative = negative.as_union()?.elements(db);
-        if !positive
-            .iter()
-            .chain(negative)
-            .all(|&ty| is_non_generic_nominal_intersection(db, ty))
+        // Many intersections mention the same classes. Check their bases once.
+        let mut seen = FxHashSet::default();
+        let mut can_merge = |term| !seen.insert(term) || can_merge_nominal(db, env, term);
+        if ![self.condition, self.excluded, next_test]
+            .into_iter()
+            .chain(positive.iter().chain(negative).copied())
+            .all(|ty| match ty {
+                Type::Intersection(i) => i
+                    .iter_positive(db)
+                    .chain(i.iter_negative(db))
+                    .all(&mut can_merge),
+                _ => can_merge(ty),
+            })
         {
             return None;
         }
@@ -1301,6 +1324,9 @@ impl<'db> ConditionalSplit<'db> {
         for &ty in negative {
             if let Some(common) = remove_covered_exclusions(db, env, ty, |t| t == self.excluded)
                 && common.is_subtype_of(db, env, self.condition)
+                // A later test that can take only one path cannot multiply this pair.
+                && !common.is_subtype_of(db, env, next_test)
+                && !common.is_disjoint_from(db, env, next_test)
                 && take_counterpart(common).is_some()
             {
                 merged.push(common);

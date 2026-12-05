@@ -764,51 +764,43 @@ def dispatch(x: object):
             x()  # error: [missing-argument] "data"
 ```
 
-The distinction can also help overload resolution. Once we know the path has the requested type,
-each remaining alternative matches either the `bytes` or the `str` overload of `dirname`.
+The subject can belong to several subclasses of `Base`. After the guard fails, each subsequent
+pattern can double the number of alternatives. The `G` pattern can split more than 16 pairs that
+differ only in whether they match `F`, so we combine those pairs. This loses the signature of
+`F.__call__`. A subclass of both `B` and `F` can reach the calls below, where we miss its required
+`flag` argument.
+
+Every `B` matches the last pattern, `Base()`. We keep the split on `G` and diagnose the missing
+`data` argument for a subject that belongs to both `B` and `G`.
 
 ```py
-import os
-from typing import TypeVar
-
-T = TypeVar("T", bound=str | bytes)
-
-def parent(x: object, kind: type[T]):
-    match x:
-        case bytes() if isinstance(x, Ready):
-            return
-        case str() if isinstance(x, Ready):
-            return
-        case _ if isinstance(x, kind):
-            reveal_type(os.path.dirname(x))  # revealed: bytes | str
-```
-
-The subject can belong to several subclasses of `Base`. Splitting every failed guard by every
-subclass would give exponentially many alternatives. A `B` that failed its guard can fall through
-regardless of whether it also matches `F`, `G`, or `H`.
-
-When the next case repeats the guard, we can combine pairs that differ only in whether they match
-the current pattern. Here we combine the alternatives for `F` and `G`. We keep the split on `H`, the
-last pattern. Even an `H` that missed every earlier pattern can reach the call, which is missing the
-argument to its inherited `__call__`.
-
-```py
+from typing import TypeVar, overload
 from ty_extensions import Intersection, Not
 from typing_extensions import assert_type
 
-class Excluded: ...
 class Base: ...
 class A(Base): ...
 class B(Base): ...
 class C(Base): ...
 class D(Base): ...
 class E(Base): ...
-class F(Base): ...
-class G(Base): ...
-class H(Base, Handler): ...
 
-def already_narrowed(x: Base):
-    if isinstance(x, Excluded):
+class F(Base):
+    def __call__(self, data: bytes, flag: bool) -> None: ...
+
+class G(Base, Handler): ...
+
+T = TypeVar("T", bound=F | Handler)
+
+@overload
+def convert(x: F) -> int: ...
+@overload
+def convert(x: Handler) -> str: ...
+def convert(x: F | Handler) -> int | str:
+    return 1 if isinstance(x, F) else ""
+
+def already_narrowed(x: object, kind: type[T]):
+    if x is None:
         return
     match x:
         case A() if isinstance(x, Ready):
@@ -825,26 +817,35 @@ def already_narrowed(x: Base):
             return
         case G() if isinstance(x, Ready):
             return
-        case H() if isinstance(x, Ready):
+        case Base() if isinstance(x, Ready):
             return
 
     if isinstance(x, Ready):
-        assert_type(x, Intersection[Base, Ready, Not[Excluded | A | B | C | D | E | F | G | H]])
+        assert_type(x, Intersection[Ready, Not[Base]])
     elif isinstance(x, B) and not isinstance(x, (A, C, D, E)):
-        # revealed: (B & ~Excluded & ~A & ~Ready & ~C & ~D & ~E & ~H) | (B & H & ~Excluded & ~A & ~Ready & ~C & ~D & ~E)
+        # revealed: (B & ~A & ~Ready & ~C & ~D & ~E & ~G) | (B & G & ~A & ~Ready & ~C & ~D & ~E)
         reveal_type(x)
-    elif not isinstance(x, (A, B, C, D, E, F, G)) and callable(x):
-        x()  # error: [missing-argument] "data"
+        if callable(x):
+            x()  # error: [missing-argument] "data"
+            x(b"")  # TODO: Diagnose the missing flag for F.
+
+    if isinstance(x, kind):
+        # Expanding the bound of T lets us match both overloads after combining the F pairs.
+        assert_type(convert(x), int | str)
 ```
 
-Keep the alternatives separate when they can materialize independently. Even though the guard
-repeats after `F`, the two paths can use different element types for the list.
+Keep the alternatives separate when they can materialize independently. The `Any` in the base of
+`Values` can materialize as `int` on the path that matches `F` and as `str` on the other path.
 
 ```py
 from typing import Any
 
+class Values(list[Any]): ...
+
 def takes_lists(x: Intersection[list[int], F] | Intersection[list[str], Not[F]]) -> None: ...
-def gradual(x: list[Any]):
+def gradual(x: Values | None):
+    if x is None:
+        return
     match x:
         case A() if isinstance(x, Ready):
             return
@@ -868,8 +869,6 @@ alternatives still exclude `Ready`, the guard changes to `Other`. We keep the sp
 each alternative matches one of the overloads.
 
 ```py
-from typing import overload
-
 class Child(A): ...
 class Other: ...
 
