@@ -5,8 +5,8 @@ use crate::{
     Db, DisplaySettings,
     types::{
         ApplyTypeMappingVisitor, BoundTypeVarIdentity, BoundTypeVarInstance, CallableType,
-        ClassType, GenericContext, KnownClass, PromotionKind, PromotionMode, StringLiteralType,
-        Type, TypeAliasType, TypeContext, TypeMapping, TypeVarNonce, UnionBuilder, VarianceTerm,
+        GenericContext, KnownClass, PromotionKind, PromotionMode, StringLiteralType, Type,
+        TypeAliasType, TypeContext, TypeMapping, TypeVarNonce, UnionBuilder, VarianceTerm,
         callable::{CallableTypeKind, CallableTypes},
         class::NamedTupleSpec,
         constraints::{OwnedConstraintSet, TypeVarSolution},
@@ -563,16 +563,6 @@ impl<'db> KnownInstanceType<'db> {
                 | Self::NewType(_)
                 | Self::Sentinel(_)
         )
-    }
-
-    /// Return `true` if this symbol is an instance of `class`.
-    pub(super) fn is_instance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        class: ClassType,
-    ) -> bool {
-        self.class(db).is_subclass_of(db, env, class)
     }
 
     /// Return the repr of the symbol at runtime
