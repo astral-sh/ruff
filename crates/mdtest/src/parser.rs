@@ -152,10 +152,11 @@ impl<'m, 's, C> MarkdownTest<'m, 's, C> {
         &self.section.config
     }
 
-    pub(crate) fn should_snapshot_diagnostics(&self) -> bool {
+    /// Start of the `<!-- snapshot-diagnostics -->` directive applying to this section.
+    pub fn snapshot_diagnostics_offset(&self) -> Option<TextSize> {
         self.section
             .directives
-            .has_directive_set(MdtestDirective::SnapshotDiagnostics)
+            .offset(MdtestDirective::SnapshotDiagnostics)
     }
 
     #[expect(clippy::result_unit_err)]
@@ -1050,7 +1051,10 @@ where
                  at most once.",
             );
         }
-        current_section.directives.add_directive(directive, value);
+        let offset = self.cursor.offset() - "<!--".text_len();
+        current_section
+            .directives
+            .add_directive(directive, offset, value);
 
         Ok(())
     }
@@ -1096,7 +1100,7 @@ impl std::fmt::Display for MdtestDirective {
 /// The directives applied to a Markdown test section.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MdtestDirectives {
-    directives: FxHashMap<MdtestDirective, Option<String>>,
+    directives: FxHashMap<MdtestDirective, (TextSize, Option<String>)>,
 }
 
 impl MdtestDirectives {
@@ -1107,12 +1111,21 @@ impl MdtestDirectives {
     fn get(&self, directive: MdtestDirective) -> Result<Option<&str>, ()> {
         self.directives
             .get(&directive)
-            .map(|s| s.as_deref())
+            .map(|(_, s)| s.as_deref())
             .ok_or(())
     }
 
-    fn add_directive(&mut self, directive: MdtestDirective, value: Option<String>) {
-        self.directives.insert(directive, value);
+    fn offset(&self, directive: MdtestDirective) -> Option<TextSize> {
+        self.directives.get(&directive).map(|(offset, _)| *offset)
+    }
+
+    fn add_directive(
+        &mut self,
+        directive: MdtestDirective,
+        offset: TextSize,
+        value: Option<String>,
+    ) {
+        self.directives.insert(directive, (offset, value));
     }
 }
 
