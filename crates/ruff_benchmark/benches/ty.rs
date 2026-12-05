@@ -3011,6 +3011,58 @@ fn benchmark_literal_or_pattern_reachability(criterion: &mut Criterion) {
     );
 }
 
+/// Repeatedly match against the same literal union. The first alternative
+/// excludes `False` from `bool`, and the second removes a string.
+fn benchmark_repeated_literal_narrowing(criterion: &mut Criterion) {
+    let members = (0..256).map(|i| format!("'key{i}'")).join(", ");
+    let mut code = format!("from typing import Literal\n\nKey = Literal[{members}]\n");
+    for i in 0..128 {
+        writeln!(
+            code,
+            "
+def lookup_{i}(key: bool | Key):
+    match key:
+        case 0 | 'key0':
+            return False
+        case other:
+            return other"
+        )
+        .unwrap();
+    }
+    benchmark_micro_case(criterion, "ty_micro[narrow_mixed_literal_union]", &code);
+}
+
+/// Every literal alternative misses the fixed tags but can match the final
+/// `tuple[str, None]`. Each extra row and alternative adds more intersections
+/// that leave the tag unchanged.
+fn benchmark_tuple_literal_pattern_fallthrough(criterion: &mut Criterion) {
+    for size in [32, 64] {
+        let rows = (0..size)
+            .map(|i| format!("tuple[Literal[Common, 'tag{i}'], Literal[{i}]]"))
+            .join(", ");
+        let alternatives = (0..size).map(|i| format!("'other{i}'")).join(" | ");
+        let code = format!(
+            "from typing import Literal, Union
+
+Common = Literal['a', 'b', 'c', 'd', 'e', 'f', 'g']
+Row = Union[{rows}, tuple[str, None]]
+
+def lookup(row: Row):
+    match row:
+        case [{alternatives}, _]:
+            return None
+        case rest:
+            return rest
+"
+        );
+        benchmark_micro_case(
+            criterion,
+            &format!("ty_micro[tuple_literal_pattern_fallthrough_{size}]"),
+            &code,
+        );
+    }
+}
+
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/4893>.
 ///
 /// Checking for an implicit return requires proving that the two OR patterns cover every member.
@@ -3690,6 +3742,8 @@ criterion_group!(
     benchmark_gradual_intersection_union_equality,
     benchmark_gradual_intersection_negation,
     benchmark_literal_or_pattern_reachability,
+    benchmark_repeated_literal_narrowing,
+    benchmark_tuple_literal_pattern_fallthrough,
     benchmark_enum_or_pattern_exhaustiveness,
     benchmark_tuple_class_pattern_captures,
     benchmark_nested_class_pattern_capture,
