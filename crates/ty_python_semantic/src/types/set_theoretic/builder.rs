@@ -2166,7 +2166,9 @@ impl<'db> IntersectionBuilder<'db> {
                 || matches!(ty, Type::TypeVar(_) | Type::NewTypeInstance(_))
         };
         let positives = source.positive(db);
-        if positives.len() < 2 || expands(next) || positives.iter().copied().any(expands) {
+        // Two positives have just one pair to simplify. The pair query already
+        // shares that comparison, so reinsert them in the caller.
+        if positives.len() <= 2 || expands(next) || positives.iter().copied().any(expands) {
             return builder.add_positive(first);
         }
 
