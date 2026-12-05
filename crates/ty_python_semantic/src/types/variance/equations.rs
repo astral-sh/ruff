@@ -194,13 +194,12 @@ pub(crate) struct VarianceVariable<'db> {
 
 impl get_size2::GetSize for VarianceVariable<'_> {}
 
-/// A chain of equations that each forward one reference with a fixed polarity.
-/// For example, two contravariant steps reduce to one covariant reference to
-/// `target`. Only the endpoint needs to participate in Salsa's fixed point.
+/// One equation either determines the variance or forwards a single reference
+/// with a fixed polarity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-struct ForwardPath<'db> {
-    target: VarianceVariable<'db>,
-    polarity: TypeVarVariance,
+enum VarianceStep<'db> {
+    Value(TypeVarVariance),
+    Forward(VarianceVariable<'db>, TypeVarVariance),
 }
 
 #[salsa::tracked]
@@ -213,53 +212,49 @@ impl<'db> VarianceVariable<'db> {
         }
     }
 
-    /// Follow a single reference, possibly composed with a constant polarity.
-    fn forward_step(self, db: &'db dyn Db) -> Option<(Self, TypeVarVariance)> {
-        match self.effective_equation(db) {
-            VarianceTerm::Variable(next) => Some((next, TypeVarVariance::Covariant)),
-            VarianceTerm::Compose(product) => match (product.left(db), product.right(db)) {
-                (VarianceTerm::Constant(polarity), VarianceTerm::Variable(next))
-                | (VarianceTerm::Variable(next), VarianceTerm::Constant(polarity)) => {
-                    Some((next, polarity))
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// Resolve forwarding references before entering the next recursive query.
-    /// In particular, a field that just contains a union shares the union's query
-    /// without adding another query frame to every level of a nested schema.
-    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-    fn variance_target(self, db: &'db dyn Db) -> Option<ForwardPath<'db>> {
-        let mut target = self;
+    /// Follow forwarding references without adding a query frame for every link.
+    /// A cycle made up entirely of such links has no independent occurrence of the parameter.
+    fn effective_variance(self, db: &'db dyn Db) -> TypeVarVariance {
+        let mut variable = self;
         let mut polarity = TypeVarVariance::Covariant;
         let mut visited = FxHashSet::default();
-        while let Some((next, step)) = target.forward_step(db) {
-            if !visited.insert(target) {
-                return None;
+        loop {
+            match variable.evaluate_equation(db) {
+                VarianceStep::Value(value) => return polarity.compose(value),
+                VarianceStep::Forward(next, step) => {
+                    if !visited.insert(variable) {
+                        return TypeVarVariance::Bivariant;
+                    }
+                    polarity = polarity.compose(step);
+                    variable = next;
+                }
             }
-            polarity = polarity.compose(step);
-            target = next;
         }
-        Some(ForwardPath { target, polarity })
     }
 
-    /// Apply the path's polarity to the cached result at its endpoint. A cycle
-    /// of forwarding equations has no independent occurrence of the parameter.
-    fn effective_variance(self, db: &'db dyn Db) -> TypeVarVariance {
-        let Some(path) = self.variance_target(db) else {
-            return TypeVarVariance::Bivariant;
-        };
-        path.polarity.compose(path.target.evaluate_equation(db))
-    }
-
-    /// Evaluate the endpoint with ordinary Salsa cycle iteration. A recursive
-    /// union stays bivariant unless a member contributes a use of the parameter.
-    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| TypeVarVariance::Bivariant, heap_size=ruff_memory_usage::heap_size)]
-    fn evaluate_equation(self, db: &'db dyn Db) -> TypeVarVariance {
-        self.effective_equation(db).evaluate(db)
+    /// Read and evaluate each equation in its own query. Simplifying a field
+    /// like `C[T] | C[object]` can itself require the variance being inferred.
+    /// During that cycle, the provisional field type can change which variable
+    /// the equation forwards to. Caching just the next step lets Salsa revisit
+    /// the same equation as its field type changes.
+    #[salsa::tracked(
+        returns(copy),
+        cycle_initial=|_, _, _, _| VarianceStep::Value(TypeVarVariance::Bivariant),
+        heap_size=ruff_memory_usage::heap_size
+    )]
+    fn evaluate_equation(self, db: &'db dyn Db) -> VarianceStep<'db> {
+        let term = self.effective_equation(db);
+        match term {
+            VarianceTerm::Variable(next) => VarianceStep::Forward(next, TypeVarVariance::Covariant),
+            VarianceTerm::Compose(product)
+                if let (VarianceTerm::Constant(polarity), VarianceTerm::Variable(next))
+                | (VarianceTerm::Variable(next), VarianceTerm::Constant(polarity)) =
+                    (product.left(db), product.right(db)) =>
+            {
+                VarianceStep::Forward(next, polarity)
+            }
+            _ => VarianceStep::Value(term.evaluate(db)),
+        }
     }
 
     /// Return the defining expression, or declared variance for an unsupported protocol.
