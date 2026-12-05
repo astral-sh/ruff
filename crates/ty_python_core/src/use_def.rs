@@ -2671,7 +2671,10 @@ impl PendingReachability {
         // A covered place either still shares its state or was already merged at this
         // tip, so there are no new gates to apply. If either arena fills, resume
         // visiting every place, including places missing from the incoming branch.
-        let mut remaining = covered.filter(|_| branch.tip == branch.joined);
+        // Searching the mask only pays when we can skip most of the table.
+        let mut remaining = covered.filter(|mask| {
+            branch.tip == branch.joined && mask.count_zeros() * 2 < current_states.len()
+        });
         let mut current_states = current_states.iter_mut().enumerate();
         loop {
             let skip = if let Some(mask) = remaining
