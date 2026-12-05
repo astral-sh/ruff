@@ -254,3 +254,49 @@ error[E721]: Use `is` and `is not` for type comparisons, or `isinstance()` for i
 11 | if builtins.type(res) == memoryview:  # E721
    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
+
+## Unrelated exception handlers
+
+Exception handlers are not type comparisons. Python code inside a string literal is also ignored.
+
+```py
+try:
+    pass
+except:
+    pass
+
+try:
+    pass
+except Exception:
+    pass
+except:
+    pass
+
+try:
+    pass
+except:
+    pass
+
+fake_code = """"
+try:
+    do_something()
+except:
+    pass
+"""
+
+try:
+    pass
+except Exception:
+    pass
+```
+
+## Comparing a custom function result
+
+A relatively imported function whose name includes `type` is not a call to the builtin `type`.
+
+```py
+from . import compute_type
+
+if compute_type(foo) == 5:
+    pass
+```
