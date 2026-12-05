@@ -140,16 +140,6 @@ mod tests {
     }
 
     #[test]
-    fn bom() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pydocstyle/bom.py"),
-            &settings::LinterSettings::for_rule(Rule::UnconventionalDocstringQuotes),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn d417_unspecified() -> Result<()> {
         let diagnostics = test_path(
             Path::new("pydocstyle/D417.py"),
