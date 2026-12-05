@@ -1,15 +1,15 @@
 //! Extract `# noqa`, `# isort: skip`, and `# TODO` directives from tokenized source.
 
-use std::iter::Peekable;
 use std::str::FromStr;
 
 use bitflags::bitflags;
+use itertools::Itertools;
 
-use ruff_python_ast::token::{TokenKind, Tokens};
+use ruff_python_ast::token::Tokens;
 use ruff_python_index::Indexer;
 use ruff_python_trivia::CommentRanges;
 use ruff_source_file::LineRanges;
-use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
+use ruff_text_size::{TextLen, TextRange, TextSize};
 
 use crate::Locator;
 use crate::comments::shebang::leading_shebang_range;
@@ -72,133 +72,52 @@ pub fn extract_directives(
     }
 }
 
-struct SortedMergeIter<L, R, Item>
-where
-    L: Iterator<Item = Item>,
-    R: Iterator<Item = Item>,
-{
-    left: Peekable<L>,
-    right: Peekable<R>,
-}
-
-impl<L, R, Item> Iterator for SortedMergeIter<L, R, Item>
-where
-    L: Iterator<Item = Item>,
-    R: Iterator<Item = Item>,
-    Item: Ranged,
-{
-    type Item = Item;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match (self.left.peek(), self.right.peek()) {
-            (Some(left), Some(right)) => {
-                if left.start() <= right.start() {
-                    Some(self.left.next().unwrap())
-                } else {
-                    Some(self.right.next().unwrap())
-                }
-            }
-            (Some(_), None) => Some(self.left.next().unwrap()),
-            (None, Some(_)) => Some(self.right.next().unwrap()),
-            (None, None) => None,
-        }
-    }
-}
-
 /// Extract a mapping from logical line to noqa line.
 fn extract_noqa_line_for(tokens: &Tokens, locator: &Locator, indexer: &Indexer) -> NoqaMapping {
-    let mut string_mappings = Vec::new();
-
-    for token in tokens {
-        match token.kind() {
-            // For multi-line strings, we expect `noqa` directives on the last line of the string.
-            TokenKind::String if token.is_triple_quoted_string() => {
-                if locator.contains_line_break(token.range()) {
-                    string_mappings.push(TextRange::new(
-                        locator.line_start(token.start()),
-                        token.end(),
-                    ));
-                }
-            }
-
-            _ => {}
-        }
-    }
-
     let shebang_mapping = leading_shebang_range(locator.contents(), tokens);
 
-    // The capacity allocated here might be more than we need if there are
-    // nested interpolated strings.
-    let mut interpolated_string_mappings =
-        Vec::with_capacity(indexer.interpolated_string_ranges().len());
+    // For multi-line strings, we expect `noqa` directives on the last line of the string.
+    let string_mappings = indexer
+        .multiline_ranges()
+        .triple_quoted_string_ranges()
+        .iter()
+        .copied()
+        .filter(|range| locator.contains_line_break(*range))
+        .map(|range| TextRange::new(locator.line_start(range.start()), range.end()));
 
     // For nested interpolated strings, we expect `noqa` directives on the last line of the
-    // outermost interpolated string. The last interpolated string range will be used to skip over
-    // the inner interpolated strings.
-    let mut last_interpolated_string_range: TextRange = TextRange::default();
-    for interpolated_string_range in indexer.interpolated_string_ranges().values() {
-        if !locator.contains_line_break(*interpolated_string_range) {
-            continue;
-        }
-        if last_interpolated_string_range.contains_range(*interpolated_string_range) {
-            continue;
-        }
-        let new_range = TextRange::new(
-            locator.line_start(interpolated_string_range.start()),
-            interpolated_string_range.end(),
-        );
-        interpolated_string_mappings.push(new_range);
-        last_interpolated_string_range = new_range;
-    }
-
-    let mut continuation_mappings = Vec::new();
-
-    // For continuations, we expect `noqa` directives on the last line of the
-    // continuation.
-    let mut last: Option<TextRange> = None;
-    for continuation_line in indexer.continuation_line_starts() {
-        let line_end = locator.full_line_end(*continuation_line);
-        if let Some(last_range) = last.take() {
-            if last_range.end() == *continuation_line {
-                last = Some(TextRange::new(last_range.start(), line_end));
-                continue;
+    // outermost interpolated string. Track the last range to skip inner interpolated strings.
+    let mut last_interpolated_string_range = TextRange::default();
+    let interpolated_string_mappings = indexer
+        .interpolated_string_ranges()
+        .values()
+        .copied()
+        .filter_map(move |range| {
+            if last_interpolated_string_range.contains_range(range)
+                || !locator.contains_line_break(range)
+            {
+                return None;
             }
-            // new continuation
-            continuation_mappings.push(last_range);
-        }
+            let new_range = TextRange::new(locator.line_start(range.start()), range.end());
+            last_interpolated_string_range = new_range;
+            Some(new_range)
+        });
 
-        last = Some(TextRange::new(*continuation_line, line_end));
-    }
+    // For continuations, we expect `noqa` directives on the last line of the continuation.
+    // Adjacent continuation lines are merged by `NoqaMapping::push_mapping`.
+    let continuation_mappings = indexer
+        .continuation_line_starts()
+        .iter()
+        .copied()
+        .map(|start| TextRange::new(start, locator.full_line_end(start)));
 
-    if let Some(last_range) = last.take() {
-        continuation_mappings.push(last_range);
-    }
+    let by_start = |left: &TextRange, right: &TextRange| left.start() <= right.start();
 
-    // Merge the mappings in sorted order
-    let mut mappings = NoqaMapping::with_capacity(
-        continuation_mappings.len()
-            + string_mappings.len()
-            + interpolated_string_mappings.len()
-            + usize::from(shebang_mapping.is_some()),
-    );
-
-    let all_mappings = SortedMergeIter {
-        left: interpolated_string_mappings.into_iter().peekable(),
-        right: string_mappings.into_iter().peekable(),
-    };
-    let all_mappings = SortedMergeIter {
-        left: all_mappings.peekable(),
-        right: continuation_mappings.into_iter().peekable(),
-    };
-
-    if let Some(mapping) = shebang_mapping {
-        mappings.push_mapping(mapping);
-    }
-    for mapping in all_mappings {
-        mappings.push_mapping(mapping);
-    }
-
-    mappings
+    interpolated_string_mappings
+        .merge_by(string_mappings, by_start)
+        .merge_by(continuation_mappings, by_start)
+        .merge_by(shebang_mapping, by_start)
+        .collect()
 }
 
 /// Extract a set of ranges over which to disable isort.
@@ -353,8 +272,9 @@ impl FromStr for TodoDirectiveKind {
 
 #[cfg(test)]
 mod tests {
+    use ruff_python_ast::PySourceType;
     use ruff_python_index::Indexer;
-    use ruff_python_parser::parse_module;
+    use ruff_python_parser::{parse_module, parse_unchecked_source};
     use ruff_python_trivia::CommentRanges;
     use ruff_text_size::{TextLen, TextRange, TextSize};
 
@@ -561,6 +481,54 @@ assert foo, \
         assert_eq!(
             noqa_mappings(contents),
             NoqaMapping::from_iter([TextRange::new(TextSize::from(0), TextSize::from(48))])
+        );
+
+        // Interleaved shebang, triple-quoted string, nested multiline f-string, and continuation.
+        let contents =
+            "#!/usr/bin/env python\n\nx = '''a\nb'''\ny = f'''c\n{f'''d\ne'''}''' + \\\n    'f'\n";
+        assert_eq!(
+            noqa_mappings(contents),
+            NoqaMapping::from_iter([
+                TextRange::new(TextSize::from(0), TextSize::from(22)),
+                TextRange::new(TextSize::from(23), TextSize::from(36)),
+                TextRange::new(TextSize::from(37), TextSize::from(67)),
+            ])
+        );
+
+        // Single-line triple-quoted string produces no mapping.
+        assert_eq!(noqa_mappings("x = '''abc'''\n"), NoqaMapping::default());
+
+        // Equal-start tie-breaking: single-quoted multiline f-string with continuation on line 1.
+        let contents = "x = f\"a {\\\n    b\n}\"\n";
+        assert_eq!(
+            noqa_mappings(contents),
+            NoqaMapping::from_iter([TextRange::new(TextSize::from(0), TextSize::from(19))])
+        );
+
+        // Continuations preceding a shebang (adjacent and separated by leading space).
+        assert_eq!(
+            noqa_mappings("\\\n\\\n#!/usr/bin/env python\n"),
+            NoqaMapping::from_iter([TextRange::new(TextSize::from(0), TextSize::from(26))])
+        );
+        assert_eq!(
+            noqa_mappings("\\\n #!/usr/bin/env python\n"),
+            NoqaMapping::from_iter([
+                TextRange::new(TextSize::from(0), TextSize::from(2)),
+                TextRange::new(TextSize::from(3), TextSize::from(25)),
+            ])
+        );
+    }
+
+    #[test]
+    fn noqa_extraction_unterminated_fstring() {
+        let contents = "x = 1; y = f\"\"\"a\n{z  # noqa: E702\n";
+        let parsed = parse_unchecked_source(contents, PySourceType::Python);
+        let locator = Locator::new(contents);
+        let indexer = Indexer::from_tokens(parsed.tokens(), locator.contents());
+
+        assert_eq!(
+            extract_noqa_line_for(parsed.tokens(), &locator, &indexer),
+            NoqaMapping::default()
         );
     }
 

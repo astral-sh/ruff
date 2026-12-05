@@ -551,4 +551,26 @@ the end"""
             );
         }
     }
+
+    #[test]
+    fn triple_quoted_string_ranges() {
+        let contents = "a = 'single'\nb = '''one line'''\nc = \"\"\"multi\nline\"\"\"\nd = f\"\"\"fstring\n{x}\"\"\"\n";
+        let indexer = new_indexer(contents);
+        let multiline = indexer.multiline_ranges();
+
+        let slices: Vec<&str> = multiline
+            .triple_quoted_string_ranges()
+            .iter()
+            .map(|range| &contents[*range])
+            .collect();
+        assert_eq!(slices, ["'''one line'''", "\"\"\"multi\nline\"\"\""]);
+
+        let single = TextRange::new(TextSize::from(4), TextSize::from(12));
+        let plain_multi = TextRange::new(TextSize::from(36), TextSize::from(52));
+        let fstring_middle = TextRange::new(TextSize::from(61), TextSize::from(69));
+        assert!(!multiline.contains_range(single));
+        assert!(multiline.contains_range(plain_multi));
+        assert!(multiline.contains_range(fstring_middle));
+        assert!(multiline.intersects(fstring_middle));
+    }
 }

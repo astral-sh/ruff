@@ -1328,12 +1328,6 @@ pub struct NoqaMapping {
 }
 
 impl NoqaMapping {
-    pub(crate) fn with_capacity(capacity: usize) -> Self {
-        Self {
-            ranges: Vec::with_capacity(capacity),
-        }
-    }
-
     /// Returns the re-mapped position or `position` if no mapping exists.
     pub(crate) fn resolve(&self, offset: TextSize) -> TextSize {
         let index = self.ranges.binary_search_by(|range| {
@@ -1363,8 +1357,8 @@ impl NoqaMapping {
                 // the function's contract.
                 panic!("Ranges must be inserted in sorted order")
             } else {
-                // Here, it's guaranteed that `last_range` and `range` overlap
-                // in some way. We want to merge them into a single range.
+                // Here, `last_range` and `range` either overlap or are adjacent
+                // (`last_range.end() == range.start()`). Merge them into a single range.
                 *last_range = last_range.cover(range);
                 return;
             }
@@ -1374,6 +1368,12 @@ impl NoqaMapping {
     }
 }
 
+/// Builds a [`NoqaMapping`] from ranges ordered by non-decreasing [`TextRange::start`],
+/// merging overlapping or adjacent ranges.
+///
+/// # Panics
+///
+/// Panics if an incoming range ends strictly before the previously merged range starts.
 impl FromIterator<TextRange> for NoqaMapping {
     fn from_iter<T: IntoIterator<Item = TextRange>>(iter: T) -> Self {
         let mut mappings = NoqaMapping::default();
