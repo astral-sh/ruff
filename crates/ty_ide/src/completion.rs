@@ -9817,25 +9817,57 @@ match a<CURSOR>
 
     #[test]
     fn no_statement_keywords_in_match_case() {
-        for case in [
-            "case {}<CURSOR>",
-            "case True | {}<CURSOR>",
-            "case [1, {}<CURSOR>]",
-            "case Point(x={}<CURSOR>)",
-            "case {\"key\": {}<CURSOR>}",
+        for source in [
+            "\
+match m:
+    case a<CURSOR>
+",
+            "\
+match m:
+    case F<CURSOR>
+",
+            "\
+match m:
+    case True | a<CURSOR>
+",
+            "\
+match m:
+    case True | F<CURSOR>
+",
+            "\
+match m:
+    case [1, a<CURSOR>]
+",
+            "\
+match m:
+    case [1, F<CURSOR>]
+",
+            "\
+match m:
+    case Point(x=a<CURSOR>)
+",
+            "\
+match m:
+    case Point(x=F<CURSOR>)
+",
+            r#"
+match m:
+    case {"key": a<CURSOR>}
+"#,
+            r#"
+match m:
+    case {"key": F<CURSOR>}
+"#,
         ] {
-            for typed in ["a", "F"] {
-                let case = case.replace("{}", typed);
-                completion_test_builder(&format!("match m:\n    {case}\n"))
-                    .build()
-                    .contains("False")
-                    .not_contains("lambda")
-                    .not_contains("await")
-                    .not_contains("and")
-                    .not_contains("for")
-                    .not_contains("if")
-                    .not_contains("raise");
-            }
+            completion_test_builder(source)
+                .build()
+                .contains("False")
+                .not_contains("lambda")
+                .not_contains("await")
+                .not_contains("and")
+                .not_contains("for")
+                .not_contains("if")
+                .not_contains("raise");
         }
     }
 
@@ -9907,7 +9939,126 @@ def f(status: Literal["ok", "warn"]):
     }
 
     #[test]
-    fn match_case_guarded_case_does_not_count_as_matched() {
+    fn match_case_string_insertion_escapes_quotes() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+def f(value: Literal["done", "a\"b'c\\\n", "other"]):
+    match value:
+        case "done" | "a\"<CURSOR>"
+"#,
+        )
+        .skip_auto_import();
+        let test = builder.build();
+        let values: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| (completion.name.as_str(), completion.insert.as_deref()))
+            .collect();
+        assert_eq!(values, [("a\"b'c\\\n", Some(r#"a\"b'c\\\n"#))]);
+
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+def f(value: Literal["done", "a\"b'c\\\n", "other"]):
+    match value:
+        case "done" | 'a"<CURSOR>'
+"#,
+        )
+        .skip_auto_import();
+        let test = builder.build();
+        let values: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| (completion.name.as_str(), completion.insert.as_deref()))
+            .collect();
+        assert_eq!(values, [("a\"b'c\\\n", Some(r#"a"b\'c\\\n"#))]);
+    }
+
+    #[test]
+    fn match_case_string_alternative_ranks_unmatched_first() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+def f(status: Literal["ok", "warn", "error"]):
+    match status:
+        case "ok": ...
+        case "warn" | "<CURSOR>"
+"#,
+        )
+        .skip_auto_import();
+        let test = builder.build();
+        let names: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| completion.name.as_str())
+            .collect();
+        assert_eq!(names, ["error", "ok", "warn"]);
+
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+def f(status: Literal["ok", "warn", "error"]):
+    match status:
+        case "ok": ...
+        case "warn" | "err<CURSOR>"
+"#,
+        )
+        .skip_auto_import();
+        let test = builder.build();
+        let names: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| completion.name.as_str())
+            .collect();
+        assert_eq!(names, ["error"]);
+    }
+
+    #[test]
+    fn match_case_bytes_insertion_escapes_non_ascii() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+def f(value: Literal[b"a\"b'c\\\n\xff", "not bytes"]):
+    match value:
+        case b"<CURSOR>"
+"#,
+        )
+        .skip_auto_import();
+        let test = builder.build();
+        let values: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| (completion.label(), completion.insert.as_deref()))
+            .collect();
+        assert_eq!(values, [(r#"a\"b'c\\\n\xff"#, Some(r#"a\"b'c\\\n\xff"#))]);
+
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+def f(value: Literal[b"a\"b'c\\\n\xff", "not bytes"]):
+    match value:
+        case b'<CURSOR>'
+"#,
+        )
+        .skip_auto_import();
+        let test = builder.build();
+        let values: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| (completion.label(), completion.insert.as_deref()))
+            .collect();
+        assert_eq!(values, [(r#"a"b\'c\\\n\xff"#, Some(r#"a"b\'c\\\n\xff"#))]);
+    }
+
+    #[test]
+    fn match_case_unknown_guard_does_not_count_as_matched() {
         let builder = completion_test_builder(
             "\
 from enum import Enum
@@ -9936,6 +10087,57 @@ def f(color: Color, flag: bool):
         f
         ",
         );
+    }
+
+    #[test]
+    fn match_case_constant_guard_controls_ranking() {
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+
+def f(color: Color):
+    match color:
+        case Color.RED if True: ...
+        case <CURSOR>
+",
+        )
+        .skip_auto_import()
+        .filter(|completion| completion.name.starts_with("Color."));
+        let test = builder.build();
+        let names: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| completion.name.as_str())
+            .collect();
+        assert_eq!(names, ["Color.GREEN", "Color.RED"]);
+
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+
+def f(color: Color):
+    match color:
+        case Color.RED if False: ...
+        case <CURSOR>
+",
+        )
+        .skip_auto_import()
+        .filter(|completion| completion.name.starts_with("Color."));
+        let test = builder.build();
+        let names: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| completion.name.as_str())
+            .collect();
+        assert_eq!(names, ["Color.RED", "Color.GREEN"]);
     }
 
     #[test]
@@ -10069,30 +10271,41 @@ def f(color: Color):
         case Color.RED: ...
         case Color.<CURSOR>
 ",
-        );
+        )
+        .skip_auto_import()
+        .filter(|completion| matches!(completion.name.as_str(), "RED" | "GREEN" | "BLUE"));
+        let test = builder.build();
+        let names: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| completion.name.as_str())
+            .collect();
+        assert_eq!(names, ["GREEN", "BLUE", "RED"]);
 
-        assert_snapshot!(
-            builder.skip_dunders().skip_auto_import().build().snapshot(),
-            @"
-        GREEN
-        BLUE
-        RED
-        mro
-        name
-        value
-        _add_alias_
-        _add_value_alias_
-        _generate_next_value_
-        _ignore_
-        _member_map_
-        _member_names_
-        _missing_
-        _name_
-        _order_
-        _value2member_map_
-        _value_
-        ",
-        );
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case Color.RED: ...
+        case Color.G<CURSOR>
+",
+        )
+        .skip_auto_import()
+        .filter(|completion| matches!(completion.name.as_str(), "RED" | "GREEN" | "BLUE"));
+        let test = builder.build();
+        let names: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| completion.name.as_str())
+            .collect();
+        assert_eq!(names, ["GREEN"]);
     }
 
     #[test]
@@ -10382,6 +10595,122 @@ def f(value: A | B):
     }
 
     #[test]
+    fn match_case_partial_alias_preserves_matched_values() {
+        for (import, annotation, prefix) in [
+            ("from colors import Color as C", "C", "C"),
+            ("import colors as C", "C.Color", "C.Color"),
+        ] {
+            for (cases, expected) in [
+                (
+                    format!("        case {prefix}.RED | C<CURSOR>: ..."),
+                    ["Color.GREEN", "Color.RED"],
+                ),
+                (
+                    format!("        case {prefix}.RED: ...\n        case C<CURSOR>: ..."),
+                    ["Color.GREEN", "Color.RED"],
+                ),
+                (
+                    format!("        case {prefix}.RED if True: ...\n        case C<CURSOR>: ..."),
+                    ["Color.GREEN", "Color.RED"],
+                ),
+                (
+                    format!("        case {prefix}.RED if flag: ...\n        case C<CURSOR>: ..."),
+                    ["Color.RED", "Color.GREEN"],
+                ),
+            ] {
+                let source = format!(
+                    "{import}\n\ndef f(color: {annotation}, flag: bool):\n    match color:\n{cases}\n"
+                );
+                let builder = CursorTest::builder()
+                    .source(
+                        "colors.py",
+                        "from enum import Enum\n\nclass Color(Enum):\n    RED = 1\n    GREEN = 2\n",
+                    )
+                    .source("main.py", source.as_str())
+                    .completion_test_builder()
+                    .skip_auto_import()
+                    .filter(|completion| completion.name.starts_with("Color."));
+                let test = builder.build();
+                let names: Vec<_> = test
+                    .completions()
+                    .iter()
+                    .map(|completion| completion.name.as_str())
+                    .collect();
+                assert_eq!(names, expected, "{source}");
+            }
+        }
+    }
+
+    #[test]
+    fn match_case_partial_alias_preserves_other_local_bindings() {
+        let builder = CursorTest::builder()
+            .source(
+                "colors.py",
+                "from enum import Enum\n\nclass Color(Enum):\n    RED = 1\n    GREEN = 2\n\nclass Other(Enum):\n    RED = 1\n",
+            )
+            .source(
+                "main.py",
+                "\
+from colors import Color as C, Other
+
+def f(color: C):
+    C = Other
+    match color:
+        case C.RED | C<CURSOR>: ...
+",
+            )
+            .completion_test_builder()
+            .skip_auto_import()
+            .filter(|completion| completion.name.starts_with("Color."));
+        let test = builder.build();
+        let names: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| completion.name.as_str())
+            .collect();
+        assert_eq!(names, ["Color.RED", "Color.GREEN"]);
+    }
+
+    #[test]
+    fn match_case_nested_enum_member_through_import_alias() {
+        let builder = CursorTest::builder()
+            .source(
+                "colors.py",
+                "\
+from enum import Enum
+
+class Outer:
+    class Color(Enum):
+        RED = 1
+        GREEN = 2
+",
+            )
+            .source(
+                "main.py",
+                "\
+from colors import Outer as O
+
+def f(color: O.Color):
+    match color:
+        case <CURSOR>
+",
+            )
+            .completion_test_builder()
+            .skip_auto_import()
+            .filter(|completion| matches!(completion.name.as_str(), "Color.RED" | "Color.GREEN"));
+        let test = builder.build();
+        let values: Vec<_> = test
+            .completions()
+            .iter()
+            .map(|completion| (completion.insert.as_deref(), completion.import.is_some()))
+            .collect();
+        assert_eq!(
+            values,
+            [(Some("O.Color.RED"), false), (Some("O.Color.GREEN"), false)],
+        );
+    }
+
+    #[test]
     fn match_case_does_not_offer_unimported_capture_names() {
         let builder = completion_test_builder(
             "\
@@ -10466,27 +10795,69 @@ def color_name(color: Color) -> str: ...
 
     #[test]
     fn match_case_nested_patterns_do_not_offer_unimported_capture_names() {
-        let auto_imports_n = |source: &str| {
-            completion_test_builder(source)
-                .build()
+        let builder = completion_test_builder("x = N<CURSOR>\n");
+        let test = builder.build();
+        assert!(
+            test.completions()
+                .iter()
+                .any(|completion| completion.name == "N" && completion.import.is_some())
+        );
+
+        let builder = completion_test_builder(
+            "\
+match value:
+    case [N<CURSOR>]
+",
+        );
+        let test = builder.build();
+        assert!(
+            !test
                 .completions()
                 .iter()
                 .any(|completion| completion.name == "N" && completion.import.is_some())
-        };
+        );
 
-        assert!(auto_imports_n("x = N<CURSOR>\n"));
+        let builder = completion_test_builder(
+            "\
+match value:
+    case (1, N<CURSOR>)
+",
+        );
+        let test = builder.build();
+        assert!(
+            !test
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "N" && completion.import.is_some())
+        );
 
-        for case in [
-            "case [N<CURSOR>]",
-            "case (1, N<CURSOR>)",
-            "case Point(x=N<CURSOR>)",
-            "case {\"key\": N<CURSOR>}",
-        ] {
-            assert!(
-                !auto_imports_n(&format!("match value:\n    {case}\n")),
-                "Expected no import of `N` for `{case}`",
-            );
-        }
+        let builder = completion_test_builder(
+            "\
+match value:
+    case Point(x=N<CURSOR>)
+",
+        );
+        let test = builder.build();
+        assert!(
+            !test
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "N" && completion.import.is_some())
+        );
+
+        let builder = completion_test_builder(
+            r#"
+match value:
+    case {"key": N<CURSOR>}
+"#,
+        );
+        let test = builder.build();
+        assert!(
+            !test
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "N" && completion.import.is_some())
+        );
     }
 
     #[test]
@@ -10520,7 +10891,8 @@ def f(color: Outer.Color):
 
     #[test]
     fn match_case_completions_only_in_pattern_slots() {
-        let prelude = "\
+        let builder = completion_test_builder(
+            "\
 from enum import Enum
 
 class Color(Enum):
@@ -10530,30 +10902,233 @@ class Color(Enum):
 
 def f(color: Color):
     match color:
-";
-        for (case, offered) in [
-            ("case <CURSOR>", true),
-            ("case Color.RED | <CURSOR>", true),
-            ("case (Color.RED | <CURSOR>)", true),
-            ("case<CURSOR>", false),
-            ("case Color.RED if <CURSOR>", false),
-            ("case Color.RED if flag | <CURSOR>", false),
-            ("case Color.RED: <CURSOR>", false),
-            ("case [<CURSOR>]", false),
-        ] {
-            let source = format!("{prelude}        {case}\n");
+        case <CURSOR>
+",
+        );
+        let test = builder.build();
+        assert!(
+            test.completions()
+                .iter()
+                .any(|completion| completion.name == "Color.GREEN")
+        );
 
-            let found = completion_test_builder(&source)
-                .build()
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case Color.RED | <CURSOR>
+",
+        );
+        let test = builder.build();
+        assert!(
+            test.completions()
+                .iter()
+                .any(|completion| completion.name == "Color.GREEN")
+        );
+
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case (Color.RED | <CURSOR>)
+",
+        );
+        let test = builder.build();
+        assert!(
+            test.completions()
+                .iter()
+                .any(|completion| completion.name == "Color.GREEN")
+        );
+
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case<CURSOR>
+",
+        );
+        let test = builder.build();
+        assert!(
+            !test
                 .completions()
                 .iter()
-                .any(|completion| completion.name == "Color.GREEN");
+                .any(|completion| completion.name == "Color.GREEN")
+        );
 
-            assert_eq!(
-                found, offered,
-                "Expected `Color.GREEN` to be offered: {offered}, for `{case}`",
-            );
-        }
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case Color.RED if <CURSOR>
+",
+        );
+        let test = builder.build();
+        assert!(
+            !test
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "Color.GREEN")
+        );
+
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case Color.RED if flag | <CURSOR>
+",
+        );
+        let test = builder.build();
+        assert!(
+            !test
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "Color.GREEN")
+        );
+
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case Color.RED: <CURSOR>
+",
+        );
+        let test = builder.build();
+        assert!(
+            !test
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "Color.GREEN")
+        );
+
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case [<CURSOR>]
+",
+        );
+        let test = builder.build();
+        assert!(
+            !test
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "Color.GREEN")
+        );
+
+        let builder = completion_test_builder(
+            r#"
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case {"key": <CURSOR>}
+"#,
+        );
+        let test = builder.build();
+        assert!(
+            !test
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "Color.GREEN")
+        );
+
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case Point(value=<CURSOR>)
+",
+        );
+        let test = builder.build();
+        assert!(
+            !test
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "Color.GREEN")
+        );
+
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+def f(color: Color):
+    match color:
+        case Color.RED as <CURSOR>
+",
+        );
+        let test = builder.build();
+        assert!(
+            !test
+                .completions()
+                .iter()
+                .any(|completion| completion.name == "Color.GREEN")
+        );
     }
 
     #[test]
