@@ -10,13 +10,13 @@ use crate::{Db, ProgramEnvironment};
 /// These unions conservatively include overwritten entries. They do not describe the dictionary's
 /// length, iteration order, or the relationship between individual keys and values.
 pub(super) fn dict_literal_key_value_types<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     dict: &ast::ExprDict,
     mut expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
 ) -> Option<(Type<'db>, Type<'db>)> {
     fn extend<'db>(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         dict: &ast::ExprDict,
         expression_type: &mut impl FnMut(&ast::Expr) -> Type<'db>,

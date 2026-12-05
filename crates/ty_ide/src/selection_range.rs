@@ -10,7 +10,7 @@ use crate::Db;
 /// For notebook cells, pass the content range of the cell containing `offset`
 /// as the outermost selection.
 pub fn selection_range(
-    db: &Db,
+    db: &dyn Db,
     file: PythonFile<'_>,
     offset: TextSize,
     cell_range: Option<TextRange>,

@@ -38,7 +38,7 @@ use crate::{Db, ProgramFile};
     cycle_initial=|_, _, _, _| Box::default(),
     heap_size=ruff_memory_usage::heap_size)
 ]
-pub(super) fn exported_names(db: &Db, file: ProgramFile<'_>) -> Box<[Name]> {
+pub(super) fn exported_names(db: &dyn Db, file: ProgramFile<'_>) -> Box<[Name]> {
     if let Some(names) = static_dunder_all(db, file) {
         return names.into();
     }
@@ -56,7 +56,7 @@ pub(super) fn exported_names(db: &Db, file: ProgramFile<'_>) -> Box<[Name]> {
 }
 
 struct ExportFinder<'db> {
-    db: &'db Db,
+    db: &'db dyn Db,
     program_file: ProgramFile<'db>,
     visiting_stub_file: bool,
     exports: FxHashMap<&'db Name, PossibleExportKind>,
@@ -64,7 +64,7 @@ struct ExportFinder<'db> {
 }
 
 impl<'db> ExportFinder<'db> {
-    fn new(db: &'db Db, file: ProgramFile<'db>) -> Self {
+    fn new(db: &'db dyn Db, file: ProgramFile<'db>) -> Self {
         Self {
             db,
             program_file: file,

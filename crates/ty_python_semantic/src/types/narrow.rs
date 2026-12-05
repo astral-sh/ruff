@@ -85,7 +85,7 @@ use self::containment::{elements_of, narrow_string_membership};
 /// But if we called this with the same `test` expression, but the `symbol` of `y`, no
 /// constraint is applied to that symbol, so we'd just return `(None, None)`.
 pub(crate) fn infer_narrowing_constraints<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     predicate: Predicate<'db>,
     place: ScopedPlaceId,
 ) -> (
@@ -134,7 +134,7 @@ pub(crate) fn infer_narrowing_constraints<'db>(
     heap_size=ruff_memory_usage::heap_size,
 )]
 fn all_narrowing_constraints_for_pattern<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     pattern: PatternPredicate<'db>,
 ) -> Option<FrozenNarrowingConstraints<'db>> {
     let program_file = pattern.program_file(db);
@@ -151,7 +151,7 @@ fn all_narrowing_constraints_for_pattern<'db>(
     heap_size=ruff_memory_usage::heap_size,
 )]
 fn all_narrowing_constraints_for_expression<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     expression: Expression<'db>,
 ) -> ExpressionNarrowingConstraints<'db> {
     let program_file = expression.program_file(db);
@@ -180,7 +180,7 @@ fn all_narrowing_constraints_for_expression<'db>(
     heap_size=ruff_memory_usage::heap_size,
 )]
 fn all_negative_narrowing_constraints_for_pattern<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     pattern: PatternPredicate<'db>,
 ) -> Option<FrozenNarrowingConstraints<'db>> {
     let program_file = pattern.program_file(db);
@@ -197,7 +197,7 @@ fn all_negative_narrowing_constraints_for_pattern<'db>(
     heap_size=ruff_memory_usage::heap_size,
 )]
 fn all_narrowing_constraints_for_subject_element_pattern<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     pattern: PatternPredicate<'db>,
     target: ExpressionNodeKey,
 ) -> Option<FrozenNarrowingConstraints<'db>> {
@@ -250,7 +250,7 @@ impl<'db> PatternSuccessTypes<'db> {
 
     fn cycle_normalized(
         mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         previous: &Self,
         cycle: &salsa::Cycle,
@@ -351,7 +351,7 @@ impl<'db> PatternBindingTypes<'db> {
     }
 
     /// Return the union of all contributions to this binding.
-    fn ty(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn ty(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         UnionType::from_elements(db, env, self.contributions.iter().map(|binding| binding.ty))
     }
 
@@ -374,7 +374,7 @@ impl<'db> PatternBindingTypes<'db> {
     }
 
     /// Return the union of the contributions that alias the current subject.
-    fn subject_ty(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn subject_ty(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         UnionType::from_elements(
             db,
             env,
@@ -427,7 +427,7 @@ enum PatternValueSource {
 /// patterns share the lower-level operations that filter subject arms, extract child values, and
 /// preserve type variables.
 struct PatternSuccessAnalyzer<'db, 'pattern> {
-    db: &'db Db,
+    db: &'db dyn Db,
     env: ProgramEnvironment<'db>,
     scope: ScopeId<'db>,
     /// Caches structural-pattern analysis results, including subject and binding types.
@@ -476,14 +476,14 @@ struct PatternSuccessAnalyzer<'db, 'pattern> {
 #[salsa::tracked(
     returns(ref),
     cycle_initial=|_, id, _, _| PatternSuccessTypes::cycle_initial(Type::divergent(id)),
-    cycle_fn=|db: &'db Db, cycle, previous: &PatternSuccessTypes<'db>, result: PatternSuccessTypes<'db>, pattern: PatternPredicate<'db>| {
+    cycle_fn=|db: &'db dyn Db, cycle, previous: &PatternSuccessTypes<'db>, result: PatternSuccessTypes<'db>, pattern: PatternPredicate<'db>| {
         let env = ProgramEnvironment::from_scope(pattern.subject(db).scope(db));
         result.cycle_normalized(db, &env, previous, cycle)
     },
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(crate) fn pattern_success_types<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     pattern: PatternPredicate<'db>,
 ) -> PatternSuccessTypes<'db> {
     let subject = pattern.subject(db);
@@ -525,7 +525,7 @@ impl ClassInfoConstraintFunction {
     /// union types are not yet supported. Returns `None` if the `classinfo` argument has a wrong type.
     fn generate_constraint<'db>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         classinfo: Type<'db>,
         is_positive: bool,
@@ -552,7 +552,7 @@ struct ClassInfoConstraint<'a, 'db> {
 }
 
 impl<'db> ClassInfoConstraint<'_, 'db> {
-    fn generate(&self, db: &'db Db, classinfo: Type<'db>) -> Option<Type<'db>> {
+    fn generate(&self, db: &'db dyn Db, classinfo: Type<'db>) -> Option<Type<'db>> {
         // Revisiting a finite tuple tree adds no classes. Growing arguments can add
         // new classes at each depth, so no finite narrowing constraint covers them.
         self.visitor
@@ -565,7 +565,7 @@ impl<'db> ClassInfoConstraint<'_, 'db> {
             .unwrap_or(None)
     }
 
-    fn generate_impl(&self, db: &'db Db, classinfo: Type<'db>) -> Option<Type<'db>> {
+    fn generate_impl(&self, db: &'db dyn Db, classinfo: Type<'db>) -> Option<Type<'db>> {
         let env = self.env;
         let is_positive = self.is_positive;
         let use_generic_filtering = self.use_generic_filtering;
@@ -798,7 +798,11 @@ impl<'db> Conjunctions<'db> {
         self
     }
 
-    fn evaluate_constraint_type(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn evaluate_constraint_type(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Type<'db> {
         if self.conjuncts.len() == 1 {
             return self.conjuncts[0].ty();
         }
@@ -824,7 +828,7 @@ impl<'db> Conjunctions<'db> {
 /// the target class's specialized `Sequence` base. Unrelated union arms and intersection elements
 /// are still intersected with the original unknown-specialized target.
 fn filter_generic_narrowing_constraint<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     subject: Type<'db>,
     target: Type<'db>,
@@ -887,7 +891,7 @@ fn filter_generic_narrowing_constraint<'db>(
 /// For example, if `Both[L, R]` inherits from `Left[L]` and `Right[R]`, narrowing
 /// `Left[int] & Right[str]` to `Both` must infer `Both[int, str]`.
 fn specialize_narrowing_target_from_intersection<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     intersection: IntersectionType<'db>,
     target: Type<'db>,
@@ -940,7 +944,7 @@ fn specialize_narrowing_target_from_intersection<'db>(
 }
 
 fn specialize_narrowing_target<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     subject: Type<'db>,
     target: Type<'db>,
@@ -1019,7 +1023,7 @@ fn specialize_narrowing_target<'db>(
 /// For example, if `target_class` is `list` and `subject_class` is `Sequence[int]`,
 /// this returns the specialized class `list[int]`.
 fn specialize_generic_class_for_subject<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     target_class: ClassLiteral<'db>,
     subject_class: ClassType<'db>,
@@ -1051,7 +1055,7 @@ fn specialize_generic_class_for_subject<'db>(
 }
 
 fn specialize_generic_class_from_solutions<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     target_class: ClassLiteral<'db>,
     solutions: Solutions<'db>,
@@ -1149,8 +1153,8 @@ impl<'db> NarrowingInput<'db> {
         clippy::unnecessary_wraps,
         reason = "Salsa supplies None during cycle recovery"
     )]
-    fn evaluate(self, db: &'db Db) -> Type<'db> {
-        fn evaluate<'db>(db: &'db Db, input: NarrowingInput<'db>) -> Type<'db> {
+    fn evaluate(self, db: &'db dyn Db) -> Type<'db> {
+        fn evaluate<'db>(db: &'db dyn Db, input: NarrowingInput<'db>) -> Type<'db> {
             let env = ProgramEnvironment::from_program(input.program(db));
             let combined = input.constraint(db);
             let types: SmallVec<[_; 2]> = combined
@@ -1164,7 +1168,7 @@ impl<'db> NarrowingInput<'db> {
 
         // Let the underlying relations recover cycles in the original caller.
         #[salsa::tracked(returns(copy), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-        fn cached<'db>(db: &'db Db, input: NarrowingInput<'db>) -> Option<Type<'db>> {
+        fn cached<'db>(db: &'db dyn Db, input: NarrowingInput<'db>) -> Option<Type<'db>> {
             Some(evaluate(db, input))
         }
 
@@ -1353,7 +1357,7 @@ impl<'db> NarrowingConstraint<'db> {
     /// Forgets whether each constraint originated from a `replacement` disjunct or not
     pub(crate) fn evaluate_constraint_type(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         match self.0 {
@@ -1536,7 +1540,7 @@ fn merge_constraints_or<'db>(
 /// positive constraint: failing to match `PatternClass()` does not exclude every `A`, because the
 /// value of `PatternClass` may be a subclass of `A`.
 fn positive_class_pattern_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     class_expression_ty: Type<'db>,
     use_generic_filtering: bool,
@@ -1586,7 +1590,7 @@ fn positive_class_pattern_type<'db>(
 ///             reveal_type(value)  # tuple[str]
 /// ```
 fn refine_exact_tuple_for_sequence_pattern<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     subject_ty: Type<'db>,
     pattern_element_types: &[Type<'db>],
@@ -1620,7 +1624,7 @@ fn refine_exact_tuple_for_sequence_pattern<'db>(
 /// returned type may include values that do not match, but it must include
 /// every value that does.
 fn necessary_match_pattern_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     pattern: &PatternPredicateKind<'db>,
 ) -> Type<'db> {
@@ -1652,7 +1656,7 @@ fn necessary_match_pattern_type<'db>(
 
 /// Preserve the sequence element constraints that can be addressed at fixed indices.
 fn necessary_sequence_pattern_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     kind: &SequencePatternPredicateKind<'db>,
 ) -> Type<'db> {
@@ -1732,7 +1736,7 @@ impl LengthComparison {
 }
 
 struct NarrowingConstraintsBuilder<'db, 'ast> {
-    db: &'db Db,
+    db: &'db dyn Db,
     env: ProgramEnvironment<'db>,
     module: &'ast ParsedModuleRef,
     predicate: PredicateNode<'db>,
@@ -1742,7 +1746,7 @@ struct NarrowingConstraintsBuilder<'db, 'ast> {
 
 impl<'db, 'ast> NarrowingConstraintsBuilder<'db, 'ast> {
     fn new(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         module: &'ast ParsedModuleRef,
         predicate: PredicateNode<'db>,
@@ -2212,7 +2216,7 @@ impl<'db, 'ast> NarrowingConstraintsBuilder<'db, 'ast> {
 }
 
 impl<'db, 'pattern> PatternSuccessAnalyzer<'db, 'pattern> {
-    fn new(db: &'db Db, scope: ScopeId<'db>) -> Self {
+    fn new(db: &'db dyn Db, scope: ScopeId<'db>) -> Self {
         Self {
             db,
             env: ProgramEnvironment::from_scope(scope),
@@ -3617,7 +3621,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
     /// - Arbitrary user types that return `Literal` types from both `__len__` and `__bool__`,
     ///   where the returned `Literal` types are mutually consistent in their truthiness.
     fn is_base_type_narrowable_by_len(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> bool {
@@ -3647,7 +3651,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
     ///
     /// Returns `None` if no part of the type is narrowable.
     fn narrow_type_by_len(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         is_positive: bool,
@@ -3716,7 +3720,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
     /// filter types that encode their possible lengths. Unknown-length types are left unchanged
     /// because persisting an observed length would become stale after mutation.
     fn narrow_type_by_len_comparison(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         length: i64,
@@ -4127,7 +4131,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
         /// bound to `type[Y[int]]`, and type aliases where the underlying value is a
         /// generic class.
         fn find_underlying_class<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
         ) -> Option<ClassLiteral<'db>> {
@@ -4157,7 +4161,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
         /// `x.__class__` is modeled as equivalent to `type(x)` by [`Type::dunder_class`], so
         /// comparing either expression with a class can narrow `x`.
         fn exact_class_narrowing_target<'a, 'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             inference: &ExpressionInference<'db>,
             expr: &'a ast::Expr,
         ) -> Option<&'a ast::Expr> {
@@ -5608,7 +5612,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
 
 // Return true if the given type is a `TypedDict` or a union or intersection that includes at least
 // one `TypedDict` (even if other types are also present), or a type alias to such a type.
-fn is_or_contains_typeddict<'db>(db: &'db Db, ty: Type<'db>) -> bool {
+fn is_or_contains_typeddict<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
     match ty {
         Type::RecursiveVar(_) => {
             unreachable!("semantic operation on an unbound recursive variable")
@@ -5660,7 +5664,7 @@ fn is_or_contains_typeddict<'db>(db: &'db Db, ty: Type<'db>) -> bool {
     }
 }
 
-fn typeddict_declares_key<'db>(db: &'db Db, ty: Type<'db>, key: &str) -> bool {
+fn typeddict_declares_key<'db>(db: &'db dyn Db, ty: Type<'db>, key: &str) -> bool {
     match ty {
         Type::TypedDict(typed_dict) => typed_dict.items(db).contains_key(key),
         Type::Intersection(intersection) => intersection
@@ -5694,7 +5698,11 @@ fn typeddict_declares_key<'db>(db: &'db Db, ty: Type<'db>, key: &str) -> bool {
 ///     if "foo" in u:
 ///         reveal_type(u["foo"])  # object
 /// ```
-fn required_typeddict_key<'db>(db: &'db Db, key: &str, value_ty: Type<'db>) -> TypedDictType<'db> {
+fn required_typeddict_key<'db>(
+    db: &'db dyn Db,
+    key: &str,
+    value_ty: Type<'db>,
+) -> TypedDictType<'db> {
     let field = TypedDictFieldBuilder::new(value_ty)
         .required(true)
         .read_only(true)
@@ -5718,7 +5726,7 @@ fn required_typeddict_key<'db>(db: &'db Db, key: &str, value_ty: Type<'db>) -> T
 /// Non-`TypedDict` union arms therefore receive this `__contains__` protocol instead of the
 /// synthesized `TypedDict` used for `TypedDict` arms.
 fn key_membership_contains_protocol<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     key: &str,
 ) -> Type<'db> {
@@ -5740,7 +5748,7 @@ fn key_membership_contains_protocol<'db>(
 
 /// Visit matching `TypedDict` field types, ignoring other alternatives and missing fields.
 fn visit_matching_typeddict_field_types<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     field_name: &str,
@@ -5786,7 +5794,7 @@ fn visit_matching_typeddict_field_types<'db>(
 /// If the index is out of bounds for any tuple, we should skip narrowing entirely
 /// since a diagnostic will be emitted elsewhere for the out-of-bounds access.
 fn any_tuple_has_out_of_bounds_index<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     union: UnionType<'db>,
     index: i32,
@@ -5800,7 +5808,7 @@ fn any_tuple_has_out_of_bounds_index<'db>(
 pub(crate) trait NarrowingEvaluatorExtension<'db> {
     fn narrow(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         base_type: Type<'db>,
         place: ScopedPlaceId,
@@ -5810,7 +5818,7 @@ pub(crate) trait NarrowingEvaluatorExtension<'db> {
 impl<'db> NarrowingEvaluatorExtension<'db> for NarrowingEvaluator<'_, 'db> {
     fn narrow(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         base_type: Type<'db>,
         place: ScopedPlaceId,

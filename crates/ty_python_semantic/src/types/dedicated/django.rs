@@ -19,7 +19,7 @@ use crate::types::{
 use crate::{Db, ProgramEnvironment};
 
 /// Returns whether `class` is a subclass of Django's `Model`.
-pub(in crate::types) fn is_model<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> bool {
+pub(in crate::types) fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> bool {
     class
         .iter_mro(db, None)
         .skip(1)
@@ -43,13 +43,13 @@ struct Field<'db> {
 
 impl<'db> Field<'db> {
     /// Non-nullable `DateField` subclasses, including `DateTimeField`, support date navigation.
-    fn has_date_navigation_methods(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> bool {
+    fn has_date_navigation_methods(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
         !self.metadata.null && is_field_type(db, env, self.ty, KnownClass::DjangoDateField)
     }
 
     /// Create a field by extracting the metadata from its definition.
     fn from_definition(
-        db: &'db Db,
+        db: &'db dyn Db,
         name: Name,
         ty: Type<'db>,
         definition: Definition<'db>,
@@ -122,7 +122,7 @@ struct FieldMetadata {
 
 /// All fields defined on this Django model (not including base class fields).
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
-fn own_model_fields<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> Box<[Field<'db>]> {
+fn own_model_fields<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> Box<[Field<'db>]> {
     let env = ProgramEnvironment::from_scope(class.body_scope(db));
     let table = place_table(db, class.body_scope(db));
     use_def_map(db, class.body_scope(db))
@@ -164,7 +164,7 @@ struct ModelMetadata {
 }
 
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-fn model_metadata<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> ModelMetadata {
+fn model_metadata<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> ModelMetadata {
     let env = ProgramEnvironment::from_scope(class.body_scope(db));
     // Subclasses do not inherit `abstract = True`, so only inspect this model's own Meta.
     let Some(meta) = own_meta(db, class) else {
@@ -210,7 +210,10 @@ fn model_metadata<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> ModelMeta
     ModelMetadata::default()
 }
 
-fn own_meta<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> Option<StaticClassLiteral<'db>> {
+fn own_meta<'db>(
+    db: &'db dyn Db,
+    class: StaticClassLiteral<'db>,
+) -> Option<StaticClassLiteral<'db>> {
     let meta = class_member(db, class.body_scope(db), "Meta")
         .ignore_possibly_undefined()?
         .as_class_literal()?
@@ -221,7 +224,7 @@ fn own_meta<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> Option<StaticCl
 
 /// List the names that Django generates for a model.
 pub(in crate::types) fn synthesized_member_names<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     receiver: Type<'db>,
 ) -> Vec<Name> {
@@ -270,7 +273,7 @@ pub(in crate::types) fn synthesized_member_names<'db>(
 }
 
 fn is_field_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     kind: KnownClass,
@@ -284,7 +287,7 @@ fn is_field_type<'db>(
 
 /// Provides synthesized attributes and methods for Django models.
 pub(in crate::types) fn synthesized_member<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     class: StaticClassLiteral<'db>,
     specialization: Option<Specialization<'db>>,
@@ -322,7 +325,7 @@ pub(in crate::types) fn synthesized_member<'db>(
 /// Django exposes `Model.pk` as a writable property. Its getter and setter delegate to the
 /// primary key field, which may accept more types than it returns.
 fn primary_key_property<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     instance: Type<'db>,
     field: Type<'db>,
@@ -377,7 +380,7 @@ fn primary_key_property<'db>(
 /// # Book().id does not exist; Book().pk has type str.
 /// ```
 fn primary_key_field<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     class: StaticClassLiteral<'db>,
     specialization: Option<Specialization<'db>>,
@@ -423,7 +426,10 @@ fn primary_key_field<'db>(
 }
 
 /// Find a field constructed with `primary_key=True` in this class body.
-fn own_primary_key<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> Option<&'db Field<'db>> {
+fn own_primary_key<'db>(
+    db: &'db dyn Db,
+    class: StaticClassLiteral<'db>,
+) -> Option<&'db Field<'db>> {
     own_model_fields(db, class)
         .iter()
         .find(|field| field.metadata.primary_key)
@@ -440,7 +446,7 @@ fn own_primary_key<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> Option<&
 ///     author = models.ForeignKey(Author, on_delete=models.CASCADE)
 /// ```
 fn foreign_key_id_member<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     class: StaticClassLiteral<'db>,
     specialization: Option<Specialization<'db>>,
@@ -455,7 +461,7 @@ fn foreign_key_id_member<'db>(
 
 /// Return a relation field's stored ID type, used by both `<field>_id` and `pk`.
 fn foreign_key_id_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     field: &Field<'db>,
     specialization: Option<Specialization<'db>>,
@@ -501,7 +507,7 @@ fn foreign_key_id_type<'db>(
 
 /// Synthesize `get_<field>_display()` for fields with `choices` defined.
 fn display_method<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     class: StaticClassLiteral<'db>,
     specialization: Option<Specialization<'db>>,
@@ -532,7 +538,7 @@ fn display_method<'db>(
 
 /// Synthesize `get_next_by_<field>()` and `get_previous_by_<field>()` for non-nullable date fields.
 fn date_navigation_method<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     class: StaticClassLiteral<'db>,
     specialization: Option<Specialization<'db>>,

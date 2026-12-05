@@ -359,14 +359,14 @@ enum TypedDictFieldOverrideReason<'db> {
     MutableNotRequiredFieldMadeRequired,
     /// A read-only inherited field's new type is not assignable to the base type.
     ReadOnlyTypeNotAssignable {
-        db: &'db Db,
+        db: &'db dyn Db,
         env: ProgramEnvironment<'db>,
         child_ty: Type<'db>,
         base_ty: Type<'db>,
     },
     /// A mutable inherited field's new type is not mutually assignable with the base type.
     MutableTypeIncompatible {
-        db: &'db Db,
+        db: &'db dyn Db,
         env: ProgramEnvironment<'db>,
         child_ty: Type<'db>,
         base_ty: Type<'db>,
@@ -402,8 +402,8 @@ impl std::fmt::Display for TypedDictFieldOverrideReason<'_> {
             } => write!(
                 f,
                 "Inherited read-only field type `{}` is not assignable from `{}`",
-                base_ty.display(db, env),
-                child_ty.display(db, env),
+                base_ty.display(*db, env),
+                child_ty.display(*db, env),
             ),
             Self::MutableTypeIncompatible {
                 db,
@@ -413,8 +413,8 @@ impl std::fmt::Display for TypedDictFieldOverrideReason<'_> {
             } => write!(
                 f,
                 "Inherited mutable field type `{}` is incompatible with `{}`",
-                base_ty.display(db, env),
-                child_ty.display(db, env),
+                base_ty.display(*db, env),
+                child_ty.display(*db, env),
             ),
         }
     }
@@ -422,7 +422,7 @@ impl std::fmt::Display for TypedDictFieldOverrideReason<'_> {
 
 impl<'db> TypedDictFieldOverrideReason<'db> {
     fn from_fields(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         child_field: &TypedDictField<'db>,
         base_field: &TypedDictField<'db>,
@@ -530,7 +530,7 @@ fn report_typed_dict_field_override<'db>(
 }
 
 fn add_definition_subdiagnostic<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     diagnostic: &mut Diagnostic,
     definition: Option<Definition<'db>>,
     message: impl std::fmt::Display,

@@ -66,28 +66,28 @@ pub struct ProgramFile<'db> {
 impl get_size2::GetSize for ProgramFile<'_> {}
 
 impl<'db> ProgramFile<'db> {
-    pub fn new(db: &'db Db, file: File, program: Program<'db>) -> Self {
+    pub fn new(db: &'db dyn Db, file: File, program: Program<'db>) -> Self {
         let python_file = PythonFile::new(db, file, program.python_version(db));
         Self::new_internal(db, python_file, program)
     }
 
     /// Returns the physical file represented by this program file.
-    pub fn file(self, db: &'db Db) -> File {
+    pub fn file(self, db: &'db dyn Db) -> File {
         self.python_file(db).file(db)
     }
 
     /// Returns the module-resolution environment for this program file.
-    pub fn resolver_environment(self, db: &'db Db) -> ResolverEnvironment<'db> {
+    pub fn resolver_environment(self, db: &'db dyn Db) -> ResolverEnvironment<'db> {
         self.program(db).resolver_environment(db)
     }
 
     /// Returns the resolver key for this file.
-    pub fn resolver_file(self, db: &'db Db) -> ResolverFile<'db> {
+    pub fn resolver_file(self, db: &'db dyn Db) -> ResolverFile<'db> {
         ResolverFile::new(db, self.file(db), self.resolver_environment(db))
     }
 
     /// Returns the Python version associated with this file's program.
-    pub fn python_version(self, db: &'db Db) -> PythonVersion {
+    pub fn python_version(self, db: &'db dyn Db) -> PythonVersion {
         self.program(db).python_version(db)
     }
 }

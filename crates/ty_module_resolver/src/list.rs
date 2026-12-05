@@ -5,7 +5,7 @@ use crate::resolve;
 
 /// List all available modules, including all sub-modules, sorted in lexicographic order.
 pub fn all_modules<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     resolver_environment: ResolverEnvironment<'db>,
 ) -> Vec<Module<'db>> {
     resolve::list_all_modules(db, resolver_environment).to_vec()
@@ -13,7 +13,7 @@ pub fn all_modules<'db>(
 
 /// List all available top-level modules.
 pub fn list_modules<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     resolver_environment: ResolverEnvironment<'db>,
 ) -> &'db [Module<'db>] {
     &resolve::list_root_modules(db, resolver_environment).modules
@@ -26,6 +26,7 @@ mod tests {
         reason = "These are tests, so it's fine to do I/O by-passing System."
     )]
 
+    use ruff_db::Db as _;
     use ruff_db::files::{File, FileRootKind};
     use ruff_db::system::{DbWithTestSystem, DbWithWritableSystem, SystemPath, SystemPathBuf};
     use ruff_db::testing::{assert_function_query_was_not_run, assert_function_query_was_run};

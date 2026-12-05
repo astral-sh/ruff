@@ -8,7 +8,7 @@ use ty_python_semantic::SemanticModel;
 /// Find all document highlights for a symbol at the given position.
 /// Document highlights are limited to the current file only.
 pub fn document_highlights(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<Vec<ReferenceTarget>> {

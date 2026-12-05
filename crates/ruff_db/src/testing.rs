@@ -9,15 +9,14 @@ pub fn assert_function_query_was_not_run<Db, Q, QDb, I, R>(
     input: I,
     events: &[salsa::Event],
 ) where
-    Db: salsa::InheritsDb,
+    Db: salsa::Database,
     Q: Fn(QDb, I) -> R,
     I: salsa::plumbing::AsId + std::fmt::Debug + Copy,
 {
     let id = input.as_id();
-    let (query_name, will_execute_event) =
-        find_will_execute_event(db.parent(), query, input, events);
+    let (query_name, will_execute_event) = find_will_execute_event(db, query, input, events);
 
-    db.parent().attach(|_| {
+    db.attach(|_| {
         if let Some(will_execute_event) = will_execute_event {
             panic!(
                 "Expected query {query_name}({id:?}) not to have run but it did: \
@@ -32,16 +31,16 @@ pub fn assert_const_function_query_was_not_run<Db, Q, QDb, R>(
     query: Q,
     events: &[salsa::Event],
 ) where
-    Db: salsa::InheritsDb,
+    Db: salsa::Database,
     Q: Fn(QDb) -> R,
 {
     // Salsa now interns singleton ingredients. But we know that it is a singleton, so we can just search for
     // any event of that ingredient.
     let query_name = query_name(&query);
 
-    let event = find_will_execute_event_by_name(db.parent(), query_name, None, events);
+    let event = find_will_execute_event_by_name(db, query_name, None, events);
 
-    db.parent().attach(|_| {
+    db.attach(|_| {
         if let Some(will_execute_event) = event {
             panic!(
                 "Expected query {query_name}() not to have run but it did: \
@@ -57,12 +56,11 @@ pub fn assert_function_query_was_not_run_by_name<Db>(
     input: Option<salsa::Id>,
     events: &[salsa::Event],
 ) where
-    Db: salsa::InheritsDb,
+    Db: salsa::Database,
 {
-    let will_execute_event =
-        find_will_execute_event_by_name(db.parent(), query_name, input, events);
+    let will_execute_event = find_will_execute_event_by_name(db, query_name, input, events);
 
-    db.parent().attach(|_| {
+    db.attach(|_| {
         if let Some(will_execute_event) = will_execute_event {
             match input {
                 Some(input) => {
@@ -91,15 +89,14 @@ pub fn assert_function_query_was_run<Db, Q, QDb, I, R>(
     input: I,
     events: &[salsa::Event],
 ) where
-    Db: salsa::InheritsDb,
+    Db: salsa::Database,
     Q: Fn(QDb, I) -> R,
     I: salsa::plumbing::AsId + std::fmt::Debug + Copy,
 {
     let id = input.as_id();
-    let (query_name, will_execute_event) =
-        find_will_execute_event(db.parent(), query, input, events);
+    let (query_name, will_execute_event) = find_will_execute_event(db, query, input, events);
 
-    db.parent().attach(|_| {
+    db.attach(|_| {
         assert!(
             will_execute_event.is_some(),
             "Expected query {query_name}({id:?}) to have run but it did not:\n{events:#?}"
@@ -108,7 +105,7 @@ pub fn assert_function_query_was_run<Db, Q, QDb, I, R>(
 }
 
 pub fn find_will_execute_event<'a, Q, I>(
-    db: &salsa::Storage,
+    db: &dyn salsa::Database,
     query: Q,
     input: I,
     events: &'a [salsa::Event],
@@ -124,7 +121,7 @@ where
 }
 
 pub fn find_will_execute_event_by_name<'a>(
-    db: &salsa::Storage,
+    db: &dyn salsa::Database,
     query_name: &str,
     input: Option<salsa::Id>,
     events: &'a [salsa::Event],
@@ -241,7 +238,7 @@ fn query_was_not_run() {
     }
 
     #[salsa::tracked(returns(copy))]
-    fn len(db: &salsa::Storage, input: Input) -> usize {
+    fn len(db: &dyn salsa::Database, input: Input) -> usize {
         input.text(db).len()
     }
 
@@ -277,7 +274,7 @@ fn query_was_not_run_fails_if_query_was_run() {
     }
 
     #[salsa::tracked(returns(copy))]
-    fn len(db: &salsa::Storage, input: Input) -> usize {
+    fn len(db: &dyn salsa::Database, input: Input) -> usize {
         input.text(db).len()
     }
 
@@ -310,7 +307,7 @@ fn const_query_was_not_run_fails_if_query_was_run() {
     }
 
     #[salsa::tracked(returns(copy))]
-    fn len(db: &salsa::Storage) -> usize {
+    fn len(db: &dyn salsa::Database) -> usize {
         db.report_untracked_read();
         5
     }
@@ -342,7 +339,7 @@ fn query_was_run_fails_if_query_was_not_run() {
     }
 
     #[salsa::tracked(returns(copy))]
-    fn len(db: &salsa::Storage, input: Input) -> usize {
+    fn len(db: &dyn salsa::Database, input: Input) -> usize {
         input.text(db).len()
     }
 

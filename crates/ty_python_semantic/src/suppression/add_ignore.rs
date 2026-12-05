@@ -32,7 +32,7 @@ use crate::suppression::{
 /// most one end-of-line suppression at each destination. Every returned [`SuppressFix`] records
 /// how many diagnostics its edit accounts for.
 pub(crate) fn suppress_all(
-    db: &Db,
+    db: &dyn Db,
     file: PythonFile<'_>,
     ids_with_range: &[(LintName, TextRange)],
 ) -> Vec<SuppressFix> {
@@ -166,7 +166,7 @@ pub(crate) struct SuppressFix {
 }
 
 /// Creates a fix to suppress a single lint.
-pub fn suppress_single(db: &Db, file: PythonFile<'_>, id: LintId, range: TextRange) -> Fix {
+pub fn suppress_single(db: &dyn Db, file: PythonFile<'_>, id: LintId, range: TextRange) -> Fix {
     let suppression_range = suppression_range(db, file, range);
 
     let suppressions = suppressions(db, file);
@@ -193,7 +193,7 @@ pub fn suppress_single(db: &Db, file: PythonFile<'_>, id: LintId, range: TextRan
 /// * If `range` is within a single-line interpolated expression, then the start and end are extended to the start and end of the enclosing interpolated string.
 /// * If there's a line continuation, then the suppression range is extended to include the following line too.
 /// * If there's a multiline string, then the suppression range is extended to cover the starting and ending line of the multiline string.
-fn suppression_range(db: &Db, file: PythonFile<'_>, range: TextRange) -> TextRange {
+fn suppression_range(db: &dyn Db, file: PythonFile<'_>, range: TextRange) -> TextRange {
     // Always insert a new suppression at the end of the range to avoid having to deal with multiline strings
     // etc. Also make sure to not pass a sub-token range to `Tokens::after`.
     let parsed = parsed_module(db, file).load(db);

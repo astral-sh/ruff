@@ -19,7 +19,7 @@ use ty_python_semantic::types::{KnownInstanceType, SpecialFormType, Type, TypeVa
 use ty_python_semantic::{SemanticModel, TypeQualifiers};
 
 pub fn hover<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     file: ProgramFile<'db>,
     offset: TextSize,
 ) -> Option<RangedValue<Hover<'db>>> {
@@ -250,7 +250,7 @@ fn annotation_operator(
 }
 
 fn keyword_argument_hover_contents<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     model: &SemanticModel<'db>,
     goto_target: &GotoTarget<'_>,
 ) -> Option<Vec<HoverContent<'db>>> {
@@ -333,7 +333,7 @@ pub struct Hover<'db> {
 
 impl<'db> Hover<'db> {
     /// Renders the hover to a string using the specified markup kind.
-    pub const fn display<'a>(&'a self, db: &'db Db, kind: MarkupKind) -> impl Display {
+    pub const fn display<'a>(&'a self, db: &'db dyn Db, kind: MarkupKind) -> impl Display {
         std::fmt::from_fn(move |f| {
             let mut first = true;
             let env = ProgramEnvironment::from_file(self.program_file);
@@ -403,7 +403,7 @@ pub enum HoverContent<'db> {
 impl<'db> HoverContent<'db> {
     fn display<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         kind: MarkupKind,
     ) -> DisplayHoverContent<'a, 'db> {
@@ -417,7 +417,7 @@ impl<'db> HoverContent<'db> {
 }
 
 pub(crate) struct DisplayHoverContent<'a, 'db> {
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
     content: &'a HoverContent<'db>,
     kind: MarkupKind,

@@ -7,7 +7,7 @@ use ruff_db::system::{OsSystem, System, SystemPath, TestSystem};
 use ruff_ranged_value::RangedValue;
 use ty_project::metadata::options::{Options, ProjectManagerOptions, ScriptProjectManager};
 use ty_project::{
-    ProjectDatabase, ProjectMetadata, ScriptEnvironmentAvailability, uv_test_env_vars,
+    Db, ProjectDatabase, ProjectMetadata, ScriptEnvironmentAvailability, uv_test_env_vars,
 };
 use ty_static::EnvVars;
 

@@ -1,6 +1,4 @@
 use ruff_db::files::File;
-use rustc_hash::FxHashSet;
-use salsa::Setter;
 use ty_module_resolver::Db as ModuleResolverDb;
 
 #[cfg(any(test, feature = "testing"))]
@@ -8,116 +6,62 @@ use crate::program::{Program, ProgramSettings};
 
 /// Database giving access to semantic information about a Python program.
 #[salsa::db]
-#[derive(Clone)]
-pub struct Db {
-    source: ModuleResolverDb,
-    should_check_file: fn(&Db, File) -> bool,
-    open_files: OpenFiles,
-}
-
-#[salsa::input(heap_size=ruff_memory_usage::heap_size)]
-struct OpenFiles {
-    #[returns(ref)]
-    files: FxHashSet<File>,
-}
-
-impl Db {
-    pub fn new(source: ModuleResolverDb, should_check_file: fn(&Db, File) -> bool) -> Self {
-        let open_files = OpenFiles::new(&source, FxHashSet::default());
-        Self {
-            source,
-            should_check_file,
-            open_files,
-        }
-    }
-
-    pub fn open_files(&self) -> &FxHashSet<File> {
-        self.open_files.files(self)
-    }
-
-    pub fn replace_open_files(&mut self, files: FxHashSet<File>) -> FxHashSet<File> {
-        self.open_files.set_files(self).to(files)
-    }
-
-    pub fn freeze_open_files(&mut self) {
-        self.open_files
-            .set_files(self)
-            .with_durability(salsa::Durability::NEVER_CHANGE)
-            .to(FxHashSet::default());
-    }
-
-    pub fn is_open_file(&self, file: File) -> bool {
-        // Backdate files whose open state didn't change.
-        #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-        fn is_open_file(db: &Db, file: File) -> bool {
-            db.open_files().contains(&file)
-        }
-        is_open_file(self, file)
-    }
-
+pub trait Db: ModuleResolverDb {
     /// Whether indexing and type inference should collect diagnostics for this file.
-    pub fn should_check_file(&self, file: File) -> bool {
-        (self.should_check_file)(self, file)
-    }
-
-    pub fn forget_storage_on_exit(self) {
-        self.source.forget_storage_on_exit();
-    }
+    /// An editor can collect diagnostics for closed files and report them when opened.
+    fn should_check_file(&self, file: File) -> bool;
 }
 
 #[cfg(any(test, feature = "testing"))]
-#[salsa::input(singleton, heap_size=ruff_memory_usage::heap_size)]
-struct TestProgram {
-    #[returns(ref)]
-    pub settings: ProgramSettings,
-}
+#[salsa::db]
+pub trait TestProgramDb: Db {
+    fn program_settings(&self) -> &ProgramSettings;
 
-#[cfg(any(test, feature = "testing"))]
-impl Db {
-    pub fn for_tests(source: ModuleResolverDb, settings: ProgramSettings) -> Self {
-        TestProgram::new(&source, settings);
-        Self::new(source, |db, file| !file.path(db).is_vendored_path())
-    }
-
-    pub fn set_program_settings(&mut self, settings: ProgramSettings) {
-        TestProgram::get(self).set_settings(self).to(settings);
-    }
-
-    pub fn program_settings(&self) -> &ProgramSettings {
-        TestProgram::get(self).settings(self)
-    }
-
-    pub fn program(&self) -> Program<'_> {
+    // Salsa-cached because interning a program requires hashing all search paths.
+    fn program(&self) -> Program<'_>
+    where
+        Self: Sized,
+    {
         #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-        fn program_inner(db: &Db) -> Program<'_> {
+        fn program_inner(db: &dyn TestProgramDb) -> Program<'_> {
             Program::from_settings(db, db.program_settings())
         }
+
         program_inner(self)
     }
 }
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
     use anyhow::Context;
 
+    use ruff_db::Db as SourceDb;
+    use ruff_db::files::{File, Files};
     use ruff_db::system::{
-        DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf, TestSystem,
+        DbWithTestSystem, DbWithWritableSystem as _, System, SystemPath, SystemPathBuf, TestSystem,
     };
-
+    use ruff_db::vendored::VendoredFileSystem;
     use ruff_python_ast::PythonVersion;
-    use ty_module_resolver::{FallibleStrategy, SearchPathSettings};
+    use ty_module_resolver::{Db as ModuleResolverDb, FallibleStrategy, SearchPathSettings};
     use ty_site_packages::{PythonVersionSource, PythonVersionWithSource};
 
     use crate::platform::PythonPlatform;
     use crate::program::ProgramSettings;
+
+    use super::{Db, TestProgramDb};
 
     type Events = Arc<Mutex<Vec<salsa::Event>>>;
 
     #[salsa::db]
     #[derive(Clone)]
     pub(crate) struct TestDb {
-        base: crate::Db,
+        storage: salsa::Storage,
+        files: Files,
+        system: TestSystem,
+        vendored: VendoredFileSystem,
+        program_settings: ProgramSettings,
     }
 
     impl TestDb {
@@ -126,25 +70,65 @@ pub(crate) mod tests {
             let vendored = ty_vendored::file_system().clone();
             let program_settings = ProgramSettings::empty(&vendored);
             Self {
-                base: crate::Db::for_tests(
-                    ruff_db::Db::new(
-                        salsa::Storage::new(Some(Box::new({
-                            move |event| {
-                                tracing::trace!("event: {event:?}");
-                                let mut events = events.lock().unwrap();
-                                events.push(event);
-                            }
-                        }))),
-                        TestSystem::default(),
-                        vendored,
-                    ),
-                    program_settings,
-                ),
+                storage: salsa::Storage::new(Some(Box::new({
+                    move |event| {
+                        tracing::trace!("event: {event:?}");
+                        let mut events = events.lock().unwrap();
+                        events.push(event);
+                    }
+                }))),
+                system: TestSystem::default(),
+                vendored,
+                files: Files::default(),
+                program_settings,
             }
         }
     }
 
-    impl DbWithTestSystem for TestDb {}
+    impl DbWithTestSystem for TestDb {
+        fn test_system(&self) -> &TestSystem {
+            &self.system
+        }
+
+        fn test_system_mut(&mut self) -> &mut TestSystem {
+            &mut self.system
+        }
+    }
+
+    #[salsa::db]
+    impl SourceDb for TestDb {
+        fn vendored(&self) -> &VendoredFileSystem {
+            &self.vendored
+        }
+
+        fn system(&self) -> &dyn System {
+            &self.system
+        }
+
+        fn files(&self) -> &Files {
+            &self.files
+        }
+    }
+
+    #[salsa::db]
+    impl Db for TestDb {
+        fn should_check_file(&self, file: File) -> bool {
+            !file.path(self).is_vendored_path()
+        }
+    }
+
+    #[salsa::db]
+    impl ModuleResolverDb for TestDb {}
+
+    #[salsa::db]
+    impl TestProgramDb for TestDb {
+        fn program_settings(&self) -> &ProgramSettings {
+            &self.program_settings
+        }
+    }
+
+    #[salsa::db]
+    impl salsa::Database for TestDb {}
 
     pub(crate) struct TestDbBuilder<'a> {
         /// Target Python version
@@ -194,7 +178,7 @@ pub(crate) mod tests {
                     .context("Invalid search path settings")?,
             };
             program_settings.search_paths.try_register_static_roots(&db);
-            db.set_program_settings(program_settings);
+            db.program_settings = program_settings;
 
             Ok(db)
         }

@@ -20,7 +20,7 @@ pub struct QuickFix {
 }
 
 pub fn code_actions(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     diagnostic_range: TextRange,
     diagnostic_id: &str,
@@ -50,7 +50,7 @@ pub fn code_actions(
 }
 
 fn unresolved_fixes(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     diagnostic_range: TextRange,
 ) -> Option<impl Iterator<Item = QuickFix>> {

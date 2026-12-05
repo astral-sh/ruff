@@ -1,13 +1,19 @@
-pub use ruff_db::Db;
+use ruff_db::Db as SourceDb;
+
+#[salsa::db]
+pub trait Db: SourceDb {}
 
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
+    use ruff_db::Db as SourceDb;
+    use ruff_db::files::Files;
     use ruff_db::system::{DbWithTestSystem, TestSystem};
-
+    use ruff_db::vendored::VendoredFileSystem;
     use ruff_python_ast::PythonVersion;
 
+    use super::Db;
     use crate::{ResolverEnvironment, resolve::SearchPaths};
 
     type Events = Arc<Mutex<Vec<salsa::Event>>>;
@@ -15,7 +21,10 @@ pub(crate) mod tests {
     #[salsa::db]
     #[derive(Clone)]
     pub(crate) struct TestDb {
-        base: ruff_db::Db,
+        storage: salsa::Storage,
+        files: Files,
+        system: TestSystem,
+        vendored: VendoredFileSystem,
         search_paths: Arc<SearchPaths>,
         python_version: PythonVersion,
         events: Events,
@@ -25,18 +34,17 @@ pub(crate) mod tests {
         pub(crate) fn new() -> Self {
             let events = Events::default();
             Self {
-                base: ruff_db::Db::new(
-                    salsa::Storage::new(Some(Box::new({
-                        let events = events.clone();
-                        move |event| {
-                            tracing::trace!("event: {event:?}");
-                            let mut events = events.lock().unwrap();
-                            events.push(event);
-                        }
-                    }))),
-                    TestSystem::default(),
-                    ty_vendored::file_system().clone(),
-                ),
+                storage: salsa::Storage::new(Some(Box::new({
+                    let events = events.clone();
+                    move |event| {
+                        tracing::trace!("event: {event:?}");
+                        let mut events = events.lock().unwrap();
+                        events.push(event);
+                    }
+                }))),
+                system: TestSystem::default(),
+                vendored: ty_vendored::file_system().clone(),
+                files: Files::default(),
                 search_paths: Arc::new(SearchPaths::empty(ty_vendored::file_system())),
                 python_version: PythonVersion::default(),
                 events,
@@ -78,5 +86,34 @@ pub(crate) mod tests {
         }
     }
 
-    impl DbWithTestSystem for TestDb {}
+    impl DbWithTestSystem for TestDb {
+        fn test_system(&self) -> &TestSystem {
+            &self.system
+        }
+
+        fn test_system_mut(&mut self) -> &mut TestSystem {
+            &mut self.system
+        }
+    }
+
+    #[salsa::db]
+    impl SourceDb for TestDb {
+        fn vendored(&self) -> &VendoredFileSystem {
+            &self.vendored
+        }
+
+        fn system(&self) -> &dyn ruff_db::system::System {
+            &self.system
+        }
+
+        fn files(&self) -> &Files {
+            &self.files
+        }
+    }
+
+    #[salsa::db]
+    impl Db for TestDb {}
+
+    #[salsa::db]
+    impl salsa::Database for TestDb {}
 }

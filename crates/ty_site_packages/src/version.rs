@@ -65,7 +65,7 @@ impl PythonVersionFileSource {
     ///
     /// Useful for subdiagnostics when informing the user
     /// what the inferred Python version of their project is.
-    pub fn span(&self, db: &Db) -> Option<Span> {
+    pub fn span(&self, db: &dyn Db) -> Option<Span> {
         let file = system_path_to_file(db, &*self.path).ok()?;
         Some(Span::from(file).with_optional_range(self.range))
     }

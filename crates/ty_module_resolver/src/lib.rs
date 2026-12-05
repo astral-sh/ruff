@@ -42,7 +42,7 @@ mod testing;
 
 /// Returns an iterator over all search paths pointing to a system path
 pub fn system_module_search_paths<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     resolver_environment: ResolverEnvironment<'db>,
 ) -> SystemModuleSearchPathsIter<'db> {
     SystemModuleSearchPathsIter {

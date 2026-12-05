@@ -41,7 +41,7 @@ impl HintKind {
     }
 }
 
-pub fn hints(db: &Db, file: File) -> Vec<Hint> {
+pub fn hints(db: &dyn Db, file: File) -> Vec<Hint> {
     if !ty_project::should_check_semantics(db, file) {
         return Vec::new();
     }

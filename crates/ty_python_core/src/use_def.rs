@@ -1395,7 +1395,7 @@ impl<'db> UseDefMap<'db> {
 
     pub fn applicable_constraints(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         constraint_key: ConstraintKey,
         enclosing_scope: FileScopeId,
         expr: PlaceExprRef,

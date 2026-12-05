@@ -57,19 +57,19 @@ pub struct StatementInner<'db> {
 impl get_size2::GetSize for StatementInner<'_> {}
 
 impl<'db> StatementInner<'db> {
-    pub fn file(self, db: &'db Db) -> File {
+    pub fn file(self, db: &'db dyn Db) -> File {
         self.program_file(db).file(db)
     }
 
-    pub fn python_file(self, db: &'db Db) -> PythonFile<'db> {
+    pub fn python_file(self, db: &'db dyn Db) -> PythonFile<'db> {
         self.program_file(db).python_file(db)
     }
 
-    pub fn scope(self, db: &'db Db) -> ScopeId<'db> {
+    pub fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
         self.file_scope(db).to_scope_id(db, self.program_file(db))
     }
 
-    pub fn program(self, db: &'db Db) -> Program<'db> {
+    pub fn program(self, db: &'db dyn Db) -> Program<'db> {
         self.scope(db).program(db)
     }
 }

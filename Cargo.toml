@@ -195,7 +195,7 @@ regex-syntax = { version = "0.8.8", default-features = false }
 rustc-hash = { version = "2.0.0", default-features = false, features = ["std"] }
 rustc-stable-hash = { version = "0.1.2", default-features = false }
 # When updating salsa, make sure to also update the version in `fuzz/Cargo.toml`
-salsa = { git = "https://github.com/salsa-rs/salsa", rev = "9ff2b2f288db6b520fe54bbf749bcbcd906f4b1a", default-features = false, features = [
+salsa = { git = "https://github.com/MichaReiser/salsa", rev = "c24c8ebab1e5356507e9d899698468d253909b8a", default-features = false, features = [
     "compact_str",
     "macros",
     "salsa_unstable",

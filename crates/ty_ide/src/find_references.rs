@@ -12,7 +12,7 @@ use ty_python_semantic::{FixtureNameSource, SemanticModel, fixture_exposures_for
 /// Find all references to a symbol at the given position.
 /// Search for references across all files in the project.
 pub fn find_references(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
     include_declaration: bool,

@@ -6,6 +6,8 @@ use ruff_ranged_value::{RangedValue, ValueSource};
 use ty_combine::Combine;
 use ty_static::EnvVars;
 
+use crate::Db;
+
 pub(crate) use command::{MetadataTarget, Uv};
 pub use environments::{ScriptEnvironmentAvailability, UvEnvironments, UvSyncChanges, UvWorkspace};
 pub(crate) use environments::{ScriptEnvironmentCacheKey, script_environment};
@@ -66,7 +68,7 @@ impl Combine for UseUv {
 
 /// Explain why ty tried to run uv, using the setting's current source and range.
 pub(crate) fn add_uv_setting_info<T>(
-    db: &ty_python_semantic::Db,
+    db: &dyn Db,
     diagnostic: &mut Diagnostic,
     setting: &RangedValue<T>,
     option: &str,

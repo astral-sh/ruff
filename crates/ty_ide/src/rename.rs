@@ -8,7 +8,7 @@ use ty_python_semantic::SemanticModel;
 
 /// Returns the range of the symbol if it can be renamed, None if not.
 pub fn can_rename(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<ruff_text_size::TextRange> {
@@ -55,7 +55,7 @@ pub fn can_rename(
 /// Perform a rename operation on the symbol at the given position.
 /// Returns all locations that need to be updated with the new name.
 pub fn rename(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
     new_name: &str,
@@ -90,7 +90,7 @@ pub fn rename(
 }
 
 /// Helper function to check if a file is included in the project.
-fn is_file_in_project(db: &Db, file: File) -> bool {
+fn is_file_in_project(db: &dyn Db, file: File) -> bool {
     file.path(db).is_system_virtual_path() || db.project().files(db).contains(file)
 }
 
@@ -105,11 +105,13 @@ mod tests {
 
     impl CursorTest {
         fn prepare_rename(&self) -> String {
-            let Some(range) = can_rename(
-                &self.db,
-                self.program_file(self.cursor.file),
-                self.cursor.offset,
-            ) else {
+            let Some(range) = salsa::attach(&self.db, || {
+                can_rename(
+                    &self.db,
+                    self.program_file(self.cursor.file),
+                    self.cursor.offset,
+                )
+            }) else {
                 return "Cannot rename".to_string();
             };
 
@@ -117,20 +119,20 @@ mod tests {
         }
 
         fn rename(&self, new_name: &str) -> String {
-            let Some(_) = can_rename(
-                &self.db,
-                self.program_file(self.cursor.file),
-                self.cursor.offset,
-            ) else {
-                return "Cannot rename".to_string();
-            };
+            let rename_results = salsa::attach(&self.db, || {
+                can_rename(
+                    &self.db,
+                    self.program_file(self.cursor.file),
+                    self.cursor.offset,
+                )?;
 
-            let rename_results = rename(
-                &self.db,
-                self.program_file(self.cursor.file),
-                self.cursor.offset,
-                new_name,
-            );
+                rename(
+                    &self.db,
+                    self.program_file(self.cursor.file),
+                    self.cursor.offset,
+                    new_name,
+                )
+            });
 
             let Some(rename_results) = rename_results else {
                 return "Cannot rename".to_string();

@@ -11,15 +11,14 @@ use ruff_text_size::{Ranged, TextRange};
 use serde::Deserialize;
 use ty_combine::Combine;
 use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, UseDefaultStrategy};
-use ty_python_semantic::Db as SemanticDb;
 use ty_python_semantic::PythonVersionWithSource;
 use ty_python_semantic::dependency::DependencyMetadata;
 
-use crate::ProjectMetadata;
 use crate::metadata::options::{AnalysisOptionsContext, Options, OptionsContext};
 use crate::metadata::pyproject::Tool;
 use crate::metadata::value::RelativePathBuf;
 use crate::uv::{DependencyMetadataError, UvMetadata, add_uv_setting_info, script_environment};
+use crate::{Db, ProjectMetadata};
 
 /// A standalone PEP 723 script and its resolved settings.
 #[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
@@ -54,7 +53,7 @@ pub(crate) struct Script<'db> {
 #[salsa::tracked]
 impl<'db> Script<'db> {
     /// Returns the script for `file` without creating a second Salsa memo for ordinary files.
-    pub(crate) fn for_file(db: &'db SemanticDb, file: File) -> Option<Self> {
+    pub(crate) fn for_file(db: &'db dyn Db, file: File) -> Option<Self> {
         // Most files are not scripts. Check the existing tag query first so ordinary files
         // do not also allocate a tracked `script` memo just to cache another `None`.
         script_tag(db, file)?;
@@ -66,7 +65,7 @@ impl<'db> Script<'db> {
     #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
     pub(crate) fn dependency_metadata(
         self,
-        db: &'db SemanticDb,
+        db: &'db dyn Db,
     ) -> Result<Option<Box<DependencyMetadata>>, DependencyMetadataError> {
         if !self.has_valid_settings(db) {
             return Ok(None);
@@ -87,7 +86,7 @@ impl get_size2::GetSize for Script<'_> {}
 
 /// Resolve the `Script` for `file` if it has a PEP 723 metadata block or `None` otherwise.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-pub(crate) fn script(db: &SemanticDb, file: File) -> Option<Script<'_>> {
+pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
     // Ordinary files must not depend on project membership.
     let tag = script_tag(db, file)?;
     if !crate::is_project_file(db, file) {
@@ -108,7 +107,7 @@ pub(crate) fn script(db: &SemanticDb, file: File) -> Option<Script<'_>> {
 
     let environment = script_environment(db, file);
 
-    let project_metadata = crate::Project::get(db).metadata(db);
+    let project_metadata = db.project().metadata(db);
     let (mut options, root) = if let Some(inline_options) = inline_script_options(db, file) {
         // A script with it's own `tool.ty` table uses its own inline settings over the project settings.
         // Merge and validate the settings (`file_settings` can't report diagnostics).
@@ -218,8 +217,8 @@ pub(crate) fn script(db: &SemanticDb, file: File) -> Option<Script<'_>> {
 /// when they don't trust the configuration. A script with its own `[tool.ty]` table uses
 /// that table for `project-manager.script`. Otherwise, it inherits the project settings,
 /// including user configuration.
-pub(crate) fn use_uv_for_script(db: &SemanticDb, file: File) -> bool {
-    let project = crate::Project::get(db).metadata(db);
+pub(crate) fn use_uv_for_script(db: &dyn Db, file: File) -> bool {
+    let project = db.project().metadata(db);
     if let Some(enabled) = project.script_uv_override() {
         return enabled;
     }
@@ -235,16 +234,12 @@ pub(crate) fn use_uv_for_script(db: &SemanticDb, file: File) -> bool {
 ///
 /// Callers can read these unmerged options before indexing the project.
 /// User configuration, LSP, CLI etc. have not been applied.
-pub(crate) fn inline_script_options(db: &SemanticDb, file: File) -> Option<&Options> {
+pub(crate) fn inline_script_options(db: &dyn Db, file: File) -> Option<&Options> {
     // Check the tag first so ordinary files skip the project lookup and avoid caching
     // a second `None` in `script_metadata`.
     script_tag(db, file)?;
 
-    if crate::Project::get(db)
-        .metadata(db)
-        .config_file_override()
-        .is_some()
-    {
+    if db.project().metadata(db).config_file_override().is_some() {
         return None;
     }
     let script = script_metadata(db, file)?.as_ref().ok()?;
@@ -255,7 +250,7 @@ pub(crate) fn inline_script_options(db: &SemanticDb, file: File) -> Option<&Opti
 ///
 /// Most files have no script tag. Boxing keeps the cached result compact when it is `None`.
 #[salsa::tracked(returns(as_deref))]
-pub fn script_tag(db: &SourceDb, file: File) -> Option<Box<ScriptTag>> {
+pub fn script_tag(db: &dyn SourceDb, file: File) -> Option<Box<ScriptTag>> {
     let path = file.path(db);
     if path.is_vendored_path() {
         return None;
@@ -273,7 +268,7 @@ pub fn script_tag(db: &SourceDb, file: File) -> Option<Box<ScriptTag>> {
 /// Parses a script's inline metadata. Edits that move an option must invalidate its diagnostic
 /// spans even when the option's value compares equal.
 #[salsa::tracked(returns(as_deref), no_eq, heap_size=ruff_memory_usage::heap_size)]
-fn script_metadata(db: &SemanticDb, file: File) -> Option<Box<Result<ScriptMetadata, Diagnostic>>> {
+fn script_metadata(db: &dyn Db, file: File) -> Option<Box<Result<ScriptMetadata, Diagnostic>>> {
     let tag = script_tag(db, file)?;
 
     let result = {
@@ -321,7 +316,7 @@ fn merge_script_options(project_metadata: &ProjectMetadata, base_options: &Optio
 }
 
 fn resolve_script_program_settings(
-    db: &SemanticDb,
+    db: &dyn Db,
     options: &Options,
     context: OptionsContext<'_>,
     project_name: &str,
@@ -440,9 +435,10 @@ mod tests {
     use ruff_db::source::source_text;
     use ruff_db::system::{DbWithWritableSystem as _, SystemPath, SystemPathBuf};
     use ruff_db::testing::{assert_function_query_was_not_run, assert_function_query_was_run};
+    use ty_python_semantic::Db as _;
 
-    use crate::ProjectMetadata;
     use crate::db::testing::TestDb;
+    use crate::{Db as _, ProjectMetadata};
 
     use super::{Script, script};
 

@@ -26,7 +26,7 @@ pub(crate) struct OperatorResult<'db> {
 
 impl<'db> OperatorResult<'db> {
     pub(super) fn from_bindings(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         bindings: &Bindings<'db>,
     ) -> Self {
@@ -56,7 +56,11 @@ enum ReflectedMethodPriority {
 ///
 /// This is intentionally conservative: a false negative only widens a binary operation's result,
 /// while a false positive could discard a valid normal-method result.
-fn has_exact_runtime_class<'db>(db: &'db Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> bool {
+fn has_exact_runtime_class<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+) -> bool {
     match ty {
         Type::ClassLiteral(_) | Type::LiteralValue(_) => true,
         Type::NominalInstance(instance) => instance.class(db, env).is_final(db),
@@ -70,7 +74,7 @@ fn has_exact_runtime_class<'db>(db: &'db Db, env: &ProgramEnvironment<'db>, ty: 
 /// Instances dispatch through their nominal class, while class objects dispatch through their
 /// metaclass.
 fn operator_dispatch_class<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<ClassType<'db>> {
@@ -95,7 +99,7 @@ fn operator_dispatch_class<'db>(
 /// left + right
 /// ```
 fn reflected_method_priority<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     left_ty: Type<'db>,
     right_ty: Type<'db>,
@@ -150,7 +154,7 @@ impl<'db> Type<'db> {
     /// The caller remains responsible for operator-specific fallbacks such as identity-based
     /// equality when neither comparison method is available.
     pub(super) fn try_call_rich_comparison_dunder(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         left: Type<'db>,
         right: Type<'db>,
@@ -212,7 +216,7 @@ impl<'db> Type<'db> {
     /// the full call bindings or repeating overload selection at each expression.
     /// Returns `None` if resolution fails; callers remain responsible for call-site diagnostics.
     pub(crate) fn try_call_bin_op_result(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         left_ty: Type<'db>,
         op: ast::Operator,
@@ -220,7 +224,7 @@ impl<'db> Type<'db> {
     ) -> Option<&'db OperatorResult<'db>> {
         #[salsa::tracked(returns(ref), cycle_initial=|_, _, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn try_call_bin_op_result_impl<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             program: Program<'db>,
             left_ty: Type<'db>,
             op: ast::Operator,
@@ -236,7 +240,7 @@ impl<'db> Type<'db> {
     }
 
     pub(crate) fn try_call_bin_op(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         left_ty: Type<'db>,
         op: ast::Operator,
@@ -253,7 +257,7 @@ impl<'db> Type<'db> {
     }
 
     pub(crate) fn try_call_bin_op_with_policy(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         left_ty: Type<'db>,
         op: ast::Operator,
@@ -371,7 +375,7 @@ impl<'db> Type<'db> {
 pub(crate) struct CallError<'db>(pub(crate) CallErrorKind, pub(crate) Box<Bindings<'db>>);
 
 impl<'db> CallError<'db> {
-    pub(crate) fn return_type(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn return_type(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.1.return_type(db, env)
     }
 
@@ -487,7 +491,7 @@ impl<'db> CallDunderError<'db> {
     /// signature rejects the implicit call.
     pub(super) fn deprecated_functions(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
     ) -> impl Iterator<Item = OverloadLiteral<'db>> {
         let bindings = match self {
             Self::CallError(_, bindings, _) | Self::PossiblyUnbound { bindings, .. } => {
@@ -518,7 +522,7 @@ impl<'db> CallDunderError<'db> {
 
     pub(super) fn return_type(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         match self {
@@ -530,7 +534,7 @@ impl<'db> CallDunderError<'db> {
 
     pub(super) fn fallback_return_type(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         self.return_type(db, env).unwrap_or(Type::unknown())

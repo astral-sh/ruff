@@ -43,7 +43,7 @@ fn literal_dunder_all_assignment(stmt: &ast::Stmt) -> Option<&[ast::Expr]> {
 /// This avoids expanding every name from a module that defines a small `__all__` after importing
 /// a large namespace. Other uses of `__all__` fall back to collecting all potentially exported names.
 #[salsa::tracked(returns(as_deref), heap_size=ruff_memory_usage::heap_size)]
-pub fn static_dunder_all(db: &Db, file: ProgramFile<'_>) -> Option<Box<[Name]>> {
+pub fn static_dunder_all(db: &dyn Db, file: ProgramFile<'_>) -> Option<Box<[Name]>> {
     let module = parsed_module(db, file.python_file(db)).load(db);
     let (position, elements) = module
         .suite()

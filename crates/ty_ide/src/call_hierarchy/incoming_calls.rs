@@ -29,7 +29,7 @@ const MAX_MIN_FILES_PER_PARALLEL_JOB: usize = 16;
 
 /// Find every place in the project that calls the symbol at `offset`, grouped
 /// by enclosing function/method/class/module.
-pub fn incoming_calls(db: &Db, file: ProgramFile<'_>, offset: TextSize) -> Vec<IncomingCall> {
+pub fn incoming_calls(db: &dyn Db, file: ProgramFile<'_>, offset: TextSize) -> Vec<IncomingCall> {
     let module = parsed_module(db, file.python_file(db)).load(db);
     let source_file = file.file(db);
     let model = SemanticModel::new(db, file);
@@ -166,7 +166,7 @@ struct EnclosingKey {
 /// Walk one file's AST and record every call whose callee resolves to one of
 /// `target_definitions`.
 fn call_sites_for_file(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     target_definitions: &Definitions<'_>,
     target_role: Option<PropertyAccessorRole>,
@@ -195,7 +195,7 @@ fn call_sites_for_file(
 }
 
 struct CallSitesFinder<'a, 'db> {
-    db: &'db Db,
+    db: &'db dyn Db,
     model: &'a SemanticModel<'db>,
     module: &'a ParsedModuleRef,
     tokens: &'a Tokens,
@@ -466,7 +466,7 @@ struct RawCallSite {
 }
 
 /// Build an item for the module-level enclosing scope (no enclosing function).
-fn module_item(db: &Db, file: ResolverFile<'_>) -> CallHierarchyItem {
+fn module_item(db: &dyn Db, file: ResolverFile<'_>) -> CallHierarchyItem {
     let name = ty_module_resolver::file_to_module(db, file)
         .map(|module| Name::new(module.name(db).last_component()))
         .unwrap_or_else(|| Name::new_static("<module>"));

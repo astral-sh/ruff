@@ -30,7 +30,7 @@ use ty_python_semantic::{ImportAliasResolution, SemanticModel};
 /// are reported when the nested callable is expanded separately. Declaration
 /// expressions attached to a nested callable are still included while
 /// traversing the containing item's body.
-pub fn outgoing_calls(db: &Db, file: ProgramFile<'_>, offset: TextSize) -> Vec<OutgoingCall> {
+pub fn outgoing_calls(db: &dyn Db, file: ProgramFile<'_>, offset: TextSize) -> Vec<OutgoingCall> {
     let module = parsed_module(db, file.python_file(db)).load(db);
     let model = SemanticModel::new(db, file);
     let Some(goto_target) = find_goto_target(&model, &module, offset) else {
@@ -119,7 +119,7 @@ pub struct OutgoingCall {
 
 /// AST visitor that, for a single function/class body, records every callee.
 struct OutgoingCallsFinder<'a, 'db> {
-    db: &'db Db,
+    db: &'db dyn Db,
     model: &'a SemanticModel<'db>,
     tokens: &'a Tokens,
     /// Calls grouped by the callee. The value is the callee item alongside with all calls to it.

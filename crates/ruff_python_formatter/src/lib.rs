@@ -183,9 +183,8 @@ where
     Ok(formatted)
 }
 
-pub fn formatted_file(db: &impl Db, file: File) -> Result<Option<String>, FormatModuleError> {
+pub fn formatted_file(db: &dyn Db, file: File) -> Result<Option<String>, FormatModuleError> {
     let options = db.format_options(file);
-    let db = db.parent();
 
     let parsed = parsed_module(db, PythonFile::new(db, file, options.target_version())).load(db);
 

@@ -92,7 +92,7 @@ impl ReferencesMode {
 /// Find all references to a symbol at the given position.
 /// Search for references across all files in the project.
 pub(crate) fn references(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     goto_target: &GotoTarget,
     mode: ReferencesMode,
@@ -141,7 +141,7 @@ pub(crate) fn references(
 }
 
 fn references_for_search(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     search: &LocalReferenceSearch<'_>,
     mode: ReferencesMode,
@@ -246,7 +246,7 @@ fn references_for_search(
 }
 
 fn references_for_keyword_arguments_in_file(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     search: &LocalReferenceSearch<'_>,
     mode: ReferencesMode,
@@ -308,7 +308,7 @@ fn is_slots_assignment(node: AnyNodeRef<'_>, value: AnyNodeRef<'_>) -> bool {
 /// Find all references to a local symbol within the current file.
 /// The behavior depends on the provided mode.
 fn references_for_file(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     search: &LocalReferenceSearch<'_>,
     mode: ReferencesMode,
@@ -336,7 +336,10 @@ fn references_for_file(
 }
 
 /// Determines whether the resolved definitions can have references outside their file.
-pub(crate) fn has_any_external_visible_definitions(db: &Db, definitions: &Definitions<'_>) -> bool {
+pub(crate) fn has_any_external_visible_definitions(
+    db: &dyn Db,
+    definitions: &Definitions<'_>,
+) -> bool {
     definitions.iter().any(|definition| match definition {
         ResolvedDefinition::Definition(definition) => {
             // A member's accessibility does not depend on the scope of its assignment.
@@ -405,7 +408,7 @@ impl<'db> FixtureReferenceTarget<'db> {
     /// Finds references starting from an explicit fixture-name declaration.
     pub(crate) fn references(
         self,
-        db: &Db,
+        db: &dyn Db,
         file: ProgramFile<'_>,
         mode: ReferencesMode,
     ) -> Option<Vec<ReferenceTarget>> {
@@ -445,7 +448,7 @@ impl<'db> FixtureReferenceTarget<'db> {
     }
 
     /// Creates a reference target from a fixture exposure.
-    pub(crate) fn from_exposure(db: &'db SemanticDb, exposure: &FixtureExposure<'db>) -> Self {
+    pub(crate) fn from_exposure(db: &'db dyn SemanticDb, exposure: &FixtureExposure<'db>) -> Self {
         let mut resolution = FixtureReferenceResolution::default();
         collect_fixture_reference_roots(db, exposure, &mut FxHashSet::default(), &mut resolution);
 
@@ -481,7 +484,7 @@ impl FixtureReferenceResolution<'_> {
 }
 
 fn fixture_reference_resolution_for_definition<'db>(
-    db: &'db SemanticDb,
+    db: &'db dyn SemanticDb,
     definition: Definition<'db>,
     name: &str,
 ) -> FixtureReferenceResolution<'db> {
@@ -541,7 +544,7 @@ fn fixture_reference_resolution_for_definition<'db>(
 /// Follows imports that preserve the fixture name, collecting the name sources at their roots.
 /// Returns whether this branch supplied a root; a cycle back to the current path returns false.
 fn collect_fixture_reference_roots<'db>(
-    db: &'db SemanticDb,
+    db: &'db dyn SemanticDb,
     exposure: &FixtureExposure<'db>,
     path: &mut FxHashSet<FixtureExposure<'db>>,
     resolution: &mut FixtureReferenceResolution<'db>,

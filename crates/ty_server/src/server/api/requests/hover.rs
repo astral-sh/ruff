@@ -9,7 +9,7 @@ use crate::session::client::Client;
 use lsp_types::HoverRequest;
 use lsp_types::{HoverParams, MarkupContent, Uri};
 use ty_ide::{MarkupKind, hover};
-use ty_project::ProjectDatabase;
+use ty_project::{ProjectDatabase, SemanticDb as _};
 
 pub(crate) struct HoverRequestHandler;
 

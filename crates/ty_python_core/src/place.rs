@@ -524,12 +524,12 @@ impl From<ScopedSymbolId> for ScopedPlaceId {
 /// This mirrors the structure of `NarrowingConstraintsBuilder` but only computes which places
 /// *could* be narrowed, without performing type inference to determine the actual constraints.
 pub(crate) struct PossiblyNarrowedPlacesBuilder<'db, 'a> {
-    db: &'db Db,
+    db: &'db dyn Db,
     places: &'a PlaceTableBuilder,
 }
 
 impl<'db, 'a> PossiblyNarrowedPlacesBuilder<'db, 'a> {
-    pub(crate) fn new(db: &'db Db, places: &'a PlaceTableBuilder) -> Self {
+    pub(crate) fn new(db: &'db dyn Db, places: &'a PlaceTableBuilder) -> Self {
         Self { db, places }
     }
 

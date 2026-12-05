@@ -23,7 +23,7 @@ pub struct FileRoot {
 }
 
 impl FileRoot {
-    pub(crate) fn durability(self, db: &Db) -> salsa::Durability {
+    pub(crate) fn durability(self, db: &dyn Db) -> salsa::Durability {
         self.kind_at_time_of_creation(db).durability()
     }
 }
@@ -55,7 +55,12 @@ impl FileRoots {
     /// Tries to add a new root for `path` and returns the root.
     ///
     /// The root isn't added nor is the file root's kind updated if a root for `path` already exists.
-    pub(super) fn try_add(&mut self, db: &Db, path: SystemPathBuf, kind: FileRootKind) -> FileRoot {
+    pub(super) fn try_add(
+        &mut self,
+        db: &dyn Db,
+        path: SystemPathBuf,
+        kind: FileRootKind,
+    ) -> FileRoot {
         // SAFETY: Guaranteed to succeed because `path` is a UTF-8 that only contains Unicode characters.
         let normalized_path = path.as_std_path().to_slash().unwrap();
 

@@ -12,7 +12,7 @@ use ty_ide::{
     CompletionCapabilities, CompletionCommand, CompletionInsertTextFormat, CompletionKind,
     MarkupKind, completion,
 };
-use ty_project::ProjectDatabase;
+use ty_project::{ProjectDatabase, SemanticDb as _};
 use ty_python_semantic::ProgramEnvironment;
 
 use crate::capabilities::ResolvedClientCapabilities;

@@ -30,7 +30,7 @@ use ty_python_core::definition::Definition;
 /// Skips union members whose required fields already rule out the literal, before inferring
 /// its values in each member's type context.
 pub(super) fn literal_candidates<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     dict: &ast::ExprDict,
     candidates: Vec<TypedDictType<'db>>,
 ) -> impl Iterator<Item = TypedDictType<'db>> {

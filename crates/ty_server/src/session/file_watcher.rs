@@ -8,8 +8,10 @@ use lsp_types::{
     GlobPattern, Notification, Registration, RegistrationParams, RegistrationRequest,
     RelativePattern, Request, Unregistration, UnregistrationParams, UnregistrationRequest, Uri,
 };
+use ruff_db::Db as _;
 use ruff_db::files::Files;
 use ruff_db::system::{SystemPath, SystemPathBuf};
+use ty_project::Db as _;
 use ty_project::ProjectDatabase;
 use ty_project::watch::watch_paths;
 

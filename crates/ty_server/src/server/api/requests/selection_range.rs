@@ -4,7 +4,7 @@ use lsp_types::{
     SelectionRange as LspSelectionRange, SelectionRangeParams, SelectionRangeRequest, Uri,
 };
 use ty_ide::selection_range;
-use ty_project::ProjectDatabase;
+use ty_project::{ProjectDatabase, SemanticDb as _};
 
 use crate::document::{PositionExt, ToRangeExt, cell_content_range};
 use crate::server::api::traits::{

@@ -769,16 +769,16 @@ pub trait FileResolver {
 
 impl<T> FileResolver for T
 where
-    T: salsa::InheritsDb<Db>,
+    T: Db,
 {
     fn path(&self, file: File) -> &str {
-        file.path(self.parent()).as_str()
+        file.path(salsa::plumbing::as_storage(self)).as_str()
     }
 
     fn input(&self, file: File) -> Input {
         Input {
-            text: source_text(self.parent(), file),
-            line_index: line_index(self.parent(), file),
+            text: source_text(self, file),
+            line_index: line_index(self, file),
         }
     }
 
@@ -802,19 +802,19 @@ where
     }
 
     fn current_directory(&self) -> &Path {
-        self.parent().system().current_directory().as_std_path()
+        self.system().current_directory().as_std_path()
     }
 }
 
-impl FileResolver for &Db {
+impl FileResolver for &dyn Db {
     fn path(&self, file: File) -> &str {
-        file.path(self).as_str()
+        file.path(*self).as_str()
     }
 
     fn input(&self, file: File) -> Input {
         Input {
-            text: source_text(self, file),
-            line_index: line_index(self, file),
+            text: source_text(*self, file),
+            line_index: line_index(*self, file),
         }
     }
 

@@ -15,7 +15,7 @@ pub use fixtures::{
 };
 
 /// Returns whether `definition` remains bound in its defining scope and may exist at runtime.
-fn is_available_definition<'db>(db: &'db Db, definition: Definition<'db>) -> bool {
+fn is_available_definition<'db>(db: &'db dyn Db, definition: Definition<'db>) -> bool {
     let resolution = DefinitionResolution::from_bindings(
         db,
         use_def_map(db, definition.scope(db)).end_of_scope_bindings(definition.place(db)),

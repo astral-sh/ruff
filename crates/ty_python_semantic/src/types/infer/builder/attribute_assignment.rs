@@ -109,7 +109,7 @@ impl<'db> AttributeDeprecation<'db> {
     /// Inspect a resolved requirement without inferring or validating the assigned value.
     /// Composite requirements need further attribute lookups.
     fn from_requirement(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         requirement: &AttributeWriteRequirement<'db>,
         attribute: &str,
@@ -176,7 +176,7 @@ impl<'db> AttributeDeprecation<'db> {
     }
 
     /// A union can invoke either target, so either target can contribute a deprecation.
-    fn union(self, db: &'db Db, other: Self) -> Self {
+    fn union(self, db: &'db dyn Db, other: Self) -> Self {
         match (self, other) {
             (Self::Deprecated(left), Self::Deprecated(right)) => {
                 Self::Deprecated(left.union(db, right))
@@ -191,7 +191,7 @@ impl<'db> AttributeDeprecation<'db> {
 
     /// An intersection can use a non-deprecated member instead, but an absent member cannot
     /// provide an alternative implementation.
-    fn intersection(self, db: &'db Db, other: Self) -> Self {
+    fn intersection(self, db: &'db dyn Db, other: Self) -> Self {
         match (self, other) {
             (Self::NotDeprecated, _) | (_, Self::NotDeprecated) => Self::NotDeprecated,
             (Self::Deprecated(left), Self::Deprecated(right)) => {

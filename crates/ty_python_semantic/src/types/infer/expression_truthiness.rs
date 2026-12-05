@@ -36,7 +36,7 @@ use crate::{Db, ProgramEnvironment, types::Type};
 ///
 /// The callbacks read existing inference results; this analyzer does not infer or cache types.
 pub(crate) struct TruthinessAnalyzer<'a, 'db, T, C> {
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
     expression_type: T,
     comparison_truthiness: C,
@@ -49,7 +49,7 @@ where
 {
     /// Read value types and comparison-chain outcomes from the same inference region.
     pub(crate) fn new(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         expression_type: T,
         comparison_truthiness: C,
@@ -211,7 +211,7 @@ enum EvaluationOutcome<'db> {
 }
 
 impl<'db> EvaluationOutcome<'db> {
-    fn truthiness(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Truthiness {
+    fn truthiness(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Truthiness {
         match self {
             Self::Value(ty) => ty.bool(db, env),
             Self::Condition(truthiness) => truthiness,

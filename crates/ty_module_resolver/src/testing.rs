@@ -1,5 +1,6 @@
 use camino::{Utf8Component, Utf8Path};
 
+use ruff_db::Db as _;
 use ruff_db::files::{FilePath, FileRootKind};
 use ruff_db::system::{
     DbWithTestSystem as _, DbWithWritableSystem as _, SystemPath, SystemPathBuf,
@@ -349,7 +350,7 @@ impl TestCaseBuilder<VendoredTypeshed> {
 
 /// Formats a resolved module with normalized path separators for test snapshots.
 pub(crate) struct ModuleDebugSnapshot<'db> {
-    pub(crate) db: &'db Db,
+    pub(crate) db: &'db dyn Db,
     pub(crate) module: Module<'db>,
 }
 

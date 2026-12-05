@@ -1248,7 +1248,7 @@ fn check_inferred_classvars<'db>(
 /// `Child` inherits the existing error and should not report it again. Comparing declaration
 /// provenance preserves diagnostics when a subclass redeclares either field.
 fn has_inherited_dataclass_field_order_violation<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     class: StaticClassLiteral<'db>,
     default_name: &Name,
     default_field: &Field<'db>,
@@ -1289,7 +1289,10 @@ fn has_inherited_dataclass_field_order_violation<'db>(
 
 /// Names a metaclass declares or assigns on its instances, shared by all its classes.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
-fn metaclass_namespace_members<'db>(db: &'db Db, metaclass: ClassType<'db>) -> Box<[(Name, bool)]> {
+fn metaclass_namespace_members<'db>(
+    db: &'db dyn Db,
+    metaclass: ClassType<'db>,
+) -> Box<[(Name, bool)]> {
     let mut members = FxHashMap::default();
     for metaclass in metaclass
         .iter_mro(db)
@@ -1445,7 +1448,7 @@ fn check_class_namespace_against_metaclass_members<'db>(
 }
 
 fn ordered_dataclass_base_class<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     base_class: ClassType<'db>,
 ) -> Option<ClassType<'db>> {
     for ancestor in base_class.iter_mro(db).filter_map(ClassBase::into_class) {

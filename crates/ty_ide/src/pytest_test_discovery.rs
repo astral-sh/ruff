@@ -17,7 +17,10 @@ use crate::{Db, FxIndexMap};
 ///
 /// Multiple possible definitions of the same target produce one item, using the first definition's
 /// source location. Methods from alternative class definitions are combined under that class item.
-fn discover_pytest_tests<'db>(db: &'db Db, file: ProgramFile<'db>) -> Vec<DiscoveredPytestTest> {
+fn discover_pytest_tests<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+) -> Vec<DiscoveredPytestTest> {
     let tests = pytest_tests_in_file(db, file);
     if tests.is_empty() {
         return Vec::new();

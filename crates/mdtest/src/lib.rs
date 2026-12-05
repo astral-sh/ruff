@@ -310,13 +310,13 @@ fn diagnostic_display_config(tool_name: &'static str) -> DisplayDiagnosticConfig
         .context(0)
 }
 
-pub fn render_diagnostic(db: &Db, tool_name: &'static str, diagnostic: &Diagnostic) -> String {
+pub fn render_diagnostic(db: &dyn Db, tool_name: &'static str, diagnostic: &Diagnostic) -> String {
     diagnostic
         .display(&db, &diagnostic_display_config(tool_name))
         .to_string()
 }
 
-fn render_diagnostics(db: &Db, tool_name: &'static str, diagnostics: &[Diagnostic]) -> String {
+fn render_diagnostics(db: &dyn Db, tool_name: &'static str, diagnostics: &[Diagnostic]) -> String {
     let mut rendered = String::new();
     for diag in diagnostics {
         writeln!(rendered, "{}", render_diagnostic(db, tool_name, diag)).unwrap();
@@ -339,7 +339,7 @@ fn apply_snapshot_filters(rendered: &str) -> std::borrow::Cow<'_, str> {
 }
 
 pub fn validate_inline_snapshot(
-    db: &Db,
+    db: &dyn Db,
     tool_name: &'static str,
     test_file: &TestFile<'_>,
     inline_diagnostics: &[Diagnostic],
@@ -506,7 +506,7 @@ fn try_apply_markdown_edits(
 }
 
 fn create_diagnostic_snapshot<'d, C>(
-    db: &Db,
+    db: &dyn Db,
     tool_name: &'static str,
     relative_fixture_path: &Utf8Path,
     test: &parser::MarkdownTest<'_, '_, C>,
@@ -592,7 +592,7 @@ pub struct AttemptTestError<'a> {
 impl AttemptTestError<'_> {
     pub fn into_file_failures(
         self,
-        db: &Db,
+        db: &dyn Db,
         action: &str,
         clarification: Option<&str>,
     ) -> FileFailures {
@@ -683,7 +683,7 @@ pub fn check_panic<C>(test: &MarkdownTest<'_, '_, C>, panic_info: Option<PanicEr
 
 pub fn snapshot_diagnostics<C>(
     test: &MarkdownTest<'_, '_, C>,
-    db: &Db,
+    db: &dyn Db,
     tool_name: &'static str,
     relative_fixture_path: &Utf8Path,
     snapshot_path: &Utf8Path,
@@ -723,8 +723,9 @@ pub fn snapshot_diagnostics<C>(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::apply_snapshot_filters;
-
-    use ruff_db::system::{DbWithTestSystem, TestSystem};
+    use ruff_db::Db;
+    use ruff_db::files::Files;
+    use ruff_db::system::{DbWithTestSystem, System, TestSystem};
     use ruff_db::vendored::VendoredFileSystem;
 
     /// Database that can be used for testing.
@@ -732,20 +733,12 @@ pub(crate) mod tests {
     /// Uses an in-memory filesystem and an empty vendored filesystem. Since the
     /// parser only needs source text and line info, no typeshed stubs are required.
     #[salsa::db]
-    #[derive(Clone)]
+    #[derive(Default, Clone)]
     pub(crate) struct TestDb {
-        base: ruff_db::Db,
-    }
-    impl Default for TestDb {
-        fn default() -> Self {
-            Self {
-                base: ruff_db::Db::new(
-                    salsa::Storage::default(),
-                    TestSystem::default(),
-                    VendoredFileSystem::default(),
-                ),
-            }
-        }
+        storage: salsa::Storage,
+        files: Files,
+        system: TestSystem,
+        vendored: VendoredFileSystem,
     }
 
     impl TestDb {
@@ -754,7 +747,33 @@ pub(crate) mod tests {
         }
     }
 
-    impl DbWithTestSystem for TestDb {}
+    #[salsa::db]
+    impl Db for TestDb {
+        fn vendored(&self) -> &VendoredFileSystem {
+            &self.vendored
+        }
+
+        fn system(&self) -> &dyn System {
+            &self.system
+        }
+
+        fn files(&self) -> &Files {
+            &self.files
+        }
+    }
+
+    impl DbWithTestSystem for TestDb {
+        fn test_system(&self) -> &TestSystem {
+            &self.system
+        }
+
+        fn test_system_mut(&mut self) -> &mut TestSystem {
+            &mut self.system
+        }
+    }
+
+    #[salsa::db]
+    impl salsa::Database for TestDb {}
 
     #[test]
     fn preserves_site_packages_paths_in_inline_snapshots() {

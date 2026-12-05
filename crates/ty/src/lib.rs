@@ -523,14 +523,12 @@ impl MainLoop {
                                 let outcome = match mode {
                                     FixMode::AddIgnore => suppress_all_diagnostics(
                                         db,
-                                        ty_project::ProjectDatabase::check_file,
                                         result,
                                         &self.cancellation_token,
                                         fix_progress,
                                     ),
                                     FixMode::ApplyFixes => fix_all_diagnostics(
                                         db,
-                                        ty_project::ProjectDatabase::check_file,
                                         result,
                                         Applicability::Safe,
                                         &self.cancellation_token,
@@ -1015,11 +1013,11 @@ impl SyncProgress {
         Self { bars, script_bar }
     }
 
-    fn for_project(&self, db: &Db, project: Project) -> Option<Box<dyn UvSyncProgress>> {
+    fn for_project(&self, db: &dyn Db, project: Project) -> Option<Box<dyn UvSyncProgress>> {
         Some(self.start("Refreshing", format_args!("{} metadata", project.name(db)))?)
     }
 
-    fn for_script(&self, db: &Db, file: File) -> Option<Box<dyn UvSyncProgress>> {
+    fn for_script(&self, db: &dyn Db, file: File) -> Option<Box<dyn UvSyncProgress>> {
         let path = file.path(db).as_system_path()?;
         let path = path.strip_prefix(db.project().root(db)).unwrap_or(path);
         let mut progress = self.start("Syncing", path)?;

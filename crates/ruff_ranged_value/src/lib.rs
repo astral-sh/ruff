@@ -45,7 +45,7 @@ pub enum ValueSource {
 
 impl ValueSource {
     /// Resolves the file containing this setting, if its source is file-backed.
-    pub fn file(&self, db: &Db) -> Option<File> {
+    pub fn file(&self, db: &dyn Db) -> Option<File> {
         match self {
             ValueSource::File(path) => system_path_to_file(db, &**path).ok(),
             ValueSource::ScriptMetadata(file) => Some(*file),

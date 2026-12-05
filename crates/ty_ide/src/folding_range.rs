@@ -55,7 +55,7 @@ impl From<TextRange> for FoldingRange {
 
 /// Returns a list of folding ranges for the given file.
 pub fn folding_ranges(
-    db: &Db,
+    db: &dyn Db,
     file: PythonFile<'_>,
     range_filter: Option<TextRange>,
 ) -> Vec<FoldingRange> {

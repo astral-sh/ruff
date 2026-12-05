@@ -12,7 +12,7 @@ use ty_python_semantic::{ImportAliasResolution, SemanticModel};
 /// and variable annotations) but also variable assignments. This expansive definition
 /// is needed because Python doesn't require formal declarations of variables like most languages do.
 pub fn goto_declaration(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<RangedValue<NavigationTargets>> {
@@ -2765,11 +2765,13 @@ def ab(a: int, *, c: int): ...
 
     impl CursorTest {
         fn goto_declaration(&self) -> String {
-            let Some(targets) = goto_declaration(
-                &self.db,
-                self.program_file(self.cursor.file),
-                self.cursor.offset,
-            ) else {
+            let Some(targets) = salsa::attach(&self.db, || {
+                goto_declaration(
+                    &self.db,
+                    self.program_file(self.cursor.file),
+                    self.cursor.offset,
+                )
+            }) else {
                 return "No goto target found".to_string();
             };
 

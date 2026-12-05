@@ -61,7 +61,7 @@ impl<'db> Type<'db> {
     /// ```
     pub(crate) fn can_suppress_exceptions(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         mode: EvaluationMode,
     ) -> bool {
@@ -71,7 +71,7 @@ impl<'db> Type<'db> {
             heap_size = ruff_memory_usage::heap_size
         )]
         fn can_suppress_exceptions_impl<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             program: Program<'db>,
             manager: Type<'db>,
             is_async: bool,
@@ -153,7 +153,7 @@ impl<'db> Type<'db> {
     ///
     /// This method should only be used outside of type checking because it omits any errors.
     /// For type checking, use [`try_enter_with_mode`](Self::try_enter_with_mode) instead.
-    pub(super) fn enter(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(super) fn enter(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.try_enter_with_mode(db, env, EvaluationMode::Sync)
             .unwrap_or_else(|err| err.fallback_enter_type(db, env))
     }
@@ -162,7 +162,7 @@ impl<'db> Type<'db> {
     ///
     /// This method should only be used outside of type checking because it omits any errors.
     /// For type checking, use [`try_enter_with_mode`](Self::try_enter_with_mode) instead.
-    pub(super) fn aenter(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(super) fn aenter(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.try_enter_with_mode(db, env, EvaluationMode::Async)
             .unwrap_or_else(|err| err.fallback_enter_type(db, env))
     }
@@ -177,7 +177,7 @@ impl<'db> Type<'db> {
     /// ```
     pub(super) fn try_enter_with_mode(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         mode: EvaluationMode,
     ) -> Result<Type<'db>, ContextManagerError<'db>> {
@@ -342,7 +342,7 @@ impl<'db> NonAwaitableMethods<'db> {
 impl<'db> ContextManagerError<'db> {
     pub(super) fn fallback_enter_type(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         self.enter_type(db, env).unwrap_or(Type::unknown())
@@ -350,7 +350,7 @@ impl<'db> ContextManagerError<'db> {
 
     /// Returns the `__enter__` or `__aenter__` return type if it is known,
     /// or `None` if the type never has a callable `__enter__` or `__aenter__` attribute
-    fn enter_type(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
+    fn enter_type(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
         match self {
             Self::Exit {
                 enter_return_type,

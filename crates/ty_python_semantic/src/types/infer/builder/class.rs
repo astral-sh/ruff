@@ -516,7 +516,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 }
 
 fn apply_class_decorator<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     decorator_ty: Type<'db>,
     decorated_ty: Type<'db>,
@@ -547,7 +547,7 @@ fn apply_class_decorator<'db>(
 /// This also accepts metaclass-shaped results such as `type[C]`, because those still describe the
 /// original class object even if the decorator call produced a `SubclassOf` type internally.
 fn class_decorator_preserves_class_binding<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     original_class: Type<'db>,
     decorated_class: Type<'db>,
@@ -585,7 +585,7 @@ fn class_decorator_preserves_class_binding<'db>(
 /// Return true if a type still contains the original class object, even if it also carries extra
 /// intersection members.
 fn type_retains_original_class<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     original_class: Type<'db>,
     decorated_class: Type<'db>,
@@ -611,7 +611,7 @@ fn type_retains_original_class<'db>(
 /// This also handles `type[Unknown]` results from generic decorator factories whose type
 /// variables are specialized before the returned decorator receives the class. Explicit `Any`
 /// results do not trigger this fallback.
-fn is_unknown_decorator_result<'db>(db: &'db Db, result_ty: Type<'db>) -> bool {
+fn is_unknown_decorator_result<'db>(db: &'db dyn Db, result_ty: Type<'db>) -> bool {
     match result_ty.resolve_type_alias(db) {
         Type::SubclassOf(subclass_of) => subclass_of
             .subclass_of()
@@ -627,7 +627,7 @@ fn is_unknown_decorator_result<'db>(db: &'db Db, result_ty: Type<'db>) -> bool {
 /// members instead of collapsing back to the undecorated class when a later decorator simply
 /// returns the original class object again.
 fn merge_class_preserving_decorator_result<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     original_class: Type<'db>,
     current_binding: Type<'db>,

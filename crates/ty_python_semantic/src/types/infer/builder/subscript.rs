@@ -45,7 +45,7 @@ use ty_python_core::{SemanticIndex, place_table};
 /// Given a string literal or a union of string literals, return an iterator over the contained
 /// strings, or `None` if the type is neither.
 fn string_literal_values<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     ty: Type<'db>,
 ) -> Option<impl Iterator<Item = &'db str> + 'db> {
     if let Some(literal) = ty.as_string_literal() {
@@ -72,7 +72,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             CycleDetector<'db, TypedDictKeyExpectedType, Type<'db>, Option<Type<'db>>, 3>;
 
         fn imp<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             visitor: &TypedDictKeyExpectedTypeVisitor<'db>,
@@ -645,7 +645,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         fn add_typevar_definition<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             diagnostic: &mut Diagnostic,
             typevar: BoundTypeVarInstance<'db>,
         ) {
@@ -2582,7 +2582,7 @@ enum LegacyGenericContextError<'db> {
 /// either the resulting [`GenericContext`] or a [`SubscriptError`].
 #[expect(clippy::too_many_arguments)]
 fn infer_legacy_generic_subscript<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     index: &'db SemanticIndex<'db>,
     file_scope_id: FileScopeId,
@@ -2629,7 +2629,7 @@ fn infer_legacy_generic_subscript<'db>(
 /// Parse the type arguments to `Generic[...]` or `Protocol[...]` and validate
 /// that each argument is a type variable.
 fn legacy_generic_class_context<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     index: &'db SemanticIndex<'db>,
     file_scope_id: FileScopeId,

@@ -33,7 +33,7 @@ use ty_python_semantic::{ImportAliasResolution, ResolvedDefinition, SemanticMode
 /// of an overloaded function yields one item per overload candidate, while the
 /// cursor on a specific `@overload def` yields just that one.
 pub fn prepare_call_hierarchy(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<Vec<CallHierarchyItem>> {
@@ -87,7 +87,7 @@ impl CallHierarchyItem {
     /// is read directly from it instead of going through `def.name(db)`, which
     /// would re-load the module internally.
     fn from_definition(
-        db: &Db,
+        db: &dyn Db,
         resolved: &ResolvedDefinition<'_>,
         module: &ruff_db::parsed::ParsedModuleRef,
     ) -> Option<CallHierarchyItem> {
@@ -118,7 +118,7 @@ impl CallHierarchyItem {
     }
 }
 
-fn module_detail(db: &Db, file: ResolverFile<'_>) -> Option<String> {
+fn module_detail(db: &dyn Db, file: ResolverFile<'_>) -> Option<String> {
     ty_module_resolver::file_to_module(db, file).map(|module| module.name(db).to_string())
 }
 

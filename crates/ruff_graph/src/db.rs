@@ -1,7 +1,10 @@
 use anyhow::{Context, Result};
 use std::panic::RefUnwindSafe;
+use std::sync::Arc;
 use zip::CompressionMethod;
 
+use ruff_db::Db as SourceDb;
+use ruff_db::files::Files;
 use ruff_db::system::{System, SystemPathBuf};
 use ruff_db::vendored::{VendoredFileSystem, VendoredFileSystemBuilder};
 use ty_module_resolver::{FallibleStrategy, SearchPathSettings, SearchPaths};
@@ -16,7 +19,9 @@ static EMPTY_VENDORED: std::sync::LazyLock<VendoredFileSystem> = std::sync::Lazy
 #[salsa::db]
 #[derive(Clone)]
 pub struct ModuleDb {
-    base: ruff_db::Db,
+    storage: salsa::Storage,
+    files: Files,
+    system: Arc<dyn System + Send + Sync + RefUnwindSafe>,
 }
 
 impl ModuleDb {
@@ -26,7 +31,9 @@ impl ModuleDb {
         S: System + 'static + Send + Sync + RefUnwindSafe,
     {
         Self {
-            base: ruff_db::Db::new(salsa::Storage::new(None), system, EMPTY_VENDORED.clone()),
+            storage: salsa::Storage::new(None),
+            files: Files::default(),
+            system: Arc::new(system),
         }
     }
 }
@@ -52,3 +59,24 @@ pub fn resolve_search_paths(
         .to_search_paths(system, &EMPTY_VENDORED, &FallibleStrategy)
         .context("Invalid search path settings")
 }
+
+#[salsa::db]
+impl SourceDb for ModuleDb {
+    fn vendored(&self) -> &VendoredFileSystem {
+        &EMPTY_VENDORED
+    }
+
+    fn system(&self) -> &dyn System {
+        &*self.system
+    }
+
+    fn files(&self) -> &Files {
+        &self.files
+    }
+}
+
+#[salsa::db]
+impl ty_module_resolver::Db for ModuleDb {}
+
+#[salsa::db]
+impl salsa::Database for ModuleDb {}

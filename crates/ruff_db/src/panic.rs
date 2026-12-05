@@ -176,7 +176,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use salsa::Durability;
+    use salsa::{Database, Durability};
 
     #[test]
     #[ignore = "super::catch_unwind installs a custom panic handler, which could effect test isolation"]
@@ -188,7 +188,7 @@ mod tests {
         }
 
         #[salsa::tracked(returns(copy))]
-        fn test_query(db: &salsa::Storage, input: Input) -> u32 {
+        fn test_query(db: &dyn Database, input: Input) -> u32 {
             loop {
                 // This should throw a cancelled error
                 let _ = input.value(db);

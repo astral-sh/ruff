@@ -28,7 +28,7 @@ const CHUNK_SIZE: usize = usize::BITS as usize;
 
 impl Support {
     pub(super) fn from_typevar_set<'db>(
-        db: &'db Db,
+        db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
         typevars: TypeVarSet<'db>,
     ) -> Self {

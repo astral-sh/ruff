@@ -477,7 +477,7 @@ struct BindingDecoratorInconsistency<'db, 'a> {
 /// this returns one `staticmethod` inconsistency whose `missing` entries are the second overload
 /// and the implementation.
 fn binding_decorator_inconsistencies<'db, 'a>(
-    db: &Db,
+    db: &dyn Db,
     overloads: &'a [OverloadLiteral<'db>],
     implementation: Option<&'a OverloadLiteral<'db>>,
 ) -> Vec<BindingDecoratorInconsistency<'db, 'a>> {

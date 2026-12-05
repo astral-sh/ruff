@@ -8,7 +8,7 @@ use crate::types::Type;
 use crate::types::call::{Binding, Bindings};
 
 pub(super) fn bind_type_guard_return_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
     return_ty: Type<'db>,
     bindings: &Bindings<'db>,

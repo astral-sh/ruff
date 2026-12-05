@@ -11,6 +11,7 @@ use lsp_types::{self as types};
 use std::fmt::{self, Write};
 use std::str::FromStr;
 use ty_module_resolver::ModuleResolveMode;
+use ty_project::Db as _;
 
 pub(crate) struct ExecuteCommand;
 

@@ -151,7 +151,7 @@ impl<'db> TypeContext<'db> {
     /// specialization.
     pub(super) fn known_specialization(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         known_class: KnownClass,
     ) -> Option<Specialization<'db>> {
@@ -175,7 +175,7 @@ impl<'db> TypeContext<'db> {
     /// If the expected type is a union, returns the target elements that it can be narrowed to.
     pub(super) fn narrow_targets(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Cow<'db, [Type<'db>]>> {
         let union = self.expected_type?.as_union_like(db)?;

@@ -421,7 +421,7 @@ impl ProjectMetadata {
         )
     }
 
-    pub(crate) fn try_add_project_root(&self, db: &Db) {
+    pub(crate) fn try_add_project_root(&self, db: &dyn Db) {
         // This adds a file root for the project itself. This enables
         // tracking of when changes are made to the files in a project
         // at the directory level. At time of writing (2025-07-17),
@@ -448,7 +448,7 @@ impl ProjectMetadata {
         &self.uv_workspace
     }
 
-    pub(crate) fn uv_diagnostic(&self, db: &Db) -> Option<Diagnostic> {
+    pub(crate) fn uv_diagnostic(&self, db: &dyn Db) -> Option<Diagnostic> {
         let mut diagnostic = self.uv_workspace.error.clone()?;
         let path = self
             .uv_workspace
@@ -531,7 +531,7 @@ impl ProjectMetadata {
         Ok(())
     }
 
-    fn lint_options(&self, db: &Db) -> Vec<OptionDiagnostic> {
+    fn lint_options(&self, db: &dyn Db) -> Vec<OptionDiagnostic> {
         self.options_in_precedence_order(&self.options, self.uv_workspace_options.as_deref())
             .flat_map(|options| options.lint_unmerged(db))
             .collect()
@@ -609,7 +609,7 @@ impl MergedOptions<'_> {
 
     pub fn to_settings<Strategy: MisconfigurationStrategy>(
         &self,
-        db: &Db,
+        db: &dyn Db,
         strategy: &Strategy,
     ) -> Result<(Settings, Vec<OptionDiagnostic>), Strategy::Error<ToSettingsError>> {
         let lint_diagnostics = self.metadata.lint_options(db);
@@ -675,6 +675,7 @@ mod tests {
 
     use anyhow::{Context, anyhow};
     use insta::assert_ron_snapshot;
+    use ruff_db::Db as _;
     use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity, SubDiagnosticSeverity};
     use ruff_db::files::File;
     #[cfg(unix)]
@@ -693,7 +694,7 @@ mod tests {
     use crate::uv::{DependencyMetadataError, UvWorkspace};
     #[cfg(unix)]
     use crate::watch::{ChangeEvent, CreatedKind, DeletedKind};
-    use crate::{ProjectMetadata, ProjectMetadataError};
+    use crate::{Db as _, ProjectMetadata, ProjectMetadataError};
 
     /// Without a `pyproject.toml` or `ty.toml`, the selected directory is the project root.
     /// The project uses default options.

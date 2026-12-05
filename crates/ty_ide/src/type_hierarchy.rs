@@ -30,7 +30,7 @@ pub struct TypeHierarchyItem {
 ///
 /// Returns `None` if the position is not on a class definition or class reference.
 pub fn prepare_type_hierarchy(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<TypeHierarchyItem> {
@@ -46,7 +46,7 @@ pub fn prepare_type_hierarchy(
 
 /// Get the supertypes (base classes) of a type hierarchy item.
 pub fn type_hierarchy_supertypes(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Vec<TypeHierarchyItem> {
@@ -64,7 +64,7 @@ pub fn type_hierarchy_supertypes(
 ///
 /// This scans all available modules and can be expensive in large projects.
 pub fn type_hierarchy_subtypes(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Vec<TypeHierarchyItem> {
@@ -90,7 +90,7 @@ pub fn type_hierarchy_subtypes(
 /// If a symbol could not be found at the given offset or its type could
 /// not be inferred, `None` is returned.
 fn resolve_type_at<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     file: ProgramFile<'db>,
     offset: TextSize,
 ) -> Option<Type<'db>> {
@@ -102,7 +102,7 @@ fn resolve_type_at<'db>(
 }
 
 fn type_hierarchy_class_to_item<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     class: TypeHierarchyClass<'db>,
 ) -> TypeHierarchyItem {
     let detail = ty_module_resolver::file_to_module(db, class.file)
@@ -709,7 +709,7 @@ Public = _Internal
         ");
     }
 
-    fn snapshot(db: &Db, items: &[TypeHierarchyItem]) -> String {
+    fn snapshot(db: &dyn Db, items: &[TypeHierarchyItem]) -> String {
         items
             .iter()
             .map(|item| {

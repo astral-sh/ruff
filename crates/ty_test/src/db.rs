@@ -1,72 +1,73 @@
 use crate::config::{Analysis, Rules, ScriptMetadata};
 use camino::{Utf8Component, Utf8PathBuf};
-use ruff_db::diagnostic::{LintName, Severity};
+use ruff_db::Db as SourceDb;
+use ruff_db::diagnostic::{Diagnostic, LintName, Severity};
 use ruff_db::files::{File, Files};
 use ruff_db::source::source_text;
 use ruff_db::system::{
     DbWithWritableSystem, InMemorySystem, OsSystem, System, SystemPath, SystemPathBuf, WhichResult,
     WritableSystem,
 };
+use ruff_db::vendored::VendoredFileSystem;
 use ruff_notebook::{Notebook, NotebookError};
 use salsa::Setter as _;
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
 use tempfile::TempDir;
 use ty_module_resolver::ModuleGlobSetBuilder;
-use ty_python_core::ProgramFile;
 use ty_python_core::program::ProgramSettings;
+use ty_python_core::{Db as _, ProgramFile, TestProgramDb};
 use ty_python_semantic::dependency::DependencyMetadata;
 use ty_python_semantic::lint::{LintRegistry, LintRegistryBuilder, LintStatus, RuleSelection};
 use ty_python_semantic::{
-    AnalysisSettings, Db as SemanticDb, PythonVersionWithSource, declare_lint, register_lints,
+    AnalysisSettings, Db as SemanticDb, PythonVersionWithSource, check_file_unwrap, declare_lint,
+    register_lints,
 };
 
 #[salsa::db]
 #[derive(Clone)]
 pub(crate) struct Db {
-    base: ty_python_semantic::Db,
+    storage: salsa::Storage,
+    files: Files,
+    system: MdtestSystem,
+    vendored: VendoredFileSystem,
+    settings: Option<Settings>,
 }
 
 impl Db {
     pub(crate) fn setup() -> Self {
         let vendored = ty_vendored::file_system().clone();
         let program_settings = ProgramSettings::empty(&vendored);
-        let db = Self {
-            base: SemanticDb::new(
-                ty_python_core::Db::for_tests(
-                    ruff_db::Db::new(
-                        salsa::Storage::new(Some(Box::new({
-                            move |event| {
-                                tracing::trace!("event: {:?}", event);
-                            }
-                        }))),
-                        MdtestSystem::in_memory(),
-                        vendored,
-                    ),
-                    program_settings,
-                ),
-                &MdtestConfiguration,
-                mdtest_lint_registry(),
-            ),
+        let mut db = Self {
+            system: MdtestSystem::in_memory(),
+            storage: salsa::Storage::new(Some(Box::new({
+                move |event| {
+                    tracing::trace!("event: {:?}", event);
+                }
+            }))),
+            vendored,
+            files: Files::default(),
+            settings: None,
         };
 
-        Settings::new(&db);
+        db.settings = Some(Settings::new(&db, program_settings));
         db
     }
 
     fn settings(&self) -> Settings {
-        Settings::get(self)
+        self.settings.unwrap()
     }
 
     pub(crate) fn update_program(&mut self, settings: ProgramSettings) {
-        if self.program_settings() != &settings {
+        let db_settings = self.settings();
+        if db_settings.program(self) != &settings {
             settings.search_paths.try_register_static_roots(self);
-            self.set_program_settings(settings);
+            db_settings.set_program(self).to(settings);
         }
     }
 
     pub(crate) fn set_verbosity(&mut self, verbose: bool) {
-        self.base.set_verbose(verbose);
+        self.settings().set_verbose(self).to(verbose);
     }
 
     pub(crate) fn update_analysis_options(&mut self, options: Option<&Analysis>) {
@@ -100,27 +101,118 @@ impl Db {
         }
     }
 
-    fn mdtest_system_mut(&mut self) -> &mut MdtestSystem {
-        self.system_mut().as_any_mut().downcast_mut().unwrap()
-    }
-
     pub(crate) fn use_os_system_with_temp_dir(&mut self, cwd: SystemPathBuf, temp_dir: TempDir) {
-        self.mdtest_system_mut().with_os(cwd, temp_dir);
+        self.system.with_os(cwd, temp_dir);
         Files::sync_all(self);
     }
 
     pub(crate) fn use_in_memory_system(&mut self) {
-        self.mdtest_system_mut().with_in_memory();
+        self.system.with_in_memory();
         Files::sync_all(self);
     }
 
     pub(crate) fn create_directory_all(&self, path: &SystemPath) -> ruff_db::system::Result<()> {
-        self.writable_system()?.create_directory_all(path)
+        self.system.create_directory_all(path)
+    }
+}
+
+#[salsa::db]
+impl SourceDb for Db {
+    fn vendored(&self) -> &VendoredFileSystem {
+        &self.vendored
+    }
+
+    fn system(&self) -> &dyn System {
+        &self.system
+    }
+
+    fn files(&self) -> &Files {
+        &self.files
+    }
+}
+
+#[salsa::db]
+impl ty_module_resolver::Db for Db {}
+
+#[salsa::db]
+impl ty_python_core::Db for Db {
+    fn should_check_file(&self, file: File) -> bool {
+        !file.path(self).is_vendored_path()
+    }
+}
+
+#[salsa::db]
+impl SemanticDb for Db {
+    fn check_file(&self, file: File) -> Vec<Diagnostic> {
+        if !self.should_check_file(file) {
+            return Vec::new();
+        }
+
+        check_file_unwrap(self, self.program_file(file))
+    }
+
+    fn program_file(&self, file: File) -> ProgramFile<'_> {
+        self.program().program_file(self, file)
+    }
+
+    fn python_version_with_source(&self, _file: File) -> &PythonVersionWithSource {
+        &self.settings().program(self).python_version
+    }
+
+    fn rule_selection(&self, file: File) -> &RuleSelection {
+        file_settings(self, file).rules(self)
+    }
+
+    fn lint_registry(&self) -> &LintRegistry {
+        mdtest_lint_registry()
+    }
+
+    fn verbose(&self) -> bool {
+        self.settings().verbose(self)
+    }
+
+    fn is_open_file(&self, _file: File) -> bool {
+        false
+    }
+
+    fn analysis_settings(&self, file: File) -> &AnalysisSettings {
+        file_settings(self, file).analysis(self)
+    }
+
+    fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata> {
+        match file_settings(self, file) {
+            FileSettings::Global => self.settings().dependency_metadata(self).as_ref(),
+            FileSettings::InheritProjectConfig => None,
+            FileSettings::File {
+                dependency_metadata,
+                ..
+            } => dependency_metadata.as_ref(),
+        }
+    }
+
+    fn dyn_clone(&self) -> Box<dyn SemanticDb> {
+        Box::new(self.clone())
+    }
+}
+
+#[salsa::db]
+impl TestProgramDb for Db {
+    fn program_settings(&self) -> &ProgramSettings {
+        self.settings().program(self)
+    }
+}
+
+#[salsa::db]
+impl salsa::Database for Db {}
+
+impl DbWithWritableSystem for Db {
+    fn writable_system(&self) -> ruff_db::system::Result<&dyn WritableSystem> {
+        Ok(&self.system)
     }
 }
 
 #[salsa::tracked(returns(ref))]
-fn file_settings(db: &SemanticDb, file: File) -> FileSettings {
+fn file_settings(db: &dyn SemanticDb, file: File) -> FileSettings {
     let source = source_text(db, file);
     if source.is_notebook() {
         return FileSettings::Global;
@@ -152,23 +244,25 @@ enum FileSettings {
 }
 
 impl FileSettings {
-    fn rules<'db>(&'db self, db: &'db SemanticDb) -> &'db RuleSelection {
+    fn rules<'db>(&'db self, db: &'db Db) -> &'db RuleSelection {
         match self {
-            Self::Global | Self::InheritProjectConfig => Settings::get(db).rule_selection(db),
+            Self::Global | Self::InheritProjectConfig => db.settings().rule_selection(db),
             Self::File { rules, .. } => rules,
         }
     }
 
-    fn analysis<'db>(&'db self, db: &'db SemanticDb) -> &'db AnalysisSettings {
+    fn analysis<'db>(&'db self, db: &'db Db) -> &'db AnalysisSettings {
         match self {
-            Self::Global | Self::InheritProjectConfig => Settings::get(db).analysis(db),
+            Self::Global | Self::InheritProjectConfig => db.settings().analysis(db),
             Self::File { analysis, .. } => analysis,
         }
     }
 }
 
-#[salsa::input(singleton)]
+#[salsa::input(debug)]
 struct Settings {
+    #[returns(ref)]
+    program: ProgramSettings,
     #[default]
     #[returns(ref)]
     analysis: AnalysisSettings,
@@ -178,6 +272,9 @@ struct Settings {
     #[default]
     #[returns(deref)]
     rule_selection: MdtestRuleSelection,
+    #[default]
+    #[returns(copy)]
+    verbose: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -536,44 +633,5 @@ impl WritableSystem for MdtestSystem {
 
     fn dyn_clone(&self) -> Box<dyn WritableSystem> {
         Box::new(self.clone())
-    }
-}
-
-struct MdtestConfiguration;
-impl ty_python_semantic::FileConfiguration for MdtestConfiguration {
-    fn program_file<'db>(&self, db: &'db SemanticDb, file: File) -> ProgramFile<'db> {
-        db.program().program_file(db, file)
-    }
-
-    fn python_version_with_source<'db>(
-        &self,
-        db: &'db SemanticDb,
-        _file: File,
-    ) -> &'db PythonVersionWithSource {
-        &db.program_settings().python_version
-    }
-
-    fn dependency_metadata<'db>(
-        &self,
-        db: &'db SemanticDb,
-        file: File,
-    ) -> Option<&'db DependencyMetadata> {
-        match file_settings(db, file) {
-            FileSettings::Global => Settings::get(db).dependency_metadata(db).as_ref(),
-            FileSettings::InheritProjectConfig => None,
-            FileSettings::File {
-                dependency_metadata,
-                ..
-            } => dependency_metadata.as_ref(),
-        }
-    }
-
-    fn analysis_options<'db>(
-        &self,
-        db: &'db SemanticDb,
-        file: File,
-    ) -> (&'db RuleSelection, &'db AnalysisSettings) {
-        let settings = file_settings(db, file);
-        (settings.rules(db), settings.analysis(db))
     }
 }

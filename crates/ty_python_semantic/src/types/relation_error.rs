@@ -250,7 +250,7 @@ pub(crate) enum ErrorContext<'db> {
 impl<'db> ErrorContext<'db> {
     fn render(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         relation: ErrorRelation,
         help_messages: &mut FxOrderSet<HelpMessages<'db>>,
@@ -738,7 +738,7 @@ enum HelpMessages<'db> {
 impl<'db> HelpMessages<'db> {
     fn attach_to(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment,
         relation: ErrorRelation,
         diag: &mut LintDiagnosticGuard<'_, '_>,
@@ -849,7 +849,7 @@ impl<'db> ErrorContextNode<'db> {
 
     fn render_tree(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         output_lines: &mut Vec<String>,
         help_messages: &mut FxOrderSet<(ErrorRelation, HelpMessages<'db>)>,
@@ -1023,7 +1023,7 @@ impl<'db> ErrorContextTree<'db> {
     /// Render the error context tree as info sub-diagnostics on `diag`.
     pub(in crate::types) fn attach_to(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         diag: &mut LintDiagnosticGuard<'_, '_>,
     ) {

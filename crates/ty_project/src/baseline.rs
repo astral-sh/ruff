@@ -86,13 +86,13 @@ use crate::Db;
 const BASELINE_VERSION: u32 = 0;
 
 /// Returns a diagnostic if the configured baseline cannot be loaded.
-pub(crate) fn settings_diagnostic(db: &Db) -> Option<Diagnostic> {
+pub(crate) fn settings_diagnostic(db: &dyn Db) -> Option<Diagnostic> {
     db.project().settings(db).baseline()?;
     baselines(db).err().map(Error::to_diagnostic)
 }
 
 /// Demotes matched diagnostics to hints and adds a note identifying the baseline.
-pub(crate) fn demote_diagnostics(db: &Db, file: File, diagnostics: &mut [Diagnostic]) {
+pub(crate) fn demote_diagnostics(db: &dyn Db, file: File, diagnostics: &mut [Diagnostic]) {
     let Some(baseline) = baseline(db, file) else {
         return;
     };
@@ -161,7 +161,7 @@ pub struct WriteResult {
 ///
 /// Returns the number of entries written and the diagnostics still to report.
 pub fn write(
-    db: &Db,
+    db: &dyn Db,
     path: &SystemPath,
     diagnostics: Vec<Diagnostic>,
 ) -> anyhow::Result<WriteResult> {
@@ -184,7 +184,7 @@ struct FileBaseline<'a> {
 }
 
 /// Returns the baseline for `file` without depending on the query when baselines are disabled.
-fn baseline(db: &Db, file: File) -> Option<FileBaseline<'_>> {
+fn baseline(db: &dyn Db, file: File) -> Option<FileBaseline<'_>> {
     let project = db.project();
     let path = project.settings(db).baseline()?;
 
@@ -200,7 +200,7 @@ fn baseline(db: &Db, file: File) -> Option<FileBaseline<'_>> {
 
 /// Loads and validates the configured baseline.
 #[salsa::tracked(returns(as_ref), heap_size = ruff_memory_usage::heap_size)]
-fn baselines(db: &Db) -> Result<Option<BaselineFile>, Error> {
+fn baselines(db: &dyn Db) -> Result<Option<BaselineFile>, Error> {
     let project = db.project();
     let Some(path) = project.settings(db).baseline() else {
         return Ok(None);
@@ -248,13 +248,13 @@ struct BaselineFile {
 }
 
 impl BaselineFile {
-    fn for_file(&self, db: &Db, file: File) -> Option<&[BaselineEntry]> {
+    fn for_file(&self, db: &dyn Db, file: File) -> Option<&[BaselineEntry]> {
         let path = project_relative_path(db, file)?;
         self.files.get(path).map(Box::as_ref)
     }
 
     /// Builds a baseline and returns the diagnostics it cannot record.
-    fn from_diagnostics(db: &Db, mut diagnostics: Vec<Diagnostic>) -> (Self, Vec<Diagnostic>) {
+    fn from_diagnostics(db: &dyn Db, mut diagnostics: Vec<Diagnostic>) -> (Self, Vec<Diagnostic>) {
         let mut by_file = FxHashMap::default();
         diagnostics.retain(|diagnostic| {
             let Some(diagnostic) = BaselineDiagnostic::from_diagnostic(diagnostic) else {
@@ -299,7 +299,7 @@ impl BaselineFile {
         (baseline, diagnostics)
     }
 
-    fn write(self, db: &Db, path: &SystemPath) -> anyhow::Result<usize> {
+    fn write(self, db: &dyn Db, path: &SystemPath) -> anyhow::Result<usize> {
         let count = self.files.values().map(|entries| entries.len()).sum();
         let mut serialized = serde_json::to_string_pretty(&self)?;
         serialized.push('\n');
@@ -378,7 +378,7 @@ impl Error {
     }
 }
 
-fn project_relative_path(db: &Db, file: File) -> Option<&SystemPath> {
+fn project_relative_path(db: &dyn Db, file: File) -> Option<&SystemPath> {
     let FilePath::System(path) = file.path(db) else {
         return None;
     };
@@ -432,6 +432,7 @@ mod tests {
 
     use crate::ProjectMetadata;
     use crate::db::testing::TestDb;
+    use ty_python_semantic::Db as _;
 
     use super::baselines;
 

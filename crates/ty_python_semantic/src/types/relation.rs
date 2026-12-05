@@ -261,7 +261,7 @@ impl<'db> UnionType<'db> {
     /// An empty remainder supplies no inference evidence and preserves `T`'s default.
     pub(super) fn residual_typevar_lower_bound(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         source: BoundTypeVarInstance<'db>,
         inferable: TypeVarSet<'db>,
@@ -296,7 +296,7 @@ impl<'db> UnionType<'db> {
 /// source positive. Return `false` unless the source positives are nonempty and all have static
 /// nominal origins whose classes have no explicit bases.
 fn has_missing_generic_nominal_bound<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     source: IntersectionType<'db>,
     target: IntersectionType<'db>,
@@ -331,7 +331,7 @@ fn has_missing_generic_nominal_bound<'db>(
 /// Return the class of a nominal instance with no generic specialization or tuple
 /// specification of its own, provided the class is defined by a `class` statement.
 fn non_generic_nominal_class<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<ClassLiteral<'db>> {
@@ -350,7 +350,7 @@ fn non_generic_nominal_class<'db>(
 /// Recognize a single nominal positive and nominal exclusions, without alias, type-variable, or
 /// enum-literal operands. These classes can still inherit specialized or recursive generic bases.
 fn nominal_intersection_bound<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<ClassLiteral<'db>> {
@@ -373,7 +373,7 @@ fn nominal_intersection_bound<'db>(
 /// Index union alternatives by their required nominal class before checking their exclusions.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 fn nominal_union_index<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     program: Program<'db>,
     union: UnionType<'db>,
 ) -> Option<FxHashMap<ClassLiteral<'db>, Box<[Type<'db>]>>> {
@@ -487,7 +487,7 @@ impl<'db> Type<'db> {
     /// See [`TypeRelation::Subtyping`] for more details.
     pub(crate) fn is_subtype_of(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
     ) -> bool {
@@ -498,7 +498,7 @@ impl<'db> Type<'db> {
 
     pub(super) fn when_subtype_of<'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         constraints: Construction<'_, 'c, 'db>,
@@ -516,7 +516,7 @@ impl<'db> Type<'db> {
 
     pub(super) fn when_constraint_set_subtype_of<'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         constraints: Construction<'_, 'c, 'db>,
@@ -539,7 +539,7 @@ impl<'db> Type<'db> {
     /// See `TypeRelation::Assignability` for more details.
     pub fn is_assignable_to(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
     ) -> bool {
@@ -554,7 +554,7 @@ impl<'db> Type<'db> {
     /// Checks whether the assignability constraints for this pair hold for every specialization.
     pub(super) fn is_assignable_to_via_constraints(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
     ) -> bool {
@@ -565,7 +565,7 @@ impl<'db> Type<'db> {
     /// Whether an attribute accepts every value of `value_ty` through ordinary assignment.
     pub(super) fn is_attribute_writable_with(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
         value_ty: Type<'db>,
@@ -594,7 +594,7 @@ impl<'db> Type<'db> {
     /// are suppressed.
     pub(crate) fn assignability_error_context(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
     ) -> ErrorContextTree<'db> {
@@ -611,7 +611,7 @@ impl<'db> Type<'db> {
     /// are suppressed.
     pub(crate) fn pure_redundancy_error_context(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
     ) -> ErrorContextTree<'db> {
@@ -624,7 +624,7 @@ impl<'db> Type<'db> {
     /// are suppressed.
     fn relation_error_context(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         relation: TypeRelation,
         target: Type<'db>,
@@ -661,7 +661,7 @@ impl<'db> Type<'db> {
     /// Return true if this type is assignable to type `target` using constraint-set typevar rules.
     pub(crate) fn is_constraint_set_assignable_to(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
     ) -> bool {
@@ -680,12 +680,12 @@ impl<'db> Type<'db> {
     /// variables in either type.
     pub(super) fn is_constraint_set_subtype_of(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
     ) -> bool {
         #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| false, heap_size=ruff_memory_usage::heap_size)]
-        fn is_constraint_set_subtype_of_impl<'db>(db: &'db Db, types: TypePair<'db>) -> bool {
+        fn is_constraint_set_subtype_of_impl<'db>(db: &'db dyn Db, types: TypePair<'db>) -> bool {
             let env = ProgramEnvironment::from_program(types.program(db));
             let constraints = ConstraintSetBuilder::new();
             types
@@ -705,7 +705,7 @@ impl<'db> Type<'db> {
 
     pub(super) fn when_assignable_to<'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         constraints: Construction<'_, 'c, 'db>,
@@ -723,13 +723,13 @@ impl<'db> Type<'db> {
 
     pub(super) fn when_assignable_to_owned(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         inferable: TypeVarSet<'db>,
     ) -> Cow<'db, OwnedConstraintSet<'db>> {
         fn when_assignable_to_impl<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             program: Program<'db>,
             source: Type<'db>,
             target: Type<'db>,
@@ -747,7 +747,7 @@ impl<'db> Type<'db> {
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn when_assignable_to_owned_impl<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             types: TypePair<'db>,
         ) -> OwnedConstraintSet<'db> {
             when_assignable_to_impl(
@@ -765,7 +765,7 @@ impl<'db> Type<'db> {
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn when_assignable_to_owned_with_inferable_impl<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             program: Program<'db>,
             source: Type<'db>,
             target: Type<'db>,
@@ -801,7 +801,7 @@ impl<'db> Type<'db> {
 
     /// Returns `true` if assignability is known to be unconditionally satisfied before
     /// constructing the relation checker.
-    pub(super) fn is_trivially_assignable_to(self, db: &'db Db, target: Type<'db>) -> bool {
+    pub(super) fn is_trivially_assignable_to(self, db: &'db dyn Db, target: Type<'db>) -> bool {
         if self.materialized_divergent_fallback().is_none() && self == target {
             return true;
         }
@@ -834,7 +834,7 @@ impl<'db> Type<'db> {
     /// another part of the relation produces a contradiction.
     pub(super) fn when_constraint_set_assignable_to_owned(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         inferable: TypeVarSet<'db>,
@@ -859,7 +859,7 @@ impl<'db> Type<'db> {
 
     pub(super) fn when_constraint_set_assignable_to_owned_with_evaluation(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         inferable: TypeVarSet<'db>,
@@ -867,7 +867,7 @@ impl<'db> Type<'db> {
         provenance: ConstraintProvenance,
     ) -> Cow<'db, OwnedConstraintSet<'db>> {
         fn when_constraint_set_assignable_to_impl<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             source: Type<'db>,
             target: Type<'db>,
@@ -895,7 +895,7 @@ impl<'db> Type<'db> {
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn when_constraint_set_assignable_to_owned_impl<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             types: TypePair<'db>,
         ) -> OwnedConstraintSet<'db> {
             when_constraint_set_assignable_to_impl(
@@ -915,7 +915,7 @@ impl<'db> Type<'db> {
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn when_constraint_set_assignable_to_owned_with_evaluation_impl<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             types: TypePair<'db>,
             inferable: TypeVarSet<'db>,
             typevar_evaluation: TypeVarEvaluation,
@@ -966,14 +966,14 @@ impl<'db> Type<'db> {
     /// Keep construction failures separate from exact assignability answers.
     pub(super) fn inference_relation(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         inferable: TypeVarSet<'db>,
         provenance: ConstraintProvenance,
     ) -> Option<Cow<'db, OwnedConstraintSet<'db>>> {
         fn build<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             source: Type<'db>,
             target: Type<'db>,
@@ -1000,7 +1000,7 @@ impl<'db> Type<'db> {
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn inference_relation_impl<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             program: Program<'db>,
             source: Type<'db>,
             target: Type<'db>,
@@ -1030,7 +1030,7 @@ impl<'db> Type<'db> {
 
     pub(super) fn when_constraint_set_assignable_to<'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         constraints: Construction<'_, 'c, 'db>,
@@ -1053,7 +1053,7 @@ impl<'db> Type<'db> {
     /// See [`TypeRelation::Redundancy`] for more details.
     pub(super) fn is_redundant_with(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
     ) -> bool {
@@ -1085,7 +1085,7 @@ impl<'db> Type<'db> {
     /// unions.
     pub(crate) fn is_pure_redundant_with(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
     ) -> bool {
@@ -1108,7 +1108,7 @@ impl<'db> Type<'db> {
 
     pub(super) fn has_relation_to<'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         constraints: Construction<'_, 'c, 'db>,
@@ -1130,7 +1130,7 @@ impl<'db> Type<'db> {
     #[expect(clippy::too_many_arguments)]
     fn has_relation_to_with_typevar_evaluation<'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         constraints: Construction<'_, 'c, 'db>,
@@ -1174,7 +1174,7 @@ impl<'db> Type<'db> {
     /// [equivalent to]: https://typing.python.org/en/latest/spec/glossary.html#term-equivalent
     pub(crate) fn is_equivalent_to(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
     ) -> bool {
@@ -1195,7 +1195,7 @@ impl<'db> Type<'db> {
     /// ```
     ///
     /// A `true` result still needs a relation check. For example, an alias may expand to `Never`.
-    fn might_be_equivalent_to_never(self, db: &'db Db) -> bool {
+    fn might_be_equivalent_to_never(self, db: &'db dyn Db) -> bool {
         match self {
             Type::NominalInstance(_)
             | Type::LiteralValue(_)
@@ -1214,7 +1214,7 @@ impl<'db> Type<'db> {
 
     pub(crate) fn is_equivalent_to_with_materialization_visitor(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         other: Type<'db>,
         materialization_visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> bool {
@@ -1231,7 +1231,7 @@ impl<'db> Type<'db> {
 
     pub(crate) fn when_equivalent_to<'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
         constraints: Construction<'_, 'c, 'db>,
@@ -1249,7 +1249,7 @@ impl<'db> Type<'db> {
 
     pub(super) fn when_constraint_set_equivalent_to_owned(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
         inferable: TypeVarSet<'db>,
@@ -1260,7 +1260,7 @@ impl<'db> Type<'db> {
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn when_constraint_set_equivalent_to_impl<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             types: TypePair<'db>,
             inferable: TypeVarSet<'db>,
         ) -> OwnedConstraintSet<'db> {
@@ -1294,7 +1294,7 @@ impl<'db> Type<'db> {
 
     pub(super) fn is_constraint_set_equivalent_to(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
     ) -> bool {
@@ -1308,7 +1308,7 @@ impl<'db> Type<'db> {
 
     fn when_equivalent_to_with_materialization_visitor<'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         other: Type<'db>,
         constraints: Construction<'_, 'c, 'db>,
         materialization_visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -1350,7 +1350,7 @@ impl<'db> Type<'db> {
     /// `false` answers in some cases.
     pub(crate) fn is_disjoint_from(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
     ) -> bool {
@@ -1361,7 +1361,7 @@ impl<'db> Type<'db> {
 
     pub(crate) fn when_disjoint_from<'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
         constraints: Construction<'_, 'c, 'db>,
@@ -1389,7 +1389,7 @@ impl<'db> Type<'db> {
     /// Re-run a successful disjointness check with diagnostic context collection enabled.
     pub(crate) fn disjointness_error_context(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
     ) -> ErrorContextTree<'db> {
@@ -1416,7 +1416,7 @@ impl<'db> Type<'db> {
     /// disjoint, typically for engaging a fast path in some algorithm.
     pub(crate) fn when_trivially_disjoint_from<'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
         constraints: Construction<'_, 'c, 'db>,
@@ -1487,14 +1487,14 @@ impl<'db> HasIdentity<'db>
         self.0 == other.0 && self.1 == other.1 && self.2 == other.2 && self.3 == other.3
     }
 
-    fn may_share_identity(&self, db: &'db Db, other: &Self) -> bool {
+    fn may_share_identity(&self, db: &'db dyn Db, other: &Self) -> bool {
         self.0.may_share_type_identity(db, other.0)
             && self.1.may_share_type_identity(db, other.1)
             && self.2 == other.2
             && self.3.is_lazy() == other.3.is_lazy()
     }
 
-    fn to_identity(&self, db: &'db Db) -> Self::Id {
+    fn to_identity(&self, db: &'db dyn Db) -> Self::Id {
         (
             self.0.to_type_identity(db),
             self.1.to_type_identity(db),
@@ -1676,13 +1676,13 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         }
     }
 
-    pub(super) fn collects(&self, db: &'db Db, typevar: BoundTypeVarInstance<'db>) -> bool {
+    pub(super) fn collects(&self, db: &'db dyn Db, typevar: BoundTypeVarInstance<'db>) -> bool {
         self.typevar_evaluation.is_lazy() && typevar.is_inferable(db, self.inferable)
     }
 
     pub(super) fn try_is_never_satisfied(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         set: ConstraintSet<'db, 'c>,
     ) -> Result<bool, ProjectionError> {
         set.try_is_never_satisfied(db, self.env, self.inferable, self.constraints.budget)
@@ -1690,7 +1690,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     pub(super) fn try_is_always_satisfied(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         set: ConstraintSet<'db, 'c>,
     ) -> Result<bool, ProjectionError> {
         set.try_is_always_satisfied(db, self.env, self.inferable, self.constraints.budget)
@@ -1699,7 +1699,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     /// Checks class subtyping without discarding the active recursive relation state.
     pub(super) fn is_class_subtype(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: ClassType<'db>,
         target: ClassType<'db>,
     ) -> Result<bool, ProjectionError> {
@@ -1721,7 +1721,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     fn collect_typevar_lower_bound(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: Type<'db>,
         bound_typevar: BoundTypeVarInstance<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -1745,7 +1745,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     pub(super) fn check_declared_typevar_bounds(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: Type<'db>,
         bound_typevar: BoundTypeVarInstance<'db>,
         inferred: ConstraintSet<'db, 'c>,
@@ -1782,7 +1782,11 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             && matches!(self.typevar_evaluation, TypeVarEvaluation::Eager)
     }
 
-    fn should_expand_intersection(&self, db: &'db Db, intersection: IntersectionType<'db>) -> bool {
+    fn should_expand_intersection(
+        &self,
+        db: &'db dyn Db,
+        intersection: IntersectionType<'db>,
+    ) -> bool {
         intersection
             .positive(db)
             .iter()
@@ -1795,7 +1799,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     fn check_source_typevar_bounds(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: Type<'db>,
         bound_or_constraints: TypeVarBoundOrConstraints<'db>,
         target: Type<'db>,
@@ -1827,7 +1831,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     fn check_source_union(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         union: UnionType<'db>,
         target: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -1862,7 +1866,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     fn check_target_union(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: Type<'db>,
         union: UnionType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -2140,7 +2144,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     fn check_target_intersection(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: Type<'db>,
         intersection: IntersectionType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -2200,7 +2204,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     /// use the equivalent bound `U ≤ B | A` to retain specializations such as `U = A`.
     fn check_typevar_with_exclusions(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         intersection: IntersectionType<'db>,
         target: Type<'db>,
     ) -> Option<ConstraintSet<'db, 'c>> {
@@ -2256,7 +2260,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     fn check_source_intersection(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         intersection: IntersectionType<'db>,
         target: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -2389,7 +2393,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     fn with_recursion_guard(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: Type<'db>,
         target: Type<'db>,
         work: impl FnOnce() -> ConstraintSet<'db, 'c>,
@@ -2425,7 +2429,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     fn recursive_type_pair_fallback(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: Type<'db>,
         target: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -2457,7 +2461,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     /// that are unrelated to each other in the regular-class domain (they do not inherit each
     /// other or any other common base), but they are all constrained to have a metaclass that
     /// inherits from `ABCMeta`.
-    fn is_metaclass_instance(&self, db: &'db Db, target: Type<'db>) -> bool {
+    fn is_metaclass_instance(&self, db: &'db dyn Db, target: Type<'db>) -> bool {
         target.as_nominal_instance().is_some_and(|instance| {
             let env = self.env;
             KnownClass::Type
@@ -2502,7 +2506,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     /// branches to decide their relation.
     fn check_typevar_subclass_relation_to_target(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source_subclass: SubclassOfType<'db>,
         target: Type<'db>,
     ) -> Option<ConstraintSet<'db, 'c>> {
@@ -2539,7 +2543,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     /// `check_type_pair` call when comparing recursive aliases in unoptimized builds.
     fn check_fixed_typevar_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: Type<'db>,
         target: Type<'db>,
     ) -> Option<ConstraintSet<'db, 'c>> {
@@ -2611,7 +2615,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     /// Return a constraint set indicating the conditions under which `self.relation` holds between `source` and `target`.
     pub(super) fn check_type_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: Type<'db>,
         target: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -2792,7 +2796,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     // Keep the large dispatch below off the stack while unfolding recursive aliases.
     fn check_normalized_type_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: Type<'db>,
         target: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -3842,7 +3846,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     fn check_sequence_literal(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         target_class: ClassType<'db>,
         literal_class: KnownClass,
         element_type: impl FnOnce() -> Type<'db>,
@@ -3871,7 +3875,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
     pub(super) fn check_property_instance_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: PropertyInstanceType<'db>,
         target: PropertyInstanceType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -3942,7 +3946,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     /// This intentionally does not match arbitrary gradual callables like `Callable[..., object]`
     /// or prefixed gradual forms like `Callable[Concatenate[int, ...], object]`; it only matches
     /// the internal value used to represent a bare `...` `ParamSpec` specialization.
-    fn is_gradual_paramspec_value(db: &'db Db, callable: CallableType<'db>) -> bool {
+    fn is_gradual_paramspec_value(db: &'db dyn Db, callable: CallableType<'db>) -> bool {
         callable.kind(db) == CallableTypeKind::ParamSpecValue
             && callable
                 .signatures(db)
@@ -4006,7 +4010,7 @@ impl<'c, 'db> EquivalenceChecker<'_, 'c, 'db> {
 
     pub(super) fn check_type_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         left: Type<'db>,
         right: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -4099,7 +4103,7 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
     /// Retain a failed subtyping or assignability check that proves disjointness.
     pub(super) fn check_relation_with_context(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         mut checker: TypeRelationChecker<'_, 'c, 'db>,
         check: impl FnOnce(&TypeRelationChecker<'_, 'c, 'db>) -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c> {
@@ -4133,7 +4137,7 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
 
     fn with_recursion_guard(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: Type<'db>,
         target: Type<'db>,
         work: impl FnOnce() -> ConstraintSet<'db, 'c>,
@@ -4143,7 +4147,7 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
 
     fn any_protocol_members_absent_or_disjoint(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         protocol: ProtocolInstanceType<'db>,
         other: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -4221,7 +4225,7 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
     /// that type, or if the other type is covered by one of the intersection's negative elements.
     fn check_intersection_pair_via_elements(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         left: Type<'db>,
         right: Type<'db>,
         intersection: IntersectionType<'db>,
@@ -4260,7 +4264,7 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
 
     pub(super) fn check_type_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         left: Type<'db>,
         right: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -4279,7 +4283,7 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
 
     fn check_type_pair_impl(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         left: Type<'db>,
         right: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -5303,7 +5307,7 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
 
     fn check_property_instance_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         left: PropertyInstanceType<'db>,
         right: PropertyInstanceType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -5343,7 +5347,7 @@ impl<'db> RedundancyPair<'db> {
         cycle_fn=redundancy_cycle_recover,
         heap_size=ruff_memory_usage::heap_size,
     )]
-    fn first_redundant_with_second(self, db: &'db Db) -> bool {
+    fn first_redundant_with_second(self, db: &'db dyn Db) -> bool {
         self.check(db, self.first(db), self.second(db))
     }
 
@@ -5353,11 +5357,11 @@ impl<'db> RedundancyPair<'db> {
         cycle_fn=redundancy_cycle_recover,
         heap_size=ruff_memory_usage::heap_size,
     )]
-    fn second_redundant_with_first(self, db: &'db Db) -> bool {
+    fn second_redundant_with_first(self, db: &'db dyn Db) -> bool {
         self.check(db, self.second(db), self.first(db))
     }
 
-    fn check(self, db: &'db Db, source: Type<'db>, target: Type<'db>) -> bool {
+    fn check(self, db: &'db dyn Db, source: Type<'db>, target: Type<'db>) -> bool {
         let env = ProgramEnvironment::from_program(self.program(db));
         source
             .has_relation_to(
@@ -5373,7 +5377,7 @@ impl<'db> RedundancyPair<'db> {
 }
 
 fn redundancy_cycle_initial(
-    _db: &Db,
+    _db: &dyn Db,
     _id: salsa::Id,
     _previous: Option<&bool>,
     _pair: RedundancyPair<'_>,
@@ -5389,7 +5393,7 @@ fn redundancy_cycle_initial(
     reason = "Salsa passes the previous value by reference"
 )]
 fn redundancy_cycle_recover(
-    _db: &Db,
+    _db: &dyn Db,
     _cycle: &salsa::Cycle,
     previous: &bool,
     current: bool,

@@ -61,7 +61,7 @@ pub(super) struct TypeExpressionAssignment<'db> {
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(super) fn type_expression_assignment<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> Option<TypeExpressionAssignment<'db>> {
     let source = resolve_imported_definition(db, definition)?;
@@ -94,7 +94,7 @@ pub(super) fn type_expression_assignment<'db>(
 /// Thus, `None` does not establish that a reference is invalid. Conversely, `Some` identifies
 /// a candidate whose right-hand side still needs to be validated by type-expression inference.
 fn legacy_type_alias_definition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> Option<LegacyTypeAliasDefinition<'db>> {
     let module;
@@ -202,7 +202,7 @@ fn legacy_type_alias_definition<'db>(
 /// remain eligible for the usual fallback, including unresolved and ambiguous imports.
 #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
 pub(super) fn non_alias_assignment<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
     ty: Type<'db>,
 ) -> Option<Definition<'db>> {
@@ -271,7 +271,7 @@ pub(super) fn non_alias_assignment<'db>(
 /// targets return `None`. If resolution fails, the shared resolver falls back to the original
 /// import definition; callers still need to check that the result is an assignment.
 fn resolve_imported_definition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> Option<Definition<'db>> {
     if !definition.kind(db).is_import() {
@@ -303,7 +303,7 @@ fn resolve_imported_definition<'db>(
 /// Return `None` when lookup cannot identify a unique usable definition, for example when
 /// bindings are ambiguous or a separate annotation determines the name's type.
 fn forwarding_alias_definition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
     value: &ast::Expr,
 ) -> Option<Definition<'db>> {
@@ -329,7 +329,7 @@ fn forwarding_alias_definition<'db>(
 /// Resolve a name to its unique reachable definition. Names parsed from a string annotation
 /// use the enclosing string's scope because they have no use site in the semantic index.
 fn referenced_name_definition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     file: ProgramFile<'db>,
     name: &ast::ExprName,
     string_annotation_scope: Option<FileScopeId>,
@@ -401,7 +401,7 @@ fn referenced_name_definition<'db>(
 
 /// Return no target for an unbound source, and reject ambiguous or possibly unbound sources.
 fn unique_forwarding_target<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     mut bindings: BindingWithConstraintsIterator<'_, 'db>,
 ) -> Result<Option<Definition<'db>>, ()> {
     let assume_bound = bindings.boundness_analysis() == BoundnessAnalysis::AssumeBound;
@@ -448,7 +448,7 @@ fn unique_forwarding_target<'db>(
 /// constructor rather than reusing that provisional non-generic value.
 #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
 pub(in crate::types) fn legacy_type_alias_parameters<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> Option<GenericContext<'db>> {
     let file = definition.program_file(db);
@@ -471,7 +471,7 @@ pub(in crate::types) fn legacy_type_alias_parameters<'db>(
 }
 
 struct LegacyTypeVarCollector<'db> {
-    db: &'db Db,
+    db: &'db dyn Db,
     alias_definition: Definition<'db>,
     string_annotation_scope: Option<FileScopeId>,
     variables: FxOrderSet<BoundTypeVarInstance<'db>>,

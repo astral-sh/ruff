@@ -22,7 +22,7 @@ impl<'db> Type<'db> {
     /// Uninhabited types return [`Truthiness::Uninhabited`]: neither boolean outcome is possible.
     /// This describes the value type; a compound expression can also fail to complete because
     /// of its operands, even when its inferred result type is inhabited.
-    pub(crate) fn bool(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Truthiness {
+    pub(crate) fn bool(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Truthiness {
         self.try_bool_impl(
             db,
             env,
@@ -40,7 +40,7 @@ impl<'db> Type<'db> {
     /// Returns an error if the type doesn't implement `__bool__` correctly.
     pub(crate) fn try_bool(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Result<Truthiness, BoolError<'db>> {
         self.try_bool_impl(
@@ -65,7 +65,7 @@ impl<'db> Type<'db> {
     #[inline]
     fn try_bool_impl(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         allow_short_circuit: bool,
         visitor: &TryBoolVisitor<'db>,

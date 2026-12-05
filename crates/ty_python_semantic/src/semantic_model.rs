@@ -47,7 +47,7 @@ use ty_python_core::{Program, ProgramFile};
 /// will result in panics and confusing results if handed to the wrong subsystem. `SemanticModel`
 /// methods will automatically handle using the string literal's AST node when necessary.
 pub struct SemanticModel<'db> {
-    db: &'db Db,
+    db: &'db dyn Db,
     file: ProgramFile<'db>,
     /// If `Some` then this `SemanticModel` is for analyzing the sub-AST of a string annotation.
     /// This expression will be used as a witness to the scope/location we're analyzing.
@@ -55,7 +55,7 @@ pub struct SemanticModel<'db> {
 }
 
 impl<'db> SemanticModel<'db> {
-    pub fn new(db: &'db Db, file: ProgramFile<'db>) -> Self {
+    pub fn new(db: &'db dyn Db, file: ProgramFile<'db>) -> Self {
         Self {
             db,
             file,
@@ -63,7 +63,7 @@ impl<'db> SemanticModel<'db> {
         }
     }
 
-    pub fn db(&self) -> &'db Db {
+    pub fn db(&self) -> &'db dyn Db {
         self.db
     }
 
@@ -709,7 +709,7 @@ impl<'db> SemanticModel<'db> {
         >;
 
         fn collect<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             ty: Type<'db>,
             visitor: &StringLiteralCandidatesVisitor<'db>,
         ) -> Vec<ExpectedStringLiteralCompletion<'db>> {

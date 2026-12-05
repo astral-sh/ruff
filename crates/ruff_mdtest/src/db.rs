@@ -1,22 +1,15 @@
+use ruff_db::Db as SourceDb;
 use ruff_db::files::Files;
-use ruff_db::system::{DbWithWritableSystem, InMemorySystem, SystemPath};
+use ruff_db::system::{DbWithWritableSystem, InMemorySystem, System, SystemPath, WritableSystem};
 use ruff_db::vendored::VendoredFileSystem;
 
 #[salsa::db]
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Db {
-    base: ruff_db::Db,
-}
-impl Default for Db {
-    fn default() -> Self {
-        Self {
-            base: ruff_db::Db::new(
-                salsa::Storage::default(),
-                InMemorySystem::default(),
-                VendoredFileSystem::default(),
-            ),
-        }
-    }
+    storage: salsa::Storage,
+    files: Files,
+    system: InMemorySystem,
+    vendored: VendoredFileSystem,
 }
 
 impl Db {
@@ -25,16 +18,35 @@ impl Db {
     }
 
     pub(crate) fn use_in_memory_system(&mut self) {
-        self.system()
-            .as_any()
-            .downcast_ref::<InMemorySystem>()
-            .unwrap()
-            .fs()
-            .remove_all();
+        self.system.fs().remove_all();
         Files::sync_all(self);
     }
 
     pub(crate) fn create_directory_all(&self, path: &SystemPath) -> ruff_db::system::Result<()> {
-        self.writable_system()?.create_directory_all(path)
+        self.system.create_directory_all(path)
+    }
+}
+
+#[salsa::db]
+impl SourceDb for Db {
+    fn vendored(&self) -> &VendoredFileSystem {
+        &self.vendored
+    }
+
+    fn system(&self) -> &dyn System {
+        &self.system
+    }
+
+    fn files(&self) -> &Files {
+        &self.files
+    }
+}
+
+#[salsa::db]
+impl salsa::Database for Db {}
+
+impl DbWithWritableSystem for Db {
+    fn writable_system(&self) -> ruff_db::system::Result<&dyn WritableSystem> {
+        Ok(&self.system)
     }
 }

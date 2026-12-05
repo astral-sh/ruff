@@ -59,7 +59,7 @@ impl<'db> UnionOperand<'db> {
 
     fn denoted(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Result<Type<'db>, InvalidTypeExpressionError<'db>> {
         match self {
@@ -71,7 +71,7 @@ impl<'db> UnionOperand<'db> {
 
 /// Returns the runtime union operand for `value`, replacing `None` with the `NoneType` class.
 fn normalize_none_operand<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     value: Type<'db>,
 ) -> Type<'db> {
@@ -87,7 +87,7 @@ fn normalize_none_operand<'db>(
 /// We approximate runtime equality with type equivalence, so `list[int | str]` matches
 /// `list[str | int]`.
 fn same_generic_operand<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     left: GenericAlias<'db>,
     right: GenericAlias<'db>,
@@ -101,12 +101,12 @@ impl<'db> UnionTypeInstance<'db> {
         Type::KnownInstance(KnownInstanceType::UnionType(self))
     }
 
-    pub(super) fn from_type_expression(db: &'db Db, ty: Type<'db>) -> Self {
+    pub(super) fn from_type_expression(db: &'db dyn Db, ty: Type<'db>) -> Self {
         Self::new_internal(db, RuntimeUnion::Evaluated { values: None, ty })
     }
 
     pub(crate) fn from_value_expression_types(
-        db: &'db Db,
+        db: &'db dyn Db,
         values: [Type<'db>; 2],
         scope_id: ScopeId<'db>,
         typevar_binding_context: Option<Definition<'db>>,
@@ -138,7 +138,7 @@ impl<'db> UnionTypeInstance<'db> {
     /// as a type expression.
     pub(super) fn union_type(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Result<Type<'db>, InvalidTypeExpressionError<'db>> {
         match self.kind(db) {
@@ -151,7 +151,7 @@ impl<'db> UnionTypeInstance<'db> {
     /// operand. Operands with different type variable bindings remain distinct. Evaluated unions
     /// keep their stored representation.
     #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-    fn canonical_value(self, db: &'db Db) -> Self {
+    fn canonical_value(self, db: &'db dyn Db) -> Self {
         let RuntimeUnion::Pep604(operands) = self.kind(db) else {
             return self;
         };
@@ -163,7 +163,7 @@ impl<'db> UnionTypeInstance<'db> {
     /// The comparison accounts for the order of distinct operands and the types the unions denote.
     pub(super) fn same_value(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Self,
     ) -> bool {
@@ -205,7 +205,7 @@ impl<'db> UnionTypeInstance<'db> {
     /// Returns whether the operands prove that the unions must be distinct runtime objects.
     pub(super) fn is_disjoint_from(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Self,
     ) -> bool {
@@ -242,7 +242,7 @@ impl<'db> UnionTypeInstance<'db> {
     ///
     /// Visiting each shared union once avoids exponential work when assignments reuse a prefix.
     fn leaves(
-        db: &'db Db,
+        db: &'db dyn Db,
         operands: &'db [UnionOperand<'db>],
     ) -> impl Iterator<Item = &'db UnionOperand<'db>> {
         let mut pending: Vec<_> = operands.iter().rev().collect();
@@ -278,7 +278,7 @@ impl<'db> UnionTypeInstance<'db> {
     )]
     fn normalized_union(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         program: Program<'db>,
     ) -> Result<Type<'db>, InvalidTypeExpressionError<'db>> {
         let env = ProgramEnvironment::from_program(program);
@@ -287,7 +287,7 @@ impl<'db> UnionTypeInstance<'db> {
 
     fn build_union_type(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         mut builder: UnionBuilder<'db>,
     ) -> Result<Type<'db>, InvalidTypeExpressionError<'db>> {
@@ -305,7 +305,7 @@ impl<'db> UnionTypeInstance<'db> {
     /// Returns the types of this union's immediate operand values, if they were recorded.
     fn value_operands(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
     ) -> Option<impl DoubleEndedIterator<Item = Type<'db>> + 'db> {
         match self.kind(db) {
             RuntimeUnion::Pep604(operands) => {
@@ -319,7 +319,7 @@ impl<'db> UnionTypeInstance<'db> {
 
     pub(super) fn apply_type_mapping_impl(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         type_mapping: &TypeMapping<'_, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -380,7 +380,7 @@ impl<'db> UnionTypeInstance<'db> {
     /// recover class objects from its members where possible.
     pub(crate) fn value_expression_types(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> impl Iterator<Item = Type<'db>> {
         let mut pending = vec![self.into_type()];
@@ -434,7 +434,7 @@ impl<'db> UnionTypeInstance<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -513,7 +513,7 @@ impl<'db> UnionTypeInstance<'db> {
 }
 
 pub(super) fn walk_union_type_instance<'db, V: TypeVisitor<'db> + ?Sized>(
-    db: &'db Db,
+    db: &'db dyn Db,
     instance: UnionTypeInstance<'db>,
     visitor: &V,
 ) {

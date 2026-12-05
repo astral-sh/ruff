@@ -53,7 +53,7 @@ impl get_size2::GetSize for ModelMetadata<'_> {}
 #[salsa::tracked]
 impl<'db> ModelMetadata<'db> {
     pub(in crate::types) fn from_class(
-        db: &'db Db,
+        db: &'db dyn Db,
         class: StaticClassLiteral<'db>,
         transformer_params: DataclassTransformerParams<'db>,
     ) -> Self {
@@ -64,36 +64,36 @@ impl<'db> ModelMetadata<'db> {
         )
     }
 
-    fn accepts_extra(self, db: &'db Db) -> bool {
+    fn accepts_extra(self, db: &'db dyn Db) -> bool {
         !matches!(self.config(db).extra, Some(ExtraBehavior::Forbid))
     }
 
-    fn discards_extra(self, db: &'db Db) -> bool {
+    fn discards_extra(self, db: &'db dyn Db) -> bool {
         matches!(self.config(db).extra, None | Some(ExtraBehavior::Ignore))
     }
 
-    pub(in crate::types) fn validates_by_alias(self, db: &'db Db) -> bool {
+    pub(in crate::types) fn validates_by_alias(self, db: &'db dyn Db) -> bool {
         let (validate_by_alias, _) = self.config(db).validation_config();
         validate_by_alias.enabled_or(true)
     }
 
-    pub(in crate::types) fn validates_by_name(self, db: &'db Db) -> bool {
+    pub(in crate::types) fn validates_by_name(self, db: &'db dyn Db) -> bool {
         let (_, validate_by_name) = self.config(db).validation_config();
         validate_by_name.enabled_or(false)
     }
 
-    pub(in crate::types) fn field_is_strict(self, db: &'db Db, field: ConfigBoolean) -> bool {
+    pub(in crate::types) fn field_is_strict(self, db: &'db dyn Db, field: ConfigBoolean) -> bool {
         field.or(self.config(db).strict).is_enabled()
     }
 
-    pub(in crate::types) fn is_frozen(self, db: &'db Db) -> bool {
+    pub(in crate::types) fn is_frozen(self, db: &'db dyn Db) -> bool {
         self.config(db).frozen.is_enabled()
     }
 
     #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
     pub(in crate::types) fn generated_hash(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         class: StaticClassLiteral<'db>,
         specialization: Option<Specialization<'db>>,
     ) -> Option<Type<'db>> {
@@ -167,7 +167,7 @@ impl<'db> FieldMetadata<'db> {
     /// ```py
     /// field: int = Field(default=0, alias="field_alias")
     /// ```
-    fn collect_from_rhs_type(&mut self, db: &'db Db, rhs_type: Option<Type<'db>>) {
+    fn collect_from_rhs_type(&mut self, db: &'db dyn Db, rhs_type: Option<Type<'db>>) {
         match rhs_type {
             Some(Type::KnownInstance(KnownInstanceType::Field(field))) => {
                 // `own_fields_inner` has already specialized the right-hand side, including
@@ -193,7 +193,7 @@ impl<'db> FieldMetadata<'db> {
     /// where `StrictInt` is defined as `StrictInt = Annotated[int, Strict()]`.
     fn collect_from_annotation(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         definition: Definition<'db>,
         specialization: Option<Specialization<'db>>,
     ) {
@@ -288,7 +288,7 @@ impl<'db> FieldMetadata<'db> {
     /// Collect Pydantic field metadata from the `Annotated` part of a field's annotation.
     fn collect_from_annotated(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         definition: ScopedDefinition<'db>,
         annotation: &Expr,
         specialization: Option<Specialization<'db>>,
@@ -349,7 +349,7 @@ impl<'db> FieldMetadata<'db> {
 
     fn merge_field(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         field: FieldInstance<'db>,
         specialization: Option<Specialization<'db>>,
     ) {
@@ -370,7 +370,7 @@ impl<'db> FieldMetadata<'db> {
 
     fn merge_field_call(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         definition: ScopedDefinition<'db>,
         call: &ExprCall,
         call_type: Type<'db>,
@@ -429,7 +429,7 @@ struct ScopedDefinition<'db> {
 /// Look up an `Annotated` argument in the scope of the field or type alias that defines it.
 /// Expressions parsed from a quoted annotation have no scope in the semantic index.
 fn field_expression_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: ScopedDefinition<'db>,
     expression: &Expr,
 ) -> Type<'db> {
@@ -437,7 +437,7 @@ fn field_expression_type<'db>(
 }
 
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-fn type_alias_strictness<'db>(db: &'db Db, alias: PEP695TypeAliasType<'db>) -> ConfigBoolean {
+fn type_alias_strictness<'db>(db: &'db dyn Db, alias: PEP695TypeAliasType<'db>) -> ConfigBoolean {
     let definition = TypeAliasType::PEP695(alias).definition(db);
     let mut metadata = FieldMetadata::default();
     metadata.collect_from_annotation(db, definition, None);
@@ -446,7 +446,7 @@ fn type_alias_strictness<'db>(db: &'db Db, alias: PEP695TypeAliasType<'db>) -> C
 
 /// Resolve a Pydantic field's metadata from its annotation and right-hand side.
 pub(in crate::types) fn field_metadata<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Option<Definition<'db>>,
     declared_ty: Type<'db>,
     rhs_type: Option<Type<'db>>,
@@ -608,13 +608,17 @@ impl ConfigBoolean {
     }
 }
 
-fn config_boolean(db: &Db, definition: Definition<'_>, keyword: Option<&Keyword>) -> ConfigBoolean {
+fn config_boolean(
+    db: &dyn Db,
+    definition: Definition<'_>,
+    keyword: Option<&Keyword>,
+) -> ConfigBoolean {
     keyword.map_or(ConfigBoolean::Unspecified, |keyword| {
         ConfigBoolean::from_type(definition_expression_type(db, definition, &keyword.value))
     })
 }
 
-pub(in crate::types) fn is_model<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> bool {
+pub(in crate::types) fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> bool {
     class
         .iter_mro(db, None)
         .filter_map(ClassBase::into_class)
@@ -631,7 +635,7 @@ pub(in crate::types) enum SetAttrBehavior {
 
 /// Return the model's assignment behavior for `attribute`, or `None` if it cannot be determined.
 pub(in crate::types) fn setattr_behavior(
-    db: &Db,
+    db: &dyn Db,
     env: &ProgramEnvironment<'_>,
     ty: Type<'_>,
     attribute: &str,
@@ -667,7 +671,7 @@ pub(in crate::types) fn setattr_behavior(
 /// Check whether attribute assignments use Pydantic's setter. Return `None` if the MRO does not
 /// resolve to a known setter.
 pub(in crate::types) fn uses_base_model_setattr<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     class: StaticClassLiteral<'db>,
 ) -> Option<bool> {
@@ -697,7 +701,7 @@ pub(in crate::types) fn uses_base_model_setattr<'db>(
 /// Pydantic's `Field(...)` uses the ellipsis as a required-field sentinel, so it does not provide
 /// a default value.
 pub(in crate::types) fn field_provides_default(
-    db: &Db,
+    db: &dyn Db,
     function: FunctionType<'_>,
     default: Type<'_>,
 ) -> bool {
@@ -710,14 +714,14 @@ pub(in crate::types) fn field_provides_default(
 /// Pydantic model fields are generally keyword-only, but a root model's `root` field can also be
 /// passed positionally.
 pub(in crate::types) fn constructor_fields_are_keyword_only(
-    db: &Db,
+    db: &dyn Db,
     class: StaticClassLiteral<'_>,
 ) -> bool {
     !is_root_model(db, class)
 }
 
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-fn is_root_model<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> bool {
+fn is_root_model<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> bool {
     class
         .iter_mro(db, None)
         .filter_map(ClassBase::into_class)
@@ -729,7 +733,7 @@ fn is_root_model<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> bool {
 /// A settings model can populate any field from environment variables or another configured
 /// settings source, so no field value is necessarily required at the call site.
 pub(in crate::types) fn constructor_fields_are_optional(
-    db: &Db,
+    db: &dyn Db,
     class: StaticClassLiteral<'_>,
 ) -> bool {
     class
@@ -744,7 +748,7 @@ pub(in crate::types) fn constructor_fields_are_optional(
 /// `model_config` for a single instantiation. These parameters are defined on
 /// `BaseSettings.__init__`, so we reuse them instead of duplicating their names and types.
 pub(in crate::types) fn extend_settings_constructor_parameters<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     class: StaticClassLiteral<'db>,
     parameters: &mut Vec<Parameter<'db>>,
 ) {
@@ -786,7 +790,7 @@ pub(in crate::types) fn extend_settings_constructor_parameters<'db>(
     cycle_initial=|_, _, _, _| ModelConfig::unknown(),
     heap_size=ruff_memory_usage::heap_size,
 )]
-fn model_config<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> ModelConfig {
+fn model_config<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> ModelConfig {
     let mut config = ModelConfig::default();
 
     // Pydantic merges the effective config from each direct base from left to right. A later base
@@ -823,7 +827,7 @@ fn model_config<'db>(db: &'db Db, class: StaticClassLiteral<'db>) -> ModelConfig
     config
 }
 
-fn inherited_model_config(db: &Db, class: StaticClassLiteral<'_>) -> Option<ModelConfig> {
+fn inherited_model_config(db: &dyn Db, class: StaticClassLiteral<'_>) -> Option<ModelConfig> {
     for base in class.iter_mro(db, None).filter_map(ClassBase::into_class) {
         let Some((base, _)) = base.static_class_literal(db) else {
             return Some(ModelConfig::unknown());
@@ -835,7 +839,7 @@ fn inherited_model_config(db: &Db, class: StaticClassLiteral<'_>) -> Option<Mode
     None
 }
 
-fn own_model_config(db: &Db, class: StaticClassLiteral<'_>) -> Option<ModelConfig> {
+fn own_model_config(db: &dyn Db, class: StaticClassLiteral<'_>) -> Option<ModelConfig> {
     let model_config = class_member(db, class.body_scope(db), "model_config")
         .inner
         .place;
@@ -939,7 +943,7 @@ fn own_model_config(db: &Db, class: StaticClassLiteral<'_>) -> Option<ModelConfi
     })
 }
 
-fn model_config_from_dict(db: &Db, definition: Definition<'_>, dict: &ExprDict) -> ModelConfig {
+fn model_config_from_dict(db: &dyn Db, definition: Definition<'_>, dict: &ExprDict) -> ModelConfig {
     let mut config = ModelConfig::default();
 
     for item in dict {
@@ -975,7 +979,7 @@ fn model_config_from_dict(db: &Db, definition: Definition<'_>, dict: &ExprDict) 
     config
 }
 
-fn class_keyword_config(db: &Db, class: StaticClassLiteral<'_>) -> ModelConfig {
+fn class_keyword_config(db: &dyn Db, class: StaticClassLiteral<'_>) -> ModelConfig {
     let definition = class.definition(db);
     let module = parsed_module(db, class.python_file(db)).load(db);
     let kind = definition.kind(db);
@@ -1024,7 +1028,7 @@ fn class_keyword_config(db: &Db, class: StaticClassLiteral<'_>) -> ModelConfig {
 
 /// Return the input type accepted by a Pydantic field's synthesized constructor parameter.
 pub(in crate::types) fn constructor_parameter_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     class: StaticClassLiteral<'db>,
     validated_fields: &FxHashSet<Name>,
     field_name: &Name,
@@ -1058,7 +1062,7 @@ pub(in crate::types) fn constructor_parameter_type<'db>(
 /// are absent from many of its subclasses.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 pub(in crate::types) fn fields_with_raw_input_validators<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     class: StaticClassLiteral<'db>,
     field_names: Box<[Name]>,
 ) -> FxHashSet<Name> {
@@ -1117,7 +1121,7 @@ pub(in crate::types) fn fields_with_raw_input_validators<'db>(
 
 /// Collect targets of a method's `before` and `plain` validators that can still widen a field.
 fn raw_input_validator_targets<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
     remaining: &FxHashSet<Name>,
 ) -> Vec<&'db str> {
@@ -1168,7 +1172,7 @@ fn raw_input_validator_targets<'db>(
 
 /// Return the documented Python input type accepted by Pydantic for `field_type` in lax mode.
 fn lax_input_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     field_type: Type<'db>,
 ) -> Type<'db> {
@@ -1176,7 +1180,7 @@ fn lax_input_type<'db>(
 }
 
 fn lax_input_type_impl<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     field_type: Type<'db>,
     expanding_types: &mut FxHashSet<Type<'db>>,
@@ -1341,7 +1345,7 @@ fn lax_input_type_impl<'db>(
 /// a field annotated with an `IntList` derived from `RootModel[list[int]]` accepts both an
 /// `IntList` instance and an `Iterable[LaxInt]`.
 fn root_model_input_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     field_type: Type<'db>,
     expanding_types: &mut FxHashSet<Type<'db>>,
@@ -1386,7 +1390,7 @@ fn root_model_input_type<'db>(
 /// input values. Other custom validators can accept additional input types, which are not modeled
 /// here.
 fn model_input_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     field_type: Type<'db>,
 ) -> Option<Type<'db>> {
@@ -1421,7 +1425,7 @@ fn model_input_type<'db>(
 
 /// Return the known module, name, and class literal for an instance's nominal class.
 fn instance_symbol<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<(KnownModule, &'db str, StaticClassLiteral<'db>)> {
@@ -1431,7 +1435,7 @@ fn instance_symbol<'db>(
 }
 
 /// Return a lax-input alias like `LaxInt` from `ty_extensions.pydantic`.
-fn lax_alias<'db>(db: &'db Db, env: &ProgramEnvironment<'db>, name: &str) -> Type<'db> {
+fn lax_alias<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, name: &str) -> Type<'db> {
     match known_module_symbol(db, env, KnownModule::TyExtensionsPydantic, name)
         .place
         .ignore_possibly_undefined()
@@ -1459,7 +1463,7 @@ enum ModelInitBehavior {
     Other,
 }
 
-fn model_init_behavior(db: &Db, class: StaticClassLiteral<'_>) -> ModelInitBehavior {
+fn model_init_behavior(db: &dyn Db, class: StaticClassLiteral<'_>) -> ModelInitBehavior {
     for base in class
         .iter_mro(db, None)
         .filter_map(ClassBase::into_class)
@@ -1505,7 +1509,7 @@ fn model_init_behavior(db: &Db, class: StaticClassLiteral<'_>) -> ModelInitBehav
 /// its subclasses. A variadic custom initializer still allows Pydantic to validate field values
 /// passed via keyword arguments.
 pub(in crate::types) fn synthesizes_constructor_signature_from_fields(
-    db: &Db,
+    db: &dyn Db,
     class: StaticClassLiteral<'_>,
 ) -> bool {
     model_init_behavior(db, class) != ModelInitBehavior::CustomFixed
@@ -1513,7 +1517,7 @@ pub(in crate::types) fn synthesizes_constructor_signature_from_fields(
 
 /// Return `true` if `class` should accept extra keywords in its synthesized constructor.
 pub(in crate::types) fn model_init_accepts_extra(
-    db: &Db,
+    db: &dyn Db,
     class: StaticClassLiteral<'_>,
     metadata: ModelMetadata<'_>,
 ) -> bool {
@@ -1528,7 +1532,7 @@ pub(in crate::types) fn model_init_accepts_extra(
 
 /// Return `true` if extra keywords passed to `class` are silently discarded by Pydantic.
 fn model_init_discards_extra(
-    db: &Db,
+    db: &dyn Db,
     class: StaticClassLiteral<'_>,
     metadata: ModelMetadata<'_>,
 ) -> bool {

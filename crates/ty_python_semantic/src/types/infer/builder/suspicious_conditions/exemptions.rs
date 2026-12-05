@@ -332,7 +332,7 @@ impl RedundantConditionContext {
 ///
 /// As elsewhere in ty, `TYPE_CHECKING` is recognized syntactically, without resolving its origin.
 fn is_special_cased_condition_expression<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     file: ProgramFile<'db>,
     expression: &ast::Expr,
     mut expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
@@ -376,7 +376,7 @@ fn is_special_cased_condition_expression<'db>(
 /// a definite assignment. The receiver type comes from the caller to avoid re-entering inference
 /// of the enclosing scope.
 pub(super) fn condition_definition_info<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     file: ProgramFile<'db>,
     expression: &ast::Expr,
     expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
@@ -392,7 +392,7 @@ pub(super) fn condition_definition_info<'db>(
 
 /// Also accepts augmented-assignment targets, which have a recorded load despite their store context.
 fn place_condition_definition_info<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     file: ProgramFile<'db>,
     expression: &ast::Expr,
     mut expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
@@ -488,7 +488,7 @@ impl<'db> ConditionDefinitionInfo<'db> {
 
     /// Follow only bindings retained at the read. Keep environment-dependent alternatives even
     /// when their predicates are false for the configured platform or Python version.
-    fn from_bindings(db: &'db Db, bindings: BindingWithConstraintsIterator<'_, 'db>) -> Self {
+    fn from_bindings(db: &'db dyn Db, bindings: BindingWithConstraintsIterator<'_, 'db>) -> Self {
         let mut info = Self::default();
         for binding in bindings {
             if binding.reachability_constraint == ScopedReachabilityConstraintId::ALWAYS_FALSE {
@@ -503,7 +503,7 @@ impl<'db> ConditionDefinitionInfo<'db> {
     }
 
     /// Summarizes resolved definitions, following assignments to establish environment provenance.
-    fn from_definitions(db: &'db Db, definitions: &[ResolvedDefinition<'db>]) -> Self {
+    fn from_definitions(db: &'db dyn Db, definitions: &[ResolvedDefinition<'db>]) -> Self {
         let contains_special_cased_condition = definitions
             .iter()
             .filter_map(ResolvedDefinition::definition)
@@ -529,7 +529,7 @@ impl<'db> ConditionDefinitionInfo<'db> {
 /// Index once per place to avoid scanning all its assignments for each condition.
 #[salsa::tracked(returns(ref), heap_size = ruff_memory_usage::heap_size)]
 fn definition_reachability<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
     place: ScopedPlaceId,
 ) -> FxHashMap<Definition<'db>, ScopedReachabilityConstraintId> {
@@ -565,7 +565,7 @@ fn definition_reachability<'db>(
     heap_size = ruff_memory_usage::heap_size
 )]
 fn resolved_condition_definition_info<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> ConditionDefinitionInfo<'db> {
     let scope = definition.scope(db);
@@ -594,7 +594,7 @@ fn resolved_condition_definition_info<'db>(
     heap_size = ruff_memory_usage::heap_size
 )]
 fn owning_scope_condition_definition_info<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
     place: ScopedPlaceId,
 ) -> (ConditionDefinitionInfo<'db>, bool) {
@@ -630,7 +630,7 @@ fn owning_scope_condition_definition_info<'db>(
 // consumes `name`, so `#[expect]` would produce an unfulfilled lint expectation there.
 #[allow(clippy::needless_pass_by_value, reason = "Salsa owns the query key")]
 fn name_condition_definition_info<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
     name: Name,
 ) -> ConditionDefinitionInfo<'db> {
@@ -654,7 +654,7 @@ fn name_condition_definition_info<'db>(
 // consumes `name`, so `#[expect]` would produce an unfulfilled lint expectation there.
 #[allow(clippy::needless_pass_by_value, reason = "Salsa owns the query key")]
 fn attribute_condition_definition_info<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     program: Program<'db>,
     receiver: Type<'db>,
     name: Name,
@@ -687,7 +687,7 @@ fn attribute_condition_definition_info<'db>(
     heap_size = ruff_memory_usage::heap_size
 )]
 fn definition_contains_special_cased_condition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> bool {
     let module = parsed_module(db, definition.python_file(db)).load(db);
@@ -833,7 +833,7 @@ fn definition_contains_special_cased_condition<'db>(
     heap_size = ruff_memory_usage::heap_size
 )]
 fn reachability_contains_special_cased_condition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
     reachability: ScopedReachabilityConstraintId,
 ) -> bool {
@@ -867,7 +867,7 @@ fn reachability_contains_special_cased_condition<'db>(
     heap_size = ruff_memory_usage::heap_size
 )]
 fn predicate_contains_special_cased_condition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
     predicate: ScopedPredicateId,
 ) -> bool {

@@ -13,11 +13,11 @@ use crate::system::System;
 
 /// Reads the source text of a python text file (must be valid UTF8) or notebook.
 #[salsa::tracked(returns(clone), heap_size=ruff_memory_usage::heap_size)]
-pub fn source_text(db: &Db, file: File) -> SourceText {
+pub fn source_text(db: &dyn Db, file: File) -> SourceText {
     read_source_text(db, file)
 }
 
-pub(crate) fn read_source_text(db: &Db, file: File) -> SourceText {
+pub(crate) fn read_source_text(db: &dyn Db, file: File) -> SourceText {
     let path = file.path(db);
     let _span = tracing::trace_span!("source_text", file = %path).entered();
     let mut read_error = None;
@@ -52,7 +52,7 @@ pub(crate) fn read_source_text(db: &Db, file: File) -> SourceText {
 }
 
 /// Returns whether a file is a notebook without reading its contents.
-pub fn is_notebook(db: &Db, file: File) -> bool {
+pub fn is_notebook(db: &dyn Db, file: File) -> bool {
     if let Some(source) = file.source_text_override(db) {
         return source.is_notebook();
     }
@@ -219,7 +219,7 @@ pub enum SourceTextError {
 
 /// Computes the [`LineIndex`] for `file`.
 #[salsa::tracked(returns(clone), heap_size=ruff_memory_usage::heap_size)]
-pub fn line_index(db: &Db, file: File) -> LineIndex {
+pub fn line_index(db: &dyn Db, file: File) -> LineIndex {
     let _span = tracing::trace_span!("line_index", ?file).entered();
 
     let source = source_text(db, file);

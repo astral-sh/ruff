@@ -13,7 +13,7 @@ use ty_python_semantic::{ImportAliasResolution, SemanticModel};
 /// When possible, this function will map from stub file declarations to their corresponding
 /// source file implementations using the `StubMapper`.
 pub fn goto_definition(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<RangedValue<NavigationTargets>> {
@@ -2834,11 +2834,13 @@ class GenericFoo[T](Base):
 
     impl CursorTest {
         fn goto_definition(&self) -> String {
-            let Some(targets) = goto_definition(
-                &self.db,
-                self.program_file(self.cursor.file),
-                self.cursor.offset,
-            ) else {
+            let Some(targets) = salsa::attach(&self.db, || {
+                goto_definition(
+                    &self.db,
+                    self.program_file(self.cursor.file),
+                    self.cursor.offset,
+                )
+            }) else {
                 return "No goto target found".to_string();
             };
 

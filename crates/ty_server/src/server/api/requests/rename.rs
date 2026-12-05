@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use lsp_types::RenameRequest;
 use lsp_types::{RenameParams, Uri, WorkspaceEdit};
 use ty_ide::{RangedValue, rename};
-use ty_project::ProjectDatabase;
+use ty_project::{ProjectDatabase, SemanticDb as _};
 
 use crate::document::{PositionExt, extend_lsp_edits};
 use crate::server::api::traits::{

@@ -245,7 +245,7 @@ impl ConditionFlowSnapshot {
 
 pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     // Builder state
-    db: &'db Db,
+    db: &'db dyn Db,
     file: ProgramFile<'db>,
     source_type: PySourceType,
     module: &'ast ParsedModuleRef,
@@ -328,7 +328,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
 
 impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     pub(super) fn new(
-        db: &'db Db,
+        db: &'db dyn Db,
         file: ProgramFile<'db>,
         module_ref: &'ast ParsedModuleRef,
     ) -> Self {

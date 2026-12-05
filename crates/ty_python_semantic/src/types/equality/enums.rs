@@ -50,7 +50,7 @@ pub(super) fn evaluate_enum_comparison<'db>(
 /// Describe the result using enum members only. Do not copy other restrictions from one side to
 /// the other.
 fn evaluate_enum_domains<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     target: Type<'db>,
     other: Type<'db>,
@@ -105,7 +105,7 @@ impl<'db> PartitionedEnumComparison<'db> {
     ///
     /// Return `None` if either enum has unsupported comparison behavior.
     fn new(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         other: Type<'db>,
@@ -275,7 +275,7 @@ struct SameEnumComparison<'db> {
 
 impl<'db> SameEnumComparison<'db> {
     fn new(
-        db: &'db Db,
+        db: &'db dyn Db,
         left: EnumValueSet<'db>,
         right: EnumValueSet<'db>,
         operator: ComparisonOperator,
@@ -291,7 +291,7 @@ impl<'db> SameEnumComparison<'db> {
     }
 
     /// Return `None` only when comparison behavior is custom or otherwise unmodeled.
-    fn truthiness(&self, db: &'db Db, operator: ComparisonOperator) -> Option<Truthiness> {
+    fn truthiness(&self, db: &'db dyn Db, operator: ComparisonOperator) -> Option<Truthiness> {
         let comparison_keys = self.profile.comparison_keys?;
         let members_are_exhaustive = self.profile.members_are_exhaustive;
         let domains_are_closed = self.left.is_closed(members_are_exhaustive)
@@ -315,7 +315,7 @@ impl<'db> SameEnumComparison<'db> {
 
     fn evaluate(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         branch: ComparisonBranch,
         operator: ComparisonOperator,
@@ -388,13 +388,13 @@ impl<'db> EnumValueSet<'db> {
     /// This deliberately does not use subtyping: extra nominal restrictions must not be
     /// transferred to the other comparison operand.
     fn from_type(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         active_types: &mut FxHashSet<Type<'db>>,
     ) -> Option<Self> {
         fn from_type_inner<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             active_types: &mut FxHashSet<Type<'db>>,
@@ -449,7 +449,7 @@ impl<'db> EnumValueSet<'db> {
     ///
     /// Whole-domain and complement arms are rejected because they are not exact included sets.
     fn from_union(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         elements: &[Type<'db>],
         active_types: &mut FxHashSet<Type<'db>>,
@@ -517,7 +517,7 @@ impl<'db> EnumValueSet<'db> {
 
     /// Extract the enum restriction while discarding unrelated positive intersection state.
     fn from_intersection(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         intersection: IntersectionType<'db>,
         active_types: &mut FxHashSet<Type<'db>>,
@@ -548,7 +548,7 @@ impl<'db> EnumValueSet<'db> {
             .then_some(value_set)
     }
 
-    fn member_count(&self, db: &'db Db) -> usize {
+    fn member_count(&self, db: &'db dyn Db) -> usize {
         match &self.members {
             EnumValueSetMembers::All => self.enum_class.member_count(db),
             EnumValueSetMembers::One { .. } => 1,
@@ -571,11 +571,11 @@ impl<'db> EnumValueSet<'db> {
             )
     }
 
-    fn is_singleton(&self, db: &'db Db, members_are_exhaustive: bool) -> bool {
+    fn is_singleton(&self, db: &'db dyn Db, members_are_exhaustive: bool) -> bool {
         self.member_count(db) == 1 && self.is_closed(members_are_exhaustive)
     }
 
-    fn member_promotability(&self, db: &'db Db, name: &Name) -> Option<bool> {
+    fn member_promotability(&self, db: &'db dyn Db, name: &Name) -> Option<bool> {
         match &self.members {
             EnumValueSetMembers::All => Some(true),
             EnumValueSetMembers::One {
@@ -589,7 +589,7 @@ impl<'db> EnumValueSet<'db> {
         }
     }
 
-    fn overlaps(&self, other: &Self, db: &'db Db) -> bool {
+    fn overlaps(&self, other: &Self, db: &'db dyn Db) -> bool {
         debug_assert_eq!(self.enum_class, other.enum_class);
         match (&self.members, &other.members) {
             (EnumValueSetMembers::All, _) | (_, EnumValueSetMembers::All) => true,
@@ -630,7 +630,7 @@ impl<'db> EnumValueSet<'db> {
     }
 
     /// Reconstruct a constraint containing only this enum value restriction.
-    fn restriction_type(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn restriction_type(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match &self.members {
             EnumValueSetMembers::All => self
                 .enum_class
@@ -664,7 +664,7 @@ impl<'db> EnumValueSet<'db> {
     ///
     /// The caller must separately establish that the domain is closed before treating this as the
     /// operand's only possible runtime value.
-    fn singleton_type(&self, db: &'db Db) -> Option<Type<'db>> {
+    fn singleton_type(&self, db: &'db dyn Db) -> Option<Type<'db>> {
         if self.member_count(db) != 1 {
             return None;
         }
@@ -686,7 +686,7 @@ impl<'db> EnumValueSet<'db> {
         Some(self.member_type(db, name, promotable))
     }
 
-    fn member_type(&self, db: &'db Db, name: &Name, promotable: bool) -> Type<'db> {
+    fn member_type(&self, db: &'db dyn Db, name: &Name, promotable: bool) -> Type<'db> {
         LiteralValueType::new(EnumLiteralType::new(db, self.enum_class, name), promotable).into()
     }
 }
@@ -703,9 +703,9 @@ impl<'db> EnumDomainPartition<'db> {
     /// Combine enum values while keeping other values in their original order.
     ///
     /// Return `None` when there is no enum or a type alias refers to itself.
-    fn from_type(db: &'db Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> Option<Self> {
+    fn from_type(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> Option<Self> {
         fn collect<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             enum_types: &mut Vec<Type<'db>>,
@@ -780,9 +780,9 @@ struct EnumDomainSet<'db> {
 }
 
 impl<'db> EnumDomainSet<'db> {
-    fn from_type(db: &'db Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> Option<Self> {
+    fn from_type(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> Option<Self> {
         fn collect<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             domains: &mut Vec<EnumValueSet<'db>>,
@@ -802,7 +802,7 @@ impl<'db> EnumDomainSet<'db> {
         }
 
         fn collect_union<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             domains: &mut Vec<EnumValueSet<'db>>,
@@ -832,7 +832,7 @@ impl<'db> EnumDomainSet<'db> {
 
     fn key_projection(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         operator: ComparisonOperator,
     ) -> Option<EnumKeyProjection<'db>> {
         let mut projection = EnumKeyProjection::default();
@@ -842,7 +842,7 @@ impl<'db> EnumDomainSet<'db> {
         Some(projection)
     }
 
-    fn restriction_type(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn restriction_type(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.domains
             .iter()
             .fold(UnionBuilder::new(db, env), |builder, domain| {
@@ -853,7 +853,7 @@ impl<'db> EnumDomainSet<'db> {
 
     fn restrict_for_equality(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         operator: ComparisonOperator,
         other: &EnumKeyProjection<'db>,
@@ -874,7 +874,7 @@ impl<'db> EnumDomainSet<'db> {
     /// Return the known subset of `self` that compares equal to `other`'s single key.
     fn known_equal_type(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         operator: ComparisonOperator,
         other: &EnumKeyProjection<'db>,
@@ -903,7 +903,7 @@ struct ProjectedEnumComparison<'db> {
 
 impl<'db> ProjectedEnumComparison<'db> {
     fn new(
-        db: &'db Db,
+        db: &'db dyn Db,
         left: EnumDomainSet<'db>,
         right: &EnumDomainSet<'db>,
         operator: ComparisonOperator,
@@ -934,7 +934,7 @@ impl<'db> ProjectedEnumComparison<'db> {
 
     fn evaluate(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         branch: ComparisonBranch,
         operator: ComparisonOperator,
@@ -1048,7 +1048,7 @@ impl<'db> EnumKeyProjection<'db> {
 impl<'db> EnumValueSet<'db> {
     fn add_keys_to_projection(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         operator: ComparisonOperator,
         projection: &mut EnumKeyProjection<'db>,
     ) -> Option<()> {
@@ -1083,7 +1083,7 @@ impl<'db> EnumValueSet<'db> {
 
     fn retain_keys(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         operator: ComparisonOperator,
         keys: &FxHashSet<EnumComparisonKey<'db>>,
     ) -> Result<Option<Self>, ()> {
@@ -1122,7 +1122,7 @@ struct EnumClassKeyProfile<'db> {
 /// Cache each class's modeled comparison keys independently of any particular operand pair.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 fn enum_class_key_profile<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     enum_class: EnumClassLiteral<'db>,
     operator: ComparisonOperator,
 ) -> EnumClassKeyProfile<'db> {
@@ -1174,7 +1174,7 @@ struct SameEnumComparisonProfile {
 
 /// Whether equality between values of this enum is equivalent to canonical member identity.
 pub(in crate::types) fn enum_has_distinct_member_equality(
-    db: &Db,
+    db: &dyn Db,
     enum_class: EnumClassLiteral<'_>,
 ) -> bool {
     let profile = same_enum_comparison_profile(db, enum_class, ComparisonOperator::Equality);
@@ -1184,7 +1184,7 @@ pub(in crate::types) fn enum_has_distinct_member_equality(
 
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn same_enum_comparison_profile<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     enum_class: EnumClassLiteral<'db>,
     operator: ComparisonOperator,
 ) -> SameEnumComparisonProfile {

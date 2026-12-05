@@ -110,7 +110,7 @@ enum AttributeContractKind {
 }
 
 /// Whether every alternative has method binding behavior rather than only a call signature.
-fn is_method_type<'db>(db: &'db Db, ty: Type<'db>) -> bool {
+fn is_method_type<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
     ty.as_union()
         .map_or(std::slice::from_ref(&ty), |union| union.elements(db))
         .iter()
@@ -141,7 +141,7 @@ fn is_method_type<'db>(db: &'db Db, ty: Type<'db>) -> bool {
 ///
 /// With `owner = Base` and a `Child` receiver, the read contract remains `int`.
 fn member_contract<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     owner: ClassType<'db>,
     receiver: Type<'db>,
@@ -157,7 +157,7 @@ fn member_contract<'db>(
 }
 
 fn unbound_member_contract<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     owner: ClassType<'db>,
     name: &str,
@@ -262,7 +262,7 @@ fn unbound_member_contract<'db>(
 }
 
 fn bind_attribute<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     owner: ClassType<'db>,
     receiver: Type<'db>,
@@ -388,7 +388,7 @@ fn bind_attribute<'db>(
 /// `None` means writes are unavailable, while `Some(Unknown)` defers checks for setters
 /// whose input domain cannot yet be represented.
 fn descriptor_write_domain<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     descriptor: Type<'db>,
     receiver: Type<'db>,
@@ -461,7 +461,7 @@ impl AttributeViolation<'_> {
 /// an override for a write already rejected by the base would be a false positive.
 /// Read types are covariant and write types are contravariant.
 fn attribute_violation<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     receiver: Type<'db>,
     target_receiver: Type<'db>,
@@ -715,7 +715,7 @@ impl<'db> AttributeOverrideViolation<'db> {
 /// attributes also retain signature checking, independently of finality diagnostics.
 /// Diagnostic settings do not affect which check applies.
 pub(super) fn check_override<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     class: ClassType<'db>,
     superclass: ClassType<'db>,
@@ -940,7 +940,7 @@ pub(super) fn check_instance_overrides<'db>(
 /// recheck the conflict with the parent's own specializations. A parent that satisfies
 /// `Base[Any]` cannot suppress a conflict with a newly inherited `Base[int]`.
 fn already_inherited<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     class: ClassType<'db>,
     target_owner: ClassType<'db>,
@@ -983,7 +983,7 @@ fn already_inherited<'db>(
 )]
 #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
 fn conflicting_parent_member<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     program: Program<'db>,
     parent: ClassType<'db>,
     target: ClassLiteral<'db>,
@@ -1041,7 +1041,7 @@ fn conflicting_parent_member<'db>(
 )]
 #[salsa::tracked(returns(clone), cycle_initial=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
 fn cached_inherited_attribute<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     program: Program<'db>,
     owner: ClassLiteral<'db>,
     name: Name,
@@ -1052,7 +1052,7 @@ fn cached_inherited_attribute<'db>(
 
 /// Inferred defaults do not impose an inherited attribute contract.
 fn lookup_inherited_attribute<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     owner: ClassType<'db>,
     name: &Name,

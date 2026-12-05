@@ -86,7 +86,7 @@ pub(crate) fn is_unused_ignore_comment_lint(name: LintName) -> bool {
 }
 
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-pub(crate) fn suppressions(db: &Db, file: PythonFile<'_>) -> Suppressions {
+pub(crate) fn suppressions(db: &dyn Db, file: PythonFile<'_>) -> Suppressions {
     let source_file = file.file(db);
     let parsed = parsed_module(db, file).load(db);
     let source = source_text(db, source_file);
@@ -149,7 +149,7 @@ pub(crate) fn suppressions(db: &Db, file: PythonFile<'_>) -> Suppressions {
 }
 
 pub(crate) fn check_suppressions(
-    db: &Db,
+    db: &dyn Db,
     file: PythonFile<'_>,
     diagnostics: TypeCheckDiagnostics,
 ) -> Vec<Diagnostic> {
@@ -260,14 +260,14 @@ fn check_invalid_suppression(context: &mut CheckSuppressionsContext) {
 }
 
 struct CheckSuppressionsContext<'a> {
-    db: &'a Db,
+    db: &'a dyn Db,
     python_file: PythonFile<'a>,
     suppressions: &'a Suppressions,
     diagnostics: std::cell::RefCell<TypeCheckDiagnostics>,
 }
 
 impl<'a> CheckSuppressionsContext<'a> {
-    fn new(db: &'a Db, python_file: PythonFile<'a>, diagnostics: TypeCheckDiagnostics) -> Self {
+    fn new(db: &'a dyn Db, python_file: PythonFile<'a>, diagnostics: TypeCheckDiagnostics) -> Self {
         Self {
             db,
             python_file,
@@ -975,6 +975,7 @@ mod tests {
     use ruff_text_size::{TextLen as _, TextRange};
 
     use super::suppressions;
+    use crate::Db as _;
     use crate::db::tests::TestDbBuilder;
 
     #[test]

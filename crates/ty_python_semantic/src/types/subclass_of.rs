@@ -23,7 +23,7 @@ pub struct SubclassOfType<'db> {
 }
 
 pub(super) fn walk_subclass_of_type<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db Db,
+    db: &'db dyn Db,
     subclass_of: SubclassOfType<'db>,
     visitor: &V,
 ) {
@@ -43,7 +43,7 @@ impl<'db> SubclassOfType<'db> {
     /// The eager normalization here means that we do not need to worry elsewhere about distinguishing
     /// between `@final` classes and other classes when dealing with [`Type::SubclassOf`] variants.
     pub(crate) fn from(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         subclass_of: impl Into<SubclassOfInner<'db>>,
     ) -> Type<'db> {
@@ -73,7 +73,7 @@ impl<'db> SubclassOfType<'db> {
 
     /// Given the class object `T`, returns a [`Type`] instance representing `type[T]`.
     pub(crate) fn try_from_type(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> Option<Type<'db>> {
@@ -96,7 +96,7 @@ impl<'db> SubclassOfType<'db> {
     /// Given an instance of the class or type variable `T`, returns a [`Type`] instance representing `type[T]`.
     /// Returns the unsupported component if conversion fails, including inside unions and intersections.
     pub(crate) fn try_from_instance(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> Result<Type<'db>, Type<'db>> {
@@ -143,7 +143,7 @@ impl<'db> SubclassOfType<'db> {
     }
 
     /// Return a [`Type`] instance representing the type `type[object]`.
-    fn subclass_of_object(db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn subclass_of_object(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         // See the documentation of `SubclassOfType::from` for details.
         KnownClass::Type.to_instance(db, env)
     }
@@ -156,7 +156,7 @@ impl<'db> SubclassOfType<'db> {
     /// Returns the effective write requirement exposed by `type[Protocol]` attribute lookup.
     pub(super) fn meta_write_requirement(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> Option<(Option<Type<'db>>, TypeQualifiers)> {
@@ -193,7 +193,7 @@ impl<'db> SubclassOfType<'db> {
     /// This can only succeed when the upper bound normalizes to a final class.
     pub(crate) fn exact_typevar_upper_bound(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         self.into_type_var()
@@ -206,7 +206,7 @@ impl<'db> SubclassOfType<'db> {
 
     pub(super) fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -240,7 +240,7 @@ impl<'db> SubclassOfType<'db> {
 
     pub(super) fn find_legacy_typevars_impl(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         binding_context: Option<Definition<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
@@ -268,7 +268,7 @@ impl<'db> SubclassOfType<'db> {
 
     pub(crate) fn find_name_in_mro_with_policy(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         name: &str,
         policy: MemberLookupPolicy,
@@ -303,7 +303,7 @@ impl<'db> SubclassOfType<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -315,7 +315,7 @@ impl<'db> SubclassOfType<'db> {
         })
     }
 
-    pub(crate) fn to_instance(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn to_instance(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self.subclass_of {
             SubclassOfInner::Class(class) => Type::instance(db, env, class),
             SubclassOfInner::Dynamic(dynamic_type) => Type::Dynamic(dynamic_type),
@@ -327,7 +327,7 @@ impl<'db> SubclassOfType<'db> {
     /// Return a type representing "the set of all instances of the metaclass of this type".
     pub(crate) fn to_metaclass_instance(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         // This kind of looks like a no-op, but it's not. For `type[C]` with guaranteed metaclass
@@ -347,12 +347,12 @@ impl<'db> SubclassOfType<'db> {
     )]
     pub(super) fn try_metaclass_instance(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         #[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn cached<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             program: Program<'db>,
             ty: SubclassOfType<'db>,
         ) -> Option<Type<'db>> {
@@ -369,13 +369,13 @@ impl<'db> SubclassOfType<'db> {
     /// excluding the lookup-only typeshed fallback.
     /// For `type[T]` where `T` is a `TypeVar`, this computes the metatype based on the
     /// `TypeVar`'s bounds or constraints.
-    fn to_meta_type(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn to_meta_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         Type::SubclassOf(self).to_meta_type(db, env)
     }
 
     pub(super) fn to_meta_type_with_recursion(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         context: &TypeRecursionContext<'db>,
     ) -> Type<'db> {
@@ -417,7 +417,7 @@ impl<'db> SubclassOfType<'db> {
         }
     }
 
-    pub(crate) fn is_typed_dict(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> bool {
+    pub(crate) fn is_typed_dict(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
         self.subclass_of
             .into_class(db, env)
             .is_some_and(|class| class.class_literal(db).is_typed_dict(db))
@@ -427,7 +427,7 @@ impl<'db> SubclassOfType<'db> {
 impl<'db> VarianceInferable<'db> for SubclassOfType<'db> {
     fn variance_of(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
@@ -444,7 +444,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// Return `true` if `source` has a certain relation to `other`.
     pub(crate) fn check_subclassof_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: SubclassOfType<'db>,
         target: SubclassOfType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -497,7 +497,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
     /// See [`Type::is_disjoint_from`] for more details.
     pub(super) fn check_subclassof_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         left: SubclassOfType<'db>,
         right: SubclassOfType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -563,7 +563,7 @@ impl<'db> SubclassOfInner<'db> {
 
     pub(crate) fn into_class(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<ClassType<'db>> {
         match self {
@@ -597,7 +597,7 @@ impl<'db> SubclassOfInner<'db> {
     }
 
     fn try_from_instance(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> Option<Self> {
@@ -634,7 +634,7 @@ impl<'db> SubclassOfInner<'db> {
     /// If this is type of a concrete type `C`, returns the type unchanged.
     pub(crate) fn with_transposed_type_var(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Self {
         self.with_transposed_type_var_with_recursion(db, env, &TypeRecursionContext::default())
@@ -642,7 +642,7 @@ impl<'db> SubclassOfInner<'db> {
 
     fn with_transposed_type_var_with_recursion(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         context: &TypeRecursionContext<'db>,
     ) -> Self {
@@ -674,7 +674,7 @@ impl<'db> SubclassOfInner<'db> {
 
     fn recursive_type_normalized_impl(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,

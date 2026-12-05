@@ -784,7 +784,7 @@ impl NamedTupleKind {
         matches!(self, Self::Typing)
     }
 
-    pub(super) fn from_type<'db>(db: &'db Db, ty: Type<'db>) -> Option<Self> {
+    pub(super) fn from_type<'db>(db: &'db dyn Db, ty: Type<'db>) -> Option<Self> {
         match ty {
             Type::SpecialForm(SpecialFormType::NamedTuple) => Some(NamedTupleKind::Typing),
             Type::FunctionLiteral(function) => function

@@ -260,7 +260,7 @@ impl<'db> Definitions<'db> {
     }
 
     pub(crate) fn from_ty(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> Option<Self> {
@@ -369,7 +369,7 @@ impl<'db> Definitions<'db> {
     }
 
     /// Map definitions from stub files to corresponding source implementations.
-    fn map_stubs(self, db: &'db ty_python_semantic::Db) -> Definitions<'db> {
+    fn map_stubs(self, db: &'db dyn ty_python_semantic::Db) -> Definitions<'db> {
         let resolved = StubMapper::new(db).map_definitions(self.0);
         Self::new(resolved)
     }
@@ -380,7 +380,7 @@ impl<'db> Definitions<'db> {
     /// remain.
     pub(crate) fn map_stubs_for_implementation(
         self,
-        db: &'db ty_python_semantic::Db,
+        db: &'db dyn ty_python_semantic::Db,
     ) -> Option<Definitions<'db>> {
         let stub_mapper = StubMapper::new(db);
         let resolved: Vec<_> = self
@@ -407,7 +407,7 @@ impl<'db> Definitions<'db> {
     /// Convert these semantic definitions to editor-facing navigation targets.
     pub(crate) fn into_navigation_targets(
         self,
-        db: &'db ty_python_semantic::Db,
+        db: &'db dyn ty_python_semantic::Db,
     ) -> crate::NavigationTargets {
         self.0
             .into_iter()
@@ -438,7 +438,7 @@ impl<'db> Definitions<'db> {
     /// Typically documentation only appears on implementations and not stubs,
     /// so this will check both the goto-declarations and goto-definitions (in that order)
     /// and return the first one found.
-    pub(crate) fn docstring(self, db: &'db SemanticDb) -> Option<Docstring> {
+    pub(crate) fn docstring(self, db: &'db dyn SemanticDb) -> Option<Docstring> {
         for definition in &self {
             // If we got a docstring from the original definition, use it
             if let Some(docstring) = definition.docstring(db) {
@@ -496,7 +496,7 @@ impl<'a, 'db> IntoIterator for &'a Definitions<'db> {
 /// Shared by hover and signature help so both surfaces render the same
 /// docstring for a given call site.
 pub(crate) fn docstring_for_call_definition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> Option<Docstring> {
     let resolved = ResolvedDefinition::Definition(definition);
@@ -510,7 +510,7 @@ pub(crate) fn docstring_for_call_definition<'db>(
 /// `bar` points back to the field in the class body, where a string literal immediately
 /// following the field can document it.
 pub(crate) fn docstring_for_parameter_field<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Option<Definition<'db>>,
 ) -> Option<Docstring> {
     let definition = definition?;

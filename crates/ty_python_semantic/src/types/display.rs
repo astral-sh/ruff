@@ -60,7 +60,7 @@ enum NamedItem<'db> {
 }
 
 impl<'db> NamedItem<'db> {
-    fn is_same_item(self, db: &'db Db, other: Self) -> bool {
+    fn is_same_item(self, db: &'db dyn Db, other: Self) -> bool {
         match (self, other) {
             (NamedItem::Class(left), NamedItem::Class(right)) => left == right,
             (NamedItem::TypeAlias(left), NamedItem::TypeAlias(right)) => {
@@ -74,7 +74,7 @@ impl<'db> NamedItem<'db> {
         }
     }
 
-    fn name(self, db: &'db Db) -> &'db str {
+    fn name(self, db: &'db dyn Db) -> &'db str {
         match self {
             NamedItem::Class(class) => class.name(db),
             NamedItem::TypeAlias(type_alias) => type_alias.name(db),
@@ -82,7 +82,7 @@ impl<'db> NamedItem<'db> {
         }
     }
 
-    fn qualified_name_components(self, db: &'db Db) -> Vec<String> {
+    fn qualified_name_components(self, db: &'db dyn Db) -> Vec<String> {
         match self {
             NamedItem::Class(class) => class.qualified_name(db).components_excluding_self(),
             NamedItem::TypeAlias(type_alias) => {
@@ -247,7 +247,7 @@ impl<'db> DisplaySettings<'db> {
     #[must_use]
     fn with_generic_context(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         generic_context: Option<&GenericContext<'db>>,
     ) -> Self {
         if let Some(generic_context) = generic_context {
@@ -263,7 +263,7 @@ impl<'db> DisplaySettings<'db> {
 
     #[must_use]
     pub(crate) fn from_possibly_ambiguous_types<I, T>(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         types: I,
     ) -> Self
@@ -605,7 +605,7 @@ impl<'db> AmbiguousNameCollector<'_, 'db> {
     /// - First occurrence: `Unambiguous`
     /// - Different qualified paths: `RequiresFullyQualifiedName`
     /// - Same qualified paths: `RequiresFileAndLineNumber`
-    fn record(&self, db: &'db Db, item: NamedItem<'db>) {
+    fn record(&self, db: &'db dyn Db, item: NamedItem<'db>) {
         match self.names.borrow_mut().entry(item.name(db)) {
             Entry::Vacant(entry) => {
                 entry.insert(AmbiguityState::Unambiguous(item));
@@ -643,11 +643,11 @@ impl<'db> AmbiguousNameCollector<'_, 'db> {
         }
     }
 
-    fn record_class(&self, db: &'db Db, class: ClassLiteral<'db>) {
+    fn record_class(&self, db: &'db dyn Db, class: ClassLiteral<'db>) {
         self.record(db, NamedItem::Class(class));
     }
 
-    fn record_type_alias(&self, db: &'db Db, type_alias: TypeAliasType<'db>) {
+    fn record_type_alias(&self, db: &'db dyn Db, type_alias: TypeAliasType<'db>) {
         self.record(db, NamedItem::TypeAlias(type_alias));
     }
 
@@ -691,7 +691,7 @@ impl<'db> TypeVisitor<'db> for AmbiguousNameCollector<'_, 'db> {
         false
     }
 
-    fn visit_type(&self, db: &'db Db, ty: Type<'db>) {
+    fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
         match ty {
             Type::ClassLiteral(class) => self.record_class(db, class),
             Type::LiteralValue(literal) => {
@@ -724,7 +724,7 @@ impl<'db> TypeVisitor<'db> for AmbiguousNameCollector<'_, 'db> {
         }
     }
 
-    fn visit_recursive_type(&self, db: &'db Db, recursive: RecursiveType<'db>) {
+    fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
         // Only the alias name and its arguments are displayed, not its unfolded body.
         if let Some(arguments) = recursive.arguments(db) {
             walk_specialization_types(db, arguments, self);
@@ -735,7 +735,7 @@ impl<'db> TypeVisitor<'db> for AmbiguousNameCollector<'_, 'db> {
 impl<'db> Type<'db> {
     pub fn display<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
     ) -> DisplayType<'env, 'db> {
         DisplayType {
@@ -748,7 +748,7 @@ impl<'db> Type<'db> {
 
     pub(crate) fn display_with<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayType<'env, 'db> {
@@ -762,7 +762,7 @@ impl<'db> Type<'db> {
 
     fn representation<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayRepresentation<'env, 'db> {
@@ -777,7 +777,7 @@ impl<'db> Type<'db> {
 
 pub struct DisplayType<'env, 'db> {
     ty: Type<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -842,7 +842,7 @@ impl fmt::Debug for DisplayType<'_, '_> {
 
 /// Format a file location suffix for disambiguation (e.g., " @ path:line:column")
 fn fmt_file_location<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     file: ruff_db::files::File,
     offset: TextSize,
     f: &mut TypeWriter<'_, '_, 'db>,
@@ -871,7 +871,7 @@ fn fmt_file_location<'db>(
 /// For an item `D` defined in class `C` in module `a.b`, pass the scope of `C` to get
 /// `["a.b", "C"]`. The path includes the module name when it can be resolved.
 pub(super) fn qualified_name_components_from_scope(
-    db: &Db,
+    db: &dyn Db,
     enclosing_scope: ScopeId<'_>,
 ) -> Vec<String> {
     let file = enclosing_scope.program_file(db);
@@ -916,7 +916,7 @@ pub(super) fn scope_name_components<'ast>(
 impl<'db> ClassLiteral<'db> {
     pub(crate) fn display_with(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         settings: DisplaySettings<'db>,
     ) -> ClassDisplay<'db> {
         ClassDisplay {
@@ -928,7 +928,7 @@ impl<'db> ClassLiteral<'db> {
 }
 
 pub(crate) struct ClassDisplay<'db> {
-    db: &'db Db,
+    db: &'db dyn Db,
     class: ClassLiteral<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -961,7 +961,11 @@ impl Display for ClassDisplay<'_> {
 }
 
 impl<'db> TypeAliasType<'db> {
-    fn display_with(self, db: &'db Db, settings: DisplaySettings<'db>) -> TypeAliasDisplay<'db> {
+    fn display_with(
+        self,
+        db: &'db dyn Db,
+        settings: DisplaySettings<'db>,
+    ) -> TypeAliasDisplay<'db> {
         TypeAliasDisplay {
             db,
             ty: Type::TypeAlias(self),
@@ -977,7 +981,7 @@ impl<'db> Type<'db> {
     /// Recursive types without a source alias use ordinary type display instead.
     pub fn display_alias_declaration<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
     ) -> Option<impl Display + 'env> {
         let (ty, definition, name, generic_context, value_ty) = match self {
@@ -1019,7 +1023,7 @@ impl<'db> Type<'db> {
 }
 
 struct TypeAliasDisplay<'db> {
-    db: &'db Db,
+    db: &'db dyn Db,
     ty: Type<'db>,
     definition: Definition<'db>,
     name: &'db str,
@@ -1093,7 +1097,7 @@ impl Display for TypeAliasDisplay<'_> {
 
 /// A source-style display of a type alias declaration.
 struct DisplayTypeAliasDeclaration<'env, 'db> {
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     type_alias: TypeAliasDisplay<'db>,
     generic_context: Option<GenericContext<'db>>,
@@ -1131,7 +1135,7 @@ impl Display for DisplayTypeAliasDeclaration<'_, '_> {
 
 /// Helper for displaying `TypeGuardLike` types `TypeIs` and `TypeGuard`.
 fn fmt_type_guard_like<'db, T: TypeGuardLike<'db>>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     guard: T,
     settings: &DisplaySettings<'db>,
@@ -1157,12 +1161,12 @@ fn fmt_type_guard_like<'db, T: TypeGuardLike<'db>>(
 /// non literals
 struct DisplayRepresentation<'env, 'db> {
     ty: Type<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
 
-fn property_display_name<'db>(db: &'db Db, property: PropertyInstanceType<'db>) -> &'db str {
+fn property_display_name<'db>(db: &'db dyn Db, property: PropertyInstanceType<'db>) -> &'db str {
     match property.instance_class(db) {
         PropertyInstanceClass::Builtin => "property",
         PropertyInstanceClass::Enum => "enum.property",
@@ -1838,11 +1842,11 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
 }
 
 impl<'db> BoundTypeVarIdentity<'db> {
-    pub(crate) fn display(self, db: &'db Db) -> impl Display {
+    pub(crate) fn display(self, db: &'db dyn Db) -> impl Display {
         self.display_with(db, DisplaySettings::default())
     }
 
-    fn display_with(self, db: &'db Db, settings: DisplaySettings<'db>) -> impl Display {
+    fn display_with(self, db: &'db dyn Db, settings: DisplaySettings<'db>) -> impl Display {
         std::fmt::from_fn(move |f| {
             f.write_str(self.identity.name(db))?;
             let binding_context = self.binding_context(db);
@@ -1863,7 +1867,7 @@ impl<'db> BoundTypeVarIdentity<'db> {
 impl<'db> TupleSpec<'db> {
     fn display_with<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayTuple<'a, 'db> {
@@ -1878,7 +1882,7 @@ impl<'db> TupleSpec<'db> {
 
 struct DisplayTuple<'a, 'db> {
     tuple: &'a TupleSpec<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -1979,7 +1983,7 @@ impl<'db> OverloadLiteral<'db> {
     #[expect(dead_code)]
     fn display<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
     ) -> DisplayOverloadLiteral<'env, 'db> {
         Self::display_with(self, db, env, DisplaySettings::default())
@@ -1987,7 +1991,7 @@ impl<'db> OverloadLiteral<'db> {
 
     fn display_with<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayOverloadLiteral<'env, 'db> {
@@ -2002,7 +2006,7 @@ impl<'db> OverloadLiteral<'db> {
 
 pub(crate) struct DisplayOverloadLiteral<'env, 'db> {
     literal: OverloadLiteral<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -2037,7 +2041,7 @@ impl Display for DisplayOverloadLiteral<'_, '_> {
 impl<'db> FunctionType<'db> {
     fn display_with<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayFunctionType<'env, 'db> {
@@ -2052,7 +2056,7 @@ impl<'db> FunctionType<'db> {
 
 struct DisplayFunctionType<'env, 'db> {
     ty: FunctionType<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -2128,7 +2132,7 @@ impl Display for DisplayFunctionType<'_, '_> {
 impl<'db> GenericAlias<'db> {
     pub(crate) fn display<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
     ) -> DisplayGenericAlias<'env, 'db> {
         self.display_with(db, env, DisplaySettings::default())
@@ -2136,7 +2140,7 @@ impl<'db> GenericAlias<'db> {
 
     pub(crate) fn display_with<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayGenericAlias<'env, 'db> {
@@ -2153,7 +2157,7 @@ impl<'db> GenericAlias<'db> {
 pub(crate) struct DisplayGenericAlias<'env, 'db> {
     origin: ClassLiteral<'db>,
     specialization: Specialization<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -2202,7 +2206,7 @@ impl Display for DisplayGenericAlias<'_, '_> {
 }
 
 impl<'db> GenericContext<'db> {
-    fn display<'a>(&'a self, db: &'db Db) -> DisplayGenericContext<'a, 'db> {
+    fn display<'a>(&'a self, db: &'db dyn Db) -> DisplayGenericContext<'a, 'db> {
         DisplayGenericContext {
             generic_context: self,
             db,
@@ -2211,7 +2215,7 @@ impl<'db> GenericContext<'db> {
         }
     }
 
-    fn display_full<'a>(&'a self, db: &'db Db) -> DisplayGenericContext<'a, 'db> {
+    fn display_full<'a>(&'a self, db: &'db dyn Db) -> DisplayGenericContext<'a, 'db> {
         DisplayGenericContext {
             generic_context: self,
             db,
@@ -2223,7 +2227,7 @@ impl<'db> GenericContext<'db> {
 
 struct DisplayOptionalGenericContext<'a, 'db> {
     generic_context: Option<&'a GenericContext<'db>>,
-    db: &'db Db,
+    db: &'db dyn Db,
     /// If true, hide `Self` type variables from the generic context prefix
     /// when they are not displayed in the signature body.
     hide_unused_self: bool,
@@ -2253,7 +2257,7 @@ impl Display for DisplayOptionalGenericContext<'_, '_> {
 
 struct DisplayGenericContext<'a, 'db> {
     generic_context: &'a GenericContext<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     full: bool,
     /// If true, hide `Self` type variables from the generic context prefix.
     hide_unused_self: bool,
@@ -2334,7 +2338,7 @@ impl Display for DisplayGenericContext<'_, '_> {
 impl<'db> Specialization<'db> {
     fn display_full<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
     ) -> DisplaySpecialization<'env, 'db> {
         DisplaySpecialization {
@@ -2350,7 +2354,7 @@ impl<'db> Specialization<'db> {
     /// Renders the specialization as it would appear in a subscript expression, e.g. `[int, str]`.
     fn display_short<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
         tuple_specialization: TupleSpecialization,
         settings: DisplaySettings<'db>,
@@ -2368,7 +2372,7 @@ impl<'db> Specialization<'db> {
 
 struct DisplaySpecialization<'env, 'db> {
     specialization: Specialization<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     tuple_specialization: TupleSpecialization,
     settings: DisplaySettings<'db>,
@@ -2490,7 +2494,7 @@ impl TupleSpecialization {
         matches!(self, Self::Yes)
     }
 
-    fn from_class(db: &Db, class: ClassLiteral) -> Self {
+    fn from_class(db: &dyn Db, class: ClassLiteral) -> Self {
         if class.is_tuple(db) {
             Self::Yes
         } else {
@@ -2502,7 +2506,7 @@ impl TupleSpecialization {
 impl<'db> CallableType<'db> {
     fn display_with<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayCallableType<'a, 'db> {
@@ -2517,7 +2521,7 @@ impl<'db> CallableType<'db> {
 
 pub(crate) struct DisplayCallableType<'a, 'db> {
     ty: CallableType<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -2597,7 +2601,7 @@ impl<'db> Signature<'db> {
     /// ```
     pub(crate) fn display<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
     ) -> DisplaySignature<'a, 'db> {
         Self::display_with(
@@ -2617,7 +2621,7 @@ impl<'db> Signature<'db> {
 
     fn display_with<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplaySignature<'a, 'db> {
@@ -2638,7 +2642,7 @@ pub(crate) struct DisplaySignature<'a, 'db> {
     generic_context: Option<&'a GenericContext<'db>>,
     parameters: &'a Parameters<'db>,
     return_ty: Type<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -2789,7 +2793,7 @@ pub(crate) struct SignatureDisplayDetails {
 impl<'db> Parameters<'db> {
     fn display_with<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayParameters<'a, 'db> {
@@ -2804,7 +2808,7 @@ impl<'db> Parameters<'db> {
 
 struct DisplayParameters<'a, 'db> {
     parameters: &'a Parameters<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -2957,7 +2961,7 @@ impl Display for DisplayParameters<'_, '_> {
 impl<'db> Parameter<'db> {
     fn display_with<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayParameter<'a, 'db> {
@@ -2972,7 +2976,7 @@ impl<'db> Parameter<'db> {
 
 struct DisplayParameter<'a, 'db> {
     param: &'a Parameter<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -3111,7 +3115,7 @@ impl Display for DisplayOmitted {
 impl<'db> UnionType<'db> {
     fn display_with<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayUnionType<'a, 'db> {
@@ -3126,7 +3130,7 @@ impl<'db> UnionType<'db> {
 
 struct DisplayUnionType<'a, 'db> {
     ty: &'a UnionType<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -3208,7 +3212,7 @@ fn numeric_tower_group(known_classes: impl IntoIterator<Item = KnownClass>) -> O
     }
 }
 
-fn subclass_of_known_class(db: &Db, subclass_of: SubclassOfType<'_>) -> Option<KnownClass> {
+fn subclass_of_known_class(db: &dyn Db, subclass_of: SubclassOfType<'_>) -> Option<KnownClass> {
     match subclass_of.subclass_of() {
         SubclassOfInner::Class(class) => class.known(db),
         _ => None,
@@ -3401,7 +3405,7 @@ impl<'db> FmtDetailed<'db> for DisplayUnionType<'_, 'db> {
 /// Delegating to the class display preserves qualification and IDE navigation metadata.
 struct DisplayKnownUnion<'env, 'db> {
     union: KnownUnion,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -3434,7 +3438,7 @@ impl fmt::Debug for DisplayUnionType<'_, '_> {
 
 struct DisplaySubclassOfGroup<'env, 'db> {
     types: &'env [SubclassOfType<'db>],
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -3551,7 +3555,7 @@ impl Display for DisplaySubclassOfGroup<'_, '_> {
 
 struct DisplayLiteralGroup<'env, 'db> {
     literals: &'env [Type<'db>],
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -3605,7 +3609,7 @@ impl Display for DisplayLiteralGroup<'_, '_> {
 impl<'db> IntersectionType<'db> {
     fn display_with<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayIntersectionType<'a, 'db> {
@@ -3620,7 +3624,7 @@ impl<'db> IntersectionType<'db> {
 
 struct DisplayIntersectionType<'a, 'db> {
     ty: &'a IntersectionType<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -3671,7 +3675,7 @@ impl fmt::Debug for DisplayIntersectionType<'_, '_> {
 
 struct DisplayMaybeNegatedType<'env, 'db> {
     ty: Type<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     negated: bool,
     settings: DisplaySettings<'db>,
@@ -3707,7 +3711,7 @@ impl Display for DisplayMaybeNegatedType<'_, '_> {
 /// - Overloaded callables, which display as `Overload[...]` (already unambiguous)
 /// - Callables with top-materialization parameters, which display as `Top[...]` (already unambiguous)
 fn should_parenthesize_callable_type<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     ty: Type<'db>,
     settings: &DisplaySettings<'db>,
 ) -> bool {
@@ -3727,7 +3731,7 @@ fn should_parenthesize_callable_type<'db>(
 
 struct DisplayMaybeParenthesizedType<'env, 'db> {
     ty: Type<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -3776,7 +3780,7 @@ impl Display for DisplayMaybeParenthesizedType<'_, '_> {
 trait TypeArrayDisplay<'db> {
     fn display_with<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayTypeArray<'a, 'db>;
@@ -3785,7 +3789,7 @@ trait TypeArrayDisplay<'db> {
 impl<'db> TypeArrayDisplay<'db> for Box<[Type<'db>]> {
     fn display_with<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayTypeArray<'a, 'db> {
@@ -3801,7 +3805,7 @@ impl<'db> TypeArrayDisplay<'db> for Box<[Type<'db>]> {
 impl<'db> TypeArrayDisplay<'db> for Vec<Type<'db>> {
     fn display_with<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayTypeArray<'a, 'db> {
@@ -3817,7 +3821,7 @@ impl<'db> TypeArrayDisplay<'db> for Vec<Type<'db>> {
 impl<'db> TypeArrayDisplay<'db> for [Type<'db>] {
     fn display_with<'a>(
         &'a self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayTypeArray<'a, 'db> {
@@ -3832,7 +3836,7 @@ impl<'db> TypeArrayDisplay<'db> for [Type<'db>] {
 
 struct DisplayTypeArray<'b, 'db> {
     types: &'b [Type<'db>],
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'b ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -3858,7 +3862,7 @@ impl Display for DisplayTypeArray<'_, '_> {
 
 pub(crate) struct DisplayKnownInstanceRepr<'env, 'db> {
     known_instance: KnownInstanceType<'db>,
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     settings: DisplaySettings<'db>,
 }
@@ -3866,7 +3870,7 @@ pub(crate) struct DisplayKnownInstanceRepr<'env, 'db> {
 impl<'db> KnownInstanceType<'db> {
     pub(crate) fn display_with<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
     ) -> DisplayKnownInstanceRepr<'env, 'db> {

@@ -32,7 +32,7 @@ use crate::{Db, PythonFile};
 /// instead it's a wild guess that it should be unlikely that incremental changes involve
 /// more than 200 modules. Parsed ASTs within the same revision are never evicted by Salsa.
 #[salsa::tracked(returns(ref), no_eq, heap_size=ruff_memory_usage::heap_size, eviction(policy = sieve, capacity = 200))]
-pub fn parsed_module(db: &Db, file: PythonFile<'_>) -> ParsedModule {
+pub fn parsed_module(db: &dyn Db, file: PythonFile<'_>) -> ParsedModule {
     let source_file = file.file(db);
     let python_version = file.python_version(db);
     let _span = tracing::trace_span!("parsed_module", ?source_file, %python_version).entered();
@@ -42,11 +42,11 @@ pub fn parsed_module(db: &Db, file: PythonFile<'_>) -> ParsedModule {
     ParsedModule::new(source_file, python_version, parsed)
 }
 
-pub(super) fn disable_eviction(db: &mut Db) {
+pub(super) fn disable_eviction(db: &mut dyn Db) {
     parsed_module::set_eviction_capacity(db, 0);
 }
 
-fn parsed_module_impl(db: &Db, file: File, target_version: PythonVersion) -> Parsed<ModModule> {
+fn parsed_module_impl(db: &dyn Db, file: File, target_version: PythonVersion) -> Parsed<ModModule> {
     // A bundled stub's AST is often enough for type inference. Only cache its decompressed
     // source if a caller asks for the text itself.
     let source = if file.path(db).is_vendored_path() {
@@ -135,7 +135,7 @@ impl ParsedModule {
     ///
     /// Note that holding on to the reference will prevent garbage collection
     /// of the AST. This method will reparse the module if it has been collected.
-    pub fn load(&self, db: &Db) -> ParsedModuleRef {
+    pub fn load(&self, db: &dyn Db) -> ParsedModuleRef {
         let parsed = match self.inner.load_full() {
             Some(parsed) => parsed,
             None => {
@@ -174,7 +174,7 @@ impl ParsedModule {
     /// that would otherwise occur on the next database update, but it can also
     /// reduce the efficiency of our cache, so we should replace this with a more
     /// robust solution eventually: <https://github.com/astral-sh/ty/issues/3909>.
-    pub fn load_then_clear_on_drop(&self, db: &Db) -> ParsedModuleGuard {
+    pub fn load_then_clear_on_drop(&self, db: &dyn Db) -> ParsedModuleGuard {
         ParsedModuleGuard {
             module: self.load(db),
             clear_on_drop: (!db.system().is_file_open(self.file.path(db))).then(|| self.clone()),
@@ -991,6 +991,7 @@ class C[T](Base, metaclass=Meta):
 
 #[cfg(test)]
 mod tests {
+    use crate::Db;
     use crate::PythonFile;
     use crate::files::{system_path_to_file, vendored_path_to_file};
     use crate::parsed::parsed_module;

@@ -49,7 +49,7 @@ impl<'db> ClassBase<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -64,7 +64,7 @@ impl<'db> ClassBase<'db> {
         }
     }
 
-    pub(crate) fn name(self, db: &'db Db) -> &'db str {
+    pub(crate) fn name(self, db: &'db dyn Db) -> &'db str {
         match self {
             ClassBase::Any => "Any",
             ClassBase::Class(class) => class.name(db),
@@ -86,7 +86,7 @@ impl<'db> ClassBase<'db> {
     }
 
     /// Return a `ClassBase` representing the class `builtins.object`
-    pub(super) fn object(db: &'db Db, env: &ProgramEnvironment<'db>) -> Self {
+    pub(super) fn object(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
         Self::Class(ClassType::object(db, env))
     }
 
@@ -109,7 +109,7 @@ impl<'db> ClassBase<'db> {
     /// The `TypedDict` module affects member lookup, but both special forms represent the same
     /// pseudo-base when detecting duplicate or conflicting bases. An explicit `Any` base remains
     /// distinct from a base expression whose type is `Any`.
-    pub(super) fn mro_identity(self, db: &'db Db) -> Type<'db> {
+    pub(super) fn mro_identity(self, db: &'db dyn Db) -> Type<'db> {
         match self {
             Self::Any => Type::SpecialForm(SpecialFormType::Any),
             Self::Class(class) => Type::ClassLiteral(class.class_literal(db)),
@@ -127,7 +127,7 @@ impl<'db> ClassBase<'db> {
 
     /// Convert an explicit base while preserving a direct use of the `Any` special form.
     pub(super) fn try_from_explicit_base(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         subclass: Option<ClassLiteral<'db>>,
@@ -143,7 +143,7 @@ impl<'db> ClassBase<'db> {
     ///
     /// Return `None` if `ty` is not an acceptable type for a class base.
     pub(super) fn try_from_type(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         subclass: Option<ClassLiteral<'db>>,
@@ -388,7 +388,7 @@ impl<'db> ClassBase<'db> {
     /// named bases retain their own metaclass constraints or fallback wherever they are inherited.
     pub(super) fn inferred_metaclass(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         subclass: ClassLiteral<'db>,
     ) -> ClassMetaclass<'db> {
@@ -414,7 +414,7 @@ impl<'db> ClassBase<'db> {
 
     fn apply_type_mapping_impl<'a>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         type_mapping: &TypeMapping<'a, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -434,7 +434,7 @@ impl<'db> ClassBase<'db> {
 
     pub(crate) fn apply_optional_specialization(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         specialization: Option<Specialization<'db>>,
     ) -> Self {
         if let Some(specialization) = specialization {
@@ -459,7 +459,7 @@ impl<'db> ClassBase<'db> {
 
     fn materialize(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         kind: MaterializationKind,
     ) -> Self {
@@ -471,7 +471,7 @@ impl<'db> ClassBase<'db> {
         )
     }
 
-    pub(super) fn has_cyclic_mro(self, db: &'db Db) -> bool {
+    pub(super) fn has_cyclic_mro(self, db: &'db dyn Db) -> bool {
         match self {
             ClassBase::Class(class) => {
                 let Some((class_literal, specialization)) = class.static_class_literal(db) else {
@@ -497,7 +497,7 @@ impl<'db> ClassBase<'db> {
     /// Iterate over the MRO of this base
     pub(super) fn mro(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         additional_specialization: Option<Specialization<'db>>,
     ) -> impl Iterator<Item = ClassBase<'db>> + Clone {
@@ -518,7 +518,7 @@ impl<'db> ClassBase<'db> {
 
     pub(super) fn display(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> impl std::fmt::Display {
         self.display_with(db, env, DisplaySettings::default())
@@ -526,7 +526,7 @@ impl<'db> ClassBase<'db> {
 
     pub(super) fn display_with<'env>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
         display_settings: DisplaySettings<'db>,
     ) -> impl Display + 'env {
@@ -580,13 +580,17 @@ enum ClassBaseMroIterator<'db> {
 
 impl<'db> ClassBaseMroIterator<'db> {
     /// Iterate over an MRO of length 2 that consists of `first_element` and then `object`.
-    fn length_2(db: &'db Db, env: &ProgramEnvironment<'db>, first_element: ClassBase<'db>) -> Self {
+    fn length_2(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        first_element: ClassBase<'db>,
+    ) -> Self {
         ClassBaseMroIterator::Length2([first_element, ClassBase::object(db, env)].into_iter())
     }
 
     /// Iterate over an MRO of length 3 that consists of `first_element`, then `second_element`, then `object`.
     fn length_3(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         element_1: ClassBase<'db>,
         element_2: ClassBase<'db>,
@@ -598,7 +602,7 @@ impl<'db> ClassBaseMroIterator<'db> {
 
     /// Iterate over the MRO of an arbitrary class. The MRO may be of any length.
     fn from_class(
-        db: &'db Db,
+        db: &'db dyn Db,
         class: ClassType<'db>,
         additional_specialization: Option<Specialization<'db>>,
     ) -> Self {

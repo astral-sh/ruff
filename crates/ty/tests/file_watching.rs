@@ -6,6 +6,7 @@ use anyhow::{Context, anyhow};
 use insta::assert_snapshot;
 #[cfg(feature = "test-uv")]
 use insta::internals::SettingsBindDropGuard;
+use ruff_db::Db as _;
 use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig};
 use ruff_db::files::{File, FileError, system_path_to_file};
 use ruff_db::source::source_text;
@@ -25,7 +26,7 @@ use ty_project::metadata::value::{RelativeGlobPattern, RelativePathBuf};
 #[cfg(unix)]
 use ty_project::watch::watch_paths;
 use ty_project::watch::{ChangeEvent, ProjectWatcher, directory_watcher};
-use ty_project::{ChangeResult, ProjectDatabase, ProjectMetadata, UseUv, UvWorkspace};
+use ty_project::{ChangeResult, Db, ProjectDatabase, ProjectMetadata, UseUv, UvWorkspace};
 use ty_python_core::platform::PythonPlatform;
 use ty_static::EnvVars;
 
@@ -3337,12 +3338,12 @@ mod uv_metadata {
 
     use anyhow::Context;
     use insta::assert_snapshot;
-
+    use ruff_db::Db as _;
     use ruff_db::files::File;
     use ruff_db::system::{Command, System, SystemPath};
     use ty_module_resolver::system_module_search_paths;
-    use ty_project::{ScriptEnvironmentAvailability, UseUv, UvSyncChanges, uv_test_env_vars};
-
+    use ty_project::{Db, ScriptEnvironmentAvailability, UseUv, UvSyncChanges, uv_test_env_vars};
+    use ty_python_semantic::Db as _;
     use ty_static::EnvVars;
 
     use super::{

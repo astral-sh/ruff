@@ -53,7 +53,7 @@ pub enum ResolvedDefinition<'db> {
 }
 
 impl<'db> ResolvedDefinition<'db> {
-    pub fn focus_range(&self, db: &Db) -> FileRange {
+    pub fn focus_range(&self, db: &dyn Db) -> FileRange {
         match self {
             ResolvedDefinition::Definition(definition) => {
                 let parsed = parsed_module(db, definition.python_file(db)).load(db);
@@ -67,7 +67,7 @@ impl<'db> ResolvedDefinition<'db> {
         }
     }
 
-    pub(crate) fn category(&self, db: &Db) -> DefinitionCategory {
+    pub(crate) fn category(&self, db: &dyn Db) -> DefinitionCategory {
         match self {
             ResolvedDefinition::Definition(definition) => {
                 let file = definition.file(db);
@@ -88,7 +88,7 @@ impl<'db> ResolvedDefinition<'db> {
         }
     }
 
-    pub(crate) fn program_file(&self, db: &'db Db) -> Option<ProgramFile<'db>> {
+    pub(crate) fn program_file(&self, db: &'db dyn Db) -> Option<ProgramFile<'db>> {
         match *self {
             ResolvedDefinition::Definition(definition) => Some(definition.program_file(db)),
             ResolvedDefinition::Module(file) => Some(file),
@@ -96,7 +96,7 @@ impl<'db> ResolvedDefinition<'db> {
         }
     }
 
-    pub fn docstring(&self, db: &'db Db) -> Option<String> {
+    pub fn docstring(&self, db: &'db dyn Db) -> Option<String> {
         match self {
             ResolvedDefinition::Definition(definition) => definition.docstring(db),
             ResolvedDefinition::Module(file) => module_docstring(db, file.python_file(db)),
@@ -104,7 +104,7 @@ impl<'db> ResolvedDefinition<'db> {
         }
     }
 
-    pub fn implementation_docstring(&self, db: &'db Db) -> Option<String> {
+    pub fn implementation_docstring(&self, db: &'db dyn Db) -> Option<String> {
         match self {
             ResolvedDefinition::Definition(definition) => implementation_docstring(db, *definition),
             ResolvedDefinition::Module(_) | ResolvedDefinition::FileWithRange(_) => None,
@@ -120,7 +120,7 @@ impl<'db> ResolvedDefinition<'db> {
 // function literal, then checks whether that function's overloads contain the
 // current definition. This correctly handles version-conditional branches and
 // avoids picking up unrelated reassignments of the same name.
-fn implementation_docstring<'db>(db: &'db Db, definition: Definition<'db>) -> Option<String> {
+fn implementation_docstring<'db>(db: &'db dyn Db, definition: Definition<'db>) -> Option<String> {
     let DefinitionKind::Function(_) = definition.kind(db) else {
         return None;
     };
@@ -164,7 +164,7 @@ fn implementation_docstring<'db>(db: &'db Db, definition: Definition<'db>) -> Op
 /// inferred expression type to recognize these annotations and include the additional numeric classes
 /// as navigation targets.
 pub(crate) fn definitions_for_name<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
     name: &str,
     alias_resolution: ImportAliasResolution,
@@ -180,7 +180,7 @@ pub(crate) fn definitions_for_name<'db>(
 
 /// Resolves definitions in visible scopes, without falling back to implicit builtins.
 pub(crate) fn scoped_definitions_for_name<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
     name_str: &str,
     alias_resolution: ImportAliasResolution,
@@ -292,7 +292,7 @@ pub(crate) fn scoped_definitions_for_name<'db>(
 
 /// Resolves a symbol in an implicit builtins scope.
 pub(crate) fn definitions_for_builtin<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
     name: &str,
 ) -> Vec<ResolvedDefinition<'db>> {
@@ -330,7 +330,7 @@ pub(crate) fn definitions_for_builtin<'db>(
 /// changing the corresponding logic in the semantic analyzer to conditionally
 /// handle this case through the use of mode flags.
 pub(crate) fn definitions_for_attribute<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     lhs_ty: Type<'db>,
     name_str: &str,
@@ -446,7 +446,7 @@ pub(crate) fn definitions_for_attribute<'db>(
 }
 
 fn definitions_for_attribute_in_class_hierarchy<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     class_literal: &ClassLiteral<'db>,
     attribute_name: &str,
@@ -529,7 +529,7 @@ fn definitions_for_attribute_in_class_hierarchy<'db>(
 /// follow sources that resolve to the same variable, so `global` and `nonlocal` writes do not
 /// become definitions of each other.
 pub(super) fn user_visible_definitions<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definitions: impl IntoIterator<Item = Definition<'db>>,
 ) -> FxIndexSet<Definition<'db>> {
     let mut pending = definitions.into_iter().collect::<VecDeque<_>>();
@@ -566,7 +566,7 @@ pub(super) fn user_visible_definitions<'db>(
 }
 
 fn resolve_reachable_definitions<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     symbol_name: &str,
     definitions: impl IntoIterator<Item = Definition<'db>>,
@@ -590,7 +590,7 @@ fn resolve_reachable_definitions<'db>(
 /// For non-import definitions, returns the definition wrapped in `ResolvedDefinition::Definition`.
 /// Always returns at least the original definition as a fallback if resolution fails.
 pub(crate) fn resolve_definition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     definition: Definition<'db>,
     symbol_name: Option<&str>,
@@ -616,7 +616,7 @@ pub(crate) fn resolve_definition<'db>(
 
 /// Helper function to resolve import definitions recursively.
 fn resolve_definition_recursive<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     definition: Definition<'db>,
     visited: &mut FxHashSet<Definition<'db>>,
@@ -717,7 +717,7 @@ fn resolve_definition_recursive<'db>(
 
 /// Helper function to resolve import definitions for `ImportFrom` and `StarImport` cases.
 pub(crate) fn resolve_from_import_definitions<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     importing_file: ImportingFile<'db>,
     import_node: &ast::StmtImportFrom,
@@ -798,7 +798,7 @@ pub(crate) fn resolve_from_import_definitions<'db>(
 
 // Helper to resolve `from x.y import z` assuming `x.y.z` is a module.
 fn resolve_from_import_submodule_definitions<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     importing_file: ImportingFile<'db>,
     symbol_name: &str,
@@ -815,7 +815,7 @@ fn resolve_from_import_submodule_definitions<'db>(
 
 /// Find definitions for a symbol name in a specific scope.
 pub(crate) fn find_symbol_in_scope<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
     symbol_name: &str,
 ) -> IndexSet<Definition<'db>> {

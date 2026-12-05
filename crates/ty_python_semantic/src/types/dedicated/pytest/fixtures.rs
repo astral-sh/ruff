@@ -129,7 +129,7 @@ use crate::{Db, FxIndexMap, FxIndexSet};
 /// global `dependency` fixture at B even though that result is incomplete.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 pub fn fixture_bindings_for_parameter<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     parameter: Definition<'db>,
 ) -> Box<[FixtureBinding<'db>]> {
     let Some(request) = fixture_request_for_parameter(db, parameter) else {
@@ -305,7 +305,7 @@ impl<'db> FixtureBinding<'db> {
 /// }
 /// ```
 pub fn fixture_exposures_for_definition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> Vec<FixtureExposure<'db>> {
     let index = semantic_index(db, definition.program_file(db));
@@ -330,7 +330,7 @@ pub fn fixture_exposures_for_definition<'db>(
 /// Plugins registered by unrelated conftests or test modules can also be visible at runtime,
 /// depending on collection order, but we don't consider them.
 pub fn pytest_registered_plugin_files<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     request_file: ProgramFile<'db>,
 ) -> &'db [ProgramFile<'db>] {
     // A file without registrations of its own sees the same plugins as its nearest conftest.
@@ -352,7 +352,7 @@ pub fn pytest_registered_plugin_files<'db>(
 /// each module depth-first, since a plugin can name further plugins.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 fn pytest_registered_plugin_files_from<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     registration_file: ProgramFile<'db>,
 ) -> Box<[ProgramFile<'db>]> {
     let mut registry = PytestPluginRegistry::new(db, registration_file.program(db));
@@ -369,7 +369,7 @@ struct PytestPluginRegistry<'db> {
 }
 
 impl<'db> PytestPluginRegistry<'db> {
-    fn new(db: &'db Db, program: Program<'db>) -> Self {
+    fn new(db: &'db dyn Db, program: Program<'db>) -> Self {
         Self {
             builtin_names: pytest_builtin_plugin_names(db, program),
             // Pytest registers its default plugins before importing any conftest.
@@ -384,7 +384,11 @@ impl<'db> PytestPluginRegistry<'db> {
 
     /// Registers the plugins named by `registration_file`'s conftests, from the outermost
     /// directory inward, followed by the plugins named by `registration_file` itself.
-    fn register_plugins_in_hierarchy(&mut self, db: &'db Db, registration_file: ProgramFile<'db>) {
+    fn register_plugins_in_hierarchy(
+        &mut self,
+        db: &'db dyn Db,
+        registration_file: ProgramFile<'db>,
+    ) {
         let mut modules = conftest_files(db, registration_file);
         modules.reverse();
         // Pytest reads `registration_file`'s own registrations when it loads the file as a
@@ -404,14 +408,19 @@ impl<'db> PytestPluginRegistry<'db> {
     }
 
     /// Registers the plugins named by `module`'s `pytest_plugins` variable, in order.
-    fn register_plugins(&mut self, db: &'db Db, module: ProgramFile<'db>) {
+    fn register_plugins(&mut self, db: &'db dyn Db, module: ProgramFile<'db>) {
         for name in pytest_plugin_names(db, module) {
             self.register_plugin_by_name(db, module, name);
         }
     }
 
     /// Registers the plugin `name`, followed by the plugins that it names in turn.
-    fn register_plugin_by_name(&mut self, db: &'db Db, module: ProgramFile<'db>, name: &'db str) {
+    fn register_plugin_by_name(
+        &mut self,
+        db: &'db dyn Db,
+        module: ProgramFile<'db>,
+        name: &'db str,
+    ) {
         // Pytest skips names that are already registered.
         // https://github.com/pytest-dev/pytest/blob/9.1.1/src/_pytest/config/__init__.py#L900-L903
         if self.registered_names.contains(name) {
@@ -455,7 +464,7 @@ impl<'db> PytestPluginRegistry<'db> {
 /// at runtime. Bindings in branches that ty treats as unreachable, such as the `else` branch of
 /// `if TYPE_CHECKING:`, are ignored.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
-fn pytest_plugin_names<'db>(db: &'db Db, file: ProgramFile<'db>) -> Box<[String]> {
+fn pytest_plugin_names<'db>(db: &'db dyn Db, file: ProgramFile<'db>) -> Box<[String]> {
     let Some(resolution) = definitions_for_module_global(db, file, "pytest_plugins") else {
         return Box::default();
     };
@@ -470,7 +479,7 @@ fn pytest_plugin_names<'db>(db: &'db Db, file: ProgramFile<'db>) -> Box<[String]
 
 /// Returns the statically known plugin names assigned by one binding of `pytest_plugins`.
 fn pytest_plugin_names_from_definition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> Vec<String> {
     let value_type = infer_definition_types(db, definition).binding_type(definition);
@@ -503,7 +512,7 @@ fn pytest_plugin_names_from_definition<'db>(
 }
 
 /// Returns pytest's installed configuration module.
-fn pytest_config_file<'db>(db: &'db Db, program: Program<'db>) -> Option<ProgramFile<'db>> {
+fn pytest_config_file<'db>(db: &'db dyn Db, program: Program<'db>) -> Option<ProgramFile<'db>> {
     let config_module = resolve_real_module_confident(
         db,
         program.resolver_environment(db),
@@ -517,7 +526,7 @@ fn pytest_config_file<'db>(db: &'db Db, program: Program<'db>) -> Option<Program
 
 /// Returns the names of pytest's built-in plugins, including those not loaded by default.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
-fn pytest_builtin_plugin_names<'db>(db: &'db Db, program: Program<'db>) -> Box<[String]> {
+fn pytest_builtin_plugin_names<'db>(db: &'db dyn Db, program: Program<'db>) -> Box<[String]> {
     let Some(config_file) = pytest_config_file(db, program) else {
         return Box::default();
     };
@@ -571,7 +580,7 @@ fn pytest_builtin_plugin_names<'db>(db: &'db Db, program: Program<'db>) -> Box<[
 
 /// Returns the installed core pytest plugin files in registration order.
 pub fn pytest_global_plugin_files<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     program: Program<'db>,
 ) -> &'db [ProgramFile<'db>] {
     pytest_config_file(db, program)
@@ -581,7 +590,7 @@ pub fn pytest_global_plugin_files<'db>(
 /// Reads the installed core pytest plugin files from the resolved configuration module.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 fn pytest_global_plugin_files_from_config<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     config_file: ProgramFile<'db>,
 ) -> Box<[ProgramFile<'db>]> {
     let Some(plugin_names) =
@@ -633,7 +642,7 @@ fn pytest_global_plugin_files_from_config<'db>(
 /// Returns pytest's dynamically registered legacy temporary-directory plugin class.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn pytest_legacy_tmpdir_plugin<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     program: Program<'db>,
 ) -> Option<ClassLiteral<'db>> {
     let mut legacypath_file = None;
@@ -681,7 +690,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
     /// Constructs a new context representing a function that can receive fixtures
     /// through one or more parameters.
     fn new(
-        db: &'db Db,
+        db: &'db dyn Db,
         function_ref: &'db AstNodeRef<ast::StmtFunctionDef>,
         class_scope: Option<FileScopeId>,
         module: &'ast ParsedModuleRef,
@@ -742,7 +751,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
     /// Returns the fixture request represented by `definition`, if it is eligible for injection.
     fn fixture_request_for_parameter(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         definition: Definition<'db>,
     ) -> Option<FixtureRequest<'db>> {
         let signature_parameters = self
@@ -786,7 +795,11 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
     }
 
     /// Returns whether `parameter` is supplied by `unittest.mock.patch`.
-    fn is_mock_patch_parameter(&self, db: &'db Db, parameter_definition: Definition<'db>) -> bool {
+    fn is_mock_patch_parameter(
+        &self,
+        db: &'db dyn Db,
+        parameter_definition: Definition<'db>,
+    ) -> bool {
         if self.mock_patch_count == 0 {
             return false;
         }
@@ -815,7 +828,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
 
     /// Returns whether static parametrization on the function or an enclosing class prevents this
     /// fixture request.
-    fn directly_parametrized(&self, db: &'db Db, parameter_name: &str) -> bool {
+    fn directly_parametrized(&self, db: &'db dyn Db, parameter_name: &str) -> bool {
         if !self.function.decorator_list.is_empty() {
             let decorators = function_known_decorators(db, self.function_definition);
             if self.function.decorator_list.iter().any(|decorator| {
@@ -871,7 +884,7 @@ impl FixtureRequestParentScope {
 
 /// Returns the fixture request represented by `definition`, if it is eligible for injection.
 fn fixture_request_for_parameter<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> Option<FixtureRequest<'db>> {
     let DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(_)) = definition.kind(db)
@@ -892,7 +905,7 @@ fn fixture_request_for_parameter<'db>(
 
 /// Returns the number of parameters supplied by `unittest.mock.patch`.
 fn mock_patch_count<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     function_definition: Definition<'db>,
     function: &ast::StmtFunctionDef,
 ) -> usize {
@@ -1028,7 +1041,7 @@ impl<'db> FixtureExposure<'db> {
     }
 
     /// Returns the binding or decorator from which this exposure gets its public name.
-    pub fn name_source(&self, db: &'db Db) -> FixtureNameSource<'db> {
+    pub fn name_source(&self, db: &'db dyn Db) -> FixtureNameSource<'db> {
         let Some(declaration) = fixture_declaration(db, self.fixture) else {
             return FixtureNameSource::Binding(self.local_binding);
         };
@@ -1086,7 +1099,7 @@ enum FixtureName {
 
 /// Returns whether `scope` and each enclosing class remain available from their parent scopes.
 fn is_available_fixture_search_scope<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     index: &ty_python_core::SemanticIndex<'db>,
     scope: FileScopeId,
 ) -> bool {
@@ -1120,7 +1133,7 @@ enum FixtureSearchScope<'db> {
 /// discovery across parameters.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 fn fixture_name_candidates<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
 ) -> Box<[FixtureNameCandidate<'db>]> {
     let is_class_scope = scope.node(db).scope_kind() == ScopeKind::Class;
@@ -1154,7 +1167,7 @@ fn fixture_name_candidates<'db>(
 
 /// Returns fixture exposures reachable from the resolved definitions for one symbol.
 fn fixture_exposures_from_symbol_definitions<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     name: &Name,
     definitions: &[Definition<'db>],
 ) -> Vec<FixtureExposure<'db>> {
@@ -1168,7 +1181,10 @@ fn fixture_exposures_from_symbol_definitions<'db>(
 }
 
 /// Returns whether a class attribute has any reachable runtime binding.
-fn class_attribute_exists_at_runtime<'db>(db: &'db Db, definitions: &[Definition<'db>]) -> bool {
+fn class_attribute_exists_at_runtime<'db>(
+    db: &'db dyn Db,
+    definitions: &[Definition<'db>],
+) -> bool {
     definitions
         .iter()
         .any(|definition| may_exist_at_runtime(db, *definition))
@@ -1176,7 +1192,7 @@ fn class_attribute_exists_at_runtime<'db>(db: &'db Db, definitions: &[Definition
 
 /// Resolves a request against the fixture exposures in `search_scope`.
 fn bindings_in_search_scope<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     request: &FixtureRequest<'db>,
     search_scope: FixtureSearchScope<'db>,
 ) -> Box<[FixtureBinding<'db>]> {
@@ -1250,7 +1266,7 @@ fn bindings_in_search_scope<'db>(
 }
 
 /// Returns applicable `conftest.py` files from nearest to outermost.
-fn conftest_files<'db>(db: &'db Db, request_file: ProgramFile<'db>) -> Vec<ProgramFile<'db>> {
+fn conftest_files<'db>(db: &'db dyn Db, request_file: ProgramFile<'db>) -> Vec<ProgramFile<'db>> {
     let Some(path) = request_file.file(db).path(db).as_system_path() else {
         return Vec::new();
     };
@@ -1291,7 +1307,7 @@ fn conftest_files<'db>(db: &'db Db, request_file: ProgramFile<'db>) -> Vec<Progr
 /// Returns a fixture declaration for a function with a canonical pytest fixture decorator.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 pub(super) fn fixture_declaration<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> Option<FixtureDeclaration<'db>> {
     let DefinitionKind::Function(function_ref) = definition.kind(db) else {
@@ -1347,7 +1363,7 @@ pub(super) fn fixture_declaration<'db>(
 
 /// Returns fixture exposures contributed by a symbol definition.
 fn exposures_contributed_by_definition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
     symbol_name: &Name,
 ) -> Vec<FixtureExposure<'db>> {
@@ -1446,7 +1462,7 @@ fn exposures_contributed_by_definition<'db>(
 /// The stub definition yields the lexical path `["Plugin", "resource"]`. This function finds the
 /// `Plugin` scope in the source file, then resolves the visible `resource` definitions in that scope.
 fn fixture_exposures_from_stub_class_definition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
     source_file: ProgramFile<'db>,
 ) -> Vec<FixtureExposure<'db>> {
@@ -1473,7 +1489,7 @@ fn fixture_exposures_from_stub_class_definition<'db>(
 /// Returns scopes in `source_file` with the given lexical path.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
 fn source_scopes_for_lexical_path<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     source_file: ProgramFile<'db>,
     path: Box<[Name]>,
 ) -> Box<[ScopeId<'db>]> {
@@ -1514,7 +1530,7 @@ fn source_scopes_for_lexical_path<'db>(
     heap_size=ruff_memory_usage::heap_size
 )]
 fn fixture_exposures_for_name_in_scope<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     scope: ScopeId<'db>,
     name: Name,
 ) -> Box<[FixtureExposure<'db>]> {
@@ -1532,7 +1548,7 @@ fn fixture_exposures_for_name_in_scope<'db>(
 
 /// Follows an import to fixture exposures supplied by its target.
 fn fixture_exposures_from_import<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     importing_definition: Definition<'db>,
     import: &ast::StmtImportFrom,
     imported_name: &Name,
@@ -1573,7 +1589,7 @@ fn fixture_exposures_from_import<'db>(
 
 /// Classifies the `name` argument to a fixture decorator.
 fn fixture_name_from_arguments<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     arguments: &ast::Arguments,
     expression_type: &impl Fn(&ast::Expr) -> Option<Type<'db>>,
 ) -> FixtureName {
@@ -1624,7 +1640,7 @@ fn non_type_parameter_parent(
 
 /// Returns whether a static mark supplies this parameter directly or cannot be interpreted.
 fn mark_excludes_fixture<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
     expression: &ast::Expr,
     parameter_name: &str,
@@ -1663,7 +1679,7 @@ fn mark_excludes_fixture<'db>(
 
 /// Returns whether a type is an instance of `class_name` from one of `modules`.
 fn is_known_class_instance(
-    db: &Db,
+    db: &dyn Db,
     definition: Definition<'_>,
     ty: Option<Type<'_>>,
     class_name: &str,
@@ -1692,7 +1708,7 @@ fn is_known_class_instance(
 /// `Some(true)` means the parameter is definitely indirect, `Some(false)` means it is definitely
 /// direct, and `None` preserves uncertainty when the argument cannot be interpreted statically.
 fn is_indirect<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
     arguments: &ast::Arguments,
     parameter_name: &str,
@@ -1714,7 +1730,7 @@ fn is_indirect<'db>(
 
 /// Returns statically known pytest parametrization names from a string or fixed-length iterable.
 fn statically_known_parametrize_names<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
     expression: &ast::Expr,
     expression_type: &impl Fn(&ast::Expr) -> Option<Type<'db>>,
@@ -1750,7 +1766,7 @@ fn statically_known_parametrize_names<'db>(
 ///
 /// Looking up `default_plugins` returns `['mark', 'main', 'fixtures']`.
 fn static_string_sequence_for_module_symbol(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     name: &str,
 ) -> Option<Vec<String>> {
@@ -1760,7 +1776,7 @@ fn static_string_sequence_for_module_symbol(
 
 /// Returns the statically known string sequence assigned by `definition`.
 fn static_string_sequence_for_definition(
-    db: &Db,
+    db: &dyn Db,
     definition: Definition<'_>,
 ) -> Option<Vec<String>> {
     let module = parsed_module(db, definition.python_file(db)).load(db);
@@ -1790,7 +1806,7 @@ fn static_string_sequence_for_definition(
 /// order, the type neither (1) requires every member to occur nor (2) records their order.
 /// Evaluating the operands separately preserves the concrete sequence.
 fn static_string_sequence_from_expression<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     definition: Definition<'db>,
     expression: &ast::Expr,
 ) -> Option<Vec<String>> {
@@ -1821,7 +1837,7 @@ fn static_string_sequence_from_expression<'db>(
 
 /// Returns the sole definition bound to a module symbol at the end of its scope.
 fn end_of_scope_definition<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     file: ProgramFile<'db>,
     name: &str,
 ) -> Option<Definition<'db>> {
@@ -1854,6 +1870,7 @@ mod tests {
         fixture_bindings_for_parameter, fixture_exposures_for_definition,
         pytest_global_plugin_files,
     };
+    use crate::Db as _;
     use crate::db::tests::{TestDb, TestDbBuilder};
 
     #[test]

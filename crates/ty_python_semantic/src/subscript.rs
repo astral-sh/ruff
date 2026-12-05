@@ -15,7 +15,7 @@ pub(crate) trait PyIndex<'db> {
 
     fn py_index(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         index: i32,
     ) -> Result<Self::Item, OutOfBoundsError>;
@@ -88,7 +88,7 @@ impl<'db, T> PyIndex<'db> for &'db [T] {
 
     fn py_index(
         self,
-        _db: &'db Db,
+        _db: &'db dyn Db,
         _ctx: &ProgramEnvironment<'db>,
         index: i32,
     ) -> Result<&'db T, OutOfBoundsError> {
@@ -109,7 +109,7 @@ where
 
     fn py_index(
         self,
-        _db: &'db Db,
+        _db: &'db dyn Db,
         _ctx: &ProgramEnvironment<'db>,
         index: i32,
     ) -> Result<I, OutOfBoundsError> {
@@ -128,7 +128,7 @@ pub(crate) trait PySlice<'db> {
 
     fn py_slice(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         start: Option<i32>,
         stop: Option<i32>,
         step: Option<i32>,
@@ -219,7 +219,7 @@ where
 
     fn py_slice(
         &self,
-        _db: &'db Db,
+        _db: &'db dyn Db,
         start: Option<i32>,
         stop: Option<i32>,
         step_int: Option<i32>,
@@ -316,7 +316,7 @@ mod tests {
 
     #[track_caller]
     fn assert_eq_slice<const N: usize, const M: usize>(
-        db: &Db,
+        db: &dyn Db,
         input: &[char; N],
         start: Option<i32>,
         stop: Option<i32>,

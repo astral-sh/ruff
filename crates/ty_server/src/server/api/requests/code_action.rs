@@ -6,9 +6,10 @@ use ruff_db::files::File;
 use ruff_diagnostics::Edit;
 use ruff_text_size::Ranged;
 use ty_ide::code_actions;
-use ty_project::ProjectDatabase;
+use ty_project::{ProjectDatabase, SemanticDb as _};
 use types::CodeActionKind;
 
+use crate::db::Db;
 use crate::document::{RangeExt, ToRangeExt};
 use crate::server::Result;
 use crate::server::api::RequestHandler;
@@ -128,7 +129,7 @@ impl BackgroundDocumentRequestHandler for CodeActionRequestHandler {
 }
 
 fn to_lsp_edits(
-    db: &ty_project::ProjectDatabase,
+    db: &dyn Db,
     file: File,
     encoding: PositionEncoding,
     edits: Vec<Edit>,

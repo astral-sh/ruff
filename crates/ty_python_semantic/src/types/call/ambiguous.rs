@@ -16,7 +16,7 @@ use crate::{Db, ProgramEnvironment};
 /// `dict[str, list[Unknown]]`. Shared structure in generic classes, tuples, and `type[...]` can be
 /// preserved. Differing unions, intersections, and callable signatures fall back to `Unknown`.
 pub(super) fn merge_ambiguous_returns<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     types: &[Type<'db>],
 ) -> Type<'db> {
@@ -36,7 +36,7 @@ struct ReturnTypes<'db>(Box<[Type<'db>]>);
 impl<'db> HasIdentity<'db> for ReturnTypes<'db> {
     type Id = Box<[TypeIdentity<'db>]>;
 
-    fn may_share_identity(&self, db: &'db Db, other: &Self) -> bool {
+    fn may_share_identity(&self, db: &'db dyn Db, other: &Self) -> bool {
         self.0.len() == other.0.len()
             && self
                 .0
@@ -45,13 +45,13 @@ impl<'db> HasIdentity<'db> for ReturnTypes<'db> {
                 .all(|(left, right)| left.may_share_type_identity(db, *right))
     }
 
-    fn to_identity(&self, db: &'db Db) -> Self::Id {
+    fn to_identity(&self, db: &'db dyn Db) -> Self::Id {
         self.0.iter().map(|ty| ty.to_type_identity(db)).collect()
     }
 }
 
 struct AmbiguousReturnMerger<'env, 'db> {
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &'env ProgramEnvironment<'db>,
     visitor: CycleDetector<'db, MergeAmbiguousReturns, ReturnTypes<'db>, Type<'db>, 1>,
 }

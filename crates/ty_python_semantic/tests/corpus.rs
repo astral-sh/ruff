@@ -1,11 +1,21 @@
+use std::sync::Arc;
+
 use anyhow::{Context, anyhow};
-use ruff_db::files::{File, system_path_to_file};
-use ruff_db::system::{DbWithTestSystem, SystemPath, SystemPathBuf, TestSystem};
+use ruff_db::files::{File, Files, system_path_to_file};
+use ruff_db::system::{DbWithTestSystem, System, SystemPath, SystemPathBuf, TestSystem};
+use ruff_db::vendored::VendoredFileSystem;
 
 use ty_python_core::program::ProgramSettings;
+use ty_python_semantic::dependency::DependencyMetadata;
+use ty_python_semantic::lint::{LintRegistry, RuleSelection};
 use ty_python_semantic::pull_types::pull_types;
+use ty_python_semantic::{
+    AnalysisSettings, Db as _, PythonVersionWithSource, check_file_unwrap, default_lint_registry,
+};
 
+use ruff_db::diagnostic::Diagnostic;
 use test_case::test_case;
+use ty_python_core::{Db as _, ProgramFile, TestProgramDb};
 
 fn get_cargo_workspace_root() -> anyhow::Result<&'static SystemPath> {
     SystemPath::new(env!("CARGO_MANIFEST_DIR"))
@@ -131,7 +141,13 @@ fn run_corpus_tests(pattern: &str) -> anyhow::Result<()> {
 #[salsa::db]
 #[derive(Clone)]
 pub struct CorpusDb {
-    base: ty_python_semantic::Db,
+    storage: salsa::Storage,
+    files: Files,
+    rule_selection: RuleSelection,
+    system: TestSystem,
+    vendored: VendoredFileSystem,
+    analysis_settings: Arc<AnalysisSettings>,
+    program_settings: ProgramSettings,
 }
 
 impl CorpusDb {
@@ -140,12 +156,105 @@ impl CorpusDb {
         let vendored = ty_vendored::file_system().clone();
         let program_settings = ProgramSettings::empty(&vendored);
         Self {
-            base: ty_python_semantic::Db::for_tests(
-                ruff_db::Db::new(salsa::Storage::new(None), TestSystem::default(), vendored),
-                program_settings,
-            ),
+            storage: salsa::Storage::new(None),
+            system: TestSystem::default(),
+            vendored,
+            rule_selection: RuleSelection::from_registry(default_lint_registry()),
+            files: Files::default(),
+            analysis_settings: Arc::new(AnalysisSettings::default()),
+            program_settings,
         }
     }
 }
 
-impl DbWithTestSystem for CorpusDb {}
+impl DbWithTestSystem for CorpusDb {
+    fn test_system(&self) -> &TestSystem {
+        &self.system
+    }
+
+    fn test_system_mut(&mut self) -> &mut TestSystem {
+        &mut self.system
+    }
+}
+
+#[salsa::db]
+impl ruff_db::Db for CorpusDb {
+    fn vendored(&self) -> &VendoredFileSystem {
+        &self.vendored
+    }
+
+    fn system(&self) -> &dyn System {
+        &self.system
+    }
+
+    fn files(&self) -> &Files {
+        &self.files
+    }
+}
+
+#[salsa::db]
+impl ty_module_resolver::Db for CorpusDb {}
+
+#[salsa::db]
+impl ty_python_core::Db for CorpusDb {
+    fn should_check_file(&self, file: File) -> bool {
+        !file.path(self).is_vendored_path()
+    }
+}
+
+#[salsa::db]
+impl TestProgramDb for CorpusDb {
+    fn program_settings(&self) -> &ProgramSettings {
+        &self.program_settings
+    }
+}
+
+#[salsa::db]
+impl ty_python_semantic::Db for CorpusDb {
+    fn check_file(&self, file: File) -> Vec<Diagnostic> {
+        if self.should_check_file(file) {
+            check_file_unwrap(self, self.program_file(file))
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn program_file(&self, file: File) -> ProgramFile<'_> {
+        self.program().program_file(self, file)
+    }
+
+    fn python_version_with_source(&self, _file: File) -> &PythonVersionWithSource {
+        &self.program_settings.python_version
+    }
+
+    fn rule_selection(&self, _file: File) -> &RuleSelection {
+        &self.rule_selection
+    }
+
+    fn lint_registry(&self) -> &LintRegistry {
+        default_lint_registry()
+    }
+
+    fn verbose(&self) -> bool {
+        false
+    }
+
+    fn is_open_file(&self, _file: File) -> bool {
+        false
+    }
+
+    fn analysis_settings(&self, _file: File) -> &AnalysisSettings {
+        &self.analysis_settings
+    }
+
+    fn dependency_metadata(&self, _file: File) -> Option<&DependencyMetadata> {
+        None
+    }
+
+    fn dyn_clone(&self) -> Box<dyn ty_python_semantic::Db> {
+        Box::new(self.clone())
+    }
+}
+
+#[salsa::db]
+impl salsa::Database for CorpusDb {}

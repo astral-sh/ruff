@@ -1,6 +1,7 @@
 use std::any::Any;
 
 use js_sys::{Error, JsString};
+use ruff_db::Db as _;
 use ruff_db::diagnostic::{self, DisplayDiagnosticConfig};
 use ruff_db::files::{File, FilePath, FileRange, system_path_to_file, vendored_path_to_file};
 use ruff_db::source::{SourceText, line_index, source_text};
@@ -25,7 +26,7 @@ use ty_ide::{NavigationTarget, NavigationTargets, hints, signature_help};
 use ty_project::metadata::options::Options;
 use ty_project::watch::{ChangeEvent, ChangedKind, DeletedKind};
 use ty_project::{CheckMode, ProjectMetadata};
-use ty_project::{Db, ProjectDatabase};
+use ty_project::{Db, ProjectDatabase, SemanticDb as _};
 use ty_python_core::program::FallibleStrategy;
 use ty_python_semantic::ProgramEnvironment;
 use wasm_bindgen::prelude::*;
@@ -825,7 +826,7 @@ pub(crate) fn into_error<E: std::fmt::Display>(err: E) -> Error {
 }
 
 fn map_targets_to_links(
-    db: &Db,
+    db: &dyn Db,
     targets: RangedValue<NavigationTargets>,
     source: &SourceText,
     index: &LineIndex,
@@ -880,7 +881,7 @@ pub struct Hint {
 
 impl Hint {
     fn from_ide_hint(
-        db: &Db,
+        db: &dyn Db,
         file: File,
         position_encoding: PositionEncoding,
         hint: &IdeHint,
@@ -1103,7 +1104,7 @@ impl Range {
 
 impl Range {
     fn from_file_range(
-        db: &Db,
+        db: &dyn Db,
         file_range: FileRange,
         position_encoding: PositionEncoding,
     ) -> Self {
@@ -1317,7 +1318,7 @@ pub struct LocationLink {
 
 fn location_link_from_navigation_target(
     target: &NavigationTarget,
-    db: &Db,
+    db: &dyn Db,
     position_encoding: PositionEncoding,
     source_range: Option<Range>,
 ) -> LocationLink {

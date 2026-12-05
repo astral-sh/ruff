@@ -11,7 +11,7 @@ impl<'db> Bindings<'db> {
     /// Retains the accessors and nominal class when the property initializer is inherited.
     pub(super) fn evaluate_property_calls(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         call_arguments: &CallArguments<'_, 'db>,
     ) {

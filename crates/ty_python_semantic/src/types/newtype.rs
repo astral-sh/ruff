@@ -46,7 +46,7 @@ impl get_size2::GetSize for NewType<'_> {}
 
 #[salsa::tracked]
 impl<'db> NewType<'db> {
-    pub fn base(self, db: &'db Db) -> NewTypeBase<'db> {
+    pub fn base(self, db: &'db dyn Db) -> NewTypeBase<'db> {
         match self.eager_base(db) {
             Some(base) => base,
             None => self.lazy_base(db),
@@ -61,7 +61,7 @@ impl<'db> NewType<'db> {
         )),
         heap_size=ruff_memory_usage::heap_size
     )]
-    fn lazy_base(self, db: &'db Db) -> NewTypeBase<'db> {
+    fn lazy_base(self, db: &'db dyn Db) -> NewTypeBase<'db> {
         // `TypeInferenceBuilder` emits diagnostics for invalid `NewType` definitions that show up
         // in assignments, but invalid definitions still get here, and also `NewType` might show up
         // in places that aren't definitions at all. Fall back to `object` in all error cases.
@@ -98,7 +98,7 @@ impl<'db> NewType<'db> {
         }
     }
 
-    fn iter_bases(self, db: &'db Db) -> NewTypeBaseIter<'db> {
+    fn iter_bases(self, db: &'db dyn Db) -> NewTypeBaseIter<'db> {
         NewTypeBaseIter {
             current: Some(self),
             seen_before: FxHashSet::default(),
@@ -108,7 +108,7 @@ impl<'db> NewType<'db> {
 
     // Walk the `NewTypeBase` chain to find the underlying non-newtype `Type`. There might not be
     // one if this `NewType` is cyclical, and we fall back to `object` in that case.
-    pub fn concrete_base_type(self, db: &'db Db) -> Type<'db> {
+    pub fn concrete_base_type(self, db: &'db dyn Db) -> Type<'db> {
         for base in self.iter_bases(db) {
             match base {
                 NewTypeBase::NewType(_) => continue,
@@ -121,7 +121,7 @@ impl<'db> NewType<'db> {
         Type::object()
     }
 
-    fn is_equivalent_to(self, db: &'db Db, other: Self) -> bool {
+    fn is_equivalent_to(self, db: &'db dyn Db, other: Self) -> bool {
         // Two instances of the "same" `NewType` won't compare == if one of them has an eagerly
         // evaluated base (or a normalized base, etc.) and the other doesn't, so we only check for
         // equality of the `definition`.
@@ -133,7 +133,7 @@ impl<'db> NewType<'db> {
     /// `NewType`s with no underlying `ClassType`, this has no effect and does not call `f`.
     fn try_map_base_class_type(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         f: impl FnOnce(ClassType<'db>) -> Option<ClassType<'db>>,
     ) -> Option<Self> {
         // Modifying the base class type requires unwrapping and re-wrapping however many base
@@ -182,7 +182,7 @@ impl<'db> NewType<'db> {
 
     pub(crate) fn map_base_class_type(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         f: impl FnOnce(ClassType<'db>) -> ClassType<'db>,
     ) -> Self {
         self.try_map_base_class_type(db, |class_type| Some(f(class_type)))
@@ -191,7 +191,7 @@ impl<'db> NewType<'db> {
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -213,7 +213,7 @@ impl<'db> NewType<'db> {
 impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     pub(super) fn check_newtype_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: NewType<'db>,
         target: NewType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -237,7 +237,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
     pub(super) fn check_newtype_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         left: NewType<'db>,
         right: NewType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -256,7 +256,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
 }
 
 pub(crate) fn walk_newtype_instance_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db Db,
+    db: &'db dyn Db,
     newtype: NewType<'db>,
     visitor: &V,
 ) {
@@ -278,7 +278,7 @@ pub(crate) fn walk_newtype_instance_type<'db, V: visitor::TypeVisitor<'db> + ?Si
 ///
 /// The caller must guard against recursive newtypes.
 pub(super) fn walk_newtype_base<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db Db,
+    db: &'db dyn Db,
     newtype: NewType<'db>,
     visitor: &V,
 ) {
@@ -300,7 +300,7 @@ pub enum NewTypeBase<'db> {
 }
 
 impl<'db> NewTypeBase<'db> {
-    pub fn instance_type(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub fn instance_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             NewTypeBase::ClassType(class_type) => Type::instance(db, env, class_type),
             NewTypeBase::NewType(newtype) => Type::NewTypeInstance(newtype),
@@ -311,7 +311,7 @@ impl<'db> NewTypeBase<'db> {
 
     fn recursive_type_normalized_impl(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -345,7 +345,7 @@ impl<'db> NewTypeBase<'db> {
 struct NewTypeBaseIter<'db> {
     current: Option<NewType<'db>>,
     seen_before: FxHashSet<NewType<'db>>,
-    db: &'db Db,
+    db: &'db dyn Db,
 }
 
 impl<'db> Iterator for NewTypeBaseIter<'db> {

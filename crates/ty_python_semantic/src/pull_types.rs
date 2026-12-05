@@ -10,7 +10,7 @@ use ruff_python_ast::{
 };
 use ty_python_core::ProgramFile;
 
-pub fn pull_types(db: &Db, file: ProgramFile<'_>) {
+pub fn pull_types(db: &dyn Db, file: ProgramFile<'_>) {
     let mut visitor = PullTypesVisitor::new(db, file);
 
     let ast = parsed_module(db, file.python_file(db)).load(db);
@@ -23,7 +23,7 @@ struct PullTypesVisitor<'db> {
 }
 
 impl<'db> PullTypesVisitor<'db> {
-    fn new(db: &'db Db, file: ProgramFile<'db>) -> Self {
+    fn new(db: &'db dyn Db, file: ProgramFile<'db>) -> Self {
         Self {
             model: SemanticModel::new(db, file),
         }

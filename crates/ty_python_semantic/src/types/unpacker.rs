@@ -49,7 +49,7 @@ impl<'ast> Visitor<'ast> for UnknownTargetCollector<'_, '_> {
 
 impl<'db, 'ast> Unpacker<'db, 'ast> {
     pub(crate) fn new(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'ast ProgramEnvironment<'db>,
         target_scope: ScopeId<'db>,
         program_file: ProgramFile<'db>,
@@ -68,7 +68,7 @@ impl<'db, 'ast> Unpacker<'db, 'ast> {
         }
     }
 
-    fn db(&self) -> &'db Db {
+    fn db(&self) -> &'db dyn Db {
         self.context.db()
     }
 
@@ -413,7 +413,7 @@ impl<'db> UnpackResult<'db> {
 
     pub(crate) fn cycle_normalized(
         mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         previous_cycle_result: &UnpackResult<'db>,
         cycle: &salsa::Cycle,
@@ -572,7 +572,7 @@ impl<'db> UnpackElement<'db, '_> {
 }
 
 fn sequence_from_type<'db, 'ast>(
-    db: &'db Db,
+    db: &'db dyn Db,
     tuple: &TupleSpec<'db>,
 ) -> Tuple<UnpackElement<'db, 'ast>, Vec<UnpackElement<'db, 'ast>>> {
     match tuple {
@@ -591,7 +591,7 @@ fn sequence_from_type<'db, 'ast>(
 /// Both `first, *rest = values` and `case [first, *rest]:` create a new list whose inferred
 /// literal elements can widen without changing the type of the original sequence.
 pub(super) fn collected_list_type<'db, 'ast>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     values: impl ExactSizeIterator<Item = (Type<'db>, Option<&'ast ast::Expr>)>,
 ) -> Type<'db> {

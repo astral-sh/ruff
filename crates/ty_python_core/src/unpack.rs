@@ -55,30 +55,30 @@ pub struct Unpack<'db> {
 impl get_size2::GetSize for Unpack<'_> {}
 
 impl<'db> Unpack<'db> {
-    pub fn file(self, db: &'db Db) -> File {
+    pub fn file(self, db: &'db dyn Db) -> File {
         self.program_file(db).file(db)
     }
 
-    pub fn python_file(self, db: &'db Db) -> PythonFile<'db> {
+    pub fn python_file(self, db: &'db dyn Db) -> PythonFile<'db> {
         self.program_file(db).python_file(db)
     }
 
-    pub fn target<'ast>(self, db: &'db Db, parsed: &'ast ParsedModuleRef) -> &'ast ast::Expr {
+    pub fn target<'ast>(self, db: &'db dyn Db, parsed: &'ast ParsedModuleRef) -> &'ast ast::Expr {
         self._target(db).node(parsed)
     }
 
     /// Returns the scope where the unpack target expression belongs to.
-    pub fn target_scope(self, db: &'db Db) -> ScopeId<'db> {
+    pub fn target_scope(self, db: &'db dyn Db) -> ScopeId<'db> {
         self.target_file_scope(db)
             .to_scope_id(db, self.program_file(db))
     }
 
-    pub fn program(self, db: &'db Db) -> Program<'db> {
+    pub fn program(self, db: &'db dyn Db) -> Program<'db> {
         self.target_scope(db).program(db)
     }
 
     /// Returns the range of the unpack target expression.
-    pub fn range(self, db: &'db Db, module: &ParsedModuleRef) -> TextRange {
+    pub fn range(self, db: &'db dyn Db, module: &ParsedModuleRef) -> TextRange {
         self.target(db, module).range()
     }
 }
@@ -105,7 +105,7 @@ impl<'db> UnpackValue<'db> {
     /// Returns the expression as an [`AnyNodeRef`].
     pub fn as_any_node_ref<'ast>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         module: &'ast ParsedModuleRef,
     ) -> AnyNodeRef<'ast> {
         self.expression().node_ref(db).node(module).into()

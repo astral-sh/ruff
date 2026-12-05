@@ -155,7 +155,7 @@ impl<'db> TypeVarSet<'db> {
     /// [1]: https://github.com/astral-sh/ruff/pull/29027
     fn captured_typevars<I: IntoIterator<Item = AtomicConstraintId>>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         storage: &ConstraintSetStorage<'db>,
         constraints: impl Fn() -> I,
     ) -> Self {
@@ -192,7 +192,7 @@ impl<'db> TypeVarSet<'db> {
     }
 
     /// Returns the variables in this finite set that are absent from `other`.
-    pub(super) fn difference(self, db: &'db Db, other: Self) -> Self {
+    pub(super) fn difference(self, db: &'db dyn Db, other: Self) -> Self {
         if other == Self::None {
             return self;
         }
@@ -206,7 +206,7 @@ pub(crate) trait OptionConstraintsExtension<T> {
     /// applies a function to determine under what constraints the value inside of it holds.
     fn when_none_or<'db, 'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         f: impl FnOnce(T) -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c>;
@@ -215,7 +215,7 @@ pub(crate) trait OptionConstraintsExtension<T> {
     /// applies a function to determine under what constraints the value inside of it holds.
     fn when_some_and<'db, 'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         f: impl FnOnce(T) -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c>;
@@ -224,7 +224,7 @@ pub(crate) trait OptionConstraintsExtension<T> {
 impl<T> OptionConstraintsExtension<T> for Option<T> {
     fn when_none_or<'db, 'c>(
         self,
-        _db: &'db Db,
+        _db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         f: impl FnOnce(T) -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c> {
@@ -236,7 +236,7 @@ impl<T> OptionConstraintsExtension<T> for Option<T> {
 
     fn when_some_and<'db, 'c>(
         self,
-        _db: &'db Db,
+        _db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         f: impl FnOnce(T) -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c> {
@@ -256,7 +256,7 @@ pub(crate) trait IteratorConstraintsExtension<T> {
     /// overall result must be as well, and we stop consuming elements from the iterator.
     fn when_any<'db, 'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         f: impl FnMut(T) -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c>;
@@ -268,7 +268,7 @@ pub(crate) trait IteratorConstraintsExtension<T> {
     /// overall result must be as well, and we stop consuming elements from the iterator.
     fn when_all<'db, 'c>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         f: impl FnMut(T) -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c>;
@@ -280,7 +280,7 @@ where
 {
     fn when_any<'db, 'c>(
         self,
-        _db: &'db Db,
+        _db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         f: impl FnMut(T) -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c> {
@@ -290,7 +290,7 @@ where
 
     fn when_all<'db, 'c>(
         self,
-        _db: &'db Db,
+        _db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         f: impl FnMut(T) -> ConstraintSet<'db, 'c>,
     ) -> ConstraintSet<'db, 'c> {
@@ -503,7 +503,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// Returns a constraint set that constrains a typevar to an explicit range of types.
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn constrain_typevar(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         build: Construction<'_, 'c, 'db>,
         provenance: ConstraintProvenance,
@@ -531,7 +531,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
 
     /// Returns a constraint set that constrains a typevar to be a supertype of `lower`.
     pub(crate) fn constrain_typevar_lower_bound(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         build: Construction<'_, 'c, 'db>,
         provenance: ConstraintProvenance,
@@ -550,7 +550,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
 
     /// Returns a constraint set that constrains a typevar to be a subtype of `upper`.
     pub(crate) fn constrain_typevar_upper_bound(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         build: Construction<'_, 'c, 'db>,
         provenance: ConstraintProvenance,
@@ -569,7 +569,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
 
     /// Returns a constraint set that constrains a typevar to be equivalent to `bound`.
     pub(crate) fn constrain_typevar_equivalence_bound(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         build: Construction<'_, 'c, 'db>,
         provenance: ConstraintProvenance,
@@ -605,7 +605,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// relation, use [`Self::try_is_never_satisfied`] to propagate exhaustion.
     pub(crate) fn is_never_satisfied(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
     ) -> bool {
@@ -615,7 +615,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
 
     pub(super) fn try_is_never_satisfied(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
         budget: &ConstructionBudget,
@@ -627,7 +627,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// Check whether this diagram (or its negation) has no satisfying assignments.
     fn is_unsatisfiable(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
         polarity: Polarity,
@@ -654,7 +654,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// exhausted before the result is known.
     pub(super) fn is_never_satisfied_bounded(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
     ) -> Option<bool> {
@@ -675,7 +675,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// the solver's own limits returns `Ok(false)` because it cannot rule out a valid solution.
     pub(crate) fn try_has_no_valid_solutions(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         construction: &ConstructionBudget,
     ) -> Result<bool, ProjectionError> {
@@ -697,7 +697,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// Counts paths accepted by the default selector, up to `limit`.
     pub(super) fn try_solution_count_up_to(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
         limit: usize,
@@ -761,7 +761,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     #[inline]
     pub(crate) fn is_always_satisfied(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
     ) -> bool {
@@ -771,7 +771,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
 
     pub(super) fn try_is_always_satisfied(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
         budget: &ConstructionBudget,
@@ -788,7 +788,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// intern constraints whose order matters to later bounded searches.
     pub(super) fn is_always_satisfied_in_isolation(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
         let diagram = self.diagram().expect("exact relation");
@@ -809,7 +809,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// exhausted before the result is known.
     pub(super) fn is_always_satisfied_bounded(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
     ) -> Option<bool> {
@@ -830,7 +830,11 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
 
     /// Checks the scope supplied to the internal solver test helpers. A fixed variable may
     /// appear inside a bound, but it cannot be the subject of a reachable constraint.
-    pub(super) fn has_inferable_subjects(self, db: &'db Db, inferable: TypeVarSet<'db>) -> bool {
+    pub(super) fn has_inferable_subjects(
+        self,
+        db: &'db dyn Db,
+        inferable: TypeVarSet<'db>,
+    ) -> bool {
         let diagram = self.diagram().expect("completed relation");
         let storage = diagram.builder.storage.borrow();
         let constraints = diagram.node.atomic_constraints(&storage);
@@ -848,7 +852,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// constraints in this constraint set hold.
     pub(crate) fn implies_subtype_of(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         build: Construction<'_, 'c, 'db>,
         lhs: Type<'db>,
@@ -897,7 +901,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// In the result's source order, `self` will appear before `other`.
     pub(crate) fn union(
         &mut self,
-        _db: &'db Db,
+        _db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: Self,
     ) -> Self {
@@ -910,7 +914,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// In the result's source order, `self` will appear before `other`.
     pub(crate) fn intersect(
         &mut self,
-        _db: &'db Db,
+        _db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: Self,
     ) -> Self {
@@ -919,7 +923,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     }
 
     /// Returns the negation of this constraint set.
-    pub(crate) fn negate(self, _db: &'db Db, build: Construction<'_, 'c, 'db>) -> Self {
+    pub(crate) fn negate(self, _db: &'db dyn Db, build: Construction<'_, 'c, 'db>) -> Self {
         self.verify_builder(build.builder);
         let Self::Valid(diagram) = self else {
             return self;
@@ -942,7 +946,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     #[inline]
     pub(crate) fn and(
         mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: impl FnOnce() -> Self,
     ) -> Self {
@@ -967,7 +971,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// In the result's source order, `self` will appear before `other`.
     pub(crate) fn or(
         mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: impl FnOnce() -> Self,
     ) -> Self {
@@ -983,7 +987,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// In the result's source order, `self` will appear before `other`.
     pub(crate) fn implies(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         builder: Construction<'_, 'c, 'db>,
         other: impl FnOnce() -> Self,
     ) -> Self {
@@ -993,14 +997,19 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// Returns a constraint set encoding that this constraint set is equivalent to another.
     ///
     /// In the result's source order, `self` will appear before `other`.
-    pub(crate) fn iff(self, _db: &'db Db, build: Construction<'_, 'c, 'db>, other: Self) -> Self {
+    pub(crate) fn iff(
+        self,
+        _db: &'db dyn Db,
+        build: Construction<'_, 'c, 'db>,
+        other: Self,
+    ) -> Self {
         self.combine(build, other, None, NodeId::iff)
     }
 
     /// Returns whether the two constraint sets hold for exactly the same assignments.
     pub(super) fn is_equivalent_to(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Self,
         inferable: TypeVarSet<'db>,
@@ -1024,7 +1033,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// produce constraints without a captured signature.
     pub(super) fn reduce_uncaptured_typevars(
         mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         outer: TypeVarSet<'db>,
         mut candidates: TypeVarSet<'db>,
@@ -1066,7 +1075,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// `inferable` includes all callable-local typevars that were inferable while collecting the body.
     pub(crate) fn reduce_inferable(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         build: Construction<'_, 'c, 'db>,
         to_remove: TypeVarSet<'db>,
@@ -1097,7 +1106,7 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
             .is_some_and(|support| support.iter().any(|id| storage.typevar_data(id) == typevar))
     }
 
-    fn captured_typevars(self, db: &'db Db, inferable: TypeVarSet<'db>) -> TypeVarSet<'db> {
+    fn captured_typevars(self, db: &'db dyn Db, inferable: TypeVarSet<'db>) -> TypeVarSet<'db> {
         let storage = self.builder.storage.borrow();
         let constraints = LazyCell::new(|| self.node.atomic_constraints(&storage));
         inferable.captured_typevars(db, &storage, || constraints.iter().copied())
@@ -1107,7 +1116,7 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
     /// binders introduced while deriving constraints.
     fn project_typevars(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         to_remove: TypeVarSet<'db>,
         inferable: TypeVarSet<'db>,
@@ -1185,7 +1194,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// calling this method.
     pub(crate) fn for_all(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         build: Construction<'_, 'c, 'db>,
         to_remove: TypeVarSet<'db>,
@@ -1205,7 +1214,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
 
     pub(crate) fn display(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'c ProgramEnvironment<'db>,
     ) -> impl Display + 'c {
         std::fmt::from_fn(move |f| {
@@ -1220,7 +1229,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     #[expect(dead_code)] // Keep this around for debugging purposes
     fn display_graph<'a>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         prefix: &'a dyn Display,
     ) -> impl Display + 'a
@@ -1465,7 +1474,7 @@ impl<'db> ConstraintSetStorage<'db> {
     }
 
     // This is a separate method from `ensure_overlay_identity_caches` because it requires a `db`.
-    fn ensure_overlay_typevar_identity_cache(&mut self, db: &'db Db) {
+    fn ensure_overlay_typevar_identity_cache(&mut self, db: &'db dyn Db) {
         let Some(compacted) = &self.compacted else {
             return;
         };
@@ -1612,7 +1621,7 @@ impl<'c, 'db> Construction<'_, 'c, 'db> {
     /// avoids remapping and preserves the original TDD structure.
     pub(crate) fn load(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: &OwnedConstraintSet<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -1627,7 +1636,7 @@ impl<'c, 'db> Construction<'_, 'c, 'db> {
     /// Loads an owned constraint set, replacing the provenance of every constraint.
     pub(crate) fn load_with_provenance(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: &OwnedConstraintSet<'db>,
         provenance: ConstraintProvenance,
@@ -1643,7 +1652,7 @@ impl<'c, 'db> Construction<'_, 'c, 'db> {
 
 impl<'db> ConstraintSetStorage<'db> {
     /// Interns a single typevar, giving it a stable order in this builder
-    fn intern_typevar(&mut self, db: &'db Db, typevar: BoundTypeVarInstance<'db>) -> TypeVarId {
+    fn intern_typevar(&mut self, db: &'db dyn Db, typevar: BoundTypeVarInstance<'db>) -> TypeVarId {
         // Avoid building an identity index for a single variable. Different
         // instances can share an identity, so only an exact match skips the read.
         if self.compacted.is_none() && self.typevar_cache.is_empty() {
@@ -1671,7 +1680,7 @@ impl<'db> ConstraintSetStorage<'db> {
     /// Interns the free type variables in a constraint bound in a stable order.
     fn intern_mentioned_typevars_in_type(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         support: &mut Support,
@@ -1686,7 +1695,7 @@ impl<'db> ConstraintSetStorage<'db> {
     /// Interns all of the typevars mentioned in a constraint in a stable order.
     fn intern_constraint_typevars(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         constraint: &Constraint<'db>,
     ) -> Support {
@@ -1718,7 +1727,7 @@ impl<'db> ConstraintSetStorage<'db> {
 
     fn intern_constraint(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         data: Constraint<'db>,
     ) -> ConstraintId {
@@ -1734,7 +1743,7 @@ impl<'db> ConstraintSetStorage<'db> {
 
     fn intern_atomic_constraint(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         data: AtomicConstraint<'db>,
     ) -> AtomicConstraintId {
@@ -1796,7 +1805,7 @@ impl<'db> ConstraintSetStorage<'db> {
         minima.len() >= end && minima[left] < minima[right]
     }
 
-    fn typevar_id(&mut self, db: &'db Db, typevar: BoundTypeVarInstance<'db>) -> TypeVarId {
+    fn typevar_id(&mut self, db: &'db dyn Db, typevar: BoundTypeVarInstance<'db>) -> TypeVarId {
         if self.compacted.is_none()
             && self.typevar_cache.is_empty()
             && let Some(&first) = self.typevars.first()
@@ -1836,7 +1845,7 @@ impl<'db> ConstraintSetStorage<'db> {
 
     fn cached_constraint_bound_depth(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         constraint_id: AtomicConstraintId,
     ) -> (u16, u16) {
@@ -1988,7 +1997,7 @@ impl<'db> ConstraintSetStorage<'db> {
 
     fn constraint_mentions_typevars(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         constraint: ConstraintId,
         typevars: TypeVarSet<'db>,
     ) -> bool {
@@ -2021,7 +2030,7 @@ impl<'db> ConstraintSetStorage<'db> {
     /// Loads an [`OwnedConstraintSet`] into this storage.
     fn load(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: &OwnedConstraintSet<'db>,
         budget: &ConstructionBudget,
@@ -2031,7 +2040,7 @@ impl<'db> ConstraintSetStorage<'db> {
 
     fn load_with_provenance(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: &OwnedConstraintSet<'db>,
         provenance: Option<ConstraintProvenance>,
@@ -2140,7 +2149,7 @@ impl<'db> BoundTypeVarInstance<'db> {
     /// constraints that apply to the bound will appear lower in the BDD.
     fn can_be_bound_for(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
         typevar: Self,
     ) -> bool {
@@ -2295,7 +2304,7 @@ impl<'db> LowerBound<'db> {
     /// Returns `None` when no clause matches, preserving explicit evidence of `Never`.
     fn union_matching(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         include: impl Fn(ConstraintProvenance) -> bool,
     ) -> Option<Type<'db>> {
@@ -2309,7 +2318,7 @@ impl<'db> LowerBound<'db> {
 
     fn evidence(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         source: EvidenceSource,
     ) -> Option<Type<'db>> {
@@ -2322,7 +2331,7 @@ impl<'db> LowerBound<'db> {
         })
     }
 
-    fn validity(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn validity(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.union_matching(db, env, |provenance| !provenance.is_evidence())
             .unwrap_or(Type::Never)
     }
@@ -2407,7 +2416,7 @@ impl<'db> UpperBound<'db> {
     /// effective bound. Returns `None` instead of materializing intersections when no existing
     /// clause dominates the others. An unconstrained validity bound remains distinct from an
     /// explicit evidence bound of `object`.
-    fn as_single_bound(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
+    fn as_single_bound(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
         let mut clauses = self.iter_clauses(EvidenceSource::All).peekable();
         if clauses.peek().is_none() {
             Some(Type::object())
@@ -2417,7 +2426,7 @@ impl<'db> UpperBound<'db> {
     }
 
     fn single_bound_from_iterator(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         mut clauses: impl Iterator<Item = Type<'db>> + Clone,
     ) -> Option<Type<'db>> {
@@ -2465,7 +2474,7 @@ impl<'db> UpperBound<'db> {
     /// compatibility problem.
     fn has_common_specialization(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         inferable: TypeVarSet<'db>,
         source: EvidenceSource,
@@ -2542,7 +2551,7 @@ impl<'db> UpperBound<'db> {
     #[expect(clippy::too_many_arguments)]
     fn permits_lower_bound(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -2618,12 +2627,12 @@ impl<'db> UpperBound<'db> {
 /// Atomic types and bare typevars have constructor depth zero. The typevar depth is `0` if `ty`
 /// does not contain any typevars.
 fn max_constructor_and_typevar_depth<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> (u16, u16) {
     fn max_constructor_and_typevar_depth_impl<'db>(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         _dummy: (),
@@ -2645,7 +2654,7 @@ fn max_constructor_and_typevar_depth<'db>(
                 false
             }
 
-            fn visit_type(&self, db: &'db Db, ty: Type<'db>) {
+            fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
                 if ty.is_type_var() {
                     self.max_typevar_depth
                         .set(self.max_typevar_depth.get().max(self.current_depth.get()));
@@ -2738,7 +2747,7 @@ impl ConstraintId {
 
     fn display<'db, 'a>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         storage: &'a ConstraintSetStorage<'db>,
     ) -> impl Display + 'a {
@@ -3079,7 +3088,7 @@ impl NodeId {
     #[expect(clippy::too_many_arguments)]
     fn is_unsatisfiable<'db>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -3413,7 +3422,7 @@ impl NodeId {
     #[expect(clippy::too_many_arguments)]
     fn exists<'db>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -3535,7 +3544,7 @@ impl NodeId {
 
     fn path_assignments<'db>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         source_orders: &FxIndexSet<AtomicConstraintId>,
@@ -3548,7 +3557,7 @@ impl NodeId {
 
     fn display<'db, 'a>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         storage: &'a ConstraintSetStorage<'db>,
     ) -> impl Display + 'a {
@@ -3585,13 +3594,13 @@ impl NodeId {
     /// ```
     fn display_graph<'db, 'a>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         storage: &'a ConstraintSetStorage<'db>,
         prefix: &'a dyn Display,
     ) -> impl Display + 'a {
         fn format_node<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             storage: &ConstraintSetStorage<'db>,
             node: NodeId,
@@ -3734,7 +3743,7 @@ struct CandidateTypeVarSolver<'db> {
 impl<'db> CandidateTypeVarSolver<'db> {
     fn add_constraint(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         bound_typevar: BoundTypeVarInstance<'db>,
         constraint: AtomicConstraint<'db>,
     ) {
@@ -3791,7 +3800,7 @@ impl<'db> CandidateTypeVarSolver<'db> {
     /// bound is not assignable to the upper bound).
     fn finish(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         bound_typevar: BoundTypeVarInstance<'db>,
@@ -3973,7 +3982,11 @@ impl<'db> CandidateTypeVarSolution<'db> {
         }
     }
 
-    pub(crate) fn as_exact(&self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
+    pub(crate) fn as_exact(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<Type<'db>> {
         let lower = self.inference_lower()?;
         if self.has_upper_inference()
             && let Some(upper) = self.as_single_upper_bound(db, env)
@@ -4000,7 +4013,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
 
     fn declared_candidate(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> PathBoundSolution<'db> {
         // Avoid restricting the range of a gradual declared type using validity bounds, preferring
@@ -4040,7 +4053,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
     /// The assignability relations that place a candidate between its lower and upper bounds.
     fn candidate_relations(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         candidate: Type<'db>,
         specialization: Option<Specialization<'db>>,
@@ -4060,7 +4073,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
     /// Checks whether a given candidate solution satisfies this path.
     pub(super) fn accepts_candidate(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         builder: &ConstraintSetBuilder<'db>,
         candidate: Type<'db>,
@@ -4071,7 +4084,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
 
     fn try_accepts_candidate(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         builder: Construction<'_, '_, 'db>,
         candidate: Type<'db>,
@@ -4088,7 +4101,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
     /// Returns one effective upper bound without expanding factored intersections.
     fn as_single_upper_bound(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Type<'db>> {
         self.upper.as_single_bound(db, env)
@@ -4096,7 +4109,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
 
     fn effective_lower(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         source: EvidenceSource,
     ) -> Type<'db> {
@@ -4131,7 +4144,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
     /// Returns `None` if constructing an intersection exceeds the solution budget.
     fn restrict_gradual_solution(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         source: EvidenceSource,
         solution: Type<'db>,
@@ -4204,7 +4217,7 @@ impl<'db> Type<'db> {
     /// all its paths exceeds the budget, inference proceeds without these bounds.
     pub(crate) fn assignable_solutions_with_inferable(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         inferable: TypeVarSet<'db>,
@@ -4223,7 +4236,7 @@ impl<'db> Type<'db> {
     /// variables in the solution set.
     pub(crate) fn assignable_solutions_for_argument_context(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         target: Type<'db>,
         inferable: TypeVarSet<'db>,
@@ -4245,7 +4258,7 @@ impl<'db> Type<'db> {
     heap_size=ruff_memory_usage::heap_size,
 )]
 fn assignable_solutions_impl<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     program: Program<'db>,
     source: Type<'db>,
     target: Type<'db>,
@@ -4295,7 +4308,7 @@ impl<'db> CandidateSolution<'db> {
     /// Variables whose bounds fail with all sibling arguments fixed to this specialization.
     fn incompatible_typevars(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         arguments: Specialization<'db>,
     ) -> impl Iterator<Item = BoundTypeVarInstance<'db>> {
@@ -4405,7 +4418,7 @@ impl<'db> CandidateSolutions<'db> {
     /// counts materialized constrained paths; an unconstrained or unsatisfiable result needs no
     /// path allowance. No partially collected family is returned when either limit is exhausted.
     fn compute(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         set: ConstraintSet<'db, '_>,
         inferable: TypeVarSet<'db>,
@@ -4471,7 +4484,7 @@ impl<'db> CandidateSolutions<'db> {
     /// the BDD itself, the declared upper bound of each type cannot mention any other typevars.
     #[expect(clippy::too_many_arguments)]
     fn compute_simple_bound_conjunction(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         source_order: Option<SourceOrderId>,
@@ -4616,7 +4629,7 @@ impl<'db> CandidateSolutions<'db> {
 
     pub(crate) fn solve(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         builder: &ConstraintSetBuilder<'db>,
     ) -> Solutions<'db> {
@@ -4627,7 +4640,7 @@ impl<'db> CandidateSolutions<'db> {
 
     pub(crate) fn solve_for_argument_context(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         builder: &ConstraintSetBuilder<'db>,
     ) -> Solutions<'db> {
@@ -4646,7 +4659,7 @@ impl<'db> CandidateSolutions<'db> {
     /// requires `U` to stay narrow, both can still permit widening a third variable.
     pub(super) fn promote_for_argument_context(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         original: Specialization<'db>,
         widest: Specialization<'db>,
@@ -4818,7 +4831,7 @@ impl<'db> CandidateSolutions<'db> {
     /// Missing bounds are materialized to their logical defaults only for satisfiability checks;
     /// they are not selected as inferred solutions.
     pub(crate) fn default_solve(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         builder: &ConstraintSetBuilder<'db>,
         path_bound: &CandidateTypeVarSolution<'db>,
@@ -4827,7 +4840,7 @@ impl<'db> CandidateSolutions<'db> {
     }
 
     pub(crate) fn solve_with_preference(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         builder: &ConstraintSetBuilder<'db>,
         path_bound: &CandidateTypeVarSolution<'db>,
@@ -4838,7 +4851,7 @@ impl<'db> CandidateSolutions<'db> {
     }
 
     fn try_solve_with_preference(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         builder: Construction<'_, '_, 'db>,
         path_bound: &CandidateTypeVarSolution<'db>,
@@ -4913,7 +4926,7 @@ impl<'db> CandidateSolutions<'db> {
     /// Unlike [`Self::default_solve`], the range of a gradual solution is not restricted by inferred
     /// upper bounds, as the inferred types may not have stabilized yet.
     pub(crate) fn preliminary_solve(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         builder: &ConstraintSetBuilder<'db>,
         path_bound: &CandidateTypeVarSolution<'db>,
@@ -4929,7 +4942,7 @@ impl<'db> CandidateSolutions<'db> {
     }
 
     fn solve_bounds(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         build: Construction<'_, '_, 'db>,
         path_bound: &CandidateTypeVarSolution<'db>,
@@ -4989,7 +5002,7 @@ impl<'db> CandidateSolutions<'db> {
     }
 
     fn solve_from_evidence(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         builder: Construction<'_, '_, 'db>,
         path_bound: &CandidateTypeVarSolution<'db>,
@@ -5158,7 +5171,7 @@ impl InteriorNode {
     #[expect(clippy::too_many_arguments)]
     fn exists_inner<'db>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -5187,7 +5200,7 @@ impl InteriorNode {
     #[expect(clippy::too_many_arguments)]
     fn abstract_inner<'db, F>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -5224,7 +5237,7 @@ impl InteriorNode {
 
             fn visit_satisfied<'db>(
                 &mut self,
-                _db: &'db Db,
+                _db: &'db dyn Db,
                 _storage: &mut ConstraintSetStorage<'db>,
                 _path: &PathAssignments,
             ) -> ControlFlow<Self::Break, Self::Result> {
@@ -5233,7 +5246,7 @@ impl InteriorNode {
 
             fn visit_unsatisfied<'db>(
                 &mut self,
-                _db: &'db Db,
+                _db: &'db dyn Db,
                 _storage: &mut ConstraintSetStorage<'db>,
                 _path: &PathAssignments,
             ) -> ControlFlow<Self::Break, Self::Result> {
@@ -5242,7 +5255,7 @@ impl InteriorNode {
 
             fn visit_impossible<'db>(
                 &mut self,
-                _db: &'db Db,
+                _db: &'db dyn Db,
                 _storage: &mut ConstraintSetStorage<'db>,
                 _path: &PathAssignments,
             ) -> ControlFlow<Self::Break, Self::Result> {
@@ -5251,7 +5264,7 @@ impl InteriorNode {
 
             fn enter_interior<'db>(
                 &mut self,
-                _db: &'db Db,
+                _db: &'db dyn Db,
                 storage: &mut ConstraintSetStorage<'db>,
                 interior: InteriorNode,
             ) -> ControlFlow<Self::Break, Self::Interior> {
@@ -5266,7 +5279,7 @@ impl InteriorNode {
 
             fn visit_edge<'db>(
                 &mut self,
-                _db: &'db Db,
+                _db: &'db dyn Db,
                 storage: &mut ConstraintSetStorage<'db>,
                 interior: &Self::Interior,
                 subtree: Self::Result,
@@ -5304,7 +5317,7 @@ impl InteriorNode {
 
             fn leave_interior<'db>(
                 &mut self,
-                _db: &'db Db,
+                _db: &'db dyn Db,
                 storage: &mut ConstraintSetStorage<'db>,
                 interior: &Self::Interior,
                 if_true: Self::Result,
@@ -5408,7 +5421,7 @@ impl InteriorNode {
 
     fn path_assignments<'db>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         source_orders: &FxIndexSet<AtomicConstraintId>,
@@ -5623,7 +5636,7 @@ impl<T> Assignment<T> {
 impl Assignment<ConstraintId> {
     fn display<'db, 'a>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         storage: &'a ConstraintSetStorage<'db>,
     ) -> impl Display + 'a {
@@ -5688,7 +5701,7 @@ trait PathVisitor {
     /// we "unwind" this path.
     fn visit_satisfied<'db>(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
         path: &PathAssignments,
     ) -> ControlFlow<Self::Break, Self::Result>;
@@ -5698,7 +5711,7 @@ trait PathVisitor {
     /// we "unwind" this path.
     fn visit_unsatisfied<'db>(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
         path: &PathAssignments,
     ) -> ControlFlow<Self::Break, Self::Result>;
@@ -5709,7 +5722,7 @@ trait PathVisitor {
     /// back up as we "unwind" this path.
     fn visit_impossible<'db>(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
         path: &PathAssignments,
     ) -> ControlFlow<Self::Break, Self::Result>;
@@ -5720,7 +5733,7 @@ trait PathVisitor {
     /// when we call them for this node.
     fn enter_interior<'db>(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
         interior_node: InteriorNode,
     ) -> ControlFlow<Self::Break, Self::Interior>;
@@ -5730,7 +5743,7 @@ trait PathVisitor {
     /// are added by the edge.
     fn visit_edge<'db>(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
         interior_value: &Self::Interior,
         subtree: Self::Result,
@@ -5742,7 +5755,7 @@ trait PathVisitor {
     /// [`Result`][Self::Result] values for each of the interior node's subtrees.
     fn leave_interior<'db>(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         storage: &mut ConstraintSetStorage<'db>,
         interior_value: &Self::Interior,
         if_true: Self::Result,
@@ -5770,7 +5783,7 @@ impl SatisfiedClause {
 
     fn display<'db>(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &ConstraintSetStorage<'db>,
     ) -> String {
@@ -5819,7 +5832,7 @@ impl SatisfiedClauses {
 
     fn display<'db>(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &ConstraintSetStorage<'db>,
     ) -> String {
@@ -7149,7 +7162,7 @@ class E: ...
     impl<'db> PermutedConstraint<'db> {
         fn constraints(
             self,
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
         ) -> impl Iterator<Item = Result<AtomicConstraint<'db>, UnsatisfiableBound>> {
             let PermutedConstraint(typevar, provenance, lower, upper) = self;
@@ -7178,7 +7191,7 @@ class E: ...
 
         fn node(
             self,
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             storage: &mut ConstraintSetStorage<'db>,
             budget: &ConstructionBudget,

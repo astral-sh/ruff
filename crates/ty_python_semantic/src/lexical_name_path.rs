@@ -15,7 +15,7 @@ use crate::Db;
 ///     def method(): ...
 /// ```
 pub(crate) fn lexical_name_path_for_definition(
-    db: &Db,
+    db: &dyn Db,
     definition: Definition,
 ) -> Option<Vec<Name>> {
     let parsed = parsed_module(db, definition.python_file(db));
@@ -79,7 +79,7 @@ pub(crate) fn lexical_name_path_component_for_node(
 ///
 /// See [`lexical_name_path_for_definition`][] for details.
 fn lexical_name_path_component_for_leaf(
-    db: &Db,
+    db: &dyn Db,
     parsed: &ParsedModuleRef,
     definition: Definition,
 ) -> Result<Name, ()> {

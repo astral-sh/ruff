@@ -7,7 +7,7 @@ use ty_python_core::ProgramFile;
 use ty_python_semantic::SemanticModel;
 
 pub fn goto_type_definition(
-    db: &Db,
+    db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<RangedValue<NavigationTargets>> {
@@ -2077,11 +2077,13 @@ def function():
 
     impl CursorTest {
         fn goto_type_definition(&self) -> String {
-            let Some(targets) = goto_type_definition(
-                &self.db,
-                self.program_file(self.cursor.file),
-                self.cursor.offset,
-            ) else {
+            let Some(targets) = salsa::attach(&self.db, || {
+                goto_type_definition(
+                    &self.db,
+                    self.program_file(self.cursor.file),
+                    self.cursor.offset,
+                )
+            }) else {
                 return "No goto target found".to_string();
             };
 

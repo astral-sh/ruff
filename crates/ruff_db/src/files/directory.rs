@@ -31,7 +31,7 @@ impl DirectoryListing {
     }
 
     /// Returns whether `name` resolves to a file, following symbolic links.
-    pub fn entry_is_file(&self, db: &Db, directory: &SystemPath, name: &str) -> bool {
+    pub fn entry_is_file(&self, db: &dyn Db, directory: &SystemPath, name: &str) -> bool {
         match self.file_type(name) {
             Some(FileType::File) => true,
             Some(FileType::Directory) | None => false,
@@ -40,7 +40,7 @@ impl DirectoryListing {
     }
 
     /// Returns whether `name` resolves to a directory, following symbolic links.
-    pub fn entry_is_directory(&self, db: &Db, directory: &SystemPath, name: &str) -> bool {
+    pub fn entry_is_directory(&self, db: &dyn Db, directory: &SystemPath, name: &str) -> bool {
         match self.file_type(name) {
             Some(FileType::Directory) => true,
             Some(FileType::File) | None => false,
@@ -78,7 +78,7 @@ impl From<std::io::Error> for DirectoryListingError {
 /// Returns `Err` if the path doesn't exist, isn't accessible, or if the path doesn't point to a directory.
 #[inline]
 pub fn system_path_to_directory(
-    db: &Db,
+    db: &dyn Db,
     path: impl AsRef<SystemPath>,
 ) -> Result<File, DirectoryListingError> {
     let file = db.files().system(db, path.as_ref());
@@ -92,7 +92,7 @@ pub fn system_path_to_directory(
 
 #[inline]
 pub fn directory_listing<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     path: &SystemPath,
 ) -> Result<&'db DirectoryListing, DirectoryListingError> {
     let directory = system_path_to_directory(db, path)?;
@@ -101,7 +101,7 @@ pub fn directory_listing<'db>(
 
 #[salsa::tracked(returns(as_ref), heap_size=ruff_memory_usage::heap_size)]
 fn directory_listing_query(
-    db: &Db,
+    db: &dyn Db,
     directory: File,
 ) -> Result<DirectoryListing, DirectoryListingError> {
     let _ = directory.revision(db);
@@ -149,7 +149,7 @@ mod tests {
         use crate::system::{DbWithTestSystem as _, OsSystem};
 
         #[salsa::tracked]
-        fn linked_directory_exists(db: &Db, directory: File) -> bool {
+        fn linked_directory_exists(db: &dyn Db, directory: File) -> bool {
             let FilePath::System(path) = directory.path(db) else {
                 return false;
             };

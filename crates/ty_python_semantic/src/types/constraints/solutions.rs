@@ -124,7 +124,7 @@ struct PendingCandidateSolution<'db> {
 
 impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     pub(super) fn for_node(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         source_orders: FxIndexSet<AtomicConstraintId>,
@@ -175,7 +175,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     /// Add those assignments to the path and check whether they can hold together.
     fn has_all_negative_counterexample(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -199,7 +199,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
     pub(super) fn is_never_satisfied(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -227,7 +227,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     #[expect(clippy::too_many_arguments)]
     pub(super) fn visit_node(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -261,7 +261,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     /// scan during failure attribution.
     fn binary_lower_bound_visits(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &ConstraintSetStorage<'db>,
         mut node: NodeId,
@@ -362,7 +362,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     #[expect(clippy::too_many_arguments)]
     fn visit_node_inner(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -408,7 +408,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
     fn validate_solutions(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -457,7 +457,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     #[expect(clippy::too_many_arguments)]
     fn node_is_satisfiable_on_path(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -484,7 +484,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     #[expect(clippy::too_many_arguments)]
     fn node_is_satisfiable_on_path_inner(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -581,7 +581,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     #[expect(clippy::too_many_arguments)]
     fn visit_constraint<B: From<ProjectionError>>(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -609,7 +609,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     #[expect(clippy::too_many_arguments)]
     fn visit_atomic_constraint<B: From<ProjectionError>>(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -688,7 +688,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     #[expect(clippy::too_many_arguments)]
     fn visit_atomic_edge<B>(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -723,7 +723,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
     fn with_declared_constraint_solution<R>(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         bound_typevar: BoundTypeVarInstance<'db>,
         declared_constraint_solution: Type<'db>,
         f: impl FnOnce(&mut Self) -> R,
@@ -738,7 +738,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
     fn visit_constraints_and_then<B>(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -774,7 +774,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
     fn candidate_evidence<B: From<ProjectionError>>(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         constraints: impl Iterator<Item = AtomicConstraintId>,
@@ -818,7 +818,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     /// universally quantifying the caller-fixed variables.
     fn inferred_lower_satisfies_upper_bound(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -910,7 +910,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
     fn evidence_satisfies_declared_constraint<B: From<ProjectionError>>(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         evidence: &CandidateTypeVarSolution<'db>,
@@ -932,7 +932,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
     fn declared_constraint_accepts_bounds(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         constrained_ty: Type<'db>,
@@ -976,7 +976,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     /// violation of the type variable's declaration.
     fn constraint_failure_evidence(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         evidence: &CandidateTypeVarSolution<'db>,
@@ -1086,7 +1086,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     /// bound (TODO and constraints) of all relevant typevars.
     fn validate_satisfied_path(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -1115,7 +1115,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     #[expect(clippy::too_many_arguments)]
     fn validate_upper_bound(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -1170,7 +1170,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
     fn validate_constrained(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -1597,7 +1597,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     #[expect(clippy::too_many_arguments)]
     fn validate_single_declared_constraint(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -1666,7 +1666,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     /// indicates satisfiability.
     fn pending_candidate_solution<B: From<ProjectionError>>(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &PathAssignments,
@@ -1796,7 +1796,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
     fn found_satisfied_path(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &PathAssignments,
@@ -1816,7 +1816,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     /// into useful diagnostics.
     fn attribute_typevar_failures(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         path: &mut PathAssignments,
@@ -1989,7 +1989,7 @@ struct DeclaredConstraint<'db> {
 
 impl<'db> Validations<'db> {
     fn from_support(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -2020,7 +2020,7 @@ impl<'db> Validations<'db> {
     #[expect(clippy::too_many_arguments)]
     fn add_typevar(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -2057,7 +2057,7 @@ impl<'db> Validations<'db> {
     }
 
     fn intern_typevar_constraints(
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         typevar_queue: &mut Support,
@@ -2086,7 +2086,7 @@ impl<'db> Validations<'db> {
     #[expect(clippy::too_many_arguments)]
     fn add_upper_bound(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -2119,7 +2119,7 @@ impl<'db> Validations<'db> {
     #[expect(clippy::too_many_arguments)]
     fn add_constrained(
         &mut self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
@@ -2166,7 +2166,7 @@ impl<'db> Validations<'db> {
 impl<'db> Constrained<'db> {
     fn preferred_constraint(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         has_lower_bound_evidence: bool,
         is_eligible: impl Fn(usize) -> bool,

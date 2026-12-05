@@ -19,7 +19,7 @@ use ruff_db::files::{File, FileRange};
 use ruff_db::source::source_text;
 use ruff_db::system::SystemPathBuf;
 use serde::{Deserialize, Serialize};
-use ty_project::ProjectDatabase;
+use ty_project::{Db as _, ProjectDatabase};
 
 use crate::capabilities::ResolvedClientCapabilities;
 use crate::document::{FileRangeExt, ToRangeExt};
@@ -42,7 +42,7 @@ impl Diagnostics {
     ///
     /// The result ID is `None` if there are no diagnostics or hints.
     pub(super) fn result_id_from_hash<'a>(
-        db: &ty_project::ProjectDatabase,
+        db: &dyn Db,
         diagnostics: impl Iterator<Item = &'a ruff_db::diagnostic::Diagnostic> + Clone,
         unnecessary_hints: &[Hint],
         client_capabilities: ResolvedClientCapabilities,
@@ -94,7 +94,7 @@ impl Diagnostics {
     /// The result ID is `None` if there are no diagnostics or hints.
     pub(super) fn result_id(
         &self,
-        db: &ty_project::ProjectDatabase,
+        db: &dyn Db,
         client_capabilities: ResolvedClientCapabilities,
     ) -> Option<String> {
         Self::result_id_from_hash(
@@ -438,7 +438,7 @@ fn unnecessary_hint_to_lsp_diagnostic(
 /// Converts the tool specific [`Diagnostic`][ruff_db::diagnostic::Diagnostic] to an LSP
 /// [`Diagnostic`].
 pub(super) fn to_lsp_diagnostic(
-    db: &ty_project::ProjectDatabase,
+    db: &dyn Db,
     diagnostic: &ruff_db::diagnostic::Diagnostic,
     encoding: PositionEncoding,
     client_capabilities: ResolvedClientCapabilities,
@@ -567,7 +567,7 @@ pub(super) fn to_lsp_diagnostic(
 
 /// Converts an [`Annotation`] to a [`DiagnosticRelatedInformation`].
 fn annotation_to_related_information(
-    db: &ty_project::ProjectDatabase,
+    db: &dyn Db,
     annotation: &Annotation,
     encoding: PositionEncoding,
 ) -> Option<DiagnosticRelatedInformation> {
@@ -585,7 +585,7 @@ fn annotation_to_related_information(
 
 /// Converts a [`SubDiagnostic`] to a [`DiagnosticRelatedInformation`].
 fn sub_diagnostic_to_related_information(
-    db: &ty_project::ProjectDatabase,
+    db: &dyn Db,
     diagnostic: &SubDiagnostic,
     encoding: PositionEncoding,
 ) -> Option<DiagnosticRelatedInformation> {
@@ -641,7 +641,7 @@ pub(crate) enum DiagnosticData {
 
 impl DiagnosticData {
     fn try_from_diagnostic(
-        db: &ty_project::ProjectDatabase,
+        db: &dyn Db,
         diagnostic: &ruff_db::diagnostic::Diagnostic,
         encoding: PositionEncoding,
         full_diagnostic_output: FullDiagnosticOutput,
@@ -652,7 +652,7 @@ impl DiagnosticData {
             FullDiagnosticOutput::Enabled => Some(Self::Full(FullDiagnosticData {
                 rendered: diagnostic
                     .display(
-                        &(db as &ruff_db::Db),
+                        &(db as &dyn ruff_db::Db),
                         &DisplayDiagnosticConfig::new("ty")
                             .color(true)
                             // The styled renderer can enable OSC-8 hyperlinks based on the process
@@ -671,7 +671,7 @@ impl DiagnosticData {
     }
 
     fn try_fix_from_diagnostic(
-        db: &ty_project::ProjectDatabase,
+        db: &dyn Db,
         diagnostic: &ruff_db::diagnostic::Diagnostic,
         encoding: PositionEncoding,
     ) -> Option<DiagnosticFixData> {

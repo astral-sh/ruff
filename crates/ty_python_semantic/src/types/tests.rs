@@ -13,8 +13,8 @@ use ruff_python_ast as ast;
 use ruff_python_ast::PythonVersion;
 use salsa::plumbing::AsId;
 use test_case::test_case;
-use ty_python_core::ProgramFile;
 use ty_python_core::program::Program;
+use ty_python_core::{ProgramFile, TestProgramDb as _};
 
 #[test]
 fn member_lookup_result_size() {
@@ -285,7 +285,7 @@ fn typing_vs_typeshed_no_default() {
 }
 
 fn list_alias<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     argument: Type<'db>,
 ) -> GenericAlias<'db> {
@@ -297,7 +297,7 @@ fn list_alias<'db>(
 }
 
 fn oscillating_generic_alias_cycle_recover<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     cycle: &salsa::Cycle,
     previous: &Type<'db>,
     current: Type<'db>,
@@ -312,7 +312,7 @@ fn oscillating_generic_alias_cycle_recover<'db>(
     cycle_initial=|_, id, _, _| Type::divergent(id),
     cycle_fn=oscillating_generic_alias_cycle_recover,
 )]
-fn oscillating_generic_alias<'db>(db: &'db Db, program: Program<'db>) -> Type<'db> {
+fn oscillating_generic_alias<'db>(db: &'db dyn Db, program: Program<'db>) -> Type<'db> {
     let env = ProgramEnvironment::from_program(program);
     let previous = oscillating_generic_alias(db, program);
     let argument = if let Type::GenericAlias(alias) = previous

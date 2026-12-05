@@ -15,7 +15,7 @@ use crate::{
 /// Returns symbols from all files in the workspace and dependencies, filtered
 /// by the query.
 pub fn all_symbols<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     importing_from: ProgramFile<'db>,
     query: &QueryPattern,
 ) -> Vec<AllSymbolInfo<'db>> {
@@ -104,7 +104,7 @@ pub struct AllSymbolInfo<'db> {
 
 impl<'db> AllSymbolInfo<'db> {
     fn from_non_module_symbol(
-        db: &'_ Db,
+        db: &'_ dyn Db,
         symbol: SymbolInfo<'static>,
         module: Module<'db>,
         file: File,
@@ -123,7 +123,7 @@ impl<'db> AllSymbolInfo<'db> {
     }
 
     /// Creates a new symbol referencing an entire module.
-    fn from_module(db: &'_ Db, module: Module<'db>, file: File) -> AllSymbolInfo<'db> {
+    fn from_module(db: &'_ dyn Db, module: Module<'db>, file: File) -> AllSymbolInfo<'db> {
         AllSymbolInfo {
             symbol: None,
             qualified: module.name(db).as_str().into(),
@@ -236,7 +236,7 @@ mod merge {
     ///   we include both, but do merge relevant information from the
     ///   originating symbol into the re-export.
     pub(super) fn merge<'db>(
-        db: &'db Db,
+        db: &'db dyn Db,
         mut symbols: Vec<AllSymbolInfo<'db>>,
     ) -> Vec<AllSymbolInfo<'db>> {
         symbols.sort_unstable_by(|s1, s2| cmp(db, s1, s2));
@@ -378,7 +378,7 @@ mod merge {
         ///
         /// The iterator returned may not contain all symbols in this group.
         /// Some of them may have been dropped if they are considered redundant.
-        fn merge(&mut self, db: &'db Db) -> impl Iterator<Item = AllSymbolInfo<'db>> {
+        fn merge(&mut self, db: &'db dyn Db) -> impl Iterator<Item = AllSymbolInfo<'db>> {
             for origin_index in 0..self.origin.len() {
                 self.populate_all_reexports(db, origin_index);
 
@@ -474,7 +474,7 @@ mod merge {
         /// `self.reexport` for all symbols that are a re-export
         /// of `self.origin[origin_index]`. This includes the full
         /// transitive closure of those symbols.
-        fn populate_all_reexports(&mut self, db: &'db Db, origin_index: usize) {
+        fn populate_all_reexports(&mut self, db: &'db dyn Db, origin_index: usize) {
             self.all_reexports.clear();
             self.stack.clear();
             self.stack.push(self.origin[origin_index].module().name(db));
@@ -522,7 +522,7 @@ mod merge {
     }
 
     fn cmp<'a>(
-        db: &'a Db,
+        db: &'a dyn Db,
         sym1: &'a AllSymbolInfo<'_>,
         sym2: &'a AllSymbolInfo<'_>,
     ) -> std::cmp::Ordering {
@@ -1119,7 +1119,7 @@ def test_helper_xyzxyzxyz():
     }
 
     struct AllSymbolDiagnostic<'db> {
-        db: &'db Db,
+        db: &'db dyn Db,
         symbol_info: AllSymbolInfo<'db>,
     }
 

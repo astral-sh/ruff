@@ -93,7 +93,7 @@ struct LineFailures {
 }
 
 pub fn match_file(
-    db: &Db,
+    db: &dyn Db,
     file: File,
     python_version: PythonVersion,
     diagnostics: &[Diagnostic],
@@ -319,7 +319,7 @@ struct Matcher {
 }
 
 impl Matcher {
-    fn from_file(db: &Db, file: File, options: RunOptions) -> Self {
+    fn from_file(db: &dyn Db, file: File, options: RunOptions) -> Self {
         Self {
             line_index: line_index(db, file),
             source: source_text(db, file),

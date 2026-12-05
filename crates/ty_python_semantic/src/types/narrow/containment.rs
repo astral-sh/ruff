@@ -14,7 +14,7 @@ enum ContainmentBehavior<'db> {
 
 /// Return the containment behavior known for this type.
 fn containment_behavior<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> ContainmentBehavior<'db> {
@@ -140,7 +140,7 @@ fn containment_behavior<'db>(
 
 /// Return the type whose iterated elements may satisfy membership for `ty`.
 pub(super) fn elements_of<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<Type<'db>> {
@@ -155,7 +155,7 @@ const MAX_STRING_MEMBERSHIP_EXCLUSIONS: usize = 128;
 
 /// Narrow membership in a known string literal using substring semantics.
 pub(super) fn narrow_string_membership<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     lhs_ty: Type<'db>,
     haystack: &str,

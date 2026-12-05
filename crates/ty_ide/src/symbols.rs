@@ -392,7 +392,7 @@ impl SymbolKind {
 /// The flattened list includes parent/child information and can be
 /// converted into a hierarchical collection of symbols.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-pub(crate) fn symbols_for_file(db: &Db, file: ProgramFile<'_>) -> FlatSymbols {
+pub(crate) fn symbols_for_file(db: &dyn Db, file: ProgramFile<'_>) -> FlatSymbols {
     let parsed = parsed_module(db, file.python_file(db));
     // Workspace symbol searches scan every project file, so release closed files' ASTs as we go.
     let module = parsed.load_then_clear_on_drop(db);
@@ -412,7 +412,7 @@ pub(crate) fn symbols_for_file(db: &Db, file: ProgramFile<'_>) -> FlatSymbols {
     cycle_initial=|_, _, _, _| FlatSymbols::default(),
     heap_size=ruff_memory_usage::heap_size,
 )]
-pub(crate) fn symbols_for_file_global_only(db: &Db, file: ProgramFile<'_>) -> FlatSymbols {
+pub(crate) fn symbols_for_file_global_only(db: &dyn Db, file: ProgramFile<'_>) -> FlatSymbols {
     let parsed = parsed_module(db, file.python_file(db));
     // Auto-imports scan every module, so release closed files' ASTs as we go.
     let module = parsed.load_then_clear_on_drop(db);
@@ -447,7 +447,7 @@ impl ImportedFrom {
     }
 
     fn import_from(
-        db: &Db,
+        db: &dyn Db,
         importing_file: ImportingFile<'_>,
         ast: &ast::StmtImportFrom,
         kind: ImportKind,
@@ -588,7 +588,7 @@ impl<'db> Imports<'db> {
     /// where `name` is `submodule`.
     fn get_module_symbols(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         program_file: ProgramFile<'db>,
         name: &ModuleName,
     ) -> Option<&'db FlatSymbols> {
@@ -653,7 +653,11 @@ enum ImportModuleName<'db> {
 impl<'db> ImportModuleName<'db> {
     /// Converts the lazy representation of a module name into an
     /// actual `ModuleName` that can be used for module resolution.
-    fn to_module_name(self, db: &'db Db, importing_file: ImportingFile<'db>) -> Option<ModuleName> {
+    fn to_module_name(
+        self,
+        db: &'db dyn Db,
+        importing_file: ImportingFile<'db>,
+    ) -> Option<ModuleName> {
         match self {
             ImportModuleName::Import(name) => ModuleName::new(name),
             ImportModuleName::ImportFrom { parent, child } => {
@@ -688,7 +692,7 @@ impl Ranged for AstImport<'_> {
 /// than all of its parents.
 #[expect(clippy::struct_excessive_bools)]
 struct SymbolVisitor<'db> {
-    db: &'db Db,
+    db: &'db dyn Db,
     file: ProgramFile<'db>,
     symbols: IndexVec<SymbolId, SymbolTree>,
     symbol_stack: Vec<SymbolId>,
@@ -729,7 +733,7 @@ struct SymbolVisitor<'db> {
 }
 
 impl<'db> SymbolVisitor<'db> {
-    fn tree(db: &'db Db, file: ProgramFile<'db>) -> Self {
+    fn tree(db: &'db dyn Db, file: ProgramFile<'db>) -> Self {
         Self {
             db,
             file,
@@ -748,7 +752,7 @@ impl<'db> SymbolVisitor<'db> {
         }
     }
 
-    fn globals(db: &'db Db, file: ProgramFile<'db>) -> Self {
+    fn globals(db: &'db dyn Db, file: ProgramFile<'db>) -> Self {
         Self {
             exports_only: true,
             ..Self::tree(db, file)
@@ -1654,6 +1658,7 @@ mod tests {
     use camino::Utf8Component;
     use insta::internals::SettingsBindDropGuard;
 
+    use ruff_db::Db;
     use ruff_db::files::{FileRootKind, system_path_to_file};
     use ruff_db::system::{DbWithWritableSystem, SystemPath, SystemPathBuf};
     use ruff_python_ast::PythonVersion;

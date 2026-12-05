@@ -34,7 +34,7 @@ impl<'db> VarianceTerm<'db> {
     pub(crate) const BIVARIANT: Self = Self::Constant(TypeVarVariance::Bivariant);
 
     pub(crate) fn variable(
-        db: &'db Db,
+        db: &'db dyn Db,
         origin: VarianceOrigin<'db>,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> Self {
@@ -43,7 +43,7 @@ impl<'db> VarianceTerm<'db> {
 
     /// Combine occurrences without discarding symbolic dependencies at `Invariant`.
     /// Only evaluation can short-circuit there: later terms can still connect a recursive group.
-    pub(crate) fn join(db: &'db Db, terms: impl IntoIterator<Item = Self>) -> Self {
+    pub(crate) fn join(db: &'db dyn Db, terms: impl IntoIterator<Item = Self>) -> Self {
         let mut constant = TypeVarVariance::Bivariant;
         let mut symbolic = Vec::new();
         for term in terms {
@@ -63,7 +63,7 @@ impl<'db> VarianceTerm<'db> {
     }
 
     /// Compose definition-site and use-site variance, preserving erasure in either position.
-    pub(crate) fn compose_thunk(self, db: &'db Db, other: impl FnOnce() -> Self) -> Self {
+    pub(crate) fn compose_thunk(self, db: &'db dyn Db, other: impl FnOnce() -> Self) -> Self {
         if self == Self::BIVARIANT {
             return self;
         }
@@ -78,7 +78,7 @@ impl<'db> VarianceTerm<'db> {
     }
 
     /// Evaluate an expression using declared variance at protocol-parameter references.
-    pub(crate) fn evaluate(self, db: &'db Db) -> TypeVarVariance {
+    pub(crate) fn evaluate(self, db: &'db dyn Db) -> TypeVarVariance {
         self.evaluate_with(db, &|variable| variable.effective_variance(db))
     }
 
@@ -86,7 +86,7 @@ impl<'db> VarianceTerm<'db> {
     /// approximations for members and effective variance for references outside the component.
     fn evaluate_with(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         lookup: &impl Fn(VarianceVariable<'db>) -> TypeVarVariance,
     ) -> TypeVarVariance {
         match self {
@@ -106,7 +106,7 @@ impl<'db> VarianceTerm<'db> {
 
     /// Visit only references that survive composition. For example, the equation for the
     /// parameter in `type Ignore[T] = int` is bivariant, so `Ignore[P[T]]` adds no edge to `P`.
-    fn visit_live_variables(self, db: &'db Db, mut visit: impl FnMut(VarianceVariable<'db>)) {
+    fn visit_live_variables(self, db: &'db dyn Db, mut visit: impl FnMut(VarianceVariable<'db>)) {
         let mut pending = vec![self];
         let mut visited = FxHashSet::default();
         while let Some(term) = pending.pop() {
@@ -177,7 +177,7 @@ impl<'db> VarianceVariable<'db> {
     /// Honor the protocol declaration attached to this reference even when its equation infers
     /// a different variance. References without a declaration are evaluated from their equations.
     #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| TypeVarVariance::Bivariant, heap_size=ruff_memory_usage::heap_size)]
-    fn effective_variance(self, db: &'db Db) -> TypeVarVariance {
+    fn effective_variance(self, db: &'db dyn Db) -> TypeVarVariance {
         if let VarianceOrigin::ProtocolParameter(_, declared) = self.origin(db) {
             declared
         } else {
@@ -189,7 +189,7 @@ impl<'db> VarianceVariable<'db> {
     /// Recursive references remain symbolic, allowing the same equation to serve
     /// ordinary evaluation and declaration validation.
     #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| VarianceTerm::BIVARIANT, heap_size=ruff_memory_usage::heap_size)]
-    fn equation(self, db: &'db Db) -> VarianceTerm<'db> {
+    fn equation(self, db: &'db dyn Db) -> VarianceTerm<'db> {
         let typevar = self.typevar(db);
         match self.origin(db) {
             // Checking structural support opens the protocol's interface. Defer that work until
@@ -218,7 +218,7 @@ impl<'db> VarianceVariable<'db> {
     /// Return unique references that survive composition under ordinary, declaration-honoring
     /// evaluation. Component discovery and the solver's work queue share these cached edges.
     #[salsa::tracked(returns(ref), cycle_initial=|_, _, _, _| Box::default(), heap_size=ruff_memory_usage::heap_size)]
-    fn dependencies(self, db: &'db Db) -> Box<[Self]> {
+    fn dependencies(self, db: &'db dyn Db) -> Box<[Self]> {
         let mut dependencies = Vec::new();
         self.equation(db)
             .visit_live_variables(db, |dependency| dependencies.push(dependency));
@@ -242,7 +242,7 @@ impl<'db> VarianceComponent<'db> {
     /// Results follow the component's canonical variable order. The empty Salsa cycle seed
     /// represents bivariance for every member until the solution is available.
     #[salsa::tracked(returns(ref), cycle_initial=|_, _, _, _| Box::default(), heap_size=ruff_memory_usage::heap_size)]
-    fn solution(self, db: &'db Db) -> Box<[TypeVarVariance]> {
+    fn solution(self, db: &'db dyn Db) -> Box<[TypeVarVariance]> {
         let variables = self.variables(db);
         let indices: FxHashMap<_, _> = variables
             .iter()
@@ -308,7 +308,7 @@ impl<'db> VarianceComponent<'db> {
 /// after inference, so unused parameters do not introduce constraints into a recursive component.
 #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| TypeVarVariance::Bivariant, heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn infer_protocol_variance<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     class: StaticClassLiteral<'db>,
     typevar: BoundTypeVarIdentity<'db>,
     declared: TypeVarVariance,

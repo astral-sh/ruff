@@ -79,7 +79,7 @@ impl<'db> Type<'db> {
     /// [instance methods]: https://docs.python.org/3/reference/datamodel.html#instance-methods
     pub(crate) fn identity_comparison_type(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         struct IdentityComparisonUpcasting;
@@ -219,7 +219,7 @@ impl<'db> Type<'db> {
         }
 
         fn visit_type<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             ty: Type<'db>,
             visitor: &UpcastingVisitor<'db>,
             compute: impl FnOnce() -> UpcastResult<'db>,
@@ -245,14 +245,14 @@ impl<'db> Type<'db> {
         }
 
         fn unspecialized_function<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             function: FunctionType<'db>,
         ) -> FunctionType<'db> {
             function.without_updated_signatures(db)
         }
 
         fn upcast_bound_method<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             method: BoundMethodType<'db>,
             visitor: &UpcastingVisitor<'db>,
@@ -267,7 +267,7 @@ impl<'db> Type<'db> {
         }
 
         fn upcast_property<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             property: PropertyInstanceType<'db>,
             visitor: &UpcastingVisitor<'db>,
@@ -287,7 +287,7 @@ impl<'db> Type<'db> {
         }
 
         fn upcast_partial<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             partial: FunctoolsPartialInstance<'db>,
         ) -> Option<FunctoolsPartialInstance<'db>> {
             // A partial's wrapped function is fixed, but its reduced signature can differ between
@@ -308,7 +308,7 @@ impl<'db> Type<'db> {
         }
 
         fn upcast<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             ty: Type<'db>,
             visitor: &UpcastingVisitor<'db>,
@@ -552,7 +552,7 @@ impl<'db> Type<'db> {
     /// Return whether values of these types always, never, or possibly identify the same object.
     pub(crate) fn identity_comparison_truthiness(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         other: Type<'db>,
     ) -> Truthiness {
@@ -650,7 +650,7 @@ impl RichCompareOperator {
     /// A missing result leaves any operator-specific fallback to the caller.
     pub(in crate::types) fn try_call<'db>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         left: Type<'db>,
         right: Type<'db>,
@@ -658,7 +658,7 @@ impl RichCompareOperator {
     ) -> Option<Type<'db>> {
         #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn call_rich_comparison<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             program: Program<'db>,
             left: Type<'db>,
             op: RichCompareOperator,
@@ -734,7 +734,7 @@ enum NonIdentityOperator {
 impl NonIdentityOperator {
     fn truthiness<'db>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         left: Type<'db>,
         right: Type<'db>,

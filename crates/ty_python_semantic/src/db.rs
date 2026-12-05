@@ -1,197 +1,67 @@
 use crate::dependency::DependencyMetadata;
 use crate::lint::{LintRegistry, RuleSelection};
 use crate::{AnalysisSettings, PythonVersionWithSource};
-#[cfg(any(test, feature = "testing"))]
 use ruff_db::diagnostic::Diagnostic;
 use ruff_db::files::File;
 use ty_python_core::{Db as PythonCoreDb, ProgramFile};
 
 /// Database giving access to semantic information about a Python program.
 #[salsa::db]
-#[derive(Clone)]
-pub struct Db {
-    core: PythonCoreDb,
-    configuration: &'static dyn FileConfiguration,
-    registry: &'static LintRegistry,
-    verbosity: Verbosity,
+pub trait Db: PythonCoreDb {
+    fn check_file(&self, file: File) -> Vec<Diagnostic>;
+
+    /// Returns the program file for `file`.
+    fn program_file(&self, file: File) -> ProgramFile<'_>;
+
+    /// Returns the Python version and its configuration source for `file`.
+    fn python_version_with_source(&self, file: File) -> &PythonVersionWithSource;
+
+    /// Resolves the rule selection for a given file.
+    fn rule_selection(&self, file: File) -> &RuleSelection;
+
+    fn lint_registry(&self) -> &LintRegistry;
+
+    fn analysis_settings(&self, file: File) -> &AnalysisSettings;
+
+    /// Returns the package manager's dependency information for this file.
+    fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata>;
+
+    /// Whether ty is running with logging verbosity INFO or higher (`-v` or more).
+    fn verbose(&self) -> bool;
+
+    /// Returns `true` if `file` is open in the editor.
+    ///
+    /// Expected types for string-literal completions are only collected for open files.
+    fn is_open_file(&self, file: File) -> bool;
+
+    fn dyn_clone(&self) -> Box<dyn Db>;
 }
 
-/// Resolves per-file configuration (e.g. inline scripts and project overrides).
-/// Implementations read their inputs through the semantic database.
-pub trait FileConfiguration: Sync + std::panic::RefUnwindSafe {
-    fn program_file<'db>(&self, db: &'db Db, file: File) -> ProgramFile<'db>;
-    fn python_version_with_source<'db>(
-        &self,
-        db: &'db Db,
-        file: File,
-    ) -> &'db PythonVersionWithSource;
-    fn analysis_options<'db>(
-        &self,
-        db: &'db Db,
-        file: File,
-    ) -> (&'db RuleSelection, &'db AnalysisSettings);
-    fn dependency_metadata<'db>(&self, db: &'db Db, file: File) -> Option<&'db DependencyMetadata>;
-}
-
-#[salsa::input(heap_size=ruff_memory_usage::heap_size)]
-struct Verbosity {
-    #[returns(copy)]
-    enabled: bool,
-}
-
-impl Db {
-    pub fn new(
-        core: PythonCoreDb,
-        configuration: &'static dyn FileConfiguration,
-        registry: &'static LintRegistry,
-    ) -> Self {
-        let verbosity = Verbosity::builder(false)
-            .durability(salsa::Durability::MEDIUM)
-            .new(&core);
-        Self {
-            core,
-            configuration,
-            registry,
-            verbosity,
-        }
-    }
-
-    pub fn program_file(&self, file: File) -> ProgramFile<'_> {
-        self.configuration.program_file(self, file)
-    }
-
-    pub fn python_version_with_source(&self, file: File) -> &PythonVersionWithSource {
-        self.configuration.python_version_with_source(self, file)
-    }
-
-    pub(crate) fn rule_selection(&self, file: File) -> &RuleSelection {
-        self.configuration.analysis_options(self, file).0
-    }
-
-    pub(crate) fn analysis_settings(&self, file: File) -> &AnalysisSettings {
-        self.configuration.analysis_options(self, file).1
-    }
-
-    pub fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata> {
-        self.configuration.dependency_metadata(self, file)
-    }
-
-    pub fn lint_registry(&self) -> &LintRegistry {
-        self.registry
-    }
-
-    pub(crate) fn verbose(&self) -> bool {
-        self.verbosity.enabled(self)
-    }
-
-    pub fn set_verbose(&mut self, verbose: bool) {
-        use salsa::Setter;
-        if self.verbose() != verbose {
-            self.verbosity.set_enabled(self).to(verbose);
-        }
-    }
-
-    pub fn freeze_verbosity(&mut self) {
-        use salsa::Setter;
-        let verbose = self.verbose();
-        self.verbosity
-            .set_enabled(self)
-            .with_durability(salsa::Durability::NEVER_CHANGE)
-            .to(verbose);
-    }
-
-    pub fn forget_storage_on_exit(self) {
-        self.core.forget_storage_on_exit();
+impl Clone for Box<dyn Db> {
+    fn clone(&self) -> Self {
+        self.as_ref().dyn_clone()
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
-mod standalone {
-    use super::{
-        AnalysisSettings, Db, DependencyMetadata, Diagnostic, File, FileConfiguration, ProgramFile,
-        PythonCoreDb, PythonVersionWithSource, RuleSelection,
-    };
-
-    #[salsa::input(singleton)]
-    struct Settings {
-        #[returns(ref)]
-        rules: RuleSelection,
-        #[returns(ref)]
-        analysis: AnalysisSettings,
-    }
-    struct Configuration;
-    impl FileConfiguration for Configuration {
-        fn program_file<'db>(&self, db: &'db Db, file: File) -> ProgramFile<'db> {
-            db.program().program_file(db, file)
-        }
-
-        fn python_version_with_source<'db>(
-            &self,
-            db: &'db Db,
-            _: File,
-        ) -> &'db PythonVersionWithSource {
-            &db.program_settings().python_version
-        }
-
-        fn analysis_options<'db>(
-            &self,
-            db: &'db Db,
-            _: File,
-        ) -> (&'db RuleSelection, &'db AnalysisSettings) {
-            let settings = Settings::get(db);
-            (settings.rules(db), settings.analysis(db))
-        }
-
-        fn dependency_metadata<'db>(&self, _: &'db Db, _: File) -> Option<&'db DependencyMetadata> {
-            None
-        }
-    }
-    impl Db {
-        pub fn for_tests(
-            source: ruff_db::Db,
-            program_settings: ty_python_core::program::ProgramSettings,
-        ) -> Self {
-            let core = PythonCoreDb::for_tests(source, program_settings);
-            let registry = crate::default_lint_registry();
-            Settings::new(
-                &core,
-                RuleSelection::from_registry(registry),
-                AnalysisSettings::default(),
-            );
-            Self::new(core, &Configuration, registry)
-        }
-
-        pub fn check_file(&self, file: File) -> Vec<Diagnostic> {
-            if self.should_check_file(file) {
-                crate::check_file_unwrap(self, self.program_file(file))
-            } else {
-                Vec::new()
-            }
-        }
-        #[cfg(test)]
-        pub(super) fn set_rule_selection(&mut self, rules: RuleSelection) {
-            use salsa::Setter;
-            Settings::get(self).set_rules(self).to(rules);
-        }
-    }
-}
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{File, RuleSelection};
+    use super::*;
 
     use std::sync::{Arc, Mutex};
 
     use anyhow::Context;
     use ty_python_core::platform::PythonPlatform;
 
-    use crate::ProgramEnvironment;
-
+    use crate::{ProgramEnvironment, check_file_unwrap, default_lint_registry};
+    use ruff_db::Db as SourceDb;
+    use ruff_db::files::Files;
     use ruff_db::system::{
-        DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf, TestSystem,
+        DbWithTestSystem, DbWithWritableSystem as _, System, SystemPath, SystemPathBuf, TestSystem,
     };
-
+    use ruff_db::vendored::VendoredFileSystem;
     use ruff_python_ast::PythonVersion;
-    use ty_module_resolver::SearchPathSettings;
+    use ty_module_resolver::{Db as ModuleResolverDb, SearchPathSettings};
+    use ty_python_core::TestProgramDb;
     use ty_python_core::program::{FallibleStrategy, ProgramSettings};
     use ty_site_packages::{PythonVersionSource, PythonVersionWithSource};
 
@@ -200,8 +70,15 @@ pub(crate) mod tests {
     #[salsa::db]
     #[derive(Clone)]
     pub(crate) struct TestDb {
-        base: crate::Db,
+        storage: salsa::Storage,
+        files: Files,
+        system: TestSystem,
+        vendored: VendoredFileSystem,
         events: Events,
+        rule_selection: Arc<RuleSelection>,
+        analysis_settings: Arc<AnalysisSettings>,
+        open_files: rustc_hash::FxHashSet<File>,
+        program_settings: ProgramSettings,
     }
 
     impl TestDb {
@@ -210,22 +87,22 @@ pub(crate) mod tests {
             let vendored = ty_vendored::file_system().clone();
             let program_settings = ProgramSettings::empty(&vendored);
             Self {
-                base: crate::Db::for_tests(
-                    ruff_db::Db::new(
-                        salsa::Storage::new(Some(Box::new({
-                            let events = events.clone();
-                            move |event| {
-                                tracing::trace!("event: {event:?}");
-                                let mut events = events.lock().unwrap();
-                                events.push(event);
-                            }
-                        }))),
-                        TestSystem::default(),
-                        vendored,
-                    ),
-                    program_settings,
-                ),
+                storage: salsa::Storage::new(Some(Box::new({
+                    let events = events.clone();
+                    move |event| {
+                        tracing::trace!("event: {event:?}");
+                        let mut events = events.lock().unwrap();
+                        events.push(event);
+                    }
+                }))),
+                system: TestSystem::default(),
+                vendored,
                 events,
+                files: Files::default(),
+                rule_selection: Arc::new(RuleSelection::from_registry(default_lint_registry())),
+                analysis_settings: AnalysisSettings::default().into(),
+                open_files: rustc_hash::FxHashSet::default(),
+                program_settings,
             }
         }
 
@@ -239,10 +116,9 @@ pub(crate) mod tests {
 
         /// Marks `file` as open in the editor.
         ///
+        /// This is untracked state: open a file before running any queries.
         pub(crate) fn open_file(&mut self, file: File) {
-            let mut files = self.open_files().clone();
-            files.insert(file);
-            self.replace_open_files(files);
+            self.open_files.insert(file);
         }
 
         /// Takes the salsa events.
@@ -261,7 +137,97 @@ pub(crate) mod tests {
         }
     }
 
-    impl DbWithTestSystem for TestDb {}
+    impl DbWithTestSystem for TestDb {
+        fn test_system(&self) -> &TestSystem {
+            &self.system
+        }
+
+        fn test_system_mut(&mut self) -> &mut TestSystem {
+            &mut self.system
+        }
+    }
+
+    #[salsa::db]
+    impl SourceDb for TestDb {
+        fn vendored(&self) -> &VendoredFileSystem {
+            &self.vendored
+        }
+
+        fn system(&self) -> &dyn System {
+            &self.system
+        }
+
+        fn files(&self) -> &Files {
+            &self.files
+        }
+    }
+
+    #[salsa::db]
+    impl ty_python_core::Db for TestDb {
+        fn should_check_file(&self, file: File) -> bool {
+            !file.path(self).is_vendored_path()
+        }
+    }
+
+    #[salsa::db]
+    impl TestProgramDb for TestDb {
+        fn program_settings(&self) -> &ProgramSettings {
+            &self.program_settings
+        }
+    }
+
+    #[salsa::db]
+    impl Db for TestDb {
+        fn check_file(&self, file: File) -> Vec<Diagnostic> {
+            if !self.should_check_file(file) {
+                return Vec::new();
+            }
+
+            check_file_unwrap(self, self.program_file(file))
+        }
+
+        fn program_file(&self, file: File) -> ProgramFile<'_> {
+            self.program().program_file(self, file)
+        }
+
+        fn python_version_with_source(&self, _file: File) -> &PythonVersionWithSource {
+            &self.program_settings.python_version
+        }
+
+        fn rule_selection(&self, _file: File) -> &RuleSelection {
+            &self.rule_selection
+        }
+
+        fn lint_registry(&self) -> &LintRegistry {
+            default_lint_registry()
+        }
+
+        fn analysis_settings(&self, _file: File) -> &AnalysisSettings {
+            &self.analysis_settings
+        }
+
+        fn dependency_metadata(&self, _file: File) -> Option<&DependencyMetadata> {
+            None
+        }
+
+        fn verbose(&self) -> bool {
+            false
+        }
+
+        fn is_open_file(&self, file: File) -> bool {
+            self.open_files.contains(&file)
+        }
+
+        fn dyn_clone(&self) -> Box<dyn crate::Db> {
+            Box::new(self.clone())
+        }
+    }
+
+    #[salsa::db]
+    impl ModuleResolverDb for TestDb {}
+
+    #[salsa::db]
+    impl salsa::Database for TestDb {}
 
     pub(crate) struct TestDbBuilder<'a> {
         /// Target Python version
@@ -331,7 +297,7 @@ pub(crate) mod tests {
             let mut db = TestDb::new();
 
             if let Some(selection) = self.rule_selection {
-                db.set_rule_selection(selection);
+                db.rule_selection = Arc::new(selection);
             }
 
             for src_root in &self.src_roots {
@@ -369,7 +335,7 @@ pub(crate) mod tests {
                     .context("Invalid search path settings")?,
             };
             program_settings.search_paths.try_register_static_roots(&db);
-            db.set_program_settings(program_settings);
+            db.program_settings = program_settings;
 
             Ok(db)
         }

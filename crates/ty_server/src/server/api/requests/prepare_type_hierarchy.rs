@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use lsp_types::TypeHierarchyPrepareRequest;
 use lsp_types::{TypeHierarchyItem, TypeHierarchyPrepareParams, Uri};
-use ty_project::ProjectDatabase;
+use ty_project::{ProjectDatabase, SemanticDb as _};
 
 use crate::document::PositionExt;
 use crate::server::api::traits::{

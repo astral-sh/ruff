@@ -159,7 +159,7 @@ pub(super) fn check_class_method_typevar_variance<'db>(
 }
 
 /// Whether a source method is exempt from declared-variance validation.
-fn exclude_from_variance<'db>(db: &'db Db, function: FunctionType<'db>) -> bool {
+fn exclude_from_variance<'db>(db: &'db dyn Db, function: FunctionType<'db>) -> bool {
     let last_definition = function.literal(db).last_definition;
     // Variance depends on the complete overload set: a broader overload can cover an otherwise
     // incompatible signature.

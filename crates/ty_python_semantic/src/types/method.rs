@@ -59,7 +59,7 @@ pub enum BoundMethodReceiver<'db> {
 }
 
 impl<'db> BoundMethodReceiver<'db> {
-    fn constrained(db: &'db Db, receiver: Type<'db>, constraint: Type<'db>) -> Self {
+    fn constrained(db: &'db dyn Db, receiver: Type<'db>, constraint: Type<'db>) -> Self {
         if receiver == constraint {
             Self::Instance(receiver)
         } else {
@@ -69,21 +69,21 @@ impl<'db> BoundMethodReceiver<'db> {
         }
     }
 
-    fn self_instance(self, db: &'db Db) -> Type<'db> {
+    fn self_instance(self, db: &'db dyn Db) -> Type<'db> {
         match self {
             Self::Instance(receiver) => receiver,
             Self::Constrained(constrained) => constrained.receiver(db),
         }
     }
 
-    fn signature_receiver(self, db: &'db Db) -> Type<'db> {
+    fn signature_receiver(self, db: &'db dyn Db) -> Type<'db> {
         match self {
             Self::Instance(receiver) => receiver,
             Self::Constrained(constrained) => constrained.constraint(db),
         }
     }
 
-    fn map(self, db: &'db Db, mut f: impl FnMut(Type<'db>) -> Type<'db>) -> Self {
+    fn map(self, db: &'db dyn Db, mut f: impl FnMut(Type<'db>) -> Type<'db>) -> Self {
         match self {
             Self::Instance(receiver) => Self::Instance(f(receiver)),
             Self::Constrained(constrained) => Self::constrained(
@@ -96,7 +96,7 @@ impl<'db> BoundMethodReceiver<'db> {
 
     fn try_map(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         mut f: impl FnMut(Type<'db>) -> Option<Type<'db>>,
     ) -> Option<Self> {
         Some(match self {
@@ -111,7 +111,7 @@ impl<'db> BoundMethodReceiver<'db> {
 }
 
 pub(super) fn walk_bound_method_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db Db,
+    db: &'db dyn Db,
     method: BoundMethodType<'db>,
     visitor: &V,
 ) {
@@ -123,7 +123,7 @@ pub(super) fn walk_bound_method_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 #[salsa::tracked]
 impl<'db> BoundMethodType<'db> {
     pub(crate) fn from_callable(
-        db: &'db Db,
+        db: &'db dyn Db,
         func: Type<'db>,
         program: Program<'db>,
         receiver: Type<'db>,
@@ -140,7 +140,7 @@ impl<'db> BoundMethodType<'db> {
 
     pub(super) fn apply_type_mapping_impl(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         type_mapping: &TypeMapping<'_, 'db>,
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
@@ -163,7 +163,7 @@ impl<'db> BoundMethodType<'db> {
         )
     }
 
-    pub(crate) fn new(db: &'db Db, function: FunctionType<'db>, receiver: Type<'db>) -> Self {
+    pub(crate) fn new(db: &'db dyn Db, function: FunctionType<'db>, receiver: Type<'db>) -> Self {
         Self::from_callable(
             db,
             Type::FunctionLiteral(function.underlying_function(db)),
@@ -174,28 +174,28 @@ impl<'db> BoundMethodType<'db> {
     }
 
     /// The captured receiver, exposed through the bound method's `__self__` attribute.
-    pub(crate) fn self_instance(self, db: &'db Db) -> Type<'db> {
+    pub(crate) fn self_instance(self, db: &'db dyn Db) -> Type<'db> {
         self.receiver(db).self_instance(db)
     }
 
-    pub(super) fn signature_receiver(self, db: &'db Db) -> Type<'db> {
+    pub(super) fn signature_receiver(self, db: &'db dyn Db) -> Type<'db> {
         self.receiver(db).signature_receiver(db)
     }
 
     /// Returns the underlying Python function, when the bound callable has a function definition.
-    pub(crate) fn function(self, db: &'db Db) -> Option<FunctionType<'db>> {
+    pub(crate) fn function(self, db: &'db dyn Db) -> Option<FunctionType<'db>> {
         self.func(db).as_function_literal()
     }
 
     /// Whether the methods wrap functions with different identities.
-    pub(super) fn has_distinct_function(self, db: &'db Db, other: Self) -> bool {
+    pub(super) fn has_distinct_function(self, db: &'db dyn Db, other: Self) -> bool {
         matches!(
             (self.function(db), other.function(db)),
             (Some(left), Some(right)) if left.literal(db) != right.literal(db)
         )
     }
 
-    pub(super) fn with_func(self, db: &'db Db, func: Type<'db>) -> Self {
+    pub(super) fn with_func(self, db: &'db dyn Db, func: Type<'db>) -> Self {
         Self::new_internal(
             db,
             func,
@@ -208,7 +208,7 @@ impl<'db> BoundMethodType<'db> {
     /// The unbound signatures stored directly on an actual or synthesized function.
     /// Note that this function returns `None` for unions or intersections
     /// of callables. These need to be handled by the caller.
-    pub(crate) fn unbound_signatures(self, db: &'db Db) -> Option<&'db CallableSignature<'db>> {
+    pub(crate) fn unbound_signatures(self, db: &'db dyn Db) -> Option<&'db CallableSignature<'db>> {
         match self.func(db) {
             Type::FunctionLiteral(function) => Some(function.signature(db)),
             Type::Callable(callable) => Some(callable.signatures(db)),
@@ -219,7 +219,7 @@ impl<'db> BoundMethodType<'db> {
     /// The unbound signatures, including an inferred return type for Python functions.
     pub(super) fn unbound_signatures_with_inferred_return_type(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
     ) -> Option<Cow<'db, CallableSignature<'db>>> {
         self.function(db)
             .map(|function| function.signature_with_inferred_return_type(db))
@@ -227,7 +227,7 @@ impl<'db> BoundMethodType<'db> {
     }
 
     /// Returns the type that replaces any `typing.Self` annotations in the bound method signature.
-    pub(crate) fn typing_self_type(self, db: &'db Db) -> Type<'db> {
+    pub(crate) fn typing_self_type(self, db: &'db dyn Db) -> Type<'db> {
         let self_instance = self.self_instance(db);
 
         if self.class_method(db) {
@@ -240,7 +240,11 @@ impl<'db> BoundMethodType<'db> {
         }
     }
 
-    pub(crate) fn map_self_type(self, db: &'db Db, f: impl FnMut(Type<'db>) -> Type<'db>) -> Self {
+    pub(crate) fn map_self_type(
+        self,
+        db: &'db dyn Db,
+        f: impl FnMut(Type<'db>) -> Type<'db>,
+    ) -> Self {
         Self::new_internal(
             db,
             self.func(db),
@@ -252,7 +256,7 @@ impl<'db> BoundMethodType<'db> {
 
     pub(crate) fn with_constrained_receiver(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         receiver: Type<'db>,
         constraint: Type<'db>,
     ) -> Self {
@@ -275,7 +279,7 @@ impl<'db> BoundMethodType<'db> {
         cycle_initial=|db, _, _, _| Some(CallableTypes::one(CallableType::bottom(db))),
         heap_size=ruff_memory_usage::heap_size
     )]
-    pub(crate) fn callables(self, db: &'db Db) -> Option<CallableTypes<'db>> {
+    pub(crate) fn callables(self, db: &'db dyn Db) -> Option<CallableTypes<'db>> {
         let env = ProgramEnvironment::from_program(self.program(db));
         self.callables_with_receiver(
             db,
@@ -287,7 +291,7 @@ impl<'db> BoundMethodType<'db> {
 
     pub(crate) fn callables_with_receiver(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         receiver_type: Type<'db>,
         typing_self_type: Type<'db>,
@@ -320,17 +324,17 @@ impl<'db> BoundMethodType<'db> {
     ///
     /// Returns `None` if the wrapped value cannot be converted to a callable or has multiple
     /// callable alternatives. Use [`Self::callables`] to handle multiple alternatives.
-    pub(crate) fn into_callable_type(self, db: &'db Db) -> Option<CallableType<'db>> {
+    pub(crate) fn into_callable_type(self, db: &'db dyn Db) -> Option<CallableType<'db>> {
         self.callables(db).and_then(CallableTypes::exactly_one)
     }
 
-    pub(crate) fn bound_signatures(self, db: &'db Db) -> Option<&'db CallableSignature<'db>> {
+    pub(crate) fn bound_signatures(self, db: &'db dyn Db) -> Option<&'db CallableSignature<'db>> {
         Some(self.into_callable_type(db)?.signatures(db))
     }
 
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -351,7 +355,7 @@ impl<'db> BoundMethodType<'db> {
 impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     pub(super) fn check_bound_method_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: BoundMethodType<'db>,
         target: BoundMethodType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -441,7 +445,7 @@ pub enum KnownBoundMethodType<'db> {
 }
 
 pub(super) fn walk_method_wrapper_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
-    db: &'db Db,
+    db: &'db dyn Db,
     method_wrapper: KnownBoundMethodType<'db>,
     visitor: &V,
 ) {
@@ -491,7 +495,7 @@ pub(super) fn walk_method_wrapper_type<'db, V: visitor::TypeVisitor<'db> + ?Size
 impl<'db> KnownBoundMethodType<'db> {
     pub(super) fn recursive_type_normalized_impl(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         div: Type<'db>,
         nested: bool,
@@ -589,7 +593,7 @@ impl<'db> KnownBoundMethodType<'db> {
     /// Return the call signatures, preserving union alternatives of the captured callable.
     pub(super) fn callables(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<CallableTypes<'db>> {
         let object_type_form = || TypeFormType::from_type_expression(db, Type::object());
@@ -893,7 +897,7 @@ impl<'db> KnownBoundMethodType<'db> {
 impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     pub(super) fn check_known_bound_method_pair(
         &self,
-        db: &'db Db,
+        db: &'db dyn Db,
         source: KnownBoundMethodType<'db>,
         target: KnownBoundMethodType<'db>,
     ) -> ConstraintSet<'db, 'c> {
@@ -1069,7 +1073,7 @@ pub enum WrapperDescriptorKind {
 impl WrapperDescriptorKind {
     pub(super) fn signatures<'db>(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> impl Iterator<Item = Signature<'db>> {
         /// Similar to what we do in [`KnownBoundMethod::signatures`],
@@ -1081,7 +1085,7 @@ impl WrapperDescriptorKind {
         /// [`KnownBoundMethod::signatures`], since that one is just this signature
         /// with the `self` parameters removed.
         fn dunder_get_signatures<'db>(
-            db: &'db Db,
+            db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             class: KnownClass,
         ) -> [Signature<'db>; 2] {

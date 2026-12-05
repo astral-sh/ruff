@@ -95,7 +95,11 @@ pub(crate) enum CallableParams {
 }
 
 impl CallableParams {
-    fn into_parameters<'db>(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Parameters<'db> {
+    fn into_parameters<'db>(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Parameters<'db> {
         match self {
             CallableParams::GradualForm => Parameters::gradual_form(),
             CallableParams::List(params) => Parameters::from_annotation(
@@ -211,7 +215,7 @@ enum ParamKind {
 
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn create_bound_method<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     program: Program<'db>,
     function: Type<'db>,
     builtins_class: Type<'db>,
@@ -226,7 +230,11 @@ fn create_bound_method<'db>(
 }
 
 impl Ty {
-    pub(crate) fn into_type<'db>(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn into_type<'db>(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Type<'db> {
         match self {
             Ty::Never => Type::Never,
             Ty::Unknown => Type::unknown(),
@@ -352,7 +360,7 @@ impl Ty {
 }
 
 fn divergent<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     id_bits: u64,
     materialization: Option<MaterializationKind>,
@@ -367,7 +375,7 @@ fn divergent<'db>(
     }
 }
 
-fn newtype_instance<'db>(db: &'db Db, env: &ProgramEnvironment<'db>, name: &str) -> Type<'db> {
+fn newtype_instance<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, name: &str) -> Type<'db> {
     let file = system_path_to_file(db, super::setup::PROPERTY_TEST_MODULE_PATH)
         .expect("Property-test module must exist");
     let file = ProgramFile::new(db, file, env.program(db));
@@ -408,7 +416,11 @@ fn newtype_instance<'db>(db: &'db Db, env: &ProgramEnvironment<'db>, name: &str)
 pub(crate) struct FullyStaticTy(Ty);
 
 impl FullyStaticTy {
-    pub(crate) fn into_type<'db>(self, db: &'db Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    pub(crate) fn into_type<'db>(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Type<'db> {
         let ty = self.0.into_type(db, env);
         assert!(
             ty.is_fully_static(db, env),
@@ -770,7 +782,7 @@ impl Arbitrary for FullyStaticTy {
 }
 
 pub(crate) fn intersection<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     tys: impl IntoIterator<Item = Type<'db>>,
 ) -> Type<'db> {
@@ -778,7 +790,7 @@ pub(crate) fn intersection<'db>(
 }
 
 pub(crate) fn union<'db>(
-    db: &'db Db,
+    db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     tys: impl IntoIterator<Item = Type<'db>>,
 ) -> Type<'db> {

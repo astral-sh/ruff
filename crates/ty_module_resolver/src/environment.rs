@@ -18,7 +18,7 @@ impl get_size2::GetSize for ResolverEnvironment<'_> {}
 impl<'db> ResolverEnvironment<'db> {
     pub fn display_search_paths(
         self,
-        db: &'db Db,
+        db: &'db dyn Db,
         mode: ModuleResolveMode,
     ) -> impl std::fmt::Display {
         std::fmt::from_fn(move |f| {
