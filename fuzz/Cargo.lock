@@ -1821,7 +1821,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 [[package]]
 name = "salsa"
 version = "0.28.7"
-source = "git+https://github.com/salsa-rs/salsa?rev=c2b9fe8f4599a7c212347d73e63fcc1a2249afc8#c2b9fe8f4599a7c212347d73e63fcc1a2249afc8"
+source = "git+https://github.com/salsa-rs/salsa?rev=ace24f41439a0cd69a9f76c11b3abb0a1091b533#ace24f41439a0cd69a9f76c11b3abb0a1091b533"
 dependencies = [
  "boxcar",
  "compact_str",
@@ -1846,12 +1846,12 @@ dependencies = [
 [[package]]
 name = "salsa-macro-rules"
 version = "0.28.7"
-source = "git+https://github.com/salsa-rs/salsa?rev=c2b9fe8f4599a7c212347d73e63fcc1a2249afc8#c2b9fe8f4599a7c212347d73e63fcc1a2249afc8"
+source = "git+https://github.com/salsa-rs/salsa?rev=ace24f41439a0cd69a9f76c11b3abb0a1091b533#ace24f41439a0cd69a9f76c11b3abb0a1091b533"
 
 [[package]]
 name = "salsa-macros"
 version = "0.28.7"
-source = "git+https://github.com/salsa-rs/salsa?rev=c2b9fe8f4599a7c212347d73e63fcc1a2249afc8#c2b9fe8f4599a7c212347d73e63fcc1a2249afc8"
+source = "git+https://github.com/salsa-rs/salsa?rev=ace24f41439a0cd69a9f76c11b3abb0a1091b533#ace24f41439a0cd69a9f76c11b3abb0a1091b533"
 dependencies = [
  "proc-macro2",
  "quote",
