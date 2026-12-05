@@ -248,7 +248,7 @@
 
 use bitvec::slice::BitSlice;
 use hashbrown::hash_table::Entry;
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
 use std::ops::Index;
 use std::rc::Rc;
@@ -2671,9 +2671,13 @@ impl PendingReachability {
         // A covered place either still shares its state or was already merged at this
         // tip, so there are no new gates to apply. If either arena fills, resume
         // visiting every place, including places missing from the incoming branch.
-        // Searching the mask only pays when we can skip most of the table.
+        //
+        // Search the mask only when we can skip most of the table. An owning
+        // iterator still has to visit each skipped state to drop it.
         let mut remaining = covered.filter(|mask| {
-            branch.tip == branch.joined && mask.count_zeros() * 2 < current_states.len()
+            !std::mem::needs_drop::<P>()
+                && branch.tip == branch.joined
+                && mask.count_zeros() * 2 < current_states.len()
         });
         let mut current_states = current_states.iter_mut().enumerate();
         loop {
@@ -3931,6 +3935,14 @@ impl<'db> UseDefMapBuilder<'db> {
     /// path to get here. The new state for each place should include definitions from both the
     /// prior state and the snapshot.
     pub(super) fn merge(&mut self, snapshot: FlowSnapshot) {
+        self.merge_with_coverage(Cow::Owned(snapshot), None);
+    }
+
+    fn merge_with_coverage(
+        &mut self,
+        snapshot: Cow<'_, FlowSnapshot>,
+        covered: Option<&CheckpointCoverage>,
+    ) {
         // As an optimization, if we know statically that either of the snapshots is always
         // unreachable, we can leave it out of the merged result entirely. Note that we cannot
         // perform any type inference at this point, so this is largely limited to unreachability
@@ -3942,28 +3954,10 @@ impl<'db> UseDefMapBuilder<'db> {
             return;
         }
         if self.reachability == ScopedReachabilityConstraintId::ALWAYS_FALSE {
-            self.restore(snapshot);
+            self.restore(snapshot.into_owned());
             return;
         }
 
-        let branch = self.start_merge(&snapshot);
-        self.finish_merge(
-            branch,
-            snapshot.checkpoint_flow,
-            snapshot.symbol_states.into_iter(),
-            snapshot.member_states.into_iter(),
-            None,
-        );
-    }
-
-    /// Prepare a join of two reachable paths. Exception checkpoints are only
-    /// recorded on reachable paths, so they can use this directly.
-    fn start_merge(&mut self, snapshot: &FlowSnapshot) -> PendingBranch {
-        debug_assert!(!snapshot.is_always_unreachable());
-        debug_assert_ne!(
-            self.reachability,
-            ScopedReachabilityConstraintId::ALWAYS_FALSE
-        );
         self.checkpoint_state.merge(snapshot.checkpoint_state);
 
         // We never remove places from `place_states` (it's an IndexVec, and the place
@@ -3975,22 +3969,39 @@ impl<'db> UseDefMapBuilder<'db> {
         self.reachability = self
             .reachability_constraints
             .add_or_constraint(self.reachability, snapshot.reachability);
-        self.pending_reachability.branch_to_merge(
-            snapshot,
+        let branch = self.pending_reachability.branch_to_merge(
+            &snapshot,
             self.reachability,
             &mut self.narrowing_constraints,
-        )
+        );
+        let checkpoint_flow = snapshot.checkpoint_flow;
+        match snapshot {
+            Cow::Owned(snapshot) => self.merge_tables(
+                snapshot.symbol_states.into_iter(),
+                snapshot.member_states.into_iter(),
+                covered,
+                branch,
+            ),
+            Cow::Borrowed(snapshot) => self.merge_tables(
+                snapshot.symbol_states.iter(),
+                snapshot.member_states.iter(),
+                covered,
+                branch,
+            ),
+        }
+
+        self.pending_reachability.current = branch.joined;
+        self.checkpoint_flow = self
+            .reachability_constraints
+            .add_or_constraint(self.checkpoint_flow, checkpoint_flow);
     }
 
-    // Ordinary joins consume their place states. Checkpoint replay borrows them
-    // and only clones a state when it needs to be merged.
-    fn finish_merge<P: Borrow<PendingPlaceState> + Into<PendingPlaceState>>(
+    fn merge_tables<P: Borrow<PendingPlaceState> + Into<PendingPlaceState>>(
         &mut self,
-        branch: PendingBranch,
-        checkpoint_flow: ScopedReachabilityConstraintId,
         symbols: impl Iterator<Item = P>,
         members: impl Iterator<Item = P>,
         covered: Option<&CheckpointCoverage>,
+        branch: PendingBranch,
     ) {
         self.pending_reachability.merge_place_states(
             &mut self.symbol_states,
@@ -4010,11 +4021,6 @@ impl<'db> UseDefMapBuilder<'db> {
                 &mut self.reachability_constraints,
             );
         }
-
-        self.pending_reachability.current = branch.joined;
-        self.checkpoint_flow = self
-            .reachability_constraints
-            .add_or_constraint(self.checkpoint_flow, checkpoint_flow);
     }
 
     /// Records deferred stub parameters in definition order so duplicate names retain
