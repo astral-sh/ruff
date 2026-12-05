@@ -2787,6 +2787,19 @@ impl<'db> StaticClassLiteral<'db> {
         specialization: Option<Specialization<'db>>,
         field_policy: CodeGeneratorKind<'db>,
     ) -> FxIndexMap<Name, Field<'db>> {
+        let mut fields = self.collect_fields(db, specialization, field_policy);
+        fields.shrink_to_fit();
+        fields
+    }
+
+    /// Merge fields in reverse MRO order. When building a `TypedDict` schema,
+    /// we can consume this map and cache just the schema.
+    pub(crate) fn collect_fields(
+        self,
+        db: &'db dyn Db,
+        specialization: Option<Specialization<'db>>,
+        field_policy: CodeGeneratorKind<'db>,
+    ) -> FxIndexMap<Name, Field<'db>> {
         enum FieldSource<'db> {
             Static(StaticClassLiteral<'db>, Option<Specialization<'db>>),
             DynamicTypedDict(DynamicTypedDictLiteral<'db>),
@@ -2871,7 +2884,6 @@ impl<'db> StaticClassLiteral<'db> {
             map.retain(|name, _| !class_variables.contains(name));
         }
 
-        map.shrink_to_fit();
         map
     }
 
