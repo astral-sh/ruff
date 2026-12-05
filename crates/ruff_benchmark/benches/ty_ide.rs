@@ -499,6 +499,31 @@ BENCHMARK_CONSTANT_{index:03} = {index}
     }
 }
 
+/// Benchmark folding a function with a long dictionary default, as in
+/// <https://github.com/psf/black/issues/3627>.
+/// The signature spans multiple lines so the folding visitor doesn't skip the entire
+/// statement. The visitor considers each string literal for folding. Since all the
+/// keys share a line, scanning back to its start for each key would take quadratic time.
+#[divan::bench]
+fn folding_ranges_long_dict_default(bencher: Bencher) {
+    let mut source = String::from("def match_words(\n    ranks={'words': {");
+    for i in 0..4_000 {
+        write!(source, "'word{i}': {i}, ").unwrap();
+    }
+    source.push_str("}},\n): ...\n");
+
+    let metadata = ProjectMetadata::new("folding-benchmark", SystemPathBuf::from("/"));
+    let mut db = ProjectDatabase::fallible(metadata, TestSystem::default()).unwrap();
+    db.write_file("/main.py", source).unwrap();
+    let file = system_path_to_file(&db, "/main.py").unwrap();
+    let file = db.program_file(file).python_file(&db);
+
+    // Warm the parse cache. Only the function definition should fold.
+    let folds = || ty_ide::folding_ranges(&db, file, None);
+    assert_eq!(folds().len(), 1);
+    bencher.bench_local(|| black_box(folds()).len());
+}
+
 fn main() {
     // Run symbol discovery on the current thread to reduce benchmark noise.
     rayon::ThreadPoolBuilder::new()

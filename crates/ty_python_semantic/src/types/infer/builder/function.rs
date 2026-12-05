@@ -427,8 +427,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
 
         let decorator_inference =
-            (!decorator_list.is_empty()).then(|| function_known_decorators(self.db(), definition));
-        if let Some(decorator_inference) = decorator_inference.as_ref() {
+            (!decorator_list.is_empty()).then(|| function_known_decorators(db, definition));
+        if let Some(decorator_inference) = decorator_inference {
             self.context.extend(decorator_inference.context_result());
             self.expressions
                 .extend(decorator_inference.expression_types());
@@ -447,12 +447,19 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let mut dataclass_transformer_params = None;
         let mut final_decorator = None;
 
+        // For `@lambda _: lambda: f`, we need to normalize after applying the decorator
+        // to preserve the callable in `f`'s type `() -> Divergent`. If decorator inference
+        // heads the cycle, re-enter this definition on every iteration so Salsa runs
+        // its cycle recovery too. The first iteration also supplies a `Divergent`
+        // placeholder while the decorator expression types are still missing.
+        let initial_decorator_type = decorator_inference
+            .filter(|inference| inference.is_cycle_head)
+            .and_then(|_| infer_definition_types(db, definition).fallback_type());
+
         for decorator in decorator_list {
             let decorator_type = decorator_inference
-                .as_ref()
-                .and_then(|decorator_inference| {
-                    decorator_inference.expression_type(&decorator.expression)
-                })
+                .and_then(|inference| inference.expression_type(&decorator.expression))
+                .or(initial_decorator_type)
                 .unwrap_or_else(Type::unknown);
             let decorator_function_decorator =
                 FunctionDecorators::from_decorator_type(db, decorator_type);
