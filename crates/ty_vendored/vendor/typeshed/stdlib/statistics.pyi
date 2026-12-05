@@ -140,7 +140,7 @@ if sys.version_info >= (3, 13):
 
 # Most functions in this module accept homogeneous collections of one of these types
 _Number: TypeAlias = float | int | Decimal | Fraction
-_NumberT = TypeVar("_NumberT", float, Decimal, Fraction)
+_NumberT = TypeVar("_NumberT", float, int, Decimal, Fraction)
 
 # Used in mode, multimode
 _HashableT = TypeVar("_HashableT", bound=Hashable)
