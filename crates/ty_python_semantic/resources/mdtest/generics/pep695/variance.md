@@ -654,6 +654,24 @@ def check(parent: Parent[int], child: Child[int]) -> None:
     reveal_type(child.parent)  # revealed: Parent[int] | Parent[object]
 ```
 
+### Recursive protocol in a method signature
+
+Comparing the `Link` specializations in `send` requires the variance of `Node` through the return
+type of `pair`. The mutable list makes `Node` invariant.
+
+```py
+from typing import Protocol
+
+class Node[T]:
+    def send(self, value: T, links: "list[Link[object] | Link[T]]") -> None: ...
+
+class Link[T](Protocol):
+    def pair(self) -> "tuple[Node[T], Link[T]] | tuple[Node[object], Link[object]]": ...
+
+def check(node: Node[int] | Node[object]) -> None:
+    reveal_type(node)  # revealed: Node[int] | Node[object]
+```
+
 ## Class Attributes
 
 ### Mutable Attributes
