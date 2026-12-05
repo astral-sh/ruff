@@ -636,6 +636,24 @@ static_assert(not is_subtype_of(D[Any], D[A]))
 static_assert(not is_subtype_of(D[Any], D[B]))
 ```
 
+## Unions of mutually recursive specializations
+
+The mutable `item` makes `Parent` invariant, so `Child.parent` retains both specializations. That
+makes `Child` invariant in turn when we simplify `Parent.child`.
+
+```py
+class Parent[T]:
+    item: T
+    child: "Child[object] | Child[T]"
+
+class Child[T]:
+    parent: Parent[T] | Parent[object]
+
+def check(parent: Parent[int], child: Child[int]) -> None:
+    reveal_type(parent.child)  # revealed: Child[object] | Child[int]
+    reveal_type(child.parent)  # revealed: Parent[int] | Parent[object]
+```
+
 ## Class Attributes
 
 ### Mutable Attributes
