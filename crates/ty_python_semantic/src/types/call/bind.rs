@@ -4319,9 +4319,7 @@ impl<'db> CallableBinding<'db> {
                         .is_always_satisfied(db, env, overload.inferable_typevars)
                 })
             });
-            if !is_argument_assignable_to_any_overload
-                && !argument_expansions.can_expand_bounds(argument_index)
-            {
+            if !is_argument_assignable_to_any_overload {
                 tracing::debug!(
                     "Argument at {argument_index} (`{}`) is not assignable to any of the \
                     remaining overloads, skipping argument type expansion",

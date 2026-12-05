@@ -1,5 +1,5 @@
 use crate::Db;
-use itertools::{Either, Itertools};
+use itertools::Itertools;
 
 use crate::ProgramEnvironment;
 use crate::types::enums::enum_member_literals;
@@ -27,35 +27,6 @@ pub(crate) fn expand_type<'db>(
         visitor: CycleDetector::new(None),
     }
     .expand(ty)
-}
-
-/// For `T: A | B`, split `T` into `T & A` and `T & B`. Intersecting each
-/// alternative with the argument preserves its generic identity and any
-/// restrictions introduced by narrowing.
-pub(super) fn expand_typevar_bounds<'db>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    ty: Type<'db>,
-) -> Option<Vec<Type<'db>>> {
-    let positive = match ty.resolve_type_alias(db) {
-        typevar @ Type::TypeVar(_) => Either::Left(std::iter::once(typevar)),
-        Type::Intersection(intersection) => Either::Right(intersection.iter_positive(db)),
-        _ => return None,
-    };
-    let bounds = positive
-        .filter_map(Type::as_typevar)
-        .map(|typevar| {
-            typevar
-                .require_bound_or_constraints(db, env)
-                .as_type(db, env)
-        })
-        .filter(|bound| bound.resolve_type_alias(db).is_union());
-    let alternatives = expand_elements(db, env, bounds)?
-        .into_iter()
-        .map(|members| IntersectionType::from_elements(db, env, std::iter::once(ty).chain(members)))
-        .filter(|ty| !ty.is_never())
-        .collect_vec();
-    (!alternatives.is_empty()).then_some(alternatives)
 }
 
 /// Expands a sequence of element types, bounding the size of their Cartesian product.

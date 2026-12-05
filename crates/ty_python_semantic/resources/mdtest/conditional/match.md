@@ -774,7 +774,6 @@ Every `B` matches the last pattern, `Base()`. We keep the split on `G` and diagn
 `data` argument for a subject that belongs to both `B` and `G`.
 
 ```py
-from typing import TypeVar, overload
 from ty_extensions import Intersection, Not
 from typing_extensions import assert_type
 
@@ -790,16 +789,9 @@ class F(Base):
 
 class G(Base, Handler): ...
 
-T = TypeVar("T", bound=F | Handler)
-
-@overload
-def convert(x: F) -> int: ...
-@overload
-def convert(x: Handler) -> str: ...
-def convert(x: F | Handler) -> int | str:
-    return 1 if isinstance(x, F) else ""
-
-def already_narrowed(x: object, kind: type[T]):
+def already_narrowed(x: object):
+    # This initial check shifts a narrowing checkpoint into the match.
+    assert_type(x, object)
     if x is None:
         return
     match x:
@@ -828,10 +820,6 @@ def already_narrowed(x: object, kind: type[T]):
         if callable(x):
             x()  # error: [missing-argument] "data"
             x(b"")  # TODO: Diagnose the missing flag for F.
-
-    if isinstance(x, kind):
-        # Expanding the bound of T lets us match both overloads after combining the F pairs.
-        assert_type(convert(x), int | str)
 ```
 
 Keep the alternatives separate when they can materialize independently. The `Any` in the base of
@@ -869,6 +857,8 @@ alternatives still exclude `Ready`, the guard changes to `Other`. We keep the sp
 each alternative matches one of the overloads.
 
 ```py
+from typing import overload
+
 class Child(A): ...
 class Other: ...
 

@@ -1083,49 +1083,44 @@ impl<'db> BranchTypes<'db> {
     }
 }
 
-/// Different reads of the same suffix can ask for the original union or the
-/// reduction for a particular following test. Cache both successful and failed
-/// attempts to avoid rebuilding the same pairs at each read.
+/// Cache both successful and failed attempts to reduce a split. Both paths
+/// through the following test ask for the same reduction.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial=|_, id, _, _, _, _| Type::divergent(id),
-    cycle_fn=|db, cycle, previous: &Type<'db>, result: Type<'db>, _, program, _| {
-        result.cycle_normalized(db, &ProgramEnvironment::from_program(program), *previous, cycle)
-    },
+    cycle_result=|_, _, _, _, _| None,
     heap_size=ruff_memory_usage::heap_size,
 )]
-fn materialize_split<'db>(
+fn reduce_split<'db>(
     db: &'db dyn Db,
     pending: PendingSplit<'db>,
     program: crate::Program<'db>,
-    next_test: Option<Type<'db>>,
-) -> Type<'db> {
+    next_test: Type<'db>,
+) -> Option<Type<'db>> {
     let env = ProgramEnvironment::from_program(program);
     let branches = pending.branches(db);
-    if let Some(next_test) = next_test
-        && let Some(ty) =
-            pending
-                .split(db)
-                .join(db, &env, branches.tested(), branches.bypass, next_test)
-    {
-        return ty;
-    }
-    branches.union(db, &env)
+    pending
+        .split(db)
+        .join(db, &env, branches.tested(), branches.bypass, next_test)
 }
 
 impl<'db> Narrowed<'db> {
-    fn into_type(
+    fn reduced_type(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        next_split: Option<ConditionalSplit<'db>>,
-    ) -> Type<'db> {
+        next: ConditionalSplit<'db>,
+    ) -> Option<Type<'db>> {
+        let Self::Split(pending) = self else {
+            return None;
+        };
+        let test = pending.split(db).repeated_test(next)?;
+        reduce_split(db, pending, env.program(db), test)
+    }
+
+    fn into_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Self::Single(ty) => ty,
-            Self::Split(pending) => {
-                let next_test = next_split.and_then(|next| pending.split(db).repeated_test(next));
-                materialize_split(db, pending, env.program(db), next_test)
-            }
+            Self::Split(pending) => pending.branches(db).union(db, env),
         }
     }
 
@@ -1134,11 +1129,10 @@ impl<'db> Narrowed<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         later: Option<NarrowingConstraint<'db>>,
-        next_split: Option<ConditionalSplit<'db>>,
     ) -> Self {
         let Some(later) = later else { return self };
         Self::Single(
-            NarrowingConstraint::intersection(self.into_type(db, env, next_split))
+            NarrowingConstraint::intersection(self.into_type(db, env))
                 .merge_constraint_and(later)
                 .evaluate_constraint_type(db, env),
         )
@@ -1246,7 +1240,7 @@ impl<'db> ProjectedNarrowingCheckpoint<'db> {
         match self {
             Self::Unreachable => Type::Never,
             Self::Unconstrained => base_ty,
-            Self::Narrowed(ty) => ty.into_type(db, env, None),
+            Self::Narrowed(ty) => ty.into_type(db, env),
         }
     }
 }
@@ -1263,7 +1257,7 @@ impl<'db> ProjectedNarrowingCheckpoint<'db> {
         match result {
             ProjectedNarrowingCheckpoint::Narrowed(ty) => {
                 let env = ProgramEnvironment::from_scope(scope);
-                let ty = ty.into_type(db, &env, None).cycle_normalized(db, &env, previous.into_type(db, &env, base_ty), cycle);
+                let ty = ty.into_type(db, &env).cycle_normalized(db, &env, previous.into_type(db, &env, base_ty), cycle);
                 ProjectedNarrowingCheckpoint::Narrowed(Narrowed::Single(ty))
             }
             _ => result,
@@ -1382,7 +1376,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
 
         let root = self.project(constraint, true);
         self.narrow_projected(root, base_ty)
-            .into_type(self.db, self.env, None)
+            .into_type(self.db, self.env)
     }
 
     /// Narrows a projected constraint while reusing suffix results for its original binding type.
@@ -1836,26 +1830,51 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
         ConditionalSplit::new(self.db, tested.as_ref()?, bypass.as_ref()?, guard)
     }
 
+    /// Check the input's shape before evaluating it. A checkpoint on a test
+    /// already holds its narrowed type, so visiting its input independently
+    /// would repeat work when the preceding guard differs.
+    fn repeats_guard(&self, input: ProjectedNarrowingNodeId, next: ConditionalSplit<'db>) -> bool {
+        let previous = match self.graph.node(input) {
+            ProjectedNarrowingEntry::Predicate(node) => self.conditional_split(node),
+            ProjectedNarrowingEntry::Checkpoint {
+                ty: Narrowed::Split(pending),
+                ..
+            } => Some(pending.split(self.db)),
+            ProjectedNarrowingEntry::Checkpoint { .. } => None,
+        };
+        previous.is_some_and(|previous| previous.repeated_test(next).is_some())
+    }
+
     /// Evaluate a projected graph and cache its shared suffixes. Different uses
     /// of the same suffix can have different splits, or need the full type for a read.
     fn narrow_join(&mut self, root: ProjectedNarrowingNodeId) -> Narrowed<'db> {
         // Walk the true, unconditional and false paths in order. Each frame
-        // records the following split and how to use the result of the current path.
+        // records how to use the result of the path we are about to visit.
         enum Resume<'db> {
+            TryReducedInput {
+                branch: ProjectedNarrowingNodeId,
+                test: ScopedPredicateId,
+                when_true: bool,
+                accumulated: Option<NarrowingConstraint<'db>>,
+                next: ConditionalSplit<'db>,
+            },
             CacheSuffix {
                 id: ProjectedNarrowingNodeId,
                 accumulated: Option<NarrowingConstraint<'db>>,
             },
             VisitBypass {
+                split: Option<ConditionalSplit<'db>>,
                 node: ProjectedNarrowingNode,
                 accumulated: Option<NarrowingConstraint<'db>>,
             },
             VisitNegative {
+                split: Option<ConditionalSplit<'db>>,
                 child: ProjectedNarrowingNodeId,
                 accumulated: Option<NarrowingConstraint<'db>>,
                 positive: Type<'db>,
             },
             Join {
+                split: Option<ConditionalSplit<'db>>,
                 positive: Type<'db>,
                 bypass: Type<'db>,
             },
@@ -1863,7 +1882,7 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
 
         let db = self.db;
         let env = self.env;
-        let mut pending = SmallVec::<[_; 4]>::new();
+        let mut pending = SmallVec::<[Resume<'db>; 4]>::new();
         let mut id = root;
         let mut accumulated: Option<NarrowingConstraint<'db>> = None;
         let mut next_split: Option<ConditionalSplit<'db>> = None;
@@ -1874,28 +1893,44 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
                     break Narrowed::Single(Type::Never);
                 }
                 if id == ProjectedNarrowingNodeId::ALWAYS_TRUE {
-                    break Narrowed::Single(self.base_ty).apply(db, env, accumulated, next_split);
+                    break Narrowed::Single(self.base_ty).apply(db, env, accumulated);
+                }
+                // The two paths of the following split share an input. Inspect
+                // that input before either path applies its test. A checkpoint
+                // on the test itself has already narrowed its input.
+                if let Some(next) = next_split.take()
+                    && let Some(test) = self.branch_predicate(id)
+                    && let Some((input, when_true)) = test.single_branch()
+                    && self.repeats_guard(input, next)
+                {
+                    pending.push(Resume::TryReducedInput {
+                        branch: id,
+                        test: test.atom,
+                        when_true,
+                        accumulated: accumulated.take(),
+                        next,
+                    });
+                    id = input;
+                    continue;
                 }
                 if id == root || self.is_join(id) {
                     if let Some(&cached) = self.join_cache.get(&(id, self.base_ty)) {
-                        break cached.apply(db, env, accumulated, next_split);
+                        break cached.apply(db, env, accumulated);
                     }
                     // Evaluate the shared suffix without the constraints of this
                     // particular use. Apply them after caching its result.
-                    let resume = Resume::CacheSuffix {
+                    pending.push(Resume::CacheSuffix {
                         id,
                         accumulated: accumulated.take(),
-                    };
-                    pending.push((next_split.take(), resume));
+                    });
                 }
                 let node = match self.graph.node(id) {
                     ProjectedNarrowingEntry::Predicate(node) => node,
                     ProjectedNarrowingEntry::Checkpoint { ty, .. } => {
-                        break ty.apply(db, env, accumulated, next_split);
+                        break ty.apply(db, env, accumulated);
                     }
                 };
                 let (positive, negative) = &self.graph.predicate_constraints_cache[&node.atom];
-                // Carry the following split through intervening single paths.
                 if node.if_uncertain == ProjectedNarrowingNodeId::ALWAYS_FALSE {
                     if node.if_true == ProjectedNarrowingNodeId::ALWAYS_FALSE {
                         id = node.if_false;
@@ -1910,54 +1945,86 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
                 }
 
                 next_split = self.conditional_split(node);
-                let resume = Resume::VisitBypass {
+                pending.push(Resume::VisitBypass {
+                    split: next_split,
                     node,
                     accumulated: accumulated.clone(),
-                };
-                pending.push((next_split, resume));
+                });
                 id = node.if_true;
                 accumulated = accumulate_constraint(accumulated, positive.clone());
             };
 
-            while let Some((split, resume)) = pending.pop() {
+            while let Some(resume) = pending.pop() {
                 match resume {
+                    Resume::TryReducedInput {
+                        branch,
+                        test,
+                        when_true,
+                        accumulated: later,
+                        next,
+                    } => {
+                        if let Some(reduced) = result.reduced_type(db, env, next) {
+                            let (positive, negative) =
+                                &self.graph.predicate_constraints_cache[&test];
+                            let constraint = if when_true { positive } else { negative };
+                            let later = accumulate_constraint(later, constraint.clone());
+                            result = Narrowed::Single(reduced).apply(db, env, later);
+                        } else {
+                            // Resume at the original test. Its checkpoint may
+                            // have applied constraints in a different order.
+                            id = branch;
+                            accumulated = later;
+                            next_split = None;
+                            continue 'visit;
+                        }
+                    }
                     Resume::CacheSuffix { id, accumulated } => {
                         self.join_cache.insert((id, self.base_ty), result);
-                        result = result.apply(db, env, accumulated, split);
+                        result = result.apply(db, env, accumulated);
                     }
                     Resume::VisitBypass {
+                        split,
                         node,
                         accumulated: later,
                     } => {
                         let (_, negative) = &self.graph.predicate_constraints_cache[&node.atom];
-                        let resume = Resume::VisitNegative {
+                        pending.push(Resume::VisitNegative {
+                            split,
                             child: node.if_false,
                             accumulated: accumulate_constraint(later.clone(), negative.clone()),
-                            positive: result.into_type(db, env, split),
-                        };
-                        pending.push((split, resume));
+                            positive: result.into_type(db, env),
+                        });
                         id = node.if_uncertain;
                         accumulated = later;
                         next_split = split;
                         continue 'visit;
                     }
                     Resume::VisitNegative {
+                        split,
                         child,
                         accumulated: later,
                         positive,
                     } => {
-                        let bypass = result.into_type(db, env, split);
-                        pending.push((split, Resume::Join { positive, bypass }));
+                        let bypass = result.into_type(db, env);
+                        pending.push(Resume::Join {
+                            split,
+                            positive,
+                            bypass,
+                        });
                         id = child;
                         accumulated = later;
                         next_split = split;
                         continue 'visit;
                     }
-                    Resume::Join { positive, bypass } => {
+                    Resume::Join {
+                        split,
+                        positive,
+                        bypass,
+                    } => {
                         let branches = BranchTypes {
                             positive,
                             bypass,
-                            negative: result.into_type(db, env, split),
+                            negative: result.into_type(db, env),
                         };
                         result = self.join_branches(split, branches);
                     }
