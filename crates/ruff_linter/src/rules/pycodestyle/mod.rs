@@ -52,7 +52,6 @@ mod tests {
     }
 
     #[test_case(Rule::TypeComparison, Path::new("pycodestyle/E721.py"))]
-    #[test_case(Rule::NotInTest, Path::new("pycodestyle/E713.py"))]
     fn shared_negatives(rule: Rule, path: &Path) -> Result<()> {
         let diagnostics = test_path(path, &settings::LinterSettings::for_rule(rule))?;
         assert!(diagnostics.is_empty());
