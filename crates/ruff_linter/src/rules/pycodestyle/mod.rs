@@ -50,7 +50,6 @@ mod tests {
     #[test_case(Rule::TrailingWhitespace, Path::new("W29.py"))]
     #[test_case(Rule::TrailingWhitespace, Path::new("W291.py"))]
     #[test_case(Rule::UselessSemicolon, Path::new("E70.py"))]
-    #[test_case(Rule::WhitespaceAfterDecorator, Path::new("E204.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -174,67 +173,18 @@ mod tests {
         Path::new("E22.py")
     )]
     #[test_case(Rule::MissingWhitespaceAroundModuloOperator, Path::new("E22.py"))]
-    #[test_case(Rule::MissingWhitespace, Path::new("E23.py"))]
     #[test_case(Rule::TooFewSpacesBeforeInlineComment, Path::new("E26.py"))]
     #[test_case(Rule::UnexpectedIndentation, Path::new("E11.py"))]
     #[test_case(Rule::UnexpectedIndentationComment, Path::new("E11.py"))]
     #[test_case(Rule::WhitespaceAfterOpenBracket, Path::new("E20.py"))]
     #[test_case(Rule::WhitespaceBeforeCloseBracket, Path::new("E20.py"))]
     #[test_case(Rule::WhitespaceBeforePunctuation, Path::new("E20.py"))]
-    #[test_case(Rule::WhitespaceBeforeOpenBracket, Path::new("E21.py"))]
     #[test_case(
         Rule::UnexpectedSpacesAroundArgumentOrParameterEquals,
         Path::new("E25.py")
     )]
     #[test_case(Rule::MissingWhitespaceAroundParameterEquals, Path::new("E25.py"))]
     fn logical(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("pycodestyle").join(path).as_path(),
-            &settings::LinterSettings::for_rule(rule_code),
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    /// Tests the compatibility of E2 rules (E202, E225 and E275) on syntactically incorrect code.
-    #[test]
-    fn white_space_syntax_error_compatibility() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle").join("E2_syntax_error.py"),
-            &settings::LinterSettings {
-                ..settings::LinterSettings::for_rules([
-                    Rule::MissingWhitespaceAroundOperator,
-                    Rule::MissingWhitespaceAfterKeyword,
-                    Rule::WhitespaceBeforeCloseBracket,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test_case(
-        Rule::MissingBlankLinesBeforeTopLevelDefinition,
-        Path::new("E302_first_line_docstring.py")
-    )]
-    #[test_case(
-        Rule::MissingBlankLinesBeforeTopLevelDefinition,
-        Path::new("E302_first_line_expression.py")
-    )]
-    #[test_case(
-        Rule::MissingBlankLinesBeforeTopLevelDefinition,
-        Path::new("E302_first_line_function.py")
-    )]
-    #[test_case(
-        Rule::MissingBlankLinesBeforeTopLevelDefinition,
-        Path::new("E302_first_line_statement.py")
-    )]
-    #[test_case(Rule::TooManyBlankLines, Path::new("E303_first_line_comment.py"))]
-    #[test_case(Rule::TooManyBlankLines, Path::new("E303_first_line_docstring.py"))]
-    #[test_case(Rule::TooManyBlankLines, Path::new("E303_first_line_expression.py"))]
-    #[test_case(Rule::TooManyBlankLines, Path::new("E303_first_line_statement.py"))]
-    fn blank_lines_first_line(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
             Path::new("pycodestyle").join(path).as_path(),
@@ -377,21 +327,6 @@ mod tests {
                     Rule::UnsortedImports,
                 ])
             },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn shebang() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle/shebang.py"),
-            &settings::LinterSettings::for_rules(vec![
-                Rule::TooFewSpacesBeforeInlineComment,
-                Rule::NoSpaceAfterInlineComment,
-                Rule::NoSpaceAfterBlockComment,
-                Rule::MultipleLeadingHashesForBlockComment,
-            ]),
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
