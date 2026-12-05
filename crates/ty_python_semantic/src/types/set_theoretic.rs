@@ -263,6 +263,7 @@ impl<'db> UnionType<'db> {
             env,
             elements.into_iter().map(Into::into),
             RecursivelyDefined::No,
+            true,
         )
     }
 
@@ -271,6 +272,7 @@ impl<'db> UnionType<'db> {
         env: &ProgramEnvironment<'db>,
         elements: impl Iterator<Item = Type<'db>>,
         recursively_defined: RecursivelyDefined,
+        reuse_alias_free_union: bool,
     ) -> Type<'db> {
         let mut elements = elements.peekable();
         let (min, max) = elements.size_hint();
@@ -281,11 +283,18 @@ impl<'db> UnionType<'db> {
                 && matches!(elements.peek(), Some(Type::Union(union)) if union.elements(db).len() >= WIDE_UNION))
         {
             let elements = elements.collect::<Box<[_]>>();
+            // A wide union can reuse ordinary normalization when none of its members
+            // contain aliases, including aliases nested in type arguments.
+            let unpack_aliases = reuse_alias_free_union
+                && min >= WIDE_UNION
+                && !elements
+                    .iter()
+                    .any(|&ty| visitor::any_over_type(db, env, ty, false, Type::is_alias_like));
             return OrderedUnionInput::new(
                 db,
                 env.program(db),
                 elements,
-                false,
+                unpack_aliases,
                 recursively_defined,
             )
             .normalize(db);
@@ -499,7 +508,7 @@ impl<'db> UnionType<'db> {
         };
         let recursive = self.recursively_defined(db);
         if expanded {
-            Self::normalize_leave_aliases(db, visitor.env, mapped.into_iter(), recursive)
+            Self::normalize_leave_aliases(db, visitor.env, mapped.into_iter(), recursive, false)
         } else {
             Type::Union(Self::new(db, mapped, recursive))
         }
@@ -529,7 +538,7 @@ impl<'db> UnionType<'db> {
         let Some(mapped) = self.map_changed_elements(db, transform_fn) else {
             return Type::Union(self);
         };
-        Self::normalize_leave_aliases(db, env, mapped, self.recursively_defined(db))
+        Self::normalize_leave_aliases(db, env, mapped, self.recursively_defined(db), false)
     }
 
     /// Return the mapped elements only if at least one element changed.
