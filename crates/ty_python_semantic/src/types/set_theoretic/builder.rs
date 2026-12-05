@@ -2149,8 +2149,8 @@ impl<'db> IntersectionBuilder<'db> {
     /// one element, the comparisons within its first operand can be factored
     /// out and shared with other extensions. When distributing a union or
     /// expanding a bound, the caller can already deduplicate comparisons
-    /// across the resulting sets. A validator for each would duplicate those
-    /// dependencies.
+    /// across the resulting sets. Normalizing each set in a separate query
+    /// would duplicate those dependencies.
     pub(super) fn for_extension(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -2175,10 +2175,10 @@ impl<'db> IntersectionBuilder<'db> {
         } else {
             IntersectionType::new(db, positives.clone(), IntersectionElements::default())
         };
-        if !preserves_positives(db, env.program(db), input) {
+        let Some(normalized) = normalized_positives(db, env.program(db), input) else {
             return builder.add_positive(first);
-        }
-        builder.intersections[0].positive.clone_from(positives);
+        };
+        builder.intersections[0] = InnerIntersectionBuilder::from_intersection(db, normalized);
         let ControlFlow::Continue(()) =
             builder.add_intersection_exclusions::<UnboundedIntersection>(source, &mut vec![]);
         builder
@@ -2203,7 +2203,7 @@ impl<'db> IntersectionBuilder<'db> {
                     && inner.positive.iter().eq(source.positive(db))
                     && let Some(result) = replay_exclusions(db, self.env.program(db), source)
         {
-            *inner = result.into_builder(db);
+            *inner = InnerIntersectionBuilder::from_intersection(db, result.state);
         } else {
             for neg in negatives {
                 self.add_negative_impl::<L>(*neg, seen_aliases)?;
@@ -2670,15 +2670,6 @@ struct ReplayedIntersection<'db> {
     only_appended: bool,
 }
 
-impl<'db> ReplayedIntersection<'db> {
-    fn into_builder(self, db: &'db dyn Db) -> InnerIntersectionBuilder<'db> {
-        InnerIntersectionBuilder {
-            positive: self.state.positive(db).clone(),
-            negative: self.state.negative(db).clone(),
-        }
-    }
-}
-
 /// Check whether the exclusions simplify one another, independently of any positives.
 fn exclusions_only_append<'db>(
     db: &'db dyn Db,
@@ -2714,7 +2705,7 @@ fn replay_exclusions<'db>(
     {
         let result = replay_exclusions(db, program, prefix)?;
         (
-            result.into_builder(db),
+            InnerIntersectionBuilder::from_intersection(db, result.state),
             result.only_appended,
             prefix.negative(db).len(),
         )
@@ -2752,9 +2743,7 @@ fn replay_exclusions<'db>(
     let state = if only_appended {
         input
     } else {
-        builder.positive.shrink_to_fit();
-        builder.negative.shrink_to_fit();
-        IntersectionType::new(db, builder.positive, builder.negative)
+        builder.intern(db)
     };
     Some(ReplayedIntersection {
         state,
@@ -2766,26 +2755,31 @@ fn replay_exclusions<'db>(
 /// originally kept during cycle recovery can simplify in its new order once
 /// inference has finished. Use the same insertion rules as the receiving
 /// builder and share the result across intersections with the same positives.
-#[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| false, heap_size=ruff_memory_usage::heap_size)]
-fn preserves_positives<'db>(
+#[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+fn normalized_positives<'db>(
     db: &'db dyn Db,
     program: crate::Program<'db>,
     source: IntersectionType<'db>,
-) -> bool {
+) -> Option<IntersectionType<'db>> {
     let positives = source.positive(db);
-    let mut probe = InnerIntersectionBuilder::default();
-    if let Some(prefix) = source.shared_prefix(db) {
-        if !preserves_positives(db, program, prefix) {
-            return false;
-        }
-        probe.positive.clone_from(prefix.positive(db));
-    }
-    let start = probe.positive.len();
+    let (mut builder, prefix_len) = if let Some(prefix) = source.shared_prefix(db) {
+        let normalized = normalized_positives(db, program, prefix)?;
+        (
+            InnerIntersectionBuilder::from_intersection(db, normalized),
+            prefix.positive(db).len(),
+        )
+    } else {
+        (InnerIntersectionBuilder::default(), 0)
+    };
     let env = ProgramEnvironment::from_program(program);
-    for &ty in positives.iter().skip(start) {
-        probe.add_positive(db, &env, ty);
+    for &ty in positives.iter().skip(prefix_len) {
+        builder.add_positive(db, &env, ty);
     }
-    probe.positive == *positives && probe.negative.is_empty()
+    if builder.positive == *positives && builder.negative.is_empty() {
+        Some(source)
+    } else {
+        Some(builder.intern(db))
+    }
 }
 
 fn needs_individual_insertion(ty: Type<'_>) -> bool {
@@ -2808,6 +2802,20 @@ struct InnerIntersectionBuilder<'db> {
 }
 
 impl<'db> InnerIntersectionBuilder<'db> {
+    fn from_intersection(db: &'db dyn Db, state: IntersectionType<'db>) -> Self {
+        Self {
+            positive: state.positive(db).clone(),
+            negative: state.negative(db).clone(),
+        }
+    }
+
+    /// Intern the current constraints so a later insertion can resume from this state.
+    fn intern(mut self, db: &'db dyn Db) -> IntersectionType<'db> {
+        self.positive.shrink_to_fit();
+        self.negative.shrink_to_fit();
+        IntersectionType::new(db, self.positive, self.negative)
+    }
+
     /// Distinct concrete built-in literals never simplify each other. The same holds for
     /// members of a single enum. Matching flags let set membership detect equal values.
     ///
@@ -3525,11 +3533,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
         match (self.positive.len(), self.negative.len()) {
             (0, 0) => Type::object(),
             (1, 0) => *self.positive.first().unwrap(),
-            _ => {
-                self.positive.shrink_to_fit();
-                self.negative.shrink_to_fit();
-                Type::Intersection(IntersectionType::new(db, self.positive, self.negative))
-            }
+            _ => Type::Intersection(self.intern(db)),
         }
     }
 }
