@@ -1406,6 +1406,32 @@ reveal_type(type(D))  # revealed: type[Unknown | Meta]
 reveal_type(D.method())  # revealed: Unknown | int
 ```
 
+## A metaclass factory with overlapping return types
+
+The factory can return any class object. Since `type[object]` already includes `type[C]`, we can
+simplify the return type even while inferring the metaclass of `C`.
+
+```pyi
+def make_class(*args: object) -> type[C] | type[object]: ...
+
+class C(metaclass=make_class): ...
+
+reveal_type(type(C))  # revealed: type[type]
+reveal_type(make_class())  # revealed: type
+C.missing()  # error: [missing-attribute]
+```
+
+Both `type[int]` and `type[object]` have metaclass `type[type]`, but only `type[object]` covers
+every class object. With `type[int]`, we still need the unknown metaclass of the recursive arm.
+
+```pyi
+def make_other(*args: object) -> type[D] | type[int]: ...
+
+class D(metaclass=make_other): ...
+
+reveal_type(type(D))  # revealed: type[Unknown | type]
+```
+
 ## Inheriting a recursive metaclass from a later base
 
 The metaclass of `Parent` depends on the metaclass of `Child`. If we look up `Parent` first, we must

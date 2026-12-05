@@ -1449,10 +1449,7 @@ impl<'db> StaticClassLiteral<'db> {
                     }),
                 };
 
-                // A factory for `C` can return `type[C]`, referring back to this metaclass.
-                let metaclass = return_ty_result?
-                    .to_meta_type(db, &env)
-                    .with_metaclass_fallback(db, &env);
+                let metaclass = return_ty_result?.to_meta_type_with_fallback(db, &env);
                 return Ok((ClassMetaclass::Selected(metaclass), None));
             };
 
