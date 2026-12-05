@@ -38,7 +38,7 @@ pub trait ParallelIteratorExt: ParallelIterator + Sized {
         Output: Send,
     {
         self.map_with(ParallelDb(Db::dyn_clone(db)), move |db, item| {
-            salsa::attach_allow_change(&*db.0, || map(&*db.0, item))
+            salsa::attach_allow_change(&db.0, || map(&*db.0, item))
         })
     }
 
