@@ -828,3 +828,95 @@ error[F811]: Redefinition of unused `x` from line 7
   | ^ `x` redefined here
 help: Remove definition: `x`
 ```
+
+## Stable and preview behavior
+
+Stable mode accepts a repeated import under `TYPE_CHECKING`; preview reports the redefinition when
+the runtime import is unconditional.
+
+```py
+from typing import TYPE_CHECKING
+from module import Name
+
+if TYPE_CHECKING:
+    from module import Name  # error(preview): [redefined-while-unused]
+```
+
+## Runtime and type-checking imports
+
+```toml
+target-version = "py315"
+lint.select = ["F811"]
+lint.preview = true
+```
+
+In preview, importing an already-bound name again under `TYPE_CHECKING` is reported when the
+runtime import is unconditional. Stable mode accepts the repeated import.
+
+```py
+from typing import TYPE_CHECKING
+from faststream._internal.broker import BrokerUsecase
+
+if TYPE_CHECKING:
+    # See: https://github.com/astral-sh/ruff/issues/22554
+    # should detect -------------------------vvvvvvvvvvvvv
+    # snapshot: redefined-while-unused
+    from faststream._internal.broker import BrokerUsecase
+    from faststream.specification.schema import Contact, License
+```
+
+```snapshot
+error[F811]: Redefinition of unused `BrokerUsecase` from line 2
+ --> src/mdtest_snippet.py:8:45
+  |
+8 |     from faststream._internal.broker import BrokerUsecase
+  |                                             ^^^^^^^^^^^^^ `BrokerUsecase` redefined here
+  |
+ ::: src/mdtest_snippet.py:2:41
+  |
+2 | from faststream._internal.broker import BrokerUsecase
+  |                                         ------------- previous definition of `BrokerUsecase` here
+help: Remove definition: `BrokerUsecase`
+  |
+7 |     # snapshot: redefined-while-unused
+  -     from faststream._internal.broker import BrokerUsecase
+8 |     from faststream.specification.schema import Contact, License
+  |
+```
+
+## Accepted import orders
+
+A conditional runtime import is accepted. Imports in separate scopes and type-checking imports
+that precede their runtime imports are also accepted in both modes.
+
+```py
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # See: https://github.com/astral-sh/ruff/pull/22560#discussion_r2866237036
+    # should not detect
+    import pyarrow_hotfix
+
+
+def foo():
+    import pyarrow_hotfix
+
+
+# Should NOT detect: the runtime import is itself conditional, so the
+# TYPE_CHECKING import is not redundant (e.g., needed for type checkers
+# when the condition is False).
+HAS_THING = True
+
+if HAS_THING:
+    from foo import Bar
+
+if TYPE_CHECKING:
+    from foo import Bar
+
+if TYPE_CHECKING:
+    from langchain_huggingface.llms.huggingface_endpoint import HuggingFaceEndpoint
+    from langchain_huggingface.llms.huggingface_pipeline import HuggingFacePipeline
+
+from langchain_huggingface.llms.huggingface_endpoint import HuggingFaceEndpoint
+from langchain_huggingface.llms.huggingface_pipeline import HuggingFacePipeline
+```
