@@ -22,7 +22,7 @@ use ruff_db::files::{File, FilePath, system_path_to_directory, system_path_to_fi
 use ruff_db::parsed::parsed_module;
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
 use rustc_hash::FxHashSet;
-use salsa::{Database, Durability, Setter};
+use salsa::{Durability, Setter};
 pub use script::script_tag;
 use std::backtrace::BacktraceStatus;
 use std::collections::{BTreeSet, hash_set};
