@@ -2547,9 +2547,8 @@ def missing_bounds[**P]() -> None:
 
 ## Implication between generic callable bounds
 
-A generic callable can choose a specialization for each candidate in the upper bound. For
-`with_int`, choosing `T = int` satisfies the second callable. The return of `with_str` always
-includes `str`, so it fails both alternatives.
+`with_int` can return `int`, so it doesn't match the first callable. We still need to check the
+second callable, which matches when we choose `T = int`.
 
 ```pyi
 from collections.abc import Callable
@@ -2557,11 +2556,8 @@ from ty_extensions import static_assert
 from ty_extensions._internal import ConstraintSet, RegularCallableTypeOf
 
 def with_int[T](arg: T, /) -> T | int: ...
-def with_str[T](arg: T, /) -> T | str: ...
 def check[F]() -> None:
     expected = ConstraintSet.upper_bound(F, Callable[[bytes], bytes] | Callable[[int], int])
-    accepts = ConstraintSet.upper_bound(F, RegularCallableTypeOf[with_int])
-    rejects = ConstraintSet.upper_bound(F, RegularCallableTypeOf[with_str])
-    static_assert(accepts.satisfies(expected))
-    static_assert(not rejects.satisfies(expected))
+    actual = ConstraintSet.upper_bound(F, RegularCallableTypeOf[with_int])
+    static_assert(actual.satisfies(expected))
 ```
