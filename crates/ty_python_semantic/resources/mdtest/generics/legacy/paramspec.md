@@ -3073,3 +3073,58 @@ class Box(Generic[C]):
 
         raise NotImplementedError
 ```
+
+## Inferring a shared `ParamSpec` from overloaded methods
+
+The methods in each pair accept some of the same calls, but we currently fail to infer a shared `P`
+for `choose`.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import Callable, Generic, ParamSpec, TypeVar, overload
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+class A: ...
+class B(A): ...
+
+def choose(a: Callable[P, int], b: Callable[P, int]) -> Callable[P, int]: ...
+
+class Scope(Generic[T]):
+    @overload
+    def left(self, x: int, /) -> int: ...
+    @overload
+    def left(self, x: T, /) -> int: ...
+    @overload
+    def left(self, x: A, /) -> int: ...
+    @overload
+    def right(self, x: int, /) -> int: ...
+    @overload
+    def right(self, x: B, /) -> int: ...
+    @overload
+    def right(self, x: str, /) -> int: ...
+    @overload
+    def other(self, x: str, /) -> int: ...
+    @overload
+    def other(self, x: A, /) -> int: ...
+    @overload
+    def other(self, x: bytes, /) -> int: ...
+```
+
+```py
+from typing import TypeVar
+from overloaded import Scope, choose
+
+T = TypeVar("T")
+
+def f(s: Scope[T]):
+    # Both first overloads accept `int`. Only `left` accepts every `A`, and only
+    # `right` is guaranteed to accept `str`.
+    choose(s.left, s.right)  # error: [invalid-argument-type]
+
+    # The first overloads differ, but both methods accept `A` in a later overload.
+    # `other` rejects `int`, and `left` need not accept `bytes`.
+    choose(s.left, s.other)  # error: [invalid-argument-type]
+```
