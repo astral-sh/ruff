@@ -914,6 +914,23 @@ impl<'db> StaticClassLiteral<'db> {
         .map_err(Box::as_ref)
     }
 
+    /// Whether neither class can appear in the other's MRO. Specialization preserves
+    /// class identities. An invalid or incomplete MRO leaves this question open.
+    pub(in crate::types) fn is_unrelated_to(self, db: &'db dyn Db, other: Self) -> bool {
+        self != other && self.excludes_ancestor(db, other) && other.excludes_ancestor(db, self)
+    }
+
+    /// Whether a known MRO rules out `target` as an ancestor.
+    pub(in crate::types) fn excludes_ancestor(self, db: &'db dyn Db, target: Self) -> bool {
+        self.try_mro_ancestors(db, None).is_ok_and(|bases| {
+            bases.iter().all(|base| match base {
+                ClassBase::Class(class) => class.class_literal(db) != ClassLiteral::Static(target),
+                ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => false,
+                ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => true,
+            })
+        })
+    }
+
     /// Whether every generic ancestor takes a prefix of this class's type arguments
     /// or a single fixed `Any`.
     ///

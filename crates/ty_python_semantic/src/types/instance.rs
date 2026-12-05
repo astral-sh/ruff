@@ -239,24 +239,6 @@ pub(super) fn walk_nominal_instance_type<'db, V: super::visitor::TypeVisitor<'db
     }
 }
 
-/// Whether the unspecialized MRO rules out `target` as a proper base of `source`.
-///
-/// Specialization changes the arguments of a base, not its class identity. If the
-/// MRO is invalid or incomplete, leave the decision to the full relation.
-fn excludes_ancestor<'db>(
-    db: &'db dyn Db,
-    source: super::StaticClassLiteral<'db>,
-    target: super::StaticClassLiteral<'db>,
-) -> bool {
-    source.try_mro_ancestors(db, None).is_ok_and(|bases| {
-        bases.iter().all(|base| match base {
-            ClassBase::Class(class) => class.class_literal(db) != ClassLiteral::Static(target),
-            ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => false,
-            ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => true,
-        })
-    })
-}
-
 impl<'db> NominalInstanceType<'db> {
     fn from_class(db: &'db dyn Db, class: ClassType<'db>, flags: ClassInstanceFlags) -> Self {
         Self(NominalInstanceInner::NonTuple(
@@ -310,11 +292,7 @@ impl<'db> NominalInstanceType<'db> {
         ) else {
             return false;
         };
-        if left == right {
-            return false;
-        }
-
-        excludes_ancestor(db, left, right) && excludes_ancestor(db, right, left)
+        left.is_unrelated_to(db, right)
     }
 
     /// Returns the class literal for this instance.
@@ -1455,7 +1433,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         &ProgramEnvironment::from_program(tuple.program(db)),
                     )
                     && source != target
-                    && excludes_ancestor(db, source, target) =>
+                    && source.excludes_ancestor(db, target) =>
             {
                 self.never()
             }
