@@ -12,9 +12,111 @@ use crate::files::{File, FilePath};
 use crate::system::System;
 
 /// Reads the source text of a python text file (must be valid UTF8) or notebook.
-#[salsa::tracked(returns(clone), heap_size=ruff_memory_usage::heap_size)]
 pub fn source_text(db: &dyn Db, file: File) -> SourceText {
-    read_source_text(db, file)
+    cached::source_text(db, file).load()
+}
+
+/// Try to shrink the cached text of a file that has finished checking.
+/// A later read restores this revision's snapshot from memory.
+pub fn compress_source_text(db: &dyn Db, file: File) {
+    cached::source_text(db, file).compress();
+}
+
+mod cached {
+    use arc_swap::ArcSwap;
+    use get_size2::{GetSize, GetSizeTracker};
+
+    use super::{Arc, Db, File, SourceText, SourceTextInner, SourceTextKind, read_source_text};
+
+    #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
+    pub(super) fn source_text(db: &dyn Db, file: File) -> CachedSourceText {
+        CachedSourceText(ArcSwap::from_pointee(Representation::Expanded(
+            read_source_text(db, file),
+        )))
+    }
+
+    /// Every representation holds the same snapshot of the file. Readers own
+    /// their source handles, so changing the representation only affects future reads.
+    pub(super) struct CachedSourceText(ArcSwap<Representation>);
+
+    #[derive(GetSize)]
+    enum Representation {
+        Expanded(SourceText),
+        Compressed(Box<[u8]>),
+    }
+
+    impl CachedSourceText {
+        pub(super) fn load(&self) -> SourceText {
+            let entry = self.0.load();
+            match entry.as_ref() {
+                Representation::Expanded(source) => source.clone(),
+                Representation::Compressed(bytes) => {
+                    let source = decompress(bytes);
+                    let expanded = Arc::new(Representation::Expanded(source.clone()));
+                    let previous = self.0.compare_and_swap(&entry, expanded);
+                    // Reuse the buffer if another reader already published it.
+                    if let Representation::Expanded(winner) = previous.as_ref() {
+                        return winner.clone();
+                    }
+                    source
+                }
+            }
+        }
+
+        pub(super) fn compress(&self) {
+            let entry = self.0.load();
+            let Representation::Expanded(source) = entry.as_ref() else {
+                return;
+            };
+            // Shared buffers, including editor overrides, would stay allocated.
+            // This is a hint because readers can acquire handles during compression.
+            if Arc::strong_count(&source.inner) == 1
+                && let Some(bytes) = compress_text(&source.inner)
+            {
+                let compressed = Arc::new(Representation::Compressed(bytes));
+                self.0.compare_and_swap(&entry, compressed);
+            }
+        }
+    }
+
+    impl GetSize for CachedSourceText {
+        fn get_heap_size_with_tracker<T: GetSizeTracker>(&self, tracker: T) -> (usize, T) {
+            self.0.load().get_heap_size_with_tracker(tracker)
+        }
+    }
+
+    fn compress_text(source: &SourceTextInner) -> Option<Box<[u8]>> {
+        let SourceTextInner {
+            kind: SourceTextKind::Text(text),
+            read_error: None,
+        } = source
+        else {
+            return None;
+        };
+        if text.is_empty() || u32::try_from(text.len()).is_err() {
+            return None;
+        }
+
+        let compressed = lz4_flex::compress_prepend_size(text.as_bytes());
+        (compressed.len() < text.len()).then(|| compressed.into_boxed_slice())
+    }
+
+    fn decompress(bytes: &[u8]) -> SourceText {
+        let bytes = lz4_flex::decompress_size_prepended(bytes).expect("valid compressed source");
+        let text = String::from_utf8(bytes).expect("source was UTF-8 before compression");
+        SourceText {
+            inner: Arc::new(SourceTextInner {
+                kind: SourceTextKind::Text(text),
+                read_error: None,
+            }),
+        }
+    }
+
+    impl PartialEq for CachedSourceText {
+        fn eq(&self, other: &Self) -> bool {
+            self.load() == other.load()
+        }
+    }
 }
 
 pub(crate) fn read_source_text(db: &dyn Db, file: File) -> SourceText {
@@ -229,6 +331,8 @@ pub fn line_index(db: &dyn Db, file: File) -> LineIndex {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Barrier};
+
     use salsa::EventKind;
     use salsa::Setter as _;
 
@@ -236,9 +340,59 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use crate::files::system_path_to_file;
-    use crate::source::{line_index, source_text};
-    use crate::system::{DbWithWritableSystem as _, SystemPath};
+    use crate::source::{cached, compress_source_text, line_index, source_text};
+    use crate::system::{DbWithTestSystem as _, DbWithWritableSystem as _, SystemPath};
     use crate::tests::TestDb;
+
+    #[test]
+    fn readers_share_the_buffer_before_and_after_compression() -> crate::system::Result<()> {
+        let mut db = TestDb::new();
+        let path = SystemPath::new("test.py");
+        let original = "x = 1\n".repeat(1_000);
+        db.write_file(path, &original)?;
+        let file = system_path_to_file(&db, path).unwrap();
+        let cache = cached::source_text(&db, file);
+
+        let held = cache.load();
+        cache.compress();
+        assert!(Arc::ptr_eq(&held.inner, &cache.load().inner));
+
+        drop(held);
+        cache.compress();
+        assert!(ruff_memory_usage::heap_size(cache) < original.len());
+
+        let start = Barrier::new(2);
+        let read = || {
+            start.wait();
+            cache.load()
+        };
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(read);
+            let second = read();
+            (first.join().unwrap(), second)
+        });
+        assert_eq!(first.as_str(), original);
+        assert!(Arc::ptr_eq(&first.inner, &second.inner));
+        Ok(())
+    }
+
+    #[test]
+    fn compression_preserves_the_snapshot_until_sync() -> crate::system::Result<()> {
+        let mut db = TestDb::new();
+        let path = SystemPath::new("test.py");
+        let original = "value = 'héllo'\n".repeat(100);
+        db.write_file(path, &original)?;
+        let file = system_path_to_file(&db, path).unwrap();
+
+        compress_source_text(&db, file);
+        db.memory_file_system().write_file(path, "changed")?;
+        assert_eq!(source_text(&db, file).as_str(), original);
+
+        compress_source_text(&db, file);
+        file.sync(&mut db);
+        assert_eq!(source_text(&db, file).as_str(), "changed");
+        Ok(())
+    }
 
     #[test]
     fn re_runs_query_when_file_revision_changes() -> crate::system::Result<()> {
