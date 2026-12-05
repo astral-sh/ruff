@@ -1,5 +1,6 @@
 use ruff_diagnostics::Applicability;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
+use ruff_python_ast::token::parenthesized_range;
 use ruff_python_ast::{Expr, ExprAttribute, ExprCall};
 use ruff_python_semantic::Modules;
 use ruff_text_size::{Ranged, TextRange};
@@ -77,11 +78,16 @@ pub(crate) fn hashlib_digest_hex(checker: &Checker, call: &ExprCall) {
         return;
     };
 
-    let Expr::Attribute(ExprAttribute { attr, value, .. }) = func.as_ref() else {
+    let Expr::Attribute(ExprAttribute {
+        attr: digest_attr,
+        value,
+        ..
+    }) = func.as_ref()
+    else {
         return;
     };
 
-    if attr.as_str() != "digest" {
+    if digest_attr.as_str() != "digest" {
         return;
     }
 
@@ -117,16 +123,29 @@ pub(crate) fn hashlib_digest_hex(checker: &Checker, call: &ExprCall) {
     {
         let mut diagnostic = checker.report_diagnostic(HashlibDigestHex, call.range());
         if arguments.is_empty() {
-            let replacement_range = TextRange::new(value.end(), call.func.end());
+            // Rename `digest` to `hexdigest` and delete the trailing `.hex()`, leaving any
+            // parentheses around the `.digest()` call in place.
+            let Expr::Attribute(hex_attr) = call.func.as_ref() else {
+                return;
+            };
+            let digest_call_end = parenthesized_range(
+                hex_attr.value.as_ref().into(),
+                hex_attr.into(),
+                checker.tokens(),
+            )
+            .unwrap_or(hex_attr.value.range())
+            .end();
+            let deletion_range = TextRange::new(digest_call_end, call.end());
 
-            let applicability = if checker.comment_ranges().intersects(replacement_range) {
+            let applicability = if checker.comment_ranges().intersects(deletion_range) {
                 Applicability::Unsafe
             } else {
                 Applicability::Safe
             };
 
-            diagnostic.set_fix(Fix::applicable_edit(
-                Edit::range_replacement(".hexdigest".to_string(), replacement_range),
+            diagnostic.set_fix(Fix::applicable_edits(
+                Edit::range_replacement("hexdigest".to_string(), digest_attr.range()),
+                [Edit::range_deletion(deletion_range)],
                 applicability,
             ));
         }
