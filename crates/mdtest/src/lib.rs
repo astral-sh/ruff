@@ -334,9 +334,26 @@ fn is_update_inline_snapshots_enabled() -> bool {
 }
 
 fn apply_snapshot_filters(rendered: &str) -> std::borrow::Cow<'_, str> {
+    #[cfg(windows)]
+    {
+        normalize_windows_snapshot_paths(rendered)
+    }
+
+    #[cfg(not(windows))]
+    {
+        std::borrow::Cow::Borrowed(rendered)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn normalize_windows_snapshot_paths(rendered: &str) -> std::borrow::Cow<'_, str> {
+    // Capture the path in primary (`--> path:line:column`) and secondary
+    // (`::: path:line:column`) diagnostic locations; the column is optional.
     static LOCATION_PATH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?m)^[ \t]*(?:-->|:::)[ \t]+(.+?):\d+(?::\d+)?$").unwrap()
     });
+    // Match displayed source (`1 | ...`) and fix lines (`  - ...`, `1 + ...`),
+    // whose contents must retain their original backslashes.
     static SOURCE_OR_FIX_LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"^[ \t]*(?:\d+[ \t]*[|+-]|[+-][ \t])").unwrap()
     });
@@ -765,11 +782,12 @@ pub fn snapshot_diagnostics<C>(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::apply_snapshot_filters;
+    use super::{apply_snapshot_filters, normalize_windows_snapshot_paths};
     use ruff_db::Db;
     use ruff_db::files::Files;
     use ruff_db::system::{DbWithTestSystem, System, TestSystem};
     use ruff_db::vendored::VendoredFileSystem;
+    use ruff_python_trivia::textwrap::dedent;
 
     /// Database that can be used for testing.
     ///
@@ -827,25 +845,63 @@ pub(crate) mod tests {
 
     #[test]
     fn normalizes_paths_without_changing_python_escapes() {
-        let rendered = "error: invalid escape `\\x41`\n  --> src\\example.py:1:1\n ::: src\\other.py:2:1\n1 | value = b\"\\x41\"\n  - value = b\"\\033\"\n1 + value = b\"\\a\"";
-        let expected = "error: invalid escape `\\x41`\n  --> src/example.py:1:1\n ::: src/other.py:2:1\n1 | value = b\"\\x41\"\n  - value = b\"\\033\"\n1 + value = b\"\\a\"";
+        for (rendered, expected) in [
+            (
+                r#"
+                error: invalid escape `\x41`
+                  --> src\example.py:1:1
+                 ::: src\other.py:2:1
+                1 | value = b"\x41"
+                  - value = b"\033"
+                1 + value = b"\a"
+                help: See src\other.py
+                "#,
+                r#"
+                error: invalid escape `\x41`
+                  --> src/example.py:1:1
+                 ::: src/other.py:2:1
+                1 | value = b"\x41"
+                  - value = b"\033"
+                1 + value = b"\a"
+                help: See src/other.py
+                "#,
+            ),
+            (
+                r#"
+                error: Widget @ src\pkg.with.dot\widget.py:1:1
+                 --> src\main.py:2:1
+                "#,
+                r#"
+                error: Widget @ src/pkg.with.dot/widget.py:1:1
+                 --> src/main.py:2:1
+                "#,
+            ),
+            (
+                r#"
+                error: escaped path
+                 --> C:\src\example.py:1:1
+                 ::: \\server\share\other.py:2:1
+                1 | value = "C:\src\example.py"
+                "#,
+                r#"
+                error: escaped path
+                 --> C:/src/example.py:1:1
+                 ::: //server/share/other.py:2:1
+                1 | value = "C:\src\example.py"
+                "#,
+            ),
+        ] {
+            let rendered = dedent(rendered);
+            let rendered = rendered.trim_matches('\n');
+            let expected = dedent(expected);
+            let expected = expected.trim_matches('\n');
 
-        assert_eq!(apply_snapshot_filters(rendered), expected);
-        assert_eq!(
-            apply_snapshot_filters(&format!("{rendered}\nhelp: See src\\other.py")),
-            format!("{expected}\nhelp: See src/other.py")
-        );
-        assert_eq!(
-            apply_snapshot_filters(
-                "error: Widget @ src\\pkg.with.dot\\widget.py:1:1\n --> src\\main.py:2:1"
-            ),
-            "error: Widget @ src/pkg.with.dot/widget.py:1:1\n --> src/main.py:2:1"
-        );
-        assert_eq!(
-            apply_snapshot_filters(
-                "error: escaped path\n --> C:\\src\\example.py:1:1\n ::: \\\\server\\share\\other.py:2:1\n1 | value = \"C:\\src\\example.py\""
-            ),
-            "error: escaped path\n --> C:/src/example.py:1:1\n ::: //server/share/other.py:2:1\n1 | value = \"C:\\src\\example.py\""
-        );
+            assert_eq!(normalize_windows_snapshot_paths(rendered), expected);
+            if cfg!(windows) {
+                assert_eq!(apply_snapshot_filters(rendered), expected);
+            } else {
+                assert_eq!(apply_snapshot_filters(rendered), rendered);
+            }
+        }
     }
 }
