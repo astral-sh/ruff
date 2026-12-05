@@ -960,6 +960,21 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             return FxHashMap::default();
         }
 
+        // A class scope provides the implicit `__class__` cell to the scopes nested in it, so a
+        // nested `nonlocal __class__` resolves here even though the class body doesn't bind the
+        // name. A `nonlocal __class__` in the class body itself is only added to the map below,
+        // so it still resolves in an enclosing scope.
+        if popped_scope_kind.is_class()
+            && let Some(nested_declarations) =
+                nested_global_or_nonlocal_declarations.get_mut("__class__")
+        {
+            nested_declarations
+                .retain(|declaration| !matches!(declaration.kind, GlobalOrNonlocal::Nonlocal));
+            if nested_declarations.is_empty() {
+                nested_global_or_nonlocal_declarations.remove("__class__");
+            }
+        }
+
         // For each symbol in the (non-module) scope we just popped:
         // 1. If the popped scope is function-like (not a class body), see whether it resolves any
         //    `nonlocal` declarations (legally or illegally) from further nested scopes.
