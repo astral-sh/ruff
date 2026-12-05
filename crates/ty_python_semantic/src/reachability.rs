@@ -598,6 +598,11 @@ const INITIAL_CHECKPOINT_MASK: u32 = !(REACHABILITY_CHECKPOINT_INTERVAL - 1);
 const CHECKPOINT_MASK_SHIFT: u32 = 3;
 const NARROWING_EVALUATION_CHECKPOINT_INTERVAL: usize = 8;
 
+fn narrowing_checkpoint_position(atom: ScopedPredicateId) -> usize {
+    let index = atom.index();
+    index ^ (index / NARROWING_EVALUATION_CHECKPOINT_INTERVAL)
+}
+
 fn predicate_scope<'db>(db: &'db dyn Db, predicate: &Predicate<'db>) -> ScopeId<'db> {
     match predicate.node {
         PredicateNode::Expression(expression)
@@ -1040,6 +1045,17 @@ pub(crate) fn narrow_type_by_constraint<'db>(
     .narrow(id, base_ty)
 }
 
+/// A checkpoint can change the number of alternatives by applying a
+/// constraint before a union simplifies. When considering a reduction,
+/// materialize the input shared by each pair of guarded paths first.
+/// Use this result only if the following test can split enough pairs.
+/// Otherwise keep the original narrowing order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+enum NarrowingMode {
+    Original,
+    Materialized,
+}
+
 /// A later branch with the same guard can split each alternative again. Keep
 /// the original paths until we know whether that happens. An ordinary read
 /// can use the distinction between the paths, for example to resolve overloads.
@@ -1114,6 +1130,12 @@ impl<'db> Narrowed<'db> {
             return None;
         };
         let test = pending.split(db).repeated_test(next)?;
+        let branches = pending.branches(db);
+        if !ConditionalSplit::is_wide(db, branches.bypass)
+            || !ConditionalSplit::is_wide(db, branches.tested())
+        {
+            return None;
+        }
         reduce_split(db, pending, env.program(db), test)
     }
 
@@ -1182,6 +1204,8 @@ enum ProjectedNarrowingEntry<'db> {
     Predicate(ProjectedNarrowingNode),
     /// A nonterminal suffix. Constant suffixes use the graph's existing terminal IDs instead.
     Checkpoint {
+        scope: ScopeId<'db>,
+        place: ScopedPlaceId,
         constraint: ScopedNarrowingConstraint,
         ty: Narrowed<'db>,
     },
@@ -1231,16 +1255,11 @@ enum ProjectedNarrowingCheckpoint<'db> {
 }
 
 impl<'db> ProjectedNarrowingCheckpoint<'db> {
-    fn into_type(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        base_ty: Type<'db>,
-    ) -> Type<'db> {
+    fn narrowed(self, base_ty: Type<'db>) -> Narrowed<'db> {
         match self {
-            Self::Unreachable => Type::Never,
-            Self::Unconstrained => base_ty,
-            Self::Narrowed(ty) => ty.into_type(db, env),
+            Self::Unreachable => Narrowed::Single(Type::Never),
+            Self::Unconstrained => Narrowed::Single(base_ty),
+            Self::Narrowed(ty) => ty,
         }
     }
 }
@@ -1252,12 +1271,12 @@ impl<'db> ProjectedNarrowingCheckpoint<'db> {
 /// when simplifying a join requires their predicates.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, id, _, _, _, _, _| ProjectedNarrowingCheckpoint::Narrowed(Narrowed::Single(Type::divergent(id))),
-    cycle_fn = |db: &'db dyn Db, cycle, previous: &ProjectedNarrowingCheckpoint<'db>, result: ProjectedNarrowingCheckpoint<'db>, scope: ScopeId<'db>, _, _, base_ty| {
+    cycle_initial = |_, id, _, _, _, _, _, _| ProjectedNarrowingCheckpoint::Narrowed(Narrowed::Single(Type::divergent(id))),
+    cycle_fn = |db: &'db dyn Db, cycle, previous: &ProjectedNarrowingCheckpoint<'db>, result: ProjectedNarrowingCheckpoint<'db>, scope: ScopeId<'db>, _, _, base_ty, _| {
         match result {
             ProjectedNarrowingCheckpoint::Narrowed(ty) => {
                 let env = ProgramEnvironment::from_scope(scope);
-                let ty = ty.into_type(db, &env).cycle_normalized(db, &env, previous.into_type(db, &env, base_ty), cycle);
+                let ty = ty.into_type(db, &env).cycle_normalized(db, &env, previous.narrowed(base_ty).into_type(db, &env), cycle);
                 ProjectedNarrowingCheckpoint::Narrowed(Narrowed::Single(ty))
             }
             _ => result,
@@ -1271,6 +1290,7 @@ fn evaluate_projected_narrowing_checkpoint<'db>(
     place: ScopedPlaceId,
     constraint: ScopedNarrowingConstraint,
     base_ty: Type<'db>,
+    mode: NarrowingMode,
 ) -> ProjectedNarrowingCheckpoint<'db> {
     let env = ProgramEnvironment::from_scope(scope);
     let use_def = use_def_map(db, scope);
@@ -1284,11 +1304,20 @@ fn evaluate_projected_narrowing_checkpoint<'db>(
         place,
         base_ty,
     );
+    if mode == NarrowingMode::Materialized {
+        // The first materialized read can need a long chain of cold
+        // checkpoints. Each nested query advances to a more widely
+        // spaced level, bounding the query depth by the predicate ID width.
+        let root = projector.constraints.get_interior_node(constraint);
+        projector.checkpoint_level = narrowing_checkpoint_position(root.atom).trailing_ones();
+    }
     let root = projector.project(constraint, false);
     match root {
         ProjectedNarrowingNodeId::ALWAYS_FALSE => ProjectedNarrowingCheckpoint::Unreachable,
         ProjectedNarrowingNodeId::ALWAYS_TRUE => ProjectedNarrowingCheckpoint::Unconstrained,
-        _ => ProjectedNarrowingCheckpoint::Narrowed(projector.narrow_projected(root, base_ty)),
+        _ => {
+            ProjectedNarrowingCheckpoint::Narrowed(projector.narrow_projected(root, base_ty, mode))
+        }
     }
 }
 
@@ -1303,11 +1332,12 @@ pub(crate) struct NarrowingProjector<'a, 'db> {
     narrowing_predicates: &'a [(ScopedPredicateId, ScopedPlaceId)],
     place: ScopedPlaceId,
     base_ty: Type<'db>,
+    checkpoint_level: u32,
     /// Checkpoint entries retain narrowed types, so projections are specific to the binding type.
     project_cache: ProjectionCache,
     other_projections: FxHashMap<Type<'db>, ProjectionCache>,
     graph: ProjectedNarrowingGraph<'db>,
-    narrowed_cache: FxHashMap<(ProjectedNarrowingNodeId, Type<'db>), Narrowed<'db>>,
+    narrowed_cache: FxHashMap<(ProjectedNarrowingNodeId, Type<'db>, NarrowingMode), Narrowed<'db>>,
 }
 
 impl<'a, 'db> NarrowingProjector<'a, 'db> {
@@ -1329,6 +1359,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
             narrowing_predicates: predicate_narrowing_targets.for_place(place),
             place,
             base_ty,
+            checkpoint_level: 0,
             project_cache: ProjectionCache::default(),
             other_projections: FxHashMap::default(),
             graph: ProjectedNarrowingGraph::default(),
@@ -1375,7 +1406,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         }
 
         let root = self.project(constraint, true);
-        self.narrow_projected(root, base_ty)
+        self.narrow_projected(root, base_ty, NarrowingMode::Original)
             .into_type(self.db, self.env)
     }
 
@@ -1386,6 +1417,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         &mut self,
         root: ProjectedNarrowingNodeId,
         base_ty: Type<'db>,
+        mode: NarrowingMode,
     ) -> Narrowed<'db> {
         if root == ProjectedNarrowingNodeId::ALWAYS_TRUE {
             return Narrowed::Single(base_ty);
@@ -1403,7 +1435,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
             project_cache: &self.project_cache,
             join_cache: &mut self.narrowed_cache,
         }
-        .narrow_join(root)
+        .narrow_join(root, mode)
     }
 
     /// Returns whether the predicate can narrow the place being projected.
@@ -1608,6 +1640,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
             VisitBranches(Id, &'a NarrowingNode),
             FinishNonTerminal { id: Id, branch: Id, bypass: Id },
             FinishPredicate(Id, &'a NarrowingNode),
+            MarkJoin(Id),
         }
         let db = self.db;
 
@@ -1623,10 +1656,8 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
 
                     let node = self.constraints.get_interior_node(id);
                     let predicate = self.predicates.entries[node.atom];
-                    let index = node.atom.index();
-                    let checkpoint_position =
-                        index ^ (index / NARROWING_EVALUATION_CHECKPOINT_INTERVAL);
-                    if (id != root || use_root_checkpoint)
+                    let checkpoint_position = narrowing_checkpoint_position(node.atom);
+                    let is_checkpoint = (id != root || use_root_checkpoint)
                         && (checkpoint_position + 1)
                             .is_multiple_of(NARROWING_EVALUATION_CHECKPOINT_INTERVAL)
                         && (self.can_narrow(node.atom)
@@ -1634,14 +1665,21 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                                 predicate.node,
                                 PredicateNode::ContextManagerSuppresses { .. }
                                     | PredicateNode::FinallyNormalPathImpossible { .. }
-                            ))
+                            ));
+                    if is_checkpoint && checkpoint_position.trailing_ones() <= self.checkpoint_level
                     {
+                        // Preserve the narrowing order of this boundary while
+                        // evaluating the suffix on the local worklist.
+                        actions.push(Action::MarkJoin(id));
+                    } else if is_checkpoint {
+                        let scope = predicate_scope(db, &predicate);
                         let checkpoint = evaluate_projected_narrowing_checkpoint(
                             db,
-                            predicate_scope(db, &predicate),
+                            scope,
                             self.place,
                             id,
                             self.base_ty,
+                            NarrowingMode::Original,
                         );
                         let projected = match checkpoint {
                             ProjectedNarrowingCheckpoint::Unreachable => {
@@ -1653,6 +1691,8 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                             ProjectedNarrowingCheckpoint::Narrowed(ty) => {
                                 let projected = ProjectedNarrowingNodeId(self.graph.nodes.len());
                                 self.graph.nodes.push(ProjectedNarrowingEntry::Checkpoint {
+                                    scope,
+                                    place: self.place,
                                     constraint: id,
                                     ty,
                                 });
@@ -1666,6 +1706,12 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                     }
                     actions.push(Action::VisitBranches(id, node));
                     actions.push(Action::Visit(node.if_uncertain));
+                }
+                Action::MarkJoin(id) => {
+                    let projected = self.projected_node(id);
+                    if !projected.is_terminal() {
+                        self.graph.joins[projected.0] = true;
+                    }
                 }
                 Action::VisitBranches(id, node) => {
                     // This path bypasses the predicate. If it admits every value, the
@@ -1774,7 +1820,8 @@ struct ProjectedNarrowingContext<'a, 'db> {
     graph: &'a ProjectedNarrowingGraph<'db>,
     project_cache: &'a ProjectionCache,
     /// Caches each shared suffix for the binding type being narrowed.
-    join_cache: &'a mut FxHashMap<(ProjectedNarrowingNodeId, Type<'db>), Narrowed<'db>>,
+    join_cache:
+        &'a mut FxHashMap<(ProjectedNarrowingNodeId, Type<'db>, NarrowingMode), Narrowed<'db>>,
 }
 
 impl<'db> ProjectedNarrowingContext<'_, 'db> {
@@ -1847,7 +1894,11 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
 
     /// Evaluate a projected graph and cache its shared suffixes. Different uses
     /// of the same suffix can have different splits, or need the full type for a read.
-    fn narrow_join(&mut self, root: ProjectedNarrowingNodeId) -> Narrowed<'db> {
+    fn narrow_join(
+        &mut self,
+        root: ProjectedNarrowingNodeId,
+        mode: NarrowingMode,
+    ) -> Narrowed<'db> {
         // Walk the true, unconditional and false paths in order. Each frame
         // records how to use the result of the path we are about to visit.
         enum Resume<'db> {
@@ -1901,7 +1952,7 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
                 if let Some(next) = next_split.take()
                     && let Some(test) = self.branch_predicate(id)
                     && let Some((input, when_true)) = test.single_branch()
-                    && self.repeats_guard(input, next)
+                    && (mode == NarrowingMode::Materialized || self.repeats_guard(input, next))
                 {
                     pending.push(Resume::TryReducedInput {
                         branch: id,
@@ -1910,11 +1961,16 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
                         accumulated: accumulated.take(),
                         next,
                     });
+                    // Enter the materialized traversal once. It visits
+                    // earlier tests iteratively using the same order.
+                    if mode == NarrowingMode::Original {
+                        break self.narrow_join(input, NarrowingMode::Materialized);
+                    }
                     id = input;
                     continue;
                 }
                 if id == root || self.is_join(id) {
-                    if let Some(&cached) = self.join_cache.get(&(id, self.base_ty)) {
+                    if let Some(&cached) = self.join_cache.get(&(id, self.base_ty, mode)) {
                         break cached.apply(db, env, accumulated);
                     }
                     // Evaluate the shared suffix without the constraints of this
@@ -1926,7 +1982,25 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
                 }
                 let node = match self.graph.node(id) {
                     ProjectedNarrowingEntry::Predicate(node) => node,
-                    ProjectedNarrowingEntry::Checkpoint { ty, .. } => {
+                    ProjectedNarrowingEntry::Checkpoint {
+                        ty,
+                        scope,
+                        place,
+                        constraint,
+                    } => {
+                        let ty = if mode == NarrowingMode::Materialized {
+                            evaluate_projected_narrowing_checkpoint(
+                                db,
+                                scope,
+                                place,
+                                constraint,
+                                self.base_ty,
+                                mode,
+                            )
+                            .narrowed(self.base_ty)
+                        } else {
+                            ty
+                        };
                         break ty.apply(db, env, accumulated);
                     }
                 };
@@ -1963,12 +2037,15 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
                         accumulated: later,
                         next,
                     } => {
-                        if let Some(reduced) = result.reduced_type(db, env, next) {
+                        let input = result.reduced_type(db, env, next).or_else(|| {
+                            (mode == NarrowingMode::Materialized).then(|| result.into_type(db, env))
+                        });
+                        if let Some(input) = input {
                             let (positive, negative) =
                                 &self.graph.predicate_constraints_cache[&test];
                             let constraint = if when_true { positive } else { negative };
                             let later = accumulate_constraint(later, constraint.clone());
-                            result = Narrowed::Single(reduced).apply(db, env, later);
+                            result = Narrowed::Single(input).apply(db, env, later);
                         } else {
                             // Resume at the original test. Its checkpoint may
                             // have applied constraints in a different order.
@@ -1979,7 +2056,7 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
                         }
                     }
                     Resume::CacheSuffix { id, accumulated } => {
-                        self.join_cache.insert((id, self.base_ty), result);
+                        self.join_cache.insert((id, self.base_ty, mode), result);
                         result = result.apply(db, env, accumulated);
                     }
                     Resume::VisitBypass {
@@ -2040,10 +2117,7 @@ impl<'db> ProjectedNarrowingContext<'_, 'db> {
         branches: BranchTypes<'db>,
     ) -> Narrowed<'db> {
         let db = self.db;
-        if let Some(split) = split
-            && ConditionalSplit::is_wide(db, branches.bypass)
-            && ConditionalSplit::is_wide(db, branches.tested())
-        {
+        if let Some(split) = split {
             return Narrowed::Split(PendingSplit::new(db, split, branches));
         }
         Narrowed::Single(branches.union(db, self.env))
@@ -2823,7 +2897,7 @@ class TargetB:
             project_cache: &ProjectionCache::default(),
             join_cache: &mut FxHashMap::default(),
         }
-        .narrow_join(root);
+        .narrow_join(root, NarrowingMode::Original);
         assert_eq!(result, Narrowed::Single(ty));
     }
 

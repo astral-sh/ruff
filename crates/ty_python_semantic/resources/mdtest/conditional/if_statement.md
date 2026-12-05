@@ -230,6 +230,44 @@ def check(x: object):
         reveal_type(x)  # revealed: (~Last & ~Earlier) | (Ready & Last & ~Earlier)
 ```
 
+Each of the seven exceptions and `Earlier` can match `Last` or miss it. This gives 16 alternatives
+known to exclude `Ready` when we reach the check for `Callback`. A checkpoint can split one of them,
+`Earlier & ~Last & ~Ready`, into `A` and `~A` paths, raising the count to 17. Counting after joining
+the earlier paths lets us keep the signature of `Callback` and diagnose the missing argument, even
+with the intervening `None` check.
+
+```py
+Errors = OSError | TypeError | ValueError | ImportError | RuntimeError | SyntaxError | KeyError
+
+class Callback:
+    def __call__(self, data: bytes) -> None: ...
+
+def call(x: Earlier | Errors | bool | None):
+    # Shift a checkpoint between the first two nested checks.
+    len(())
+    len(())
+    len(())
+    len(())
+    if isinstance(x, bool):
+        return
+    if not isinstance(x, A):
+        if isinstance(x, Ready):
+            return
+    if not isinstance(x, Last):
+        if isinstance(x, Ready):
+            return
+    if x is None:
+        return
+    if isinstance(x, Callback):
+        if isinstance(x, Ready):
+            return
+    if isinstance(x, B):
+        if isinstance(x, Ready):
+            return
+    if not isinstance(x, Errors | A | B | Last) and callable(x):
+        x()  # error: [missing-argument] "data"
+```
+
 Here a `Handler` can never be a `ReadyText`. Applying the check for `Extra` on each path before
 combining them lets us retain the handler's signature and diagnose the missing argument.
 
