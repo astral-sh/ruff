@@ -2681,7 +2681,7 @@ impl PendingReachability {
         });
         let mut current_states = current_states.iter_mut().enumerate();
         loop {
-            let skip = if let Some(mask) = remaining
+            if let Some(mask) = remaining
                 && !reachability_constraints.is_saturated()
                 && !narrowing_constraints.is_saturated()
             {
@@ -2689,14 +2689,15 @@ impl PendingReachability {
                     break;
                 };
                 remaining = Some(&mask[skip + 1..]);
-                skip
-            } else {
-                0
-            };
-            let Some((index, current)) = current_states.nth(skip) else {
+                if skip > 0 {
+                    current_states.nth(skip - 1);
+                    branch_states.nth(skip - 1);
+                }
+            }
+            let Some((index, current)) = current_states.next() else {
                 break;
             };
-            let incoming = branch_states.nth(skip);
+            let incoming = branch_states.next();
 
             // Both paths lead to the same place. Its pending gates now
             // include the joined branch, so its state can remain shared.
