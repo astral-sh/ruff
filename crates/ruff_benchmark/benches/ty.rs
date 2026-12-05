@@ -3303,157 +3303,21 @@ fn benchmark_repeated_statement_calls(criterion: &mut Criterion) {
     }
 }
 
-/// Each branch reassigns one local. Merging the two paths visits all the other
-/// locals, whose states are still shared.
-fn benchmark_conditional_assignments_to_many_locals(criterion: &mut Criterion) {
-    const COUNT: usize = 1_000;
-    let mut code = String::from("def f(flag: bool) -> None:\n");
-    for index in 0..COUNT {
-        writeln!(&mut code, "    v{index} = {index}").ok();
-    }
-    for index in 0..COUNT {
-        writeln!(&mut code, "    if flag:\n        v{index} = 0").ok();
-    }
-    benchmark_micro_case(
-        criterion,
-        "ty_micro[conditional_assignments_to_many_locals]",
-        &code,
-    );
-}
-
 /// Each write adds a member and can raise. Copying the entire place table at
-/// each exception checkpoint would retain a quadratic number of entries. A
-/// standalone validation call also changes reachability between writes.
+/// each exception checkpoint would retain a quadratic number of entries.
 fn benchmark_distinct_writes_in_try(criterion: &mut Criterion) {
-    for (name, validate) in [
-        ("ty_micro[distinct_writes_in_try]", false),
-        ("ty_micro[distinct_writes_with_validation_in_try]", true),
-    ] {
-        let mut code = String::new();
-        if validate {
-            code.push_str("def validate(value: int) -> None: ...\n");
-        }
-        code.push_str(
-            "def convert(row: dict[str, str]) -> dict[str, int] | None:\n    out: dict[str, int] = {}\n    try:\n",
-        );
-        for index in 0..1_600 {
-            writeln!(
-                &mut code,
-                "        out['field_{index}'] = int(row['field_{index}'])"
-            )
-            .ok();
-            if validate {
-                writeln!(&mut code, "        validate(out['field_{index}'])").ok();
-            }
-        }
-        code.push_str("    except ValueError:\n        return None\n    return out\n");
-        benchmark_micro_case(criterion, name, &code);
-    }
-}
-
-/// Each call can raise after a different assignment to `value`. Merging the
-/// resulting checkpoints visits many locals that still share the same state.
-fn benchmark_interleaved_assignments_and_calls_in_try(criterion: &mut Criterion) {
-    let mut code = String::from("def validate(value: int) -> None: ...\n\ndef f() -> None:\n");
-    for index in 0..1_800 {
-        writeln!(&mut code, "    v{index} = {index}").ok();
-    }
-    code.push_str("    try:\n");
-    for index in 0..350 {
+    let mut code = String::from(
+        "def convert(row: dict[str, str]) -> dict[str, int] | None:\n    out: dict[str, int] = {}\n    try:\n",
+    );
+    for index in 0..1_600 {
         writeln!(
             &mut code,
-            "        value = v{index}\n        validate(value)"
+            "        out['field_{index}'] = int(row['field_{index}'])"
         )
         .ok();
     }
-    code.push_str("    except ValueError:\n        return\n");
-    benchmark_micro_case(
-        criterion,
-        "ty_micro[interleaved_assignments_and_calls_in_try]",
-        &code,
-    );
-}
-
-/// Rebinding the owner invalidates every tracked attribute between checkpoints.
-/// In this case a full snapshot costs less than storing the ID of each changed place.
-fn benchmark_rebinding_in_try(criterion: &mut Criterion) {
-    const COUNT: usize = 200;
-    let mut code = String::from(
-        "from typing import Any\ndef read() -> Any: ...\ndef transform(row: Any) -> None:\n",
-    );
-    for index in 0..COUNT {
-        writeln!(&mut code, "    row.field_{index} = {index}").ok();
-    }
-    code.push_str("    try:\n");
-    code.push_str(&"        row = read()\n".repeat(COUNT));
-    code.push_str("    except Exception:\n        pass\n");
-    benchmark_micro_case(criterion, "ty_micro[rebinding_in_try]", &code);
-}
-
-/// Rebinding `a` invalidates half the tracked attributes. Each short `try` block
-/// records and merges these changes while the attributes of `b` stay unchanged.
-fn benchmark_rebinding_in_short_try_blocks(criterion: &mut Criterion) {
-    let mut code = String::from(
-        "from typing import Any\ndef read() -> Any: ...\ndef f(a: Any, b: Any) -> None:\n",
-    );
-    for owner in ["a", "b"] {
-        for index in 0..500 {
-            writeln!(&mut code, "    {owner}.f{index} = {index}").ok();
-        }
-    }
-    for _ in 0..100 {
-        code.push_str(
-            "    try:\n        a = read()\n        a = read()\n    except Exception:\n        return\n",
-        );
-    }
-    benchmark_micro_case(criterion, "ty_micro[rebinding_in_short_try_blocks]", &code);
-}
-
-/// Looking up the key changes one binding between checkpoints. Rebinding `a`
-/// then invalidates all its attributes before the final lookup can raise.
-fn benchmark_lookup_before_rebinding_in_try(criterion: &mut Criterion) {
-    let mut code =
-        String::from("from typing import Any\ndef f(a: Any, row: dict[str, Any]) -> None:\n");
-    for index in 0..800 {
-        writeln!(&mut code, "    a.field{index} = {index}").ok();
-    }
-    for _ in 0..80 {
-        code.push_str(concat!(
-            "    try:\n",
-            "        key = row['key']\n",
-            "        a = row[key]\n",
-            "        value = a.value\n",
-            "    except Exception:\n",
-            "        return\n",
-        ));
-    }
-    benchmark_micro_case(criterion, "ty_micro[lookup_before_rebinding_in_try]", &code);
-}
-
-/// Both branches invalidate the attributes of `a` before a lookup can raise.
-/// Each branch compares its checkpoint with the one from the initial lookup.
-fn benchmark_rebinding_in_sibling_branches(criterion: &mut Criterion) {
-    let mut code = String::from(
-        "from typing import Any\ndef f(a: Any, b: Any, c: Any, flag: bool, row: dict[str, Any]) -> None:\n",
-    );
-    for index in 0..500 {
-        writeln!(&mut code, "    a.field{index} = {index}").ok();
-    }
-    for _ in 0..40 {
-        code.push_str(concat!(
-            "    try:\n",
-            "        row['start']\n",
-            "        if flag:\n",
-            "            a = b\n",
-            "            row['x']\n",
-            "        else:\n",
-            "            a = c\n",
-            "            row['y']\n",
-            "    except Exception:\n",
-            "        return\n",
-        ));
-    }
-    benchmark_micro_case(criterion, "ty_micro[rebinding_in_sibling_branches]", &code);
+    code.push_str("    except ValueError:\n        return None\n    return out\n");
+    benchmark_micro_case(criterion, "ty_micro[distinct_writes_in_try]", &code);
 }
 
 /// Each call adds a reachability constraint for the next statement. Passing an extra argument
@@ -3811,13 +3675,7 @@ criterion_group!(
     benchmark_nested_mapping_pattern_exhaustiveness,
     benchmark_typeis_narrowing,
     benchmark_repeated_statement_calls,
-    benchmark_conditional_assignments_to_many_locals,
     benchmark_distinct_writes_in_try,
-    benchmark_interleaved_assignments_and_calls_in_try,
-    benchmark_rebinding_in_try,
-    benchmark_rebinding_in_short_try_blocks,
-    benchmark_lookup_before_rebinding_in_try,
-    benchmark_rebinding_in_sibling_branches,
     benchmark_diagnostic_range_reachability,
     benchmark_repeated_suppressing_context_managers,
     benchmark_repeated_narrowed_assignments,
