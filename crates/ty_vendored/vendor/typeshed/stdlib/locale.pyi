@@ -23,6 +23,7 @@ from _locale import (
     strcoll as strcoll,
     strxfrm as strxfrm,
 )
+from _typeshed import FloatInt
 
 # This module defines a function "str()", which is why "str" can't be used
 # as a type annotation or type alias.
@@ -222,7 +223,9 @@ if sys.version_info < (3, 13):
 
 if sys.version_info < (3, 12):
     @deprecated("Deprecated since Python 3.7; removed in Python 3.12. Use `locale.format_string()` instead.")
-    def format(percent: _str, value: float | Decimal, grouping: bool = False, monetary: bool = False, *additional: Any) -> _str:
+    def format(
+        percent: _str, value: FloatInt | Decimal, grouping: bool = False, monetary: bool = False, *additional: Any
+    ) -> _str:
         """Deprecated, use format_string instead."""
 
 def format_string(f: _str, val: Any, grouping: bool = False, monetary: bool = False) -> _str:
@@ -234,7 +237,7 @@ def format_string(f: _str, val: Any, grouping: bool = False, monetary: bool = Fa
     fourth parameter monetary is true.
     """
 
-def currency(val: float | Decimal, symbol: bool = True, grouping: bool = False, international: bool = False) -> _str:
+def currency(val: FloatInt | Decimal, symbol: bool = True, grouping: bool = False, international: bool = False) -> _str:
     """Formats val according to the currency settings
     in the current locale.
     """
@@ -251,7 +254,7 @@ def atof(string: _str, func: Callable[[_str], float] = ...) -> float:
 def atoi(string: _str) -> int:
     """Converts a string to an integer according to the locale settings."""
 
-def str(val: float) -> _str:
+def str(val: FloatInt) -> _str:
     """Convert float to string, taking the locale into account."""
 
 locale_alias: dict[_str, _str]  # undocumented

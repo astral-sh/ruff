@@ -32,6 +32,7 @@ To do:
 """
 
 import socket
+from _typeshed import FloatInt
 from collections.abc import Callable, MutableSequence, Sequence
 from re import Match, Pattern
 from types import TracebackType
@@ -175,7 +176,7 @@ class Telnet:
 
     host: str | None  # undocumented
     sock: socket.socket | None  # undocumented
-    def __init__(self, host: str | None = None, port: int = 0, timeout: float = ...) -> None:
+    def __init__(self, host: str | None = None, port: int = 0, timeout: FloatInt = ...) -> None:
         """Constructor.
 
         When called without arguments, create an unconnected instance.
@@ -183,7 +184,7 @@ class Telnet:
         and timeout are optional.
         """
 
-    def open(self, host: str, port: int = 0, timeout: float = ...) -> None:
+    def open(self, host: str, port: int = 0, timeout: FloatInt = ...) -> None:
         """Connect to a host.
 
         The optional second argument is the port number, which
@@ -224,7 +225,7 @@ class Telnet:
 
         """
 
-    def read_until(self, match: bytes, timeout: float | None = None) -> bytes:
+    def read_until(self, match: bytes, timeout: FloatInt | None = None) -> bytes:
         """Read until a given string is encountered or until timeout.
 
         When no match is found, return whatever is available instead,
@@ -328,7 +329,7 @@ class Telnet:
         """Helper for mt_interact() -- this executes in the other thread."""
 
     def expect(
-        self, list: MutableSequence[Pattern[bytes] | bytes] | Sequence[Pattern[bytes]], timeout: float | None = None
+        self, list: MutableSequence[Pattern[bytes] | bytes] | Sequence[Pattern[bytes]], timeout: FloatInt | None = None
     ) -> tuple[int, Match[bytes] | None, bytes]:
         """Read until one from a list of a regular expressions matches.
 

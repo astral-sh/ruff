@@ -50,10 +50,10 @@ use crate::types::function::FunctionLiteral;
 use crate::types::set_theoretic::expand_intersection_typevars_and_newtypes;
 use crate::types::visitor::any_over_type;
 use crate::types::{
-    BytesLiteralType, ClassLiteral, ClassType, EnumLiteralType, IntersectionType,
+    BytesLiteralType, ClassBase, ClassLiteral, ClassType, EnumLiteralType, IntersectionType,
     KnownBoundMethodType, KnownClass, KnownInstanceType, LiteralValueType, LiteralValueTypeKind,
-    NegativeIntersectionElements, StringLiteralType, SubclassOfInner, SubclassOfType, Type,
-    TypePair, TypeVarBoundOrConstraints, UnionType,
+    NegativeIntersectionElements, StaticClassLiteral, StringLiteralType, SubclassOfInner,
+    SubclassOfType, Type, TypePair, TypeVarBoundOrConstraints, UnionType,
 };
 use crate::{Db, FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
 use itertools::Itertools;
@@ -731,11 +731,12 @@ enum UnionChecks<'db> {
     Members(MemberChecks<'db>),
 }
 
-/// Within each variant, two distinct keys prove that neither member can
-/// simplify the other. Members with the same key still need the usual checks.
+/// Index keys for a prefix of a wide union. A class object can match both
+/// its own key and instance keys from its metaclass's MRO.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum MemberKey<'db> {
-    Class(Type<'db>),
+    Class(ClassLiteral<'db>),
+    Instance(StaticClassLiteral<'db>),
     Module(Type<'db>),
     TypedDict(Type<'db>),
     Method(FunctionLiteral<'db>),
@@ -745,24 +746,73 @@ impl<'db> MemberKey<'db> {
     /// Return the identity used by the pairwise checks below.
     fn of(db: &'db dyn Db, ty: Type<'db>) -> Option<Self> {
         match ty {
-            Type::ClassLiteral(_) => Some(Self::Class(ty)),
+            Type::ClassLiteral(class) => Some(Self::Class(class)),
             Type::ModuleLiteral(_) => Some(Self::Module(ty)),
             Type::TypedDict(_) => Some(Self::TypedDict(ty)),
             Type::BoundMethod(method) => Some(Self::Method(method.function(db)?.literal(db))),
             _ => None,
         }
     }
+
+    /// Only index members for which the incoming key can rule out a comparison.
+    fn prefix_key(self, db: &'db dyn Db, existing: Type<'db>) -> Option<Self> {
+        if let (Self::Class(_), Type::NominalInstance(instance)) = (self, existing) {
+            return instance.class_for_redundancy(db).map(Self::Instance);
+        }
+        Self::of(db, existing)
+            .filter(|key| std::mem::discriminant(key) == std::mem::discriminant(&self))
+    }
 }
 
-/// For a prefix of members that use the same kind of key, remember the first
-/// position of each key. We can skip everything before a matching key. If the
-/// key is absent, we can skip the entire prefix. Appends leave the index valid,
-/// but moving or replacing a member invalidates it.
+/// Remember the first position of each key. We can skip everything before the
+/// earliest matching key. Appends leave the index valid, but moving or replacing
+/// a member invalidates it.
 #[derive(Clone)]
 struct MemberChecks<'db> {
     family: std::mem::Discriminant<MemberKey<'db>>,
     first: FxHashMap<MemberKey<'db>, usize>,
     checked: usize,
+    first_instance: Option<usize>,
+}
+
+impl<'db> MemberChecks<'db> {
+    /// A class object can be covered by an ordinary instance type only if its
+    /// metaclass is that class or a subclass of it. An ordinary instance type
+    /// cannot be a subtype of a class literal, and adding one class object
+    /// cannot extend a proper nominal type to cover all of `object`.
+    ///
+    /// Specialization preserves ancestor identities. Use the unspecialized
+    /// MRO to find candidates, leaving type arguments to the ordered scan.
+    fn first_instance_match(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        class: ClassLiteral<'db>,
+    ) -> Option<usize> {
+        let metaclass = class
+            .metaclass_instance_type(db, env)
+            .as_nominal_instance()?
+            .class_for_redundancy(db)?;
+        let lookup = |class| {
+            self.first
+                .get(&MemberKey::Instance(class))
+                .copied()
+                .unwrap_or(self.checked)
+        };
+        let mut first = lookup(metaclass);
+        for base in metaclass.try_mro_ancestors(db, None).ok()? {
+            match base {
+                ClassBase::Class(base) => {
+                    if let Some(class) = base.static_class_literal(db) {
+                        first = first.min(lookup(class));
+                    }
+                }
+                ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => return None,
+                ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => {}
+            }
+        }
+        Some(first)
+    }
 }
 
 #[derive(Clone)]
@@ -1414,14 +1464,14 @@ impl<'db> UnionBuilder<'db> {
             let UnionElement::Type(first) = self.elements[0] else {
                 return 0;
             };
-            if !MemberKey::of(self.db, first).is_some_and(|k| std::mem::discriminant(&k) == family)
-            {
+            if key.prefix_key(self.db, first).is_none() {
                 return 0;
             }
             self.checks = Some(Box::new(UnionChecks::Members(MemberChecks {
                 family,
                 first: FxHashMap::default(),
                 checked: 0,
+                first_instance: None,
             })));
         }
         let Some(UnionChecks::Members(checks)) = self.checks.as_deref_mut() else {
@@ -1431,16 +1481,32 @@ impl<'db> UnionBuilder<'db> {
             return 0;
         }
         while let Some(UnionElement::Type(existing)) = self.elements.get(checks.checked) {
-            let Some(existing) = MemberKey::of(self.db, *existing) else {
+            let Some(existing) = key.prefix_key(self.db, *existing) else {
                 break;
             };
-            if std::mem::discriminant(&existing) != family {
-                break;
+            if matches!(existing, MemberKey::Instance(_)) {
+                // During cycle recovery, avoid querying the incoming class's metaclass.
+                if self.cycle_recovery {
+                    break;
+                }
+                checks.first_instance.get_or_insert(checks.checked);
             }
             checks.first.entry(existing).or_insert(checks.checked);
             checks.checked += 1;
         }
-        checks.first.get(&key).copied().unwrap_or(checks.checked)
+        let first = checks.first.get(&key).copied().unwrap_or(checks.checked);
+        if let Some(first_instance) = checks.first_instance
+            && first_instance < first
+            && let MemberKey::Class(class) = key
+        {
+            // With an incomplete metaclass MRO, resume at the first instance.
+            return first.min(
+                checks
+                    .first_instance_match(self.db, &self.env, class)
+                    .unwrap_or(first_instance),
+            );
+        }
+        first
     }
 
     fn push_type(&mut self, ty: Type<'db>, seen_aliases: &mut Vec<Type<'db>>) {

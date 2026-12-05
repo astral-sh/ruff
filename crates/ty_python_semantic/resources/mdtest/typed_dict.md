@@ -4262,6 +4262,111 @@ bad_child1 = Child(c=[1])
 bad_child2 = Child(b="test")
 ```
 
+## Subclassing an imported recursive `TypedDict`
+
+Checking a subclass can be the first time ty needs the fields of its base. Here, resolving
+`Node.parent` leads back to `Node` itself. We should still diagnose the incompatible override.
+
+```toml
+[environment]
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+from typing_extensions import ReadOnly, TypedDict
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    parent: Node | None
+
+class Linked(Base):
+    next: Linked | None
+
+class Node(Linked): ...
+```
+
+`app.py`:
+
+```py
+from model import Node
+
+class Leaf(Node):
+    parent: str  # error: [invalid-typed-dict-field] "Inherited mutable field type `Node | None` is incompatible with `str`"
+```
+
+## Imported fields that refer back to sibling subclasses
+
+To check `Child`, ty needs the fields of `Node`. Resolving their annotations leads back to `Child`
+and `Sibling`. We should still infer both alternatives for the inherited `extra` field.
+
+```toml
+[environment]
+python-version = "3.12"
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Self
+from typing_extensions import ReadOnly, TypedDict
+
+if TYPE_CHECKING:
+    from child import Child, Sibling
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    value: Self | Sibling
+
+class Linked(Base):
+    target: Sibling | None
+
+class Node(Linked):
+    tag: Sibling | Self
+    extra: Child | Sibling
+```
+
+`child.py`:
+
+```py
+from model import Node
+
+class Child(Node): ...
+class Sibling(Node): ...
+
+def check(child: Child):
+    reveal_type(child["extra"])  # revealed: Child | Sibling
+```
+
+## Calling `get` on a recursive `TypedDict`
+
+To infer the return type of `Left.get`, ty collects the inherited fields of `Left`. Resolving
+`Base.value` can lead back to those fields through `Child`.
+
+```py
+from __future__ import annotations
+from typing_extensions import ReadOnly, TypedDict
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    value: Child | None
+
+class Left(Base):
+    left: Left | None
+
+class Right(Base):
+    right: int | Child
+
+class Child(Left, Right): ...
+
+def make_left() -> Left:
+    return {"value": None, "left": None}
+
+reveal_type(make_left().get("value"))  # revealed: Child | None
+```
+
 ## Incompatible field overrides
 
 Overriding an inherited `TypedDict` field must preserve the compatibility rules from the typing

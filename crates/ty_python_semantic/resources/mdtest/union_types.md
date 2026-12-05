@@ -319,6 +319,56 @@ def _(x: type[C] | Literal[1, 2], y: type[C] | Literal[b"a", b"b"]):
     reveal_type(y)  # revealed: Literal[b"a", b"b"]
 ```
 
+## Class objects in unions of instances
+
+A class object can be covered by its metaclass or one of the metaclass's bases. An instance of `C`
+and the class object `C` remain distinct, even when the class object appears twice.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+class Meta(type): ...
+class DerivedMeta(Meta): ...
+class A(metaclass=Meta): ...
+class B(metaclass=DerivedMeta): ...
+class C: ...
+
+def _(value: str | bytes | int | range | bytearray | Exception | C | Meta):
+    reveal_type([value, C, A, B, C])  # revealed: list[str | bytes | int | range | bytearray | Exception | C | Meta | <class 'C'>]
+```
+
+When a metaclass has a generic base, its specialization matters.
+
+```py
+class Tag[T]:
+    value: T
+
+class StringMeta(type, Tag[str]): ...
+class IntMeta(type, Tag[int]): ...
+class X(metaclass=StringMeta): ...
+class Y(metaclass=IntMeta): ...
+
+def _(value: str | bytes | int | range | bytearray | Exception | C | Tag[str]):
+    reveal_type([value, X, Y])  # revealed: list[str | bytes | int | range | bytearray | Exception | C | Tag[str] | <class 'Y'>]
+```
+
+A metaclass that never returns contributes no class object.
+
+```py
+from typing import Never
+
+def fail(*args: object) -> Never:
+    raise ValueError
+
+class Missing(metaclass=fail): ...
+
+def _(value: str | bytes | int | range | bytearray | Exception | C | Meta):
+    reveal_type([value, Missing])  # revealed: list[str | bytes | int | range | bytearray | Exception | C | Meta]
+```
+
 ## A specialized sequence can distinguish literals of the same kind
 
 The sequence covers only strings made up entirely of `"a"`.

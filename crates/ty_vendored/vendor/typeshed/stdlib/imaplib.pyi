@@ -13,7 +13,7 @@ Public functions:       Internaldate2tuple
 import subprocess
 import sys
 import time
-from _typeshed import ReadableBuffer, SizedBuffer, StrOrBytesPath, Unused
+from _typeshed import FloatInt, ReadableBuffer, SizedBuffer, StrOrBytesPath, Unused
 from builtins import list as _list  # conflicts with a method named "list"
 from collections.abc import Callable, Generator
 from datetime import datetime
@@ -100,8 +100,8 @@ class IMAP4:
     welcome: bytes
     capabilities: tuple[str, ...]
     PROTOCOL_VERSION: str
-    def __init__(self, host: str = "", port: int = 143, timeout: float | None = None) -> None: ...
-    def open(self, host: str = "", port: int = 143, timeout: float | None = None) -> None:
+    def __init__(self, host: str = "", port: int = 143, timeout: FloatInt | None = None) -> None: ...
+    def open(self, host: str = "", port: int = 143, timeout: FloatInt | None = None) -> None:
         """Setup connection to remote server on "host:port"
             (default: localhost:standard IMAP4 port).
         This connection will be used by the routines:
@@ -281,7 +281,7 @@ class IMAP4:
         """
 
     if sys.version_info >= (3, 14):
-        def idle(self, duration: float | None = None) -> Idler:
+        def idle(self, duration: FloatInt | None = None) -> Idler:
             """Return an iterable IDLE context manager producing untagged responses.
             If the argument is not None, limit iteration to 'duration' seconds.
 
@@ -518,12 +518,12 @@ if sys.version_info >= (3, 14):
         Note: The name and structure of this class are subject to change.
         """
 
-        def __init__(self, imap: IMAP4, duration: float | None = None) -> None: ...
+        def __init__(self, imap: IMAP4, duration: FloatInt | None = None) -> None: ...
         def __enter__(self) -> Self: ...
         def __exit__(self, exc_type: object, exc_val: Unused, exc_tb: Unused) -> Literal[False]: ...
         def __iter__(self) -> Self: ...
         def __next__(self) -> tuple[str, float | None]: ...
-        def burst(self, interval: float = 0.1) -> Generator[tuple[str, float | None]]:
+        def burst(self, interval: FloatInt = 0.1) -> Generator[tuple[str, float | None]]:
             """Yield a burst of responses no more than 'interval' seconds apart.
 
             with M.idle() as idler:
@@ -552,7 +552,7 @@ class IMAP4_SSL(IMAP4):
 
     if sys.version_info >= (3, 12):
         def __init__(
-            self, host: str = "", port: int = 993, *, ssl_context: SSLContext | None = None, timeout: float | None = None
+            self, host: str = "", port: int = 993, *, ssl_context: SSLContext | None = None, timeout: FloatInt | None = None
         ) -> None: ...
     else:
         @overload
@@ -563,7 +563,7 @@ class IMAP4_SSL(IMAP4):
             keyfile: None = None,
             certfile: None = None,
             ssl_context: SSLContext | None = None,
-            timeout: float | None = None,
+            timeout: FloatInt | None = None,
         ) -> None: ...
         @overload
         @deprecated(
@@ -577,7 +577,7 @@ class IMAP4_SSL(IMAP4):
             keyfile: StrOrBytesPath | None = None,
             certfile: StrOrBytesPath | None = None,
             ssl_context: None = None,
-            timeout: float | None = None,
+            timeout: FloatInt | None = None,
         ) -> None: ...
 
         keyfile: StrOrBytesPath | None
@@ -590,7 +590,7 @@ class IMAP4_SSL(IMAP4):
     else:
         file: IO[Any]
 
-    def open(self, host: str = "", port: int | None = 993, timeout: float | None = None) -> None:
+    def open(self, host: str = "", port: int | None = 993, timeout: FloatInt | None = None) -> None:
         """Setup connection to remote server on "host:port".
             (default: localhost:standard IMAP4 SSL port).
         This connection will be used by the routines:
@@ -620,7 +620,7 @@ class IMAP4_stream(IMAP4):
     process: subprocess.Popen[bytes]
     writefile: IO[Any]
     readfile: IO[Any]
-    def open(self, host: str | None = None, port: int | None = None, timeout: float | None = None) -> None:
+    def open(self, host: str | None = None, port: int | None = None, timeout: FloatInt | None = None) -> None:
         """Setup a stream connection.
         This connection will be used by the routines:
             read, readline, send, shutdown.
@@ -650,7 +650,7 @@ def Int2AP(num: SupportsAbs[SupportsInt]) -> bytes:
 def ParseFlags(resp: ReadableBuffer) -> tuple[bytes, ...]:
     """Convert IMAP4 flags response to python tuple."""
 
-_TimeLike: TypeAlias = float | time.struct_time | time._TimeTuple | datetime | str
+_TimeLike: TypeAlias = FloatInt | time.struct_time | time._TimeTuple | datetime | str
 
 def Time2Internaldate(date_time: _TimeLike) -> str:
     """Convert date_time to IMAP4 INTERNALDATE representation.

@@ -932,6 +932,20 @@ where
         reuse_cached: impl FnOnce(&R) -> bool,
         compute: impl FnOnce() -> R,
     ) -> Result<R, T> {
+        self.try_visit_fallible(db, item, reuse_cached, || Ok(compute()), Err)
+    }
+
+    /// Like [`Self::try_visit`], but the computation may stop without producing
+    /// a value. Always release the recursion guard and only cache complete results.
+    #[inline]
+    pub(super) fn try_visit_fallible<E>(
+        &self,
+        db: &'db dyn Db,
+        item: T,
+        reuse_cached: impl FnOnce(&R) -> bool,
+        compute: impl FnOnce() -> Result<R, E>,
+        on_cycle: impl FnOnce(T) -> Result<R, E>,
+    ) -> Result<R, E> {
         let cached_result = self.completed(&item);
         let was_cached = cached_result.is_some();
         if let Some(result) = cached_result
@@ -942,16 +956,14 @@ where
 
         match self.begin_active_visit(db, item) {
             CycleDetectorVisit::Ready(result) => Ok(result),
-            CycleDetectorVisit::Cycle(item) => Err(item),
-            CycleDetectorVisit::Pending(item) => {
-                let result = compute();
-                if was_cached {
+            CycleDetectorVisit::Cycle(item) => on_cycle(item),
+            CycleDetectorVisit::Pending(item) => match compute() {
+                Ok(result) if !was_cached => Ok(self.finish_visit(item, result)),
+                result => {
                     self.finish_active_visit(&item);
-                    Ok(result)
-                } else {
-                    Ok(self.finish_visit(item, result))
+                    result
                 }
-            }
+            },
         }
     }
 

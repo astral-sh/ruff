@@ -1916,6 +1916,30 @@ fn benchmark_dict_literal_union_context(criterion: &mut Criterion) {
     );
 }
 
+/// Measure the cost of validating many subclasses of a wide `TypedDict`.
+fn benchmark_typed_dict_shared_base(criterion: &mut Criterion) {
+    const SUBCLASSES: usize = 200;
+
+    let mut code = String::from("from typing import TypedDict\n\nclass Base(TypedDict):\n");
+    for i in 0..200 {
+        writeln!(code, "    field_{i}: int").unwrap();
+    }
+    for i in 0..SUBCLASSES {
+        writeln!(code, "\nclass Child{i}(Base):\n    extra_{i}: str").unwrap();
+    }
+    benchmark_micro_case(criterion, "ty_micro[typed_dict_shared_base]", &code);
+
+    // Synthesizing `get` also needs the fields in declaration order.
+    for i in 0..SUBCLASSES {
+        writeln!(
+            code,
+            "\ndef read_{i}(row: Child{i}) -> int:\n    return row.get('field_0')"
+        )
+        .unwrap();
+    }
+    benchmark_micro_case(criterion, "ty_micro[typed_dict_shared_base_get]", &code);
+}
+
 fn benchmark_typed_dict_union_assignability(criterion: &mut Criterion) {
     let variants = |name: &str, count| {
         (0..count)
@@ -2054,6 +2078,20 @@ fn benchmark_union_construction(criterion: &mut Criterion) {
     )
     .ok();
     benchmark_micro_case(criterion, "ty_micro[inherited_method_union_256]", &methods);
+
+    // A registry can mix a union of model instances with the model classes themselves.
+    // Each class object has the same metaclass, unrelated to every instance in the union.
+    let mut mixed = String::from("from typing import Union\n");
+    for index in 0..NUM_CLASSES {
+        writeln!(mixed, "class C{index}: ...").ok();
+    }
+    let classes = (0..NUM_CLASSES).map(|index| format!("C{index}")).join(", ");
+    writeln!(
+        mixed,
+        "def collect(value: Union[{classes}]):\n    return [value, {classes}]"
+    )
+    .ok();
+    benchmark_micro_case(criterion, "ty_micro[class_and_instance_union_256]", &mixed);
 
     // Each assignment extends a previously inferred union by one literal. The final union is unused,
     // but rescanning the growing prefix at each assignment would still make construction quadratic.
@@ -3901,6 +3939,7 @@ criterion_group!(
     benchmark_vararg_parameter_type_accumulation,
     benchmark_typed_dict_get_large_literal_union,
     benchmark_dict_literal_union_context,
+    benchmark_typed_dict_shared_base,
     benchmark_typed_dict_union_assignability,
     benchmark_very_large_tuple,
     benchmark_nested_tuple_comparison,

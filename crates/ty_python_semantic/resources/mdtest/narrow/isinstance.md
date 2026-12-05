@@ -280,7 +280,7 @@ def _(x: int | str | bytes | memoryview | range):
     if isinstance(x, int | str):
         reveal_type(x)  # revealed: int | str
     elif isinstance(x, bytes | memoryview):
-        reveal_type(x)  # revealed: bytes | memoryview[int]
+        reveal_type(x)  # revealed: bytes | memoryview[Any]
     else:
         reveal_type(x)  # revealed: range
 ```
@@ -455,7 +455,7 @@ def _(x: int | str | bytes | memoryview | range):
     if isinstance(x, IntOrStr):
         reveal_type(x)  # revealed: int | str
     elif isinstance(x, Union[bytes, memoryview]):
-        reveal_type(x)  # revealed: bytes | memoryview[int]
+        reveal_type(x)  # revealed: bytes | memoryview[Any]
     else:
         reveal_type(x)  # revealed: range
 

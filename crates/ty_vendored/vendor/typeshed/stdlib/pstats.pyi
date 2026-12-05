@@ -1,7 +1,7 @@
 """Class for printing reports on profiled python code."""
 
 import sys
-from _typeshed import StrOrBytesPath
+from _typeshed import FloatInt, StrOrBytesPath
 from collections.abc import Iterable
 from cProfile import Profile as _cProfile
 from dataclasses import dataclass
@@ -51,10 +51,10 @@ class FunctionProfile:
     """FunctionProfile(ncalls: str, tottime: float, percall_tottime: float, cumtime: float, percall_cumtime: float, file_name: str, line_number: int)"""
 
     ncalls: str
-    tottime: float
-    percall_tottime: float
-    cumtime: float
-    percall_cumtime: float
+    tottime: FloatInt
+    percall_tottime: FloatInt
+    cumtime: FloatInt
+    percall_cumtime: FloatInt
     file_name: str
     line_number: int
 
@@ -62,7 +62,7 @@ class FunctionProfile:
 class StatsProfile:
     """Class for keeping track of an item in inventory."""
 
-    total_tt: float
+    total_tt: FloatInt
     func_profiles: dict[str, FunctionProfile]
 
 _SortArgDict: TypeAlias = dict[str, tuple[tuple[tuple[int, int], ...], str]]

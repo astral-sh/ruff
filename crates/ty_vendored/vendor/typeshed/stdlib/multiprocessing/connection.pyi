@@ -1,6 +1,6 @@
 import socket
 import sys
-from _typeshed import Incomplete, ReadableBuffer
+from _typeshed import FloatInt, Incomplete, ReadableBuffer
 from collections.abc import Iterable
 from types import TracebackType
 from typing import Any, Generic, SupportsIndex, TypeAlias, TypeVar
@@ -56,7 +56,7 @@ class _ConnectionBase(Generic[_SendT_contra, _RecvT_co]):
     def recv(self) -> _RecvT_co:
         """Receive a (picklable) object"""
 
-    def poll(self, timeout: float | None = 0.0) -> bool:
+    def poll(self, timeout: FloatInt | None = 0.0) -> bool:
         """Whether there is any input available to be read"""
 
     def __enter__(self) -> Self: ...
@@ -131,7 +131,7 @@ else:
 
 def answer_challenge(connection: _ConnectionBase[Any, Any], authkey: bytes) -> None: ...
 def wait(
-    object_list: Iterable[_ConnectionBase[_SendT_contra, _RecvT_co] | socket.socket | int], timeout: float | None = None
+    object_list: Iterable[_ConnectionBase[_SendT_contra, _RecvT_co] | socket.socket | int], timeout: FloatInt | None = None
 ) -> list[_ConnectionBase[_SendT_contra, _RecvT_co] | socket.socket | int]:
     """
     Wait till an object in object_list is ready/readable.
