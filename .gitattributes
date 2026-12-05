@@ -47,3 +47,7 @@ crates/ruff_linter/resources/mdtest/pycodestyle/mixed-spaces-and-tabs.md whitesp
 
 # W291 asserts trailing source and diagnostic whitespace.
 crates/ruff_linter/resources/mdtest/pycodestyle/trailing-whitespace.md whitespace=-blank-at-eol
+
+# W293 asserts blank-line spaces in embedded strings and retained continuation fixes.
+crates/ruff_linter/resources/mdtest/pycodestyle/blank-line-with-whitespace.md whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/pycodestyle/snapshots/ruff_linter__rules__pycodestyle__tests__blank-line-with-whitespace_W293.py.snap whitespace=-blank-at-eol
