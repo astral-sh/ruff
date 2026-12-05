@@ -27,6 +27,7 @@ use crate::types::constraints::{
     ConstructionBudget, IteratorConstraintsExtension,
 };
 use crate::types::cyclic::ActiveRecursionDetector;
+use crate::types::dedicated::pytest;
 use crate::types::generics::{
     AliasPolicy, ApplySpecialization, GenericContext, Specialization, SpecializationBuilder,
     TypeVarInference, walk_generic_context,
@@ -1073,13 +1074,21 @@ impl<'db> Signature<'db> {
                 types.type_expression_flags(expression),
             ),
         };
-        let parameters = Parameters::from_parameters(
+        let mut parameters = Parameters::from_parameters(
             db,
             index,
             function_node.parameters.as_ref(),
             has_implicitly_positional_first_parameter,
             &annotation,
         );
+        if function_node.name.as_str() == "join"
+            && let Some((index, args)) = parameters.variadic()
+            && let Some(ty) =
+                pytest::local_path_join_args_type(db, definition, args.annotated_type())
+        {
+            Arc::make_mut(&mut parameters.data).value[index].annotated_type = ty;
+        }
+
         let return_ty = function_node
             .returns
             .as_deref()
