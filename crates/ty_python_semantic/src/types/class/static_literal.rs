@@ -34,9 +34,8 @@ use crate::{
         callable::CallableTypeKind,
         class::{
             ClassInstanceFlags, ClassMemberResult, ClassMetaclass, CodeGeneratorKind, DisjointBase,
-            DynamicTypedDictLiteral, Field, FieldKind, InstanceMemberResult, MetaclassError,
-            MetaclassErrorKind, MethodDecorator, MroLookup, NamedTupleField,
-            synthesize_namedtuple_class_member,
+            Field, FieldKind, InstanceMemberResult, MetaclassError, MetaclassErrorKind,
+            MethodDecorator, MroLookup, NamedTupleField, synthesize_namedtuple_class_member,
             typed_dict::{TypedDictFields, synthesize_typed_dict_method, typed_dict_class_member},
         },
         context::InferContext,
@@ -117,7 +116,7 @@ pub struct StaticClassLiteral<'db> {
 // The Salsa heap is tracked separately.
 impl get_size2::GetSize for StaticClassLiteral<'_> {}
 
-/// The result of [`StaticClassLiteral::inherited_frozen_dataclass_dispatch`].
+/// The result of [`ClassType::inherited_frozen_dataclass_dispatch`].
 ///
 /// See that method for details on how generated frozen-dataclass methods handle fields and
 /// non-fields on subclass instances.
@@ -215,6 +214,80 @@ struct ClassNamespace<'db> {
     sources: ClassMemberSources<'db>,
     generator: Option<CodeGeneratorKind<'db>>,
     may_have_slot_descriptors: bool,
+}
+
+impl<'db> ClassType<'db> {
+    /// Returns the fields of a statement-defined class, including inherited fields, with
+    /// this class's specialization applied. Returns `None` for dynamically created classes.
+    pub(in crate::types) fn fields(
+        self,
+        db: &'db dyn Db,
+        field_policy: CodeGeneratorKind<'db>,
+    ) -> Option<&'db FxIndexMap<Name, Field<'db>>> {
+        let (class, specialization) = self.static_class_literal_and_specialization(db)?;
+        Some(class.fields(db, specialization, field_policy))
+    }
+
+    /// Returns the nearest `@dataclass_transform` parameters for this class or its MRO.
+    ///
+    /// This is used for metaclass-based transforms because `__dataclass_transform__` is inherited,
+    /// so a metaclass subclass should preserve the transform metadata of its decorated base class
+    /// unless it provides its own.
+    fn inherited_dataclass_transformer_params(
+        self,
+        db: &'db dyn Db,
+    ) -> Option<DataclassTransformerParams<'db>> {
+        self.static_class_literal(db)?
+            .dataclass_transformer_params(db)
+            .or_else(|| {
+                self.iter_mro(db)
+                    .skip(1)
+                    .filter_map(ClassBase::into_class)
+                    .filter_map(|base| base.static_class_literal(db))
+                    .find_map(|base| base.dataclass_transformer_params(db))
+            })
+    }
+
+    /// Determines how an inherited generated frozen-dataclass `method` handles `name`.
+    ///
+    /// CPython's generated `__setattr__` and `__delattr__` reject every mutation when called on an
+    /// instance of the exact frozen class. On an ordinary subclass instance, they reject only
+    /// dataclass fields and delegate other names with `super(frozen_class, instance)`.
+    ///
+    /// If multiple frozen dataclasses are reachable before an explicit implementation of
+    /// `method`, a non-field delegates past each generated method.
+    /// [`FrozenDataclassDispatch::Delegate`] stores the last frozen base so the caller can perform
+    /// the equivalent lookup once, after all of them.
+    pub(in crate::types) fn inherited_frozen_dataclass_dispatch(
+        self,
+        db: &'db dyn Db,
+        method: &str,
+        name: &str,
+    ) -> Option<FrozenDataclassDispatch<'db>> {
+        let (class, specialization) = self.static_class_literal_and_specialization(db)?;
+        if CodeGeneratorKind::from_static_class(db, class).is_some()
+            || class_member(db, class.body_scope(db), method)
+                .ignore_possibly_undefined()
+                .is_some()
+        {
+            return None;
+        }
+
+        let frozen_base_fields =
+            class.inherited_non_slotted_frozen_dataclass_fields(db, specialization, method)?;
+
+        if frozen_base_fields
+            .names
+            .iter()
+            .any(|field| field.as_str() == name)
+        {
+            Some(FrozenDataclassDispatch::FrozenField)
+        } else {
+            Some(FrozenDataclassDispatch::Delegate(
+                frozen_base_fields.last_frozen_base,
+            ))
+        }
+    }
 }
 
 #[salsa::tracked]
@@ -1270,27 +1343,6 @@ impl<'db> StaticClassLiteral<'db> {
             || transformer_params.is_some_and(|params| params.flags(db).contains(param))
     }
 
-    /// Returns the nearest `@dataclass_transform` parameters for this class or its MRO.
-    ///
-    /// This is used for metaclass-based transforms because `__dataclass_transform__` is inherited,
-    /// so a metaclass subclass should preserve the transform metadata of its decorated base class
-    /// unless it provides its own.
-    fn inherited_dataclass_transformer_params(
-        self,
-        db: &'db dyn Db,
-        specialization: Option<Specialization<'db>>,
-    ) -> Option<DataclassTransformerParams<'db>> {
-        self.dataclass_transformer_params(db).or_else(|| {
-            self.iter_mro(db, specialization).skip(1).find_map(|base| {
-                base.into_class().and_then(|class| {
-                    class
-                        .static_class_literal(db)
-                        .and_then(|lit| lit.dataclass_transformer_params(db))
-                })
-            })
-        })
-    }
-
     /// Return the explicit `metaclass` of this class, if one is defined.
     ///
     /// ## Note
@@ -1488,10 +1540,7 @@ impl<'db> StaticClassLiteral<'db> {
 
             let transform_info = candidate
                 .metaclass
-                .static_class_literal_and_specialization(db)
-                .and_then(|(metaclass_literal, specialization)| {
-                    metaclass_literal.inherited_dataclass_transformer_params(db, specialization)
-                })
+                .inherited_dataclass_transformer_params(db)
                 .map(|params| MetaclassTransformInfo {
                     params,
                     from_explicit_metaclass: candidate.base.is_none(),
@@ -2596,47 +2645,6 @@ impl<'db> StaticClassLiteral<'db> {
         )))
     }
 
-    /// Determines how an inherited generated frozen-dataclass `method` handles `name`.
-    ///
-    /// CPython's generated `__setattr__` and `__delattr__` reject every mutation when called on an
-    /// instance of the exact frozen class. On an ordinary subclass instance, they reject only
-    /// dataclass fields and delegate other names with `super(frozen_class, instance)`.
-    ///
-    /// If multiple frozen dataclasses are reachable before an explicit implementation of
-    /// `method`, a non-field delegates past each generated method.
-    /// [`FrozenDataclassDispatch::Delegate`] stores the last frozen base so the caller can perform
-    /// the equivalent lookup once, after all of them.
-    pub(crate) fn inherited_frozen_dataclass_dispatch(
-        self,
-        db: &'db dyn Db,
-        specialization: Option<Specialization<'db>>,
-        method: &str,
-        name: &str,
-    ) -> Option<FrozenDataclassDispatch<'db>> {
-        if CodeGeneratorKind::from_static_class(db, self).is_some()
-            || class_member(db, self.body_scope(db), method)
-                .ignore_possibly_undefined()
-                .is_some()
-        {
-            return None;
-        }
-
-        let frozen_base_fields =
-            self.inherited_non_slotted_frozen_dataclass_fields(db, specialization, method)?;
-
-        if frozen_base_fields
-            .names
-            .iter()
-            .any(|field| field.as_str() == name)
-        {
-            Some(FrozenDataclassDispatch::FrozenField)
-        } else {
-            Some(FrozenDataclassDispatch::Delegate(
-                frozen_base_fields.last_frozen_base,
-            ))
-        }
-    }
-
     /// A class's type arguments do not affect whether any base is frozen. Share this
     /// check across attribute writes and specializations before looking for overrides
     /// and collecting fields. Incomplete MROs use the full lookup.
@@ -2672,9 +2680,7 @@ impl<'db> StaticClassLiteral<'db> {
             let Some(base_class_type) = base.into_class() else {
                 break;
             };
-            let Some((base_class, base_specialization)) =
-                base_class_type.static_class_literal_and_specialization(db)
-            else {
+            let Some(base_class) = base_class_type.static_class_literal(db) else {
                 break;
             };
 
@@ -2710,8 +2716,8 @@ impl<'db> StaticClassLiteral<'db> {
                 }
 
                 names.extend(
-                    base_class
-                        .fields(db, base_specialization, field_policy)
+                    base_class_type
+                        .fields(db, field_policy)?
                         .iter()
                         .filter(|(_, field)| {
                             !matches!(
@@ -2787,11 +2793,6 @@ impl<'db> StaticClassLiteral<'db> {
         specialization: Option<Specialization<'db>>,
         field_policy: CodeGeneratorKind<'db>,
     ) -> FxIndexMap<Name, Field<'db>> {
-        enum FieldSource<'db> {
-            Static(StaticClassLiteral<'db>, Option<Specialization<'db>>),
-            DynamicTypedDict(DynamicTypedDictLiteral<'db>),
-        }
-
         debug_assert_ne!(
             field_policy,
             CodeGeneratorKind::NamedTuple,
@@ -2799,35 +2800,20 @@ impl<'db> StaticClassLiteral<'db> {
         );
 
         let mut class_variables = FxIndexSet::default();
-        let mut map: FxIndexMap<_, _> = self
+        let mut map = FxIndexMap::default();
+        for class in self
             .iter_mro(db, specialization)
             .rev()
-            .filter_map(|superclass| {
-                let class = superclass.into_class()?;
-
-                if let Some((class_literal, specialization)) =
-                    class.static_class_literal_and_specialization(db)
+            .filter_map(ClassBase::into_class)
+        {
+            let fields = match class.class_literal_and_specialization(db) {
+                // Pydantic collects annotated attributes from every class in the model's MRO,
+                // including ordinary classes that are not themselves Pydantic models.
+                (ClassLiteral::Static(literal), specialization)
+                    if field_policy.is_pydantic() || field_policy.matches(db, literal.into()) =>
                 {
-                    // Pydantic collects annotated attributes from every class in the model's MRO,
-                    // including ordinary classes that are not themselves Pydantic models.
-                    if field_policy.is_pydantic() || field_policy.matches(db, class_literal.into())
-                    {
-                        return Some(FieldSource::Static(class_literal, specialization));
-                    }
-                }
-
-                if field_policy == CodeGeneratorKind::TypedDict
-                    && let ClassLiteral::DynamicTypedDict(typeddict) = class.class_literal(db)
-                {
-                    return Some(FieldSource::DynamicTypedDict(typeddict));
-                }
-
-                None
-            })
-            .flat_map(|source| match source {
-                FieldSource::Static(class, specialization) => {
                     let own_fields =
-                        class.own_fields_with_class_variables(db, specialization, field_policy);
+                        literal.own_fields_with_class_variables(db, specialization, field_policy);
 
                     if field_policy.is_dataclass_like() || field_policy.is_pydantic() {
                         class_variables.extend(own_fields.class_variables.iter().cloned());
@@ -2843,7 +2829,9 @@ impl<'db> StaticClassLiteral<'db> {
                             .map(|(name, field)| (name.clone(), field.clone())),
                     )
                 }
-                FieldSource::DynamicTypedDict(typeddict) => {
+                (ClassLiteral::DynamicTypedDict(typeddict), _)
+                    if field_policy == CodeGeneratorKind::TypedDict =>
+                {
                     Either::Right(typeddict.items(db).iter().map(|(name, td_field)| {
                         (
                             name.clone(),
@@ -2858,12 +2846,12 @@ impl<'db> StaticClassLiteral<'db> {
                         )
                     }))
                 }
-            })
+                _ => continue,
+            };
             // KW_ONLY sentinels are markers, not real fields. Exclude them so
             // they cannot shadow an inherited field with the same name.
-            .filter(|(_, field)| !field.is_kw_only_sentinel(db))
-            // We collect into a FxOrderMap here to deduplicate attributes
-            .collect();
+            map.extend(fields.filter(|(_, field)| !field.is_kw_only_sentinel(db)));
+        }
 
         if field_policy.is_dataclass_like() || field_policy.is_pydantic() {
             // `own_fields` excludes class variables, but their declarations can still mask

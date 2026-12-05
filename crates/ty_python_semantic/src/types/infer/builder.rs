@@ -3407,16 +3407,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     }
                     return false;
                 }
-                let frozen_dataclass_dispatch = object_ty
-                    .nominal_class(db, env)
-                    .and_then(|class| class.static_class_literal_and_specialization(db))
-                    .and_then(|(class, specialization)| {
-                        class.inherited_frozen_dataclass_dispatch(
-                            db,
-                            specialization,
-                            "__delattr__",
-                            attribute,
-                        )
+                let frozen_dataclass_dispatch =
+                    object_ty.nominal_class(db, env).and_then(|class| {
+                        class.inherited_frozen_dataclass_dispatch(db, "__delattr__", attribute)
                     });
 
                 let delattr_receiver = frozen_dataclass_dispatch
