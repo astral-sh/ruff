@@ -843,11 +843,24 @@ pub(crate) mod tests {
         assert_eq!(apply_snapshot_filters(rendered), rendered);
     }
 
+    fn assert_normalized_windows_snapshot_paths(rendered: &str, expected: &str) {
+        let rendered = dedent(rendered);
+        let rendered = rendered.trim_matches('\n');
+        let expected = dedent(expected);
+        let expected = expected.trim_matches('\n');
+
+        assert_eq!(normalize_windows_snapshot_paths(rendered), expected);
+        if cfg!(windows) {
+            assert_eq!(apply_snapshot_filters(rendered), expected);
+        } else {
+            assert_eq!(apply_snapshot_filters(rendered), rendered);
+        }
+    }
+
     #[test]
     fn normalizes_paths_without_changing_python_escapes() {
-        for (rendered, expected) in [
-            (
-                r#"
+        assert_normalized_windows_snapshot_paths(
+            r#"
                 error: invalid escape `\x41`
                   --> src\example.py:1:1
                  ::: src\other.py:2:1
@@ -856,7 +869,7 @@ pub(crate) mod tests {
                 1 + value = b"\a"
                 help: See src\other.py
                 "#,
-                r#"
+            r#"
                 error: invalid escape `\x41`
                   --> src/example.py:1:1
                  ::: src/other.py:2:1
@@ -865,43 +878,38 @@ pub(crate) mod tests {
                 1 + value = b"\a"
                 help: See src/other.py
                 "#,
-            ),
-            (
-                r#"
+        );
+    }
+
+    #[test]
+    fn normalizes_paths_in_diagnostic_titles() {
+        assert_normalized_windows_snapshot_paths(
+            r#"
                 error: Widget @ src\pkg.with.dot\widget.py:1:1
                  --> src\main.py:2:1
                 "#,
-                r#"
+            r#"
                 error: Widget @ src/pkg.with.dot/widget.py:1:1
                  --> src/main.py:2:1
                 "#,
-            ),
-            (
-                r#"
+        );
+    }
+
+    #[test]
+    fn normalizes_drive_and_unc_paths() {
+        assert_normalized_windows_snapshot_paths(
+            r#"
                 error: escaped path
                  --> C:\src\example.py:1:1
                  ::: \\server\share\other.py:2:1
                 1 | value = "C:\src\example.py"
                 "#,
-                r#"
+            r#"
                 error: escaped path
                  --> C:/src/example.py:1:1
                  ::: //server/share/other.py:2:1
                 1 | value = "C:\src\example.py"
                 "#,
-            ),
-        ] {
-            let rendered = dedent(rendered);
-            let rendered = rendered.trim_matches('\n');
-            let expected = dedent(expected);
-            let expected = expected.trim_matches('\n');
-
-            assert_eq!(normalize_windows_snapshot_paths(rendered), expected);
-            if cfg!(windows) {
-                assert_eq!(apply_snapshot_filters(rendered), expected);
-            } else {
-                assert_eq!(apply_snapshot_filters(rendered), rendered);
-            }
-        }
+        );
     }
 }
