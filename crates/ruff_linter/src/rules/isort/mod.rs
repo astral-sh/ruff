@@ -326,8 +326,6 @@ mod tests {
     use super::settings::RelativeImportsOrder;
 
     #[test_case(Path::new("add_newline_before_comments.py"))]
-    #[test_case(Path::new("bom_sorted.py"))]
-    #[test_case(Path::new("bom_unsorted.py"))]
     #[test_case(Path::new("combine_as_imports.py"))]
     #[test_case(Path::new("force_sort_within_sections.py"))]
     #[test_case(Path::new("force_to_top.py"))]
@@ -340,8 +338,6 @@ mod tests {
     #[test_case(Path::new("order_by_type_with_custom_classes.py"))]
     #[test_case(Path::new("order_by_type_with_custom_constants.py"))]
     #[test_case(Path::new("order_by_type_with_custom_variables.py"))]
-    #[test_case(Path::new("preserve_tabs.py"))]
-    #[test_case(Path::new("preserve_tabs_2.py"))]
     #[test_case(Path::new("relative_imports_order.py"))]
     #[test_case(Path::new("separate_first_party_imports.py"))]
     #[test_case(Path::new("separate_local_folder_imports.py"))]
@@ -469,7 +465,6 @@ mod tests {
     }
 
     #[test_case(Path::new("line_ending_crlf.py"))]
-    #[test_case(Path::new("line_ending_lf.py"))]
     fn source_code_style(path: &Path) -> Result<()> {
         let snapshot = format!("{}", path.to_string_lossy());
         let diagnostics = test_path(
@@ -978,7 +973,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Path::new("lines_after_imports_nothing_after.py"))]
     #[test_case(Path::new("lines_after_imports.pyi"))]
     #[test_case(Path::new("lines_after_imports_func_after.py"))]
     #[test_case(Path::new("lines_after_imports_class_after.py"))]

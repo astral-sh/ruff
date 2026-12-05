@@ -57,3 +57,9 @@ insert_final_newline = false
 [crates/ruff_linter/resources/mdtest/isort/missing-required-import-whitespace.md]
 generated_code = true
 ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/isort/unsorted-imports-whitespace.md]
+generated_code = true
+ij_formatter_enabled = false
+indent_style = unset
+indent_size = unset
