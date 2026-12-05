@@ -37,3 +37,4 @@ crates/ruff_linter/src/rules/flake8_raise/snapshots/ruff_linter__rules__flake8_r
 crates/ruff_linter/src/rules/flake8_simplify/snapshots/ruff_linter__rules__flake8_simplify__tests__if-else-assignment-to-same-variable_SIM108.py.snap whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/flake8_simplify/snapshots/ruff_linter__rules__flake8_simplify__tests__in-dict-keys_SIM118.py.snap whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/pydocstyle/snapshots/ruff_linter__rules__pydocstyle__tests__docstring-starts-with-lowercase-letter_D403.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/pyflakes/snapshots/ruff_linter__rules__pyflakes__tests__multi_statement_lines.snap whitespace=-blank-at-eol

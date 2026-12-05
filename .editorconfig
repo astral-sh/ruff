@@ -30,3 +30,6 @@ trim_trailing_whitespace = false
 
 [crates/ruff_linter/resources/test/fixtures/pydocstyle/D403.py]
 trim_trailing_whitespace = false
+
+[crates/ruff_linter/resources/test/fixtures/pyflakes/multi_statement_lines.py]
+insert_final_newline = false
