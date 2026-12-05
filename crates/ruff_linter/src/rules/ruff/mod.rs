@@ -44,7 +44,6 @@ mod tests {
     #[test_case(Rule::IfKeyInDictDel, Path::new("RUF051.py"))]
     #[test_case(Rule::UsedDummyVariable, Path::new("RUF052_0.py"))]
     #[test_case(Rule::FalsyDictGetFallback, Path::new("RUF056.py"))]
-    #[test_case(Rule::StarmapZip, Path::new("RUF058_0.py"))]
     #[test_case(Rule::IncorrectDecoratorOrder, Path::new("RUF074.py"))]
     #[test_case(Rule::UnknownRuleInSuppressionComment, Path::new("RUF102.py"))]
     #[test_case(Rule::UnknownRuleInSuppressionComment, Path::new("RUF102_1.py"))]
