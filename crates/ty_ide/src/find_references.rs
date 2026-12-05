@@ -58,7 +58,7 @@ fn explicit_fixture_name_at_offset<'db>(
     offset: TextSize,
 ) -> Option<FixtureReferenceTarget<'db>> {
     let token = module
-        .tokens()
+        .tokens(model.db())
         .at_offset(offset)
         .find(|token| token.kind() == TokenKind::String)?;
     let covering = covering_node(module.syntax().into(), token.range());
@@ -100,7 +100,7 @@ fn explicit_fixture_name_at_offset<'db>(
         }
     };
     let definition = ty_python_core::semantic_index(model.db(), model.program_file())
-        .expect_single_definition(function);
+        .expect_single_definition(model.db(), function);
     let exposures = fixture_exposures_for_definition(model.db(), definition);
 
     let exposure = exposures.iter().find(|exposure| {

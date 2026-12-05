@@ -6,3 +6,13 @@ invalid-syntax: Expected an expression
   |
 1 | a = (1 or)
   |          ^
+2 |
+3 | def foo():
+  |
+
+invalid-syntax: Unparenthesized yield expression cannot be used here
+ --> E2_syntax_error.py:4:5
+  |
+3 | def foo():
+4 |     yield, x
+  |     ^^^^^

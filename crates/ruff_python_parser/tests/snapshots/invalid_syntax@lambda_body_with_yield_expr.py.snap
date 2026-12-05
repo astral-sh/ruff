@@ -126,7 +126,7 @@ Module(
 
   |
 1 | lambda x: yield y
-  |           ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |           ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 2 | lambda x: yield from y
   |
 
@@ -134,4 +134,4 @@ Module(
   |
 1 | lambda x: yield y
 2 | lambda x: yield from y
-  |           ^^^^^^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |           ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

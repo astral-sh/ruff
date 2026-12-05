@@ -14,7 +14,7 @@ use crate::types::{
     special_form::TypeQualifier,
 };
 use ruff_python_ast::{self as ast, helpers::any_over_expr};
-use ty_module_resolver::{ImportingFile, KnownModule, file_to_module};
+use ty_module_resolver::{KnownModule, file_to_module};
 use ty_python_core::{definition::Definition, scope::NodeWithScopeRef};
 
 enum ClassDecoratorApplication<'db> {
@@ -52,7 +52,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .as_deref()
             .expect("class type params scope without type params");
 
-        let binding_context = self.index.expect_single_definition(class);
+        let binding_context = self.index.expect_single_definition(self.db(), class);
         let previous_typevar_binding_context =
             self.typevar_binding_context.replace(binding_context);
 
@@ -130,8 +130,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .node_scope(NodeWithScopeRef::Class(class_node))
             .to_scope_id(db, self.program_file());
 
-        let file = self.program_file();
-        let importing_file = ImportingFile::File(file.file(db), env.resolver_environment(db));
+        let importing_file = self.context.importing_file();
         let maybe_known_class = KnownClass::try_from_file_and_name(db, importing_file, name);
 
         let known_module = || {

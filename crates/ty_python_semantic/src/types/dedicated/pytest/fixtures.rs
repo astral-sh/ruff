@@ -52,8 +52,8 @@ use ruff_python_ast::{self as ast, name::Name};
 use ruff_text_size::TextRange;
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{
-    ImportingFile, KnownModule, ModuleName, file_to_module, resolve_module_for_import_from,
-    resolve_real_module, resolve_real_module_confident, stub_file_to_real_module,
+    KnownModule, ModuleName, file_to_module, resolve_module_for_import_from, resolve_real_module,
+    resolve_real_module_confident, stub_file_to_real_module,
 };
 use ty_python_core::ast_node_ref::AstNodeRef;
 use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
@@ -157,7 +157,7 @@ pub fn fixture_bindings_for_parameter<'db>(
         })
         .map_while(|scope| index.scope(scope).node().as_class())
         {
-            let class_definition = index.expect_single_definition(class_ref);
+            let class_definition = index.expect_single_definition(db, class_ref);
             let Some(class) = original_class_type(db, class_definition) else {
                 return Box::default();
             };
@@ -441,8 +441,7 @@ impl<'db> PytestPluginRegistry<'db> {
         // Resolve the plugin like an import in the registering module. For conftests and test
         // modules, the fallback search of the importing file's ancestor directories approximates
         // the directories that pytest adds to `sys.path`.
-        let importing_file = ImportingFile::File(module.file(db), module.resolver_environment(db));
-        let Some(plugin) = resolve_real_module(db, importing_file, &module_name)
+        let Some(plugin) = resolve_real_module(db, module.as_importing_file(db), &module_name)
             .and_then(|plugin| plugin.file(db))
         else {
             return;
@@ -696,7 +695,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
         module: &'ast ParsedModuleRef,
         index: &'db ty_python_core::SemanticIndex<'db>,
     ) -> Option<Self> {
-        let function_definition = index.expect_single_definition(function_ref);
+        let function_definition = index.expect_single_definition(db, function_ref);
         let function = function_ref.node(module);
 
         // Parameters on fixture declarations request their values from other fixtures:
@@ -850,7 +849,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
         })
         .any(|class_scope| {
             let class_ref = self.index.scope(class_scope).node().expect_class();
-            let definition = self.index.expect_single_definition(class_ref);
+            let definition = self.index.expect_single_definition(db, class_ref);
             class_ref
                 .node(self.module)
                 .decorator_list
@@ -1111,7 +1110,7 @@ fn is_available_fixture_search_scope<'db>(
             }
 
             let class_ref = index.scope(scope).node().expect_class();
-            let definition = index.expect_single_definition(class_ref);
+            let definition = index.expect_single_definition(db, class_ref);
             is_available_definition(db, definition)
         }),
         _ => false,
@@ -1203,7 +1202,7 @@ fn bindings_in_search_scope<'db>(
                 .filter_map(ClassBase::into_class)
                 .filter(|ancestor| !ancestor.is_object(db))
                 .filter_map(|ancestor| ancestor.static_class_literal(db))
-                .map(|(ancestor, _)| ancestor.body_scope(db)),
+                .map(|ancestor| ancestor.body_scope(db)),
         ),
         FixtureSearchScope::Scope(scope) => Either::Right(std::iter::once(scope)),
     };
@@ -1555,9 +1554,9 @@ fn fixture_exposures_from_import<'db>(
     local_name: &Name,
 ) -> Vec<FixtureExposure<'db>> {
     let program_file = importing_definition.program_file(db);
-    let importing_file =
-        ImportingFile::File(program_file.file(db), program_file.resolver_environment(db));
-    let Some(imported_module) = resolve_module_for_import_from(db, importing_file, import) else {
+    let Some(imported_module) =
+        resolve_module_for_import_from(db, program_file.as_importing_file(db), import)
+    else {
         return Vec::new();
     };
 
@@ -4363,7 +4362,7 @@ resource = None
             let file = self.db.program_file(file);
             let module = parsed_module(&self.db, file.python_file(&self.db)).load(&self.db);
             let function = find_function(module.suite(), name).expect("function exists");
-            semantic_index(&self.db, file).expect_single_definition(function)
+            semantic_index(&self.db, file).expect_single_definition(&self.db, function)
         }
 
         fn global_definition<'db>(&'db self, path: &str, name: &str) -> Definition<'db> {
@@ -4446,14 +4445,7 @@ resource = None
                 .iter()
                 .find(|candidate| candidate.name().as_str() == parameter_name)
                 .expect("test parameter exists");
-            match parameter {
-                ast::AnyParameterRef::Variadic(parameter) => {
-                    index.expect_single_definition(parameter)
-                }
-                ast::AnyParameterRef::NonVariadic(parameter) => {
-                    index.expect_single_definition(parameter)
-                }
-            }
+            index.expect_single_definition(db, parameter)
         }
     }
 

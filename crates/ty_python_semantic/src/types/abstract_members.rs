@@ -188,7 +188,7 @@ impl<'db> AbstractMembers<'db> {
             .filter_map(ClassBase::into_class)
             .take_while(|superclass| superclass != defining_class)
         {
-            let Some(literal) = superclass.class_literal(db).as_static() else {
+            let Some(literal) = superclass.static_class_literal(db) else {
                 continue;
             };
             let scope = literal.body_scope(db);

@@ -701,6 +701,45 @@ def _(
     Target(maybe, b=2)
 ```
 
+When copying a `TypedDict`, we still check keyword overrides for invalid values and duplicate
+arguments.
+
+```py
+def _(target: Target):
+    reveal_type(Target(target, b=2))  # revealed: Target
+    Target(target, b="wrong")  # error: [invalid-argument-type]
+    Target(target, **{"b": 1}, b=2)  # error: [parameter-already-assigned]
+```
+
+The positional argument still gets the declared types of fields that the keywords leave intact. Here
+the constructor supplies the lambda's parameter type and replaces the original `count`.
+
+```py
+from typing import Callable
+
+class Factory(TypedDict):
+    make: Callable[[int], str]
+    count: int
+
+def _(factory: Factory, cond: bool):
+    Factory(
+        factory if cond else {"make": lambda n: str(reveal_type(n)), "count": "ignored"},  # revealed: int
+        count=1,
+    )
+```
+
+An unannotated dictionary keeps its inferred type. The diagnostic shows the keys left after the
+overrides.
+
+```py
+def _():
+    mapping = {}
+    mapping["a"] = 1
+    # error: [invalid-argument-type] "Argument of type `dict[str, int]` is not assignable to `<TypedDict with items 'a'>`"
+    Target(mapping, b=2)
+    reveal_type(mapping)  # revealed: dict[str, int]
+```
+
 Mixed constructors should stay lenient for non-`TypedDict` positional mappings once the keyword
 arguments cover the full schema:
 

@@ -1,5 +1,6 @@
 use anyhow::Result;
 use ruff_db::system::SystemPath;
+use ruff_python_trivia::textwrap::dedent;
 
 use crate::TestServerBuilder;
 
@@ -55,6 +56,32 @@ value = 1
             (0, 8, 1, ty_ide::SemanticTokenType::Number as u32),
         ]
     );
+
+    Ok(())
+}
+
+#[test]
+fn escape_at_start_of_line() -> Result<()> {
+    let file = SystemPath::new("src/example.py");
+    let source = dedent(
+        r#"
+        """first
+        \tsecond"""
+        "#,
+    );
+
+    let mut server = TestServerBuilder::new()?
+        .enable_multiline_token_support(false)
+        .with_workspace(SystemPath::new("src"), None)?
+        .with_file(file, &source)?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(file, source, 1);
+
+    let tokens = server.semantic_tokens_full_request(&server.file_uri(file));
+
+    insta::assert_compact_json_snapshot!(tokens, @r#"{"data": [1, 0, 9, 10, 8, 1, 0, 2, 10, 24, 0, 2, 9, 10, 8]}"#);
 
     Ok(())
 }

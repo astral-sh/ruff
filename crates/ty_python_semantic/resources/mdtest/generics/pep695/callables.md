@@ -1348,7 +1348,7 @@ def wrap_sum[T](fn: Callable[[T], int]) -> Callable[[T], int]:
 stage: Callable[[list[int]], int] = wrap_sum(sum)  # ok
 ```
 
-## Inference from a bounded callable type variable
+## Inferring a callback's return type
 
 The upper bound of a bounded type variable is used to infer the signature of a callable type:
 
@@ -1401,6 +1401,23 @@ class ClassClone:
 def _[F: ClassClone](callback: F) -> F:
     reveal_type(apply(callback))  # revealed: F@_
     return apply(callback)
+```
+
+When a `NewType` wraps `Clone`, a generic callback protocol also preserves the receiver type:
+
+```py
+from typing import NewType, Protocol
+
+NewClone = NewType("NewClone", Clone)
+
+class Callback[T](Protocol):
+    def __call__(self, value: int) -> T: ...
+
+def invoke[T](callback: Callback[T]) -> T:
+    return callback(1)
+
+def _(clone: NewClone):
+    reveal_type(invoke(clone))  # revealed: NewClone
 ```
 
 ## Explicit receivers in callable bounds
@@ -1488,6 +1505,48 @@ def _[F: type[C]](callback: F):
     x1: Callable[[int], C] = callback
     x2: Callable[[str], C] = callback  # error: [invalid-assignment]
     x3: Callable[[int], str] = callback  # error: [invalid-assignment]
+```
+
+## Comparing recursive generic protocol methods
+
+`Left.combine` only accepts `Left`, and `Right` has no `extra` method. Both protocols therefore
+remain in the union accepted by `Right.combine`.
+
+```py
+from __future__ import annotations
+
+from typing import Protocol
+
+class Left[T](Protocol):
+    def extra(self) -> int: ...
+    def combine[U](self, other: Left[U]) -> T: ...
+
+class Right[T](Protocol):
+    def combine[U](self, other: Left[U] | Right[U]) -> T:
+        reveal_type(other)  # revealed: Left[U@combine] | Right[U@combine]
+        raise NotImplementedError
+```
+
+## Comparing inherited recursive generic protocol methods
+
+`Left` and `Right` inherit the same generic method, but `Left.combine` returns a list and
+`Right.combine` returns a set. The method accepts either protocol for `other` and excludes `Right`
+from `left_only`.
+
+```py
+from __future__ import annotations
+
+from typing import Protocol
+from ty_extensions import Intersection, Not
+
+class Combines[T](Protocol):
+    def combine[U](self, other: Left[U] | Right[U], left_only: Intersection[Left[U], Not[Right[U]]]) -> T:
+        reveal_type(other)  # revealed: Left[U@combine] | Right[U@combine]
+        reveal_type(left_only)  # revealed: Left[U@combine] & ~Right[U@combine]
+        raise NotImplementedError
+
+class Left[T](Combines[list[T]], Protocol): ...
+class Right[T](Combines[set[T]], Protocol): ...
 ```
 
 ## Recursive callable types

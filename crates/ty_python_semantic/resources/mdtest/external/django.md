@@ -148,9 +148,33 @@ from django.db import models
 class Book(models.Model):
     title = models.CharField()
 
+reveal_type(Book.pk)  # revealed: property
+
 def _(book: Book):
     reveal_type(book.id)  # revealed: int
     reveal_type(book.pk)  # revealed: int
+
+    book.pk = models.F("id")
+    book.pk = "invalid"  # error: [invalid-assignment]
+    book.id = object()  # error: [invalid-assignment]
+```
+
+To save a copy of a model instance, Django lets you clear its automatic primary key.
+
+```py
+def copy_book(book: Book):
+    # TODO: Allow clearing the automatic primary key. See https://github.com/astral-sh/ty/issues/4932
+    book.pk = None  # error: [invalid-assignment]
+    book._state.adding = True
+    book.save()
+
+    reveal_type(book.pk)  # revealed: int
+    reveal_type(book.id)  # revealed: int
+
+def _(book: Book, key: int | None):
+    # TODO: Allow clearing the key through `id` and assigning an optional integer.
+    book.id = None  # error: [invalid-assignment]
+    book.pk = key  # error: [invalid-assignment]
 ```
 
 A subclass inherits the primary key behavior of its parent.
@@ -176,6 +200,7 @@ class Book(models.Model):
 def _(book: Book):
     reveal_type(book.isbn)  # revealed: str
     reveal_type(book.pk)  # revealed: str
+    book.pk = None  # error: [invalid-assignment]
 
     # This is an error now, `id` is not created when a custom primary key is defined.
     book.id  # error: [missing-attribute]
@@ -214,8 +239,8 @@ def _(book: Book, ebook: Ebook):
 ### ForeignKey and OneToOneField as primary keys
 
 When a `OneToOneField` or `ForeignKey` is the primary key, `pk` has the value type of the related
-model's primary key. In the following example, `Book.id` is a UUID field, so `Ebook.pk` and
-`Review.pk` have type `UUID`, while their `book` attributes have type `Book`.
+model's primary key. In the following example, `Book.id` is a UUID field, so `ebook.pk` and
+`review.pk` have type `UUID`, while their `book` attributes have type `Book`.
 
 ```py
 from django.db import models
@@ -234,6 +259,8 @@ def _(ebook: Ebook, review: Review):
     reveal_type(ebook.book)  # revealed: Book
     reveal_type(ebook.book_id)  # revealed: UUID
     reveal_type(ebook.pk)  # revealed: UUID
+    ebook.pk = ebook.book_id
+    ebook.pk = ebook.book  # error: [invalid-assignment]
     ebook.id  # error: [missing-attribute]
 
     reveal_type(review.book)  # revealed: Book
@@ -242,9 +269,16 @@ def _(ebook: Ebook, review: Review):
     review.id  # error: [missing-attribute]
 ```
 
+On the model class, `pk` is a property.
+
+```py
+reveal_type(Ebook.pk)  # revealed: property
+Ebook.pk.hex  # error: [missing-attribute]
+```
+
 With `to_field`, both `pk` and `<field>_id` have the referenced field's value type, even when it
 differs from the related model's primary key. Here, `to_field="isbn"` makes `pk` and `book_id` have
-type `str`, while `Book.pk` still has type `UUID`.
+type `str`, while `book.pk` still has type `UUID`.
 
 ```py
 class EbookByIsbn(models.Model):
@@ -263,6 +297,19 @@ def _(book: Book, ebook: EbookByIsbn, review: ReviewByIsbn):
     reveal_type(review.book)  # revealed: Book
     reveal_type(review.book_id)  # revealed: str
     reveal_type(review.pk)  # revealed: str
+```
+
+Here, `to_field="book"` names a relation that is itself the primary key of `Ebook`. Django stores
+the UUID from `ebook.book_id`, just as it would if we omitted `to_field`.
+
+```py
+class EbookReview(models.Model):
+    ebook = models.ForeignKey(Ebook, to_field="book", on_delete=models.CASCADE, primary_key=True)
+
+def _(review: EbookReview):
+    reveal_type(review.ebook)  # revealed: Ebook
+    reveal_type(review.ebook_id)  # revealed: UUID
+    reveal_type(review.pk)  # revealed: UUID
 ```
 
 ## Foreign key IDs

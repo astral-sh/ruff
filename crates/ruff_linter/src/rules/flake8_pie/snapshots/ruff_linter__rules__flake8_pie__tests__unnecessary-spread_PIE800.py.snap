@@ -2,251 +2,164 @@
 source: crates/ruff_linter/src/rules/flake8_pie/mod.rs
 ---
 PIE800 [*] Unnecessary spread `**`
- --> PIE800.py:1:14
+ --> PIE800.py:4:7
   |
-1 | {"foo": 1, **{"bar": 1}}  # PIE800
-  |              ^^^^^^^^^^
-2 |
-3 | {**{"bar": 10}, "a": "b"}  # PIE800
-  |
-help: Remove unnecessary dict
-  |
-  - {"foo": 1, **{"bar": 1}}  # PIE800
-1 + {"foo": 1, "bar": 1}  # PIE800
-2 |
-  |
-
-PIE800 [*] Unnecessary spread `**`
- --> PIE800.py:3:4
-  |
-1 | {"foo": 1, **{"bar": 1}}  # PIE800
-2 |
-3 | {**{"bar": 10}, "a": "b"}  # PIE800
-  |    ^^^^^^^^^^^
-4 |
-5 | foo({**foo, **{"bar": True}})  # PIE800
+2 |       "a": "b",
+3 |       # Preserve
+4 |       **{
+  |  _______^
+5 | |         # all
+6 | |         "bar": 10,  # the
+7 | |         # comments
+8 | |     },
+  | |_____^
+9 |   }
   |
 help: Remove unnecessary dict
   |
-2 |
-  - {**{"bar": 10}, "a": "b"}  # PIE800
-3 + {"bar": 10, "a": "b"}  # PIE800
-4 |
+3 |     # Preserve
+  -     **{
+4 +     
+5 |         # all
+  -         "bar": 10,  # the
+6 +         "bar": 10  # the
+7 |         # comments
+  -     },
+8 +     ,
+9 | }
   |
 
 PIE800 [*] Unnecessary spread `**`
- --> PIE800.py:5:15
-  |
-3 | {**{"bar": 10}, "a": "b"}  # PIE800
-4 |
-5 | foo({**foo, **{"bar": True}})  # PIE800
-  |               ^^^^^^^^^^^^^
-6 |
-7 | {**foo, **{"bar": 10}}  # PIE800
-  |
-help: Remove unnecessary dict
-  |
-4 |
-  - foo({**foo, **{"bar": True}})  # PIE800
-5 + foo({**foo, "bar": True})  # PIE800
-6 |
-  |
-
-PIE800 [*] Unnecessary spread `**`
- --> PIE800.py:7:11
-  |
-5 | foo({**foo, **{"bar": True}})  # PIE800
-6 |
-7 | {**foo, **{"bar": 10}}  # PIE800
-  |           ^^^^^^^^^^^
-8 |
-9 | { # PIE800
-  |
-help: Remove unnecessary dict
-  |
-6 |
-  - {**foo, **{"bar": 10}}  # PIE800
-7 + {**foo, "bar": 10}  # PIE800
-8 |
-  |
-
-PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:12:7
+  --> PIE800.py:15:8
    |
-10 |       "a": "b",
-11 |       # Preserve
-12 |       **{
-   |  _______^
-13 | |         # all
-14 | |         "bar": 10,  # the
-15 | |         # comments
-16 | |     },
-   | |_____^
-17 |   }
-   |
-help: Remove unnecessary dict
-   |
-11 |     # Preserve
-   -     **{
-12 +     
-13 |         # all
-   -         "bar": 10,  # the
-14 +         "bar": 10  # the
-15 |         # comments
-   -     },
-16 +     ,
-17 | }
-   |
-
-PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:19:19
-   |
-17 | }
-18 |
-19 | {**foo, **buzz, **{bar: 10}}  # PIE800
-   |                   ^^^^^^^^^
-20 |
-21 | # https://github.com/astral-sh/ruff/issues/15366
-   |
-help: Remove unnecessary dict
-   |
-18 |
-   - {**foo, **buzz, **{bar: 10}}  # PIE800
-19 + {**foo, **buzz, bar: 10}  # PIE800
-20 |
-   |
-
-PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:24:8
-   |
-22 | {
-23 |     "data": [],
-24 |     **({"count": 1 if include_count else {}}),
+13 | {
+14 |     "data": [],
+15 |     **({"count": 1 if include_count else {}}),
    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-25 | }
+16 | }
    |
 help: Remove unnecessary dict
    |
-23 |     "data": [],
+14 |     "data": [],
    -     **({"count": 1 if include_count else {}}),
-24 +     "count": 1 if include_count else {},
-25 | }
+15 +     "count": 1 if include_count else {},
+16 | }
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:30:9
+  --> PIE800.py:21:9
    |
-28 |       "data": [],
-29 |       **(  # Comment
-30 | /         {  # Comment
-31 | |             "count": 1 if include_count else {}}),
+19 |       "data": [],
+20 |       **(  # Comment
+21 | /         {  # Comment
+22 | |             "count": 1 if include_count else {}}),
    | |________________________________________________^
-32 |   }
+23 |   }
    |
 help: Remove unnecessary dict
    |
-28 |     "data": [],
+19 |     "data": [],
    -     **(  # Comment
    -         {  # Comment
    -             "count": 1 if include_count else {}}),
-29 +       # Comment
-30 +           # Comment
-31 +             "count": 1 if include_count else {},
-32 | }
+20 +       # Comment
+21 +           # Comment
+22 +             "count": 1 if include_count else {},
+23 | }
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:37:9
+  --> PIE800.py:28:9
    |
-35 |       "data": [],
-36 |       **(
-37 | /         {
-38 | |             "count": (a := 1),}),
+26 |       "data": [],
+27 |       **(
+28 | /         {
+29 | |             "count": (a := 1),}),
    | |_______________________________^
-39 |   }
+30 |   }
    |
 help: Remove unnecessary dict
    |
-35 |     "data": [],
+26 |     "data": [],
    -     **(
    -         {
    -             "count": (a := 1),}),
-36 +     
-37 +         
-38 +             "count": (a := 1),
-39 | }
+27 +     
+28 +         
+29 +             "count": (a := 1),
+30 | }
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:44:9
+  --> PIE800.py:35:9
    |
-42 |       "data": [],
-43 |       **(
-44 | /         {
-45 | |             "count": (a := 1)
-46 | |             }
+33 |       "data": [],
+34 |       **(
+35 | /         {
+36 | |             "count": (a := 1)
+37 | |             }
    | |_____________^
-47 |       )
-48 |       ,
+38 |       )
+39 |       ,
    |
 help: Remove unnecessary dict
    |
-42 |     "data": [],
+33 |     "data": [],
    -     **(
    -         {
-43 +     
-44 +         
-45 |             "count": (a := 1)
+34 +     
+35 +         
+36 |             "count": (a := 1)
    -             }
    -     )
-46 +             
-47 +     
-48 |     ,
+37 +             
+38 +     
+39 |     ,
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:54:9
+  --> PIE800.py:45:9
    |
-52 |       "data": [],
-53 |       **(
-54 | /         {
-55 | |             "count": (a := 1),  # Comment
-56 | |             }  # Comment
+43 |       "data": [],
+44 |       **(
+45 | /         {
+46 | |             "count": (a := 1),  # Comment
+47 | |             }  # Comment
    | |_____________^
-57 |       ) # Comment
-58 |       ,
+48 |       ) # Comment
+49 |       ,
    |
 help: Remove unnecessary dict
    |
-52 |     "data": [],
+43 |     "data": [],
    -     **(
    -         {
    -             "count": (a := 1),  # Comment
    -             }  # Comment
    -     ) # Comment
-53 +     
-54 +         
-55 +             "count": (a := 1)  # Comment
-56 +               # Comment
-57 +      # Comment
-58 |     ,
+44 +     
+45 +         
+46 +             "count": (a := 1)  # Comment
+47 +               # Comment
+48 +      # Comment
+49 |     ,
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:65:1
+  --> PIE800.py:56:1
    |
-63 |       **(  # Comment
-64 |           (   # Comment
-65 | / { # Comment
-66 | |             "count": (a := 1),  # Comment
-67 | |         }  # Comment
+54 |       **(  # Comment
+55 |           (   # Comment
+56 | / { # Comment
+57 | |             "count": (a := 1),  # Comment
+58 | |         }  # Comment
    | |_________^
-68 |               )
-69 |       ) # Comment
+59 |               )
+60 |       ) # Comment
    |
 help: Remove unnecessary dict
    |
-62 |     "data": [],
+53 |     "data": [],
    -     **(  # Comment
    -         (   # Comment
    - { # Comment
@@ -254,154 +167,154 @@ help: Remove unnecessary dict
    -         }  # Comment
    -             )
    -     ) # Comment
-63 +       # Comment
-64 +            # Comment
-65 +  # Comment
-66 +             "count": (a := 1)  # Comment
-67 +           # Comment
-68 +             
-69 +      # Comment
-70 |     ,
+54 +       # Comment
+55 +            # Comment
+56 +  # Comment
+57 +             "count": (a := 1)  # Comment
+58 +           # Comment
+59 +             
+60 +      # Comment
+61 |     ,
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:77:9
+  --> PIE800.py:68:9
    |
-75 |       ** # Foo
-76 |       (  # Comment
-77 | /         { "a": b,
-78 | |           # Comment
-79 | |           }
+66 |       ** # Foo
+67 |       (  # Comment
+68 | /         { "a": b,
+69 | |           # Comment
+70 | |           }
    | |___________^
-80 |       ) ,
-81 |       c: 9,
+71 |       ) ,
+72 |       c: 9,
    |
 help: Remove unnecessary dict
    |
-74 |     "data": [],
+65 |     "data": [],
    -     ** # Foo
    -     (  # Comment
    -         { "a": b,
-75 +      # Foo
-76 +       # Comment
-77 +          "a": b
-78 |           # Comment
+66 +      # Foo
+67 +       # Comment
+68 +          "a": b
+69 |           # Comment
    -           }
    -     ) ,
-79 +           
-80 +      ,
-81 |     c: 9,
+70 +           
+71 +      ,
+72 |     c: 9,
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:86:13
+  --> PIE800.py:77:13
    |
-85 | # https://github.com/astral-sh/ruff/issues/15997
-86 | {"a": [], **{},}
+76 | # https://github.com/astral-sh/ruff/issues/15997
+77 | {"a": [], **{},}
    |             ^^
-87 | {"a": [], **({}),}
+78 | {"a": [], **({}),}
    |
 help: Remove unnecessary dict
    |
-85 | # https://github.com/astral-sh/ruff/issues/15997
+76 | # https://github.com/astral-sh/ruff/issues/15997
    - {"a": [], **{},}
-86 + {"a": [], }
-87 | {"a": [], **({}),}
+77 + {"a": [], }
+78 | {"a": [], **({}),}
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:87:14
+  --> PIE800.py:78:14
    |
-85 | # https://github.com/astral-sh/ruff/issues/15997
-86 | {"a": [], **{},}
-87 | {"a": [], **({}),}
+76 | # https://github.com/astral-sh/ruff/issues/15997
+77 | {"a": [], **{},}
+78 | {"a": [], **({}),}
    |              ^^
-88 |
-89 | {"a": [], **{}, 6: 3}
+79 |
+80 | {"a": [], **{}, 6: 3}
    |
 help: Remove unnecessary dict
    |
-86 | {"a": [], **{},}
+77 | {"a": [], **{},}
    - {"a": [], **({}),}
-87 + {"a": [], }
-88 |
+78 + {"a": [], }
+79 |
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:89:13
+  --> PIE800.py:80:13
    |
-87 | {"a": [], **({}),}
-88 |
-89 | {"a": [], **{}, 6: 3}
+78 | {"a": [], **({}),}
+79 |
+80 | {"a": [], **{}, 6: 3}
    |             ^^
-90 | {"a": [], **({}), 6: 3}
+81 | {"a": [], **({}), 6: 3}
    |
 help: Remove unnecessary dict
    |
-88 |
+79 |
    - {"a": [], **{}, 6: 3}
-89 + {"a": [],  6: 3}
-90 | {"a": [], **({}), 6: 3}
+80 + {"a": [],  6: 3}
+81 | {"a": [], **({}), 6: 3}
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:90:14
+  --> PIE800.py:81:14
    |
-89 | {"a": [], **{}, 6: 3}
-90 | {"a": [], **({}), 6: 3}
+80 | {"a": [], **{}, 6: 3}
+81 | {"a": [], **({}), 6: 3}
    |              ^^
-91 |
-92 | {"a": [], **{
+82 |
+83 | {"a": [], **{
    |
 help: Remove unnecessary dict
    |
-89 | {"a": [], **{}, 6: 3}
+80 | {"a": [], **{}, 6: 3}
    - {"a": [], **({}), 6: 3}
-90 + {"a": [],  6: 3}
-91 |
+81 + {"a": [],  6: 3}
+82 |
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:92:13
+  --> PIE800.py:83:13
    |
-90 |   {"a": [], **({}), 6: 3}
-91 |
-92 |   {"a": [], **{
+81 |   {"a": [], **({}), 6: 3}
+82 |
+83 |   {"a": [], **{
    |  _____________^
-93 | |     # Comment
-94 | | }, 6: 3}
+84 | |     # Comment
+85 | | }, 6: 3}
    | |_^
-95 |   {"a": [], **({
-96 |       # Comment
+86 |   {"a": [], **({
+87 |       # Comment
    |
 help: Remove unnecessary dict
    |
-91 |
+82 |
    - {"a": [], **{
-92 + {"a": [], 
-93 |     # Comment
+83 + {"a": [], 
+84 |     # Comment
    - }, 6: 3}
-94 +  6: 3}
-95 | {"a": [], **({
+85 +  6: 3}
+86 | {"a": [], **({
    |
 
 PIE800 [*] Unnecessary spread `**`
-  --> PIE800.py:95:14
+  --> PIE800.py:86:14
    |
-93 |       # Comment
-94 |   }, 6: 3}
-95 |   {"a": [], **({
+84 |       # Comment
+85 |   }, 6: 3}
+86 |   {"a": [], **({
    |  ______________^
-96 | |     # Comment
-97 | | }), 6: 3}
+87 | |     # Comment
+88 | | }), 6: 3}
    | |_^
 help: Remove unnecessary dict
    |
-94 | }, 6: 3}
+85 | }, 6: 3}
    - {"a": [], **({
-95 + {"a": [], 
-96 |     # Comment
+86 + {"a": [], 
+87 |     # Comment
    - }), 6: 3}
-97 +  6: 3}
-98 |
+88 +  6: 3}
+89 |
    |

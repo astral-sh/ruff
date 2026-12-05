@@ -2248,7 +2248,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                 .and_then(|instance| {
                                     instance.class(db, env).static_class_literal(db)
                                 })
-                                .and_then(|(class_literal, _)| {
+                                .and_then(|class_literal| {
                                     let file = class_literal.program_file(db);
                                     file_to_module(db, file.resolver_file(db))
                                 })

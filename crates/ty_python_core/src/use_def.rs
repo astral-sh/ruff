@@ -281,7 +281,8 @@ use crate::use_def::place_state::{
     LiveDeclarationsIterator, PlaceState,
 };
 use crate::{
-    BoundnessAnalysis, EnclosingSnapshotResult, LoopHeader, PossiblyNarrowedPlaces, SemanticIndex,
+    BoundnessAnalysis, Db, EnclosingSnapshotResult, LoopHeader, PossiblyNarrowedPlaces,
+    SemanticIndex,
 };
 
 mod exception_checkpoint;
@@ -1019,11 +1020,17 @@ struct StubParameterLayout {
     symbols: FrozenIndexVec<ScopedSymbolId, RetainedPlaceStates>,
 }
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct StubParameter<'db> {
     pub(super) symbol: ScopedSymbolId,
     pub(super) definition: Definition<'db>,
     pub(super) annotated: bool,
+}
+
+#[derive(Debug)]
+pub(super) enum StubParameters<'db> {
+    Eager(Vec<StubParameter<'db>>),
+    Deferred,
 }
 
 impl StubParameterLayout {
@@ -1077,7 +1084,7 @@ pub(super) struct UseDefMaps<'db> {
 enum ScopeMap<'db> {
     Leaf,
     Building(Box<UseDefMapBuilder<'db>>),
-    Finished(Arc<UseDefMap<'db>>),
+    Finished(Option<Arc<UseDefMap<'db>>>),
 }
 
 impl<'db> UseDefMaps<'db> {
@@ -1113,7 +1120,7 @@ impl<'db> UseDefMaps<'db> {
         };
     }
 
-    pub(super) fn finish(mut self) -> FrozenIndexVec<FileScopeId, Arc<UseDefMap<'db>>> {
+    pub(super) fn finish(mut self) -> FrozenIndexVec<FileScopeId, Option<Arc<UseDefMap<'db>>>> {
         self.scopes
             .into_iter()
             .map(|scope| match scope {
@@ -1151,9 +1158,11 @@ impl UseDefMapInterner {
     /// Reuses the layout of an earlier stub in this file when the same parameter positions
     /// have annotations. The first occurrence and signatures with duplicate names build
     /// their binding and declaration tables from the individual parameters.
-    fn finish<'db>(&mut self, mut builder: UseDefMapBuilder<'db>) -> Arc<UseDefMap<'db>> {
-        let Some(parameters) = builder.stub_parameters.take() else {
-            return Arc::new(builder.finish(self));
+    fn finish<'db>(&mut self, mut builder: UseDefMapBuilder<'db>) -> Option<Arc<UseDefMap<'db>>> {
+        let parameters = match builder.stub_parameters.take() {
+            None => return Some(Arc::new(builder.finish(self))),
+            Some(StubParameters::Deferred) => return None,
+            Some(StubParameters::Eager(parameters)) => parameters,
         };
         let shape = StubParameterLayout::key(&parameters);
         if let Some(layout) = shape
@@ -1162,7 +1171,7 @@ impl UseDefMapInterner {
         {
             let reachability =
                 ScopeReachability::new(builder.range_reachability, builder.reachability);
-            return Arc::new(layout.instantiate(parameters, reachability));
+            return Some(Arc::new(layout.instantiate(parameters, reachability)));
         }
 
         builder.record_stub_parameters(parameters);
@@ -1177,7 +1186,7 @@ impl UseDefMapInterner {
                 },
             );
         }
-        map
+        Some(map)
     }
 
     /// Freeze the table only when it cannot share storage with an earlier scope.
@@ -1248,6 +1257,14 @@ pub enum ApplicableConstraints<'map, 'db> {
 }
 
 impl<'db> UseDefMap<'db> {
+    pub(super) fn for_stub_parameters(
+        parameters: impl IntoIterator<Item = StubParameter<'db>>,
+    ) -> Self {
+        let mut builder = UseDefMapBuilder::new(ScopeKind::Function);
+        builder.record_stub_parameters(parameters);
+        builder.finish(&mut UseDefMapInterner::default())
+    }
+
     fn constraint_tables(&self) -> &ConstraintTables<'db> {
         self.constraint_tables
             .as_deref()
@@ -1378,10 +1395,11 @@ impl<'db> UseDefMap<'db> {
 
     pub fn applicable_constraints(
         &self,
+        db: &'db dyn Db,
         constraint_key: ConstraintKey,
         enclosing_scope: FileScopeId,
         expr: PlaceExprRef,
-        index: &'db SemanticIndex,
+        index: &'db SemanticIndex<'db>,
     ) -> ApplicableConstraints<'_, 'db> {
         match constraint_key {
             ConstraintKey::NarrowingConstraint(constraint) => {
@@ -1392,7 +1410,7 @@ impl<'db> UseDefMap<'db> {
             }
             ConstraintKey::NestedScope(nested_scope) => {
                 let EnclosingSnapshotResult::FoundBindings(bindings) =
-                    index.enclosing_snapshot(enclosing_scope, expr, nested_scope)
+                    index.enclosing_snapshot(db, enclosing_scope, expr, nested_scope)
                 else {
                     unreachable!(
                         "The result of `SemanticIndex::eager_snapshot` must be `FoundBindings`"
@@ -2056,10 +2074,11 @@ enum PendingNodeKind {
     Fork,
 }
 
-/// Narrowing from the node that stores this prefix through `fork`, starting at `ALWAYS_TRUE`.
+/// Narrowing from the node that stores this prefix through `fork`, starting at `input`.
 #[derive(Clone, Copy, Debug)]
 struct NarrowingPrefix {
     fork: PendingReachabilityId,
+    input: ScopedNarrowingConstraint,
     constraint: ScopedNarrowingConstraint,
 }
 
@@ -2282,19 +2301,46 @@ impl PendingReachability {
         &pending.state
     }
 
-    /// Combines the narrowing gates after `ancestor` through `target` into one constraint.
+    /// Remember the result so a later fork on the same path can extend it.
+    fn narrowing_at_fork(
+        &mut self,
+        start: PendingReachabilityId,
+        fork: PendingReachabilityId,
+        input: ScopedNarrowingConstraint,
+        narrowing: &mut NarrowingConstraintsBuilder,
+    ) -> ScopedNarrowingConstraint {
+        let constraint = self.apply_narrowing_between(start, fork, input, narrowing);
+        let prefix = &mut self.constraints[start].narrowing_prefix;
+        // Many bindings can share the unconstrained prefix. If narrowed and
+        // unconstrained bindings alternate, evicting it repeats the walk at every fork.
+        if input == ScopedNarrowingConstraint::ALWAYS_TRUE
+            || prefix.is_none_or(|cached| cached.input != ScopedNarrowingConstraint::ALWAYS_TRUE)
+        {
+            *prefix = Some(NarrowingPrefix {
+                fork,
+                input,
+                constraint,
+            });
+        }
+        constraint
+    }
+
+    /// Applies the narrowing gates after `ancestor` through `target` to `input`.
     ///
     /// `ancestor` must be an ancestor of `target`.
-    fn narrowing_constraint_between(
+    fn apply_narrowing_between(
         &mut self,
         ancestor: PendingReachabilityId,
         target: PendingReachabilityId,
+        input: ScopedNarrowingConstraint,
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
     ) -> ScopedNarrowingConstraint {
         let mut unapplied = SmallVec::<[PendingReachabilityId; 4]>::new();
         let mut current = target;
-        let mut constraint = ScopedNarrowingConstraint::ALWAYS_TRUE;
-        let prefix = self.constraints[ancestor].narrowing_prefix;
+        let mut constraint = input;
+        let prefix = self.constraints[ancestor]
+            .narrowing_prefix
+            .filter(|prefix| prefix.input == input);
         while current != ancestor {
             // The previous fork need not be on this path. Only reuse its
             // conjunction if the walk actually reaches it.
@@ -2516,9 +2562,18 @@ impl PendingReachability {
                 // of that test is possible.
                 PendingNarrowing::Join(self.current, tip)
             } else {
-                let current =
-                    self.narrowing_constraint_between(common_ancestor, self.current, narrowing);
-                let incoming = self.narrowing_constraint_between(common_ancestor, tip, narrowing);
+                let current = self.apply_narrowing_between(
+                    common_ancestor,
+                    self.current,
+                    ScopedNarrowingConstraint::ALWAYS_TRUE,
+                    narrowing,
+                );
+                let incoming = self.apply_narrowing_between(
+                    common_ancestor,
+                    tip,
+                    ScopedNarrowingConstraint::ALWAYS_TRUE,
+                    narrowing,
+                );
                 PendingNarrowing::Constraint(narrowing.add_or_constraint(current, incoming))
             };
             let parent = &self.constraints[common_ancestor];
@@ -2552,8 +2607,9 @@ impl PendingReachability {
 
     /// Materializes a place on the incoming branch, reusing narrowing up to its last fork.
     ///
-    /// When all bindings start at `ALWAYS_TRUE`, they follow the same sequence of ANDs.
-    /// Computing that prefix once preserves the order even at the constraint limit.
+    /// In a short-circuit expression, a place narrowed by one operand can reach many
+    /// later forks with that same initial constraint. Extend its previous result instead
+    /// of walking back to that operand for every fork.
     fn materialize_branch<'a>(
         &mut self,
         pending: &'a mut PendingPlaceState,
@@ -2566,15 +2622,18 @@ impl PendingReachability {
         let bindings = pending.state.bindings().as_slice();
         // Both cursors lie on the path to the tip, so their indices give their order.
         if start.index() < fork.index()
-            && !bindings.is_empty()
-            && bindings.iter().all(|binding| {
-                binding.narrowing_constraint() == ScopedNarrowingConstraint::ALWAYS_TRUE
-            })
+            && let Some((first, rest)) = bindings.split_first()
+            && rest
+                .iter()
+                .all(|binding| binding.narrowing_constraint() == first.narrowing_constraint())
         {
-            let constraint = self.narrowing_constraint_between(start, fork, narrowing_constraints);
-            self.constraints[start].narrowing_prefix = Some(NarrowingPrefix { fork, constraint });
-            Rc::make_mut(&mut pending.state)
-                .record_narrowing_constraint(narrowing_constraints, constraint);
+            let constraint = self.narrowing_at_fork(
+                start,
+                fork,
+                first.narrowing_constraint(),
+                narrowing_constraints,
+            );
+            Rc::make_mut(&mut pending.state).map_narrowing_constraints(|_| constraint);
             pending.narrowing = fork;
         }
         self.materialize_ref(
@@ -2711,7 +2770,7 @@ pub(super) struct SingleSymbolSnapshot {
 
 #[derive(Debug)]
 pub(super) struct UseDefMapBuilder<'db> {
-    pub(super) stub_parameters: Option<Vec<StubParameter<'db>>>,
+    pub(super) stub_parameters: Option<StubParameters<'db>>,
     /// Append-only history of declarations and bindings, including their usage state.
     all_definitions: IndexVec<ScopedDefinitionId, DefinitionEntry<'db>>,
 
@@ -3939,7 +3998,7 @@ impl<'db> UseDefMapBuilder<'db> {
 
     /// Records deferred stub parameters in definition order so duplicate names retain
     /// their earlier bindings and declarations during construction.
-    fn record_stub_parameters(&mut self, parameters: Vec<StubParameter<'db>>) {
+    fn record_stub_parameters(&mut self, parameters: impl IntoIterator<Item = StubParameter<'db>>) {
         for StubParameter {
             symbol,
             definition,

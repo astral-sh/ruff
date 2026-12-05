@@ -637,7 +637,13 @@ where
                                 self.process_mdtest_directive(MdtestDirective::ExpectPanic, value)?;
                             }
                             _ => {
-                                if !HTML_COMMENT_ALLOWLIST.contains(&html_comment) {
+                                let is_markdownlint_directive = matches!(
+                                    html_comment.split_whitespace().next(),
+                                    Some("markdownlint-disable" | "markdownlint-enable")
+                                );
+                                if !HTML_COMMENT_ALLOWLIST.contains(&html_comment)
+                                    && !is_markdownlint_directive
+                                {
                                     bail!(
                                         "Unknown HTML comment `{html_comment}` -- \
                                         possibly a typo? (Add to `HTML_COMMENT_ALLOWLIST` \
@@ -2382,6 +2388,9 @@ mod tests {
         let source = dedent(
             "
             # Some header
+            <!-- markdownlint-disable -->
+            <!-- markdownlint-enable -->
+            <!-- markdownlint-disable MD010 -->
             <!-- fmt:off -->
 
             ```py
@@ -2389,9 +2398,13 @@ mod tests {
             ```
 
             <!-- fmt:on -->
+            <!-- markdownlint-enable MD010 -->
+            <!-- markdownlint-disable MD013 MD014 -->
+            <!-- markdownlint-enable MD013 MD014 -->
             ",
         );
         let parse_result = parse("file.md", &source);
         assert!(parse_result.is_ok(), "{parse_result:?}");
+        assert!(parse("file.md", "# Header\n<!-- markdownlint-disabled MD010 -->").is_err());
     }
 }

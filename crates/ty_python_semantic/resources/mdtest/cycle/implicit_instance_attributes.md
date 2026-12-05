@@ -96,26 +96,25 @@ reveal_type(C().value)  # revealed: list[int] | list[Divergent]
 
 ## Wrapping list elements in tuples
 
-Both list assignments contribute to the inferred attribute type.
+The element type can contain arbitrarily nested tuples. The attribute is still a list both inside
+`update` and at the call site.
 
 ```py
 class Items:
     def update(self, values) -> None:
         self.items = [*values]
         self.items = [(x,) for x in self.items]
-        reveal_type(self.items)  # revealed: list[tuple[Unknown]]
+        reveal_type(self.items.reverse())  # revealed: None
 
 def _(items: Items):
     items.update(items.items)
-    # TODO: This should still be a list, and accessing `missing` should be an error.
-    reveal_type(items.items)  # revealed: Unknown
-    items.items.missing
+    items.items.missing  # error: [missing-attribute]
 ```
 
 ## Reading an attribute with a growing type argument
 
 Reading `value` before checking `advance` starts inference at the member lookup. Each update nests
-the type argument one level deeper, so inference eventually falls back to `Unknown`.
+the type argument one level deeper, but every possible value is still a `Box`.
 
 ```toml
 [environment]
@@ -127,7 +126,7 @@ class Box[T]:
     next: Box[tuple[T]]
 
 def read(c: C):
-    reveal_type(c.value)  # revealed: Unknown
+    c.value.missing  # error: [missing-attribute]
 
 class C:
     def __init__(self):
@@ -135,6 +134,54 @@ class C:
 
     def advance(self, other: C):
         self.value = other.value.next
+```
+
+## A type argument that gets deeper only once
+
+Following `next` always gives a `Box[Deep]`. Even when we start inference by reading `x`, we retain
+the initial `Box[Shallow]` as a possible value.
+
+```toml
+[environment]
+python-version = "3.14"
+```
+
+```py
+Shallow = list[list[list[list[int] | None] | None] | None] | None
+Deep = list[Shallow] | None
+
+class Box[T]:
+    next: Box[Deep]
+
+def read(c: C):
+    only_deep: Box[Deep] = c.x  # error: [invalid-assignment]
+
+class C:
+    def __init__(self, start: Box[Shallow]):
+        self.x = start
+
+    def update(self, other: C):
+        self.x = other.y
+        self.y = other.x.next
+```
+
+## A fixed type beside a growing tuple element
+
+Each iteration wraps `values` in another list. When we store the result alongside `data`, widening
+preserves the integers inside the nested optional lists.
+
+```py
+Data = list[list[list[list[int] | None] | None] | None] | None
+
+class Row:
+    def __init__(self, n: int, data: Data):
+        values = (0,)
+        for _ in range(n):
+            values = (list(values),)
+        self.pair = values, data
+
+def read(row: Row):
+    reveal_type(row.pair[1])  # revealed: list[list[list[list[int] | None] | None] | None] | None
 ```
 
 ## Unwrapping a finite nest of tuples

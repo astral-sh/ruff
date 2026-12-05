@@ -42,7 +42,7 @@ pub(super) fn is_final_attribute_initializer(
         "__post_init__" => {
             let scope = index.node_scope(NodeWithScopeRef::Function(method));
             index
-                .class_definition_of_method(scope)
+                .class_definition_of_method(db, scope)
                 .and_then(|definition| original_class_type(db, definition))
                 .and_then(ClassLiteral::as_static)
                 .is_some_and(|class| class.is_dataclass_like(db))
@@ -103,7 +103,7 @@ pub(super) fn receiver_method_scope(
         return None;
     }
     let function = receiver_scope.node().as_function()?;
-    index.class_definition_of_method(receiver_scope_id)?;
+    index.class_definition_of_method(db, receiver_scope_id)?;
     let module = parsed_module(db, scope.python_file(db)).load(db);
     let first_parameter = function
         .node(&module)
@@ -113,7 +113,7 @@ pub(super) fn receiver_method_scope(
     if first_parameter.name() != receiver_name {
         return None;
     }
-    let definition = index.expect_single_definition(function);
+    let definition = index.expect_single_definition(db, function);
     infer_definition_types(db, definition)
         .function_type(definition)?
         .has_implicit_receiver(db)

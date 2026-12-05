@@ -5,7 +5,7 @@ use lsp_types::{DocumentHighlight, DocumentHighlightKind, DocumentHighlightParam
 use ty_ide::{ReferenceKind, document_highlights};
 use ty_project::{ProjectDatabase, SemanticDb as _};
 
-use crate::document::{PositionExt, RangeConverter};
+use crate::document::{PositionExt, RangeConverter, cell_content_range};
 use crate::server::api::traits::{
     BackgroundDocumentRequestHandler, RequestHandler, RetriableRequestHandler,
 };
@@ -54,8 +54,10 @@ impl BackgroundDocumentRequestHandler for DocumentHighlightRequestHandler {
         };
 
         let ranges = RangeConverter::new(db, file, snapshot.encoding());
+        let cell_range = cell_content_range(db, file, snapshot.document().uri());
         let highlights: Vec<_> = highlights_result
             .into_iter()
+            .filter(|target| cell_range.is_none_or(|cell| cell.contains_range(target.range())))
             .filter_map(|target| {
                 let range = ranges.to_local_range(target.range())?;
 

@@ -6,3 +6,6 @@ ij_formatter_enabled = false
 [W*.py]
 generated_code = true
 ij_formatter_enabled = false
+
+[{W391_2,W391_3,W605_1}.py]
+end_of_line = crlf
