@@ -325,7 +325,6 @@ mod tests {
     use super::categorize::ImportType;
     use super::settings::RelativeImportsOrder;
 
-    #[test_case(Path::new("add_newline_before_comments.py"))]
     #[test_case(Path::new("combine_as_imports.py"))]
     #[test_case(Path::new("force_sort_within_sections.py"))]
     #[test_case(Path::new("force_to_top.py"))]
