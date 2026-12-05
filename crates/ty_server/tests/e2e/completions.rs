@@ -874,8 +874,6 @@ take({\"\"})
     Ok(())
 }
 
-/// Tests that a `case` pattern offers the values the `match` subject can take, with values an
-/// earlier case already matches ranked last.
 #[test]
 fn match_case_values() -> Result<()> {
     let workspace_root = SystemPath::new("src");
@@ -927,8 +925,6 @@ def handle_flag(flag: bool | None) -> None:
     Ok(())
 }
 
-/// Tests that a string in a `case` pattern offers the subject's string values, with values an
-/// earlier case already matches ranked last.
 #[test]
 fn match_case_string_values() -> Result<()> {
     let workspace_root = SystemPath::new("src");

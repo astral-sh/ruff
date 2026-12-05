@@ -21,7 +21,7 @@ use ty_module_resolver::{
 };
 use ty_python_core::{ProgramFile, semantic_index};
 use ty_python_semantic::HasType;
-use ty_python_semantic::importer::{ImportAction, ImportRequest, Importer, MembersInScope};
+use ty_python_semantic::importer::{ImportRequest, Importer};
 use ty_python_semantic::types::{SpecialFormType, UnionType};
 use ty_python_semantic::{
     Completion as SemanticCompletion, MatchCaseLiteralValue, NameKind, SemanticModel,
@@ -31,7 +31,7 @@ use ty_python_semantic::{
 use crate::annotation_expression::is_in_annotation_expression;
 use crate::docstring::Docstring;
 use crate::goto::Definitions;
-use crate::symbols::{QueryPattern, SymbolKind};
+use crate::symbols::QueryPattern;
 use crate::{Db, all_symbols, signature_help};
 
 pub fn completion<'db>(
@@ -140,13 +140,6 @@ pub fn completion<'db>(
                     &mut completions,
                 );
                 if settings.auto_import {
-                    // In a `case` pattern, a bare name is a capture pattern: `case N:` matches
-                    // any value and binds it to `N`. Only classes and modules start patterns
-                    // that compare against something (`case Color.RED:`, `case Color():` or
-                    // `case colors.Color.RED:`), so don't offer other unimported names there.
-                    // Enum members from other modules are still imported by `add_match_case_completions`.
-                    let in_case_pattern = context.cursor.is_in_case_pattern();
-
                     add_unimported_completions(
                         db,
                         program_file,
@@ -154,10 +147,6 @@ pub fn completion<'db>(
                         scoped,
                         |module_name: &ModuleName, symbol: &str| {
                             ImportRequest::import_from(module_name.as_str(), symbol)
-                        },
-                        |kind| {
-                            !in_case_pattern
-                                || matches!(kind, SymbolKind::Module | SymbolKind::Class)
                         },
                         &mut completions,
                     );
@@ -654,16 +643,6 @@ impl<'db> CompletionBuilder<'db> {
         self
     }
 
-    fn import_action(
-        self,
-        module_name: &'db ModuleName,
-        action: &ImportAction,
-    ) -> CompletionBuilder<'db> {
-        self.insert(action.symbol_text())
-            .module_name(module_name)
-            .import(action.import().cloned())
-    }
-
     fn deprecated(mut self, deprecated: bool) -> CompletionBuilder<'db> {
         self.deprecated = deprecated;
         self
@@ -930,6 +909,7 @@ impl<'m> Context<'m> {
                         && !self.cursor.suppress_class_parentheses(model),
                     existing_class_bases,
                     valid_keywords: self.cursor.valid_keywords(),
+                    in_case_pattern: self.cursor.is_in_case_pattern(),
                     complete_function_and_method_parentheses: complete_callable_parentheses,
                     capabilities,
                 }
@@ -1873,6 +1853,7 @@ impl TypeCheckingBlock {
 
 /// Context used to help filter completions when collecting them.
 #[derive(Clone, Debug, Default)]
+#[expect(clippy::struct_excessive_bools)]
 struct CollectionContext<'db> {
     /// A pre-computed type corresponding to what is
     /// expected in an exception expression.
@@ -1891,6 +1872,9 @@ struct CollectionContext<'db> {
     /// When set, the context dictates that only *these* keywords
     /// are acceptable in this context.
     valid_keywords: Option<FxHashSet<&'static str>>,
+    /// Whether the cursor is in a `case` pattern, where most unimported names would only be
+    /// capture patterns.
+    in_case_pattern: bool,
     /// Whether function and method completions should insert call parentheses.
     complete_function_and_method_parentheses: bool,
     /// Whether class completions should insert constructor parentheses.
@@ -1943,7 +1927,18 @@ impl<'db> CollectionContext<'db> {
                 return true;
             }
         }
-        false
+        // In a `case` pattern, a bare name is a capture pattern: `case N:` matches any value and
+        // binds it to `N`. Only an imported class or module starts a pattern that compares against
+        // something (`case Color.RED:`, `case Color():`, `case colors.Color.RED:`). Names inserted
+        // without a new import, such as `colors.N` when `colors` is already imported, are dotted
+        // value patterns and stay. Enum members offered as match values carry their own import.
+        self.in_case_pattern
+            && builder.import.is_some()
+            && builder.match_case_rank.is_none()
+            && !matches!(
+                builder.kind,
+                Some(CompletionKind::Class | CompletionKind::Module)
+            )
     }
 
     fn should_complete_callable_parentheses(&self, kind: Option<CompletionKind>) -> bool {
@@ -2475,7 +2470,6 @@ pub(crate) fn unresolved_fixes<'db>(
         |module_name: &ModuleName, symbol: &str| {
             ImportRequest::import_from(module_name.as_str(), symbol).force()
         },
-        |_| true,
         &mut completions,
     );
     results.extend(completions.into_imports());
@@ -2490,7 +2484,6 @@ pub(crate) fn unresolved_fixes<'db>(
         |module_name: &ModuleName, symbol: &str| {
             ImportRequest::import(module_name.as_str(), symbol).force()
         },
-        |_| true,
         &mut completions,
     );
     results.extend(completions.into_qualifications(node.range()));
@@ -2586,29 +2579,31 @@ fn add_match_case_completions<'db>(
             let top_level_text = if member.file == file {
                 Some(top_level.to_string())
             } else if let Some(module) = file_to_module(db, member.file.resolver_file(db)) {
-                let importer = importer
-                    .get_or_insert_with(|| CompletionImporter::new(db, file, parsed, scoped));
+                let (importer, members) = importer.get_or_insert_with(|| {
+                    let importer = Importer::new(db, file, parsed);
+                    let members = importer.members_in_scope_at(scoped.node, scoped.node.start());
+                    (importer, members)
+                });
                 let module_name = module.name(db);
-                let action = importer.import(ImportRequest::import_from(
-                    module_name.as_str(),
-                    top_level.as_str(),
-                ));
-
-                if action.import().is_some() && !auto_import {
-                    None
-                } else {
-                    builder = builder.import_action(module_name, &action);
-                    Some(action.symbol_text().to_string())
+                let action = importer.import(
+                    ImportRequest::import_from(module_name.as_str(), top_level.as_str()),
+                    members,
+                );
+                match action.import() {
+                    Some(_) if !auto_import => None,
+                    import => {
+                        builder = builder.module_name(module_name).import(import.cloned());
+                        Some(action.symbol_text().to_string())
+                    }
                 }
             } else {
                 None
             };
 
-            if let Some(mut insert) = top_level_text {
-                for name in rest {
-                    insert.push('.');
-                    insert.push_str(name);
-                }
+            if let Some(top_level_text) = top_level_text {
+                let insert = std::iter::once(top_level_text.as_str())
+                    .chain(rest.iter().map(Name::as_str))
+                    .join_compact(".");
                 builder = builder.insert(insert);
             }
         }
@@ -2782,47 +2777,19 @@ fn add_string_literal_completions<'db>(
     }
 }
 
-/// The importer for the cursor's scope, used by completions that refer to symbols from other
-/// modules.
-struct CompletionImporter<'a> {
-    importer: Importer<'a>,
-    /// The imports and other bindings visible at the cursor, which decide whether a symbol needs
-    /// a new import and what name to insert for it.
-    members: MembersInScope<'a>,
-}
-
-impl<'a> CompletionImporter<'a> {
-    fn new(
-        db: &'a dyn Db,
-        file: ProgramFile<'a>,
-        parsed: &'a ParsedModuleRef,
-        scoped: ScopedTarget<'_>,
-    ) -> Self {
-        let importer = Importer::new(db, file, parsed);
-        let members = importer.members_in_scope_at(scoped.node, scoped.node.start());
-        Self { importer, members }
-    }
-
-    fn import(&self, request: ImportRequest<'_>) -> ImportAction {
-        self.importer.import(request, &self.members)
-    }
-}
-
 /// Adds completions not in scope.
 ///
 /// `scoped` should be information about the identified scope
 /// in which the cursor is currently placed.
 ///
 /// The completions returned will auto-insert import statements
-/// when selected into `File`. Only symbols whose kind passes
-/// `keep_kind` are offered.
+/// when selected into `File`.
 fn add_unimported_completions<'db>(
     db: &'db dyn Db,
     file: ProgramFile<'db>,
     parsed: &ParsedModuleRef,
     scoped: ScopedTarget<'_>,
     create_import_request: impl for<'a> Fn(&'a ModuleName, &'a str) -> ImportRequest<'a>,
-    keep_kind: impl Fn(SymbolKind) -> bool,
     completions: &mut Completions<'db>,
 ) {
     // This is redundant since `all_symbols` will also bail
@@ -2834,14 +2801,12 @@ fn add_unimported_completions<'db>(
     }
 
     let source_file = file.file(db);
-    let importer = CompletionImporter::new(db, file, parsed, scoped);
+    let importer = Importer::new(db, file, parsed);
+    let members = importer.members_in_scope_at(scoped.node, scoped.node.start());
     let importing_file = ImportingFile::File(source_file, file.resolver_environment(db));
 
     for symbol in all_symbols(db, file, &completions.query.pattern) {
-        if symbol.file() == source_file
-            || symbol.module().is_known(db, KnownModule::Builtins)
-            || !keep_kind(symbol.kind())
-        {
+        if symbol.file() == source_file || symbol.module().is_known(db, KnownModule::Builtins) {
             continue;
         }
 
@@ -2855,19 +2820,21 @@ fn add_unimported_completions<'db>(
             });
 
         // Don't suggest symbols that are already imported.
-        if importer.members.satisfies(db, importing_file, &request) {
+        if members.satisfies(db, importing_file, &request) {
             continue;
         }
 
-        let import_action = importer.import(request);
+        let import_action = importer.import(request, &members);
 
         // N.B. We use `add_skip_query` here because `all_symbols`
         // already takes our query into account.
         completions.add_skip_query(
             Completion::builder(name)
                 .qualified(symbol.qualified())
-                .import_action(module_name, &import_action)
+                .insert(import_action.symbol_text())
                 .kind(symbol.kind().to_completion_kind())
+                .module_name(module_name)
+                .import(import_action.import().cloned())
                 .deprecated(symbol.deprecated())
                 .type_check_only(is_type_check_only_module(db, file, symbol.module()))
                 .module_dependency_kind(ModuleDependencyKind::from_module(db, symbol.module())),
@@ -9858,7 +9825,6 @@ match a<CURSOR>
             "case Point(x={}<CURSOR>)",
             "case {\"key\": {}<CURSOR>}",
         ] {
-            // `a` also matches `lambda`, `await` and `and`, and `F` also matches `for` and `if`.
             for typed in ["a", "F"] {
                 let case = case.replace("{}", typed);
                 completion_test_builder(&format!("match m:\n    {case}\n"))
@@ -10427,9 +10393,6 @@ def f(flag: bool | None):
         case N<CURSOR>
 ",
         );
-
-        // `tkinter.N` is a constant, so `case N:` would only capture. Unimported classes
-        // starting with `N`, such as `typing.NamedTuple`, are still offered.
         assert_snapshot!(
             builder
                 .filter(|completion| completion.name == "N" || completion.name == "None")
@@ -10442,8 +10405,6 @@ def f(flag: bool | None):
 
     #[test]
     fn match_case_offers_unimported_classes_and_modules() {
-        // `Color` and `colors` can start `case Color.RED:` or `case colors.Color.RED:`, but
-        // `COLOR_COUNT` or `color_name` on their own would be capture patterns.
         let builder = CursorTest::builder()
             .source(
                 "colors.py",
@@ -10483,6 +10444,28 @@ def color_name(color: Color) -> str: ...
     }
 
     #[test]
+    fn match_case_offers_names_through_imported_module() {
+        // With `colors` already imported, `N` is inserted as `colors.N`, a value pattern that
+        // compares against `colors.N` instead of capturing.
+        let builder = CursorTest::builder()
+            .source("colors.py", "N = 1\n")
+            .source(
+                "main.py",
+                "import colors\n\ndef f(value):\n    match value:\n        case N<CURSOR>\n",
+            )
+            .completion_test_builder();
+        let completions = builder.build();
+
+        let n = completions
+            .completions()
+            .iter()
+            .find(|completion| completion.name == "N")
+            .expect("`N` should be offered as `colors.N`");
+        assert_eq!(n.insert.as_deref(), Some("colors.N"));
+        assert!(n.import.is_none());
+    }
+
+    #[test]
     fn match_case_nested_patterns_do_not_offer_unimported_capture_names() {
         let auto_imports_n = |source: &str| {
             completion_test_builder(source)
@@ -10492,7 +10475,6 @@ def color_name(color: Color) -> str: ...
                 .any(|completion| completion.name == "N" && completion.import.is_some())
         };
 
-        // Outside a pattern, `N` can be imported (from `tkinter`).
         assert!(auto_imports_n("x = N<CURSOR>\n"));
 
         for case in [
