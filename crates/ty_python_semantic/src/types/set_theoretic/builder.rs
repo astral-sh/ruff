@@ -778,22 +778,31 @@ struct LiteralChecks<'db> {
     candidates: SmallVec<[usize; 4]>,
 }
 
-#[derive(Clone)]
-enum UnionChecks<'db> {
-    Literals(LiteralChecks<'db>),
-    Members(MemberChecks<'db>),
-    Intersections(IntersectionChecks),
+/// A run of intersections can follow a prefix of e.g. nominal instances.
+/// Later insertions can use either index. Moving members invalidates both.
+#[derive(Clone, Default)]
+struct UnionChecks<'db> {
+    prefix: Option<PrefixChecks<'db>>,
+    intersections: Option<Box<IntersectionChecks>>,
 }
 
-/// Intersections over the same independent classes, each required or excluded.
-/// For example, `A & B & ~C` and `A & ~B & ~C` disagree on the sign of `B`.
+#[derive(Clone)]
+enum PrefixChecks<'db> {
+    Literals(LiteralChecks<'db>),
+    Members(MemberChecks<'db>),
+}
+
+/// A run of intersections over the same bounds, each required or excluded.
+/// If the classes are independent, we can skip comparisons between members
+/// like `A & B & ~C` and `A & ~B & ~C` that disagree on the sign of `B`.
 /// Neither subsumes the other, and merging disjoint exclusions requires equal
 /// positives. Neither covers a whole bound, so they cannot restore an exclusion
 /// or cover the incoming member's complement, which includes each excluded class.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct IntersectionChecks {
     first_by_mask: FxHashMap<u64, usize>,
     run: Range<usize>,
+    independent: Option<bool>,
 }
 
 /// Use one member's order as coordinates, independent of the insertion order
@@ -1108,10 +1117,13 @@ impl<'db> UnionBuilder<'db> {
         let mut to_remove = None;
         let mut negated = None;
 
-        let checks = self.checks.as_deref().and_then(|checks| match checks {
-            UnionChecks::Literals(checks) if checks.kind == kind => Some(checks),
-            _ => None,
-        });
+        let checks = self
+            .checks
+            .as_deref()
+            .and_then(|checks| match &checks.prefix {
+                Some(PrefixChecks::Literals(checks)) if checks.kind == kind => Some(checks),
+                _ => None,
+            });
         let checked = checks.map_or(0, |checks| checks.checked);
         let mut covered = checks.is_some_and(|checks| checks.covered);
         let end = if covered {
@@ -1190,19 +1202,20 @@ impl<'db> UnionBuilder<'db> {
         }
 
         if next > checked {
-            if let Some(UnionChecks::Literals(checks)) = self.checks.as_deref_mut()
+            let prefix = &mut self.checks.get_or_insert_default().prefix;
+            if let Some(PrefixChecks::Literals(checks)) = prefix
                 && checks.kind == kind
             {
                 checks.candidates.extend(additional);
                 checks.checked = next;
                 checks.covered = covered;
             } else {
-                self.checks = Some(Box::new(UnionChecks::Literals(LiteralChecks {
+                *prefix = Some(PrefixChecks::Literals(LiteralChecks {
                     kind,
                     checked: next,
                     covered,
                     candidates: additional,
-                })));
+                }));
             }
         }
         if covered {
@@ -1554,21 +1567,30 @@ impl<'db> UnionBuilder<'db> {
             return 0;
         };
         let family = std::mem::discriminant(&key);
-        if self.checks.is_none() {
+        if self
+            .checks
+            .as_ref()
+            .is_none_or(|checks| checks.prefix.is_none())
+        {
             let UnionElement::Type(first) = self.elements[0] else {
                 return 0;
             };
             if key.prefix_key(self.db, first).is_none() {
                 return 0;
             }
-            self.checks = Some(Box::new(UnionChecks::Members(MemberChecks {
-                family,
-                first: FxHashMap::default(),
-                checked: 0,
-                first_instance: None,
-            })));
+            self.checks.get_or_insert_default().prefix =
+                Some(PrefixChecks::Members(MemberChecks {
+                    family,
+                    first: FxHashMap::default(),
+                    checked: 0,
+                    first_instance: None,
+                }));
         }
-        let Some(UnionChecks::Members(checks)) = self.checks.as_deref_mut() else {
+        let Some(PrefixChecks::Members(checks)) = self
+            .checks
+            .as_mut()
+            .and_then(|checks| checks.prefix.as_mut())
+        else {
             return 0;
         };
         if checks.family != family {
@@ -1617,22 +1639,19 @@ impl<'db> UnionBuilder<'db> {
         let UnionElement::Type(Type::Intersection(bounds)) = self.elements[seed] else {
             return None;
         };
-        let mask = exclusion_mask(db, bounds, ty)?;
-        if self.checks.is_none() {
-            if mask == exclusion_mask(db, bounds, bounds)?
-                || !has_independent_nominal_bounds(db, self.env.program(db), bounds)
-            {
-                return None;
-            }
-            self.checks = Some(Box::new(UnionChecks::Intersections(IntersectionChecks {
-                first_by_mask: FxHashMap::default(),
-                run: 0..0,
-            })));
-        }
-
-        let UnionChecks::Intersections(checks) = self.checks.as_deref_mut()? else {
+        let bound_count = bounds.positive(db).len() + bounds.negative(db).len();
+        if self.elements.len() + 1 < bound_count {
             return None;
-        };
+        }
+        let mask = exclusion_mask(db, bounds, ty)?;
+        let checks = self
+            .checks
+            .get_or_insert_default()
+            .intersections
+            .get_or_insert_default();
+        if checks.independent == Some(false) {
+            return None;
+        }
         while let Some(element) = self.elements.get(checks.run.end) {
             if let UnionElement::Type(Type::Intersection(existing)) = element
                 && let Some(key) = exclusion_mask(db, bounds, *existing)
@@ -1652,7 +1671,16 @@ impl<'db> UnionBuilder<'db> {
             .get(&mask)
             .copied()
             .unwrap_or(checks.run.end);
-        Some(checks.run.start..end)
+        let skip = checks.run.start..end;
+        // Proving independence compares every pair of bounds. Wait until the
+        // run plus the incoming member has at least that many member pairs.
+        if checks.independent.is_none() && skip.len() + 1 < bound_count {
+            return None;
+        }
+        let independent = checks.independent.get_or_insert_with(|| {
+            has_independent_nominal_bounds(db, self.env.program(db), bounds)
+        });
+        independent.then_some(skip)
     }
 
     fn push_type(&mut self, ty: Type<'db>, seen_aliases: &mut Vec<Type<'db>>) {
@@ -1678,6 +1706,9 @@ impl<'db> UnionBuilder<'db> {
         let skip = if self.elements.len() < WIDE_UNION {
             0..0
         } else if let Type::Intersection(intersection) = ty {
+            if matches!(self.elements[0], UnionElement::Type(first) if first == ty) {
+                return;
+            }
             self.skippable_intersections(intersection)
                 .unwrap_or_default()
         } else {
