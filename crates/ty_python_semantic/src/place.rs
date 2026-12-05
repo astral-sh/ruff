@@ -1859,6 +1859,7 @@ fn place_from_bindings_impl<'db>(
     let predicates = bindings_with_constraints.predicates();
     let reachability_constraints = bindings_with_constraints.reachability_constraints();
     let boundness_analysis = bindings_with_constraints.boundness_analysis();
+    let single_binding = bindings_with_constraints.as_single().is_some();
     let mut bindings_with_constraints = bindings_with_constraints.peekable();
 
     let is_non_exported = |binding: Definition<'db>| {
@@ -2037,7 +2038,7 @@ fn place_from_bindings_impl<'db>(
                         )
                         .with_reachability_cache(reachability_cache, reachability_constraints)
                     })
-                    .narrow(constraint, binding_ty),
+                    .narrow(constraint, binding_ty, single_binding),
             };
             Some((narrowed, static_reachability))
         },

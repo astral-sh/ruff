@@ -3248,6 +3248,14 @@ fn benchmark_typeis_narrowing(criterion: &mut Criterion) {
 /// unnarrowed, already-narrowed, and fixed-reachability bindings because each takes a different
 /// path through reachability and narrowing evaluation.
 fn benchmark_repeated_statement_calls(criterion: &mut Criterion) {
+    // Each conditional call rejoins the path that skipped it. Reading the same selector
+    // again should reuse the projection of earlier joins.
+    let mut code = "def emit(value: int) -> None: ...\ndef run(name: str) -> None:\n".to_string();
+    for i in 0..512 {
+        writeln!(code, "    if name == '{i}': emit({i})").ok();
+    }
+    benchmark_micro_case(criterion, "ty_micro[repeated_guarded_calls]", &code);
+
     let cases = [
         (
             "ty_micro[repeated_statement_calls]",
