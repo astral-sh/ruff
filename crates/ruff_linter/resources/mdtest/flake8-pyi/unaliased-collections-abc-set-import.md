@@ -336,3 +336,82 @@ help: Alias `Set` to `AbstractSet`
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Renaming exported runtime imports
+
+The unsafe fix updates `__all__` references when aliasing `Set`, including raw and implicitly
+concatenated strings.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: unaliased-collections-abc-set-import
+from collections.abc import Set
+
+__all__ = ["Set"]
+
+if True:
+    __all__ += [r'''Set''']
+
+if 1:
+    __all__ += ["S" "e" "t"]
+
+if not False:
+    __all__ += ["Se" 't']
+```
+
+```snapshot
+error[PYI025]: Use `from collections.abc import Set as AbstractSet` to avoid confusion with the `set` builtin
+ --> src/mdtest_snippet.py:2:29
+  |
+2 | from collections.abc import Set
+  |                             ^^^
+help: Alias `Set` to `AbstractSet`
+   |
+1  | # snapshot: unaliased-collections-abc-set-import
+   - from collections.abc import Set
+2  + from collections.abc import Set as AbstractSet
+3  |
+   - __all__ = ["Set"]
+4  + __all__ = ["AbstractSet"]
+5  |
+6  | if True:
+   -     __all__ += [r'''Set''']
+7  +     __all__ += ["AbstractSet"]
+8  |
+9  | if 1:
+   -     __all__ += ["S" "e" "t"]
+10 +     __all__ += ["AbstractSet"]
+11 |
+12 | if not False:
+   -     __all__ += ["Se" 't']
+13 +     __all__ += ["AbstractSet"]
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
+
+## Explicit runtime re-exports
+
+An explicit `Set as Set` re-export is also renamed with an unsafe fix.
+
+```py
+# snapshot: unaliased-collections-abc-set-import
+from collections.abc import Set as Set  # PYI025 triggered but fix is not marked as safe
+```
+
+```snapshot
+error[PYI025]: Use `from collections.abc import Set as AbstractSet` to avoid confusion with the `set` builtin
+ --> src/mdtest_snippet.py:2:36
+  |
+2 | from collections.abc import Set as Set  # PYI025 triggered but fix is not marked as safe
+  |                                    ^^^
+help: Alias `Set` to `AbstractSet`
+  |
+1 | # snapshot: unaliased-collections-abc-set-import
+  - from collections.abc import Set as Set  # PYI025 triggered but fix is not marked as safe
+2 + from collections.abc import Set as AbstractSet  # PYI025 triggered but fix is not marked as safe
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
