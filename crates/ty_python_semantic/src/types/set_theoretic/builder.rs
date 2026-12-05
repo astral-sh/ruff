@@ -176,7 +176,7 @@ fn merge_literal_strings<'db>(
     // Only the flags changed, so the intersection is already simplified.
     Some(Type::Intersection(IntersectionType::new(
         db,
-        IntersectionElements::Single(Type::from(merged)),
+        IntersectionElements::from_iter([Type::from(merged)]),
         exclusions.clone(),
     )))
 }
@@ -4455,7 +4455,7 @@ mod tests {
                 .collect();
             Type::Intersection(IntersectionType::new(
                 &db,
-                IntersectionElements::Single(Type::literal_string()),
+                IntersectionElements::from_iter([Type::literal_string()]),
                 Multiple(Arc::new(exclusions)),
             ))
         };
