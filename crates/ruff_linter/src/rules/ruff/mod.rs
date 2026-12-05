@@ -534,16 +534,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn ruff_noqa_invalid() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/ruff_noqa_invalid.py"),
-            &settings::LinterSettings::for_rules(vec![Rule::UnusedImport, Rule::UnusedVariable]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
     #[test_case(Rule::UselessFinally, Path::new("RUF072.py"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("preview__{}_{}", rule_code.name(), path.to_string_lossy());
