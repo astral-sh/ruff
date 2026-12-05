@@ -3871,20 +3871,100 @@ impl<'db> VarianceInferable<'db> for StaticClassLiteral<'db> {
     }
 }
 
+/// Select the contributions needed when solving a class's variance equation.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+enum ClassVarianceMembers {
+    All,
+    Declarations,
+    InstanceAttributes,
+}
+
 #[salsa::tracked]
 impl<'db> StaticClassLiteral<'db> {
-    /// Build a definition-site equation before substituting type arguments. Supported protocols
-    /// use their structural interface; `TypedDict` classes use their fields. Other classes retain the
-    /// ordinary attribute and base-class variance rules.
+    /// Comparing specializations while constructing this equation (e.g. to simplify
+    /// `Child[T] | Child[object]`) can require this parameter's own variance. A provisional
+    /// equation can forward to different variables on successive iterations. Evaluate
+    /// declarations here so the fixed point stays on the same parameter.
     #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _| VarianceTerm::BIVARIANT, heap_size=ruff_memory_usage::heap_size)]
+    pub(in crate::types) fn effective_variance_equation(
+        self,
+        db: &'db dyn Db,
+        typevar: BoundTypeVarIdentity<'db>,
+    ) -> VarianceTerm<'db> {
+        if let Some(term) = self.settled_variance_equation(db, typevar) {
+            return term;
+        }
+        if self.instance_attribute_names(db).next().is_none() {
+            return self.variance_equation(db, typevar).evaluate(db).into();
+        }
+
+        // An overload selected using provisional variance can temporarily give an attribute
+        // a type involving this parameter. Keep these attributes symbolic so their contribution
+        // can disappear once the overload resolves.
+        let declared = self
+            .variance_equation_for(db, typevar, ClassVarianceMembers::Declarations)
+            .evaluate(db);
+        let attributes =
+            VarianceTerm::variable(db, VarianceOrigin::InstanceAttributes(self), typevar);
+        VarianceTerm::join(db, [attributes, declared.into()])
+    }
+
+    #[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+    fn settled_variance_equation(
+        self,
+        db: &'db dyn Db,
+        typevar: BoundTypeVarIdentity<'db>,
+    ) -> Option<VarianceTerm<'db>> {
+        Some(self.variance_equation(db, typevar))
+    }
+
     pub(in crate::types) fn variance_equation(
         self,
         db: &'db dyn Db,
         typevar: BoundTypeVarIdentity<'db>,
     ) -> VarianceTerm<'db> {
+        self.variance_equation_for(db, typevar, ClassVarianceMembers::All)
+    }
+
+    pub(in crate::types) fn instance_attribute_variance_equation(
+        self,
+        db: &'db dyn Db,
+        typevar: BoundTypeVarIdentity<'db>,
+    ) -> VarianceTerm<'db> {
+        self.variance_equation_for(db, typevar, ClassVarianceMembers::InstanceAttributes)
+    }
+
+    fn instance_attribute_names(self, db: &'db dyn Db) -> impl Iterator<Item = String> + 'db {
+        let index = semantic_index(db, self.body_scope(db).program_file(db));
+        attribute_scopes(db, self.body_scope(db))
+            .flat_map(move |function_scope_id| {
+                index
+                    .place_table(function_scope_id)
+                    .members()
+                    .filter_map(|member| member.as_instance_attribute())
+                    .filter(|name| !matches!(*name, "__init__" | "__new__"))
+                    .map(std::string::ToString::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .dedup()
+    }
+
+    /// Build a definition-site equation before substituting type arguments. Supported protocols
+    /// use their structural interface; `TypedDict` classes use their fields. Other classes retain the
+    /// ordinary attribute and base-class variance rules.
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| VarianceTerm::BIVARIANT, heap_size=ruff_memory_usage::heap_size)]
+    fn variance_equation_for(
+        self,
+        db: &'db dyn Db,
+        typevar: BoundTypeVarIdentity<'db>,
+        members: ClassVarianceMembers,
+    ) -> VarianceTerm<'db> {
         let env = ProgramEnvironment::from_scope(self.body_scope(db));
 
         if self.is_typed_dict(db) {
+            if members == ClassVarianceMembers::InstanceAttributes {
+                return VarianceTerm::BIVARIANT;
+            }
             return TypedDictType::new(self.identity_specialization(db))
                 .variance_of_items(db, &env, typevar);
         }
@@ -3901,6 +3981,9 @@ impl<'db> StaticClassLiteral<'db> {
             && let Some(protocol) = self.identity_specialization(db).into_protocol_class(db)
             && protocol.supports_variance_inference(db)
         {
+            if members == ClassVarianceMembers::InstanceAttributes {
+                return VarianceTerm::BIVARIANT;
+            }
             return protocol.interface(db).variance_of(db, &env, typevar);
         }
 
@@ -3913,6 +3996,7 @@ impl<'db> StaticClassLiteral<'db> {
         let explicit_bases_variances = self
             .explicit_bases(db)
             .iter()
+            .filter(|_| members != ClassVarianceMembers::InstanceAttributes)
             .map(|class| class.variance_of(db, &env, typevar));
 
         let default_attribute_variance = {
@@ -3943,6 +4027,7 @@ impl<'db> StaticClassLiteral<'db> {
         // both together so `value: Final[T]` is not also treated as a mutable `T`.
         let attribute_places_and_qualifiers = use_def_map
             .all_end_of_scope_symbol_declarations()
+            .filter(|_| members != ClassVarianceMembers::InstanceAttributes)
             .filter_map(|(symbol_id, _)| {
                 let name = table.symbol(symbol_id).name();
                 if [init_name, new_name].contains(&name) {
@@ -3963,20 +4048,10 @@ impl<'db> StaticClassLiteral<'db> {
         // `__lt__`, etc.) but none of these will have field types type variables in their signatures, so we
         // don't need to consider them for variance.
 
-        let attribute_names = attribute_scopes(db, self.body_scope(db))
-            .flat_map(|function_scope_id| {
-                index
-                    .place_table(function_scope_id)
-                    .members()
-                    .filter_map(|member| member.as_instance_attribute())
-                    .filter(|name| *name != init_name && *name != new_name)
-                    .map(std::string::ToString::to_string)
-                    .collect::<Vec<_>>()
-            })
-            .dedup();
-
         let receiver = self.variance_receiver(db, &env);
-        let attribute_variances = attribute_names
+        let attribute_variances = self
+            .instance_attribute_names(db)
+            .filter(|_| members != ClassVarianceMembers::Declarations)
             .map(|name| {
                 let place_and_quals = self.own_instance_member(db, &env, &name).inner;
                 (name, place_and_quals, false)
