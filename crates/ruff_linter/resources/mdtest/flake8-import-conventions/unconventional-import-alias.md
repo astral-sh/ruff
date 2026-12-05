@@ -5,6 +5,192 @@ target-version = "py315"
 lint.select = ["ICN001"]
 ```
 
+## Default aliases
+
+```toml
+target-version = "py315"
+lint.select = ["ICN001", "ICN002"]
+```
+
+### Missing aliases
+
+The default conventions require aliases for common libraries. Imports not listed in the defaults
+are accepted. Ruff can add an alias to a direct import, but leaves an unaliased submodule import
+without a fix because introducing an alias changes the imported binding.
+
+```py
+def not_checked():
+    import math
+
+
+def unconventional():
+    # snapshot: unconventional-import-alias
+    import altair
+
+    # error: [unconventional-import-alias] "`datetime` should be imported as `dt`"
+    import datetime
+
+    # snapshot: unconventional-import-alias
+    import matplotlib.pyplot
+
+    # error: [unconventional-import-alias] "`numpy` should be imported as `np`"
+    import numpy
+
+    # error: [unconventional-import-alias] "`pandas` should be imported as `pd`"
+    import pandas
+
+    # error: [unconventional-import-alias] "`seaborn` should be imported as `sns`"
+    import seaborn
+
+    # error: [unconventional-import-alias] "`tkinter` should be imported as `tk`"
+    import tkinter
+
+    # error: [unconventional-import-alias] "`networkx` should be imported as `nx`"
+    import networkx
+```
+
+```snapshot
+error[ICN001]: `altair` should be imported as `alt`
+ --> src/mdtest_snippet.py:7:12
+  |
+7 |     import altair
+  |            ^^^^^^
+help: Alias `altair` to `alt`
+  |
+6 |     # snapshot: unconventional-import-alias
+  -     import altair
+7 +     import altair as alt
+8 |
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[ICN001]: `matplotlib.pyplot` should be imported as `plt`
+  --> src/mdtest_snippet.py:13:12
+   |
+13 |     import matplotlib.pyplot
+   |            ^^^^^^^^^^^^^^^^^
+help: Alias `matplotlib.pyplot` to `plt`
+```
+
+### Incorrect aliases
+
+An explicit alias that differs from the convention is highlighted and can be replaced.
+
+```py
+def unconventional_aliases():
+    # snapshot: unconventional-import-alias
+    import altair as altr
+
+    # error: [unconventional-import-alias] "`datetime` should be imported as `dt`"
+    import datetime as date_time
+
+    # snapshot: unconventional-import-alias
+    import matplotlib.pyplot as plot
+
+    # error: [unconventional-import-alias] "`numpy` should be imported as `np`"
+    import numpy as nmp
+
+    # error: [unconventional-import-alias] "`pandas` should be imported as `pd`"
+    import pandas as pdas
+
+    # error: [unconventional-import-alias] "`seaborn` should be imported as `sns`"
+    import seaborn as sbrn
+
+    # error: [unconventional-import-alias] "`tkinter` should be imported as `tk`"
+    import tkinter as tkr
+
+    # error: [unconventional-import-alias] "`networkx` should be imported as `nx`"
+    import networkx as nxy
+```
+
+```snapshot
+error[ICN001]: `altair` should be imported as `alt`
+ --> src/mdtest_snippet.py:3:22
+  |
+3 |     import altair as altr
+  |                      ^^^^
+help: Alias `altair` to `alt`
+  |
+2 |     # snapshot: unconventional-import-alias
+  -     import altair as altr
+3 +     import altair as alt
+4 |
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[ICN001]: `matplotlib.pyplot` should be imported as `plt`
+ --> src/mdtest_snippet.py:9:33
+  |
+9 |     import matplotlib.pyplot as plot
+  |                                 ^^^^
+help: Alias `matplotlib.pyplot` to `plt`
+   |
+8  |     # snapshot: unconventional-import-alias
+   -     import matplotlib.pyplot as plot
+9  +     import matplotlib.pyplot as plt
+10 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+### Conventional aliases
+
+The conventional aliases are accepted.
+
+```py
+def conventional_aliases():
+    import altair as alt
+    import datetime as dt
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import pandas as pd
+    import seaborn as sns
+    import tkinter as tk
+    import networkx as nx
+```
+
+### Stable and preview alias conventions
+
+Stable accepts an unaliased Plotly import; preview requires its conventional alias.
+
+```py
+# error(preview): [unconventional-import-alias] "`plotly.graph_objects` should be imported as `go`"
+import plotly.graph_objects
+```
+
+### Additional conventions in preview
+
+```toml
+target-version = "py315"
+lint.select = ["ICN001", "ICN002"]
+lint.preview = true
+```
+
+Preview adds import alias conventions for Plotly and statsmodels.
+
+```py
+# ICN001: plotly.graph_objects should be imported as go
+# snapshot: unconventional-import-alias
+import plotly.graph_objects  # should require alias
+import plotly.graph_objects as go  # ok
+
+# ICN001: statsmodels.api should be imported as sm
+# error: [unconventional-import-alias] "`statsmodels.api` should be imported as `sm`"
+import statsmodels.api  # should require alias
+import statsmodels.api as sm  # ok
+```
+
+```snapshot
+error[ICN001]: `plotly.graph_objects` should be imported as `go`
+ --> src/mdtest_snippet.py:3:8
+  |
+3 | import plotly.graph_objects  # should require alias
+  |        ^^^^^^^^^^^^^^^^^^^^
+help: Alias `plotly.graph_objects` to `go`
+```
+
 ## Extending the default aliases
 
 ```toml

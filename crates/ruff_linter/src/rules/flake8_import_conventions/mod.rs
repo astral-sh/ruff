@@ -14,6 +14,16 @@ mod tests {
     use crate::{assert_diagnostics, assert_diagnostics_diff};
 
     #[test]
+    fn defaults_exclude_preview_aliases() {
+        let settings = LinterSettings::for_rule(Rule::UnconventionalImportAlias);
+        let aliases = &settings.flake8_import_conventions.aliases;
+
+        assert_eq!(aliases.get("numpy").map(String::as_str), Some("np"));
+        assert!(!aliases.contains_key("plotly.graph_objects"));
+        assert!(!aliases.contains_key("statsmodels.api"));
+    }
+
+    #[test]
     fn defaults() -> Result<()> {
         let diagnostics = test_path(
             Path::new("flake8_import_conventions/defaults.py"),
