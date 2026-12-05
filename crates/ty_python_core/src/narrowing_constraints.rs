@@ -118,6 +118,10 @@ impl NarrowingConstraints {
     }
 
     pub fn get_interior_node(&self, id: ScopedNarrowingConstraint) -> &InteriorNode {
+        &self.used_interiors[self.compact_index(id)]
+    }
+
+    fn compact_index(&self, id: ScopedNarrowingConstraint) -> usize {
         debug_assert!(!id.is_terminal());
         let raw_index = id.0 as usize;
         if let Some(used_indices) = &self.used_indices {
@@ -125,10 +129,42 @@ impl NarrowingConstraints {
                 used_indices.get_bit(raw_index).unwrap_or(false),
                 "all used narrowing constraints should have been marked as used",
             );
-            &self.used_interiors[used_indices.rank(raw_index) as usize]
+            used_indices.rank(raw_index) as usize
         } else {
-            &self.used_interiors[raw_index]
+            raw_index
         }
+    }
+
+    /// Yields each relevant constraint with the maximum number of relevant
+    /// predicates on a path from that constraint to a terminal, including its own.
+    pub fn relevant_depths(
+        &self,
+        relevant: impl Fn(ScopedPredicateId) -> bool,
+    ) -> impl Iterator<Item = (ScopedNarrowingConstraint, usize)> {
+        let indices = match &self.used_indices {
+            Some(used) => itertools::Either::Left(used.iter_ones()),
+            None => itertools::Either::Right(0..self.used_interiors.len()),
+        };
+        let mut depths = Vec::with_capacity(self.used_interiors.len());
+        indices
+            .zip(&self.used_interiors)
+            .filter_map(move |(index, node)| {
+                // Children are interned first, and compaction preserves that order.
+                let depth = |id: ScopedNarrowingConstraint| {
+                    if id.is_terminal() {
+                        0
+                    } else {
+                        depths[self.compact_index(id)]
+                    }
+                };
+                let child_depth = depth(node.if_true)
+                    .max(depth(node.if_uncertain))
+                    .max(depth(node.if_false));
+                let relevant = relevant(node.atom);
+                let depth = child_depth + usize::from(relevant);
+                depths.push(depth);
+                relevant.then_some((ScopedNarrowingConstraint::new(index), depth))
+            })
     }
 }
 

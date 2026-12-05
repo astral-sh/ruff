@@ -743,6 +743,252 @@ def ambiguous_guard(value: int | str, flag: bool) -> None:
     reveal_type(result)  # revealed: Literal[1, 2, 3]
 ```
 
+## Repeated guards on the match subject
+
+When `Handler()` matches but its guard fails, a `Handler` can reach the last case. Keeping that
+alternative lets us diagnose the missing argument.
+
+```py
+class Ready: ...
+
+class Handler:
+    def __call__(self, data: bytes) -> None: ...
+
+def dispatch(x: object):
+    match x:
+        case str() if isinstance(x, Ready):
+            return
+        case Handler() if isinstance(x, Ready):
+            return
+        case _ if callable(x):
+            x()  # error: [missing-argument] "data"
+```
+
+The subject can belong to several subclasses of `Base`. After the guard fails, each subsequent
+pattern can double the number of alternatives. The `G` pattern can split more than 16 pairs that
+differ only in whether they match `F`, so we combine those pairs. This loses the signature of
+`F.__call__`. A subclass of both `B` and `F` can reach the calls below, where we miss its required
+`flag` argument.
+
+Every `B` matches the last pattern, `Base()`. We keep the split on `G` and diagnose the missing
+`data` argument for a subject that belongs to both `B` and `G`.
+
+```py
+from ty_extensions import Intersection, Not
+from typing_extensions import assert_type
+
+class Base: ...
+class A(Base): ...
+class B(Base): ...
+class C(Base): ...
+class D(Base): ...
+class E(Base): ...
+
+class F(Base):
+    def __call__(self, data: bytes, flag: bool) -> None: ...
+
+class G(Base, Handler): ...
+
+def already_narrowed(x: object):
+    # This initial check shifts a narrowing checkpoint into the match.
+    assert_type(x, object)
+    if x is None:
+        return
+    match x:
+        case A() if isinstance(x, Ready):
+            return
+        case B() if isinstance(x, Ready):
+            return
+        case C() if isinstance(x, Ready):
+            return
+        case D() if isinstance(x, Ready):
+            return
+        case E() if isinstance(x, Ready):
+            return
+        case F() if isinstance(x, Ready):
+            return
+        case G() if isinstance(x, Ready):
+            return
+        case Base() if isinstance(x, Ready):
+            return
+
+    if isinstance(x, Ready):
+        assert_type(x, Intersection[Ready, Not[Base]])
+    elif isinstance(x, B) and not isinstance(x, (A, C, D, E)):
+        # revealed: (B & ~A & ~Ready & ~C & ~D & ~E & ~G) | (B & G & ~A & ~Ready & ~C & ~D & ~E)
+        reveal_type(x)
+        if callable(x):
+            x()  # error: [missing-argument] "data"
+            x(b"")  # TODO: Diagnose the missing flag for F.
+```
+
+Keep the alternatives separate when they can materialize independently. The `Any` in the base of
+`Values` can materialize as `int` on the path that matches `F` and as `str` on the other path.
+
+```py
+from typing import Any
+
+class Values(list[Any]): ...
+
+def takes_lists(x: Intersection[list[int], F] | Intersection[list[str], Not[F]]) -> None: ...
+def gradual(x: Values | None):
+    if x is None:
+        return
+    match x:
+        case A() if isinstance(x, Ready):
+            return
+        case B() if isinstance(x, Ready):
+            return
+        case C() if isinstance(x, Ready):
+            return
+        case D() if isinstance(x, Ready):
+            return
+        case E() if isinstance(x, Ready):
+            return
+        case F() if isinstance(x, Ready):
+            return
+        case G() if isinstance(x, Ready):
+            return
+    takes_lists(x)
+```
+
+A `Child` is an `A`, so it can reach the last case only if it is not `Ready`. Even though many
+alternatives still exclude `Ready`, the guard changes to `Other`. We keep the split on `B` so that
+each alternative matches one of the overloads.
+
+```py
+from typing import overload
+
+class Child(A): ...
+class Other: ...
+
+@overload
+def classify(x: B) -> int: ...
+@overload
+def classify(x: Not[B]) -> str: ...
+def classify(x: object) -> int | str:
+    return 1 if isinstance(x, B) else ""
+
+def different_guards(x: object):
+    match x:
+        case A() if isinstance(x, Ready):
+            return
+        case C() if isinstance(x, Ready):
+            return
+        case D() if isinstance(x, Ready):
+            return
+        case E() if isinstance(x, Ready):
+            return
+        case F() if isinstance(x, Ready):
+            return
+        case G() if isinstance(x, Ready):
+            return
+        case B() if isinstance(x, Ready):
+            return
+        case Child() if isinstance(x, Other):
+            return
+    reveal_type(classify(x))  # revealed: str | int
+```
+
+The sixteen exception types already exclude `ReadyText`, but none can match `TextHandler`. They
+don't contribute any pairs. Even though the next case repeats the guard, we keep the split on
+`TextHandler` and diagnose the missing argument when a tagged string can also be a handler.
+
+```py
+Errors = (
+    ArithmeticError
+    | AssertionError
+    | AttributeError
+    | BufferError
+    | EOFError
+    | ImportError
+    | LookupError
+    | MemoryError
+    | NameError
+    | OSError
+    | ReferenceError
+    | RuntimeError
+    | StopIteration
+    | SyntaxError
+    | TypeError
+    | ValueError
+)
+
+class ReadyText(str): ...
+class TaggedText(str): ...
+class OtherText(str): ...
+class TextHandler(str, Handler): ...
+
+def dispatch_text(x: Errors | str | None):
+    if x is None:
+        return
+    match x:
+        case TaggedText() if isinstance(x, ReadyText):
+            return
+        case TextHandler() if isinstance(x, ReadyText):
+            return
+        case OtherText() if isinstance(x, ReadyText):
+            return
+    if not isinstance(x, OtherText) and isinstance(x, TaggedText) and callable(x):
+        x()  # error: [missing-argument] "data"
+```
+
+The same reasoning applies when we negate the second test. Every exception passes
+`not isinstance(x, TextHandler)`, so none of them can split.
+
+```py
+def dispatch_unhandled_text(x: Errors | str | None):
+    if x is None:
+        return
+    if isinstance(x, TaggedText):
+        if isinstance(x, ReadyText):
+            return
+    if not isinstance(x, TextHandler):
+        if isinstance(x, ReadyText):
+            return
+    if isinstance(x, OtherText):
+        if isinstance(x, ReadyText):
+            return
+    if not isinstance(x, OtherText) and isinstance(x, TaggedText) and callable(x):
+        x()  # error: [missing-argument] "data"
+```
+
+## Many inputs can narrow to the same handler
+
+The first case splits each exception type into tagged and untagged alternatives. Any of them could
+also be a `Handler`. But every handler is already a `Plugin`, so only two alternatives remain on the
+path where the second pattern matches and its guard fails. We have tagged and untagged handlers that
+aren't strings. Even when the third case repeats the guard, there are too few pairs to combine.
+Keeping the distinction between handlers and other plugins lets us diagnose the missing argument.
+
+```py
+class Plugin: ...
+class Tagged: ...
+class Other: ...
+
+class Handler(Plugin):
+    def __call__(self, data: bytes) -> None: ...
+
+Event = Plugin | OSError | TypeError | ValueError | LookupError | RuntimeError | NameError | ImportError | SyntaxError
+
+def dispatch(x: Event | None):
+    if x is None:
+        return
+    match x:
+        case Tagged() if isinstance(x, str):
+            return
+        case Handler() if isinstance(x, str):
+            return
+        case Other() if isinstance(x, str):
+            return
+    if not isinstance(x, Other) and isinstance(x, Tagged) and callable(x):
+        x()  # error: [missing-argument] "data"
+
+class Callback(Tagged, Handler): ...
+
+dispatch(Callback())
+```
+
 ## Reachability after guarded enum patterns
 
 An enum member matched by an always-true guarded case cannot reach the same pattern in a later case.

@@ -27,7 +27,7 @@ use crate::types::{
     pattern_binding_fallthrough_type, same_enum_or_pattern_type, sequence_pattern_type_builder,
     singleton_pattern_type, starred_sequence_pattern_type, typed_dict_matches_class_pattern,
 };
-use crate::{Db, ProgramEnvironment};
+use crate::{Db, FxIndexMap, FxIndexSet, ProgramEnvironment};
 use ty_python_core::ast_ids::HasScopedUseId;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::expression::Expression;
@@ -57,6 +57,8 @@ use super::equality::{
 };
 use super::literal::{LiteralComparisonKind, WideLiteralComparison};
 use super::match_pattern::is_typed_dict_runtime_domain;
+use super::set_theoretic::builder::remove_covered_exclusions;
+use super::visitor::{DynamicContentMode, dynamic_content_impl};
 use itertools::{Either, Itertools};
 use ruff_python_ast as ast;
 use ruff_python_ast::{BoolOp, ExprBoolOp};
@@ -777,16 +779,14 @@ impl<'db> Conjunctions<'db> {
         }
     }
 
-    fn and_with(mut self, other: Self) -> Self {
-        if self
-            .conjuncts
+    fn contains_never(&self) -> bool {
+        self.conjuncts
             .iter()
             .any(|conjunct| conjunct.ty().is_never())
-            || other
-                .conjuncts
-                .iter()
-                .any(|conjunct| conjunct.ty().is_never())
-        {
+    }
+
+    fn and_with(mut self, other: Self) -> Self {
+        if self.contains_never() || other.contains_never() {
             return Self::singleton(Type::Never);
         }
 
@@ -1176,7 +1176,193 @@ impl<'db> NarrowingInput<'db> {
     }
 }
 
+/// After a test on `P`, one path excludes `P` and the other must satisfy a
+/// guard. For example, after `case P() if isinstance(x, Ready): return`,
+/// the bypass excludes `P` and the tested path excludes `Ready`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+pub(crate) struct ConditionalSplit<'db> {
+    excluded: Type<'db>,
+    tested_excludes: bool,
+    condition: Type<'db>,
+}
+
+// Many intersections and subsequent tests can refer to the same class. Walk
+// its explicit ancestors once, even when the next test differs across branches.
+#[salsa::tracked(
+    returns(copy),
+    cycle_result=|_, _, _, _| false,
+    heap_size=ruff_memory_usage::heap_size,
+)]
+fn can_merge_nominal<'db>(db: &'db dyn Db, program: crate::Program<'db>, ty: Type<'db>) -> bool {
+    let Some(instance) = ty.as_nominal_instance() else {
+        return false;
+    };
+    // On non-generic nominal types, generic filtering has no type arguments
+    // to specialize and acts as an ordinary intersection.
+    if instance.is_definition_generic(db) {
+        return false;
+    }
+
+    // A non-generic subclass of list[Any] can still be assigned to different
+    // list specializations on the two paths. Multiple bases can contribute
+    // different specializations of the same class, only one of which is in its MRO.
+    let env = &ProgramEnvironment::from_program(program);
+    instance
+        .class(db, env)
+        .iter_explicit_ancestors(db, env)
+        .filter_map(ClassType::into_generic_alias)
+        .all(|alias| {
+            dynamic_content_impl(
+                db,
+                env,
+                Type::GenericAlias(alias),
+                DynamicContentMode::Materialization,
+            )
+            .is_absent()
+        })
+}
+
+impl<'db> ConditionalSplit<'db> {
+    // Keeping the split can help call checking and overload resolution.
+    // Only give up those distinctions when the next test can split many pairs.
+    const MAX_PAIRS: usize = 16;
+
+    pub(crate) fn repeated_test(self, next: Self) -> Option<Type<'db>> {
+        (self.condition == next.condition).then_some(next.excluded)
+    }
+
+    pub(crate) fn is_wide(db: &'db dyn Db, ty: Type<'db>) -> bool {
+        ty.as_union()
+            .is_some_and(|union| union.elements(db).len() > Self::MAX_PAIRS)
+    }
+
+    pub(crate) fn new(
+        db: &'db dyn Db,
+        tested: &NarrowingConstraint<'db>,
+        bypass: &NarrowingConstraint<'db>,
+        condition: Type<'db>,
+    ) -> Option<Self> {
+        let tested = tested.intersection_target()?;
+        let bypass = bypass.intersection_target()?;
+        let exclusion = |ty| match ty {
+            Type::Intersection(i) if i.is_simple_negation(db) => i.iter_negative(db).next(),
+            _ => None,
+        };
+        let (excluded, tested_excludes) = if exclusion(bypass) == Some(tested) {
+            (tested, false)
+        } else if exclusion(tested) == Some(bypass) {
+            (bypass, true)
+        } else {
+            return None;
+        };
+        Some(Self {
+            excluded,
+            tested_excludes,
+            condition,
+        })
+    }
+
+    /// If `S` already satisfies the guard, the two paths `S & ~P` and `S & P`
+    /// cover all of `S`. Combine such pairs before the next test with the same
+    /// guard if that test could split more than `MAX_PAIRS` of their common types.
+    /// For example, a following `case object()` matches all of `S`, so we can
+    /// keep the distinction between `S & P` and `S & ~P` without further growth.
+    pub(crate) fn join(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        tested: Type<'db>,
+        bypass: Type<'db>,
+        next_test: Type<'db>,
+    ) -> Option<Type<'db>> {
+        let (negative, positive) = if self.tested_excludes {
+            (tested, bypass)
+        } else {
+            (bypass, tested)
+        };
+        let positive = positive.as_union()?.elements(db);
+        let negative = negative.as_union()?.elements(db);
+        let program = env.program(db);
+        let can_merge = |term| can_merge_nominal(db, program, term);
+        if ![self.condition, self.excluded, next_test]
+            .into_iter()
+            .chain(positive.iter().chain(negative).copied())
+            .all(|ty| match ty {
+                Type::Intersection(i) => i
+                    .iter_positive(db)
+                    .chain(i.iter_negative(db))
+                    .all(can_merge),
+                _ => can_merge(ty),
+            })
+        {
+            return None;
+        }
+
+        // The two intersections can list their terms in different orders.
+        let mut terms = FxIndexSet::default();
+        let mut key = |ty: Type<'db>| {
+            let mut ids = SmallVec::<[usize; 8]>::new();
+            let mut add = |term| ids.push(terms.insert_full(term).0);
+            if let Type::Intersection(i) = ty {
+                for t in i.iter_positive(db) {
+                    add((true, t));
+                }
+                for t in i.iter_negative(db) {
+                    add((false, t));
+                }
+            } else {
+                add((true, ty));
+            }
+            ids.sort_unstable();
+            ids
+        };
+        let mut remaining: FxIndexMap<_, _> =
+            positive.iter().map(|&ty| (key(ty), Some(ty))).collect();
+        let mut take_counterpart = |common| {
+            let counterpart = IntersectionType::from_two_elements(db, env, common, self.excluded);
+            remaining.get_mut(&key(counterpart)).and_then(Option::take)
+        };
+
+        // Start with the exclusion. Intersecting a base class with its subclass
+        // can erase the base class, so removing the subclass from the positive
+        // alternative wouldn't necessarily recover the common type.
+        let mut merged = Vec::with_capacity(negative.len());
+        let mut pairs = 0;
+        for &ty in negative {
+            if let Some(common) = remove_covered_exclusions(db, env, ty, |t| t == self.excluded)
+                && common.is_subtype_of(db, env, self.condition)
+                // A later test that can take only one path cannot multiply this pair.
+                && !common.is_subtype_of(db, env, next_test)
+                && !common.is_disjoint_from(db, env, next_test)
+                && take_counterpart(common).is_some()
+            {
+                merged.push(common);
+                pairs += 1;
+            } else {
+                merged.push(ty);
+            }
+        }
+        if pairs <= Self::MAX_PAIRS {
+            return None;
+        }
+        Some(UnionType::from_elements(
+            db,
+            env,
+            merged.into_iter().chain(remaining.into_values().flatten()),
+        ))
+    }
+}
+
 impl<'db> NarrowingConstraint<'db> {
+    /// Return the target of a single intersection or generic filtering operation.
+    /// A replacement such as `TypeGuard` discards the input instead.
+    pub(crate) fn intersection_target(&self) -> Option<Type<'db>> {
+        let NarrowingConstraintKind::Intersection(operation) = self.0 else {
+            return None;
+        };
+        Some(operation.ty())
+    }
+
     /// Create an "intersection" constraint: the previous type will be
     /// intersected with this constraint
     pub(crate) fn intersection(constraint: Type<'db>) -> Self {

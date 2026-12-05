@@ -210,7 +210,7 @@ fn exclusion_is_covered<'db>(db: &'db dyn Db, types: TypePair<'db>) -> bool {
 /// Remove exclusions already covered by another union element: `A | (B & ~A) = A | B`.
 ///
 /// The coverage predicate must account for every materialization of a gradual exclusion.
-fn remove_covered_exclusions<'db>(
+pub(in crate::types) fn remove_covered_exclusions<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
