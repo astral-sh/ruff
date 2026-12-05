@@ -165,6 +165,34 @@ help: Either assign a value or add `ClassVar` to this declaration
    |     - Instance-attribute declaration
 ```
 
+A bare annotation in a protocol leaves both members abstract, including the one marked with
+`ClassVar`. Adding `ClassVar` to `f` would leave it abstract too, so ty omits that suggestion.
+
+```py
+class Required(Protocol):
+    f: int
+    g: ClassVar[Callable[..., str]]
+
+class Incomplete(Required, AbstractDynamic): ...
+
+# snapshot: abstract-class-instantiation
+Incomplete()
+```
+
+```snapshot
+error[abstract-class-instantiation]: Cannot instantiate abstract class `Incomplete`
+  --> src/mdtest_snippet.py:84:1
+   |
+84 | Incomplete()
+   | ^^^^^^^^^^^^ Abstract methods `f` and `g` are unimplemented
+   |
+  ::: src/mdtest_snippet.py:62:9
+   |
+62 |     def f(self) -> int: ...
+   |         - `f` declared as abstract on superclass `AbstractDynamic`
+info: The instance-attribute annotation for `f` on superclass `Required` does not override the abstract method
+```
+
 Abstract methods can be overridden by mixin classes, but the concrete override on the mixin must
 come earlier in the MRO:
 
@@ -209,20 +237,20 @@ StillSadlyAbstract()
 
 ```snapshot
 error[abstract-class-instantiation]: Cannot instantiate abstract class `StillSadlyAbstract`
-   --> src/mdtest_snippet.py:106:1
+   --> src/mdtest_snippet.py:114:1
     |
-106 | StillSadlyAbstract()
+114 | StillSadlyAbstract()
     | ^^^^^^^^^^^^^^^^^^^^ 10 abstract methods are unimplemented, including `aaaaaaaaa`, `bbbbbbbb` and `cccccccc`
     |
-   ::: src/mdtest_snippet.py:92:5
+   ::: src/mdtest_snippet.py:100:5
     |
- 92 |     def aaaaaaaaa(self) -> int: ...
+100 |     def aaaaaaaaa(self) -> int: ...
     |     ------------------------------- `aaaaaaaaa` declared as abstract on superclass `Abstract`
 info: Use `--verbose` to see all 10 unimplemented abstract methods
 info: `Abstract.aaaaaaaaa` is implicitly abstract because `Abstract` is a `Protocol` class and `aaaaaaaaa` lacks an implementation
-  --> src/mdtest_snippet.py:91:7
+  --> src/mdtest_snippet.py:99:7
    |
-91 | class Abstract(Protocol):
+99 | class Abstract(Protocol):
    |       ------------------ `Abstract` declared here
 ```
 
@@ -484,37 +512,131 @@ class Concrete(Abstract):
 Concrete(1)  # ok
 ```
 
-## Methods in stub files
+## Protocol members in stub files
 
 Protocol methods in stub files are abstract only when explicitly decorated with `abstractmethod`. An
 empty body can also describe a concrete default implementation whose body is omitted from the stub.
+For attributes, `= ...` indicates that the protocol provides a default. A bare annotation in a
+protocol cannot implement an abstract method. A bare instance annotation on a mixin cannot supply a
+`ClassVar`.
 
 `interface.pyi`:
 
 ```pyi
 from abc import abstractmethod
-from typing import Protocol
+from collections.abc import Callable
+from typing import ClassVar, Protocol
 
 class Interface(Protocol):
+    value: ClassVar[int]
+    default_value: int = ...
     def default(self) -> None: ...
     @abstractmethod
     def required(self) -> int: ...
+
+class AlsoRequired(Protocol):
+    required: Callable[..., int]
+
+class Mixin:
+    value: int
 ```
 
 `main.py`:
 
 ```py
-from interface import Interface
+from interface import AlsoRequired, Interface, Mixin
 
-class StillAbstract(Interface): ...
+class StillAbstract(Mixin, AlsoRequired, Interface): ...
 
-StillAbstract()  # error: [abstract-class-instantiation] "unimplemented abstract method `required`"
+StillAbstract()  # error: [abstract-class-instantiation] "unimplemented abstract members `value` and `required`"
 
 class Concrete(Interface):
+    value = 1
+
     def required(self) -> int:
         return 42
 
 Concrete()  # ok
+```
+
+## Inherited implementations of protocol attributes
+
+A protocol can provide a default in its class body or assign to the attribute in a method. A bare
+annotation on `self` supplies no value and does not shadow a value from another base.
+
+```py
+from typing import Protocol
+
+class Base(Protocol):
+    x: int = 1
+    y: int
+    z: int
+
+    def __init__(self):
+        self.y: int = 2
+        self.z: int
+
+class Missing(Base): ...
+
+Missing()  # error: [abstract-class-instantiation] "unimplemented abstract attribute `z`"
+
+class Mixin:
+    z = 3
+
+class Concrete(Base, Mixin): ...
+
+Concrete()  # ok
+```
+
+## Protocol class variables
+
+A `ClassVar` requires a class attribute. An instance field from another base is insufficient, even
+when the dataclass creates a slot for it.
+
+```py
+from dataclasses import dataclass
+from typing import Any, ClassVar, Protocol
+
+class HasClassName(Protocol):
+    name: ClassVar[str]
+
+@dataclass
+class Mixin:
+    name: str
+
+class Missing(Mixin, HasClassName): ...
+
+Missing("example")  # error: [abstract-class-instantiation] "unimplemented abstract attribute `name`"
+
+@dataclass(slots=True)
+class Slotted(Mixin, HasClassName): ...
+
+Slotted("example")  # error: [abstract-class-instantiation] "unimplemented abstract attribute `name`"
+
+class Named(HasClassName):
+    name = "example"
+
+Named()  # ok
+
+class Dynamic(HasClassName):
+    @classmethod
+    def setup(cls):
+        cls.name = "example"
+
+Dynamic()  # ok
+```
+
+The same field implements an instance attribute. The dataclass also supplies the generated
+`__dataclass_fields__` class variable.
+
+```py
+class HasFields(Protocol):
+    name: str
+    __dataclass_fields__: ClassVar[Any]
+
+class Record(Mixin, HasFields): ...
+
+Record("example")  # ok
 ```
 
 ## Abstract overloads
