@@ -383,14 +383,12 @@ fn pytest_test_class_kind<'db>(
     // The subtype check models `isinstance(cls, ABCMeta)`. Inheriting from ABC supplies this
     // metaclass; @abstractmethod alone does not make a class abstract at runtime.
     // Exclude classes with explicitly abstract members that have not been concretely overridden.
-    // Implicit abstract methods in protocols affect only type checking and are ignored here.
+    // Implicitly abstract protocol members affect only type checking and are ignored here.
     // Custom metaclass behavior is approximated.
     if Type::ClassLiteral(class).is_subtype_of(db, &env, KnownClass::ABCMeta.to_instance(db, &env))
         && class
             .identity_specialization(db)
-            .abstract_methods(db)
-            .values()
-            .any(|method| method.kind.is_explicit())
+            .has_explicit_abstract_methods(db)
     {
         return None;
     }
