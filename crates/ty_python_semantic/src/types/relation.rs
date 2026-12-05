@@ -1075,27 +1075,6 @@ impl<'db> Type<'db> {
         }
     }
 
-    /// Evaluate the relation directly when the caller caches several comparisons together.
-    pub(super) fn is_redundant_with_uncached(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        target: Self,
-    ) -> bool {
-        if self == target {
-            return true;
-        }
-        self.has_relation_to(
-            db,
-            env,
-            target,
-            ConstraintSetBuilder::new().unlimited(),
-            TypeVarSet::None,
-            TypeRelation::Redundancy { pure: false },
-        )
-        .is_always_satisfied(db, env, TypeVarSet::None)
-    }
-
     /// Return `true` if `self` is redundant with `other` under the pure redundancy relation.
     ///
     /// Unlike [`Self::is_redundant_with`], this does not apply shortcuts intended for simplifying
@@ -5311,11 +5290,17 @@ impl<'db> RedundancyPair<'db> {
     }
 
     fn check(self, db: &'db dyn Db, source: Type<'db>, target: Type<'db>) -> bool {
-        source.is_redundant_with_uncached(
-            db,
-            &ProgramEnvironment::from_program(self.program(db)),
-            target,
-        )
+        let env = ProgramEnvironment::from_program(self.program(db));
+        source
+            .has_relation_to(
+                db,
+                &env,
+                target,
+                ConstraintSetBuilder::new().unlimited(),
+                TypeVarSet::None,
+                TypeRelation::Redundancy { pure: false },
+            )
+            .is_always_satisfied(db, &env, TypeVarSet::None)
     }
 }
 

@@ -2483,10 +2483,7 @@ fn simplify_intersection_pair_impl<'db>(
             }
         }
         IntersectionPolarity::Negative => {
-            return simplify_exclusion_pair(
-                first.is_redundant_with(db, &env, second),
-                second.is_subtype_of(db, &env, first),
-            );
+            return simplify_exclusion_pair(db, &env, first, second);
         }
         IntersectionPolarity::Mixed => {
             // S & ~T = Never if S <: T, and S & ~T = S if S and T are disjoint.
@@ -2501,15 +2498,37 @@ fn simplify_intersection_pair_impl<'db>(
     IntersectionSimplification::Unchanged
 }
 
-/// `~S & ~T` reduces to `~T` if S is redundant with T, and to `~S` if T is a
-/// subtype of S. Preserve the order and priority of the two checks.
-fn simplify_exclusion_pair(
-    first_redundant: bool,
-    second_is_subtype: bool,
+/// Can this type stand in for the subtypes that it excludes?
+///
+/// Subclassing an ordinary class preserves its nominal ancestors. Structural
+/// conformance can depend on an overridable member, including when testing
+/// a generic argument, and so cannot cover all previously excluded subtypes.
+fn can_cover_exclusion<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> bool {
+    match ty.resolve_type_alias(db) {
+        Type::NominalInstance(instance) => {
+            if !instance.is_definition_generic(db) {
+                return true;
+            }
+            // An isinstance check excludes every specialization of the class.
+            let class = instance.class(db, env);
+            class == class.class_literal(db).top_materialization(db)
+        }
+        Type::LiteralValue(_) => true,
+        _ => false,
+    }
+}
+
+fn simplify_exclusion_pair<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    first: Type<'db>,
+    second: Type<'db>,
 ) -> IntersectionSimplification {
-    if second_is_subtype {
+    if first == second
+        || (can_cover_exclusion(db, env, first) && second.is_subtype_of(db, env, first))
+    {
         IntersectionSimplification::SecondRedundant
-    } else if first_redundant {
+    } else if can_cover_exclusion(db, env, second) && first.is_subtype_of(db, env, second) {
         IntersectionSimplification::FirstRedundant
     } else {
         IntersectionSimplification::Unchanged
@@ -2580,6 +2599,7 @@ impl ExclusionComparison {
             }
         };
 
+        let new_can_cover = can_cover_exclusion(db, env, new);
         let mut to_remove = SmallVec::new();
         for (index, &old) in negatives.iter().enumerate() {
             if let Some(new_enum) = new_enum
@@ -2592,11 +2612,17 @@ impl ExclusionComparison {
                 continue;
             }
 
+            // If neither type can replace the other, avoid retaining a query
+            // for each pair of distinct exclusions.
+            if !new_can_cover && !can_cover_exclusion(db, env, old) {
+                if old == new {
+                    return ExclusionUpdate::Skip;
+                }
+                continue;
+            }
+
             let effect = if batch_nominal_pairs && old.is_nominal_instance() {
-                simplify_exclusion_pair(
-                    old.is_redundant_with_uncached(db, env, new),
-                    new.is_subtype_of(db, env, old),
-                )
+                simplify_exclusion_pair(db, env, old, new)
             } else {
                 simplify_intersection_pair(db, env, old, new, IntersectionPolarity::Negative)
             };

@@ -813,6 +813,63 @@ def _(
     reveal_type(i8)  # revealed: Never
 ```
 
+#### Exclusions of a class and its subclasses
+
+`~Child` rules out every instance of `Child`, even when the element type of its `list` base is
+unknown. Adding `~list[Any]` must preserve that exclusion.
+
+```py
+from typing import Any
+
+class Child(list[Any]): ...
+
+def f(x: ~Child & ~list[Any]):
+    reveal_type(x)  # revealed: ~Child & ~list[Any]
+    if isinstance(x, Child):
+        reveal_type(x)  # revealed: Never
+```
+
+Excluding `Callback` also rules out its subclass `TextCallback`. That guarantee still applies after
+excluding a callable with an unknown return type.
+
+```py
+from collections.abc import Callable
+from typing import Any, assert_never
+
+class Callback:
+    def __call__(self) -> Any:
+        return None
+
+class TextCallback(Callback):
+    def __call__(self) -> str:
+        return "text"
+
+def check(value: ~Callback & ~TextCallback & ~Callable[[], Any]):
+    if isinstance(value, TextCallback):
+        assert_never(value)
+```
+
+A mutable dataclass disables the hash method it inherits from its base. Rejecting both the base
+class and hashable objects still rules out the dataclass.
+
+```py
+from collections.abc import Hashable
+from dataclasses import dataclass
+from typing import assert_never
+
+class Record: ...
+
+@dataclass
+class Entry(Record):
+    key: str
+
+def check_entry(value: object):
+    if isinstance(value, (Record, Hashable)):
+        return
+    if isinstance(value, Entry):
+        assert_never(value)
+```
+
 ### Simplifications of `bool`, `AlwaysTruthy` and `AlwaysFalsy`
 
 In general, intersections with `AlwaysTruthy` and `AlwaysFalsy` cannot be simplified. Naively, you
