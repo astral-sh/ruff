@@ -11,7 +11,7 @@ use crate::types::constraints::ConstraintSetBuilder;
 use crate::types::context::InferContext;
 use crate::types::cyclic::CycleDetector;
 use crate::types::equality::{
-    ComparisonSoundnessPolicy, ContainerElementEqualityEvaluator, equality_truthiness,
+    self, ComparisonSoundnessPolicy, ContainerElementEqualityEvaluator, equality_truthiness,
     inequality_truthiness,
 };
 use crate::types::iteration::extract_literal_container_element_types;
@@ -905,6 +905,22 @@ fn infer_binary_type_comparison_inner<'db>(
 
         let (left, right) = comparison.widened_operands(db, env);
         return infer_binary_type_comparison_inner(context, left, op, right, range, visitor);
+    }
+
+    if let NonIdentityOperator::Rich(rich) = op
+        && let Some(pairs) = equality::enum_value_comparison_pairs(db, env, left, right, rich)
+    {
+        let mut builder = UnionBuilder::new(db, env);
+        for (left, right) in pairs {
+            builder.add_in_place(infer_rich_comparison(
+                context,
+                left,
+                right,
+                rich,
+                MemberLookupPolicy::default(),
+            )?);
+        }
+        return Ok(builder.build());
     }
 
     let try_dunder = |policy: MemberLookupPolicy| {

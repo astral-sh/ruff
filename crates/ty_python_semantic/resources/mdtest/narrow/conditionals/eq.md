@@ -1207,6 +1207,122 @@ def _(answer: CoupledInequality):
         reveal_type(answer)  # revealed: CoupledInequality
 ```
 
+## Scalar enums and literal values
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+When comparing a member of `MediaType` with another member's `value`, both operands retain every
+possible value in either branch.
+
+```py
+from enum import IntEnum, StrEnum
+from typing import Literal
+
+class MediaType(StrEnum):
+    XML = "xml"
+    JSON = "json"
+    ALIAS = "json"
+    TEXT = "text"
+
+def compare_values(code: MediaType, candidate: MediaType):
+    reveal_type(code == candidate.value)  # revealed: bool
+    if code == candidate.value:
+        reveal_type(code)  # revealed: MediaType
+        reveal_type(candidate.value)  # revealed: Literal["xml", "json", "text"]
+    else:
+        reveal_type(code)  # revealed: MediaType
+        reveal_type(candidate.value)  # revealed: Literal["json", "text", "xml"]
+```
+
+Inside each `if` body, `selected` can be a preferred value that passed the comparison or a fallback
+that passed the second check.
+
+```py
+def prefer_match(preferred: MediaType, expected: MediaType, fallback: MediaType | None):
+    selected = preferred
+    if selected == expected.value or (selected := fallback) is not None:
+        reveal_type(selected)  # revealed: MediaType
+
+def prefer_alternative(preferred: MediaType, current: MediaType, fallback: Literal["csv"] | None):
+    selected = preferred.value
+    if selected != current or (selected := fallback) is not None:
+        reveal_type(selected)  # revealed: Literal["json", "text", "xml", "csv"]
+
+def prefer_non_xml(preferred: MediaType, fallback: Literal["xml", "csv"]):
+    selected = preferred
+    if selected != "xml" or (selected := fallback) == "csv":
+        reveal_type(selected)  # revealed: Literal[MediaType.JSON, MediaType.TEXT, "csv"]
+```
+
+For a partially overlapping union, equality keeps the shared values on both sides. The enum retains
+its canonical members and the strings remain strings.
+
+```py
+def compare(code: MediaType, raw: Literal["xml", "json", "csv"]):
+    if code == raw:
+        reveal_type(code)  # revealed: Literal[MediaType.XML, MediaType.JSON]
+        reveal_type(raw)  # revealed: Literal["xml", "json"]
+    else:
+        reveal_type(code)  # revealed: MediaType
+        reveal_type(raw)  # revealed: Literal["json", "csv", "xml"]
+
+def disjoint(code: MediaType, raw: Literal["png", "jpg"]):
+    reveal_type(raw != code)  # revealed: Literal[True]
+    if code == raw:
+        reveal_type(code)  # revealed: Never
+
+class Status(IntEnum):
+    OK = 0
+    FAILURE = 1
+    RETRY = 2
+
+def compare_status(status: Status, raw: Literal[True, 3]):
+    if raw != status:
+        return
+    reveal_type(status)  # revealed: Literal[Status.FAILURE]
+    reveal_type(raw)  # revealed: Literal[True]
+```
+
+The matching values appear in enum declaration order. For inequality, `Status.OK` allows `2` and
+`1`, and `Status.FAILURE` also allows `0`. This order can affect which type ty retains when the
+literals index a tuple with equivalent element types.
+
+```py
+def compare_indices(status: Status, index: Literal[2, 0, 1]):
+    if status == index:
+        reveal_type(index)  # revealed: Literal[0, 1, 2]
+    else:
+        reveal_type(index)  # revealed: Literal[2, 1, 0]
+```
+
+If a guard excludes a member before we compare `code` with `candidate.value`, ty can distinguish the
+remaining members by `code.value` in either branch.
+
+```py
+def compare_after_exclusion(code: MediaType, candidate: MediaType):
+    if code is MediaType.XML:
+        return
+    if code == candidate.value:
+        if code.value == "json":
+            reveal_type(code)  # revealed: Literal[MediaType.JSON]
+    elif code.value == "text":
+        reveal_type(code)  # revealed: Literal[MediaType.TEXT]
+```
+
+When an enum matches an aliased string literal, we still know the exact string produced by
+interpolating the literal.
+
+```py
+type Json = Literal["json"]
+
+def format_media_type(code: MediaType, raw: Json):
+    if code == raw:
+        reveal_type(f"application/{raw}")  # revealed: Literal["application/json"]
+```
+
 ## Recursive aliases containing enum domains
 
 Comparisons involving invalid recursive enum aliases still use their non-recursive members.

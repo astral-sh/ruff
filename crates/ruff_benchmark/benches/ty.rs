@@ -686,6 +686,24 @@ def unmatched(code: Code, text: str) -> str | None:
     benchmark_micro_case(criterion, "ty_micro[str_enum_exclusions]", &code);
 }
 
+/// Compare an enum with the union of strings inferred for its members' values.
+fn benchmark_str_enum_value_comparison(criterion: &mut Criterion) {
+    let mut code = String::from("from enum import StrEnum\n\nclass Code(StrEnum):\n");
+    for index in 0..256 {
+        writeln!(code, "    M{index} = 'm{index}'").unwrap();
+    }
+    code.push_str(
+        "
+def match_code(code: Code, other: Code) -> Code | None:
+    if code == other.value:
+        return code
+    return None
+",
+    );
+
+    benchmark_micro_case(criterion, "ty_micro[str_enum_value_comparison]", &code);
+}
+
 /// Ensure explicit enum-literal unions are compared as value sets, not member pairs.
 fn benchmark_enum_literal_union_comparison(criterion: &mut Criterion) {
     const NUM_ENUM_MEMBERS: usize = 256;
@@ -3632,6 +3650,7 @@ criterion_group!(
     benchmark_narrowed_str_enum_comparison,
     benchmark_optional_str_enum_comparison,
     benchmark_str_enum_exclusions,
+    benchmark_str_enum_value_comparison,
     benchmark_enum_literal_union_comparison,
     benchmark_repeated_str_enum_comparisons,
     benchmark_cross_str_enum_comparison,
