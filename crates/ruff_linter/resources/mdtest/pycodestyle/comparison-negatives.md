@@ -7,7 +7,7 @@ inside a container also does not negate the membership test itself.
 
 ```toml
 target-version = "py315"
-lint.select = ["E711"]
+lint.select = ["E711", "E712"]
 ```
 
 ```py
@@ -37,7 +37,7 @@ A parenthesized membership test is accepted.
 
 ```toml
 target-version = "py315"
-lint.select = ["E711"]
+lint.select = ["E711", "E712"]
 ```
 
 ```py
