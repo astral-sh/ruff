@@ -8964,6 +8964,16 @@ class A: ...
 A() + A()  # error
 ```
 
+**Fix safety**
+
+
+When a type union contains a quoted operand or a type alias bound to a string, ty may offer to quote
+the whole union. For example, `int | "Foo"` becomes `"int | Foo"`.
+
+The fix is unsafe because code that inspects the annotation at runtime can now see a string, and
+names in the union may resolve differently when evaluated later. The fix can also remove comments
+inside quoted operands.
+
 ## `unused-awaitable`
 
 <small>
