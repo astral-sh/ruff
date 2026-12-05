@@ -125,3 +125,8 @@ ij_formatter_enabled = false
 trim_trailing_whitespace = false
 generated_code = true
 ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/pycodestyle/redundant-backslash.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false

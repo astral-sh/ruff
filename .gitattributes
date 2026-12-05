@@ -37,6 +37,7 @@ crates/ruff_linter/resources/mdtest/flake8-raise/unnecessary-paren-on-raise-exce
 crates/ruff_linter/src/rules/flake8_simplify/snapshots/ruff_linter__rules__flake8_simplify__tests__if-else-assignment-to-same-variable_SIM108.py.snap whitespace=-blank-at-eol
 crates/ruff_linter/resources/mdtest/flake8-simplify/in-dict-keys-whitespace.md whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/pycodestyle/snapshots/ruff_linter__rules__pycodestyle__tests__preview__redundant-backslash_E502.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/resources/mdtest/pycodestyle/redundant-backslash.md whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/pydocstyle/snapshots/ruff_linter__rules__pydocstyle__tests__docstring-starts-with-lowercase-letter_D403.py.snap whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/pyflakes/snapshots/ruff_linter__rules__pyflakes__tests__multi_statement_lines.snap whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/pylint/snapshots/ruff_linter__rules__pylint__tests__boolean-chained-comparison_boolean_chained_comparison.py.snap whitespace=-blank-at-eol
