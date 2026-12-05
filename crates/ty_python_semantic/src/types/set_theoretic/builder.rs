@@ -2164,7 +2164,7 @@ impl<'db> IntersectionBuilder<'db> {
         let input = if source.negative(db).is_empty() {
             source
         } else {
-            IntersectionType::new(db, positives, IntersectionElements::default())
+            IntersectionType::new(db, positives.clone(), IntersectionElements::default())
         };
         if !preserves_positives(db, self.env.program(db), input) {
             return false;

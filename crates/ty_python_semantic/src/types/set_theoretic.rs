@@ -907,7 +907,7 @@ impl KnownUnion {
     }
 }
 
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct IntersectionType<'db> {
     /// The intersection type includes only values in all of these types.
     #[returns(ref)]
@@ -920,6 +920,10 @@ pub struct IntersectionType<'db> {
     /// directly in intersections rather than as a separate type.
     #[returns(ref)]
     pub(crate) negative: IntersectionElements<'db>,
+
+    /// Whether a direct positive or negative element is a type alias.
+    #[returns(copy)]
+    pub(crate) has_aliases: bool,
 }
 
 /// The elements on one side of an intersection, with the same ordering and equality as
@@ -1208,6 +1212,20 @@ pub(crate) fn walk_intersection_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 
 #[salsa::tracked]
 impl<'db> IntersectionType<'db> {
+    pub(crate) fn new(
+        db: &'db dyn Db,
+        positive: IntersectionElements<'db>,
+        negative: IntersectionElements<'db>,
+    ) -> Self {
+        // Relation checks need this for each pair involving this intersection.
+        let has_aliases = positive
+            .iter()
+            .chain(&negative)
+            .copied()
+            .any(Type::is_alias_like);
+        Self::new_internal(db, positive, negative, has_aliases)
+    }
+
     /// Drop the last chunk of exclusions, or of positives for a positive-only intersection.
     ///
     /// Returns `None` if there is no nonempty chunk prefix or if interning the
@@ -1244,15 +1262,6 @@ impl<'db> IntersectionType<'db> {
             return None;
         }
         Some(prefix)
-    }
-
-    /// Returns whether a direct positive or negative element is a type alias.
-    pub(crate) fn has_aliases(self, db: &'db dyn Db) -> bool {
-        self.positive(db)
-            .iter()
-            .chain(self.negative(db))
-            .copied()
-            .any(Type::is_alias_like)
     }
 
     /// Normalize direct aliases without expanding aliases nested inside containers.
