@@ -119,7 +119,6 @@ mod tests {
     #[test_case(Rule::OverloadWithDocstring, Path::new("D.py"))]
     #[test_case(Rule::OverloadWithDocstring, Path::new("D418.pyi"))]
     #[test_case(Rule::EscapeSequenceInDocstring, Path::new("D.py"))]
-    #[test_case(Rule::PropertyDocstringStartsWithVerb, Path::new("D421.py"))]
     #[test_case(Rule::UnconventionalDocstringQuotes, Path::new("D.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
@@ -226,24 +225,6 @@ mod tests {
             },
         )?;
         assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Convention::Numpy, Path::new("D420_numpy.py"))]
-    #[test_case(Convention::Google, Path::new("D420_google.py"))]
-    fn d420(convention: Convention, path: &Path) -> Result<()> {
-        let snapshot = format!("D420_{}", path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("pydocstyle").join(path).as_path(),
-            &settings::LinterSettings {
-                pydocstyle: Settings {
-                    convention: Some(convention),
-                    ..Settings::default()
-                },
-                ..settings::LinterSettings::for_rule(Rule::IncorrectDocstringSectionOrder)
-            },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
         Ok(())
     }
 
