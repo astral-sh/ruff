@@ -3036,13 +3036,13 @@ def lookup_{i}(key: bool | Key):
 /// `tuple[str, None]`. Each extra row and alternative adds more intersections
 /// that leave the tag unchanged.
 fn benchmark_tuple_literal_pattern_fallthrough(criterion: &mut Criterion) {
-    for size in [32, 64] {
-        let rows = (0..size)
-            .map(|i| format!("tuple[Literal[Common, 'tag{i}'], Literal[{i}]]"))
-            .join(", ");
-        let alternatives = (0..size).map(|i| format!("'other{i}'")).join(" | ");
-        let code = format!(
-            "from typing import Literal, Union
+    const SIZE: usize = 64;
+    let rows = (0..SIZE)
+        .map(|i| format!("tuple[Literal[Common, 'tag{i}'], Literal[{i}]]"))
+        .join(", ");
+    let alternatives = (0..SIZE).map(|i| format!("'other{i}'")).join(" | ");
+    let code = format!(
+        "from typing import Literal, Union
 
 Common = Literal['a', 'b', 'c', 'd', 'e', 'f', 'g']
 Row = Union[{rows}, tuple[str, None]]
@@ -3054,13 +3054,12 @@ def lookup(row: Row):
         case rest:
             return rest
 "
-        );
-        benchmark_micro_case(
-            criterion,
-            &format!("ty_micro[tuple_literal_pattern_fallthrough_{size}]"),
-            &code,
-        );
-    }
+    );
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[tuple_literal_pattern_fallthrough_64]",
+        &code,
+    );
 }
 
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/4893>.
