@@ -9755,9 +9755,10 @@ impl<'db> Type<'db> {
                     return *ty;
                 }
 
-                // If the factory returns `type[C] | type[object]`, the recursive arm adds
-                // nothing. Check the return type itself because `type[C] | type[int]` has
-                // the same provisional metaclasses but still needs the fallback.
+                // Specialization or alias expansion can expose `type[C] | type[object]`
+                // after we have inferred the annotation. Only the latter arm contributes a
+                // metaclass. Check the return type itself because `type[C] | type[int]`
+                // has the same provisional metaclasses but still needs the fallback.
                 if let Type::Union(returns) = self.expand_top_level_aliases(db, env)
                     && returns.contains_member(db, KnownClass::Type.to_instance(db, env))
                 {

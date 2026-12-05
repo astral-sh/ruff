@@ -1432,6 +1432,111 @@ class D(metaclass=make_other): ...
 reveal_type(type(D))  # revealed: type[Unknown | type]
 ```
 
+## A protocol that covers every class object
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+In the factory annotation, `type[object]` covers `type[C]`. Every class object has a name, so
+`Named` in turn covers `type[object]`. This lets us infer `C.__name__` precisely.
+
+```pyi
+from typing import Protocol
+
+class Named(Protocol):
+    @property
+    def __name__(self) -> str: ...
+
+def make_class(*args: object) -> type[C] | type[object] | Named: ...
+
+class C(metaclass=make_class): ...
+
+reveal_type(type(C))  # revealed: type[Named]
+reveal_type(C.__name__)  # revealed: str
+C.missing()  # error: [missing-attribute]
+```
+
+Specializing a type alias can introduce the same overlap.
+
+```pyi
+type Result[T] = type[Specialized] | T | Named
+
+def make_specialized(*args: object) -> Result[type]: ...
+
+class Specialized(metaclass=make_specialized): ...
+
+reveal_type(Specialized.__name__)  # revealed: str
+Specialized.missing()  # error: [missing-attribute]
+```
+
+Once `Named` has absorbed `type`, we need to compare `type[D]` with `Named` itself. Here the
+metaclass of `D` depends on `items` and ultimately inherits from `object`. Dropping `type[D]` while
+inferring that base would leave an extra `list[Named]` and prevent us from appending `value`.
+
+```pyi
+from typing import Union
+
+class Meta(Base): ...
+class Parent(metaclass=Meta): ...
+class D(Parent): ...
+
+value: Union[Named, type, type[D]]
+items = [value]
+Base = (items, object)[1]
+
+reveal_type(items)  # revealed: list[Named | type[D]]
+items.append(value)
+```
+
+## A metaclass factory with a nested `type[T]` return type
+
+The alias `T` simplifies to `type`, so `type[T]` simplifies to `type[type]`. We infer the same
+metaclass whether we look up a class attribute first or call the factory first.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```pyi
+class Meta(type): ...
+
+type T = type[C] | type[object]
+
+def make_class(*args: object) -> type[T] | Meta: ...
+
+class C(metaclass=make_class): ...
+
+C.missing()  # error: [missing-attribute]
+reveal_type(type(C))  # revealed: type[type]
+
+type U = type[D] | type[object]
+
+def make_other(*args: object) -> type[U] | Meta: ...
+
+class D(metaclass=make_other): ...
+
+make_other()
+D.missing()  # error: [missing-attribute]
+reveal_type(type(D))  # revealed: type[type]
+```
+
+The same bound can become visible only when we expand the aliases inside `type[V]`.
+
+```pyi
+type All = type[object]
+type V = type[E] | All
+
+def make_aliased(*args: object) -> type[V] | Meta: ...
+
+class E(metaclass=make_aliased): ...
+
+E.missing()  # error: [missing-attribute]
+reveal_type(type(E))  # revealed: type[type]
+```
+
 ## Inheriting a recursive metaclass from a later base
 
 The metaclass of `Parent` depends on the metaclass of `Child`. If we look up `Parent` first, we must
@@ -1549,6 +1654,25 @@ class C(metaclass=Meta): ...
 value: int | type
 items = [value, C]
 Base = getattr(items[0], "base", type)
+
+reveal_type(items)  # revealed: list[int | type | <class 'C'>]
+```
+
+## Union simplification with a metaclass factory
+
+The factory returns an instance of `M`, whose base depends on `items`. Until we know whether `M`
+inherits from `type`, we need to keep `C` in the list's element type.
+
+```pyi
+def make_class(*args: object) -> M: ...
+
+class C(metaclass=make_class): ...
+
+value: int | type
+items = [value, C]
+Base = getattr(items[0], "base", type)
+
+class M(Base): ...
 
 reveal_type(items)  # revealed: list[int | type | <class 'C'>]
 ```

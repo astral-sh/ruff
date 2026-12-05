@@ -564,7 +564,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     ast::Operator::BitOr => {
                         let left = self.infer_type_expression(&binary.left);
                         let right = self.infer_type_expression(&binary.right);
-                        UnionType::from_two_elements_leave_aliases(db, env, left, right)
+                        UnionType::from_two_elements_in_annotation(db, env, left, right)
                     }
                     ast::Operator::BitAnd => {
                         if let Some(builder) =
@@ -1318,7 +1318,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             None
         };
         InferredUnionOperand {
-            annotation: UnionType::from_two_elements_leave_aliases(
+            annotation: UnionType::from_two_elements_in_annotation(
                 db,
                 env,
                 left.annotation,
@@ -1814,8 +1814,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let subclass_of_type_argument = |builder: &Self, slice: &ast::Expr, slice_ty: Type<'db>| {
             let slice_ty = slice_ty.resolve_type_alias(db);
             let slice_ty = match slice_ty {
-                Type::Union(union) if union.has_aliases(builder.db()) => {
-                    union.expand_aliases(db, env)
+                Type::Union(union) if union.has_aliases(db) => {
+                    union.expand_aliases_in_annotation(db, env)
                 }
                 _ => slice_ty,
             };
@@ -1867,7 +1867,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 let parameters_ty = match self.infer_expression(value, TypeContext::default()) {
                     Type::SpecialForm(SpecialFormType::Union) => match &**parameters {
                         ast::Expr::Tuple(tuple) => {
-                            let ty = UnionType::from_elements_leave_aliases(
+                            let ty = UnionType::from_elements_in_annotation(
                                 db,
                                 env,
                                 tuple
@@ -2567,7 +2567,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     std::slice::from_ref(arguments_slice)
                 };
                 let mut has_unpacked_typevartuple = false;
-                let union_ty = UnionType::from_elements_leave_aliases(
+                let union_ty = UnionType::from_elements_in_annotation(
                     db,
                     env,
                     arguments.iter().map(|argument| {
