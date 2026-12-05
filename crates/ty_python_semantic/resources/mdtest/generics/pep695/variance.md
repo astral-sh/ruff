@@ -672,6 +672,32 @@ def check(node: Node[int] | Node[object]) -> None:
     reveal_type(node)  # revealed: Node[int] | Node[object]
 ```
 
+## Recursive specialization in an overload for an inferred attribute
+
+`Node` consumes `T` in `put`. Once we infer contravariance, the call to `project` selects the second
+overload, so the inferred type of `field` is `object`.
+
+```py
+from __future__ import annotations
+
+from typing import overload
+
+@overload
+def project[U](key: Node[object], value: U) -> U: ...
+@overload
+def project(key: object, value: object) -> object: ...
+def project(key: object, value: object) -> object:
+    return value
+
+class Node[T]:
+    def put(self, key: Node[int], value: T) -> Node[T] | Node[object]:
+        self.field = project(key, [value])
+        return self
+
+def specialize(node: Node[object]) -> Node[int]:
+    return node
+```
+
 ## Class Attributes
 
 ### Mutable Attributes
