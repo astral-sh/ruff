@@ -20,7 +20,6 @@ def answer() -> int:
 
 answer()
 ";
-    // No workspace folders: the server uses its current directory.
     let paths = [
         "main.py",
         "stub.pyi",
@@ -36,6 +35,7 @@ exclude = ["excluded"]
 "#,
         )?
         .with_files(paths.map(|path| (path, source)))?
+        .with_workspace(SystemPath::new(""), None)?
         .build()
         .wait_until_workspaces_are_initialized();
 
