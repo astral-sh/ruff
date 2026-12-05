@@ -30,6 +30,7 @@ crates/ruff_python_formatter/src/generated.rs -diff linguist-generated=true text
 
 # These tests assert trailing spaces in source or generated fixes.
 crates/ruff_linter/src/rules/flake8_pie/snapshots/ruff_linter__rules__flake8_pie__tests__unnecessary-spread_PIE800.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/resources/mdtest/flake8-pie/unnecessary-spread-whitespace.md whitespace=-blank-at-eol
 crates/ruff_linter/resources/mdtest/flake8-pyi/docstring-in-stub-whitespace.md whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/flake8_raise/snapshots/ruff_linter__rules__flake8_raise__tests__unnecessary-paren-on-raise-exception_RSE102.py.snap whitespace=-blank-at-eol
 crates/ruff_linter/resources/mdtest/flake8-raise/unnecessary-paren-on-raise-exception-whitespace.md whitespace=-blank-at-eol
