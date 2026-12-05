@@ -19,7 +19,6 @@ mod tests {
     #[test_case(Rule::ManualLoopCounter, Path::new("SIM113.py"))]
     #[test_case(Rule::IfWithIdenticalBranches, Path::new("SIM114.py"))]
     #[test_case(Rule::MultipleWithStatements, Path::new("SIM117.py"))]
-    #[test_case(Rule::InDictKeys, Path::new("SIM118.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(

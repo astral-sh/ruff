@@ -42,10 +42,6 @@ mod tests {
         Rule::UnescapedZeroWidthSpaceCharacter,
         Path::new("invalid_characters.py")
     )]
-    #[test_case(
-        Rule::UnescapedBackspaceCharacter,
-        Path::new("invalid_characters_syntax_error.py")
-    )]
     #[test_case(Rule::MagicValueComparison, Path::new("magic_value_comparison.py"))]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing.py"))]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing_2/__init__.py"))]

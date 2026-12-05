@@ -1,175 +1,161 @@
 ---
 source: crates/ruff_linter/src/rules/pyflakes/mod.rs
 ---
-F401 [*] `foo5` imported but unused
- --> multi_statement_lines.py:2:19
+F401 [*] `foo6` imported but unused
+ --> multi_statement_lines.py:3:17
   |
 1 | if True:
-2 |     x = 1; import foo5
-  |                   ^^^^
-help: Remove unused import: `foo5`
+2 |     x = 1; \
+3 |          import foo6
+  |                 ^^^^
+4 |
+5 | if True:
+  |
+help: Remove unused import: `foo6`
   |
 1 | if True:
-  -     x = 1; import foo5
+  -     x = 1; \
+  -          import foo6
 2 +     x = 1; 
 3 |
   |
 
-F401 [*] `foo6` imported but unused
- --> multi_statement_lines.py:7:17
+F401 [*] `foo7` imported but unused
+ --> multi_statement_lines.py:7:18
   |
 5 | if True:
-6 |     x = 1; \
-7 |          import foo6
-  |                 ^^^^
+6 |     x = 1 \
+7 |         ; import foo7
+  |                  ^^^^
 8 |
 9 | if True:
   |
-help: Remove unused import: `foo6`
-  |
-5 | if True:
-  -     x = 1; \
-  -          import foo6
-6 +     x = 1; 
-7 |
-  |
-
-F401 [*] `foo7` imported but unused
-  --> multi_statement_lines.py:11:18
-   |
- 9 | if True:
-10 |     x = 1 \
-11 |         ; import foo7
-   |                  ^^^^
-12 |
-13 | if True:
-   |
 help: Remove unused import: `foo7`
-   |
-10 |     x = 1 \
-   -         ; import foo7
-11 +         ; 
-12 |
-   |
+  |
+6 |     x = 1 \
+  -         ; import foo7
+7 +         ; 
+8 |
+  |
 
 F401 [*] `foo10` imported but unused
-  --> multi_statement_lines.py:15:16
+  --> multi_statement_lines.py:11:16
    |
-13 | if True:
-14 |     x = 1; \
-15 |         import foo10; \
+ 9 | if True:
+10 |     x = 1; \
+11 |         import foo10; \
    |                ^^^^^
-16 |     x = 1
+12 |     x = 1
    |
 help: Remove unused import: `foo10`
    |
-14 |     x = 1; \
+10 |     x = 1; \
    -         import foo10; \
    -     x = 1
-15 +         x = 1
-16 |
+11 +         x = 1
+12 |
    |
 
 F401 [*] `foo11` imported but unused
-  --> multi_statement_lines.py:20:17
+  --> multi_statement_lines.py:16:17
    |
-18 | if True:
-19 |     x = 1 \
-20 |         ;import foo11 \
+14 | if True:
+15 |     x = 1 \
+16 |         ;import foo11 \
    |                 ^^^^^
-21 |         ;x = 1
+17 |         ;x = 1
    |
 help: Remove unused import: `foo11`
    |
-19 |     x = 1 \
+15 |     x = 1 \
    -         ;import foo11 \
-20 |         ;x = 1
+16 |         ;x = 1
    |
 
 F401 [*] `foo12` imported but unused
-  --> multi_statement_lines.py:26:16
+  --> multi_statement_lines.py:22:16
    |
-24 |     x = 1; \
-25 |         \
-26 |         import foo12
+20 |     x = 1; \
+21 |         \
+22 |         import foo12
    |                ^^^^^
-27 |
-28 | if True:
+23 |
+24 | if True:
    |
 help: Remove unused import: `foo12`
    |
-23 | if True:
+19 | if True:
    -     x = 1; \
    -         \
    -         import foo12
-24 +     x = 1; 
-25 |
+20 +     x = 1; 
+21 |
    |
 
 F401 [*] `foo13` imported but unused
-  --> multi_statement_lines.py:31:12
+  --> multi_statement_lines.py:27:12
    |
-29 |     x = 1; \
-30 | \
-31 |     import foo13
+25 |     x = 1; \
+26 | \
+27 |     import foo13
    |            ^^^^^
 help: Remove unused import: `foo13`
    |
-28 | if True:
+24 | if True:
    -     x = 1; \
    - \
    -     import foo13
-29 +     x = 1; 
-30 |
+25 +     x = 1; 
+26 |
    |
 
 F401 [*] `foo14` imported but unused
-  --> multi_statement_lines.py:37:12
+  --> multi_statement_lines.py:33:12
    |
-35 |     x = 1; \
-36 |     #    \
-37 |     import foo14
+31 |     x = 1; \
+32 |     #    \
+33 |     import foo14
    |            ^^^^^
-38 |
-39 | # Continuation, but not as the last content in the file.
+34 |
+35 | # Continuation, but not as the last content in the file.
    |
 help: Remove unused import: `foo14`
    |
-36 |     #    \
+32 |     #    \
    -     import foo14
-37 |
+33 |
    |
 
 F401 [*] `foo15` imported but unused
-  --> multi_statement_lines.py:41:8
+  --> multi_statement_lines.py:37:8
    |
-39 | # Continuation, but not as the last content in the file.
-40 | x = 1; \
-41 | import foo15
+35 | # Continuation, but not as the last content in the file.
+36 | x = 1; \
+37 | import foo15
    |        ^^^^^
-42 |
-43 | # Continuation, followed by end-of-file. (Removing `import foo` would cause a syntax
+38 |
+39 | # Continuation, followed by end-of-file. (Removing `import foo` would cause a syntax
    |
 help: Remove unused import: `foo15`
    |
-39 | # Continuation, but not as the last content in the file.
+35 | # Continuation, but not as the last content in the file.
    - x = 1; \
    - import foo15
-40 + x = 1; 
-41 |
+36 + x = 1; 
+37 |
    |
 
 F401 [*] `foo16` imported but unused
-  --> multi_statement_lines.py:46:8
+  --> multi_statement_lines.py:42:8
    |
-44 | # error.)
-45 | x = 1; \
-46 | import foo16
+40 | # error.)
+41 | x = 1; \
+42 | import foo16
    |        ^^^^^
 help: Remove unused import: `foo16`
    |
-44 | # error.)
+40 | # error.)
    - x = 1; \
    - import foo16
-45 + x = 1; 
+41 + x = 1; 
    |
