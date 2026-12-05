@@ -6,7 +6,7 @@ use lsp_types::{
 use ty_ide::selection_range;
 use ty_project::{ProjectDatabase, SemanticDb as _};
 
-use crate::document::{PositionExt, ToRangeExt};
+use crate::document::{PositionExt, ToRangeExt, cell_content_range};
 use crate::server::api::traits::{
     BackgroundDocumentRequestHandler, RequestHandler, RetriableRequestHandler,
 };
@@ -41,6 +41,7 @@ impl BackgroundDocumentRequestHandler for SelectionRangeRequestHandler {
             return Ok(None);
         };
         let python_file = db.program_file(file).python_file(db);
+        let cell_range = cell_content_range(db, file, snapshot.document().uri());
 
         let mut results = Vec::new();
 
@@ -51,7 +52,7 @@ impl BackgroundDocumentRequestHandler for SelectionRangeRequestHandler {
                 continue;
             };
 
-            let ranges = selection_range(db, python_file, offset);
+            let ranges = selection_range(db, python_file, offset, cell_range);
             if !ranges.is_empty() {
                 // Convert ranges to nested LSP SelectionRange structure
                 let mut lsp_range = None;

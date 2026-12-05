@@ -38,7 +38,9 @@ use ty_project::{
     UseUv, UvSyncProgress, UvWorkspace, watch,
 };
 use ty_project::{ProjectDatabase, ProjectMetadata, ProjectReloadResult};
-use ty_python_semantic::{FixAllResult, fix_all_diagnostics, suppress_all_diagnostics};
+use ty_python_semantic::{
+    FixAllResult, FixProgress, fix_all_diagnostics, suppress_all_diagnostics,
+};
 use ty_static::EnvVars;
 
 use crate::args::{CheckCommand, Command, ExplainCommand, HelpFormat};
@@ -442,13 +444,13 @@ impl MainLoop {
                     self.sync_progress = None;
                     let db = db.clone();
                     let sender = self.sender.clone();
-                    let progress = CheckProgress::new(self.progress.clone());
 
                     // Keep the errors in case a uv wakeup restarts this check without changes.
-                    let errors = recheck
-                        .as_ref()
-                        .map(|recheck| recheck.errors.clone())
-                        .unwrap_or_default();
+                    let (message, errors) = match &recheck {
+                        Some(recheck) => ("Rechecking", recheck.errors.clone()),
+                        None => ("Checking", Vec::new()),
+                    };
+                    let progress = ProgressBar::new(self.progress.clone(), message);
 
                     // Spawn a new task that checks the project. This needs to be done in a separate thread
                     // to prevent blocking the main loop here.
@@ -515,18 +517,23 @@ impl MainLoop {
                                     recheck.start.elapsed().as_secs_f64(),
                                 );
                             } else {
+                                let progress = ProgressBar::for_fixes(self.progress.clone(), mode);
+                                let fix_progress = progress.as_ref().map(|p| p as &dyn FixProgress);
+
                                 let start = ruff_db::Instant::now();
                                 let outcome = match mode {
                                     FixMode::AddIgnore => suppress_all_diagnostics(
                                         db,
                                         result,
                                         &self.cancellation_token,
+                                        fix_progress,
                                     ),
                                     FixMode::ApplyFixes => fix_all_diagnostics(
                                         db,
                                         result,
                                         Applicability::Safe,
                                         &self.cancellation_token,
+                                        fix_progress,
                                     ),
                                 };
 
@@ -665,8 +672,7 @@ impl MainLoop {
         rayon::spawn(move || {
             let indexed = {
                 // Indicatif skips terminal cleanup while unwinding.
-                let progress = CheckProgress::new(progress);
-                progress.start_indexing();
+                let _progress = ProgressBar::for_indexing(progress);
                 salsa::Cancelled::catch(|| db.project().files(&db))
             };
 
@@ -809,11 +815,11 @@ impl MainLoop {
 #[expect(clippy::needless_pass_by_value)]
 fn check_project(
     db: ProjectDatabase,
-    progress: CheckProgress,
+    progress: Option<ProgressBar>,
     errors: Vec<Diagnostic>,
 ) -> Result<Vec<Diagnostic>, salsa::Cancelled> {
     // Clear the progress bar after unwinding, even if the check was cancelled.
-    let bar = &progress.bar;
+    let bar = progress.as_ref().map(|progress| &progress.bar);
     salsa::Cancelled::catch(|| {
         let mut reporter = CheckReporter {
             bar,
@@ -885,33 +891,71 @@ fn exit_status_from_diagnostics(
     }
 }
 
-struct CheckProgress {
+struct ProgressBar {
     /// Show a spinner during indexing and a file count once the number of files to check is known.
     bar: indicatif::ProgressBar,
     multi_progress: indicatif::MultiProgress,
 }
 
-impl CheckProgress {
-    fn new(multi_progress: indicatif::MultiProgress) -> Self {
-        Self {
-            bar: multi_progress.add(indicatif::ProgressBar::hidden()),
-            multi_progress,
+impl ProgressBar {
+    fn new(multi_progress: indicatif::MultiProgress, message: &'static str) -> Option<Self> {
+        if multi_progress.is_hidden() {
+            return None;
         }
+
+        Some(Self {
+            bar: multi_progress.add(indicatif::ProgressBar::new_spinner().with_message(message)),
+            multi_progress,
+        })
     }
 
-    fn start_indexing(&self) {
-        if self.bar.is_hidden() {
-            return;
-        }
+    fn for_indexing(multi_progress: indicatif::MultiProgress) -> Option<Self> {
+        let progress = Self::new(multi_progress, "Indexing files")?;
+        progress.bar.enable_steady_tick(Duration::from_millis(100));
 
+        Some(progress)
+    }
+
+    fn for_fixes(multi_progress: indicatif::MultiProgress, mode: FixMode) -> Option<Self> {
+        let message = match mode {
+            FixMode::AddIgnore => "Adding ignores",
+            FixMode::ApplyFixes => "Fixing",
+        };
+
+        Self::new(multi_progress, message)
+    }
+}
+
+fn set_file_count(bar: &indicatif::ProgressBar, files: usize) {
+    bar.set_style(
+        indicatif::ProgressStyle::with_template(
+            "{msg:8.dim} {wide_bar:.green/black.dim} {pos}/{len} files",
+        )
+        .unwrap()
+        .progress_chars("--"),
+    );
+    bar.set_length(files as u64);
+    bar.force_draw();
+}
+
+impl FixProgress for ProgressBar {
+    fn start_fixing(&self, files: usize) {
+        set_file_count(&self.bar, files);
+    }
+
+    fn file_finished(&self) {
+        self.bar.inc(1);
+    }
+
+    fn start_writing(&self) {
         self.bar
             .set_style(indicatif::ProgressStyle::default_spinner());
-        self.bar.set_message("Indexing files");
+        self.bar.set_message("Writing changes");
         self.bar.enable_steady_tick(Duration::from_millis(100));
     }
 }
 
-impl Drop for CheckProgress {
+impl Drop for ProgressBar {
     fn drop(&mut self) {
         self.bar.finish_and_clear();
         self.multi_progress.remove(&self.bar);
@@ -920,7 +964,7 @@ impl Drop for CheckProgress {
 
 /// A progress reporter for `ty check`.
 struct CheckReporter<'a> {
-    bar: &'a indicatif::ProgressBar,
+    bar: Option<&'a indicatif::ProgressBar>,
     collector: CollectReporter,
 }
 
@@ -928,21 +972,17 @@ impl ProgressReporter for CheckReporter<'_> {
     fn set_files(&mut self, files: usize) {
         self.collector.set_files(files);
 
-        self.bar.set_length(files as u64);
-        self.bar.set_message("Checking");
-        self.bar.set_style(
-            indicatif::ProgressStyle::with_template(
-                "{msg:8.dim} {wide_bar:.green/black.dim} {pos}/{len} files",
-            )
-            .unwrap()
-            .progress_chars("--"),
-        );
-        self.bar.force_draw();
+        if let Some(bar) = self.bar {
+            set_file_count(bar, files);
+        }
     }
 
     fn report_checked_file(&self, db: &ProjectDatabase, file: File, diagnostics: &[Diagnostic]) {
         self.collector.report_checked_file(db, file, diagnostics);
-        self.bar.inc(1);
+
+        if let Some(bar) = self.bar {
+            bar.inc(1);
+        }
     }
 
     fn report_diagnostics(&mut self, db: &ProjectDatabase, diagnostics: Vec<Diagnostic>) {

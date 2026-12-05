@@ -35,8 +35,7 @@ use crate::types::infer::{
     TypeExpressionFlags, infer_deferred_types, infer_function_default_types,
 };
 use crate::types::relation::{
-    HasRelationToVisitor, IsDisjointVisitor, TypeRelation, TypeRelationChecker, TypeVarEvaluation,
-    try_constraint,
+    RelationVisitors, TypeRelation, TypeRelationChecker, TypeVarEvaluation, try_constraint,
 };
 use crate::types::tuple::{Tuple, TupleType, VariableSegment};
 use crate::types::typed_dict::unpacked_typed_dict_from_kwargs_annotation;
@@ -633,17 +632,11 @@ impl<'db> CallableSignature<'db> {
         constraints: Construction<'_, 'c, 'db>,
         inferable: TypeVarSet<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        let relation_visitor = HasRelationToVisitor::default(constraints.builder);
-        let disjointness_visitor = IsDisjointVisitor::default(constraints.builder);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints);
         let materialization_visitor = ApplyTypeMappingVisitor::new(env);
         let checker = TypeRelationChecker::constraint_set_assignability(
-            env,
-            constraints,
             inferable,
-            &relation_visitor,
-            &disjointness_visitor,
-            &signature_relation_visitor,
+            &visitors,
             &materialization_visitor,
         );
         checker.check_callable_signature_pair_inner(db, source, &self.overloads)
@@ -903,10 +896,8 @@ pub(super) fn walk_signature<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
     for ty in signature.receiver_constraint_types() {
         visitor.visit_type(db, ty);
     }
-    // By default we usually don't visit the type of the default value,
-    // as it isn't relevant to most things
     for parameter in &signature.parameters {
-        visitor.visit_type(db, parameter.annotated_type());
+        visitor.visit_parameter(db, parameter);
     }
     if !signature.is_paramspec_value() {
         visitor.visit_type(db, signature.return_ty);
@@ -2447,19 +2438,14 @@ impl<'db> Signature<'db> {
         let implementation = self.clone().with_return_type(Type::unknown());
         let overload = overload.clone().with_return_type(Type::unknown());
         let constraints = ConstraintSetBuilder::new();
-        let relation_visitor = HasRelationToVisitor::default(&constraints);
-        let disjointness_visitor = IsDisjointVisitor::default(&constraints);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints.unlimited());
         let materialization_visitor = ApplyTypeMappingVisitor::new(env);
-        let checker = TypeRelationChecker::constraint_set_assignability_with_context(
-            env,
-            constraints.unlimited(),
+        let checker = TypeRelationChecker::constraint_set_assignability(
             TypeVarSet::None,
-            &relation_visitor,
-            &disjointness_visitor,
-            &signature_relation_visitor,
+            &visitors,
             &materialization_visitor,
-        );
+        )
+        .with_error_context();
 
         let is_consistent = checker
             .check_signature_pair(db, &implementation, &overload)
@@ -2484,18 +2470,15 @@ impl<'db> Signature<'db> {
         debug_assert!(overload.is_non_generic());
 
         let constraints = ConstraintSetBuilder::new();
-        let relation_visitor = HasRelationToVisitor::default(&constraints);
-        let disjointness_visitor = IsDisjointVisitor::default(&constraints);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints.unlimited());
         let materialization_visitor = ApplyTypeMappingVisitor::new(env);
-        let checker = TypeRelationChecker::assignability_with_context(
-            env,
-            constraints.unlimited(),
-            &relation_visitor,
-            &disjointness_visitor,
-            &signature_relation_visitor,
+        let checker = TypeRelationChecker::new(
+            TypeRelation::Assignability,
+            TypeVarSet::None,
+            &visitors,
             &materialization_visitor,
-        );
+        )
+        .with_error_context();
 
         let is_consistent = checker
             .check_type_pair(db, overload.return_ty, self.return_ty)
@@ -3208,8 +3191,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         // Use `always` as the cycle value so valid fixed points can close; any real mismatch in
         // the finite layer still bubbles out of `work`, because only exact active revisits take
         // this branch and the result is not memoized.
-        self.signature_relation_visitor
-            .visit(&key, || self.always(), work)
+        self.visitors.signatures.visit(&key, || self.always(), work)
     }
 
     fn check_paramspec_equivalence(
@@ -5606,7 +5588,7 @@ impl<'db> Parameters<'db> {
 
         let default_type = |param: &ast::ParameterWithDefault| {
             param.default().map(|_| {
-                ParameterDefault::Deferred(index.expect_single_definition(&param.parameter))
+                ParameterDefault::Deferred(index.expect_single_definition(db, &param.parameter))
             })
         };
 
@@ -6378,7 +6360,7 @@ impl<'db> Parameter<'db> {
         parameter: &ast::Parameter,
         kind: ParameterKind<'db>,
     ) -> Self {
-        let definition = Some(index.expect_single_definition(parameter));
+        let definition = Some(index.expect_single_definition(db, parameter));
 
         let (annotated_type, inferred_annotation, annotation_flags, has_starred_annotation) =
             if let Some(annotation) = parameter.annotation() {
@@ -6622,7 +6604,7 @@ fn parameter_default_type<'db>(db: &'db dyn Db, parameter: Definition<'db>) -> T
         return Type::unknown();
     };
     let program_file = parameter.program_file(db);
-    let function = semantic_index(db, program_file).expect_single_definition(function);
+    let function = semantic_index(db, program_file).expect_single_definition(db, function);
     let module = parsed_module(db, program_file.python_file(db)).load(db);
     let Some(default) = node.node(&module).default() else {
         return Type::unknown();

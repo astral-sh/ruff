@@ -26,6 +26,8 @@ If you have permission, apply the selected labels when creating the PR or afterw
 that the PR's actual labels include them and have the intended effect on each changelog. If the
 available labels or a Rooster configuration could not be inspected, say so when reporting the PR.
 
+In PR descriptions, don't list checks that CI already runs.
+
 ## Code Review Rules
 
 For security reviews of Ruff and ty runtime changes, use the

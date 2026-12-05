@@ -1190,6 +1190,36 @@ impl TestServer {
         })
     }
 
+    pub(crate) fn document_highlights_request(
+        &mut self,
+        uri: &Uri,
+        position: Position,
+    ) -> Option<Vec<lsp_types::DocumentHighlight>> {
+        self.send_request_await::<lsp_types::DocumentHighlightRequest>(
+            lsp_types::DocumentHighlightParams {
+                text_document_position_params: lsp_types::TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position,
+                },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            },
+        )
+    }
+
+    pub(crate) fn document_symbols_request(
+        &mut self,
+        uri: &Uri,
+    ) -> Option<lsp_types::DocumentSymbolResponse> {
+        self.send_request_await::<lsp_types::DocumentSymbolRequest>(
+            lsp_types::DocumentSymbolParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            },
+        )
+    }
+
     /// Adds a workspace folder configuration to this wrapper's state.
     ///
     /// This is meant to roughly model VS Code's "Add Folder to Workspace"
@@ -1430,6 +1460,17 @@ impl TestServerBuilder {
         } else {
             None
         };
+        self
+    }
+
+    /// Enable or disable hierarchical document symbol responses.
+    pub(crate) fn enable_hierarchical_document_symbols(mut self, enabled: bool) -> Self {
+        self.client_capabilities
+            .text_document
+            .get_or_insert_default()
+            .document_symbol
+            .get_or_insert_default()
+            .hierarchical_document_symbol_support = Some(enabled);
         self
     }
 

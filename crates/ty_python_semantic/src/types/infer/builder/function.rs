@@ -60,7 +60,7 @@ use ruff_db::{
 };
 use ruff_diagnostics::{Edit, Fix};
 use ruff_python_edits::unwrapped_call_argument;
-use ty_module_resolver::{ImportingFile, ModuleName, resolve_module};
+use ty_module_resolver::{ModuleName, resolve_module};
 use ty_python_core::{
     Truthiness,
     definition::{Definition, DefinitionKind},
@@ -427,8 +427,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
 
         let decorator_inference =
-            (!decorator_list.is_empty()).then(|| function_known_decorators(self.db(), definition));
-        if let Some(decorator_inference) = decorator_inference.as_ref() {
+            (!decorator_list.is_empty()).then(|| function_known_decorators(db, definition));
+        if let Some(decorator_inference) = decorator_inference {
             self.context.extend(decorator_inference.context_result());
             self.expressions
                 .extend(decorator_inference.expression_types());
@@ -447,12 +447,19 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let mut dataclass_transformer_params = None;
         let mut final_decorator = None;
 
+        // For `@lambda _: lambda: f`, we need to normalize after applying the decorator
+        // to preserve the callable in `f`'s type `() -> Divergent`. If decorator inference
+        // heads the cycle, re-enter this definition on every iteration so Salsa runs
+        // its cycle recovery too. The first iteration also supplies a `Divergent`
+        // placeholder while the decorator expression types are still missing.
+        let initial_decorator_type = decorator_inference
+            .filter(|inference| inference.is_cycle_head)
+            .and_then(|_| infer_definition_types(db, definition).fallback_type());
+
         for decorator in decorator_list {
             let decorator_type = decorator_inference
-                .as_ref()
-                .and_then(|decorator_inference| {
-                    decorator_inference.expression_type(&decorator.expression)
-                })
+                .and_then(|inference| inference.expression_type(&decorator.expression))
+                .or(initial_decorator_type)
                 .unwrap_or_else(Type::unknown);
             let decorator_function_decorator =
                 FunctionDecorators::from_decorator_type(db, decorator_type);
@@ -855,7 +862,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 
     pub(super) fn infer_function_type_params(&mut self, function: &ast::StmtFunctionDef) {
-        let binding_context = self.index.expect_single_definition(function);
+        let binding_context = self.index.expect_single_definition(self.db(), function);
         let previous_typevar_binding_context =
             self.typevar_binding_context.replace(binding_context);
         self.infer_function_signature_annotations(function, binding_context);
@@ -1126,7 +1133,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.current_function_definition()
                 .expect("parameter in a function body scope")
         });
-        let function_definition = LazyCell::new(|| self.index.expect_single_definition(*function));
+        let function_definition =
+            LazyCell::new(|| self.index.expect_single_definition(db, *function));
         let default_type = |expr: &ast::Expr| {
             infer_function_default_types(db, *function_definition).expression_type(expr)
         };
@@ -1325,8 +1333,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return None;
         }
 
-        let class_definition = self.index.class_definition_of_method(scope)?;
-        let method_definition = self.index.expect_single_definition(function);
+        let class_definition = self.index.class_definition_of_method(db, scope)?;
+        let method_definition = self.index.expect_single_definition(db, function);
         let receiver_kind =
             MethodReceiverKind::from_function(db, method_definition, function_node)?;
         let class_literal = original_class_type(db, class_definition)?;
@@ -1785,7 +1793,7 @@ impl KnownFunction {
                                 call_expression,
                                 value,
                                 covering.parent(),
-                                builder.module().tokens(),
+                                builder.module().tokens(db),
                                 &source,
                             );
                             diagnostic.help("Remove the redundant `cast`");
@@ -2128,11 +2136,9 @@ impl KnownFunction {
                 let Some(module_name) = ModuleName::new(module_name) else {
                     return;
                 };
-                let importing_file = ImportingFile::File(
-                    builder.file(),
-                    builder.program_environment().resolver_environment(db),
-                );
-                let Some(module) = resolve_module(db, importing_file, &module_name) else {
+                let Some(module) =
+                    resolve_module(db, builder.context.importing_file(), &module_name)
+                else {
                     return;
                 };
 
@@ -2371,37 +2377,31 @@ fn is_instance_truthiness<'db>(
             Truthiness::Ambiguous
         }
 
-        // Create a new intersection that maps type variables to their upper bounds,
-        // and evaluate the truthiness of the `isinstance()` check with that type.
-        // Along the way, short-circuit to `AlwaysTrue` if we find any positive element
-        // that is always true.
         Type::Intersection(intersection) => {
-            let mut effective = IntersectionBuilder::new(db, env);
-            let mut found_tvars_or_newtypes = false;
-
-            for &positive in intersection.positive(db) {
+            let positives = intersection.positive(db);
+            let mut needs_expansion = false;
+            for &positive in positives {
                 if is_instance_truthiness(db, env, positive, class).is_always_true() {
                     return Truthiness::AlwaysTrue;
-                } else if let Type::TypeVar(tvar) = positive {
-                    match tvar.require_bound_or_constraints(db, env) {
-                        TypeVarBoundOrConstraints::UpperBound(bound) => {
-                            effective.add_positive_in_place(bound);
-                        }
-                        TypeVarBoundOrConstraints::Constraints(constraints) => {
-                            effective.add_positive_in_place(constraints.as_type(db, env));
-                        }
-                    }
-                    found_tvars_or_newtypes = true;
-                } else if let Type::NewTypeInstance(newtype) = positive {
-                    found_tvars_or_newtypes = true;
-                    effective.add_positive_in_place(newtype.concrete_base_type(db));
-                } else {
-                    effective.add_positive_in_place(positive);
                 }
+                needs_expansion |= matches!(positive, Type::TypeVar(_) | Type::NewTypeInstance(_));
             }
 
-            if !found_tvars_or_newtypes {
+            // Rebuilding the intersection can compare every pair of positive elements.
+            // Only do that when we need to expand a type variable or newtype.
+            if !needs_expansion {
                 return Truthiness::Ambiguous;
+            }
+
+            let mut effective = IntersectionBuilder::new(db, env);
+            for &positive in positives {
+                effective.add_positive_in_place(match positive {
+                    Type::TypeVar(tvar) => {
+                        tvar.require_bound_or_constraints(db, env).as_type(db, env)
+                    }
+                    Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db),
+                    other => other,
+                });
             }
 
             for &negative in intersection.negative(db) {

@@ -328,7 +328,13 @@ impl<'db> Type<'db> {
 
             Type::NewTypeInstance(newtype) => newtype
                 .concrete_base_type(db)
-                .try_upcast_to_callable_with_policy_and_context(db, env, policy, context, receiver),
+                .try_upcast_to_callable_with_policy_and_context(
+                    db,
+                    env,
+                    policy,
+                    context,
+                    Some(receiver.unwrap_or(self)),
+                ),
 
             Type::SubclassOf(subclass_of_ty) if policy == UpcastPolicy::Sound => {
                 Some(CallableTypes::one(CallableType::function_like(

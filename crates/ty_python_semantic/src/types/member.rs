@@ -172,7 +172,7 @@ pub(super) fn inherited_class_body_declaration<'db>(
             db,
             &env,
             index
-                .use_def_map(scope_id)
+                .use_def_map(db, scope_id)
                 .end_of_scope_symbol_declarations(symbol),
         )
         .ignore_conflicting_declarations()

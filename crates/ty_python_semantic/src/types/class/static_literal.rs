@@ -321,13 +321,8 @@ impl<'db> StaticClassLiteral<'db> {
 
     /// Returns `true` if any class in this class's MRO (excluding `object`) defines an ordering
     /// method (`__lt__`, `__le__`, `__gt__`, `__ge__`). Used by `@total_ordering` validation.
-    pub(crate) fn has_ordering_method_in_mro(
-        self,
-        db: &'db dyn Db,
-        specialization: Option<Specialization<'db>>,
-    ) -> bool {
-        self.total_ordering_root_method(db, specialization)
-            .is_some()
+    pub(crate) fn has_ordering_method_in_mro(self, db: &'db dyn Db) -> bool {
+        self.total_ordering_root_method(db, None).is_some()
     }
 
     /// Returns the type of the ordering method used by `@total_ordering`, if any.
@@ -355,10 +350,7 @@ impl<'db> StaticClassLiteral<'db> {
                         }
                         let member = class_member(db, base_literal.body_scope(db), name);
                         if let Some(ty) = member.ignore_possibly_undefined() {
-                            let base_specialization = base_class
-                                .static_class_literal(db)
-                                .and_then(|(_, spec)| spec);
-                            return Some(ty.apply_optional_specialization(db, base_specialization));
+                            return Some(base_class.specialize_type(db, ty));
                         }
                     }
                     ClassLiteral::Dynamic(dynamic) => {
@@ -440,7 +432,7 @@ impl<'db> StaticClassLiteral<'db> {
         let class_def_node = scope.node(db).expect_class().node(&parsed);
         class_def_node.type_params.as_ref().and_then(|type_params| {
             let index = semantic_index(db, program_file);
-            let definition = index.expect_single_definition(class_def_node);
+            let definition = index.expect_single_definition(db, class_def_node);
             GenericContext::from_type_params(db, index, definition, type_params)
         })
     }
@@ -633,7 +625,7 @@ impl<'db> StaticClassLiteral<'db> {
     pub(crate) fn definition(self, db: &'db dyn Db) -> Definition<'db> {
         let body_scope = self.body_scope(db);
         let index = semantic_index(db, body_scope.program_file(db));
-        index.expect_single_definition(body_scope.node(db).expect_class())
+        index.expect_single_definition(db, body_scope.node(db).expect_class())
     }
 
     pub(crate) fn apply_specialization(
@@ -735,7 +727,7 @@ impl<'db> StaticClassLiteral<'db> {
             let class_stmt = class.node(db, &module);
 
             let class_definition =
-                semantic_index(db, program_file).expect_single_definition(class_stmt);
+                semantic_index(db, program_file).expect_single_definition(db, class_stmt);
             expanded_class_base_entries(db, class.known(db), class_stmt, class_definition)
                 .into_iter()
                 .map(ExpandedClassBaseEntry::ty)
@@ -846,7 +838,7 @@ impl<'db> StaticClassLiteral<'db> {
         }
 
         let class_definition =
-            semantic_index(db, self.program_file(db)).expect_single_definition(class_stmt);
+            semantic_index(db, self.program_file(db)).expect_single_definition(db, class_stmt);
 
         class_stmt
             .decorator_list
@@ -875,7 +867,7 @@ impl<'db> StaticClassLiteral<'db> {
         let module = parsed_module(db, python_file).load(db);
         let class_stmt = self.node(db, &module);
         let class_definition =
-            semantic_index(db, program_file).expect_single_definition(class_stmt);
+            semantic_index(db, program_file).expect_single_definition(db, class_stmt);
 
         class_stmt.decorator_list.iter().position(|decorator| {
             let decorator_callable = decorator
@@ -958,7 +950,7 @@ impl<'db> StaticClassLiteral<'db> {
 
         #[salsa::tracked(
             returns(as_ref),
-            cycle_initial=|db, id, _, input| mro_ancestors_cycle_initial(db, id, input),
+            cycle_initial=|db, _, _, class| Err(Box::new(StaticMroError::cycle(db, class))),
             heap_size=ruff_memory_usage::heap_size
         )]
         fn named_tuple_ancestors<'db>(
@@ -984,7 +976,7 @@ impl<'db> StaticClassLiteral<'db> {
             .try_class_metadata_ancestors(db)
             .unwrap_or_else(StaticMroError::fallback_ancestors);
         let params = ancestors.iter().find_map(|base| {
-            let (literal, _) = base.into_class()?.static_class_literal(db)?;
+            let literal = base.into_class()?.static_class_literal(db)?;
             literal.dataclass_transformer_params(db)
         })?;
 
@@ -1005,7 +997,7 @@ impl<'db> StaticClassLiteral<'db> {
 
     #[salsa::tracked(
         returns(as_ref),
-        cycle_initial=|db, id, _, input| mro_ancestors_cycle_initial(db, id, input),
+        cycle_initial=|db, _, _, class| Err(Box::new(StaticMroError::cycle(db, class))),
         heap_size=ruff_memory_usage::heap_size
     )]
     fn try_mro_ancestors_unspecialized(
@@ -1033,16 +1025,10 @@ impl<'db> StaticClassLiteral<'db> {
     }
 
     /// Return `true` if `other` is present in this class's MRO.
-    pub(super) fn is_subclass_of(
-        self,
-        db: &'db dyn Db,
-        specialization: Option<Specialization<'db>>,
-        other: ClassType<'db>,
-    ) -> bool {
+    pub(super) fn is_subclass_of(self, db: &'db dyn Db, other: ClassType<'db>) -> bool {
         // `is_subclass_of` is checking the subtype relation, in which gradual types do not
         // participate, so we should not return `True` if we find `Any/Unknown` in the MRO.
-        self.iter_mro(db, specialization)
-            .contains(&ClassBase::Class(other))
+        self.iter_mro(db, None).contains(&ClassBase::Class(other))
     }
 
     /// Return whether this class defines its own non-default `__getattribute__`.
@@ -1080,7 +1066,7 @@ impl<'db> StaticClassLiteral<'db> {
 
         metaclass.iter_mro(db).any(|base| match base {
             ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => true,
-            ClassBase::Class(base) => base.static_class_literal(db).is_none_or(|(base, _)| {
+            ClassBase::Class(base) => base.static_class_literal(db).is_none_or(|base| {
                 implicit_attribute_names(db, base.body_scope(db))
                     .binary_search(&Name::new_static("__getattribute__"))
                     .is_ok()
@@ -1132,7 +1118,7 @@ impl<'db> StaticClassLiteral<'db> {
                     ClassBase::Class(class)
                         if class
                             .static_class_literal(db)
-                            .is_none_or(|(class, _)| class.has_own_custom_getattribute(db)) =>
+                            .is_none_or(|class| class.has_own_custom_getattribute(db)) =>
                     {
                         flags.insert(ClassInstanceFlags::HAS_CUSTOM_GETATTRIBUTE);
                     }
@@ -1299,7 +1285,7 @@ impl<'db> StaticClassLiteral<'db> {
                 base.into_class().and_then(|class| {
                     class
                         .static_class_literal(db)
-                        .and_then(|(lit, _)| lit.dataclass_transformer_params(db))
+                        .and_then(|lit| lit.dataclass_transformer_params(db))
                 })
             })
         })
@@ -1502,7 +1488,7 @@ impl<'db> StaticClassLiteral<'db> {
 
             let transform_info = candidate
                 .metaclass
-                .static_class_literal(db)
+                .static_class_literal_and_specialization(db)
                 .and_then(|(metaclass_literal, specialization)| {
                     metaclass_literal.inherited_dataclass_transformer_params(db, specialization)
                 })
@@ -2001,13 +1987,12 @@ impl<'db> StaticClassLiteral<'db> {
                 .iter_mro(db, specialization)
                 .filter_map(ClassBase::into_class)
                 .filter_map(|class| class.static_class_literal(db))
-                .filter(|(class, _)| !class.is_known(db, KnownClass::Object))
-                .any(|(class, _)| {
+                .filter(|class| !class.is_known(db, KnownClass::Object))
+                .any(|class| {
                     class_member(db, class.body_scope(db), name)
                         .ignore_possibly_undefined()
                         .is_some()
                 })
-            && self.has_ordering_method_in_mro(db, specialization)
             && let Some(root_method_ty) = self.total_ordering_root_method(db, specialization)
             && let Some(callables) = root_method_ty.try_upcast_to_callable(db, env)
         {
@@ -2663,7 +2648,7 @@ impl<'db> StaticClassLiteral<'db> {
         ancestors.iter().any(|base| match base {
             ClassBase::Class(class) => class
                 .static_class_literal(db)
-                .is_some_and(|(literal, _)| literal.is_frozen_dataclass(db) == Some(true)),
+                .is_some_and(|literal| literal.is_frozen_dataclass(db) == Some(true)),
             ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => true,
             ClassBase::Protocol | ClassBase::Generic | ClassBase::TypedDict(_) => false,
         })
@@ -2687,7 +2672,8 @@ impl<'db> StaticClassLiteral<'db> {
             let Some(base_class_type) = base.into_class() else {
                 break;
             };
-            let Some((base_class, base_specialization)) = base_class_type.static_class_literal(db)
+            let Some((base_class, base_specialization)) =
+                base_class_type.static_class_literal_and_specialization(db)
             else {
                 break;
             };
@@ -2819,7 +2805,9 @@ impl<'db> StaticClassLiteral<'db> {
             .filter_map(|superclass| {
                 let class = superclass.into_class()?;
 
-                if let Some((class_literal, specialization)) = class.static_class_literal(db) {
+                if let Some((class_literal, specialization)) =
+                    class.static_class_literal_and_specialization(db)
+                {
                     // Pydantic collects annotated attributes from every class in the model's MRO,
                     // including ordinary classes that are not themselves Pydantic models.
                     if field_policy.is_pydantic() || field_policy.matches(db, class_literal.into())
@@ -3645,7 +3633,9 @@ impl<'db> StaticClassLiteral<'db> {
                         continue;
                     };
                     if !classes_on_stack.insert(explicit_base_class_literal) {
-                        return true;
+                        // Another base can still lead back to the starting class.
+                        result = true;
+                        continue;
                     }
 
                     if visited_classes.insert(explicit_base_class_literal) {
@@ -3897,7 +3887,7 @@ impl<'db> StaticClassLiteral<'db> {
         let init_name: &Name = &"__init__".into();
         let new_name: &Name = &"__new__".into();
 
-        let use_def_map = index.use_def_map(class_body_scope.file_scope_id(db));
+        let use_def_map = index.use_def_map(db, class_body_scope.file_scope_id(db));
         let table = place_table(db, class_body_scope);
         // A declaration in a stub also creates a binding with no qualifiers. Resolve
         // both together so `value: Final[T]` is not also treated as a mutable `T`.
@@ -4032,19 +4022,6 @@ impl InheritanceCycle {
     pub(crate) const fn is_participant(self) -> bool {
         matches!(self, InheritanceCycle::Participant)
     }
-}
-
-fn mro_ancestors_cycle_initial<'db>(
-    db: &'db dyn Db,
-    _: salsa::Id,
-    class: StaticClassLiteral<'db>,
-) -> Result<Box<[ClassBase<'db>]>, Box<StaticMroError<'db>>> {
-    let env = ProgramEnvironment::from_scope(class.body_scope(db));
-    Err(Box::new(StaticMroError::cycle(
-        db,
-        &env,
-        class.apply_optional_specialization(db, None),
-    )))
 }
 
 fn explicit_bases_cycle_initial<'db>(

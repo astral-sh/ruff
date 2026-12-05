@@ -68,13 +68,15 @@ fn change_detected(event: &notify::Event) -> Option<ChangeKind> {
     // `ChangeKind::SourceFile` if any `.py`, `.pyi`, `.pyw`, or `.ipynb` files were modified.
     let mut source_file = false;
 
+    // On queue overflow, inotify sends a rescan request as a pathless `Other` event.
+    if event.need_rescan() {
+        return Some(ChangeKind::Configuration);
+    }
+
     if event.kind.is_access() || event.kind.is_other() {
         return None;
     }
 
-    if event.need_rescan() {
-        return Some(ChangeKind::Configuration);
-    }
     for path in &event.paths {
         if let Some(suffix) = path.extension() {
             match suffix.to_str() {
@@ -524,6 +526,15 @@ mod test_file_change_detector {
     use std::path::PathBuf;
 
     use crate::{ChangeKind, change_detected};
+
+    #[test]
+    fn rescan_after_event_queue_overflow() {
+        let event = notify::Event::new(notify::EventKind::Other);
+        assert_eq!(change_detected(&event), None);
+
+        let event = event.set_flag(notify::event::Flag::Rescan);
+        assert_eq!(change_detected(&event), Some(ChangeKind::Configuration));
+    }
 
     #[test]
     fn detect_correct_file_change() {

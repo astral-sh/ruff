@@ -243,12 +243,12 @@ impl<'src> Parser<'src> {
         // There's no fast path for when there are no parse errors because a lex error
         // always results in a parse error.
         if lex_errors.is_empty() {
-            return Parsed {
+            return Parsed::new(
                 syntax,
-                tokens: Tokens::new(tokens),
-                errors: parse_errors,
-                unsupported_syntax_errors: self.unsupported_syntax_errors,
-            };
+                Tokens::new(tokens),
+                parse_errors,
+                self.unsupported_syntax_errors,
+            );
         }
 
         let mut merged = Vec::with_capacity(parse_errors.len().saturating_add(lex_errors.len()));
@@ -275,12 +275,12 @@ impl<'src> Parser<'src> {
         merged.extend(parse_errors);
         merged.extend(lex_errors.map(ParseError::from));
 
-        Parsed {
+        Parsed::new(
             syntax,
-            tokens: Tokens::new(tokens),
-            errors: merged,
-            unsupported_syntax_errors: self.unsupported_syntax_errors,
-        }
+            Tokens::new(tokens),
+            merged,
+            self.unsupported_syntax_errors,
+        )
     }
 
     /// Returns the start position for a node that starts at the current token.

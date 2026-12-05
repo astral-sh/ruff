@@ -99,7 +99,7 @@ impl<'db> AttributeWriteRequirement<'db> {
         let missing_slot = object_ty
             .nominal_class(db, env)
             .and_then(|class| class.static_class_literal(db))
-            .is_some_and(|(class, _)| class.lacks_instance_storage(db, attribute));
+            .is_some_and(|class| class.lacks_instance_storage(db, attribute));
         match attribute_setattr_member(
             db,
             env,
@@ -188,7 +188,7 @@ pub(super) fn instance_setattr_dispatch<'db>(
 ) -> Option<FrozenDataclassDispatch<'db>> {
     object_ty
         .nominal_class(db, env)
-        .and_then(|class| class.static_class_literal(db))
+        .and_then(|class| class.static_class_literal_and_specialization(db))
         .and_then(|(class, specialization)| {
             class.inherited_frozen_dataclass_dispatch(db, specialization, "__setattr__", attribute)
         })
@@ -737,7 +737,7 @@ fn instance_attribute_write_requirement<'db>(
                 && object_ty
                     .nominal_class(db, env)
                     .and_then(|class| class.static_class_literal(db))
-                    .is_some_and(|(class, _)| class.lacks_instance_storage(db, attribute))
+                    .is_some_and(|class| class.lacks_instance_storage(db, attribute))
             {
                 InstanceAttributeWriteMember::SetAttr
             } else if let Some(instance_override) = instance_override {

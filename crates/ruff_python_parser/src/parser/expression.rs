@@ -142,6 +142,70 @@ impl<'src> Parser<'src> {
         self.at_ts(END_SEQUENCE_SET)
     }
 
+    /// Parses either a [`yield_expr`] or an expression accepted by `parse`.
+    ///
+    /// Python's grammar treats `yield_expr` as a separate alternative in rules
+    /// such as [`annotated_rhs`] (`yield_expr | star_expressions`) and [`group`]
+    /// (`'(' (yield_expr | named_expression) ')'`).
+    ///
+    /// If the expression starts with `yield`, the entire expression must match
+    /// `yield_expr`. For error recovery, `parse` consumes the full expression
+    /// before this check, so `yield if flag else None` is recovered as a
+    /// conditional expression and reported as invalid.
+    ///
+    /// [`yield_expr`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L727-L729
+    /// [`annotated_rhs`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L168
+    /// [`group`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L906-L907
+    pub(super) fn parse_yield_or(
+        &mut self,
+        context: ExpressionContext,
+        parse: impl FnOnce(&mut Self, ExpressionContext) -> ParsedExpr,
+    ) -> ParsedExpr {
+        if !self.at(TokenKind::Yield) {
+            return parse(self, context);
+        }
+
+        // test_err unparenthesized_yield_operand
+        // def generate(flag):
+        //     yield if flag else None
+        //     (yield, 1)
+        //     with (yield or 1): pass
+
+        // test_ok parenthesized_yield_and_yield_values
+        // def generate(flag, items):
+        //     (yield) if flag else None
+        //     yield 1 if flag else None
+        //     ((yield), 1)
+        //     yield (item for item in items)
+        //     yield from (item for item in items)
+
+        // In `yield x, y`, the tuple is the value of the yield. In `yield, y`,
+        // the yield is a tuple element and needs its own parentheses.
+        let keyword = self.current_token_range();
+        let parsed = parse(self, context.with_yield_expression_allowed());
+
+        if !matches!(parsed.expr, Expr::Yield(_) | Expr::YieldFrom(_)) {
+            self.add_error(ParseErrorType::UnparenthesizedYieldExpression, keyword);
+        }
+
+        parsed
+    }
+
+    /// Parses [`annotated_rhs`]: `yield_expr | star_expressions`.
+    ///
+    /// Python uses this rule for assignment values and f-string and t-string
+    /// replacement fields. Expression statements accept the same syntax via
+    /// [`simple_stmt`].
+    ///
+    /// [`annotated_rhs`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L168
+    /// [`simple_stmt`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L121-L130
+    pub(super) fn parse_yield_or_star_expressions(&mut self) -> ParsedExpr {
+        self.parse_yield_or(
+            ExpressionContext::starred_bitwise_or(),
+            Self::parse_expression_list,
+        )
+    }
+
     /// Parses every Python expression.
     ///
     /// Matches the `expressions` rule in the [Python grammar]. The [`ExpressionContext`] can be
@@ -423,7 +487,7 @@ impl<'src> Parser<'src> {
                     if left_precedence > OperatorPrecedence::None
                         || !context.is_yield_expression_allowed()
                     {
-                        self.add_error(ParseErrorType::InvalidYieldExpressionUsage, &expr);
+                        self.add_error(ParseErrorType::UnparenthesizedYieldExpression, &expr);
                     }
 
                     return expr.into();
@@ -1758,7 +1822,7 @@ impl<'src> Parser<'src> {
         // t"{*x and y}"
         // t"{*yield x}"
 
-        let value = self.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or());
+        let value = self.parse_yield_or_star_expressions();
 
         if !value.is_parenthesized && value.expr.is_lambda_expr() {
             // TODO(dhruvmanila): This requires making some changes in lambda expression
@@ -2310,11 +2374,15 @@ impl<'src> Parser<'src> {
         }
     }
 
-    /// Parses an expression in parentheses, a tuple expression, or a generator expression.
+    /// Parses a grouped expression, tuple, or generator expression.
     ///
-    /// Matches the `(tuple | group | genexp)` rule in the [Python grammar].
+    /// Python's [`group`], [`tuple`], and [`genexp`] rules all start with `(`.
+    /// A `group` can contain a `yield_expr`, as in `(yield x)`, whereas `tuple`
+    /// and `genexp` cannot use an unparenthesized `yield_expr` as an element.
     ///
-    /// [Python grammar]: https://docs.python.org/3/reference/grammar.html
+    /// [`group`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L906-L907
+    /// [`tuple`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L1019-L1021
+    /// [`genexp`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L1066-L1067
     fn parse_parenthesized_expression(&mut self) -> ParsedExpr {
         let start = self.node_start();
         self.bump(TokenKind::Lpar);
@@ -2340,14 +2408,21 @@ impl<'src> Parser<'src> {
             .into();
         }
 
-        // Use the more general rule of the three to parse the first element
-        // and limit it later.
-        let mut parsed_expr =
-            self.parse_named_expression_or_higher(ExpressionContext::first_parenthesized_element());
+        // Parse the initial expression before choosing between `tuple` (`,`),
+        // `genexp` (`for` or `async for`), and `group` (`)`).
+        let first_token = self.current_token_range();
+        let mut parsed_expr = self.parse_yield_or(
+            ExpressionContext::first_parenthesized_element(),
+            Self::parse_named_expression_or_higher,
+        );
 
         match self.current_token_kind() {
             TokenKind::Comma => {
                 // grammar: `tuple`
+                if parsed_expr.is_unparenthesized_yield_expr() {
+                    self.add_error(ParseErrorType::UnparenthesizedYieldExpression, first_token);
+                }
+
                 let tuple =
                     self.parse_tuple_expression(parsed_expr.expr, start, Parenthesized::Yes, |p| {
                         p.parse_named_expression_or_higher(ExpressionContext::starred_bitwise_or())
@@ -2360,6 +2435,24 @@ impl<'src> Parser<'src> {
             }
             TokenKind::Async | TokenKind::For => {
                 // grammar: `genexp`
+
+                // test_err yield_as_generator_element
+                // def generate(items):
+                //     (yield item for item in items)
+                //     (yield from item for item in items)
+                //     (yield x for x in (yield, 1))
+                //
+                // async def generate_async(items):
+                //     (yield item async for item in items)
+                //     (yield item async item in items)
+
+                // If `async` lacks its `for`, let the comprehension parser report it.
+                if parsed_expr.is_unparenthesized_yield_expr()
+                    && (self.at(TokenKind::For) || self.peek() == TokenKind::For)
+                {
+                    self.add_error(ParseErrorType::YieldAsGeneratorElement, first_token);
+                }
+
                 if parsed_expr.is_unparenthesized_starred_expr() {
                     self.add_unsupported_syntax_error(
                         UnsupportedSyntaxErrorKind::UnpackingInComprehension(
@@ -3077,6 +3170,10 @@ pub(super) struct ParsedExpr {
 }
 
 impl ParsedExpr {
+    const fn is_unparenthesized_yield_expr(&self) -> bool {
+        !self.is_parenthesized && matches!(self.expr, Expr::Yield(_) | Expr::YieldFrom(_))
+    }
+
     #[inline]
     pub(super) const fn is_unparenthesized_starred_expr(&self) -> bool {
         !self.is_parenthesized && self.expr.is_starred_expr()
@@ -3217,14 +3314,7 @@ impl ExpressionContext {
     fn first_parenthesized_element() -> Self {
         ExpressionContext::default()
             .with_starred_expression_allowed(StarredExpressionPrecedence::BitwiseOrUnlessGenerator)
-            .with_yield_expression_allowed()
             .with_for_excluded()
-    }
-
-    /// Create a new context allowing starred expression at bitwise OR precedence or yield
-    /// expression.
-    pub(super) fn yield_or_starred_bitwise_or() -> Self {
-        ExpressionContext::starred_bitwise_or().with_yield_expression_allowed()
     }
 
     fn disallow_starred_expressions(self) -> Self {
