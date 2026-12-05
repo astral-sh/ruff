@@ -52,7 +52,7 @@ impl LazyWorkDoneProgress {
         client: &Client,
         request_token: Option<ProgressToken>,
         begin: WorkDoneProgressBegin,
-        capabilities: ResolvedClientCapabilities,
+        capabilities: &ResolvedClientCapabilities,
     ) -> Self {
         let work_done = Self {
             inner: Arc::new(Inner {
