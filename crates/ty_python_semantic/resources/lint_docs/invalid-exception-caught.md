@@ -47,3 +47,10 @@ except ZeroDivisionError:
 
 This rule corresponds to Ruff's
 [`except-with-non-exception-classes` (`B030`)](https://docs.astral.sh/ruff/rules/except-with-non-exception-classes)
+
+## Fix safety
+
+If the `except` clause names `NotImplemented`, this rule's fix replaces it with
+`NotImplementedError`. The fix is always marked as unsafe because it changes which exceptions the
+`except` clause catches: catching `NotImplemented` raises a `TypeError` when an exception reaches the
+clause, while the fixed code catches `NotImplementedError` instead.

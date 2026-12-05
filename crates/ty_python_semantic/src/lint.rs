@@ -2,6 +2,7 @@ use crate::diagnostic::did_you_mean;
 use core::fmt;
 use itertools::Itertools;
 use ruff_db::diagnostic::{DiagnosticId, LintName, RuleMetadata, Severity};
+use ruff_diagnostics::Applicability;
 use rustc_hash::FxHashMap;
 use std::error::Error;
 use std::fmt::Formatter;
@@ -22,6 +23,9 @@ pub struct LintMetadata {
     pub default_level: Level,
 
     pub status: LintStatus,
+
+    /// Whether the lint's diagnostics come with a fix, and how safe that fix is.
+    pub fix_availability: FixAvailability,
 
     /// The source file in which the lint is declared.
     pub file: &'static str,
@@ -135,6 +139,10 @@ impl LintMetadata {
         &self.status
     }
 
+    pub fn fix_availability(&self) -> FixAvailability {
+        self.fix_availability
+    }
+
     pub fn file(&self) -> &str {
         self.file
     }
@@ -156,8 +164,60 @@ pub const fn lint_metadata_defaults(status: LintStatus) -> LintMetadata {
         raw_documentation: "",
         default_level: Level::Error,
         status,
+        fix_availability: FixAvailability::Never,
         file: "",
         line: 1,
+    }
+}
+
+/// Whether a lint's diagnostics come with a fix.
+///
+/// The mdtest suite checks every diagnostic against its lint's declared availability, so a lint
+/// that starts or stops offering fixes, or changes how safe they are, needs to update its
+/// declaration.
+///
+/// Display-only fixes are never applied and don't count as fixes, so a lint that only offers
+/// those is [`FixAvailability::Never`].
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum FixAvailability {
+    /// No diagnostic of this lint comes with a fix.
+    Never,
+
+    /// Some diagnostics of this lint come with a fix.
+    Sometimes(FixSafety),
+
+    /// Every diagnostic of this lint comes with a fix.
+    Always(FixSafety),
+}
+
+/// Whether a lint's fixes are safe.
+///
+/// `ty check --fix` only applies [`Applicability::Safe`] fixes. Editors offer both safe and
+/// unsafe fixes as quick fixes.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum FixSafety {
+    /// Every fix is [`Applicability::Safe`].
+    Safe,
+
+    /// Every fix is [`Applicability::Unsafe`].
+    Unsafe,
+
+    /// Some fixes are [`Applicability::Safe`] and others are [`Applicability::Unsafe`].
+    ///
+    /// For example, removing an unused `# ty: ignore` comment is usually safe, but it's unsafe
+    /// when it would turn a following comment like `# fmt: off` into an own-line comment.
+    Mixed,
+}
+
+impl FixSafety {
+    /// Returns `true` if a lint with this fix safety can offer a fix with the given
+    /// applicability.
+    pub fn allows(self, applicability: Applicability) -> bool {
+        match self {
+            FixSafety::Safe => applicability.is_safe(),
+            FixSafety::Unsafe => applicability.is_unsafe(),
+            FixSafety::Mixed => applicability.is_safe() || applicability.is_unsafe(),
+        }
     }
 }
 
@@ -283,7 +343,7 @@ macro_rules! declare_lint {
 
 #[cfg(test)]
 mod tests {
-    use super::{Level, LintStatus};
+    use super::{FixAvailability, FixSafety, Level, LintStatus};
 
     crate::declare_lint! {
         /// First line.
@@ -318,6 +378,35 @@ mod tests {
         let documentation = INCLUDED_DOCUMENTATION.documentation();
         assert!(documentation.starts_with("## What it does"));
         assert!(documentation.contains("\n    class_var: ClassVar[int] = 1\n"));
+    }
+
+    /// `ty check --fix` doesn't apply unsafe fixes, so the documentation of a lint that offers
+    /// them must explain when and why they're unsafe.
+    #[test]
+    fn lints_with_unsafe_fixes_document_fix_safety() {
+        let undocumented: Vec<_> = crate::default_lint_registry()
+            .lints()
+            .iter()
+            .filter(|lint| {
+                matches!(
+                    lint.fix_availability(),
+                    FixAvailability::Sometimes(FixSafety::Unsafe | FixSafety::Mixed)
+                        | FixAvailability::Always(FixSafety::Unsafe | FixSafety::Mixed)
+                )
+            })
+            .filter(|lint| {
+                !lint
+                    .documentation_lines()
+                    .any(|line| line == "## Fix safety")
+            })
+            .map(|lint| lint.name())
+            .collect();
+
+        assert!(
+            undocumented.is_empty(),
+            "These lints offer unsafe fixes but their documentation has no `## Fix safety` \
+            section explaining when and why: {undocumented:?}"
+        );
     }
 }
 

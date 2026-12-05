@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 
 use ruff_db::diagnostic::LintName;
 use ty_python_semantic::default_lint_registry;
-use ty_python_semantic::lint::{LintId, LintStatus};
+use ty_python_semantic::lint::{FixAvailability, FixSafety, LintId, LintStatus};
 
 use crate::ROOT_DIR;
 use crate::generate_all::{Mode, REGENERATE_ALL_COMMAND, generated_file_diff};
@@ -151,6 +151,33 @@ fn write_rule(output: &mut String, lint: LintId, aliases: &FxHashMap<LintId, Vec
         }
     };
 
+    // Rules with unsafe fixes explain when and why in a handwritten `## Fix safety` section, so
+    // this paragraph only says where the fixes are applied.
+    let fix_section = match lint.fix_availability() {
+        FixAvailability::Never => None,
+        FixAvailability::Sometimes(safety) => {
+            Some(("Some diagnostics from this rule come with a fix.", safety))
+        }
+        FixAvailability::Always(safety) => {
+            Some(("Every diagnostic from this rule comes with a fix.", safety))
+        }
+    }
+    .map_or_default(|(availability, safety)| {
+        const CHECK_FIX: &str = "[`ty check --fix`](./cli.md#ty-check--fix)";
+        const QUICK_FIXES: &str =
+            "[quick fixes](../features/language-server.md#code-actions-and-refactorings)";
+        let applied = match safety {
+            FixSafety::Safe => format!("{CHECK_FIX} applies these fixes."),
+            FixSafety::Unsafe => {
+                format!("Editors offer these fixes as {QUICK_FIXES}, but {CHECK_FIX} doesn't apply them.")
+            }
+            FixSafety::Mixed => format!(
+                "{CHECK_FIX} applies some of these fixes. Editors offer all of them as {QUICK_FIXES}."
+            ),
+        };
+        format!("\n**Fix availability**\n\n{availability} {applied}\n")
+    });
+
     let _ = writeln!(output, "## `{rule_name}`\n", rule_name = lint.name());
 
     let quoted_name = |name: LintName| format!("\"{name}\"");
@@ -175,7 +202,7 @@ Default level: <a href="../../rules#rule-levels" title="This lint has a default 
 
 
 {documentation}
-"#,
+{fix_section}"#,
         level = lint.default_level(),
         encoded_terms =
             url::form_urlencoded::byte_serialize(search_terms.as_bytes()).collect::<String>(),
