@@ -153,6 +153,20 @@ def normalize_rule_selectors(config: dict[str, Any], executable: Path) -> None:
         selectors[:] = normalized
 
 
+# The files that Ruff reads: its default `include` in preview, and the configuration and ignore files.
+# A configuration file can `extend` another one with any name.
+SPARSE_CHECKOUT = (
+    "*.py",
+    "*.pyi",
+    "*.pyw",
+    "*.ipynb",
+    "*.md",
+    "*.toml",
+    ".gitignore",
+    ".ignore",
+)
+
+
 @dataclass(frozen=True)
 class ConfigOverrides(Serializable):
     """
@@ -365,6 +379,8 @@ class Repository(Serializable):
     owner: str
     name: str
     ref: str | None
+    # Patterns of the files that the project adds with `extend-include`.
+    sparse_extra: tuple[str, ...] = field(default=(), kw_only=True)
 
     @property
     def fullname(self) -> str:
@@ -415,6 +431,8 @@ class Repository(Serializable):
             "--depth",
             "1",
             "--no-tags",
+            "--filter=blob:none",
+            "--sparse",
         ]
         if self.ref:
             command.extend(["--branch", self.ref])
@@ -437,6 +455,20 @@ class Repository(Serializable):
             _, stderr = await process.communicate()
             raise ProjectSetupError(
                 f"Failed to clone {self.fullname}: {stderr.decode()}"
+            )
+
+        process = await create_subprocess_exec(
+            *["git", "sparse-checkout", "set", "--no-cone"],
+            *[*SPARSE_CHECKOUT, *self.sparse_extra],
+            cwd=checkout_dir,
+            env={"GIT_TERMINAL_PROMPT": "0"},
+            stdout=PIPE,
+            stderr=PIPE,
+        )
+        _, stderr = await process.communicate()
+        if process.returncode != 0:
+            raise ProjectSetupError(
+                f"Failed to sparse checkout {self.fullname}: {stderr.decode()}"
             )
 
         # Configure git user — needed for `self.commit` to work

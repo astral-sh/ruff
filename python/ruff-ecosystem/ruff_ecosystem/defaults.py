@@ -38,7 +38,15 @@ DEFAULT_TARGETS = [
     Project(repo=Repository(owner="demisto", name="content", ref="master")),
     Project(repo=Repository(owner="docker", name="docker-py", ref="main")),
     Project(repo=Repository(owner="facebookresearch", name="chameleon", ref="main")),
-    Project(repo=Repository(owner="freedomofpress", name="securedrop", ref="develop")),
+    Project(
+        repo=Repository(
+            owner="freedomofpress",
+            name="securedrop",
+            ref="develop",
+            # The value of `extend-include`
+            sparse_extra=("securedrop/scripts/*",),
+        )
+    ),
     Project(repo=Repository(owner="fronzbot", name="blinkpy", ref="dev")),
     Project(repo=Repository(owner="ibis-project", name="ibis", ref="main")),
     Project(repo=Repository(owner="ing-bank", name="probatus", ref="main")),

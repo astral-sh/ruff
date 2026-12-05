@@ -61,3 +61,5 @@ You can also provide a path to cache checkouts to speed up repeated runs:
 ```shell
 ruff-ecosystem check ruff "./target/debug/ruff" --cache ./repos
 ```
+
+The checkouts are sparse: they only contain the files that Ruff reads, such as Python and configuration files.
