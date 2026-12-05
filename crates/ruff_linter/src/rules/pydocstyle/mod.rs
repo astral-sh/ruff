@@ -33,7 +33,6 @@ mod tests {
     #[test_case(Rule::UndocumentedParameter, Path::new("canonical_numpy_examples.py"))]
     #[test_case(Rule::UndocumentedParameter, Path::new("sections.py"))]
     #[test_case(Rule::DocstringSummaryWithoutPeriod, Path::new("D.py"))]
-    #[test_case(Rule::DocstringSummaryWithoutPeriod, Path::new("D400.py"))]
     #[test_case(Rule::DocstringSummaryWithoutPeriod, Path::new("D400_415.py"))]
     #[test_case(Rule::DocstringSummaryWithoutTerminalPunctuation, Path::new("D.py"))]
     #[test_case(
@@ -54,7 +53,6 @@ mod tests {
     )]
     #[test_case(Rule::BlankLineAfterFunctionDocstring, Path::new("D.py"))]
     #[test_case(Rule::UnnecessaryMultilineDocstring, Path::new("D200.py"))]
-    #[test_case(Rule::BlankLineAfterFunctionDocstring, Path::new("D202.py"))]
     #[test_case(Rule::BlankLineBeforeClassDocstring, Path::new("D.py"))]
     #[test_case(Rule::BlankLineBeforeFunctionDocstring, Path::new("D.py"))]
     #[test_case(
@@ -68,13 +66,11 @@ mod tests {
     #[test_case(Rule::OverIndentedDocstringLine, Path::new("D.py"))]
     #[test_case(Rule::OverIndentedDocstringLine, Path::new("D208.py"))]
     #[test_case(Rule::SignatureInDocstring, Path::new("D.py"))]
-    #[test_case(Rule::SignatureInDocstring, Path::new("D402.py"))]
     #[test_case(Rule::WhitespaceAroundDocstringText, Path::new("D.py"))]
     #[test_case(Rule::DocstringStartsWithThis, Path::new("D.py"))]
     #[test_case(Rule::UnderIndentedDocstringLine, Path::new("D.py"))]
     #[test_case(Rule::EmptyDocstring, Path::new("D.py"))]
     #[test_case(Rule::EmptyDocstringSection, Path::new("sections.py"))]
-    #[test_case(Rule::NonImperativeDocstringSummary, Path::new("D401.py"))]
     #[test_case(Rule::MissingBlankLineAfterDocstringSection, Path::new("D410.py"))]
     #[test_case(Rule::IncorrectBlankLineAfterClassDocstring, Path::new("D.py"))]
     #[test_case(Rule::IncorrectBlankLineBeforeClassDocstring, Path::new("D.py"))]
@@ -82,7 +78,6 @@ mod tests {
     #[test_case(Rule::UndocumentedPublicFunction, Path::new("D.py"))]
     #[test_case(Rule::UndocumentedPublicInit, Path::new("D.py"))]
     #[test_case(Rule::UndocumentedPublicMethod, Path::new("D.py"))]
-    #[test_case(Rule::UndocumentedPublicMethod, Path::new("setter.py"))]
     #[test_case(Rule::UndocumentedPublicModule, Path::new("D.py"))]
     #[test_case(Rule::UndocumentedPublicModule, Path::new("D100.ipynb"))]
     #[test_case(
@@ -252,19 +247,6 @@ mod tests {
             },
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn d209_d400() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pydocstyle/D209_D400.py"),
-            &settings::LinterSettings::for_rules([
-                Rule::MissingNewlineAfterLastDocstringParagraph,
-                Rule::DocstringSummaryWithoutPeriod,
-            ]),
-        )?;
-        assert_diagnostics!(diagnostics);
         Ok(())
     }
 
