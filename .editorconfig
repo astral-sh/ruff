@@ -34,8 +34,10 @@ trim_trailing_whitespace = false
 [crates/ruff_linter/resources/test/fixtures/flake8_simplify/SIM108.py]
 trim_trailing_whitespace = false
 
-[crates/ruff_linter/resources/test/fixtures/ruff/RUF054.py]
+[crates/ruff_linter/resources/mdtest/ruff/indented-form-feed.md]
 trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
 indent_style = unset
 indent_size = unset
 
