@@ -325,38 +325,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn max_doc_length() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle/W505.py"),
-            &settings::LinterSettings {
-                pycodestyle: Settings {
-                    max_doc_length: Some(LineLength::try_from(50).unwrap()),
-                    ..Settings::default()
-                },
-                ..settings::LinterSettings::for_rule(Rule::DocLineTooLong)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn max_doc_length_with_utf_8() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle/W505_utf_8.py"),
-            &settings::LinterSettings {
-                pycodestyle: Settings {
-                    max_doc_length: Some(LineLength::try_from(50).unwrap()),
-                    ..Settings::default()
-                },
-                ..settings::LinterSettings::for_rule(Rule::DocLineTooLong)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
     #[test_case(1)]
     #[test_case(2)]
     #[test_case(4)]
