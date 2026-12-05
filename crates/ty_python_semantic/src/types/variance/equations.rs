@@ -110,13 +110,20 @@ impl<'db> VarianceTerm<'db> {
                 [Type::NominalInstance(_) | Type::GenericAlias(_)]
             )
             && let Self::Variable(argument) = outer.left(db)
-            && matches!(outer.right(db), Self::Variable(_))
+            && let Self::Variable(parameter) = outer.right(db)
             && matches!(argument.origin(db), VarianceOrigin::GenericAlias(_))
             && let Self::Compose(inner) = argument.equation(db)
         {
-            inner
-                .left(db)
-                .compose_thunk(db, || inner.right(db).compose_thunk(db, || outer.right(db)))
+            // A later specialization can add another wrapper around the same
+            // argument. Name the combined factors so it reuses their value.
+            let parameters = VarianceProduct::new(db, inner.right(db), outer.right(db));
+            inner.left(db).compose_thunk(db, || {
+                Self::variable(
+                    db,
+                    VarianceOrigin::Parameters(parameters),
+                    parameter.typevar(db),
+                )
+            })
         } else {
             self
         }
@@ -205,6 +212,8 @@ pub(crate) enum VarianceOrigin<'db> {
     TypedDict(ClassType<'db>),
     /// A union that can recur through several of its alternatives.
     Union(VarianceSum<'db>),
+    /// The formal parameters of nested generic specializations, from inner to outer.
+    Parameters(VarianceProduct<'db>),
 }
 
 /// One unknown in the equation graph. Generic references use the origin's formal parameters;
@@ -313,6 +322,7 @@ impl<'db> VarianceVariable<'db> {
             VarianceOrigin::Recursive(recursive) => recursive.variance_equation(db, typevar),
             VarianceOrigin::Function(function) => function.variance_equation(db, typevar),
             VarianceOrigin::Union(sum) => VarianceTerm::Join(sum),
+            VarianceOrigin::Parameters(product) => VarianceTerm::Compose(product),
             VarianceOrigin::TypedDict(class) => {
                 let env = ProgramEnvironment::from_file(class.class_literal(db).program_file(db));
                 TypedDictType::new(class).variance_of_items(db, &env, typevar)
