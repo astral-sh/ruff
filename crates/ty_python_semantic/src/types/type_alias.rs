@@ -34,8 +34,17 @@ impl<'db> Type<'db> {
     /// without entering another type. For example, `type A = int | A` is invalid, but
     /// `type A = int | list[A]` is a valid recursive alias.
     pub(super) fn has_unguarded_alias_cycle(self, db: &'db dyn Db) -> bool {
-        AliasCycleSummary::from_type(db, self, None).cycle.is_some()
+        AliasCycleSummary::from_type(db, self, None, CycleCheck::IncludeProvisional)
+            .cycle
+            .is_some()
     }
+}
+
+/// Whether the initial self-reference of an unfinished alias counts as a cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, salsa::SalsaValue, get_size2::GetSize)]
+pub(super) enum CycleCheck {
+    IncludeProvisional,
+    BoundOnly,
 }
 
 /// An alias's cycles and the type variables exposed outside containers and other enclosing types.
@@ -48,14 +57,22 @@ pub(super) struct AliasCycleSummary<'db> {
 }
 
 impl<'db> AliasCycleSummary<'db> {
+    /// Only reject cycles through inferred bodies when binding a recursive graph.
+    pub(super) fn has_bound_cycle(db: &'db dyn Db, ty: Type<'db>) -> bool {
+        Self::from_type(db, ty, None, CycleCheck::BoundOnly)
+            .cycle
+            .is_some()
+    }
+
     /// Inspect a body without specializing it; `scope` resolves variables in an open graph body.
     pub(super) fn from_type(
         db: &'db dyn Db,
         ty: Type<'db>,
         scope: Option<RecursiveType<'db>>,
+        check: CycleCheck,
     ) -> Self {
         let mut typevars = FxOrderSet::default();
-        let cycle = Self::collect(db, ty, &mut typevars, scope);
+        let cycle = Self::collect(db, ty, &mut typevars, scope, check);
         Self {
             cycle,
             typevars: typevars.into_iter().collect(),
@@ -67,6 +84,7 @@ impl<'db> AliasCycleSummary<'db> {
         ty: Type<'db>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
         scope: Option<RecursiveType<'db>>,
+        check: CycleCheck,
     ) -> Option<Type<'db>> {
         match ty {
             Type::RecursiveVar(variable) => {
@@ -74,13 +92,14 @@ impl<'db> AliasCycleSummary<'db> {
                     return Some(ty);
                 };
                 let recursive = scope.reference(db, variable);
-                let summary = recursive.cycle_summary(db);
+                let summary = recursive.cycle_summary(db, check);
                 summary.cycle.or_else(|| {
                     summary.collect_exposed_arguments(
                         db,
                         recursive.arguments(db),
                         typevars,
                         Some(scope),
+                        check,
                     )
                 })
             }
@@ -88,7 +107,7 @@ impl<'db> AliasCycleSummary<'db> {
                 // Inspect the definition independently of its arguments. Nested applications like
                 // `Recursive[Recursive[int]]` can be finite even when `Recursive` has growing
                 // recursive references beneath a container.
-                let summary = alias.cycle_summary(db);
+                let summary = alias.cycle_summary(db, check);
                 if summary.cycle.is_some() {
                     return summary.cycle;
                 }
@@ -98,14 +117,20 @@ impl<'db> AliasCycleSummary<'db> {
                         .map(|context| context.default_specialization(db, None))
                 });
 
-                summary.collect_exposed_arguments(db, specialization, typevars, scope)
+                summary.collect_exposed_arguments(db, specialization, typevars, scope, check)
             }
             Type::Recursive(recursive) => {
-                let summary = recursive.cycle_summary(db);
+                let summary = recursive.cycle_summary(db, check);
                 if summary.cycle.is_some() {
                     return summary.cycle;
                 }
-                summary.collect_exposed_arguments(db, recursive.arguments(db), typevars, scope)
+                summary.collect_exposed_arguments(
+                    db,
+                    recursive.arguments(db),
+                    typevars,
+                    scope,
+                    check,
+                )
             }
             Type::TypeVar(typevar) => {
                 typevars.insert(typevar);
@@ -114,12 +139,12 @@ impl<'db> AliasCycleSummary<'db> {
             Type::Union(union) => union
                 .elements(db)
                 .iter()
-                .find_map(|&element| Self::collect(db, element, typevars, scope)),
+                .find_map(|&element| Self::collect(db, element, typevars, scope, check)),
             Type::Intersection(intersection) => intersection
                 .positive(db)
                 .iter()
                 .chain(intersection.negative(db))
-                .find_map(|&element| Self::collect(db, element, typevars, scope)),
+                .find_map(|&element| Self::collect(db, element, typevars, scope, check)),
             Type::Divergent(divergent)
                 if divergent.flags.contains(DivergentFlags::FROM_TYPE_ALIAS) =>
             {
@@ -136,13 +161,14 @@ impl<'db> AliasCycleSummary<'db> {
         specialization: Option<Specialization<'db>>,
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
         scope: Option<RecursiveType<'db>>,
+        check: CycleCheck,
     ) -> Option<Type<'db>> {
         self.typevars.iter().find_map(|&typevar| {
             if let Some(argument) =
                 specialization.and_then(|specialization| specialization.get(db, typevar))
                 && argument != Type::TypeVar(typevar)
             {
-                Self::collect(db, argument, typevars, scope)
+                Self::collect(db, argument, typevars, scope, check)
             } else {
                 typevars.insert(typevar);
                 None
@@ -537,21 +563,21 @@ pub(super) fn walk_type_alias_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
 impl<'db> TypeAliasType<'db> {
     /// Summarize an alias's raw definition once, sharing the result across references.
     /// Specializations reuse this summary and check their exposed arguments separately.
-    fn cycle_summary(self, db: &'db dyn Db) -> &'db AliasCycleSummary<'db> {
+    fn cycle_summary(self, db: &'db dyn Db, check: CycleCheck) -> &'db AliasCycleSummary<'db> {
         #[salsa::tracked(
             returns(ref),
-            cycle_initial=|_, id, _, _, ()| AliasCycleSummary { cycle: Some(Type::divergent_alias(id)), ..AliasCycleSummary::default() },
+            cycle_initial=|_, id, _, _, _| AliasCycleSummary { cycle: Some(Type::divergent_alias(id)), ..AliasCycleSummary::default() },
             heap_size=ruff_memory_usage::heap_size
         )]
         fn cycle_summary<'db>(
             db: &'db dyn Db,
             alias: TypeAliasType<'db>,
-            (): (),
+            check: CycleCheck,
         ) -> AliasCycleSummary<'db> {
-            AliasCycleSummary::from_type(db, alias.raw_value_type(db), None)
+            AliasCycleSummary::from_type(db, alias.raw_value_type(db), None, check)
         }
 
-        cycle_summary(db, self.unspecialized(db), ())
+        cycle_summary(db, self.unspecialized(db), check)
     }
 
     pub(super) fn known_class(self, db: &'db dyn Db) -> KnownClass {
@@ -594,7 +620,14 @@ impl<'db> TypeAliasType<'db> {
         db: &'db dyn Db,
         context: Option<&TypeRecursionContext<'db>>,
     ) -> Type<'db> {
-        if let Some(cycle) = AliasCycleSummary::from_type(db, Type::TypeAlias(self), None).cycle {
+        if let Some(cycle) = AliasCycleSummary::from_type(
+            db,
+            Type::TypeAlias(self),
+            None,
+            CycleCheck::IncludeProvisional,
+        )
+        .cycle
+        {
             let env = ProgramEnvironment::from_definition(self.definition(db));
             return AliasCycleRecovery {
                 env: &env,
