@@ -3842,3 +3842,101 @@ help: Organize imports
 ```
 
 <!-- fmt:on -->
+
+## LF line endings
+
+```toml
+target-version = "py315"
+lint.select = ["I001"]
+lint.preview = false
+src = []
+```
+
+The import rewrite preserves LF line endings when wrapping and sorting members.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: unsorted-imports
+from long_module_name import member_one, member_two, member_three, member_four, member_five
+
+
+```
+
+```snapshot
+error[I001]: Import block is un-sorted or un-formatted
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | from long_module_name import member_one, member_two, member_three, member_four, member_five
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Organize imports
+  |
+1 | # snapshot: unsorted-imports
+  - from long_module_name import member_one, member_two, member_three, member_four, member_five
+2 + from long_module_name import (
+3 +     member_five,
+4 +     member_four,
+5 +     member_one,
+6 +     member_three,
+7 +     member_two,
+8 + )
+9 |
+  |
+```
+
+<!-- fmt:on -->
+
+## Imports at the end of the file
+
+```toml
+target-version = "py315"
+lint.select = ["I001"]
+lint.preview = false
+src = []
+lint.isort.lines-after-imports = 3
+```
+
+When nothing follows the imports, Ruff does not append the configured three blank lines.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: unsorted-imports
+from __future__ import annotations
+
+from typing import Any
+
+from requests import Session
+
+from my_first_party import my_first_party_object
+
+from . import my_local_folder_object
+
+```
+
+```snapshot
+error[I001]: Import block is un-sorted or un-formatted
+  --> src/mdtest_snippet.py:2:1
+   |
+ 2 | / from __future__ import annotations
+ 3 | |
+ 4 | | from typing import Any
+ 5 | |
+ 6 | | from requests import Session
+ 7 | |
+ 8 | | from my_first_party import my_first_party_object
+ 9 | |
+10 | | from . import my_local_folder_object
+   | |____________________________________^
+help: Organize imports
+  |
+5 |
+  - from requests import Session
+  -
+6 | from my_first_party import my_first_party_object
+7 + from requests import Session
+8 |
+  |
+```
+
+<!-- fmt:on -->
