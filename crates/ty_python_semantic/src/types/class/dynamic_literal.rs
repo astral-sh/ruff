@@ -338,7 +338,10 @@ impl<'db> DynamicClassLiteral<'db> {
 
         // Reconcile with other bases' metaclasses.
         for (base, base_metaclass) in bases {
-            if base_metaclass == SubclassOfType::subclass_of_unknown() {
+            // A later base can still supply a more derived metaclass.
+            if base_metaclass.is_divergent_metaclass()
+                || base_metaclass == SubclassOfType::subclass_of_unknown()
+            {
                 return Ok(ClassMetaclass::Selected(base_metaclass));
             }
             // Get the ClassType for comparison.

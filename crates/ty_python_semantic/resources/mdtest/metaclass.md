@@ -1381,6 +1381,242 @@ class C(A): ...  # error: [cyclic-class-definition]
 reveal_type(A.__class__)  # revealed: type[Unknown]
 ```
 
+## Recursive return types of metaclass factories
+
+The return annotation of `make_class` tells us that `C` is a class object, but determining its
+metaclass would require knowing the metaclass of `C` itself. If only one arm of the return type is
+recursive, we can still use the other arm.
+
+```pyi
+def make_class(*args: object) -> type[C]: ...
+
+class C(metaclass=make_class): ...
+
+reveal_type(type(C))  # revealed: type[Unknown]
+invalid: None = C  # error: [invalid-assignment]
+
+class Meta(type):
+    def method(cls) -> int: ...
+
+def make_other(*args: object) -> type[D] | Meta: ...
+
+class D(metaclass=make_other): ...
+
+reveal_type(type(D))  # revealed: type[Unknown | Meta]
+reveal_type(D.method())  # revealed: Unknown | int
+```
+
+## A metaclass factory with overlapping return types
+
+The factory can return any class object. Since `type[object]` already includes `type[C]`, we can
+simplify the return type even while inferring the metaclass of `C`.
+
+```pyi
+def make_class(*args: object) -> type[C] | type[object]: ...
+
+class C(metaclass=make_class): ...
+
+reveal_type(type(C))  # revealed: type[type]
+reveal_type(make_class())  # revealed: type
+C.missing()  # error: [missing-attribute]
+```
+
+Both `type[int]` and `type[object]` have metaclass `type[type]`, but only `type[object]` covers
+every class object. With `type[int]`, we still need the unknown metaclass of the recursive arm.
+
+```pyi
+def make_other(*args: object) -> type[D] | type[int]: ...
+
+class D(metaclass=make_other): ...
+
+reveal_type(type(D))  # revealed: type[Unknown | type]
+```
+
+## A protocol that covers every class object
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+In the factory annotation, `type[object]` covers `type[C]`. Every class object has a name, so
+`Named` in turn covers `type[object]`. This lets us infer `C.__name__` precisely.
+
+```pyi
+from typing import Protocol
+
+class Named(Protocol):
+    @property
+    def __name__(self) -> str: ...
+
+def make_class(*args: object) -> type[C] | type[object] | Named: ...
+
+class C(metaclass=make_class): ...
+
+reveal_type(type(C))  # revealed: type[Named]
+reveal_type(C.__name__)  # revealed: str
+C.missing()  # error: [missing-attribute]
+```
+
+Specializing a type alias can introduce the same overlap.
+
+```pyi
+type Result[T] = type[Specialized] | T | Named
+
+def make_specialized(*args: object) -> Result[type]: ...
+
+class Specialized(metaclass=make_specialized): ...
+
+reveal_type(Specialized.__name__)  # revealed: str
+Specialized.missing()  # error: [missing-attribute]
+```
+
+Combining the return types of two different factories can also introduce this overlap. We should
+infer the same metaclass whether we look up a class attribute first or call the factory first.
+
+```pyi
+class FirstFactory:
+    def __call__(self, *args: object) -> type[First] | Named: ...
+
+make_first: type[type] | FirstFactory
+
+class First(metaclass=make_first): ...
+
+First.missing()  # error: [missing-attribute]
+reveal_type(type(First))  # revealed: type[Named]
+
+class SecondFactory:
+    def __call__(self, *args: object) -> type[Second] | Named: ...
+
+make_second: SecondFactory | type[type]
+
+class Second(metaclass=make_second): ...
+
+reveal_type(make_second("Second", (), {}))  # revealed: Named
+Second.missing()  # error: [missing-attribute]
+reveal_type(type(Second))  # revealed: type[Named]
+```
+
+We can also simplify a union of factories before calling them. Both `Callable` and the generic
+`Factory` below are covariant in their return type, so each union simplifies to its last member.
+
+```pyi
+from typing import Callable
+
+type Callables = Callable[..., type[Aliased]] | Callable[..., type] | Callable[..., Named]
+make_aliased: Callables
+
+class Aliased(metaclass=make_aliased): ...
+
+Aliased.missing()  # error: [missing-attribute]
+reveal_type(make_aliased())  # revealed: Named
+
+class Factory[T]:
+    def __call__(self, *args: object) -> T: ...
+
+type Choices = Factory[type[Covariant]] | Factory[type] | Factory[Named]
+make_covariant: Choices
+
+class Covariant(metaclass=make_covariant): ...
+
+Covariant.missing()  # error: [missing-attribute]
+reveal_type(type(Covariant))  # revealed: type[Named]
+```
+
+Once `Named` has absorbed `type`, we need to compare `type[D]` with `Named` itself. Here the
+metaclass of `D` depends on `items` and ultimately inherits from `object`. Dropping `type[D]` while
+inferring that base would leave an extra `list[Named]` and prevent us from appending `value`.
+
+```pyi
+from typing import Union
+
+class Meta(Base): ...
+class Parent(metaclass=Meta): ...
+class D(Parent): ...
+
+value: Union[Named, type, type[D]]
+items = [value]
+Base = (items, object)[1]
+
+reveal_type(items)  # revealed: list[Named | type[D]]
+items.append(value)
+```
+
+## A metaclass factory with a nested `type[T]` return type
+
+The alias `T` simplifies to `type`, so `type[T]` simplifies to `type[type]`. We infer the same
+metaclass whether we look up a class attribute first or call the factory first.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```pyi
+class Meta(type): ...
+
+type T = type[C] | type[object]
+
+def make_class(*args: object) -> type[T] | Meta: ...
+
+class C(metaclass=make_class): ...
+
+C.missing()  # error: [missing-attribute]
+reveal_type(type(C))  # revealed: type[type]
+
+type U = type[D] | type[object]
+
+def make_other(*args: object) -> type[U] | Meta: ...
+
+class D(metaclass=make_other): ...
+
+make_other()
+D.missing()  # error: [missing-attribute]
+reveal_type(type(D))  # revealed: type[type]
+```
+
+The same bound can become visible only when we expand the aliases inside `type[V]`.
+
+```pyi
+type All = type[object]
+type V = type[E] | All
+
+def make_aliased(*args: object) -> type[V] | Meta: ...
+
+class E(metaclass=make_aliased): ...
+
+E.missing()  # error: [missing-attribute]
+reveal_type(type(E))  # revealed: type[type]
+```
+
+## Inheriting a recursive metaclass from a later base
+
+The metaclass of `Parent` depends on the metaclass of `Child`. If we look up `Parent` first, we must
+still account for its metaclass when checking the bases of `Child`. Otherwise we would select `Meta`
+based on `First` alone.
+
+```pyi
+class Meta(type): ...
+class First(metaclass=Meta): ...
+
+def make_class(*args: object) -> type[Child]: ...
+
+class Parent(metaclass=make_class): ...
+class Child(First, Parent): ...
+
+reveal_type(type(Parent))  # revealed: type[Unknown]
+reveal_type(type(Child))  # revealed: type[Unknown]
+
+def make_dynamic(*args: object) -> type[DynamicChild]: ...
+
+class OtherParent(metaclass=make_dynamic): ...
+
+DynamicChild = type("DynamicChild", (First, OtherParent), {})
+
+reveal_type(type(OtherParent))  # revealed: type[Unknown]
+reveal_type(type(DynamicChild))  # revealed: type[Unknown]
+```
+
 ## Metaclass conflicts during recursive attribute inference
 
 A stub can refer to an inherited type alias through a nested class with a custom metaclass. When an
@@ -1453,6 +1689,96 @@ class Outer:
     class Inner(Aliases, metaclass=Meta): ...  # error: [conflicting-metaclass]
     value: Outer.Inner.Value
     type: Outer.Inner.Value
+```
+
+## Union simplification during recursive metaclass inference
+
+Inferring the base of `Meta` requires the type of `items`. Until we resolve that base, we cannot
+assume that `Meta` inherits from `type` and drop `C` from the union. Otherwise we can retain an
+extra `list[int | type]` after inference converges.
+
+`mod.pyi`:
+
+```pyi
+class Meta(Base): ...
+class C(metaclass=Meta): ...
+
+value: int | type
+items = [value, C]
+Base = getattr(items[0], "base", type)
+
+reveal_type(items)  # revealed: list[int | type | <class 'C'>]
+```
+
+## Union simplification with a metaclass factory
+
+The factory returns an instance of `M`, whose base depends on `items`. Until we know whether `M`
+inherits from `type`, we need to keep `C` in the list's element type.
+
+```pyi
+def make_class(*args: object) -> M: ...
+
+class C(metaclass=make_class): ...
+
+value: int | type
+items = [value, C]
+Base = getattr(items[0], "base", type)
+
+class M(Base): ...
+
+reveal_type(items)  # revealed: list[int | type | <class 'C'>]
+```
+
+## Inheriting a metaclass during union simplification
+
+Looking up `type(Parent)` first means that `Child` inherits a metaclass we are still inferring. We
+need to keep `Child` in the union until we know whether its metaclass inherits from `type`.
+
+```pyi
+class Meta(Base): ...
+class Parent(metaclass=Meta): ...
+class Child(Parent): ...
+
+value: int | type
+items = [value, type(Parent), Child]
+Base = getattr(items[0], "base", type)
+
+reveal_type(items)  # revealed: list[int | type | <class 'Child'>]
+```
+
+## Looking up an attribute after recursive metaclass inference
+
+Both metaclasses depend on the type of `items`. If we drop either class from the union too early, we
+can infer two different specializations of `Marker` for the same base. That prevents us from finding
+`value` on the metaclass.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+`mod.pyi`:
+
+```pyi
+class Marker[T]:
+    def __init__(self, *args: object) -> None: ...
+    value: int
+
+class Box[T]:
+    def __init__(self, x: T) -> None: ...
+    parent = Marker[T]
+
+class Meta(Box(type(base)).parent): ...
+class C(metaclass=Meta): ...
+class OtherMeta(Box(type(base)).parent): ...
+class D(metaclass=OtherMeta): ...
+
+x: int | type
+items = [x, C, D]
+base = type(items[0])
+
+reveal_type(D.value)  # revealed: int
+invalid: str = D.value  # error: [invalid-assignment]
 ```
 
 ## Metaclass reflection during recursive attribute inference
