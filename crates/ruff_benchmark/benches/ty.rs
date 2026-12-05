@@ -2372,6 +2372,46 @@ def dispatch(x: object, special: Callable[[object], TypeIs[Special]] | None):
     benchmark_micro_case(criterion, "ty_micro[discarded_typeis_predicate]", &code);
 }
 
+/// Store the test results up front so no read of `x` needs the intersection of
+/// all eight filters. The `TypeGuard` replaces it with `Done`. Looking for pairs
+/// at the repeated guard can otherwise expand all 256 discarded alternatives.
+fn benchmark_discarded_type_guard_filters(criterion: &mut Criterion) {
+    let mut code = String::from("from typing import TypeGuard\n");
+    for i in 0..8 {
+        writeln!(code, "class A{i}: pass\nclass B{i}: pass").unwrap();
+    }
+    // The first two conditions keep the ordinary narrowing checkpoint off the last filter.
+    code.push_str(
+        "class Ready: pass
+class P: pass
+class Q: pass
+class Done: pass
+def done(x: object) -> TypeGuard[Done]: return isinstance(x, Done)
+def dispatch(x: object, enabled: bool, blocked: bool):
+    if not enabled: return
+    if blocked: return
+",
+    );
+    for i in 0..8 {
+        writeln!(code, "    k{i} = isinstance(x, (A{i}, B{i}))").unwrap();
+    }
+    code.push_str("    ok = done(x)\n");
+    for i in 0..8 {
+        writeln!(code, "    if not k{i}: return").unwrap();
+    }
+    code.push_str(
+        "    if not ok: return
+    if isinstance(x, P):
+        if isinstance(x, Ready): return
+    if isinstance(x, Q):
+        if isinstance(x, Ready): return
+    return x
+",
+    );
+
+    benchmark_micro_case(criterion, "ty_micro[discarded_type_guard_filters]", &code);
+}
+
 /// The first two modes leave `Priority` and its complement. After the final split on
 /// `priority`, one of these paths subsumes the individual class exclusions on each side.
 /// Rebuilding the union before the split compares all those exclusions with each other.
@@ -3951,6 +3991,7 @@ criterion_group!(
     benchmark_guarded_class_match,
     benchmark_guarded_match_fallback,
     benchmark_discarded_typeis_predicate,
+    benchmark_discarded_type_guard_filters,
     benchmark_repeated_guard_checkpoints,
     benchmark_filtered_repeated_guard,
     benchmark_repeated_guard_two_filters,

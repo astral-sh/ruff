@@ -822,34 +822,42 @@ def already_narrowed(x: object):
             x(b"")  # TODO: Diagnose the missing flag for F.
 ```
 
-Keep the alternatives separate when they can materialize independently. The `Any` in the base of
-`Values` can materialize as `int` on the path that matches `F` and as `str` on the other path.
+Keep the alternatives separate when they can materialize independently. The guard tests `ReadyRows`,
+which inherits from `Box[Values]` through `Rows`. The `Any` in the base of `Values` can materialize
+as `int` on the path that matches `F` and as `str` on the other path.
 
 ```py
-from typing import Any
+from typing import Any, Generic, TypeVar
 
+T_co = TypeVar("T_co", covariant=True)
+
+class Box(Generic[T_co]): ...
 class Values(list[Any]): ...
+class Rows(Box[Values]): ...
+class ReadyRows(Rows): ...
 
-def takes_lists(x: Intersection[list[int], F] | Intersection[list[str], Not[F]]) -> None: ...
-def gradual(x: Values | None):
+def take_box(x: Intersection[Box[list[int]], F] | Intersection[Box[list[str]], Not[F]]) -> None: ...
+def gradual(x: object):
     if x is None:
         return
     match x:
-        case A() if isinstance(x, Ready):
+        case A() if isinstance(x, ReadyRows):
             return
-        case B() if isinstance(x, Ready):
+        case B() if isinstance(x, ReadyRows):
             return
-        case C() if isinstance(x, Ready):
+        case C() if isinstance(x, ReadyRows):
             return
-        case D() if isinstance(x, Ready):
+        case D() if isinstance(x, ReadyRows):
             return
-        case E() if isinstance(x, Ready):
+        case E() if isinstance(x, ReadyRows):
             return
-        case F() if isinstance(x, Ready):
+        case F() if isinstance(x, ReadyRows):
             return
-        case G() if isinstance(x, Ready):
+        case G() if isinstance(x, ReadyRows):
             return
-    takes_lists(x)
+    if not isinstance(x, Rows):
+        return
+    take_box(x)
 ```
 
 A `Child` is an `A`, so it can reach the last case only if it is not `Ready`. Even though many
@@ -950,6 +958,54 @@ def dispatch_unhandled_text(x: Errors | str | None):
         if isinstance(x, ReadyText):
             return
     if not isinstance(x, OtherText) and isinstance(x, TaggedText) and callable(x):
+        x()  # error: [missing-argument] "data"
+```
+
+## Repeated guards with an intervening call
+
+A subclass of both `A` and `Handler` can reach the final call when `skip` returns false. We keep the
+`Handler` alternative and diagnose its missing argument even when a narrowing checkpoint falls on
+`skip(x)`.
+
+```py
+class Ready: ...
+class A: ...
+class B: ...
+class C: ...
+class D: ...
+class E: ...
+class F: ...
+
+class Handler:
+    def __call__(self, data: bytes) -> None: ...
+
+def skip(value: Handler) -> bool:
+    return False
+
+def dispatch(x: object):
+    len(())  # Shift the checkpoint onto skip(x).
+    if x is None:
+        return
+    match x:
+        case A() if isinstance(x, Ready):
+            return
+        case B() if isinstance(x, Ready):
+            return
+        case C() if isinstance(x, Ready):
+            return
+        case D() if isinstance(x, Ready):
+            return
+        case E() if isinstance(x, Ready):
+            return
+    if isinstance(x, Handler):
+        if isinstance(x, Ready):
+            return
+        if skip(x):
+            return
+    if isinstance(x, F):
+        if isinstance(x, Ready):
+            return
+    if isinstance(x, A) and not isinstance(x, (B, C, D, E, F)) and callable(x):
         x()  # error: [missing-argument] "data"
 ```
 

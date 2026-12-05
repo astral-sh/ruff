@@ -58,7 +58,6 @@ use super::equality::{
 use super::literal::{LiteralComparisonKind, WideLiteralComparison};
 use super::match_pattern::is_typed_dict_runtime_domain;
 use super::set_theoretic::builder::remove_covered_exclusions;
-use super::visitor::{DynamicContentMode, dynamic_content_impl};
 use itertools::{Either, Itertools};
 use ruff_python_ast as ast;
 use ruff_python_ast::{BoolOp, ExprBoolOp};
@@ -1203,23 +1202,54 @@ fn can_merge_nominal<'db>(db: &'db dyn Db, program: crate::Program<'db>, ty: Typ
         return false;
     }
 
-    // A non-generic subclass of list[Any] can still be assigned to different
-    // list specializations on the two paths. Multiple bases can contribute
-    // different specializations of the same class, only one of which is in its MRO.
+    // The gradual argument can be inherited at any depth. For example, a
+    // subclass of Box[Row] where Row inherits list[Any] can materialize as
+    // Box[list[int]] on one path and Box[list[str]] on the other.
     let env = &ProgramEnvironment::from_program(program);
-    instance
-        .class(db, env)
-        .iter_explicit_ancestors(db, env)
-        .filter_map(ClassType::into_generic_alias)
-        .all(|alias| {
-            dynamic_content_impl(
-                db,
-                env,
-                Type::GenericAlias(alias),
-                DynamicContentMode::Materialization,
-            )
-            .is_absent()
-        })
+    let mut pending = vec![ty];
+    let mut arguments = FxHashMap::default();
+    let mut ancestors = FxHashSet::default();
+    while let Some(term) = pending.pop() {
+        let class = match term {
+            // A subclass of Any is assignable to every specialization too.
+            Type::NominalInstance(instance) if !instance.inherits_from_explicit_any() => {
+                instance.class(db, env)
+            }
+            Type::Union(union) => {
+                pending.extend_from_slice(union.elements(db));
+                continue;
+            }
+            Type::Intersection(intersection) => {
+                pending.extend(intersection.iter_positive(db));
+                pending.extend(intersection.iter_negative(db));
+                continue;
+            }
+            Type::Never => continue,
+            Type::LiteralValue(literal) if !literal.is_enum() => continue,
+            // Keep the split for gradual arguments and types we cannot inspect.
+            _ => return false,
+        };
+        // An exact cycle (such as str inheriting Sequence[str]) adds nothing.
+        // Stop on a different specialization, which can grow without bound.
+        if let Some(previous) = arguments.insert(class.class_literal(db), class) {
+            if previous != class {
+                return false;
+            }
+            continue;
+        }
+
+        // The MRO can omit specializations contributed by other bases.
+        for ancestor in class.iter_explicit_ancestors_if(db, env, |base| ancestors.insert(base)) {
+            let Some(specialization) = ancestor.specialization(db) else {
+                continue;
+            };
+            pending.extend_from_slice(specialization.types(db));
+            if let Some(tuple) = specialization.tuple(db) {
+                pending.extend(tuple.iter_element_types(db));
+            }
+        }
+    }
+    true
 }
 
 impl<'db> ConditionalSplit<'db> {
@@ -1228,7 +1258,8 @@ impl<'db> ConditionalSplit<'db> {
     const MAX_PAIRS: usize = 16;
 
     pub(crate) fn repeated_test(self, next: Self) -> Option<Type<'db>> {
-        (self.condition == next.condition).then_some(next.excluded)
+        (self.condition == next.condition && self.excluded != next.excluded)
+            .then_some(next.excluded)
     }
 
     pub(crate) fn is_wide(db: &'db dyn Db, ty: Type<'db>) -> bool {
@@ -1264,7 +1295,7 @@ impl<'db> ConditionalSplit<'db> {
 
     /// If `S` already satisfies the guard, the two paths `S & ~P` and `S & P`
     /// cover all of `S`. Combine such pairs before the next test with the same
-    /// guard if that test could split more than `MAX_PAIRS` of their common types.
+    /// guard if that test could split a member of more than `MAX_PAIRS` pairs.
     /// For example, a following `case object()` matches all of `S`, so we can
     /// keep the distinction between `S & P` and `S & ~P` without further growth.
     pub(crate) fn join(
@@ -1298,6 +1329,34 @@ impl<'db> ConditionalSplit<'db> {
             return None;
         }
 
+        // If the input already includes Q & S, it covers the Q part of
+        // any arm that is a subtype of S. The same holds for ~Q & S.
+        // For example, P & Q covers the Q part of every subclass of P.
+        // Keep the S terms to check coverage without expanding the union.
+        let mut covers = Vec::new();
+        for &arm in positive.iter().chain(negative) {
+            if arm == next_test {
+                return None;
+            }
+            if let Type::Intersection(i) = arm
+                && i.iter_positive(db)
+                    .chain(i.iter_negative(db))
+                    .any(|term| term == next_test)
+            {
+                let mut rest = IntersectionBuilder::new(db, env)
+                    .positive_elements(i.iter_positive(db).filter(|&term| term != next_test));
+                for term in i.iter_negative(db).filter(|&term| term != next_test) {
+                    rest.add_negative_in_place(term);
+                }
+                covers.push(rest.build());
+            }
+        }
+        let can_split = |arm: Type<'db>| {
+            !arm.is_subtype_of(db, env, next_test)
+                && !arm.is_disjoint_from(db, env, next_test)
+                && !covers.iter().any(|&rest| arm.is_subtype_of(db, env, rest))
+        };
+
         // The two intersections can list their terms in different orders.
         let mut terms = FxIndexSet::default();
         let mut key = |ty: Type<'db>| {
@@ -1318,9 +1377,11 @@ impl<'db> ConditionalSplit<'db> {
         };
         let mut remaining: FxIndexMap<_, _> =
             positive.iter().map(|&ty| (key(ty), Some(ty))).collect();
-        let mut take_counterpart = |common| {
+        let mut take_counterpart = |common, negative_arm| {
             let counterpart = IntersectionType::from_two_elements(db, env, common, self.excluded);
-            remaining.get_mut(&key(counterpart)).and_then(Option::take)
+            remaining
+                .get_mut(&key(counterpart))?
+                .take_if(|&mut positive_arm| can_split(negative_arm) || can_split(positive_arm))
         };
 
         // Start with the exclusion. Intersecting a base class with its subclass
@@ -1331,10 +1392,8 @@ impl<'db> ConditionalSplit<'db> {
         for &ty in negative {
             if let Some(common) = remove_covered_exclusions(db, env, ty, |t| t == self.excluded)
                 && common.is_subtype_of(db, env, self.condition)
-                // A later test that can take only one path cannot multiply this pair.
-                && !common.is_subtype_of(db, env, next_test)
-                && !common.is_disjoint_from(db, env, next_test)
-                && take_counterpart(common).is_some()
+                // Growth requires a new partition within at least one existing arm.
+                && take_counterpart(common, ty).is_some()
             {
                 merged.push(common);
                 pairs += 1;

@@ -266,6 +266,35 @@ def call(x: Earlier | Errors | bool | None):
         x()  # error: [missing-argument] "data"
 ```
 
+Each of the 17 exceptions can overlap with `Callback`. Rechecking `Callback` adds no new
+possibilities. When we test `A` again, the existing `A & BaseException & Callback & ~Ready` path
+covers the `A` part of every `E & Callback & ~Ready` path for an exception `E`. Keeping both
+outcomes of the `Callback` test lets us diagnose the call on a `ValueError` that inherits from it.
+
+```py
+MoreErrors = AttributeError | BufferError | EOFError | MemoryError | NameError | ReferenceError
+Cases = Errors | MoreErrors | ArithmeticError | AssertionError | SystemError | Warning
+
+def repeat(x: Cases | A):
+    if not isinstance(x, A):
+        if isinstance(x, Ready):
+            return
+    if isinstance(x, BaseException):
+        if isinstance(x, Ready):
+            return
+    if isinstance(x, Callback):
+        if isinstance(x, Ready):
+            return
+    if isinstance(x, Callback):
+        if isinstance(x, Ready):
+            return
+    if not isinstance(x, A):
+        if isinstance(x, Ready):
+            return
+    if not isinstance(x, A) and isinstance(x, ValueError) and callable(x):
+        x()  # error: [missing-argument] "data"
+```
+
 Here a `Handler` can never be a `ReadyText`. Applying the check for `Extra` on each path before
 combining them lets us retain the handler's signature and diagnose the missing argument.
 
