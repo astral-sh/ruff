@@ -1911,6 +1911,77 @@ def check(receiver: A | B, ints: list[int]) -> None:
     receiver.run(0, *ints)  # error: [invalid-argument-type]
 ```
 
+## Overload resolution with a union upper bound
+
+If no overload accepts `T` directly, we try each member of its union bound. Every member must match.
+Here, the `bytearray` overload returns `bytes`, so the combined result is `str | bytes` and we can't
+promise to return `T`.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def freeze(x: str) -> str: ...
+@overload
+def freeze(x: bytearray) -> bytes: ...
+```
+
+```py
+from typing import TypeVar
+from overloaded import freeze
+
+T = TypeVar("T", bound=str | bytearray)
+
+def good(x: T) -> tuple[T, str | bytes]:
+    reveal_type(freeze(x))  # revealed: str | bytes
+    return x, freeze(x)  # ok
+
+def bad(x: T) -> T:
+    # error: [invalid-explicit-return] "expected `T@bad`, found `str | bytes`"
+    return freeze(x)
+
+U = TypeVar("U", bound=str | int)
+
+def unsupported(x: U) -> None:
+    freeze(x)  # error: [no-matching-overload]
+```
+
+## Preserving a type variable during overload argument expansion
+
+In `or_default(x, value)`, expanding `value` alone lets us keep the original type `T` for the
+default. In `or_default(None, value=x)`, we need to split `T` itself. The string case still returns
+`x`, so its type is `T & str`.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import TypeVar, overload
+
+T = TypeVar("T")
+S = TypeVar("S", bound=str)
+
+@overload
+def or_default(default: T, value: None) -> T: ...
+@overload
+def or_default(default: object, value: S) -> S: ...
+```
+
+```py
+from typing import TypeVar
+from typing_extensions import TypeAliasType
+from overloaded import or_default
+
+Text = TypeAliasType("Text", str | None)
+T = TypeVar("T", bound=Text)
+
+def check(x: T, value: str | None) -> None:
+    reveal_type(or_default(x, None))  # revealed: T@check
+    reveal_type(or_default(x, value))  # revealed: str | T@check
+    reveal_type(or_default(None, value=x))  # revealed: (T@check & str) | None
+```
+
 ## Independent specializations during overload argument expansion
 
 Expanding a union can evaluate the same generic overload with different type arguments.

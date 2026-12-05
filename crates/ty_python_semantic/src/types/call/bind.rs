@@ -4278,10 +4278,7 @@ impl<'db> CallableBinding<'db> {
             let Some(argument_type) = call_argument.source_type() else {
                 continue;
             };
-            if argument_expansions
-                .argument_alternatives(argument_index)
-                .is_some()
-            {
+            if argument_expansions.is_expandable(argument_index) {
                 continue;
             }
             let is_argument_assignable_to_any_overload = self.overloads.iter().any(|overload| {

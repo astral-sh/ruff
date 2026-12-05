@@ -1,6 +1,7 @@
 use crate::Db;
 use std::borrow::Cow;
 use std::cell::OnceCell;
+use std::collections::VecDeque;
 use std::fmt::Display;
 use std::hash::BuildHasherDefault;
 
@@ -17,7 +18,7 @@ use crate::types::type_expansion::expand_elements;
 use crate::types::typed_dict::{
     TypedDictOpenness, UnpackedTypedDictKey, extract_unpacked_typed_dict_from_value_type,
 };
-use crate::types::{Parameter, Type, TypeContext, UnionType, expand_type};
+use crate::types::{IntersectionType, Parameter, Type, TypeContext, UnionType, expand_type};
 
 /// Maximum total number of expanded argument type combinations across all arguments
 /// in [`CallArgumentExpansions::iter`].
@@ -160,8 +161,12 @@ impl<'a, 'db> CallArgument<'a, 'db> {
         }
     }
 
-    fn expand(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> ArgumentExpansion<'a, 'db> {
-        Some(match self {
+    fn expand(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<ArgumentExpansion<'a, 'db>> {
+        let alternatives = match self {
             Self::Variadic(argument) => argument
                 .expand(db, env)?
                 .into_iter()
@@ -173,12 +178,28 @@ impl<'a, 'db> CallArgument<'a, 'db> {
                 .map(Self::Keywords)
                 .collect(),
             Self::Synthetic(_) | Self::Positional(_) | Self::Keyword { .. } => {
-                expand_type(db, env, self.source_type()?)?
+                let ty = self.source_type()?;
+                if let Type::TypeVar(typevar) = ty {
+                    let bound = typevar
+                        .typevar(db)
+                        .upper_bound(db, env)?
+                        .expand_top_level_aliases(db, env);
+                    if !bound.is_union() {
+                        return None;
+                    }
+                    return Some(ArgumentExpansion::UnionBound {
+                        kind: self.kind(),
+                        ty,
+                        members: expand_type(db, env, bound)?,
+                    });
+                }
+                expand_type(db, env, ty)?
                     .into_iter()
                     .map(|ty| Self::new(self.kind(), Some(ty)))
                     .collect()
             }
-        })
+        };
+        Some(ArgumentExpansion::Ordinary(alternatives))
     }
 }
 
@@ -954,19 +975,46 @@ impl<'a, 'db> CallArguments<'a, 'db> {
     }
 }
 
-type ArgumentExpansion<'a, 'db> = Option<Vec<CallArgument<'a, 'db>>>;
+enum ArgumentExpansion<'a, 'db> {
+    Ordinary(Vec<CallArgument<'a, 'db>>),
+    UnionBound {
+        kind: Argument<'a>,
+        ty: Type<'db>,
+        members: Vec<Type<'db>>,
+    },
+}
+
+impl<'a, 'db> ArgumentExpansion<'a, 'db> {
+    /// Narrow a type variable lazily so we can check the expansion limit before building
+    /// intersections. A generic overload can preserve the caller's subtype, e.g. `T & str`.
+    fn alternatives(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> impl ExactSizeIterator<Item = CallArgument<'a, 'db>> + Clone {
+        match self {
+            Self::Ordinary(arguments) => Either::Left(arguments.iter().cloned()),
+            Self::UnionBound { kind, ty, members } => {
+                Either::Right(members.iter().map(move |&member| {
+                    let narrowed = IntersectionType::from_two_elements(db, env, *ty, member);
+                    CallArgument::new(*kind, Some(narrowed))
+                }))
+            }
+        }
+    }
+}
 
 /// Shares each argument's type expansion between overload checks and argument list expansion.
 pub(super) struct CallArgumentExpansions<'s, 'a, 'db> {
     arguments: &'s CallArguments<'a, 'db>,
     db: &'db dyn Db,
     env: &'s ProgramEnvironment<'db>,
-    types: OnceCell<Box<[OnceCell<ArgumentExpansion<'a, 'db>>]>>,
+    types: OnceCell<Box<[OnceCell<Option<ArgumentExpansion<'a, 'db>>>]>>,
 }
 
 impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
-    /// Returns the expanded alternatives of an argument, computing them at most once.
-    pub(super) fn argument_alternatives(&self, index: usize) -> Option<&[CallArgument<'a, 'db>]> {
+    /// Determines how to expand an argument, computing this at most once.
+    fn argument_expansion(&self, index: usize) -> Option<&ArgumentExpansion<'a, 'db>> {
         // TODO: For types inferred multiple times with distinct type context, we currently only
         // expand the default inference. Note that direct expansion of a type inferred against a
         // given declared type would not likely be assignable to other declared types without
@@ -983,14 +1031,36 @@ impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
         });
         types[index]
             .get_or_init(|| argument.expand(self.db, self.env))
-            .as_deref()
+            .as_ref()
+    }
+
+    pub(super) fn is_expandable(&self, index: usize) -> bool {
+        self.argument_expansion(index).is_some()
     }
 
     /// Whether a starred positional argument can expand into alternative types.
     pub(super) fn has_expandable_variadic(&self) -> bool {
         self.arguments.iter().enumerate().any(|(index, argument)| {
-            matches!(argument, CallArgument::Variadic(_))
-                && self.argument_alternatives(index).is_some()
+            matches!(argument, CallArgument::Variadic(_)) && self.is_expandable(index)
+        })
+    }
+
+    /// Expand union bounds last. Expanding a later argument may already resolve the call
+    /// while preserving the caller's type variable in the return type.
+    fn ordered_expansions(&self) -> impl Iterator<Item = (usize, &ArgumentExpansion<'a, 'db>)> {
+        let mut arguments = 0..self.arguments.len();
+        let mut bounds = VecDeque::new();
+        std::iter::from_fn(move || {
+            for index in arguments.by_ref() {
+                let Some(expansion) = self.argument_expansion(index) else {
+                    continue;
+                };
+                match expansion {
+                    ArgumentExpansion::Ordinary(_) => return Some((index, expansion)),
+                    ArgumentExpansion::UnionBound { .. } => bounds.push_back((index, expansion)),
+                }
+            }
+            bounds.pop_front()
         })
     }
 
@@ -1032,7 +1102,7 @@ impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
             }
         }
 
-        let mut index = 0;
+        let mut expansions = self.ordered_expansions();
 
         std::iter::successors(
             Some(State::Expanding(ExpandingState::Initial)),
@@ -1042,16 +1112,9 @@ impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
                     State::Expanding(expanding_state) => expanding_state,
                 };
 
-                // Find the next type that can be expanded.
-                let expanded_types = loop {
-                    self.arguments.get(index)?;
-                    if let Some(expanded_types) = self.argument_alternatives(index) {
-                        break expanded_types;
-                    }
-                    index += 1;
-                };
-
-                let expansion_size = expanded_types.len() * state.len();
+                let (index, expansion) = expansions.next()?;
+                let alternatives = expansion.alternatives(self.db, self.env);
+                let expansion_size = alternatives.len() * state.len();
                 if expansion_size > MAX_TOTAL_EXPANSION {
                     tracing::debug!(
                         "Skipping argument type expansion as it would exceed the \
@@ -1063,15 +1126,12 @@ impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
                 let mut expanded_arguments = Vec::with_capacity(expansion_size);
 
                 for pre_expanded_types in state.iter(self.arguments) {
-                    for alternative in expanded_types {
+                    for alternative in alternatives.clone() {
                         let mut expanded_argument = pre_expanded_types.clone();
-                        expanded_argument.items[index] = alternative.clone();
+                        expanded_argument.items[index] = alternative;
                         expanded_arguments.push(expanded_argument);
                     }
                 }
-
-                // Increment the index to move to the next argument type for the next iteration.
-                index += 1;
 
                 Some(State::Expanding(ExpandingState::Expanded(
                     expanded_arguments,
