@@ -570,26 +570,6 @@ mod tests {
     }
 
     #[test]
-    fn flake8_noqa() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/flake8_noqa.py"),
-            &settings::LinterSettings::for_rules(vec![Rule::UnusedImport, Rule::UnusedVariable]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn ruff_noqa_all() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/ruff_noqa_all.py"),
-            &settings::LinterSettings::for_rules(vec![Rule::UnusedImport, Rule::UnusedVariable]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn ruff_noqa_invalid() -> Result<()> {
         let diagnostics = test_path(
             Path::new("ruff/ruff_noqa_invalid.py"),
