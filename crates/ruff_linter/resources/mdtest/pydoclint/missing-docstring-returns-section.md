@@ -1,5 +1,19 @@
-# DOC201
+# `missing-docstring-returns-section` (`DOC201`)
+
+```toml
+lint.preview = false
+target-version = "py315"
+lint.select = ["DOC201"]
+lint.pydocstyle.convention = "numpy"
+```
+
+## Return values
+
+A function that returns a value needs a NumPy `Returns` section.
+
+```py
 def foo(num: int) -> str:
+    # snapshot: missing-docstring-returns-section
     """
     Do something
 
@@ -8,10 +22,27 @@ def foo(num: int) -> str:
     num : int
         A number
     """
-    return 'test'
+    return "test"
+```
 
+```snapshot
+error[DOC201]: `return` is not documented in docstring
+  --> src/mdtest_snippet.py:3:5
+   |
+ 3 | /     """
+ 4 | |     Do something
+ 5 | |
+ 6 | |     Parameters
+ 7 | |     ----------
+ 8 | |     num : int
+ 9 | |         A number
+10 | |     """
+   | |_______^
+help: Add a "Returns" section to the docstring
+```
 
-# OK
+```py
+# ok
 def foo(num: int) -> str:
     """
     Do something
@@ -26,12 +57,16 @@ def foo(num: int) -> str:
     str
         A string
     """
-    return 'test'
+    return "test"
+```
 
+## Methods and properties
 
+The same check applies to methods; properties do not require a returns section.
+
+```py
 class Bar:
-
-    # OK
+    # ok
     def foo(self) -> str:
         """
         Do something
@@ -46,11 +81,10 @@ class Bar:
         str
             A string
         """
-        return 'test'
+        return "test"
 
-
-    # DOC201
     def bar(self) -> str:
+        # error: 9 [missing-docstring-returns-section]
         """
         Do something
 
@@ -59,10 +93,9 @@ class Bar:
         num : int
             A number
         """
-        return 'test'
+        return "test"
 
-
-    # OK
+    # ok
     @property
     def baz(self) -> str:
         """
@@ -73,21 +106,41 @@ class Bar:
         num : int
             A number
         """
-        return 'test'
+        return "test"
+```
 
+## Abstract methods
 
+An abstract method can still return a value.
+
+```py
 import abc
+```
 
-
+```py
 class A(metaclass=abc.abcmeta):
-    # DOC201
     @abc.abstractmethod
     def f(self):
+        # snapshot: missing-docstring-returns-section
         """Lorem ipsum."""
         return True
+```
 
+```snapshot
+error[DOC201]: `return` is not documented in docstring
+ --> src/mdtest_snippet.py:6:9
+  |
+6 |         """Lorem ipsum."""
+  |         ^^^^^^^^^^^^^^^^^^
+help: Add a "Returns" section to the docstring
+```
 
-# OK - implicit None early return
+## Early returns of `None`
+
+An early return of `None` does not require a returns section when the function otherwise returns no value.
+
+```py
+# ok: implicit None early return
 def foo(obj: object) -> None:
     """A very helpful docstring.
 
@@ -99,9 +152,10 @@ def foo(obj: object) -> None:
     if obj is None:
         return
     print(obj)
+```
 
-
-# OK - explicit None early return
+```py
+# ok: explicit None early return
 def foo(obj: object) -> None:
     """A very helpful docstring.
 
@@ -113,9 +167,10 @@ def foo(obj: object) -> None:
     if obj is None:
         return None
     print(obj)
+```
 
-
-# OK - explicit None early return w/o useful type annotations
+```py
+# ok: explicit None early return w/o useful type annotations
 def foo(obj):
     """A very helpful docstring.
 
@@ -127,9 +182,10 @@ def foo(obj):
     if obj is None:
         return None
     print(obj)
+```
 
-
-# OK - multiple explicit None early returns
+```py
+# ok: multiple explicit None early returns
 def foo(obj: object) -> None:
     """A very helpful docstring.
 
@@ -145,10 +201,16 @@ def foo(obj: object) -> None:
     if obj == 0:
         return None
     print(obj)
+```
 
+## Nullable return values
 
-# DOC201 - non-early return explicit None
+A path that returns `x` requires a `Returns` section even if another path returns `None`. A return annotation that permits a non-`None` value also requires documentation.
+
+```py
+# non-early return explicit None
 def foo(x: int) -> int | None:
+    # error: 5 [missing-docstring-returns-section]
     """A very helpful docstring.
 
     Parameters
@@ -160,10 +222,12 @@ def foo(x: int) -> int | None:
         return None
     else:
         return x
+```
 
-
-# DOC201 - non-early return explicit None w/o useful type annotations
+```py
+# non-early return explicit None w/o useful type annotations
 def foo(x):
+    # error: 5 [missing-docstring-returns-section]
     """A very helpful docstring.
 
     Parameters
@@ -175,10 +239,12 @@ def foo(x):
         return None
     else:
         return x
+```
 
-
-# DOC201 - only returns None, but return annotation is not None
+```py
+# only returns None, but return annotation is not None
 def foo(s: str) -> str | None:
+    # error: 5 [missing-docstring-returns-section]
     """A very helpful docstring.
 
     Parameters
@@ -187,50 +253,78 @@ def foo(s: str) -> str | None:
         A string.
     """
     return None
+```
 
-
-# DOC201
+```py
 def bar() -> int | None:
+    # error: 5 [missing-docstring-returns-section]
     """Bar-y method"""
     return
+```
 
+## Generator return values
 
+A generator needs a returns section only when its return value can be non-`None`. An iterator-producing function without a `yield` is checked as an ordinary function.
+
+```py
 from collections.abc import Iterator, Generator
+```
 
-
+```py
 # This is okay -- returning `None` is implied by `Iterator[str]`;
 # no need to document it
 def generator_function() -> Iterator[str]:
     """Generate some strings"""
     yield from "abc"
     return
+```
 
-
+```py
 # This is okay -- returning `None` is stated by `Generator[str, None, None]`;
 # no need to document it
 def generator_function_2() -> Generator[str, None, None]:
     """Generate some strings"""
     yield from "abc"
     return
+```
 
-
-# DOC201 -- returns None but `Generator[str, None, int | None]`
+```py
+# returns None but `Generator[str, None, int | None]`
 # indicates it could sometimes return `int`
 def generator_function_3() -> Generator[str, None, int | None]:
+    # error: 5 [missing-docstring-returns-section]
     """Generate some strings"""
     yield from "abc"
     return
+```
 
-
-# DOC201 -- no type annotation and a non-None return
+```py
+# no type annotation and a non-None return
 # indicates it could sometimes return `int`
 def generator_function_4():
+    # error: 5 [missing-docstring-returns-section]
     """Generate some strings"""
     yield from "abc"
     return 42
+```
 
+<!-- fmt:off -->
 
-# DOC201 -- no `yield` expressions, so not a generator function
+```py
+# no `yield` expressions, so not a generator function
 def not_a_generator() -> Iterator[int]:
+    # snapshot: missing-docstring-returns-section
     """"No returns documented here, oh no"""
     return (x for x in range(42))
+```
+
+```snapshot
+error[DOC201]: `return` is not documented in docstring
+  --> src/mdtest_snippet.py:31:5
+   |
+31 |     """"No returns documented here, oh no"""
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Add a "Returns" section to the docstring
+```
+
+<!-- fmt:on -->
