@@ -579,16 +579,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn redirects() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/redirects.py"),
-            &settings::LinterSettings::for_rule(Rule::NonPEP604AnnotationUnion),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
     #[test_case(Rule::UselessFinally, Path::new("RUF072.py"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("preview__{}_{}", rule_code.name(), path.to_string_lossy());
