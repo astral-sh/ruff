@@ -48,7 +48,6 @@ mod tests {
     #[test_case(Rule::PercentFormatPositionalCountMismatch, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatStarRequiresSequence, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatUnsupportedFormatCharacter, Path::new("F50x.py"))]
-    #[test_case(Rule::UndefinedName, Path::new("F821_11.pyi"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_22.ipynb"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_26.pyi"))]
     #[test_case(Rule::UnusedVariable, Path::new("F841_0.py"))]

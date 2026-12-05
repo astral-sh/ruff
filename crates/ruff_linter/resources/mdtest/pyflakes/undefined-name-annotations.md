@@ -593,6 +593,36 @@ error[F821]: Undefined name `Baz`
    |              ^^^
 ```
 
+### Strings passed to calls in stub annotations
+
+Stub annotations also resolve string arguments to supported typing forms as forward references.
+A string passed to an ordinary property factory remains accepted.
+
+```pyi
+from typing import Callable
+
+import bpy
+from mypy_extensions import VarArg
+
+class LightShow(bpy.types.Operator):
+    label = "Create Character"
+    name = "lightshow.letter_creation"
+
+    filepath: bpy.props.StringProperty(subtype="FILE_PATH")  # OK
+
+# snapshot: undefined-name
+def f(x: Callable[[VarArg("os")], None]):  # F821
+    pass
+```
+
+```snapshot
+error[F821]: Undefined name `os`
+  --> src/mdtest_snippet.pyi:13:28
+   |
+13 | def f(x: Callable[[VarArg("os")], None]):  # F821
+   |                            ^^
+```
+
 ### Bindings created in annotations
 
 Ruff resolves the comprehension target within the annotation expression. Python rejects the
