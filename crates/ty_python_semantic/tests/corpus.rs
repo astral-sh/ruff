@@ -141,7 +141,7 @@ fn run_corpus_tests(pattern: &str) -> anyhow::Result<()> {
 #[salsa::db]
 #[derive(Clone)]
 pub struct CorpusDb {
-    storage: salsa::Storage<Self>,
+    storage: salsa::Storage,
     files: Files,
     rule_selection: RuleSelection,
     system: TestSystem,

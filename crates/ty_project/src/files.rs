@@ -305,7 +305,7 @@ mod tests {
     use std::assert_matches;
     use std::time::{Duration, Instant};
 
-    use salsa::{Database, Durability, EventKind};
+    use salsa::{Durability, EventKind};
 
     use crate::ProjectMetadata;
     use crate::db::Db;

@@ -1145,7 +1145,6 @@ mod tests {
             SystemPathBuf,
         };
         use ruff_ranged_value::ValueSource;
-        use salsa::Database as _;
         use ty_python_semantic::Db as _;
         use ty_static::EnvVars;
 

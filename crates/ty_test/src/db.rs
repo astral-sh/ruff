@@ -27,7 +27,7 @@ use ty_python_semantic::{
 #[salsa::db]
 #[derive(Clone)]
 pub(crate) struct Db {
-    storage: salsa::Storage<Self>,
+    storage: salsa::Storage,
     files: Files,
     system: MdtestSystem,
     vendored: VendoredFileSystem,

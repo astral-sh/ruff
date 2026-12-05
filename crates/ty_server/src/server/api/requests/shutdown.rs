@@ -3,7 +3,6 @@ use crate::server::api::traits::{RequestHandler, SyncRequestHandler};
 use crate::session::client::Client;
 
 use lsp_types::WorkspaceDiagnosticReport;
-use salsa::Database;
 
 pub(crate) struct ShutdownHandler;
 

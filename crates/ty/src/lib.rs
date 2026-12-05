@@ -27,7 +27,6 @@ use ruff_db::{STACK_SIZE, max_parallelism};
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::script::ScriptTag;
 use ruff_ranged_value::RangedValue;
-use salsa::Database;
 use ty_combine::Combine;
 use ty_project::metadata::Options;
 use ty_project::metadata::options::ProjectManager;

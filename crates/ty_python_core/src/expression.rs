@@ -159,8 +159,8 @@ pub struct ExpressionAstNodes {
 impl get_size2::GetSize for Expression<'_> {}
 
 impl<'db> Expression<'db> {
-    pub fn new<D: salsa::Database + ?Sized>(
-        db: &'db D,
+    pub fn new(
+        db: &'db salsa::Storage,
         scope_id: ScopeId<'db>,
         node_ref: AstNodeRef<ast::Expr>,
         assigned_to: Option<AstNodeRef<ast::StmtAssign>>,
@@ -178,7 +178,7 @@ impl<'db> Expression<'db> {
     }
 
     /// The expression node.
-    pub fn node_ref<D: salsa::Database + ?Sized>(self, db: &'db D) -> &'db AstNodeRef<ast::Expr> {
+    pub fn node_ref(self, db: &'db salsa::Storage) -> &'db AstNodeRef<ast::Expr> {
         &self.nodes(db).node_ref
     }
 
@@ -189,10 +189,7 @@ impl<'db> Expression<'db> {
     /// assigned to some target, only the outermost expression node has this set. The inner
     /// expressions are used to build up the assignment result, and are not "immediately assigned"
     /// to the target, and so have `None` for this field.)
-    pub fn assigned_to<D: salsa::Database + ?Sized>(
-        self,
-        db: &'db D,
-    ) -> Option<AstNodeRef<ast::StmtAssign>> {
+    pub fn assigned_to(self, db: &'db salsa::Storage) -> Option<AstNodeRef<ast::StmtAssign>> {
         self.nodes(db).assigned_to.clone()
     }
 

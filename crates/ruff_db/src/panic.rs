@@ -195,7 +195,7 @@ mod tests {
             }
         }
 
-        let db = salsa::DatabaseImpl::new();
+        let db = salsa::Storage::default();
 
         let input = Input::new(&db, 42);
 

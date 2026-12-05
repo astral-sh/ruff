@@ -20,7 +20,6 @@ use ruff_db::testing::{
 };
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::PythonVersion;
-use salsa::Database as _;
 use salsa::plumbing::AsId;
 use ty_python_core::definition::Definition;
 use ty_python_core::program::Program;

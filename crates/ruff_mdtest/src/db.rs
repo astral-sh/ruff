@@ -6,7 +6,7 @@ use ruff_db::vendored::VendoredFileSystem;
 #[salsa::db]
 #[derive(Clone, Default)]
 pub(crate) struct Db {
-    storage: salsa::Storage<Self>,
+    storage: salsa::Storage,
     files: Files,
     system: InMemorySystem,
     vendored: VendoredFileSystem,

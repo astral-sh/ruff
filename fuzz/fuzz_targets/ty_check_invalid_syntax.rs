@@ -32,7 +32,7 @@ use ty_python_semantic::{
 #[salsa::db]
 #[derive(Clone)]
 struct TestDb {
-    storage: salsa::Storage<Self>,
+    storage: salsa::Storage,
     files: Files,
     system: TestSystem,
     vendored: VendoredFileSystem,
