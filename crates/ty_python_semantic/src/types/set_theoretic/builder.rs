@@ -41,7 +41,7 @@
 
 use std::convert::Infallible;
 use std::hint::cold_path;
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 
 use super::generic_gradual_intersections::{GenericIntersection, generic_gradual_intersection};
 use super::{OrderedUnionInput, RecursivelyDefined, WIDE_UNION};
@@ -55,7 +55,7 @@ use crate::types::{
     NegativeIntersectionElements, StaticClassLiteral, StringLiteralType, SubclassOfInner,
     SubclassOfType, Type, TypePair, TypeVarBoundOrConstraints, UnionType,
 };
-use crate::{Db, FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
+use crate::{Db, FxIndexSet, FxOrderMap, FxOrderSet, Program, ProgramEnvironment};
 use itertools::Itertools;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -139,6 +139,59 @@ fn has_unrelated_nominal_bound<'db>(
     })
 }
 
+/// Check that a family of nominal bounds can be assigned independent signs
+/// for the purpose of union simplification. No class implies another class
+/// or its exclusion. In particular, with at least two signed bounds, no
+/// member covers an entire bound, and none is disjoint from its own positives.
+#[salsa::tracked(
+    returns(copy),
+    cycle_result=|_, _, _, _| false,
+    heap_size=ruff_memory_usage::heap_size,
+)]
+fn has_independent_nominal_bounds<'db>(
+    db: &'db dyn Db,
+    program: Program<'db>,
+    intersection: IntersectionType<'db>,
+) -> bool {
+    let env = ProgramEnvironment::from_program(program);
+    let type_class = KnownClass::Type.to_class_literal(db, &env);
+    let mut classes = SmallVec::<[_; 8]>::new();
+
+    for bound in intersection
+        .iter_positive(db)
+        .chain(intersection.iter_negative(db))
+    {
+        // Generic bases and custom metaclasses can compare types recursively,
+        // using a recursion guard shared across bounds of the intersection.
+        let Type::NominalInstance(instance) = bound else {
+            return false;
+        };
+        if instance.is_object() || instance.tuple_spec(db, &env).is_some() {
+            return false;
+        }
+        let class = instance.class(db, &env);
+        if !class.iter_mro(db).all(|base| {
+            matches!(
+                base,
+                ClassBase::Class(ClassType::NonGeneric(ClassLiteral::Static(_)))
+            )
+        }) || class.inferred_metaclass(db).for_inheritance(db, &env) != type_class
+        {
+            return false;
+        }
+
+        for &other in &classes {
+            if !instance.has_unrelated_class(db, other)
+                || bound.is_disjoint_from(db, &env, Type::NominalInstance(other))
+            {
+                return false;
+            }
+        }
+        classes.push(instance);
+    }
+    classes.len() >= 2
+}
+
 /// Fold `(T & ~A) | (T & ~B)` to `T` when `A` and `B` are disjoint.
 ///
 /// The common part can itself contain exclusions. For example,
@@ -210,7 +263,7 @@ fn exclusion_is_covered<'db>(db: &'db dyn Db, types: TypePair<'db>) -> bool {
 /// Remove exclusions already covered by another union element: `A | (B & ~A) = A | B`.
 ///
 /// The coverage predicate must account for every materialization of a gradual exclusion.
-pub(in crate::types) fn remove_covered_exclusions<'db>(
+fn remove_covered_exclusions<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
@@ -729,6 +782,47 @@ struct LiteralChecks<'db> {
 enum UnionChecks<'db> {
     Literals(LiteralChecks<'db>),
     Members(MemberChecks<'db>),
+    Intersections(IntersectionChecks),
+}
+
+/// Intersections over the same independent classes, each required or excluded.
+/// For example, `A & B & ~C` and `A & ~B & ~C` disagree on the sign of `B`.
+/// Neither subsumes the other, and merging disjoint exclusions requires equal
+/// positives. Neither covers a whole bound, so they cannot restore an exclusion
+/// or cover the incoming member's complement, which includes each excluded class.
+#[derive(Clone)]
+struct IntersectionChecks {
+    first_by_mask: FxHashMap<u64, usize>,
+    run: Range<usize>,
+}
+
+/// Use one member's order as coordinates, independent of the insertion order
+/// of the bounds in the other intersections. Fall back for larger families.
+fn exclusion_mask<'db>(
+    db: &'db dyn Db,
+    bounds: IntersectionType<'db>,
+    member: IntersectionType<'db>,
+) -> Option<u64> {
+    let count = bounds.positive(db).len() + bounds.negative(db).len();
+    let positive = member.positive(db);
+    let negative = member.negative(db);
+    if count > u64::BITS as usize || count != positive.len() + negative.len() {
+        return None;
+    }
+
+    let mut mask = 0;
+    for (bit, bound) in bounds
+        .iter_positive(db)
+        .chain(bounds.iter_negative(db))
+        .enumerate()
+    {
+        match (positive.contains(&bound), negative.contains(&bound)) {
+            (true, false) => {}
+            (false, true) => mask |= 1 << bit,
+            _ => return None,
+        }
+    }
+    Some(mask)
 }
 
 /// Index keys for a prefix of a wide union. A class object can match both
@@ -1509,6 +1603,58 @@ impl<'db> UnionBuilder<'db> {
         first
     }
 
+    /// Skip a contiguous run of fully signed intersections. Other members,
+    /// including any prefix before the run, keep their original scan order.
+    fn skippable_intersections(&mut self, ty: IntersectionType<'db>) -> Option<Range<usize>> {
+        let db = self.db;
+        if self.cycle_recovery || ty.negative(db).is_empty() {
+            return None;
+        }
+
+        // Appends leave the first wide prefix intact. Using its last member
+        // as the reference lets incoming members share even a failed proof.
+        let seed = WIDE_UNION - 1;
+        let UnionElement::Type(Type::Intersection(bounds)) = self.elements[seed] else {
+            return None;
+        };
+        let mask = exclusion_mask(db, bounds, ty)?;
+        if self.checks.is_none() {
+            if mask == exclusion_mask(db, bounds, bounds)?
+                || !has_independent_nominal_bounds(db, self.env.program(db), bounds)
+            {
+                return None;
+            }
+            self.checks = Some(Box::new(UnionChecks::Intersections(IntersectionChecks {
+                first_by_mask: FxHashMap::default(),
+                run: 0..0,
+            })));
+        }
+
+        let UnionChecks::Intersections(checks) = self.checks.as_deref_mut()? else {
+            return None;
+        };
+        while let Some(element) = self.elements.get(checks.run.end) {
+            if let UnionElement::Type(Type::Intersection(existing)) = element
+                && let Some(key) = exclusion_mask(db, bounds, *existing)
+            {
+                checks.first_by_mask.entry(key).or_insert(checks.run.end);
+            } else if checks.run.end < seed {
+                // Only index the contiguous run containing the reference.
+                checks.first_by_mask.clear();
+                checks.run.start = checks.run.end + 1;
+            } else {
+                break;
+            }
+            checks.run.end += 1;
+        }
+        let end = checks
+            .first_by_mask
+            .get(&mask)
+            .copied()
+            .unwrap_or(checks.run.end);
+        Some(checks.run.start..end)
+    }
+
     fn push_type(&mut self, ty: Type<'db>, seen_aliases: &mut Vec<Type<'db>>) {
         let db = self.db;
         let mut ty = ty;
@@ -1529,12 +1675,16 @@ impl<'db> UnionBuilder<'db> {
         let mut ty_negated: Option<Type> = None;
         let mut reductions = UnionReductions::default();
 
-        let start = if self.elements.len() >= WIDE_UNION {
-            self.first_candidate(ty)
+        let skip = if self.elements.len() < WIDE_UNION {
+            0..0
+        } else if let Type::Intersection(intersection) = ty {
+            self.skippable_intersections(intersection)
+                .unwrap_or_default()
         } else {
-            0
+            0..self.first_candidate(ty)
         };
-        for (i, element) in self.elements.iter().enumerate().skip(start) {
+        for i in (0..skip.start).chain(skip.end..self.elements.len()) {
+            let element = &self.elements[i];
             let UnionElement::Type(element_type) = *element else {
                 match element.reduce_group(
                     db,
@@ -1698,6 +1848,7 @@ impl<'db> UnionBuilder<'db> {
                 {
                     continue;
                 }
+
                 if let Some(merged) = merge_disjoint_exclusions(db, &self.env, ty, element_type) {
                     reductions.to_remove.push(i);
                     reductions.apply(self, None);
@@ -3451,12 +3602,12 @@ impl<'db> InnerIntersectionBuilder<'db> {
 mod tests {
     use std::sync::Arc;
 
-    use super::NegativeIntersectionElements::{Multiple, Shared};
+    use super::NegativeIntersectionElements::{Multiple, Shared, Single};
     use super::{
         IntersectionBuilder, IntersectionPolarity, IntersectionType,
         MAX_NON_RECURSIVE_UNION_LITERALS, MAX_RECURSIVE_UNION_LITERALS,
         NegativeIntersectionElements, RecursivelyDefined, Type, UnionBuilder, UnionType,
-        simplify_intersection_pair, simplify_intersection_pair_impl,
+        WIDE_UNION, simplify_intersection_pair, simplify_intersection_pair_impl,
     };
 
     use crate::FxOrderSet;
@@ -3667,6 +3818,51 @@ mod tests {
                 assert!(union.elements(db).contains(&right));
             }
         }
+    }
+
+    #[test]
+    fn opposite_exclusions_can_still_be_restored() {
+        let mut db = setup_db();
+        db.write_dedented(
+            "/src/a.py",
+            "
+            from typing import final
+
+            @final
+            class A: ...
+            class B: ...
+            a = A()
+            b = B()
+        ",
+        )
+        .unwrap();
+        let env = db.program_environment();
+        let file = ruff_db::files::system_path_to_file(&db, "/src/a.py").unwrap();
+        let module = ProgramFile::new(&db, file, env.program(&db));
+        let [a, b] = ["a", "b"].map(|name| global_symbol(&db, module, name).place.expect_type());
+
+        // Simulate intersections left unsimplified during cycle recovery. Since
+        // A and B are disjoint, each side covers the other's entire exclusion.
+        let difference = |positive, negative| {
+            Type::Intersection(IntersectionType::new(
+                &db,
+                [positive].into_iter().collect::<FxOrderSet<_>>(),
+                Single(negative),
+            ))
+        };
+        // Place the first intersection at the wide-union threshold so the
+        // builder considers it as the index seed when adding the opposite mask.
+        let prefix = (0..)
+            .take(WIDE_UNION - 1)
+            .map(|i| Type::heterogeneous_tuple(&db, &env, [Type::int_literal(i)]));
+        let union = UnionType::from_elements(
+            &db,
+            &env,
+            prefix.chain([difference(a, b), difference(b, a)]),
+        )
+        .expect_union();
+        assert!(union.elements(&db).contains(&a));
+        assert!(union.elements(&db).contains(&b));
     }
 
     #[test]

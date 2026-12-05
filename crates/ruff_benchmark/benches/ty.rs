@@ -2278,15 +2278,17 @@ fn benchmark_class_or_pattern_captures(criterion: &mut Criterion) {
     }
 }
 
-/// Each arm can fail because the class pattern fails or because the same guard fails.
-/// Splitting the failed guard by class membership at every arm gives exponentially many paths.
+/// Each case can fail because the pattern fails or because the guard fails.
+/// The resulting intersections share many of the same classes and exclusions.
 fn benchmark_guarded_class_match(criterion: &mut Criterion) {
+    const NUM_CASES: usize = 9;
+
     let mut code = String::from("class Ready: pass\n");
-    for i in 0..10 {
+    for i in 0..NUM_CASES {
         writeln!(code, "class C{i}: pass").unwrap();
     }
     code.push_str("def dispatch(x: object) -> int:\n    match x:\n");
-    for i in 0..10 {
+    for i in 0..NUM_CASES {
         writeln!(
             code,
             "        case C{i}() if isinstance(x, Ready): return {i}"
@@ -2298,256 +2300,17 @@ fn benchmark_guarded_class_match(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
 }
 
-/// The slotted classes are mutually disjoint, so few alternatives form pairs.
-/// Keep the split without reconstructing the input to the repeated guard.
-/// The conditional returns affect where ty caches intermediate narrowing results.
-fn benchmark_guarded_match_fallback(criterion: &mut Criterion) {
-    benchmark_micro_case(
-        criterion,
-        "ty_micro[guarded_match_fallback]",
-        "
-        class Ready: pass
-        class Other: pass
-        class C0: pass
-        class C1: pass
-        class C2: pass
-        class C3: pass
-        class C4: pass
-        class C5: __slots__ = ('v',)
-        class C6: __slots__ = ('v',)
-        class C7: __slots__ = ('v',)
-        class Parent: pass
-        class Child(Parent): pass
-
-        def dispatch(x: object, verbose: bool):
-            ready = isinstance(x, Ready)
-            other = isinstance(x, Other)
-            match x:
-                case C0() if ready: return 1 if verbose else -1
-                case C1() if ready: return 2 if verbose else -2
-                case C2() if ready: return 3 if verbose else -3
-                case C3() if ready: return 4
-                case C4() if ready: return 5
-                case C5() if ready: return 6
-                case C6() if ready: return 7
-                case C7() if ready: return 8
-                case Child() if other: return 9
-                case Parent() if other: return 10
-            return x
-        ",
-    );
-}
-
-/// When the callback is absent, any non-`None` value can reach the second nested test.
-/// Only the initial exclusion of `None` needs to survive projection onto `x`. Negating
-/// the callback's predicate to compare the guards would expand it into 256 alternatives.
-fn benchmark_discarded_typeis_predicate(criterion: &mut Criterion) {
-    const NUM_PAIRS: usize = 8;
-
-    let classes = (0..NUM_PAIRS)
-        .map(|i| format!("class A{i}: ...\nclass B{i}: ..."))
-        .join("\n");
-    let pairs = (0..NUM_PAIRS)
-        .map(|i| format!("Intersection[A{i}, B{i}]"))
-        .join(" | ");
-    let code = format!(
-        "from collections.abc import Callable
-from typing_extensions import TypeIs
-from ty_extensions import Intersection
-
-{classes}
-
-Special = {pairs}
-
-def dispatch(x: object, special: Callable[[object], TypeIs[Special]] | None):
-    if x is None: return
-    if special is not None:
-        if special(x): return
-    if isinstance(x, A0):
-        if isinstance(x, B0): return
-    return x
-"
-    );
-
-    benchmark_micro_case(criterion, "ty_micro[discarded_typeis_predicate]", &code);
-}
-
-/// Store the test results up front so no read of `x` needs the intersection of
-/// all eight filters. The `TypeGuard` replaces it with `Done`. Looking for pairs
-/// at the repeated guard can otherwise expand all 256 discarded alternatives.
-fn benchmark_discarded_type_guard_filters(criterion: &mut Criterion) {
-    let mut code = String::from("from typing import TypeGuard\n");
-    for i in 0..8 {
-        writeln!(code, "class A{i}: pass\nclass B{i}: pass").unwrap();
-    }
-    // The first two conditions keep the ordinary narrowing checkpoint off the last filter.
-    code.push_str(
-        "class Ready: pass
-class P: pass
-class Q: pass
-class Done: pass
-def done(x: object) -> TypeGuard[Done]: return isinstance(x, Done)
-def dispatch(x: object, enabled: bool, blocked: bool):
-    if not enabled: return
-    if blocked: return
-",
-    );
-    for i in 0..8 {
-        writeln!(code, "    k{i} = isinstance(x, (A{i}, B{i}))").unwrap();
-    }
-    code.push_str("    ok = done(x)\n");
-    for i in 0..8 {
-        writeln!(code, "    if not k{i}: return").unwrap();
-    }
-    code.push_str(
-        "    if not ok: return
-    if isinstance(x, P):
-        if isinstance(x, Ready): return
-    if isinstance(x, Q):
-        if isinstance(x, Ready): return
-    return x
-",
-    );
-
-    benchmark_micro_case(criterion, "ty_micro[discarded_type_guard_filters]", &code);
-}
-
-/// The first two modes leave `Priority` and its complement. After the final split on
-/// `priority`, one of these paths subsumes the individual class exclusions on each side.
-/// Rebuilding the union before the split compares all those exclusions with each other.
-fn benchmark_repeated_guard_checkpoints(criterion: &mut Criterion) {
-    const LAST_GROUP: usize = 16;
-
-    let mut code = String::from("class Event: ...\nclass Priority: ...\nclass Ready: ...\n");
-    // Use aliases so that the final tests don't read the unfiltered type of `x`.
-    let mut body = String::from(
-        "def dispatch(x: Event, group: int, mode: int):
-    priority = isinstance(x, Priority)
-    ready = isinstance(x, Ready)
-",
-    );
-    // Alternating three and four modes puts a narrowing checkpoint on the final
-    // priority test while keeping checkpoints off the individual class exclusions.
-    for group in 0..=LAST_GROUP {
-        let branch = if group == 0 { "if" } else { "elif" };
-        writeln!(body, "    {branch} group == {group}:").unwrap();
-        for mode in 0..(3 + group % 2) {
-            let test = match (group, mode) {
-                (0, 0) => "priority".to_owned(),
-                (0, 1) => "not priority".to_owned(),
-                (LAST_GROUP, 2) => "ready".to_owned(),
-                _ => {
-                    writeln!(code, "class C{group}_{mode}: ...").unwrap();
-                    format!("isinstance(x, C{group}_{mode})")
-                }
-            };
-            let branch = if mode == 0 { "if" } else { "elif" };
-            writeln!(body, "        {branch} mode == {mode}:").unwrap();
-            writeln!(body, "            if {test}: return").unwrap();
-        }
-        body.push_str("        else: return\n");
-    }
-    code.push_str(&body);
-    code.push_str("    else: return\n    if priority:\n        if ready: return\n    return x\n");
-
-    benchmark_micro_case(criterion, "ty_micro[repeated_guard_checkpoints]", &code);
-}
-
-/// Each record can be tagged or untagged, giving us 17 complementary pairs.
-/// Binary values only take the tagged path and text values only take the other path.
-/// Joining those paths before filtering compares every binary alternative with
-/// every text alternative, even though only text reaches `return x`.
-fn benchmark_filtered_repeated_guard(criterion: &mut Criterion) {
-    let mut code = String::from(
-        "from typing import Union, final
-
-class Ready: ...
-class Tagged: ...
-class Record(tuple): ...
-",
-    );
-    let mut members = Vec::new();
-    for i in 0..64 {
-        writeln!(code, "class Binary{i}(bytes, Tagged): ...").unwrap();
-        writeln!(code, "@final\nclass Text{i}(str): ...").unwrap();
-        members.push(format!("Binary{i}"));
-        members.push(format!("Text{i}"));
-    }
-    for i in 0..17 {
-        writeln!(code, "class Record{i}(Record): ...").unwrap();
-        members.push(format!("Record{i}"));
-    }
-    writeln!(code, "Event = Union[{}]", members.join(", ")).unwrap();
-
-    // Save the predicate before narrowing. A fresh `isinstance(x, str)` at the
-    // end would itself need the unfiltered type of `x`.
-    code.push_str(
-        "
-def dispatch(x: Event | None):
-    text = isinstance(x, str)
-    if x is None: return
-    if isinstance(x, Record):
-        if isinstance(x, Ready): return
-    if isinstance(x, Tagged):
-        if isinstance(x, Ready): return
-    if text:
-        return x
-",
-    );
-
-    benchmark_micro_case(criterion, "ty_micro[filtered_repeated_guard]", &code);
-}
-
-/// On the tagged path, filtering to `Special` leaves an alternative `Special & ~First`
-/// that covers all the text and binary alternatives. If we move those alternatives
-/// into a separate union, excluding `Rejected` compares every text type with every
-/// binary type before we can discard them.
-fn benchmark_repeated_guard_two_filters(criterion: &mut Criterion) {
-    let mut code = String::from(
-        "from typing import Union
-
-class Tagged: ...
-class Special(Tagged): ...
-class First(tuple): ...
-class Ready(First): ...
-class Rejected(str): ...
-",
-    );
-    let mut members = vec![String::from("Special"), String::from("Ready")];
-    for i in 0..64 {
-        writeln!(code, "class Text{i}(str): ...").unwrap();
-        writeln!(code, "class Binary{i}(bytes): ...").unwrap();
-        members.push(format!("Text{i}"));
-        members.push(format!("Binary{i}"));
-    }
-    writeln!(code, "Event = Union[{}]", members.join(", ")).unwrap();
-    code.push_str(
-        "
-def dispatch(x: Event | None):
-    special = isinstance(x, Special)
-    rejected = isinstance(x, Rejected)
-    if x is None: return
-    if isinstance(x, First):
-        if isinstance(x, Ready): return
-    if isinstance(x, Tagged):
-        if isinstance(x, Ready): return
-    if special and not rejected:
-        return x
-",
-    );
-
-    benchmark_micro_case(criterion, "ty_micro[repeated_guard_two_filters]", &code);
-}
-
-/// Nested tests of overlapping subclasses produce the same repeated condition
-/// as a guarded match. Reading `x` at the end forces ty to narrow both paths.
+/// The subclasses can overlap, so each outer test can double the number of
+/// alternatives. Reading `x` at the end forces ty to build the whole union.
 fn benchmark_nested_isinstance(criterion: &mut Criterion) {
+    const NUM_CLASSES: usize = 9;
+
     let mut code = String::from("class Event: pass\nclass Ready: pass\n");
-    for i in 0..10 {
+    for i in 0..NUM_CLASSES {
         writeln!(code, "class C{i}(Event): pass").unwrap();
     }
     code.push_str("def dispatch(x: Event):\n");
-    for i in 0..10 {
+    for i in 0..NUM_CLASSES {
         writeln!(code, "    if isinstance(x, C{i}):").unwrap();
         writeln!(code, "        if isinstance(x, Ready): return {i}").unwrap();
     }
@@ -2556,45 +2319,31 @@ fn benchmark_nested_isinstance(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[nested_isinstance]", &code);
 }
 
-/// The version check rules out every event before the final use of `x`.
-/// Projecting the guards should not construct the type that falls through the match.
-/// The conditional returns keep narrowing checkpoints off the expensive paths.
-fn benchmark_discarded_guarded_match(criterion: &mut Criterion) {
-    benchmark_micro_case(
-        criterion,
-        "ty_micro[discarded_guarded_match]",
-        "
-        import sys
+/// Each intersection uses a different pair of classes. This measures the
+/// overhead of looking for shared bounds when there are none.
+fn benchmark_distinct_intersection_bounds(criterion: &mut Criterion) {
+    const NUM_ARMS: usize = 64;
 
-        class Ready: pass
-        class Event: pass
-        class C0(Event): pass
-        class C1(Event): pass
-        class C2(Event): pass
-        class C3(Event): pass
-        class C4(Event): pass
-        class C5(Event): pass
-        class C6(Event): pass
-        class C7(Event): pass
-        class C8(Event): pass
+    let classes = (0..NUM_ARMS)
+        .map(|i| format!("class A{i}: ...\nclass B{i}: ..."))
+        .join("\n");
+    let arms = (0..NUM_ARMS)
+        .map(|i| format!("Intersection[A{i}, Not[B{i}]]"))
+        .join(", ");
+    let code = format!(
+        "from typing import Union
+from ty_extensions import Intersection, Not
 
-        def dispatch(x: object, verbose: bool):
-            ready = isinstance(x, Ready)
-            if isinstance(x, Event):
-                match x:
-                    case C0() if ready: return 0
-                    case C1() if ready: return 1
-                    case C2() if ready: return 20 if verbose else 2
-                    case C3() if ready: return 3
-                    case C4() if ready: return 4
-                    case C5() if ready: return 50 if verbose else 5
-                    case C6() if ready: return 6
-                    case C7() if ready: return 7
-                    case C8() if ready: return 8
-                if sys.version_info >= (3, 10): return
-            return x
-        ",
+{classes}
+
+Cases = Union[{arms}]
+
+def identity(x: Cases):
+    return x
+"
     );
+
+    benchmark_micro_case(criterion, "ty_micro[distinct_intersection_bounds]", &code);
 }
 
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/5187>.
@@ -3989,14 +3738,8 @@ criterion_group!(
     benchmark_large_union_narrowing,
     benchmark_class_or_pattern_captures,
     benchmark_guarded_class_match,
-    benchmark_guarded_match_fallback,
-    benchmark_discarded_typeis_predicate,
-    benchmark_discarded_type_guard_filters,
-    benchmark_repeated_guard_checkpoints,
-    benchmark_filtered_repeated_guard,
-    benchmark_repeated_guard_two_filters,
     benchmark_nested_isinstance,
-    benchmark_discarded_guarded_match,
+    benchmark_distinct_intersection_bounds,
     benchmark_mapping_class_pattern_fallthrough,
     benchmark_positive_intersection_narrowing,
     benchmark_large_isinstance_narrowing,

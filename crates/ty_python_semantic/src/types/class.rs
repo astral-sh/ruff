@@ -1506,23 +1506,12 @@ impl<'db> ClassType<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> impl Iterator<Item = Self> {
-        let mut seen = FxHashSet::default();
-        self.iter_explicit_ancestors_if(db, env, move |class| seen.insert(class))
-    }
-
-    /// As in [`Self::iter_explicit_ancestors`], but let the caller track visited
-    /// classes across walks. Returning false skips the class and its ancestors.
-    pub(super) fn iter_explicit_ancestors_if(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        mut visit: impl FnMut(Self) -> bool,
-    ) -> impl Iterator<Item = Self> {
         let mut pending = vec![self];
+        let mut seen = FxHashSet::default();
         std::iter::from_fn(move || {
             loop {
                 let class = pending.pop()?;
-                if !visit(class) || class.has_cyclic_mro(db) {
+                if !seen.insert(class) || class.has_cyclic_mro(db) {
                     continue;
                 }
                 let (literal, specialization) = class.class_literal_and_specialization(db);
