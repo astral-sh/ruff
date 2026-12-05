@@ -406,15 +406,15 @@ accepts_x(Base())
 reveal_type(Base().x())  # revealed: str
 ```
 
-## Narrowing a collection while inferring its header type
+## Narrowing a sized iterator while inferring its header type
 
 Checking whether `DecodedHeader` satisfies `RawHeader` depends on the type of `self.header` inferred
-later in the constructor. Narrowing `rows` to a sequence replaces `Collection` in the intersection.
-The subsequent nonempty check should recognize that the two header types, `str` and `bytes`, are
-disjoint.
+later in the constructor. Narrowing `rows` to an `Iterator` replaces `Iterable` and moves
+`DecodedHeader` ahead of `RawHeader` in the intersection. The subsequent `Sized` check should
+recognize that the two header types, `str` and `bytes`, are disjoint.
 
 ```py
-from collections.abc import Collection, Sequence
+from collections.abc import Iterable, Iterator, Sized
 from typing import Protocol, assert_never
 from ty_extensions import Intersection
 
@@ -422,8 +422,8 @@ class RawHeader(Protocol):
     header: bytes
 
 class DecodedHeader:
-    def __init__(self, rows: Intersection[Collection[bytes], RawHeader]):
-        if isinstance(rows, DecodedHeader) and isinstance(rows, Sequence) and rows:
+    def __init__(self, rows: Intersection[Iterable[bytes], RawHeader]):
+        if isinstance(rows, DecodedHeader) and isinstance(rows, Iterator) and isinstance(rows, Sized):
             assert_never(rows)
         self.header = rows.header.decode()
 ```
