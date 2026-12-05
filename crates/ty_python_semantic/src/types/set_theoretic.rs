@@ -949,11 +949,24 @@ impl Default for IntersectionElements<'_> {
 
 impl<'db> FromIterator<Type<'db>> for IntersectionElements<'db> {
     fn from_iter<I: IntoIterator<Item = Type<'db>>>(iter: I) -> Self {
-        let mut set = Self::default();
-        for ty in iter {
-            set.insert(ty);
-        }
-        set
+        let iter = iter.into_iter();
+        let mut elements = if iter.size_hint().0 > Self::MAX_LINEAR_LEN {
+            let set: FxOrderSet<_> = iter.collect();
+            // Type substitution can map several elements to the same type.
+            if set.len() <= Self::MAX_LINEAR_LEN {
+                Self::Short(set.into_iter().collect())
+            } else {
+                Self::Multiple(Arc::new(set))
+            }
+        } else {
+            let mut set = Self::default();
+            for ty in iter {
+                set.insert(ty);
+            }
+            set
+        };
+        elements.shrink_to_fit();
+        elements
     }
 }
 
@@ -1164,6 +1177,16 @@ pub enum IntersectionElementsIterator<'a, 'db> {
 impl<'a, 'db> Iterator for IntersectionElementsIterator<'a, 'db> {
     type Item = &'a Type<'db>;
 
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = match self {
+            Self::Slice(values) => values.len(),
+            Self::Multiple { current, remaining } => {
+                current.len() + remaining.clone().map(|chunk| chunk.len()).sum::<usize>()
+            }
+        };
+        (len, Some(len))
+    }
+
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         match self {
@@ -1178,6 +1201,7 @@ impl<'a, 'db> Iterator for IntersectionElementsIterator<'a, 'db> {
     }
 }
 
+impl ExactSizeIterator for IntersectionElementsIterator<'_, '_> {}
 impl std::iter::FusedIterator for IntersectionElementsIterator<'_, '_> {}
 
 // The Salsa heap is tracked separately.
@@ -1454,16 +1478,8 @@ impl<'db> IntersectionType<'db> {
         }
 
         let (positives, negatives) = elements.split_at(positive.len());
-        let mut positive = positives.iter().copied().collect::<IntersectionElements>();
-        if positive.len() < positives.len() {
-            // Several elements normalized to the same type.
-            positive.shrink_to_fit();
-        }
-        let mut negative = IntersectionElements::default();
-        for &ty in negatives {
-            negative.insert(ty);
-        }
-        negative.shrink_to_fit();
+        let positive = positives.iter().copied().collect();
+        let negative = negatives.iter().copied().collect();
         Some(IntersectionType::new(db, positive, negative))
     }
 
@@ -1496,15 +1512,11 @@ impl<'db> IntersectionType<'db> {
                     .iter()
                     .map(|ty| ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor))
                     .collect::<IntersectionElements>();
-                let mut negative = IntersectionElements::default();
-                for ty in self.negative(db) {
-                    negative.insert(ty.apply_type_mapping_impl(
-                        db,
-                        &type_mapping.flip(),
-                        tcx,
-                        visitor,
-                    ));
-                }
+                let negative = self
+                    .negative(db)
+                    .iter()
+                    .map(|ty| ty.apply_type_mapping_impl(db, &type_mapping.flip(), tcx, visitor))
+                    .collect::<IntersectionElements>();
                 (positive, negative)
             });
             if expanded {
