@@ -2425,7 +2425,7 @@ pub enum KnownFunction {
     #[strum(serialize = "field_validator")]
     PydanticFieldValidator,
 
-    /// `_pytest.fixtures.fixture`
+    /// `_pytest.fixtures.fixture` and `pytest_asyncio.plugin.fixture`
     #[strum(serialize = "fixture")]
     PytestFixture,
     /// `_pytest.fixtures.yield_fixture`
@@ -2555,9 +2555,13 @@ impl KnownFunction {
             Self::PydanticFieldValidator => {
                 matches!(module, KnownModule::PydanticFunctionalValidators)
             }
-            Self::PytestFixture | Self::PytestYieldFixture => {
-                matches!(module, KnownModule::PytestFixtures)
+            Self::PytestFixture => {
+                matches!(
+                    module,
+                    KnownModule::PytestFixtures | KnownModule::PytestAsyncioPlugin
+                )
             }
+            Self::PytestYieldFixture => matches!(module, KnownModule::PytestFixtures),
             Self::TotalOrdering => module.is_functools(),
             Self::GetattrStatic => module.is_inspect(),
             Self::StaticAssert => module.is_ty_extensions(),

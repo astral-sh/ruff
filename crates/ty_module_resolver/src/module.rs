@@ -302,6 +302,9 @@ pub enum KnownModule {
     #[strum(serialize = "pydantic.types")]
     PydanticTypes,
     Pytest,
+    /// Defines the `pytest_asyncio.fixture` decorator.
+    #[strum(serialize = "pytest_asyncio.plugin")]
+    PytestAsyncioPlugin,
     #[strum(serialize = "_pytest.config")]
     PytestConfig,
     #[strum(serialize = "_pytest.fixtures")]
@@ -360,6 +363,7 @@ impl KnownModule {
             Self::PydanticSettingsMain => "pydantic_settings.main",
             Self::PydanticTypes => "pydantic.types",
             Self::Pytest => "pytest",
+            Self::PytestAsyncioPlugin => "pytest_asyncio.plugin",
             Self::PytestConfig => "_pytest.config",
             Self::PytestFixtures => "_pytest.fixtures",
             Self::PytestMarkStructures => "_pytest.mark.structures",
@@ -400,6 +404,7 @@ impl KnownModule {
             | Self::PydanticSettingsMain
             | Self::PydanticTypes
             | Self::Pytest
+            | Self::PytestAsyncioPlugin
             | Self::PytestConfig
             | Self::PytestFixtures
             | Self::PytestMarkStructures => true,
