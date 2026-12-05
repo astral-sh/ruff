@@ -976,3 +976,53 @@ help: Replace with complex literal
 141 | # error: 1 [unnecessary-literal-constructor] "Unnecessary `complex` call (rewrite as a literal)"
     |
 ```
+
+## LF line breaks in unary literals
+
+For a signed literal split across LF lines, rewriting the constructor keeps parentheses around the preserved line break.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: unnecessary-literal-constructor
+int(-
+    1)
+
+# snapshot: unnecessary-literal-constructor
+int(+
+    1)
+
+```
+
+```snapshot
+error[UP018]: Unnecessary `int` call (rewrite as a literal)
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | / int(-
+3 | |     1)
+  | |______^
+help: Replace with integer literal
+  |
+1 | # snapshot: unnecessary-literal-constructor
+  - int(-
+2 + (-
+3 |     1)
+  |
+
+
+error[UP018]: Unnecessary `int` call (rewrite as a literal)
+ --> src/mdtest_snippet.py:6:1
+  |
+6 | / int(+
+7 | |     1)
+  | |______^
+help: Replace with integer literal
+  |
+5 | # snapshot: unnecessary-literal-constructor
+  - int(+
+6 + (+
+7 |     1)
+  |
+```
+
+<!-- fmt:on -->
