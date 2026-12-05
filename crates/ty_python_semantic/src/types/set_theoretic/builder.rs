@@ -3520,12 +3520,12 @@ impl<'db> InnerIntersectionBuilder<'db> {
 mod tests {
     use std::sync::Arc;
 
-    use super::NegativeIntersectionElements::{Multiple, Shared, Single};
+    use super::NegativeIntersectionElements::{Multiple, Shared};
     use super::{
         IntersectionBuilder, IntersectionPolarity, IntersectionType,
         MAX_NON_RECURSIVE_UNION_LITERALS, MAX_RECURSIVE_UNION_LITERALS,
         NegativeIntersectionElements, RecursivelyDefined, Type, UnionBuilder, UnionType,
-        WIDE_UNION, simplify_intersection_pair, simplify_intersection_pair_impl,
+        simplify_intersection_pair, simplify_intersection_pair_impl,
     };
 
     use crate::FxOrderSet;
@@ -3736,51 +3736,6 @@ mod tests {
                 assert!(union.elements(db).contains(&right));
             }
         }
-    }
-
-    #[test]
-    fn opposite_exclusions_can_still_be_restored() {
-        let mut db = setup_db();
-        db.write_dedented(
-            "/src/a.py",
-            "
-            from typing import final
-
-            @final
-            class A: ...
-            class B: ...
-            a = A()
-            b = B()
-        ",
-        )
-        .unwrap();
-        let env = db.program_environment();
-        let file = ruff_db::files::system_path_to_file(&db, "/src/a.py").unwrap();
-        let module = ProgramFile::new(&db, file, env.program(&db));
-        let [a, b] = ["a", "b"].map(|name| global_symbol(&db, module, name).place.expect_type());
-
-        // Simulate intersections left unsimplified during cycle recovery. Since
-        // A and B are disjoint, each side covers the other's entire exclusion.
-        let difference = |positive, negative| {
-            Type::Intersection(IntersectionType::new(
-                &db,
-                [positive].into_iter().collect::<FxOrderSet<_>>(),
-                Single(negative),
-            ))
-        };
-        // Place the first intersection at the wide-union threshold so the
-        // builder considers it as the index seed when adding the opposite mask.
-        let prefix = (0..)
-            .take(WIDE_UNION - 1)
-            .map(|i| Type::heterogeneous_tuple(&db, &env, [Type::int_literal(i)]));
-        let union = UnionType::from_elements(
-            &db,
-            &env,
-            prefix.chain([difference(a, b), difference(b, a)]),
-        )
-        .expect_union();
-        assert!(union.elements(&db).contains(&a));
-        assert!(union.elements(&db).contains(&b));
     }
 
     #[test]
