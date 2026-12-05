@@ -243,21 +243,19 @@ class Callback:
     def __call__(self, data: bytes) -> None: ...
 
 def call(x: Earlier | Errors | bool | None):
-    # Shift a checkpoint between the first two nested checks.
-    len(())
-    len(())
-    len(())
-    len(())
+    # These tests add predicates for x, but both paths reach the first guard.
+    if x is None or x is True or x is False:
+        pass
     if isinstance(x, bool):
         return
     if not isinstance(x, A):
         if isinstance(x, Ready):
             return
     if not isinstance(x, Last):
+        if x is None:
+            return
         if isinstance(x, Ready):
             return
-    if x is None:
-        return
     if isinstance(x, Callback):
         if isinstance(x, Ready):
             return
