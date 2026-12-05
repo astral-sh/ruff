@@ -1528,6 +1528,7 @@ pub(crate) fn match_subject_values<'db>(
                 {
                     return enum_class
                         .member_names(db)
+                        .iter()
                         .map(|name| Type::enum_literal(EnumLiteralType::new(db, enum_class, name)))
                         .collect();
                 }
