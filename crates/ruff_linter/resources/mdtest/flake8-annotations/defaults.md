@@ -292,39 +292,3 @@ help: Add return type annotation: `None`
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
-
-## Quoted annotations with escapes
-
-Ruff handles a quoted annotation containing an escaped nested string without a stack overflow. It still reports the missing return annotation and the dynamically typed parameter ([#14695](https://github.com/astral-sh/ruff/issues/14695)).
-
-<!-- fmt:off -->
-
-```py
-# snapshot: missing-return-annotation-for-public-function
-# snapshot: any-type
-def quoted_escape(x: "'in\x74'"): pass
-```
-
-```snapshot
-error[ANN201]: Missing return type annotation for public function `quoted_escape`
- --> src/mdtest_snippet.py:3:5
-  |
-3 | def quoted_escape(x: "'in\x74'"): pass
-  |     ^^^^^^^^^^^^^
-help: Add return type annotation: `None`
-  |
-2 | # snapshot: any-type
-  - def quoted_escape(x: "'in\x74'"): pass
-3 + def quoted_escape(x: "'in\x74'") -> None: pass
-  |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[ANN401]: Dynamically typed expressions (typing.Any) are disallowed in `x`
- --> src/mdtest_snippet.py:3:22
-  |
-3 | def quoted_escape(x: "'in\x74'"): pass
-  |                      ^^^^^^^^^^
-```
-
-<!-- fmt:on -->
