@@ -3430,6 +3430,32 @@ fn benchmark_lookup_before_rebinding_in_try(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[lookup_before_rebinding_in_try]", &code);
 }
 
+/// Both branches invalidate the attributes of `a` before a lookup can raise.
+/// Each branch compares its checkpoint with the one from the initial lookup.
+fn benchmark_rebinding_in_sibling_branches(criterion: &mut Criterion) {
+    let mut code = String::from(
+        "from typing import Any\ndef f(a: Any, b: Any, c: Any, flag: bool, row: dict[str, Any]) -> None:\n",
+    );
+    for index in 0..500 {
+        writeln!(&mut code, "    a.field{index} = {index}").ok();
+    }
+    for _ in 0..40 {
+        code.push_str(concat!(
+            "    try:\n",
+            "        row['start']\n",
+            "        if flag:\n",
+            "            a = b\n",
+            "            row['x']\n",
+            "        else:\n",
+            "            a = c\n",
+            "            row['y']\n",
+            "    except Exception:\n",
+            "        return\n",
+        ));
+    }
+    benchmark_micro_case(criterion, "ty_micro[rebinding_in_sibling_branches]", &code);
+}
+
 /// Each call adds a reachability constraint for the next statement. Passing an extra argument
 /// forces a diagnostic at every call, so scanning all ranges for each diagnostic is quadratic.
 fn benchmark_diagnostic_range_reachability(criterion: &mut Criterion) {
@@ -3791,6 +3817,7 @@ criterion_group!(
     benchmark_rebinding_in_try,
     benchmark_rebinding_in_short_try_blocks,
     benchmark_lookup_before_rebinding_in_try,
+    benchmark_rebinding_in_sibling_branches,
     benchmark_diagnostic_range_reachability,
     benchmark_repeated_suppressing_context_managers,
     benchmark_repeated_narrowed_assignments,
