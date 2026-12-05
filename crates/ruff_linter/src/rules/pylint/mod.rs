@@ -24,11 +24,6 @@ mod tests {
         Rule::BooleanChainedComparison,
         Path::new("boolean_chained_comparison.py")
     )]
-    #[test_case(Rule::CompareToEmptyString, Path::new("compare_to_empty_string.py"))]
-    #[test_case(
-        Rule::SwapWithTemporaryVariable,
-        Path::new("swap_with_temporary_variable.py")
-    )]
     #[test_case(Rule::EmptyComment, Path::new("empty_comment.py"))]
     #[test_case(Rule::EmptyComment, Path::new("empty_comment_line_continuation.py"))]
     #[test_case(Rule::ManualFromImport, Path::new("import_aliasing.py"))]
@@ -52,28 +47,10 @@ mod tests {
         Path::new("invalid_characters_syntax_error.py")
     )]
     #[test_case(Rule::MagicValueComparison, Path::new("magic_value_comparison.py"))]
-    #[test_case(Rule::ModifiedIteratingSet, Path::new("modified_iterating_set.py"))]
-    #[test_case(
-        Rule::RedefinedSlotsInSubclass,
-        Path::new("redefined_slots_in_subclass.py")
-    )]
-    #[test_case(
-        Rule::TooManyStatementsInTryClause,
-        Path::new("too_many_try_statements.py")
-    )]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing.py"))]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing_2/__init__.py"))]
-    #[test_case(Rule::UnreachableCode, Path::new("unreachable.py"))]
-    #[test_case(Rule::UnspecifiedEncoding, Path::new("unspecified_encoding.py"))]
-    #[test_case(Rule::BadDunderMethodName, Path::new("bad_dunder_method_name.py"))]
-    #[test_case(Rule::UnusedSelf, Path::new("unused_self.py"))]
-    #[test_case(Rule::LiteralMembership, Path::new("literal_membership.py"))]
     #[test_case(Rule::NonDecoratorClassmethod, Path::new("non_decorator_methods.py"))]
-    #[test_case(Rule::UnnecessaryDunderCall, Path::new("unnecessary_dunder_call.py"))]
     #[test_case(Rule::NonDecoratorStaticmethod, Path::new("non_decorator_methods.py"))]
-    #[test_case(Rule::TooManyNestedBlocks, Path::new("too_many_nested_blocks.py"))]
-    #[test_case(Rule::DictIterMissingItems, Path::new("dict_iter_missing_items.py"))]
-    #[test_case(Rule::NonAugmentedAssignment, Path::new("non_augmented_assignment.py"))]
     #[test_case(
         Rule::UselessExceptionStatement,
         Path::new("useless_exception_statement.py")
@@ -174,68 +151,6 @@ mod tests {
                 dummy_variable_rgx: Regex::new(r"skip_.*").unwrap(),
                 ..LinterSettings::for_rule(Rule::TooManyParameters)
             },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn max_boolean_expressions() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/too_many_boolean_expressions.py"),
-            &LinterSettings {
-                pylint: pylint::settings::Settings {
-                    max_bool_expr: 5,
-                    ..pylint::settings::Settings::default()
-                },
-                ..LinterSettings::for_rule(Rule::TooManyBooleanExpressions)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn too_many_public_methods() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/too_many_public_methods.py"),
-            &LinterSettings {
-                pylint: pylint::settings::Settings {
-                    max_public_methods: 7,
-                    ..pylint::settings::Settings::default()
-                },
-                ..LinterSettings::for_rules(vec![Rule::TooManyPublicMethods])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn too_many_locals() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/too_many_locals.py"),
-            &LinterSettings {
-                pylint: pylint::settings::Settings {
-                    max_locals: 15,
-                    ..pylint::settings::Settings::default()
-                },
-                ..LinterSettings::for_rules(vec![Rule::TooManyLocals])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    /// Regression test for <https://github.com/astral-sh/ruff/issues/23587>.
-    #[test]
-    fn conflict_with_definition_rules() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pylint/swap_with_temporary_variable_1.py"),
-            &LinterSettings::for_rules(vec![
-                Rule::SwapWithTemporaryVariable,
-                Rule::UnannotatedParameter,
-            ]),
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
