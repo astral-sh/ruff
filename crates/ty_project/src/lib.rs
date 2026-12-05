@@ -20,6 +20,7 @@ use ruff_db::diagnostic::{
 };
 use ruff_db::files::{File, FilePath, system_path_to_directory, system_path_to_file};
 use ruff_db::parsed::parsed_module;
+use ruff_db::source::compress_source_text;
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
 use rustc_hash::FxHashSet;
 use salsa::{Database, Durability, Setter};
@@ -581,6 +582,11 @@ impl Project {
                             // so it is unlikely to be accessed again soon. If any queries need to access the AST
                             // from across files, it will be re-parsed.
                             parsed.clear();
+
+                            // Keep the source available for diagnostic rendering.
+                            if diagnostics.is_empty() {
+                                compress_source_text(db, file);
+                            }
                         }
                     }
                     Err(diagnostic) => {
