@@ -1,4 +1,4 @@
-# `unused-variable-unpacking` (`F841`)
+# `unused-variable` (`F841`)
 
 ## Unpacking and chained assignments
 
