@@ -11,7 +11,7 @@ use crate::types::constraints::ConstraintSetBuilder;
 use crate::types::context::InferContext;
 use crate::types::cyclic::CycleDetector;
 use crate::types::equality::{
-    ComparisonSoundnessPolicy, ContainerElementEqualityEvaluator, equality_truthiness,
+    self, ComparisonSoundnessPolicy, ContainerElementEqualityEvaluator, equality_truthiness,
     inequality_truthiness,
 };
 use crate::types::iteration::extract_literal_container_element_types;
@@ -892,6 +892,9 @@ fn infer_binary_type_comparison_inner<'db>(
     let db = context.db();
     let env = &context.program_environment();
 
+    // If `x` and `y` belong to a `StrEnum` with 100 distinct values, `x.value == y.value`
+    // compares two unions of 100 string literals. Check for overlap without visiting
+    // all 10,000 pairs. For `x.value < y.value`, check the operator on two `str` operands.
     if let Some(comparison) = WideLiteralComparison::new(db, env, left, right) {
         if let NonIdentityOperator::Rich(
             rich @ (RichCompareOperator::Eq | RichCompareOperator::Ne),
@@ -905,6 +908,25 @@ fn infer_binary_type_comparison_inner<'db>(
 
         let (left, right) = comparison.widened_operands(db, env);
         return infer_binary_type_comparison_inner(context, left, op, right, range, visitor);
+    }
+
+    // For `x == y.value` on the same enum, each possible string matches one member
+    // of the enum and differs from the rest. Infer the result once per string,
+    // keeping the whole enum as the type of `x`.
+    if let NonIdentityOperator::Rich(rich) = op
+        && let Some(pairs) = equality::enum_value_comparison_pairs(db, env, left, right, rich)
+    {
+        let mut builder = UnionBuilder::new(db, env);
+        for (left, right) in pairs {
+            builder.add_in_place(infer_rich_comparison(
+                context,
+                left,
+                right,
+                rich,
+                MemberLookupPolicy::default(),
+            )?);
+        }
+        return Ok(builder.build());
     }
 
     let try_dunder = |policy: MemberLookupPolicy| {

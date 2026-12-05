@@ -13,7 +13,7 @@ use crate::{Db, FxOrderMap, FxOrderSet, ProgramEnvironment};
 
 use super::{
     ComparisonBranch, ComparisonEvaluator, ComparisonGoal, ComparisonOperator, ComparisonResult,
-    KnownComparisonSemantics, combine_definite_truthiness, enum_literal_value,
+    KnownComparisonSemantics, RichCompareOperator, combine_definite_truthiness, enum_literal_value,
     evaluate_against_results, evaluate_target_union,
 };
 
@@ -43,6 +43,99 @@ pub(super) fn evaluate_enum_comparison<'db>(
             },
         )
     })
+}
+
+/// Recognize a comparison such as `code == other.value`, where one operand is a
+/// whole enum and the other lists its distinct scalar values in declaration order.
+/// Each literal then matches exactly one member and differs from at least one.
+fn complete_enum_values<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+    operator: ComparisonOperator,
+) -> Option<&'db [Type<'db>]> {
+    let (instance, values) = match (left, right) {
+        (Type::NominalInstance(instance), Type::Union(values))
+        | (Type::Union(values), Type::NominalInstance(instance)) => (instance, values.elements(db)),
+        _ => return None,
+    };
+    let [Type::LiteralValue(first), _, ..] = values else {
+        return None;
+    };
+    if !first.is_concrete_builtin() {
+        return None;
+    }
+    let class = instance.class_literal(db, env).into_enum_class(db)?;
+    if values.len() != class.member_count(db)
+        || Type::NominalInstance(instance)
+            != class.class_literal(db).to_non_generic_instance(db, env)
+    {
+        return None;
+    }
+    let keys = same_enum_comparison_profile(db, class, operator);
+    if !keys.members_are_exhaustive
+        || keys.comparison_keys != Some(SameEnumComparisonKeys::Distinct)
+    {
+        return None;
+    }
+    let profile = enum_class_key_profile(db, class, operator);
+    let semantics = profile.semantics?;
+    for ((_, key), &value) in profile.members.iter().zip(values) {
+        if (*key)? != enum_comparison_key(semantics, value)? {
+            return None;
+        }
+    }
+    Some(values)
+}
+
+/// Pairs whose truthiness is ambiguous because the enum contains a matching member
+/// and a different member. Inference can proceed directly to rich comparison dispatch.
+pub(in crate::types) fn enum_value_comparison_pairs<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+    op: RichCompareOperator,
+) -> Option<impl Iterator<Item = (Type<'db>, Type<'db>)>> {
+    let operator = ComparisonOperator::from_rich(op)?;
+    let left = left.resolve_type_alias(db);
+    let right = right.resolve_type_alias(db);
+    let values = complete_enum_values(db, env, left, right, operator)?;
+    Some(values.iter().map(move |&value| {
+        if left.is_union() {
+            (value, right)
+        } else {
+            (left, value)
+        }
+    }))
+}
+
+pub(super) fn enum_value_constraint<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    target: Type<'db>,
+    other: Type<'db>,
+    operator: ComparisonOperator,
+    branch: ComparisonBranch,
+) -> Option<Type<'db>> {
+    let target = target.resolve_type_alias(db);
+    let values = complete_enum_values(db, env, target, other, operator)?;
+    if operator.condition_expects_equality(branch) || !target.is_union() {
+        // Every value survives. Record the current domain so a later control-flow
+        // join can combine this constraint with those from other branches.
+        return Some(target);
+    }
+
+    // Every literal excluded by the first member survives the second. Combining these
+    // two results preserves the ordinary evaluator's union order, which matters, for
+    // example, when the literal is used to index a tuple.
+    let results = values[..2].iter().map(|&matching| {
+        evaluate_target_union(db, env, values, branch, |literal| {
+            operator.result_from_equality(literal == matching)
+        })
+    });
+    evaluate_against_results(db, env, target, branch, results).constraint(branch)
 }
 
 /// Compare values that are all enum members.

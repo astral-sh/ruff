@@ -4516,7 +4516,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
             }
         }
 
-        for (left, op, right) in expr_compare.iter() {
+        for (index, (left, op, right)) in expr_compare.iter().enumerate() {
             let lhs_ty = last_rhs_ty.unwrap_or_else(|| expression_type(left, &self.env));
             let rhs_ty = expression_type(right, &self.env);
             let lhs_narrowing_rhs_ty = if matches!(op, ast::CmpOp::In | ast::CmpOp::NotIn) {
@@ -4646,10 +4646,12 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                     })
                     .or_insert(constraint);
 
-                // Use the narrowed type for subsequent comparisons in a chain.
-                last_rhs_ty = Some(IntersectionType::from_two_elements(
-                    db, &self.env, rhs_ty, ty,
-                ));
+                // Only the next comparison in a chain needs the narrowed right operand.
+                if index + 1 < expr_compare.ops.len() {
+                    last_rhs_ty = Some(IntersectionType::from_two_elements(
+                        db, &self.env, rhs_ty, ty,
+                    ));
+                }
             } else {
                 last_rhs_ty = Some(rhs_ty);
             }

@@ -184,6 +184,24 @@ def compare_optional_right(left: Choice, right: Choice | None):
         reveal_type(right)  # revealed: Choice
 ```
 
+For `left != right.value`, every string is possible in either branch. In the true branch, we first
+collect the three strings that differ from `Choice.FIRST`. Comparing with `Choice.SECOND` adds
+`"first"`.
+
+```py
+def compare_value(left: Choice, right: Choice):
+    reveal_type(left != right.value)  # revealed: bool
+    if left != right.value:
+        reveal_type(right.value)  # revealed: Literal["second", "third", "fourth", "first"]
+    else:
+        reveal_type(right.value)  # revealed: Literal["first", "second", "third", "fourth"]
+
+def prefer_match(preferred: Choice, expected: Choice, fallback: Choice | None):
+    selected = preferred
+    if selected == expected.value or (selected := fallback) is not None:
+        reveal_type(selected)  # revealed: Choice
+```
+
 With ty's default builtin-equality assumptions, neither an integer nor `None` matches a
 string-valued enum member:
 
