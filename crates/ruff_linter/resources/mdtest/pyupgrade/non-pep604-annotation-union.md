@@ -488,3 +488,21 @@ help: Convert to `X | Y`
 142 +         | Literal["LongLiteralNumberThree"])
     |
 ```
+
+## Optional annotations
+
+`UP007` does not report `typing.Optional` annotations. These examples include the redirected
+`U007` code and the current `UP007` code in suppression comments, but neither comment suppresses
+an emitted `UP007` diagnostic.
+
+```py
+from typing import Optional
+
+
+def f(x: Optional[str]) -> None:  # noqa: U007
+    ...
+
+
+def f(x: Optional[str]) -> None:  # noqa: UP007
+    ...
+```

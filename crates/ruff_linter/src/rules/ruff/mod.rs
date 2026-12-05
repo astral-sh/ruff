@@ -555,16 +555,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn redirects() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/redirects.py"),
-            &settings::LinterSettings::for_rule(Rule::NonPEP604AnnotationUnion),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
     #[test_case(Rule::IndentedFormFeed, Path::new("RUF054.py"))]
     #[test_case(Rule::UselessFinally, Path::new("RUF072.py"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
