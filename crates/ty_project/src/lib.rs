@@ -70,6 +70,11 @@ pub struct Project {
     #[default]
     open_fileset: FxHashSet<File>,
 
+    /// Editor documents outside the project. An unsaved edit can turn one into a script.
+    #[default]
+    #[returns(ref)]
+    external_documents: FxHashSet<File>,
+
     /// The first-party files of this project.
     #[default]
     #[returns(ref)]
@@ -240,6 +245,7 @@ impl Project {
         )
         .durability(Durability::MEDIUM)
         .open_fileset_durability(Durability::LOW)
+        .external_documents_durability(Durability::LOW)
         .file_set_durability(Durability::LOW)
         .new(db)
     }
@@ -556,18 +562,27 @@ impl Project {
         let mut diagnostics = self.check_settings(db);
 
         let files = ProjectFiles::new(db, self);
-        reporter.set_files(files.len());
+        let external_documents = self.external_documents(db);
+        let open_files = self.open_files(db);
+        let external_scripts: Vec<_> = external_documents
+            .difference(open_files)
+            .copied()
+            .filter(|&file| {
+                script::has_inline_ty_config(db, file)
+                    && !matches!(&files, ProjectFiles::Indexed(index) if index.contains(file))
+            })
+            .collect();
+        reporter.set_files(files.len() + external_scripts.len());
 
         diagnostics.extend_from_slice(files.diagnostics());
 
         reporter.report_diagnostics(db, diagnostics);
 
         let reporter: &dyn ProgressReporter = reporter;
-        let open_files = self.open_files(db);
         let check_start = ruff_db::Instant::now();
 
         files
-            .parallel_checks(db)
+            .parallel_checks(db, external_scripts)
             .for_each_with_project_db(db, |db, file| {
                 db.unwind_if_revision_cancelled();
 
@@ -594,6 +609,7 @@ impl Project {
                         // Scripts with invalid settings are never parsed by `check_file_impl`, so
                         // they have no AST to clear.
                         if !open_files.contains(&file)
+                            && !external_documents.contains(&file)
                             && Script::for_file(db, file)
                                 .is_none_or(|script| script.has_valid_settings(db))
                         {
@@ -618,6 +634,26 @@ impl Project {
             "Checking all files took {:.3}s",
             check_start.elapsed().as_secs_f64(),
         );
+    }
+
+    /// Tracks open documents outside the project for script environment discovery.
+    pub fn open_external_document(self, db: &mut dyn Db, file: File) {
+        let mut documents = self.set_external_documents(db).to(FxHashSet::default());
+        documents.insert(file);
+        self.set_external_documents(db).to(documents);
+    }
+
+    pub fn close_external_document(self, db: &mut dyn Db, file: File) {
+        if self.external_documents(db).contains(&file) {
+            let mut documents = self.set_external_documents(db).to(FxHashSet::default());
+            documents.remove(&file);
+            self.set_external_documents(db).to(documents);
+        }
+    }
+
+    fn is_open_file(self, db: &dyn Db, file: File) -> bool {
+        self.open_files(db).contains(&file)
+            || (self.external_documents(db).contains(&file) && script_tag(db, file).is_some())
     }
 
     /// Opens a file in the project.
@@ -713,6 +749,9 @@ impl Project {
     /// Permanently marks the project as never having open files, so reads of the
     /// open-file state record no salsa dependency. Any later write panics.
     fn freeze_open_files(self, db: &mut dyn Db) {
+        self.set_external_documents(db)
+            .with_durability(Durability::NEVER_CHANGE)
+            .to(FxHashSet::default());
         self.set_open_fileset(db)
             .with_durability(Durability::NEVER_CHANGE)
             .to(FxHashSet::default());
@@ -869,6 +908,7 @@ impl Project {
             db,
             indexed: self.files(db),
             open_files: self.open_files(db),
+            external_documents: self.external_documents(db),
         }
     }
 
@@ -922,14 +962,16 @@ pub struct ScriptFiles<'db> {
     db: &'db dyn Db,
     indexed: Indexed<'db>,
     open_files: &'db FxHashSet<File>,
+    external_documents: &'db FxHashSet<File>,
 }
 
 impl ScriptFiles<'_> {
     /// Iterates over the scripts without duplicates.
     pub fn iter(&self) -> impl Iterator<Item = File> + '_ {
         let indexed = self.indexed.scripts();
+        let open = self.open_files.union(self.external_documents);
         indexed.iter().copied().chain(
-            self.open_files.iter().copied().filter(move |file| {
+            open.copied().filter(move |file| {
                 !indexed.contains(file) && script_tag(self.db, *file).is_some()
             }),
         )
@@ -972,7 +1014,7 @@ pub(crate) fn is_project_file(db: &dyn Db, file: File) -> bool {
 
     let project = db.project();
     // Indexed files should not depend on changes to the open-file set.
-    project.files(db).contains(file) || project.open_files(db).contains(&file)
+    project.files(db).contains(file) || project.is_open_file(db, file)
 }
 
 /// In open-files mode, only report diagnostics while the file is open, even if
@@ -981,9 +1023,7 @@ pub(crate) fn is_project_file(db: &dyn Db, file: File) -> bool {
 /// Call this outside Salsa queries because uv initialization progress is untracked.
 fn should_report_diagnostics(db: &dyn Db, file: File) -> bool {
     let project = db.project();
-    if project.effective_check_mode(db) == CheckMode::OpenFiles
-        && !project.open_files(db).contains(&file)
-    {
+    if project.effective_check_mode(db) == CheckMode::OpenFiles && !project.is_open_file(db, file) {
         tracing::trace!(
             "Not reporting diagnostics for {} because it is not open",
             file.path(db)
@@ -1007,8 +1047,9 @@ fn should_check_file(db: &dyn Db, file: File) -> bool {
 
 /// Returns whether to collect diagnostics for a system file.
 ///
-/// Both modes check open files. For closed files, [`CheckMode::OpenFiles`] uses the
-/// language server's inclusion rules and [`CheckMode::AllFiles`] uses the project index.
+/// Both modes check open project files and external scripts that opt in with inline ty settings.
+/// For closed files, [`CheckMode::OpenFiles`] uses the language server's inclusion rules
+/// and [`CheckMode::AllFiles`] uses the project index.
 ///
 /// This query provides a per-file backdating boundary around the project-wide file sets. Updating
 /// either set can revalidate this query, but Salsa can backdate unchanged results before invalidation
@@ -1021,6 +1062,12 @@ fn should_check_system_file(db: &dyn Db, file: File) -> bool {
         .as_system_path()
         .expect("Expected a system file");
 
+    let check_open = || {
+        project.open_files(db).contains(&file)
+            || (project.external_documents(db).contains(&file)
+                && script::has_inline_ty_config(db, file))
+    };
+
     // NOTE: The tracing messages below were added because whether a file should be checked or not
     // can sometimes be at the root of confusing UX like "diagnostics all of a sudden stopped
     // working." Having a trace message indicating why a particular file isn't being checked can
@@ -1031,8 +1078,7 @@ fn should_check_system_file(db: &dyn Db, file: File) -> bool {
         CheckMode::OpenFiles => {
             // Check the path first so we don't walk the project or depend on the open file set
             // for included files. Opening or closing one can then reuse its index and inferred types.
-            let should_check = project.is_file_included(db, path).is_included()
-                || project.open_files(db).contains(&file);
+            let should_check = project.is_file_included(db, path).is_included() || check_open();
             if !should_check {
                 tracing::trace!(
                     "Not checking {path} because check mode is `OpenFiles` \
@@ -1049,8 +1095,7 @@ fn should_check_system_file(db: &dyn Db, file: File) -> bool {
             // that a `file://...` scheme corresponds to a saved file on disk, and anything else is
             // "virtual." For example, neovim uses `file://...` even for an open buffer that does not
             // correspond to a file saved to disk yet.
-            let should_check =
-                project.files(db).contains(file) || project.open_files(db).contains(&file);
+            let should_check = project.files(db).contains(file) || check_open();
             if !should_check {
                 tracing::trace!(
                     "Not checking {path} because check mode is `AllFiles` \
@@ -1145,8 +1190,13 @@ impl<'a> ProjectFiles<'a> {
     }
 
     /// Schedule one check per file, starting larger files first in parallel one-shot checks.
-    fn parallel_checks(&self, db: &dyn Db) -> impl ParallelIterator<Item = File> + use<> {
+    fn parallel_checks(
+        &self,
+        db: &dyn Db,
+        external_scripts: Vec<File>,
+    ) -> impl ParallelIterator<Item = File> + use<> {
         let mut files: Vec<_> = self.into_iter().collect();
+        files.extend(external_scripts);
         if !self.use_size_ordered_queue(db) {
             return rayon::iter::Either::Left(files.into_par_iter());
         }

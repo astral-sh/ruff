@@ -1489,6 +1489,8 @@ impl Session {
 
                         if project.should_check_open_path(db, system_path) {
                             project.open_file(db, file);
+                        } else if !system_path.starts_with(project.root(db)) {
+                            project.open_external_document(db, file);
                         }
                     }
                     Err(err) => tracing::warn!("Failed to open file {system_path}: {err}"),
@@ -2289,6 +2291,12 @@ impl OpenDocumentHandle {
         system_path: &SystemPath,
         removed_document: &Document,
     ) -> bool {
+        // The owning project can change when the user adds a workspace folder.
+        for db in session.projects_mut() {
+            if let Some(file) = db.files().try_system(db, system_path) {
+                db.project().close_external_document(db, file);
+            }
+        }
         let db = session.project_db_mut(self.notebook_or_file_path());
 
         // The editor can delete the file before closing it and before its watcher
