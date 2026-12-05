@@ -907,11 +907,11 @@ impl KnownUnion {
     }
 }
 
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
 pub struct IntersectionType<'db> {
     /// The intersection type includes only values in all of these types.
     #[returns(ref)]
-    pub(crate) positive: FxOrderSet<Type<'db>>,
+    pub(crate) positive: IntersectionElements<'db>,
 
     /// The intersection type does not include any value in any of these types.
     ///
@@ -919,47 +919,69 @@ pub struct IntersectionType<'db> {
     /// narrowing along with intersections (e.g. `if not isinstance(...)`), so we represent them
     /// directly in intersections rather than as a separate type.
     #[returns(ref)]
-    pub(crate) negative: NegativeIntersectionElements<'db>,
+    pub(crate) negative: IntersectionElements<'db>,
+
+    /// Whether a direct positive or negative element is a type alias.
+    #[returns(copy)]
+    pub(crate) has_aliases: bool,
 }
 
-/// The negative elements of an intersection, with the same ordering and equality as
-/// `FxOrderSet<Type<'db>>`. We avoid allocating for the common case of a single exclusion.
+/// The elements on one side of an intersection, with the same ordering and equality as
+/// `FxOrderSet<Type<'db>>`. We avoid allocating for the common case of a single element.
 ///
 /// Removal can leave a `Multiple` set with zero or one element. Since the allocation
 /// has already happened, we don't convert it back to `Empty` or `Single`.
 #[derive(Debug, Clone, get_size2::GetSize, Default, salsa::SalsaValue)]
-pub enum NegativeIntersectionElements<'db> {
+pub enum IntersectionElements<'db> {
     #[default]
     Empty,
     Single(Type<'db>),
     /// Keep a flat set until another intersection extends it. Cloning the `Arc` lets
     /// that intersection reuse the entire prefix when it starts a new chunk.
     Multiple(Arc<FxOrderSet<Type<'db>>>),
-    /// Successive comparisons like `x == "a" or x == "b" or ...` add one exclusion at
-    /// a time. Each prefix is interned, so share unchanged chunks across intersections.
+    /// Successive conditions can add one positive or one exclusion at a time.
+    /// Each prefix is interned, so share unchanged chunks across intersections.
     /// The first chunk can have any size. The rest have decreasing power-of-two sizes.
     Shared(Vec<Arc<FxOrderSet<Type<'db>>>>),
 }
 
-impl<'db> NegativeIntersectionElements<'db> {
+impl<'db> FromIterator<Type<'db>> for IntersectionElements<'db> {
+    fn from_iter<I: IntoIterator<Item = Type<'db>>>(iter: I) -> Self {
+        let mut set = Self::default();
+        for ty in iter {
+            set.insert(ty);
+        }
+        set
+    }
+}
+
+impl<'db> IntersectionElements<'db> {
     const MIN_SHARED_LEN: usize = 16;
 
-    pub(crate) fn iter(&self) -> NegativeIntersectionElementsIterator<'_, 'db> {
+    pub(crate) fn iter(&self) -> IntersectionElementsIterator<'_, 'db> {
         match self {
-            Self::Empty => NegativeIntersectionElementsIterator::EmptyOrOne(None),
-            Self::Single(ty) => NegativeIntersectionElementsIterator::EmptyOrOne(Some(ty)),
-            Self::Multiple(set) => NegativeIntersectionElementsIterator::Multiple {
+            Self::Empty => IntersectionElementsIterator::EmptyOrOne(None),
+            Self::Single(ty) => IntersectionElementsIterator::EmptyOrOne(Some(ty)),
+            Self::Multiple(set) => IntersectionElementsIterator::Multiple {
                 current: set.iter(),
                 remaining: std::slice::Iter::default(),
             },
-            Self::Shared(chunks) => NegativeIntersectionElementsIterator::Multiple {
+            Self::Shared(chunks) => IntersectionElementsIterator::Multiple {
                 current: ordermap::set::Iter::default(),
                 remaining: chunks.iter(),
             },
         }
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn first(&self) -> Option<&Type<'db>> {
+        self.iter().next()
+    }
+
+    fn set_eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().all(|ty| other.contains(ty))
+    }
+
+    pub(crate) fn len(&self) -> usize {
         match self {
             Self::Empty => 0,
             Self::Single(_) => 1,
@@ -1101,18 +1123,18 @@ impl<'db> NegativeIntersectionElements<'db> {
     }
 }
 
-impl<'a, 'db> IntoIterator for &'a NegativeIntersectionElements<'db> {
+impl<'a, 'db> IntoIterator for &'a IntersectionElements<'db> {
     type Item = &'a Type<'db>;
-    type IntoIter = NegativeIntersectionElementsIterator<'a, 'db>;
+    type IntoIter = IntersectionElementsIterator<'a, 'db>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
-impl PartialEq for NegativeIntersectionElements<'_> {
+impl PartialEq for IntersectionElements<'_> {
     fn eq(&self, other: &Self) -> bool {
-        // Most intersections have at most one exclusion. Compare those directly.
+        // Most intersections have at most one element on each side. Compare those directly.
         // Different representations can still contain the same ordered elements.
         match (self, other) {
             (Self::Empty, Self::Empty) => true,
@@ -1123,9 +1145,9 @@ impl PartialEq for NegativeIntersectionElements<'_> {
     }
 }
 
-impl Eq for NegativeIntersectionElements<'_> {}
+impl Eq for IntersectionElements<'_> {}
 
-impl std::hash::Hash for NegativeIntersectionElements<'_> {
+impl std::hash::Hash for IntersectionElements<'_> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         // Hash the length followed by the elements, regardless of representation.
         match self {
@@ -1145,7 +1167,7 @@ impl std::hash::Hash for NegativeIntersectionElements<'_> {
 }
 
 #[derive(Debug)]
-pub enum NegativeIntersectionElementsIterator<'a, 'db> {
+pub enum IntersectionElementsIterator<'a, 'db> {
     EmptyOrOne(Option<&'a Type<'db>>),
     Multiple {
         current: ordermap::set::Iter<'a, Type<'db>>,
@@ -1153,7 +1175,7 @@ pub enum NegativeIntersectionElementsIterator<'a, 'db> {
     },
 }
 
-impl<'a, 'db> Iterator for NegativeIntersectionElementsIterator<'a, 'db> {
+impl<'a, 'db> Iterator for IntersectionElementsIterator<'a, 'db> {
     type Item = &'a Type<'db>;
 
     #[inline]
@@ -1170,7 +1192,7 @@ impl<'a, 'db> Iterator for NegativeIntersectionElementsIterator<'a, 'db> {
     }
 }
 
-impl std::iter::FusedIterator for NegativeIntersectionElementsIterator<'_, '_> {}
+impl std::iter::FusedIterator for IntersectionElementsIterator<'_, '_> {}
 
 // The Salsa heap is tracked separately.
 impl get_size2::GetSize for IntersectionType<'_> {}
@@ -1195,20 +1217,20 @@ impl<'db> IntersectionType<'db> {
     /// Returns `None` if there is no nonempty chunk prefix or if interning the
     /// prefix would leave as many or more chunks as the original intersection.
     fn shared_prefix(self, db: &'db dyn Db) -> Option<Self> {
-        let NegativeIntersectionElements::Shared(chunks) = self.negative(db) else {
+        let IntersectionElements::Shared(chunks) = self.negative(db) else {
             return None;
         };
         let (_, prefix) = chunks.split_last()?;
         let negative = match prefix {
             [] => return None,
-            [first] => NegativeIntersectionElements::Multiple(Arc::clone(first)),
-            _ => NegativeIntersectionElements::Shared(prefix.to_vec()),
+            [first] => IntersectionElements::Multiple(Arc::clone(first)),
+            _ => IntersectionElements::Shared(prefix.to_vec()),
         };
         let prefix = Self::new(db, self.positive(db).clone(), negative);
 
         // Interning can return the same elements with different chunk boundaries.
         // Require fewer chunks at each step to keep recursion logarithmic.
-        if let NegativeIntersectionElements::Shared(other) = prefix.negative(db)
+        if let IntersectionElements::Shared(other) = prefix.negative(db)
             && other.len() >= chunks.len()
         {
             return None;
@@ -1216,13 +1238,18 @@ impl<'db> IntersectionType<'db> {
         Some(prefix)
     }
 
-    /// Returns whether a direct positive or negative element is a type alias.
-    pub(crate) fn has_aliases(self, db: &'db dyn Db) -> bool {
-        self.positive(db)
+    pub(crate) fn new(
+        db: &'db dyn Db,
+        positive: IntersectionElements<'db>,
+        negative: IntersectionElements<'db>,
+    ) -> Self {
+        // Relation checks need this for each pair involving this intersection.
+        let has_aliases = positive
             .iter()
-            .chain(self.negative(db))
+            .chain(&negative)
             .copied()
-            .any(Type::is_alias_like)
+            .any(Type::is_alias_like);
+        Self::new_internal(db, positive, negative, has_aliases)
     }
 
     /// Normalize direct aliases without expanding aliases nested inside containers.
@@ -1428,12 +1455,12 @@ impl<'db> IntersectionType<'db> {
         }
 
         let (positives, negatives) = elements.split_at(positive.len());
-        let mut positive = positives.iter().copied().collect::<FxOrderSet<_>>();
+        let mut positive = positives.iter().copied().collect::<IntersectionElements>();
         if positive.len() < positives.len() {
             // Several elements normalized to the same type.
             positive.shrink_to_fit();
         }
-        let mut negative = NegativeIntersectionElements::default();
+        let mut negative = IntersectionElements::default();
         for &ty in negatives {
             negative.insert(ty);
         }
@@ -1469,8 +1496,8 @@ impl<'db> IntersectionType<'db> {
                     .positive(db)
                     .iter()
                     .map(|ty| ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor))
-                    .collect::<FxOrderSet<_>>();
-                let mut negative = NegativeIntersectionElements::default();
+                    .collect::<IntersectionElements>();
+                let mut negative = IntersectionElements::default();
                 for ty in self.negative(db) {
                     negative.insert(ty.apply_type_mapping_impl(
                         db,
@@ -1484,7 +1511,7 @@ impl<'db> IntersectionType<'db> {
             if expanded {
                 let mut builder = IntersectionBuilder::new(db, visitor.env)
                     .preserve_positive_aliases(true)
-                    .positive_elements(positive);
+                    .positive_elements(positive.iter().copied());
                 for ty in &negative {
                     builder.add_negative_in_place(*ty);
                 }
@@ -1731,8 +1758,8 @@ impl<'db> IntersectionType<'db> {
 fn expand_intersection_typevars_and_newtypes<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    positive: &FxOrderSet<Type<'db>>,
-    negative: &NegativeIntersectionElements<'db>,
+    positive: &IntersectionElements<'db>,
+    negative: &IntersectionElements<'db>,
 ) -> Type<'db> {
     let mut builder = IntersectionBuilder::new(db, env);
     for &element in positive {
