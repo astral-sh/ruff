@@ -243,3 +243,88 @@ else:
     for fu in ():
         pass
 ```
+
+## Imports shadowed across notebook cells
+
+Loop variables in later cells can shadow imports from an earlier cell. The diagnostic identifies
+the original import by its cell and line, including when the import has an alias.
+
+`F402.ipynb`:
+
+```ipynb
+{
+ "cells": [
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "33faf7ad-a3fd-4ac4-a0c3-52e507ed49df",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import os\n",
+    "import os.path as path"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "481fb4bf-c1b9-47da-927f-3cfdfe4b49ec",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "for os in range(3):  # snapshot: import-shadowed-by-loop-var\n",
+    "    pass"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "outputs": [],
+   "source": [
+    "for path in range(3):  # snapshot: import-shadowed-by-loop-var\n",
+    "    pass"
+   ],
+   "metadata": {
+    "collapsed": false
+   },
+   "id": "2f0c65a5-0a0e-4080-afce-5a8ed0d706df"
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python (ruff-playground)",
+   "language": "python",
+   "name": "ruff-playground"
+  },
+  "language_info": {
+   "codemirror_mode": {
+    "name": "ipython",
+    "version": 3
+   },
+   "file_extension": ".py",
+   "mimetype": "text/x-python",
+   "name": "python",
+   "nbconvert_exporter": "python",
+   "pygments_lexer": "ipython3",
+   "version": "3.11.3"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
+```
+
+```snapshot
+error[F402]: Import `os` from cell 1, line 1 shadowed by loop variable
+ --> src/F402.ipynb:cell 2:1:5
+  |
+1 | for os in range(3):  # snapshot: import-shadowed-by-loop-var
+  |     ^^
+
+
+error[F402]: Import `path` from cell 1, line 2 shadowed by loop variable
+ --> src/F402.ipynb:cell 3:1:5
+  |
+1 | for path in range(3):  # snapshot: import-shadowed-by-loop-var
+  |     ^^^^
+```
