@@ -265,7 +265,7 @@ impl LineIndex {
     }
 
     fn next_line_start(&self, line: OneIndexed) -> Option<TextSize> {
-        self.line_starts().get(line.to_zero_indexed() + 1).copied()
+        self.line_starts().get(line.get()).copied()
     }
 
     /// Returns the [byte offset](TextSize) of the `line`'s end.
