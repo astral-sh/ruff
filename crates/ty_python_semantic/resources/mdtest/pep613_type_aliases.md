@@ -665,6 +665,35 @@ def f(x: A):
     reveal_type(x[0])  # revealed: ~A
 ```
 
+Unfolding a recursive alias preserves the type of a negated element.
+
+```py
+Items: TypeAlias = "tuple[Not[list[Items]], ...]"
+
+def first(items: Items) -> Not[list[Items]]:
+    return items[0]
+```
+
+## Narrowing after unfolding mutually recursive aliases
+
+After unfolding these aliases, we can see that `Left` and `Right` describe the same type. Excluding
+`Sequence[Right]` therefore rules out `tuple[Left]` too. When we narrow `item`, we can drop the
+redundant exclusion.
+
+```py
+from collections.abc import Sequence
+from typing import TypeAlias
+from ty_extensions import Intersection, Not
+
+Left: TypeAlias = "tuple[Intersection[Not[tuple[Left]], Not[Sequence[Right]]]]"
+Right: TypeAlias = "tuple[Intersection[Not[tuple[Left]], Not[Sequence[Right]]]]"
+
+def narrow(items: Left):
+    item = items[0]
+    if not isinstance(item, str):
+        reveal_type(item)  # revealed: ~Sequence[Right] & ~str
+```
+
 ## Gradual recursive aliases and their complements
 
 The `Any` in each union member can have a different materialization, so the union does not simplify
