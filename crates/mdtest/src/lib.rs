@@ -485,6 +485,7 @@ pub fn validate_inline_snapshot(
                     let edit = MarkdownEdit {
                         range: snapshot_code_block.range(),
                         replacement: String::new(),
+                        needs_update: true,
                     };
                     markdown_edits.propose(edit, &mut failures, failure_line);
                 } else {
@@ -510,6 +511,7 @@ pub fn validate_inline_snapshot(
                 let edit = MarkdownEdit {
                     range: TextRange::empty(code_block.backtick_offsets().end()),
                     replacement: format!("\n\n```snapshot\n{actual}\n```"),
+                    needs_update: true,
                 };
                 markdown_edits.propose(edit, &mut failures, failure_line);
             } else {
@@ -526,17 +528,16 @@ pub fn validate_inline_snapshot(
             continue;
         };
 
-        if snapshot_code_block.expected == actual {
-            continue;
-        }
-
         if update_snapshots {
+            // Record matching renderings too: another run may render this shared
+            // snapshot differently and must not be allowed to overwrite it.
             let edit = MarkdownEdit {
                 range: snapshot_code_block.range(),
                 replacement: format!("```snapshot\n{actual}\n```"),
+                needs_update: snapshot_code_block.expected != actual,
             };
             markdown_edits.propose(edit, &mut failures, failure_line);
-        } else {
+        } else if snapshot_code_block.expected != actual {
             failures.push(
                 failure_line,
                 vec![
@@ -624,15 +625,22 @@ impl MarkdownEdits {
             return;
         }
 
-        let mut updated = source.to_string();
+        let mut updated = None;
         for edit in self.by_start.into_values().rev() {
-            updated.replace_range(
-                edit.range.start().to_usize()..edit.range.end().to_usize(),
-                &edit.replacement,
-            );
+            if !edit.needs_update {
+                continue;
+            }
+            updated
+                .get_or_insert_with(|| source.to_string())
+                .replace_range(
+                    edit.range.start().to_usize()..edit.range.end().to_usize(),
+                    &edit.replacement,
+                );
         }
 
-        if let Err(err) = std::fs::write(absolute_fixture_path, updated) {
+        if let Some(updated) = updated
+            && let Err(err) = std::fs::write(absolute_fixture_path, updated)
+        {
             tracing::error!("Failed to write updated inline snapshots in: {err}");
         }
     }
@@ -642,6 +650,8 @@ impl MarkdownEdits {
 struct MarkdownEdit {
     range: TextRange,
     replacement: String,
+    /// Whether the rendered snapshot differs from the existing snapshot content.
+    needs_update: bool,
 }
 
 fn create_diagnostic_snapshot<'d, C>(
