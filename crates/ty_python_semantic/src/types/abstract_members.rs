@@ -17,8 +17,8 @@ use crate::{
     place::{DefinedPlace, Place, place_from_bindings, place_from_declarations},
     reachability::binding_reachability,
     types::{
-        CallArguments, ClassBase, ClassLiteral, ClassType, LintDiagnosticGuard, MemberLookupPolicy,
-        Parameters, Signature, Type, TypeContext, binding_type,
+        CallArguments, ClassBase, ClassType, LintDiagnosticGuard, MemberLookupPolicy, Parameters,
+        Signature, Type, TypeContext, binding_type,
         callable::CallableTypeKind,
         diagnostic::{AbstractMethodAnnotationPolicy, abstract_method_span},
         function::AbstractMethodKind,
@@ -268,7 +268,7 @@ impl<'db> ClassType<'db> {
         let mut missing = FxIndexMap::default();
         let classes = self.iter_mro(db).filter_map(ClassBase::into_class);
         for class in classes.clone() {
-            let Some((literal, _)) = class.static_class_literal(db) else {
+            let Some(literal) = class.static_class_literal(db) else {
                 continue;
             };
             if !literal.is_protocol(db) {
@@ -336,7 +336,7 @@ impl<'db> ClassType<'db> {
         name: &str,
         is_class_var: bool,
     ) -> bool {
-        let Some((literal, _)) = self.static_class_literal(db) else {
+        let Some(literal) = self.static_class_literal(db) else {
             return !self.own_class_member(db, env, None, name).is_undefined();
         };
         if literal.has_own_slot_descriptor(db, name) {
@@ -418,7 +418,7 @@ impl<'db> ClassType<'db> {
             .filter_map(ClassBase::into_class)
         {
             // Dynamic classes can override abstract methods, but we don't discover new ones on them.
-            let ClassLiteral::Static(class_literal) = class.class_literal(db) else {
+            let Some(class_literal) = class.static_class_literal(db) else {
                 abstract_methods
                     .retain(|name, _| class.own_class_member(db, env, None, name).is_undefined());
                 continue;
