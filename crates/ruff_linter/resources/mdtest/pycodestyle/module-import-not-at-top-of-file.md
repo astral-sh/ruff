@@ -352,3 +352,79 @@ help: Move module level imports to top of file
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Imports after environment setup
+
+```toml
+target-version = "py315"
+lint.select = ["E402"]
+```
+
+### Environment variables
+
+Changes to environment variables before an import are accepted in both stable and preview modes.
+
+```py
+import os
+
+os.environ["WORLD_SIZE"] = "1"
+os.putenv("CUDA_VISIBLE_DEVICES", "4")
+del os.environ["WORLD_SIZE"]
+
+import torch
+```
+
+### Optional test dependencies
+
+`pytest.importorskip` can check an optional dependency before subsequent imports.
+
+```py
+import pytest
+
+pytest.importorskip("foo.bar")
+
+import re
+from sys import version
+
+from numpy import *
+```
+
+### Updating the import path
+
+Updating `sys.path` before importing a package is accepted.
+
+```py
+import os
+import sys
+
+sys.path += [os.path.dirname(__file__)]
+sys.path += ["../"]
+
+from package import module
+```
+
+### Adding a site directory
+
+Adding a site directory before importing the package installed there is accepted.
+
+```py
+# Issue: https://github.com/astral-sh/ruff/issues/16247#event-16362806498
+
+import os
+import site
+import sys
+import sysconfig
+
+site.addsitedir(
+    os.path.join(
+        os.path.dirname(os.path.dirname(__file__)),
+        sysconfig.get_path("purelib", vars={"base": "."}),
+    )
+)
+
+from mypkg.__main__ import main
+
+if __name__ == "__main__":
+    sys.argv[0] = sys.argv[0].removesuffix(".py")
+    sys.exit(main())
+```
