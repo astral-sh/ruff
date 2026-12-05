@@ -547,13 +547,7 @@ impl<'db> GenericAlias<'db> {
     #[salsa::tracked(
         returns(as_ref),
         cycle_initial=|db, _, _, alias: GenericAlias<'db>| {
-            let origin = alias.origin(db);
-            let env = ProgramEnvironment::from_scope(origin.body_scope(db));
-            Err(Box::new(StaticMroError::cycle(
-                db,
-                &env,
-                origin.apply_optional_specialization(db, Some(alias.specialization(db))),
-            )))
+            Err(Box::new(StaticMroError::cycle(db, alias.origin(db))))
         },
         heap_size=ruff_memory_usage::heap_size
     )]

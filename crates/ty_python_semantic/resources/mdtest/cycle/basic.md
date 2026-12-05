@@ -960,3 +960,48 @@ class Child(Base):
     def read(self):
         reveal_type(self)  # revealed: Self@read
 ```
+
+## Recursive function decorators
+
+When checking whether we can instantiate `C`, ty looks at method decorators to find abstract
+methods. This can start an inference cycle in the decorator itself if it refers back to the
+decorated method. See <https://github.com/astral-sh/ty/issues/5228>.
+
+### Returning a callable
+
+The default argument refers back to the decorated method. We can still tell that the bound method
+takes no arguments.
+
+```py
+class C:
+    @lambda _: lambda self: lambda y=C.f: y
+    def f(self): ...
+
+reveal_type(C().f)  # revealed: () -> Divergent
+C().f(1)  # error: [too-many-positional-arguments]
+```
+
+### Using a dictionary lookup as a decorator
+
+`main.pyi`:
+
+```pyi
+import main
+
+class C:
+    @{0: [main.C.f]}.get
+    def f(self): ...
+
+reveal_type(C().f)  # revealed: list[Divergent] | None
+```
+
+### Widening a growing tuple
+
+```py
+class C:
+    @lambda _: (*C.f, 1)
+    def f(self): ...
+
+reveal_type(C().f)  # revealed: tuple[Divergent, ...]
+C.f = ()
+```
