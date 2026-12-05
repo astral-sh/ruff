@@ -44,3 +44,6 @@ crates/ruff_linter/src/rules/pyupgrade/snapshots/ruff_linter__rules__pyupgrade__
 
 # E101 exercises spaces before tabs in indentation.
 crates/ruff_linter/resources/mdtest/pycodestyle/mixed-spaces-and-tabs.md whitespace=-space-before-tab
+
+# W291 asserts trailing source and diagnostic whitespace.
+crates/ruff_linter/resources/mdtest/pycodestyle/trailing-whitespace.md whitespace=-blank-at-eol

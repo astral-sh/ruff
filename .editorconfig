@@ -25,7 +25,7 @@ end_of_line = crlf
 [crates/ruff_linter/resources/test/fixtures/pycodestyle/W292_4.py]
 insert_final_newline = false
 
-[crates/ruff_linter/resources/test/fixtures/pycodestyle/{W29,W291,W292_4,W293}.py]
+[crates/ruff_linter/resources/test/fixtures/pycodestyle/{W29,W292_4,W293}.py]
 trim_trailing_whitespace = false
 
 [crates/ruff_linter/resources/test/fixtures/pycodestyle/E30.pyi]
@@ -60,3 +60,8 @@ generated_code = true
 ij_formatter_enabled = false
 indent_style = unset
 indent_size = unset
+
+[crates/ruff_linter/resources/mdtest/pycodestyle/trailing-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
