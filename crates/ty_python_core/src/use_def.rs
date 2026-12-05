@@ -248,6 +248,7 @@
 
 use bitvec::slice::BitSlice;
 use hashbrown::hash_table::Entry;
+use std::borrow::{Borrow, Cow};
 use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
 use std::ops::Index;
 use std::rc::Rc;
@@ -2485,6 +2486,12 @@ struct PendingPlaceState {
     narrowing: PendingReachabilityId,
 }
 
+impl From<&PendingPlaceState> for PendingPlaceState {
+    fn from(state: &PendingPlaceState) -> Self {
+        state.clone()
+    }
+}
+
 impl PendingPlaceState {
     fn new(state: PlaceState, reachability: PendingReachabilityId) -> Self {
         Self {
@@ -2649,25 +2656,53 @@ impl PendingReachability {
     /// Shared states can stay pending. For other places, merge the incoming bindings and
     /// declarations unless an earlier exception checkpoint already covers them. A place
     /// absent from the incoming branch is undefined on that path.
-    fn merge_place_states<I: Idx>(
+    fn merge_place_states<I: Idx, P: Borrow<PendingPlaceState> + Into<PendingPlaceState>>(
         &mut self,
         current_states: &mut IndexVec<I, PendingPlaceState>,
-        branch_states: IndexVec<I, PendingPlaceState>,
+        mut branch_states: impl Iterator<Item = P>,
         covered: Option<&BitSlice>,
         branch: PendingBranch,
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
     ) {
         let mut last_singleton_merge = None;
-        let mut branch_states = branch_states.into_iter();
-        for (index, current) in current_states.iter_mut().enumerate() {
-            let incoming = branch_states.next();
+        // Joining different tips creates a node newer than every checkpoint. If the
+        // join still has the incoming tip, all earlier checkpoints had that tip too.
+        // A covered place either still shares its state or was already merged at this
+        // tip, so there are no new gates to apply. If either arena fills, resume
+        // visiting every place, including places missing from the incoming branch.
+        //
+        // Search the mask only when we can skip most of the table. An owning
+        // iterator still has to visit each skipped state to drop it.
+        let mut remaining = covered.filter(|mask| {
+            !std::mem::needs_drop::<P>()
+                && branch.tip == branch.joined
+                && mask.count_zeros() * 2 < current_states.len()
+        });
+        let mut current_states = current_states.iter_mut().enumerate();
+        loop {
+            let skip = if let Some(mask) = remaining
+                && !reachability_constraints.is_saturated()
+                && !narrowing_constraints.is_saturated()
+            {
+                let Some(skip) = mask.first_zero() else {
+                    break;
+                };
+                remaining = Some(&mask[skip + 1..]);
+                skip
+            } else {
+                0
+            };
+            let Some((index, current)) = current_states.nth(skip) else {
+                break;
+            };
+            let incoming = branch_states.nth(skip);
 
             // Both paths lead to the same place. Its pending gates now
             // include the joined branch, so its state can remain shared.
             if incoming
                 .as_ref()
-                .is_some_and(|other| current.shares_state_with(other))
+                .is_some_and(|other| current.shares_state_with(other.borrow()))
             {
                 continue;
             }
@@ -2691,7 +2726,7 @@ impl PendingReachability {
                 continue;
             }
 
-            let Some(mut branch_state) = incoming else {
+            let Some(branch_state) = incoming else {
                 let state = self.materialize(
                     current,
                     self.current,
@@ -2706,6 +2741,8 @@ impl PendingReachability {
                 current.resume_at(branch.joined);
                 continue;
             };
+
+            let mut branch_state: PendingPlaceState = branch_state.into();
 
             // Distinct definitions can carry the same path constraints. When both branches
             // retain the same binding and declaration for a place, only these constraints
@@ -3898,12 +3935,12 @@ impl<'db> UseDefMapBuilder<'db> {
     /// path to get here. The new state for each place should include definitions from both the
     /// prior state and the snapshot.
     pub(super) fn merge(&mut self, snapshot: FlowSnapshot) {
-        self.merge_with_coverage(snapshot, None);
+        self.merge_with_coverage(Cow::Owned(snapshot), None);
     }
 
     fn merge_with_coverage(
         &mut self,
-        snapshot: FlowSnapshot,
+        snapshot: Cow<'_, FlowSnapshot>,
         covered: Option<&CheckpointCoverage>,
     ) {
         // As an optimization, if we know statically that either of the snapshots is always
@@ -3917,7 +3954,7 @@ impl<'db> UseDefMapBuilder<'db> {
             return;
         }
         if self.reachability == ScopedReachabilityConstraintId::ALWAYS_FALSE {
-            self.restore(snapshot);
+            self.restore(snapshot.into_owned());
             return;
         }
 
@@ -3937,9 +3974,38 @@ impl<'db> UseDefMapBuilder<'db> {
             self.reachability,
             &mut self.narrowing_constraints,
         );
+        let checkpoint_flow = snapshot.checkpoint_flow;
+        match snapshot {
+            Cow::Owned(snapshot) => self.merge_tables(
+                snapshot.symbol_states.into_iter(),
+                snapshot.member_states.into_iter(),
+                covered,
+                branch,
+            ),
+            Cow::Borrowed(snapshot) => self.merge_tables(
+                snapshot.symbol_states.iter(),
+                snapshot.member_states.iter(),
+                covered,
+                branch,
+            ),
+        }
+
+        self.pending_reachability.current = branch.joined;
+        self.checkpoint_flow = self
+            .reachability_constraints
+            .add_or_constraint(self.checkpoint_flow, checkpoint_flow);
+    }
+
+    fn merge_tables<P: Borrow<PendingPlaceState> + Into<PendingPlaceState>>(
+        &mut self,
+        symbols: impl Iterator<Item = P>,
+        members: impl Iterator<Item = P>,
+        covered: Option<&CheckpointCoverage>,
+        branch: PendingBranch,
+    ) {
         self.pending_reachability.merge_place_states(
             &mut self.symbol_states,
-            snapshot.symbol_states,
+            symbols,
             covered.map(|coverage| coverage.symbols.as_bitslice()),
             branch,
             &mut self.narrowing_constraints,
@@ -3948,18 +4014,13 @@ impl<'db> UseDefMapBuilder<'db> {
         if !self.member_states.is_empty() {
             self.pending_reachability.merge_place_states(
                 &mut self.member_states,
-                snapshot.member_states,
+                members,
                 covered.map(|coverage| coverage.members.as_bitslice()),
                 branch,
                 &mut self.narrowing_constraints,
                 &mut self.reachability_constraints,
             );
         }
-
-        self.pending_reachability.current = branch.joined;
-        self.checkpoint_flow = self
-            .reachability_constraints
-            .add_or_constraint(self.checkpoint_flow, snapshot.checkpoint_flow);
     }
 
     /// Records deferred stub parameters in definition order so duplicate names retain
