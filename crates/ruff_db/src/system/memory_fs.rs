@@ -624,6 +624,7 @@ impl DirectoryWalker for MemoryWalker {
             paths,
             ignore_hidden,
             standard_filters: _,
+            directory_filter,
         } = configuration;
 
         let mut visitor = builder.build();
@@ -685,6 +686,14 @@ impl DirectoryWalker for MemoryWalker {
             for entry in entries {
                 match entry {
                     Ok(entry) => {
+                        if entry.file_type.is_directory()
+                            && directory_filter
+                                .as_ref()
+                                .is_some_and(|filter| !filter(&entry.path))
+                        {
+                            continue;
+                        }
+
                         let entry = walk_directory::DirectoryEntry {
                             file_type: entry.file_type,
                             depth,
