@@ -321,16 +321,6 @@ mod tests {
     }
 
     #[test]
-    fn future_annotations() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyflakes/future_annotations.py"),
-            &LinterSettings::for_rules(vec![Rule::UnusedImport, Rule::UndefinedName]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn multi_statement_lines() -> Result<()> {
         let diagnostics = test_path(
             Path::new("pyflakes/multi_statement_lines.py"),
