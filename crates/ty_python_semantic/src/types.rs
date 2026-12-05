@@ -2594,6 +2594,18 @@ impl<'db> Type<'db> {
         })
     }
 
+    fn divergent_metaclass(id: salsa::Id) -> Self {
+        Self::Divergent(DivergentType {
+            flags: DivergentFlags::FROM_METACLASS,
+            ..DivergentType::new(id)
+        })
+    }
+
+    fn is_divergent_metaclass(self) -> bool {
+        self.as_divergent()
+            .is_some_and(|marker| marker.flags.contains(DivergentFlags::FROM_METACLASS))
+    }
+
     const fn pending_narrowing() -> Self {
         Self::Divergent(DivergentType {
             origin: DivergentOrigin::PendingNarrowing,
@@ -4801,7 +4813,7 @@ impl<'db> Type<'db> {
                 .class_namespace_member(db, env, class, name, policy),
 
             Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_) => ty
-                .to_meta_type(db, env)
+                .to_meta_type_with_fallback(db, env)
                 .class_object_member(db, env, name, policy),
 
             _ => ty
@@ -9730,6 +9742,36 @@ impl<'db> Type<'db> {
         self.to_meta_type_with_recursion(db, env, &TypeRecursionContext::default())
     }
 
+    /// Like [`Self::to_meta_type`], but recover unresolved metaclasses as `type[Unknown]`.
+    /// Use this for attribute lookup and metaclass factories, which can feed the result back
+    /// into the class definition. For example, inferring the bases of `class C(C.attr)`
+    /// requires looking up `C.attr` while the metaclass of `C` is still unknown.
+    #[must_use]
+    fn to_meta_type_with_fallback(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+        let unknown = SubclassOfType::subclass_of_unknown();
+        match self.to_meta_type(db, env) {
+            Type::Union(union) => union.map_leave_aliases(db, env, |ty| {
+                if !ty.is_divergent_metaclass() {
+                    return *ty;
+                }
+
+                // Specialization or alias expansion can expose `type[C] | type[object]`
+                // after we have inferred the annotation. Only the latter arm contributes a
+                // metaclass. Check the return type itself because `type[C] | type[int]`
+                // has the same provisional metaclasses but still needs the fallback.
+                if let Type::Union(returns) = self.expand_top_level_aliases(db, env)
+                    && returns.contains_member(db, KnownClass::Type.to_instance(db, env))
+                {
+                    Type::Never
+                } else {
+                    unknown
+                }
+            }),
+            ty if ty.is_divergent_metaclass() => unknown,
+            ty => ty,
+        }
+    }
+
     fn to_meta_type_with_recursion(
         self,
         db: &'db dyn Db,
@@ -12248,6 +12290,9 @@ bitflags! {
         /// The cycle comes from type alias inference. Value inference can also diverge,
         /// for example when an assignment feeds into the next iteration of a loop.
         const FROM_TYPE_ALIAS = 1 << 0;
+        /// Metaclass selection is still in progress. Other cycles, such as inferring
+        /// the expression in a `metaclass=` argument, have their own recovery rules.
+        const FROM_METACLASS = 1 << 1;
     }
 }
 

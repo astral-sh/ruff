@@ -1070,6 +1070,20 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// Whether deciding if `type` covers this class object depends on a pending metaclass.
+    pub(super) fn has_pending_metaclass_bound(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        target: Self,
+    ) -> bool {
+        matches!(
+            self,
+            Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)
+        ) && target.is_instance_of(db, KnownClass::Type)
+            && self.to_meta_type(db, env).is_divergent_metaclass()
+    }
+
     /// Evaluate the relation directly when the caller caches several comparisons together.
     pub(super) fn is_redundant_with_uncached(
         self,
@@ -1079,6 +1093,12 @@ impl<'db> Type<'db> {
     ) -> bool {
         if self == target {
             return true;
+        }
+        // In an inferred union, keep the class until we know whether its metaclass
+        // inherits from `type`. Record this in the query so that redundancy cycle
+        // recovery keeps the class in subsequent iterations too.
+        if self.has_pending_metaclass_bound(db, env, target) {
+            return false;
         }
         self.has_relation_to(
             db,
