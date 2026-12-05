@@ -313,8 +313,13 @@ pub(crate) fn is_discarded_dict_key_assignment<'db>(
 #[salsa::tracked(
     returns(ref),
     cycle_initial=|_, _, _, _| FunctionDecoratorInference {
+        is_cycle_head: true,
         may_produce_abstract_method: true,
         ..FunctionDecoratorInference::default()
+    },
+    cycle_fn=|_, _, _, mut inference: FunctionDecoratorInference<'db>, _| {
+        inference.is_cycle_head = true;
+        inference
     },
     heap_size=ruff_memory_usage::heap_size
 )]
@@ -355,6 +360,7 @@ pub(crate) fn function_known_decorator_flags<'db>(
 /// function-definition inference.
 #[derive(Debug, Eq, PartialEq, Default, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct FunctionDecoratorInference<'db> {
+    is_cycle_head: bool,
     expression_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
     deferred_name_loads: FrozenSet<ExpressionNodeKey>,
     bindings: Box<[(Definition<'db>, Type<'db>)]>,
@@ -493,9 +499,9 @@ pub(crate) fn infer_function_default_types<'db>(
 /// Use when checking a scope, or needing to provide a type for an arbitrary expression in the
 /// scope.
 ///
-/// Unlike [`infer_scope_types`], this function does not take a type context, as it may infer
+/// Unlike `infer_scope_types`, this function does not take a type context, as it may infer
 /// the parent scope to obtain the necessary type context by which to infer the inner scope.
-pub(crate) fn infer_complete_scope_types<'db>(
+pub fn infer_complete_scope_types<'db>(
     db: &'db dyn Db,
     scope: ScopeId<'db>,
 ) -> &'db ScopeInference<'db> {
@@ -1019,7 +1025,7 @@ impl<'db> InferenceRegion<'db> {
 
 /// The inferred types for a scope region.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-pub(crate) struct ScopeInference<'db> {
+pub struct ScopeInference<'db> {
     /// The types of every expression in this region.
     expressions: FrozenValueMap<ExpressionNodeKey, Type<'db>>,
 

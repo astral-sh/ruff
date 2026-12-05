@@ -3903,15 +3903,14 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
     /// Solves one relation without recording it or changing the legacy type mappings.
     fn analyze_constraint_set(&self, set: ConstraintSet<'db, 'c>) -> ConstraintSetAnalysis<'db> {
         let db = self.db;
+        let preliminary_solver = CandidateSolutions::preliminary_solver(db, self.env);
         let solutions = set.solutions_with(
             db,
             self.env,
             self.inferable,
             SolutionBudget::default(),
             ReportDiagnostics::Yes,
-            |_variance, path_bound| {
-                CandidateSolutions::preliminary_solve(db, self.env, self.constraints, path_bound)
-            },
+            |_variance, path_bound| preliminary_solver(path_bound),
         );
 
         match solutions {

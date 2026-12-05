@@ -3668,7 +3668,7 @@ subject, so their patterns do not narrow that assignment.
 def reassign_capture(value: int | str, flag: bool) -> None:
     match value:
         case value if (value := "changed") and flag:
-            pass
+            return
         case int():
             reveal_type(value)  # revealed: Literal["changed"]
 ```

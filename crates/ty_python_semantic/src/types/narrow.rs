@@ -2816,19 +2816,11 @@ impl<'db, 'pattern> PatternSuccessAnalyzer<'db, 'pattern> {
                 member_ty = Some(specialized_member_ty);
             } else if use_generic_filtering
                 && let Some(pattern_class) = context.class
-                && pattern_class
-                    .generic_context(db)
-                    .and_then(|generic_context| {
-                        pattern_class
-                            .instance_member(
-                                db,
-                                &self.env,
-                                Some(generic_context.identity_specialization(db)),
-                                name.as_str(),
-                            )
-                            .place
-                            .ignore_possibly_undefined()
-                    })
+                && let class @ ClassType::Generic(_) = pattern_class.identity_specialization(db)
+                && class
+                    .instance_member(db, &self.env, name.as_str())
+                    .place
+                    .ignore_possibly_undefined()
                     .is_some_and(|ty| ty.has_typevar(db, &self.env))
             {
                 let unknown_pattern_class = pattern_class.unknown_specialization(db);

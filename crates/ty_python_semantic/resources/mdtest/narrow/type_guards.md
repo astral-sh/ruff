@@ -1451,6 +1451,40 @@ def overwritten_target(value: object):
         reveal_type(value)  # revealed: TypeGuard[list[int] @ value] & ~AlwaysTruthy
 ```
 
+## Comparing exclusions that depend on the narrowed type
+
+To decide whether `~tuple[Child]` is redundant, we need to know whether `Child` implements
+`HasValue`. That depends on the type of `self.value`, which in turn depends on the narrowed type of
+`x`. We keep both exclusions.
+
+The integer check adds enough exclusions to exercise cycle recovery when we compare several
+exclusions together. Narrowing to `tuple` removes the integers from the revealed type.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Protocol, TypeIs, runtime_checkable
+
+@runtime_checkable
+class HasValue(Protocol):
+    value: object
+
+def singleton_of[T](x: object, cls: type[T]) -> TypeIs[tuple[T]]:
+    return isinstance(x, tuple) and len(x) == 1 and isinstance(x[0], cls)
+
+class Child:
+    def __init__(self, x: object):
+        if x in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16):
+            return
+        if not singleton_of(x, Child) and not singleton_of(x, HasValue):
+            self.value = x
+            if isinstance(x, tuple):
+                reveal_type(x)  # revealed: tuple[Unknown, ...] & ~tuple[HasValue] & ~tuple[Child]
+```
+
 ## Negative TypeIs narrowing with recursive unions
 
 Excluding a recursive union still exposes its literal exclusions. Removing `True` from `bool` leaves

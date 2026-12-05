@@ -47,8 +47,7 @@ impl<'db> Mro<'db> {
     /// In the event that a possible list of bases would (or could) lead to a `TypeError` being
     /// raised at runtime due to an unresolvable MRO, we infer the MRO of the class as being `[<the
     /// class in question>, Unknown, object]`. This seems most likely to reduce the possibility of
-    /// cascading errors elsewhere. (For a generic class, the first entry in this fallback MRO uses
-    /// the default specialization of the class's type variables.)
+    /// cascading errors elsewhere.
     ///
     /// (We emit a diagnostic warning about the runtime `TypeError` in
     /// [`super::infer::infer_scope_types`].)
@@ -156,7 +155,7 @@ impl<'db> Mro<'db> {
                         }
                     },
                 )
-                .map_err(|err| err.into_mro_error(db, env, class))
+                .map_err(|err| err.into_mro_error(db, env))
             }
 
             // The class has multiple explicit bases.
@@ -195,7 +194,7 @@ impl<'db> Mro<'db> {
                 if !invalid_bases.is_empty() {
                     return Err(
                         StaticMroErrorKind::InvalidBases(invalid_bases.into_boxed_slice())
-                            .into_mro_error(db, env, class),
+                            .into_mro_error(db, env),
                     );
                 }
 
@@ -208,9 +207,7 @@ impl<'db> Mro<'db> {
                 let mut seqs = vec![vec![ClassBase::Class(class)]];
                 for base in &resolved_bases {
                     if base.has_cyclic_mro(db) {
-                        return Err(
-                            StaticMroErrorKind::InheritanceCycle.into_mro_error(db, env, class)
-                        );
+                        return Err(StaticMroErrorKind::InheritanceCycle.into_mro_error(db, env));
                     }
                     seqs.push(base.mro(db, env, specialization).collect());
                 }
@@ -255,7 +252,7 @@ impl<'db> Mro<'db> {
                     })
                 {
                     return Err(StaticMroErrorKind::Pep695ClassWithGenericInheritance
-                        .into_mro_error(db, env, class));
+                        .into_mro_error(db, env));
                 }
 
                 let mut duplicate_dynamic_bases = false;
@@ -330,12 +327,12 @@ impl<'db> Mro<'db> {
                                 original_bases,
                             ),
                         }
-                        .into_mro_error(db, env, class))
+                        .into_mro_error(db, env))
                     }
                 } else {
                     Err(
                         StaticMroErrorKind::DuplicateBases(duplicate_bases.into_boxed_slice())
-                            .into_mro_error(db, env, class),
+                            .into_mro_error(db, env),
                     )
                 }
             }
@@ -771,17 +768,16 @@ impl<'db> ClassType<'db> {
 #[derive(Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct StaticMroError<'db> {
     kind: StaticMroErrorKind<'db>,
-    fallback_mro: Mro<'db>,
+    // The iterator supplies the class itself. Computing its specialization during cycle
+    // recovery can re-enter this query through a type parameter's default.
+    fallback_ancestors: [ClassBase<'db>; 2],
 }
 
 impl<'db> StaticMroError<'db> {
     /// Construct an MRO error of kind `InheritanceCycle`.
-    pub(super) fn cycle(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        class: ClassType<'db>,
-    ) -> Self {
-        StaticMroErrorKind::InheritanceCycle.into_mro_error(db, env, class)
+    pub(super) fn cycle(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> Self {
+        let env = ProgramEnvironment::from_scope(class.body_scope(db));
+        StaticMroErrorKind::InheritanceCycle.into_mro_error(db, &env)
     }
 
     pub(super) fn is_cycle(&self) -> bool {
@@ -795,7 +791,7 @@ impl<'db> StaticMroError<'db> {
 
     /// Return the ancestors used for lookup when this class has an invalid MRO.
     pub(super) fn fallback_ancestors(&self) -> &[ClassBase<'db>] {
-        &self.fallback_mro[1..]
+        &self.fallback_ancestors
     }
 }
 
@@ -839,15 +835,10 @@ pub(super) enum StaticMroErrorKind<'db> {
 }
 
 impl<'db> StaticMroErrorKind<'db> {
-    fn into_mro_error(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        class: ClassType<'db>,
-    ) -> StaticMroError<'db> {
+    fn into_mro_error(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> StaticMroError<'db> {
         StaticMroError {
             kind: self,
-            fallback_mro: Mro::from_error(db, env, class),
+            fallback_ancestors: [ClassBase::unknown(), ClassBase::object(db, env)],
         }
     }
 }

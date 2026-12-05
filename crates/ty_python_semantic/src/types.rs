@@ -8,13 +8,11 @@ use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::iter;
 use std::rc::Rc;
-use std::time::Duration;
 
 use bitflags::bitflags;
 use call::{CallDunderError, CallError, CallErrorKind, OperatorResult};
 use context::InferContext;
 pub use context::ProgramEnvironment;
-use ruff_db::Instant;
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span, UnifiedFile};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
@@ -39,11 +37,12 @@ pub(crate) use self::diagnostic::TypeCheckDiagnostics;
 pub(crate) use self::diagnostic::register_lints;
 pub use self::diagnostic::{UNDEFINED_REVEAL, UNRESOLVED_REFERENCE};
 pub(crate) use self::infer::{
-    InferredDeclaration, TypeContext, infer_complete_scope_types, infer_deferred_types,
-    infer_definition_types, infer_expression_type, infer_expression_types,
-    infer_predicate_truthiness, infer_same_file_expression_type, infer_scope_types,
-    is_discarded_dict_key_assignment, original_class_type,
+    InferredDeclaration, TypeContext, infer_deferred_types, infer_definition_types,
+    infer_expression_type, infer_expression_types, infer_predicate_truthiness,
+    infer_same_file_expression_type, infer_scope_types, is_discarded_dict_key_assignment,
+    original_class_type,
 };
+pub use self::infer::{ScopeInference, infer_complete_scope_types};
 use self::infer::{
     infer_function_default_types, infer_legacy_type_alias, legacy_type_alias_parameters,
 };
@@ -203,19 +202,13 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     let _span = tracing::trace_span!("check_types", ?source_file).entered();
     tracing::debug!("Checking file '{path}'", path = source_file.path(db));
 
-    let start = Instant::now();
-
     let index = semantic_index(db, file);
     let mut diagnostics = TypeCheckDiagnostics::default();
     let mut legacy_aliases = Vec::new();
 
-    for scope_id in index.scope_ids() {
-        // Scopes that may require type context are inferred during the inference of
-        // their outer scope.
-        if scope_id.accepts_type_context(db) {
-            continue;
-        }
-
+    // Note that scopes that may require type context are inferred during the inference of
+    // their outer scope.
+    for scope_id in index.independent_scopes() {
         let result = infer_scope_types(db, scope_id, TypeContext::default());
 
         if let Some(scope_diagnostics) = result.diagnostics() {
@@ -267,17 +260,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
             .map(|error| Diagnostic::invalid_syntax(source_file, error, error)),
     );
 
-    let diagnostics = check_suppressions(db, file.python_file(db), diagnostics);
-
-    let elapsed = start.elapsed();
-    if elapsed >= Duration::from_millis(100) {
-        tracing::info!(
-            "Checking file `{path}` took more than 100ms ({elapsed:?})",
-            path = source_file.path(db)
-        );
-    }
-
-    diagnostics
+    check_suppressions(db, file.python_file(db), diagnostics)
 }
 
 /// Infer the type of a binding.
@@ -541,6 +524,9 @@ type MaterializationEquivalenceVisitor<'db> =
 
 type MaterializationDependency<'db> = (Type<'db>, MaterializationKind);
 
+type FresheningCache<'db> =
+    CycleDetector<'db, ApplyTypeMappingTag, Type<'db>, Option<(Type<'db>, bool)>, 3>;
+
 struct DependentMaterialization<'db> {
     result: Type<'db>,
     dependencies: Box<[MaterializationDependency<'db>]>,
@@ -573,6 +559,8 @@ pub(crate) struct ApplyTypeMappingVisitor<'env, 'db> {
     /// the full call's binding for `T`. The default transformer caches by type
     /// alone, so reusing it could give both positions the same substitution.
     flipped_argument_transformer: OnceCell<Box<TypeTransformer<'db, ApplyTypeMappingTag>>>,
+    freshening: OnceCell<Box<FresheningCache<'db>>>,
+    freshening_expanded_alias: Cell<bool>,
     top_materialization: OnceCell<Box<TypeTransformer<'db, ApplyTypeMappingTag>>>,
     bottom_materialization: OnceCell<Box<TypeTransformer<'db, ApplyTypeMappingTag>>>,
     top_specialization_materialization: OnceCell<Box<TypeTransformer<'db, ApplyTypeMappingTag>>>,
@@ -594,6 +582,8 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
             default: OnceCell::default(),
             specialized_self: Cell::default(),
             flipped_argument_transformer: OnceCell::default(),
+            freshening: OnceCell::default(),
+            freshening_expanded_alias: Cell::default(),
             top_materialization: OnceCell::default(),
             bottom_materialization: OnceCell::default(),
             top_specialization_materialization: OnceCell::default(),
@@ -623,6 +613,16 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
             .get_or_init(|| Rc::new(CycleDetector::new(true)))
     }
 
+    /// Keep track of whether this part of a freshening exposed an alias body.
+    /// An enclosing union may need to simplify even when the alias was inside a tuple.
+    fn track_alias_expansion<T>(&self, f: impl FnOnce() -> T) -> (T, bool) {
+        let previous = self.freshening_expanded_alias.replace(false);
+        let result = f();
+        let expanded = self.freshening_expanded_alias.get();
+        self.freshening_expanded_alias.set(previous || expanded);
+        (result, expanded)
+    }
+
     fn visit(
         &self,
         db: &'db dyn Db,
@@ -633,6 +633,20 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
         if matches!(type_mapping, TypeMapping::WidenRecursiveInference(_)) {
             // This mapping caches by both type and remaining depth.
             return func();
+        }
+        if matches!(type_mapping, TypeMapping::FreshenBoundTypeVars { .. }) {
+            // Cache the expansion flag with the type so reusing a mapped operand has
+            // the same effect on its enclosing union or intersection as visiting it.
+            let cache = self.freshening.get_or_init(Box::default);
+            let Some((mapped, expanded)) =
+                cache.visit(db, ty, || Some(self.track_alias_expansion(func)))
+            else {
+                return ty;
+            };
+            if expanded {
+                self.freshening_expanded_alias.set(true);
+            }
+            return mapped;
         }
         let type_transformer = match type_mapping {
             TypeMapping::ApplySpecialization(ApplySpecialization::ArgumentHint {
@@ -12218,6 +12232,12 @@ impl<'db> TypeMapping<'_, 'db> {
             self,
             TypeMapping::ApplyRecursiveSubstitution(_) | TypeMapping::WidenRecursiveInference(_)
         )
+    }
+
+    /// Renaming bound type variables preserves the relationships among union and intersection
+    /// elements. Rechecking them can re-enter the signature comparison that is freshening them.
+    const fn can_preserve_set_structure(&self) -> bool {
+        self.is_structural() || matches!(self, TypeMapping::FreshenBoundTypeVars { .. })
     }
 }
 

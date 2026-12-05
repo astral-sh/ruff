@@ -22,7 +22,6 @@ use ruff_db::source::{SourceText, source_text};
 use ruff_diagnostics::Edit;
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
-use ruff_python_ast::token::Tokens;
 use ruff_python_codegen::Stylist;
 use ruff_python_importer::Insertion;
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -40,8 +39,6 @@ pub struct Importer<'a> {
     file: ProgramFile<'a>,
     /// The parsed module ref.
     parsed: &'a ParsedModuleRef,
-    /// The tokens representing the Python AST.
-    tokens: &'a Tokens,
     /// The source code for `file`.
     source: SourceText,
     /// The cached source style for formatting inserted code.
@@ -65,7 +62,6 @@ impl<'a> Importer<'a> {
             db,
             file,
             parsed,
-            tokens: parsed.tokens(),
             source: source_text(db, file.file(db)),
             stylist: stylist(db, file.python_file(db)),
             imports,
@@ -208,7 +204,7 @@ impl<'a> Importer<'a> {
             }
             ImportResponseKind::Partial => {
                 let import = if let Some(insertion) =
-                    Insertion::existing_import(response.import.stmt, self.tokens)
+                    Insertion::existing_import(response.import.stmt, self.parsed.tokens(self.db))
                 {
                     insertion.into_edit(member)
                 } else {

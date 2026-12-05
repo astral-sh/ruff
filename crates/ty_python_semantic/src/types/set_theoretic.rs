@@ -51,30 +51,54 @@ struct OrderedUnionInput<'db> {
 }
 
 impl<'db> OrderedUnionInput<'db> {
+    fn normalize(self, db: &'db dyn Db) -> Type<'db> {
+        // A provisional redundancy check can drop a union member on one iteration and retain it
+        // on the next. Build the union in the caller when normalization participates in a cycle.
+        self.try_normalize(db).unwrap_or_else(|| self.build(db))
+    }
+
     #[expect(
         clippy::unnecessary_wraps,
         reason = "Salsa supplies None while the normalization query is resolving a cycle"
     )]
-    fn normalize(self, db: &'db dyn Db) -> Type<'db> {
-        fn build<'db>(db: &'db dyn Db, input: OrderedUnionInput<'db>) -> Type<'db> {
-            let env = ProgramEnvironment::from_program(input.program(db));
-            let mut builder = UnionBuilder::new(db, &env).unpack_aliases(input.unpack_aliases(db));
-            for &ty in input.elements(db) {
-                builder.add_in_place(ty);
-            }
-            builder
-                .or_recursively_defined(input.recursively_defined(db))
-                .build()
-        }
-
-        // A provisional redundancy check can drop a union member on one iteration and retain it
-        // on the next. Build the union in the caller when normalization participates in a cycle.
+    fn try_normalize(self, db: &'db dyn Db) -> Option<Type<'db>> {
         #[salsa::tracked(returns(copy), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn normalized<'db>(db: &'db dyn Db, input: OrderedUnionInput<'db>) -> Option<Type<'db>> {
-            Some(build(db, input))
+            Some(input.build(db))
         }
 
-        normalized(db, self).unwrap_or_else(|| build(db, self))
+        normalized(db, self)
+    }
+
+    fn build(self, db: &'db dyn Db) -> Type<'db> {
+        let env = ProgramEnvironment::from_program(self.program(db));
+        let mut builder = UnionBuilder::new(db, &env).unpack_aliases(self.unpack_aliases(db));
+        let mut elements = self.elements(db);
+        if elements.len() > WIDE_UNION && !self.recursively_defined(db).is_yes() {
+            // A chain of dictionary merges often adds just one new member at each step.
+            // Clear the lowest set bit to reuse a shorter input while bounding recursion
+            // on a cache miss (e.g. 39 -> 38 -> 36 -> 32).
+            let (prefix, suffix) = elements.split_at(elements.len() & (elements.len() - 1));
+
+            // Iterating a large tuple can repeat the same few types thousands of times.
+            // Avoid interning overlapping copies of those inputs. Each prefix owns its
+            // entire slice, even when all the prefixes simplify to the same type.
+            let distinct_nominals = {
+                let mut seen = FxHashSet::default();
+                prefix
+                    .iter()
+                    .all(|ty| ty.is_nominal_instance() && seen.insert(ty))
+            };
+            if distinct_nominals && builder.try_add_nominal_prefix(prefix) {
+                elements = suffix;
+            }
+        }
+        for &ty in elements {
+            builder.add_in_place(ty);
+        }
+        builder
+            .or_recursively_defined(self.recursively_defined(db))
+            .build()
     }
 }
 
@@ -234,7 +258,21 @@ impl<'db> UnionType<'db> {
         I: IntoIterator<Item = T>,
         T: Into<Type<'db>>,
     {
-        let mut elements = elements.into_iter().map(Into::into).peekable();
+        Self::normalize_leave_aliases(
+            db,
+            env,
+            elements.into_iter().map(Into::into),
+            RecursivelyDefined::No,
+        )
+    }
+
+    fn normalize_leave_aliases(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        elements: impl Iterator<Item = Type<'db>>,
+        recursively_defined: RecursivelyDefined,
+    ) -> Type<'db> {
+        let mut elements = elements.peekable();
         let (min, max) = elements.size_hint();
         // Iterating a homogeneous tuple can supply one element that is itself a wide union.
         // Normalizing it still compares the members of that union against each other.
@@ -248,7 +286,7 @@ impl<'db> UnionType<'db> {
                 env.program(db),
                 elements,
                 false,
-                RecursivelyDefined::No,
+                recursively_defined,
             )
             .normalize(db);
         }
@@ -256,7 +294,7 @@ impl<'db> UnionType<'db> {
         for element in elements {
             builder.add_in_place(element);
         }
-        builder.build()
+        builder.or_recursively_defined(recursively_defined).build()
     }
 
     /// Returns `true` if the union contains exactly the provided type as a member.
@@ -448,19 +486,22 @@ impl<'db> UnionType<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
-        if type_mapping.is_structural() {
-            Type::Union(UnionType::new(
-                db,
-                self.elements(db)
-                    .iter()
-                    .map(|element| element.apply_type_mapping_impl(db, type_mapping, tcx, visitor))
-                    .collect::<Box<[_]>>(),
-                self.recursively_defined(db),
-            ))
+        let map = |ty: &Type<'db>| ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor);
+        if !type_mapping.can_preserve_set_structure() {
+            return self.map_leave_aliases(db, visitor.env, map);
+        }
+        let (mapped, expanded) = visitor.track_alias_expansion(|| {
+            self.map_changed_elements(db, map)
+                .map(|mapped| mapped.collect::<Box<[_]>>())
+        });
+        let Some(mapped) = mapped else {
+            return Type::Union(self);
+        };
+        let recursive = self.recursively_defined(db);
+        if expanded {
+            Self::normalize_leave_aliases(db, visitor.env, mapped.into_iter(), recursive)
         } else {
-            self.map_leave_aliases(db, visitor.env, |element| {
-                element.apply_type_mapping_impl(db, type_mapping, tcx, visitor)
-            })
+            Type::Union(Self::new(db, mapped, recursive))
         }
     }
 
@@ -483,44 +524,27 @@ impl<'db> UnionType<'db> {
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        mut transform_fn: impl FnMut(&Type<'db>) -> Type<'db>,
+        transform_fn: impl FnMut(&Type<'db>) -> Type<'db>,
     ) -> Type<'db> {
-        let elements = self.elements(db);
-        let mut iter = elements.iter().enumerate();
-        while let Some((i, ty)) = iter.next() {
-            let new_ty = transform_fn(ty);
-            if &new_ty != ty {
-                if elements.len() >= WIDE_UNION {
-                    let mapped = elements[..i]
-                        .iter()
-                        .copied()
-                        .chain(std::iter::once(new_ty))
-                        .chain(iter.map(|(_, element)| transform_fn(element)))
-                        .collect::<Box<[_]>>();
-                    return OrderedUnionInput::new(
-                        db,
-                        env.program(db),
-                        mapped,
-                        false,
-                        self.recursively_defined(db),
-                    )
-                    .normalize(db);
-                }
-                let mut builder = UnionBuilder::new(db, env).unpack_aliases(false);
-                for prev in &elements[..i] {
-                    builder.add_in_place(*prev);
-                }
-                builder.add_in_place(new_ty);
-                for (_, element) in iter {
-                    builder.add_in_place(transform_fn(element));
-                }
-                return builder
-                    .or_recursively_defined(self.recursively_defined(db))
-                    .build();
-            }
-        }
+        let Some(mapped) = self.map_changed_elements(db, transform_fn) else {
+            return Type::Union(self);
+        };
+        Self::normalize_leave_aliases(db, env, mapped, self.recursively_defined(db))
+    }
 
-        Type::Union(self)
+    /// Return the mapped elements only if at least one element changed.
+    fn map_changed_elements(
+        self,
+        db: &'db dyn Db,
+        map: impl FnMut(&Type<'db>) -> Type<'db>,
+    ) -> Option<impl Iterator<Item = Type<'db>>> {
+        let elements = self.elements(db);
+        let mut mapped = elements.iter().map(map);
+        let (i, changed) = mapped
+            .by_ref()
+            .enumerate()
+            .find(|(i, ty)| *ty != elements[*i])?;
+        Some(elements[..i].iter().copied().chain([changed]).chain(mapped))
     }
 
     /// A fallible version of [`UnionType::map`].
@@ -918,6 +942,8 @@ pub enum NegativeIntersectionElements<'db> {
 }
 
 impl<'db> NegativeIntersectionElements<'db> {
+    const MIN_SHARED_LEN: usize = 16;
+
     pub(crate) fn iter(&self) -> NegativeIntersectionElementsIterator<'_, 'db> {
         match self {
             Self::Empty => NegativeIntersectionElementsIterator::EmptyOrOne(None),
@@ -961,8 +987,6 @@ impl<'db> NegativeIntersectionElements<'db> {
 
     /// Insert the type and return whether it was newly added.
     pub(crate) fn insert(&mut self, ty: Type<'db>) -> bool {
-        const MIN_SHARED_LEN: usize = 16;
-
         match self {
             Self::Empty => {
                 *self = Self::Single(ty);
@@ -986,7 +1010,7 @@ impl<'db> NegativeIntersectionElements<'db> {
 
                 // Only split a large set when extending a prefix another intersection
                 // still uses. Small sets are cheap enough to copy in full.
-                if set.len() < MIN_SHARED_LEN {
+                if set.len() < Self::MIN_SHARED_LEN {
                     return Arc::make_mut(set).insert(ty);
                 }
                 *self = Self::Shared(vec![Arc::clone(set), Arc::new(FxOrderSet::from_iter([ty]))]);
@@ -1166,6 +1190,32 @@ pub(crate) fn walk_intersection_type<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 
 #[salsa::tracked]
 impl<'db> IntersectionType<'db> {
+    /// Return the same positives and all but the last chunk of exclusions.
+    ///
+    /// Returns `None` if there is no nonempty chunk prefix or if interning the
+    /// prefix would leave as many or more chunks as the original intersection.
+    fn shared_prefix(self, db: &'db dyn Db) -> Option<Self> {
+        let NegativeIntersectionElements::Shared(chunks) = self.negative(db) else {
+            return None;
+        };
+        let (_, prefix) = chunks.split_last()?;
+        let negative = match prefix {
+            [] => return None,
+            [first] => NegativeIntersectionElements::Multiple(Arc::clone(first)),
+            _ => NegativeIntersectionElements::Shared(prefix.to_vec()),
+        };
+        let prefix = Self::new(db, self.positive(db).clone(), negative);
+
+        // Interning can return the same elements with different chunk boundaries.
+        // Require fewer chunks at each step to keep recursion logarithmic.
+        if let NegativeIntersectionElements::Shared(other) = prefix.negative(db)
+            && other.len() >= chunks.len()
+        {
+            return None;
+        }
+        Some(prefix)
+    }
+
     /// Returns whether a direct positive or negative element is a type alias.
     pub(crate) fn has_aliases(self, db: &'db dyn Db) -> bool {
         self.positive(db)
@@ -1413,20 +1463,32 @@ impl<'db> IntersectionType<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
-        if type_mapping.is_structural() {
-            let positive = self
-                .positive(db)
-                .iter()
-                .map(|positive| positive.apply_type_mapping_impl(db, type_mapping, tcx, visitor))
-                .collect::<FxOrderSet<_>>();
-            let mut negative = NegativeIntersectionElements::default();
-            for element in self.negative(db) {
-                negative.insert(element.apply_type_mapping_impl(
-                    db,
-                    &type_mapping.flip(),
-                    tcx,
-                    visitor,
-                ));
+        if type_mapping.can_preserve_set_structure() {
+            let ((positive, negative), expanded) = visitor.track_alias_expansion(|| {
+                let positive = self
+                    .positive(db)
+                    .iter()
+                    .map(|ty| ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor))
+                    .collect::<FxOrderSet<_>>();
+                let mut negative = NegativeIntersectionElements::default();
+                for ty in self.negative(db) {
+                    negative.insert(ty.apply_type_mapping_impl(
+                        db,
+                        &type_mapping.flip(),
+                        tcx,
+                        visitor,
+                    ));
+                }
+                (positive, negative)
+            });
+            if expanded {
+                let mut builder = IntersectionBuilder::new(db, visitor.env)
+                    .preserve_positive_aliases(true)
+                    .positive_elements(positive);
+                for ty in &negative {
+                    builder.add_negative_in_place(*ty);
+                }
+                return builder.build();
             }
             Type::Intersection(IntersectionType::new(db, positive, negative))
         } else {
@@ -1690,9 +1752,7 @@ fn expand_intersection_typevars_and_newtypes<'db>(
         }
     }
 
-    for &element in negative {
-        builder.add_negative_in_place(element);
-    }
+    builder.add_exclusions_after_expansion(negative);
 
     builder.build()
 }

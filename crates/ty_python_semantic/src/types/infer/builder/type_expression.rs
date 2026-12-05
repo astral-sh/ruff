@@ -428,6 +428,18 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
     }
 
+    /// Can we replace a collection literal with a subscription like `list[int]`?
+    fn can_fix_collection_literal(&self, expression: &ast::Expr, builtin: &str) -> bool {
+        let db = self.db();
+        // Alias explanations discard fixes, so skip loading tokens for the edit.
+        !self.context.is_type_expression_explanation()
+            && !self.in_string_annotation()
+            && self.program_environment().python_version(db) >= PythonVersion::PY39
+            && !source_text(db, self.file()).contains_line_break(expression.range())
+            && SemanticModel::new(db, self.program_file())
+                .definitely_has_builtin_binding(builtin, expression.into())
+    }
+
     fn should_check_runtime_errors(&self, expression: impl Ranged) -> bool {
         !self.deferred_state.is_deferred()
             && !self.in_stub()
@@ -740,12 +752,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         ));
                     }
 
-                    if !self.in_string_annotation()
-                        && env.python_version(db) >= PythonVersion::PY39
-                        && !single_element.is_starred_expr()
-                        && !source_text(db, self.file()).contains_line_break(list.range())
-                        && SemanticModel::new(db, self.program_file())
-                            .definitely_has_builtin_binding("list", expression.into())
+                    if !single_element.is_starred_expr()
+                        && self.can_fix_collection_literal(expression, "list")
                     {
                         diagnostic.help("Replace with `list[...]`");
                         diagnostic.set_fix(Fix::unsafe_edit(Edit::insertion(
@@ -787,29 +795,20 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             ));
                         }
 
-                        if !self.in_string_annotation()
-                            && !source_text(db, self.file()).contains_line_break(tuple.range())
-                            && env.python_version(db) >= PythonVersion::PY39
-                            && !tuple.elts.iter().any(ast::Expr::is_starred_expr)
-                            && SemanticModel::new(db, self.program_file())
-                                .definitely_has_builtin_binding("tuple", tuple.into())
+                        if !tuple.elts.iter().any(ast::Expr::is_starred_expr)
+                            && self.can_fix_collection_literal(expression, "tuple")
                         {
                             diagnostic.help("Replace with `tuple[...]`");
                             if let (Some(first_elt), Some(last_elt)) =
                                 (tuple.elts.first(), tuple.elts.last())
                             {
-                                let first_range = parenthesized_range(
-                                    first_elt.into(),
-                                    tuple.into(),
-                                    self.module().tokens(),
-                                )
-                                .unwrap_or(first_elt.range());
-                                let last_range = parenthesized_range(
-                                    last_elt.into(),
-                                    tuple.into(),
-                                    self.module().tokens(),
-                                )
-                                .unwrap_or(last_elt.range());
+                                let tokens = self.module().tokens(db);
+                                let first_range =
+                                    parenthesized_range(first_elt.into(), tuple.into(), tokens)
+                                        .unwrap_or(first_elt.range());
+                                let last_range =
+                                    parenthesized_range(last_elt.into(), tuple.into(), tokens)
+                                        .unwrap_or(last_elt.range());
                                 diagnostic.set_fix(Fix::unsafe_edits(
                                     Edit::range_replacement(
                                         "tuple[".to_string(),
@@ -975,18 +974,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             hinted_type.display(db, env),
                         ));
                     }
-                    if !self.in_string_annotation()
-                        && env.python_version(db) >= PythonVersion::PY39
-                        && !source_text(db, self.file()).contains_line_break(dict.range())
-                        && SemanticModel::new(db, self.program_file())
-                            .definitely_has_builtin_binding("dict", dict.into())
-                    {
-                        let key_range =
-                            parenthesized_range(key.into(), dict.into(), self.module().tokens())
-                                .unwrap_or(key.range());
-                        let value_range =
-                            parenthesized_range(value.into(), dict.into(), self.module().tokens())
-                                .unwrap_or(value.range());
+                    if self.can_fix_collection_literal(expression, "dict") {
+                        let tokens = self.module().tokens(db);
+                        let key_range = parenthesized_range(key.into(), dict.into(), tokens)
+                            .unwrap_or(key.range());
+                        let value_range = parenthesized_range(value.into(), dict.into(), tokens)
+                            .unwrap_or(value.range());
                         diagnostic.help("Replace with `dict[...]`");
                         diagnostic.set_fix(Fix::unsafe_edits(
                             Edit::range_replacement(
@@ -1034,17 +1027,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         ));
                     }
 
-                    if !self.in_string_annotation()
-                        && env.python_version(db) >= PythonVersion::PY39
-                        && !single_element.is_starred_expr()
-                        && !source_text(db, self.file()).contains_line_break(set.range())
-                        && SemanticModel::new(db, self.program_file())
-                            .definitely_has_builtin_binding("set", set.into())
+                    if !single_element.is_starred_expr()
+                        && self.can_fix_collection_literal(expression, "set")
                     {
                         let element_range = parenthesized_range(
                             single_element.into(),
                             set.into(),
-                            self.module().tokens(),
+                            self.module().tokens(db),
                         )
                         .unwrap_or(single_element.range());
                         diagnostic.help("Replace with `set[...]`");

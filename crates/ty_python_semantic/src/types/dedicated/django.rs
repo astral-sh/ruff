@@ -12,7 +12,7 @@ use crate::types::attribute_write::{DescriptorSetterDomain, descriptor_setter_do
 use crate::types::infer::nearest_enclosing_class;
 use crate::types::member::class_member;
 use crate::types::{
-    BindingContext, BoundTypeVarInstance, ClassBase, GenericContext, KnownClass,
+    BindingContext, BoundTypeVarInstance, ClassBase, ClassType, GenericContext, KnownClass,
     MemberLookupPolicy, Parameter, Parameters, PropertyInstanceType, SelfTypeVarOrigin, Signature,
     Specialization, StaticClassLiteral, Type, UnionType, binding_type, definition_expression_type,
 };
@@ -237,13 +237,15 @@ pub(in crate::types) fn synthesized_member_names<'db>(
     };
 
     let mut names = vec![Name::new_static("id"), Name::new_static("pk")];
-    for (base, specialization) in class
+    for base in class
         .iter_mro(db)
         .filter_map(ClassBase::into_class)
         .take_while(|base| !base.is_known(db, KnownClass::DjangoModel))
-        .filter_map(|base| base.static_class_literal_and_specialization(db))
     {
-        for field in own_model_fields(db, base) {
+        let Some(literal) = base.static_class_literal(db) else {
+            continue;
+        };
+        for field in own_model_fields(db, literal) {
             let name = field.name.as_str();
             if field.metadata.has_choices {
                 names.push(Name::concat(&["get_", name, "_display"]));
@@ -252,7 +254,7 @@ pub(in crate::types) fn synthesized_member_names<'db>(
                 names.push(Name::concat(&["get_next_by_", name]));
                 names.push(Name::concat(&["get_previous_by_", name]));
             }
-            let field_ty = field.ty.apply_optional_specialization(db, specialization);
+            let field_ty = base.specialize_type(db, field.ty);
             if is_field_type(db, env, field_ty, KnownClass::DjangoForeignKey) {
                 names.push(Name::concat(&[name, "_id"]));
             }
@@ -305,21 +307,40 @@ pub(in crate::types) fn synthesized_member<'db>(
     if !is_model(db, class) {
         return None;
     }
-    match name {
-        "id" => primary_key_field(db, env, class, specialization, name),
-        "pk" => {
-            let field = primary_key_field(db, env, class, specialization, name)?;
-            let instance = Type::instance(
-                db,
-                env,
-                class.apply_optional_specialization(db, specialization),
-            );
-            primary_key_property(db, env, instance, field)
-        }
-        _ => display_method(db, env, class, specialization, name)
-            .or_else(|| date_navigation_method(db, env, class, specialization, name))
-            .or_else(|| foreign_key_id_member(db, env, class, specialization, name)),
+    let model = || class.apply_optional_specialization(db, specialization);
+    if matches!(name, "id" | "pk") {
+        let field = primary_key_field(db, env, class, specialization, name)?;
+        return if name == "pk" {
+            primary_key_property(db, env, Type::instance(db, env, model()), field)
+        } else {
+            Some(field)
+        };
     }
+
+    let find_field = |name: &str| {
+        own_model_fields(db, class)
+            .iter()
+            .find(|field| field.name == name)
+    };
+    if let Some(field) = name
+        .strip_circumfix("get_", "_display")
+        .and_then(find_field)
+        && field.metadata.has_choices
+    {
+        return Some(display_method(db, env, model()));
+    }
+    if let Some(field) = name
+        .strip_prefix("get_next_by_")
+        .or_else(|| name.strip_prefix("get_previous_by_"))
+        .and_then(find_field)
+        && field.has_date_navigation_methods(db, env)
+    {
+        return Some(date_navigation_method(db, env, model()));
+    }
+
+    let field = find_field(name.strip_suffix("_id")?)?;
+    let field_ty = field.ty.apply_optional_specialization(db, specialization);
+    foreign_key_id_type(db, env, field_ty, &field.metadata)
 }
 
 /// Django exposes `Model.pk` as a writable property. Its getter and setter delegate to the
@@ -398,18 +419,17 @@ fn primary_key_field<'db>(
         return None;
     }
 
-    for (base, specialization) in class
+    for base in class
         .iter_mro(db, specialization)
         .filter_map(ClassBase::into_class)
-        .filter_map(|base| base.static_class_literal_and_specialization(db))
+        .take_while(|base| !base.is_known(db, KnownClass::DjangoModel))
     {
-        if base.is_known(db, KnownClass::DjangoModel) {
-            break;
-        }
-        if let Some(field) = own_primary_key(db, base) {
+        if let Some(literal) = base.static_class_literal(db)
+            && let Some(field) = own_primary_key(db, literal)
+        {
             return (name == "pk").then(|| {
-                foreign_key_id_type(db, env, field, specialization)
-                    .unwrap_or_else(|| field.ty.apply_optional_specialization(db, specialization))
+                let field_ty = base.specialize_type(db, field.ty);
+                foreign_key_id_type(db, env, field_ty, &field.metadata).unwrap_or(field_ty)
             });
         }
     }
@@ -435,7 +455,7 @@ fn own_primary_key<'db>(
         .find(|field| field.metadata.primary_key)
 }
 
-/// Synthesize `<field>_id` attributes for foreign keys using the referenced field's type.
+/// Return a relation field's stored ID type, used by both `<field>_id` and `pk`.
 ///
 /// For example, `Book().author_id` has type `int`, matching `Author`'s automatic primary key:
 /// ```py
@@ -445,28 +465,12 @@ fn own_primary_key<'db>(
 /// class Book(models.Model):
 ///     author = models.ForeignKey(Author, on_delete=models.CASCADE)
 /// ```
-fn foreign_key_id_member<'db>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    class: StaticClassLiteral<'db>,
-    specialization: Option<Specialization<'db>>,
-    name: &str,
-) -> Option<Type<'db>> {
-    let field_name = name.strip_suffix("_id")?;
-    let field = own_model_fields(db, class)
-        .iter()
-        .find(|field| field.name == field_name)?;
-    foreign_key_id_type(db, env, field, specialization)
-}
-
-/// Return a relation field's stored ID type, used by both `<field>_id` and `pk`.
 fn foreign_key_id_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    field: &Field<'db>,
-    specialization: Option<Specialization<'db>>,
+    field_ty: Type<'db>,
+    metadata: &FieldMetadata,
 ) -> Option<Type<'db>> {
-    let field_ty = field.ty.apply_optional_specialization(db, specialization);
     if !is_field_type(db, env, field_ty, KnownClass::DjangoForeignKey) {
         return None;
     }
@@ -485,7 +489,7 @@ fn foreign_key_id_type<'db>(
 
     // When `to_field` names another relation, its `<field>_id` attribute holds the stored
     // value. Inspect the field before descriptor binding turns it into a model instance.
-    let to_field = field.metadata.to_field.as_deref();
+    let to_field = metadata.to_field.as_deref();
     let target = if let Some(name) = to_field
         && related_model
             .class_member(db, env, name)
@@ -498,7 +502,7 @@ fn foreign_key_id_type<'db>(
         related_model.member(db, env, to_field.unwrap_or("pk"))
     };
     let id_ty = target.place.ignore_possibly_undefined()?;
-    Some(if field.metadata.null {
+    Some(if metadata.null {
         UnionType::from_elements(db, env, [id_ty, Type::none(db, env)])
     } else {
         id_ty
@@ -509,60 +513,30 @@ fn foreign_key_id_type<'db>(
 fn display_method<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    class: StaticClassLiteral<'db>,
-    specialization: Option<Specialization<'db>>,
-    name: &str,
-) -> Option<Type<'db>> {
-    let field_name = name.strip_circumfix("get_", "_display")?;
-    let field = own_model_fields(db, class)
-        .iter()
-        .find(|field| field.name == field_name)?;
-    if !field.metadata.has_choices {
-        return None;
-    }
-
+    class: ClassType<'db>,
+) -> Type<'db> {
     // Construct `def get_<field>_display(self: MyModel) -> str`.
-    let self_ty = Type::instance(
-        db,
-        env,
-        class.apply_optional_specialization(db, specialization),
-    );
+    let self_ty = Type::instance(db, env, class);
     let signature = Signature::new(
         Parameters::standard([
             Parameter::positional_or_keyword(Name::new_static("self")).with_annotated_type(self_ty)
         ]),
         KnownClass::Str.to_instance(db, env),
     );
-    Some(Type::function_like_callable(db, signature))
+    Type::function_like_callable(db, signature)
 }
 
 /// Synthesize `get_next_by_<field>()` and `get_previous_by_<field>()` for non-nullable date fields.
 fn date_navigation_method<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    class: StaticClassLiteral<'db>,
-    specialization: Option<Specialization<'db>>,
-    name: &str,
-) -> Option<Type<'db>> {
-    let field_name = name
-        .strip_prefix("get_next_by_")
-        .or_else(|| name.strip_prefix("get_previous_by_"))?;
-    let field = own_model_fields(db, class)
-        .iter()
-        .find(|field| field.name == field_name)?;
-    if !field.has_date_navigation_methods(db, env) {
-        return None;
-    }
-
+    class: ClassType<'db>,
+) -> Type<'db> {
     // Construct `def get_{next,previous}_by_<field>(self: Self, /, **kwargs: Any) -> Self`.
     let self_typevar = BoundTypeVarInstance::synthetic_self(
         db,
-        SelfTypeVarOrigin::Class(class.into()),
-        Type::instance(
-            db,
-            env,
-            class.apply_optional_specialization(db, specialization),
-        ),
+        SelfTypeVarOrigin::Class(class.class_literal(db)),
+        Type::instance(db, env, class),
         BindingContext::Synthetic(env.program(db)),
     );
     let self_ty = Type::TypeVar(self_typevar);
@@ -576,5 +550,5 @@ fn date_navigation_method<'db>(
         ]),
         self_ty,
     );
-    Some(Type::function_like_callable(db, signature))
+    Type::function_like_callable(db, signature)
 }

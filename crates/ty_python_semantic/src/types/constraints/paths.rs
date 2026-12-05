@@ -566,6 +566,43 @@ impl PathAssignments {
         result
     }
 
+    /// Return the active candidate constraints in source order.
+    pub(super) fn ordered_constraints(
+        &self,
+        source_orders: &FxIndexSet<AtomicConstraintId>,
+    ) -> Vec<(AtomicConstraintId, usize)> {
+        let mut constraints = Vec::with_capacity(self.assignments.len());
+
+        // Without sequents, each assignment is its own source, so we can iterate
+        // over the constraints in source order and skip the sort.
+        //
+        // The length check is purely a performance heuristic. If the path contains
+        // only a small fraction of the source constraints, it's cheaper to sort
+        // the assignments on the path than to scan all the source constraints.
+        if self.sequents.is_empty() && source_orders.len() <= 2 * self.assignments.len() {
+            constraints.extend(source_orders.iter().enumerate().filter_map(|(order, &id)| {
+                // Only the exact constraint supplies this evidence, including its provenance.
+                self.positive_assignment_indices.get(id)?.as_ref()?;
+                Some((id, order))
+            }));
+        } else {
+            for (id, source) in self.positive_constraints() {
+                // Ignore constraints that we replaced on this path when we substituted an exact
+                // type for a type variable.
+                if !self.constraint_is_substituted(id) {
+                    let order = source_orders
+                        .get_index_of(&source)
+                        .expect("every TDD constraint should have a source order");
+                    constraints.push((id, order));
+                }
+            }
+            // Several derived constraints can share a source. `positive_constraints` yields
+            // them in a stable order, so use a stable sort to preserve that order within ties.
+            constraints.sort_by_key(|(_, order)| *order);
+        }
+        constraints
+    }
+
     pub(super) fn positive_constraints(
         &self,
     ) -> impl Iterator<Item = (AtomicConstraintId, AtomicConstraintId)> + '_ {
@@ -1470,7 +1507,7 @@ mod tests {
             &env,
             set,
             inferable,
-            SolutionLimits::unbounded(build.budget),
+            SolutionContext::unbounded(build.budget, &SolutionCache::default()),
             UnspecializedTypeVarPolicy::Ignore,
             CandidateSearch::All(ReportDiagnostics::Yes),
         )
@@ -1483,13 +1520,15 @@ mod tests {
             (1, usize::MAX, ProjectionError::PathBudgetExceeded),
         ] {
             let mut storage = builder.storage.borrow_mut();
-            let limits = SolutionLimits::bounded(
+            let cache = SolutionCache::default();
+            let context = SolutionContext::bounded(
                 SolutionBudget {
                     paths: remaining_paths,
                     visits: remaining_visits,
                     ..SolutionBudget::default()
                 },
                 build.budget,
+                &cache,
             );
             let (mut walker, mut path) = SolutionWalker::for_node(
                 db,
@@ -1497,7 +1536,7 @@ mod tests {
                 &mut storage,
                 source_orders.clone(),
                 inferable,
-                limits,
+                context,
                 diagram.node,
             );
             assert_eq!(
@@ -1514,14 +1553,14 @@ mod tests {
             );
             drop(walker);
 
-            let limits = SolutionLimits::unbounded(build.budget);
+            let context = SolutionContext::unbounded(build.budget, &cache);
             let (mut walker, _) = SolutionWalker::for_node(
                 db,
                 &env,
                 &mut storage,
                 source_orders.clone(),
                 inferable,
-                limits,
+                context,
                 diagram.node,
             );
             walker
