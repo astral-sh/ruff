@@ -58,3 +58,19 @@ def test_missing_dependency():
 def load(name: str):
     reveal_type(pytest.importorskip(name))  # revealed: Any
 ```
+
+## `LocalPath.join`
+
+The legacy `tmpdir` fixture provides a `LocalPath`. Its `join` method accepts strings and path-like
+objects in the same call.
+
+```py
+from _pytest._py.path import LocalPath
+from os import PathLike
+
+def example(tmpdir: LocalPath, directory: PathLike[str], name: str):
+    reveal_type(tmpdir.join)  # revealed: bound method LocalPath.join(*args: str | PathLike[str], abs: bool = False) -> LocalPath
+    tmpdir.join(directory, name, "file.txt", abs=True)  # ok
+    tmpdir.join(b"file.txt")  # error: [invalid-argument-type]
+    tmpdir.join("file.txt", abs="yes")  # error: [invalid-argument-type]
+```
