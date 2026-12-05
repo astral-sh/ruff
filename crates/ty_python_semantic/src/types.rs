@@ -3671,7 +3671,7 @@ impl<'db> Type<'db> {
             | Type::BoundMethod(_) => Type::Intersection(IntersectionType::new(
                 db,
                 IntersectionElements::default(),
-                IntersectionElements::Single(*self),
+                IntersectionElements::from_iter([*self]),
             )),
 
             Type::TypeAlias(_)

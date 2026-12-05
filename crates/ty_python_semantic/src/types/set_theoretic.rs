@@ -927,15 +927,11 @@ pub struct IntersectionType<'db> {
 }
 
 /// The elements on one side of an intersection, with the same ordering and equality as
-/// `FxOrderSet<Type<'db>>`. We avoid allocating for the common case of a single element.
-///
-/// Removal can leave a `Multiple` set with zero or one element. Since the allocation
-/// has already happened, we don't convert it back to `Empty` or `Single`.
-#[derive(Debug, Clone, get_size2::GetSize, Default, salsa::SalsaValue)]
+/// `FxOrderSet<Type<'db>>`.
+#[derive(Debug, Clone, get_size2::GetSize, salsa::SalsaValue)]
 pub enum IntersectionElements<'db> {
-    #[default]
-    Empty,
-    Single(Type<'db>),
+    /// Keep a single element inline and avoid a hash table for a few elements.
+    Short(SmallVec<[Type<'db>; 1]>),
     /// Keep a flat set until another intersection extends it. Cloning the `Arc` lets
     /// that intersection reuse the entire prefix when it starts a new chunk.
     Multiple(Arc<FxOrderSet<Type<'db>>>),
@@ -943,6 +939,12 @@ pub enum IntersectionElements<'db> {
     /// Each prefix is interned, so share unchanged chunks across intersections.
     /// The first chunk can have any size. The rest have decreasing power-of-two sizes.
     Shared(Vec<Arc<FxOrderSet<Type<'db>>>>),
+}
+
+impl Default for IntersectionElements<'_> {
+    fn default() -> Self {
+        Self::Short(SmallVec::new())
+    }
 }
 
 impl<'db> FromIterator<Type<'db>> for IntersectionElements<'db> {
@@ -956,12 +958,14 @@ impl<'db> FromIterator<Type<'db>> for IntersectionElements<'db> {
 }
 
 impl<'db> IntersectionElements<'db> {
+    // Four types occupy 64 bytes. Keep the linear scan short since relation
+    // checks can probe the same set many times.
+    const MAX_LINEAR_LEN: usize = 4;
     const MIN_SHARED_LEN: usize = 16;
 
     pub(crate) fn iter(&self) -> IntersectionElementsIterator<'_, 'db> {
         match self {
-            Self::Empty => IntersectionElementsIterator::EmptyOrOne(None),
-            Self::Single(ty) => IntersectionElementsIterator::EmptyOrOne(Some(ty)),
+            Self::Short(values) => IntersectionElementsIterator::Slice(values.iter()),
             Self::Multiple(set) => IntersectionElementsIterator::Multiple {
                 current: set.iter(),
                 remaining: std::slice::Iter::default(),
@@ -983,8 +987,7 @@ impl<'db> IntersectionElements<'db> {
 
     pub(crate) fn len(&self) -> usize {
         match self {
-            Self::Empty => 0,
-            Self::Single(_) => 1,
+            Self::Short(values) => values.len(),
             Self::Multiple(set) => set.len(),
             Self::Shared(chunks) => chunks.iter().map(|chunk| chunk.len()).sum(),
         }
@@ -992,8 +995,7 @@ impl<'db> IntersectionElements<'db> {
 
     pub(crate) fn contains(&self, ty: &Type<'db>) -> bool {
         match self {
-            Self::Empty => false,
-            Self::Single(existing) => existing == ty,
+            Self::Short(values) => values.contains(ty),
             Self::Multiple(set) => set.contains(ty),
             Self::Shared(chunks) => chunks.iter().any(|chunk| chunk.contains(ty)),
         }
@@ -1001,26 +1003,26 @@ impl<'db> IntersectionElements<'db> {
 
     pub(crate) fn is_empty(&self) -> bool {
         match self {
-            Self::Empty => true,
+            Self::Short(values) => values.is_empty(),
             Self::Multiple(set) => set.is_empty(),
-            Self::Single(_) | Self::Shared(_) => false,
+            Self::Shared(_) => false,
         }
     }
 
     /// Insert the type and return whether it was newly added.
     pub(crate) fn insert(&mut self, ty: Type<'db>) -> bool {
         match self {
-            Self::Empty => {
-                *self = Self::Single(ty);
-                true
-            }
-            Self::Single(existing) => {
-                if ty != *existing {
-                    *self = Self::Multiple(Arc::new(FxOrderSet::from_iter([*existing, ty])));
-                    true
-                } else {
-                    false
+            Self::Short(values) => {
+                if values.contains(&ty) {
+                    return false;
                 }
+                if values.len() < Self::MAX_LINEAR_LEN {
+                    values.push(ty);
+                } else {
+                    let set = values.iter().copied().chain([ty]).collect();
+                    *self = Self::Multiple(Arc::new(set));
+                }
+                true
             }
             Self::Multiple(set) => {
                 if let Some(set) = Arc::get_mut(set) {
@@ -1064,7 +1066,7 @@ impl<'db> IntersectionElements<'db> {
 
     fn shrink_to_fit(&mut self) {
         match self {
-            Self::Empty | Self::Single(_) => {}
+            Self::Short(values) => values.shrink_to_fit(),
             Self::Multiple(set) => {
                 if let Some(set) = Arc::get_mut(set) {
                     set.shrink_to_fit();
@@ -1088,12 +1090,7 @@ impl<'db> IntersectionElements<'db> {
     /// Replace the removed element with the last one, as in [`Self::swap_remove`].
     fn swap_remove_index(&mut self, index: usize) -> Option<Type<'db>> {
         match self {
-            Self::Single(ty) if index == 0 => {
-                let ty = *ty;
-                *self = Self::Empty;
-                Some(ty)
-            }
-            Self::Empty | Self::Single(_) => None,
+            Self::Short(values) => (index < values.len()).then(|| values.swap_remove(index)),
             Self::Multiple(set) => Arc::make_mut(set).swap_remove_index(index),
             Self::Shared(_) => {
                 // Flatten once so subsequent removals during simplification are cheap.
@@ -1114,7 +1111,7 @@ impl<'db> IntersectionElements<'db> {
         if indices.len() == self.len() {
             // A new positive literal often makes every previous exclusion redundant.
             // Avoid copying shared chunks just to discard all of their elements.
-            *self = Self::Empty;
+            *self = Self::default();
         } else {
             for &index in indices.iter().rev() {
                 self.swap_remove_index(index);
@@ -1134,11 +1131,9 @@ impl<'a, 'db> IntoIterator for &'a IntersectionElements<'db> {
 
 impl PartialEq for IntersectionElements<'_> {
     fn eq(&self, other: &Self) -> bool {
-        // Most intersections have at most one element on each side. Compare those directly.
         // Different representations can still contain the same ordered elements.
         match (self, other) {
-            (Self::Empty, Self::Empty) => true,
-            (Self::Single(a), Self::Single(b)) => a == b,
+            (Self::Short(a), Self::Short(b)) => a == b,
             (Self::Multiple(a), Self::Multiple(b)) => a == b,
             _ => self.len() == other.len() && self.iter().eq(other),
         }
@@ -1150,25 +1145,16 @@ impl Eq for IntersectionElements<'_> {}
 impl std::hash::Hash for IntersectionElements<'_> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         // Hash the length followed by the elements, regardless of representation.
-        match self {
-            Self::Empty => 0_usize.hash(state),
-            Self::Single(ty) => {
-                1_usize.hash(state);
-                ty.hash(state);
-            }
-            Self::Multiple(_) | Self::Shared(_) => {
-                self.len().hash(state);
-                for value in self {
-                    value.hash(state);
-                }
-            }
+        self.len().hash(state);
+        for value in self {
+            value.hash(state);
         }
     }
 }
 
 #[derive(Debug)]
 pub enum IntersectionElementsIterator<'a, 'db> {
-    EmptyOrOne(Option<&'a Type<'db>>),
+    Slice(std::slice::Iter<'a, Type<'db>>),
     Multiple {
         current: ordermap::set::Iter<'a, Type<'db>>,
         remaining: std::slice::Iter<'a, Arc<FxOrderSet<Type<'db>>>>,
@@ -1181,7 +1167,7 @@ impl<'a, 'db> Iterator for IntersectionElementsIterator<'a, 'db> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         match self {
-            Self::EmptyOrOne(opt) => opt.take(),
+            Self::Slice(values) => values.next(),
             Self::Multiple { current, remaining } => loop {
                 if let Some(ty) = current.next() {
                     return Some(ty);
@@ -1249,7 +1235,7 @@ impl<'db> IntersectionType<'db> {
             _ => IntersectionElements::Shared(prefix.to_vec()),
         };
         let prefix = if positive_only {
-            Self::new(db, shortened, IntersectionElements::Empty)
+            Self::new(db, shortened, IntersectionElements::default())
         } else {
             Self::new(db, self.positive(db).clone(), shortened)
         };
