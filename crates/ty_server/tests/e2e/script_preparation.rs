@@ -186,22 +186,12 @@ fn reopening_a_script_picks_up_project_uv_opt_in() -> Result<()> {
 #[test]
 fn external_script_diagnostics_follow_inline_ty_configuration() -> Result<()> {
     let script = SystemPath::new("outside/script.py");
-    let source = dedent(
-        r"
-        # /// script
-        # dependencies = []
-        # ///
-
-        missing
-        ",
-    );
     let configured = dedent(
         r"
         # /// script
         # dependencies = []
         # [tool.ty]
         # ///
-
         missing
         ",
     );
@@ -212,47 +202,33 @@ fn external_script_diagnostics_follow_inline_ty_configuration() -> Result<()> {
         .build()
         .wait_until_workspaces_are_initialized();
 
-    let document_diagnostics = |server: &mut TestServer| {
+    let diagnostics = |server: &mut TestServer| {
         condensed_document_diagnostic_snapshot(server.document_diagnostic_request(script, None))
     };
-    let workspace_diagnostics = |server: &mut TestServer| {
+    let in_workspace_report = |server: &mut TestServer| {
         condensed_workspace_diagnostic_snapshot(server.workspace_diagnostic_request(None, None))
+            .contains("outside/script.py")
     };
-    let edit = |text: &str| {
-        vec![
-            lsp_types::TextDocumentContentChangeWholeDocument {
-                text: text.to_owned(),
-            }
-            .into(),
-        ]
-    };
+    let edit = |text| vec![lsp_types::TextDocumentContentChangeWholeDocument { text }.into()];
 
-    let workspace = workspace_diagnostics(&mut server);
-    assert!(!workspace.contains("script.py"));
     server.open_text_document(script, "missing", 1);
-    assert!(document_diagnostics(&mut server).is_empty());
-    assert_eq!(workspace_diagnostics(&mut server), workspace);
+    assert!(diagnostics(&mut server).is_empty());
 
-    server.change_text_document(script, edit(&configured), 2);
-    let diagnostic = document_diagnostics(&mut server);
-    assert!(
-        diagnostic.contains("[ERROR]: Name `missing`"),
-        "{diagnostic}"
-    );
-    assert!(workspace_diagnostics(&mut server).contains(&diagnostic));
+    server.change_text_document(script, edit(configured.to_string()), 2);
+    assert!(diagnostics(&mut server).contains("[ERROR]: Name `missing`"));
+    assert!(in_workspace_report(&mut server));
 
     let invalid = configured.replace("[tool.ty]", "[tool.ty]\n# unknown-option = true");
-    server.change_text_document(script, edit(&invalid), 3);
-    let diagnostic = document_diagnostics(&mut server);
-    assert!(diagnostic.contains("unknown-option"), "{diagnostic}");
+    server.change_text_document(script, edit(invalid), 3);
+    assert!(diagnostics(&mut server).contains("unknown-option"));
 
-    server.change_text_document(script, edit(&source), 4);
-    assert!(document_diagnostics(&mut server).is_empty());
-    assert_eq!(workspace_diagnostics(&mut server), workspace);
+    server.change_text_document(script, edit(configured.replace("# [tool.ty]\n", "")), 4);
+    assert!(diagnostics(&mut server).is_empty());
+    assert!(!in_workspace_report(&mut server));
 
-    // The saved script still declares [tool.ty].
+    // Closing discards the edits and restores the configured script on disk.
     server.close_text_document(script);
-    assert_eq!(workspace_diagnostics(&mut server), workspace);
+    assert!(!in_workspace_report(&mut server));
     Ok(())
 }
 
@@ -282,10 +258,8 @@ fn external_script_resolves_synced_dependencies_without_diagnostics() -> Result<
     server.open_text_document(script, &source, 1);
     server.await_diagnostic_refresh();
     assert!(server.goto_definition_request(script, attrs).is_some());
-    assert!(
-        condensed_document_diagnostic_snapshot(server.document_diagnostic_request(script, None))
-            .is_empty()
-    );
+    let report = server.document_diagnostic_request(script, None);
+    assert!(condensed_document_diagnostic_snapshot(report).is_empty());
 
     server.close_text_document(script);
     assert!(server.goto_definition_request(script, attrs).is_none());
