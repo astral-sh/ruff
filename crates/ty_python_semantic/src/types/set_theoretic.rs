@@ -1470,9 +1470,15 @@ impl<'db> IntersectionType<'db> {
                     .iter()
                     .map(|ty| ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor))
                     .collect::<FxOrderSet<_>>();
-                let negative = self
-                    .negative(db)
-                    .map(|ty| ty.apply_type_mapping_impl(db, &type_mapping.flip(), tcx, visitor));
+                let mut negative = NegativeIntersectionElements::default();
+                for ty in self.negative(db) {
+                    negative.insert(ty.apply_type_mapping_impl(
+                        db,
+                        &type_mapping.flip(),
+                        tcx,
+                        visitor,
+                    ));
+                }
                 (positive, negative)
             });
             if expanded {
