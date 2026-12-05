@@ -3290,10 +3290,11 @@ impl<'db> StaticClassLiteral<'db> {
     ///
     /// Each qualifier remains paired with its own definition so diagnostics can point to the
     /// annotation that introduced it, including when declarations occur in different branches.
+    #[salsa::tracked(returns(deref), cycle_initial=|_, _, _, _| Box::default(), heap_size=ruff_memory_usage::heap_size)]
     pub(crate) fn own_annotated_qualifiers(
         self,
         db: &'db dyn Db,
-    ) -> Vec<(Name, TypeQualifiers, Definition<'db>)> {
+    ) -> Box<[(Name, TypeQualifiers, Definition<'db>)]> {
         let body_scope = self.body_scope(db);
         let table = place_table(db, body_scope);
         let use_def = use_def_map(db, body_scope);

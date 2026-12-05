@@ -19,13 +19,13 @@ mdtest path: crates/ty_python_semantic/resources/mdtest/protocols.md
  4 | reveal_type(Protocol())  # revealed: Unknown
  5 | 
  6 | class MyProtocol(Protocol):
- 7 |     x: int
+ 7 |     x: int = 0
  8 | 
  9 | # error: [abstract-class-instantiation] "Cannot instantiate class `MyProtocol`"
 10 | reveal_type(MyProtocol())  # revealed: MyProtocol
 11 | 
 12 | class GenericProtocol[T](Protocol):
-13 |     x: T
+13 |     x: T | None = None
 14 | 
 15 | # error: [abstract-class-instantiation] "Cannot instantiate class `GenericProtocol`"
 16 | reveal_type(GenericProtocol[int]())  # revealed: GenericProtocol[int]

@@ -754,6 +754,52 @@ class Bar(Foo):
     def method2(self, x: str) -> str: ...
 ```
 
+## A `@final` class must provide required protocol attributes
+
+An intermediate class can leave a protocol attribute for its subclasses to implement. A final class
+has to provide the attribute itself or inherit an implementation. An assignment in any instance
+method counts.
+
+```py
+from typing import Protocol, final
+
+class HasValue(Protocol):
+    value: int
+
+class Intermediate(HasValue): ...  # ok
+
+@final
+# snapshot: abstract-method-in-final-class
+class Incomplete(Intermediate): ...
+```
+
+```snapshot
+error[abstract-method-in-final-class]: Final class `Incomplete` has unimplemented abstract attributes
+  --> src/mdtest_snippet.py:10:7
+   |
+ 4 |     value: int
+   |     ----- Protocol `HasValue` declares `value` without a default
+ 5 |
+ 6 | class Intermediate(HasValue): ...  # ok
+ 7 |
+ 8 | @final
+   | ------
+ 9 | # snapshot: abstract-method-in-final-class
+10 | class Incomplete(Intermediate): ...
+   |       ^^^^^^^^^^ `value` is unimplemented
+```
+
+```py
+Incomplete()  # error: [abstract-class-instantiation] "unimplemented abstract attribute `value`"
+
+@final
+class Complete(Intermediate):
+    def set_value(self, value: int):
+        self.value = value
+
+Complete()  # ok
+```
+
 ## A `@final` class must implement all abstract methods
 
 A class decorated with `@final` cannot be subclassed. Therefore, if such a class has abstract

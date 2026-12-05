@@ -3472,7 +3472,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
 /// especially for dunders, but it probably doesn't matter *too* much if this
 /// list goes out of date. It's up to date as of Python commit 87b1ea016b1454b1e83b9113fa9435849b7743aa
 /// (<https://github.com/python/cpython/blob/87b1ea016b1454b1e83b9113fa9435849b7743aa/Lib/typing.py#L1776-L1814>)
-fn excluded_from_proto_members(member: &str) -> bool {
+pub(super) fn excluded_from_proto_members(member: &str) -> bool {
     matches!(
         member,
         "_is_protocol"

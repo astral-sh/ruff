@@ -48,7 +48,7 @@ use crate::place_load::{
 use crate::reachability::{
     ReachabilityEvaluationCache, evaluate_reachability_with_cache, is_end_of_scope_reachable,
 };
-use crate::types::abstract_methods::{AbstractMethods, decorator_preserves_concreteness};
+use crate::types::abstract_members::decorator_preserves_concreteness;
 use crate::types::add_inferred_python_version_hint_to_diagnostic;
 use crate::types::annotation_target::{is_valid_annotation_target, receiver_method_scope};
 use crate::types::attribute_write::{
@@ -10528,15 +10528,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         protocol,
                     );
                 } else {
-                    let abstract_methods = AbstractMethods::of_class(db, class);
-                    if !abstract_methods.is_empty() {
-                        report_attempted_instantiation_of_abstract_class(
-                            &self.context,
-                            call_expression,
-                            class,
-                            &abstract_methods,
-                        );
-                    }
+                    report_attempted_instantiation_of_abstract_class(
+                        &self.context,
+                        call_expression,
+                        class,
+                    );
                 }
             }
 

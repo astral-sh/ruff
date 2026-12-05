@@ -15,7 +15,7 @@ use crate::importer::{ImportAction, ImportRequest, MembersInScope};
 use crate::lint::{Level, LintMetadata, LintRegistryBuilder, LintStatus};
 use crate::place::{DefinedPlace, Place, imported_symbol, place_from_bindings};
 use crate::suppression::FileSuppressionId;
-use crate::types::abstract_methods::AbstractMethods;
+use crate::types::abstract_members::AbstractMembers;
 use crate::types::call::bind::CallableDescription;
 use crate::types::call::{Bindings, CallDiagnosticOverride, CallError};
 use crate::types::class::{
@@ -1252,7 +1252,7 @@ declare_lint! {
 declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/abstract-method-in-final-class.md")]
     pub(crate) static ABSTRACT_METHOD_IN_FINAL_CLASS = {
-        summary: "detects `@final` classes with unimplemented abstract methods",
+        summary: "detects `@final` classes with unimplemented abstract members",
         status: LintStatus::stable("0.0.14"),
         default_level: Level::Error,
     }
@@ -4403,10 +4403,9 @@ pub(crate) fn report_attempted_instantiation_of_abstract_class<'db>(
     context: &InferContext<'db, '_>,
     call: &ast::ExprCall,
     class: ClassType<'db>,
-    abstract_methods: &AbstractMethods<'db>,
 ) {
     let db = context.db();
-    let Some(first_name) = abstract_methods.first_name() else {
+    let Some(abstract_members) = AbstractMembers::of_class(db, class) else {
         return;
     };
     let Some(builder) = context.report_lint(&ABSTRACT_CLASS_INSTANTIATION, call) else {
@@ -4416,27 +4415,12 @@ pub(crate) fn report_attempted_instantiation_of_abstract_class<'db>(
     let mut diagnostic = builder.into_diagnostic(format_args!(
         "Cannot instantiate abstract class `{class_name}`"
     ));
-    abstract_methods.annotate_diagnostic(db, context.program_environment(), &mut diagnostic);
-
-    let num_abstract_methods = abstract_methods.len();
-    if num_abstract_methods == 1 {
-        diagnostic.set_concise_message(format_args!(
-            "Cannot instantiate `{class_name}` with unimplemented abstract method `{first_name}`",
-        ));
-    } else {
-        let formatted_methods = abstract_methods.formatted_names(db);
-        if formatted_methods.truncation_occurred {
-            diagnostic.set_concise_message(format_args!(
-                "Cannot instantiate `{class_name}` with {num_abstract_methods} unimplemented \
-                    abstract methods, including {formatted_methods}",
-            ));
-        } else {
-            diagnostic.set_concise_message(format_args!(
-                "Cannot instantiate `{class_name}` with unimplemented \
-                    abstract methods {formatted_methods}",
-            ));
-        }
-    }
+    abstract_members.annotate_diagnostic(
+        db,
+        context.program_environment(),
+        &mut diagnostic,
+        format_args!("Cannot instantiate `{class_name}` with"),
+    );
 }
 
 pub(super) fn abstract_method_span<'db>(
