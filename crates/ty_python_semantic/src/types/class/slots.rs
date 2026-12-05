@@ -194,6 +194,7 @@ impl InstanceDictionary {
             | KnownClass::PydanticSettingsConfigDict
             | KnownClass::PydanticRootModel
             | KnownClass::PydanticStrict
+            | KnownClass::PytestLocalPath
             | KnownClass::PytestParametrizeMarkDecorator
             | KnownClass::SqlModelSqlModel => None,
         }
