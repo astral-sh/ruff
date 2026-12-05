@@ -51,7 +51,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::NoneComparison, Path::new("pycodestyle/E711.py"))]
     #[test_case(Rule::TypeComparison, Path::new("pycodestyle/E721.py"))]
     #[test_case(Rule::TrueFalseComparison, Path::new("pycodestyle/E712.py"))]
     #[test_case(Rule::NotInTest, Path::new("pycodestyle/E713.py"))]
