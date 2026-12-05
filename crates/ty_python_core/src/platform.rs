@@ -30,6 +30,49 @@ impl From<String> for PythonPlatform {
     }
 }
 
+/// Well-known values of [`sys.platform`], plus ty's own `all`.
+///
+/// See <https://docs.python.org/3/library/sys.html#sys.platform>.
+const KNOWN_PLATFORMS: &[&str] = &[
+    "all",
+    "aix",
+    "android",
+    "cygwin",
+    "darwin",
+    "emscripten",
+    "ios",
+    "linux",
+    "wasi",
+    "win32",
+];
+
+impl PythonPlatform {
+    /// Returns the expected spelling if this platform is very likely a misspelling of a
+    /// well-known platform, e.g. `Linux` instead of `linux` or `windows` instead of `win32`.
+    ///
+    /// Returns `None` for well-known platforms and for any other value, because there's no
+    /// complete list of valid `sys.platform` values.
+    pub fn suggested_spelling(&self) -> Option<&'static str> {
+        let PythonPlatform::Identifier(name) = self else {
+            return None;
+        };
+
+        if KNOWN_PLATFORMS.contains(&name.as_str()) {
+            return None;
+        }
+
+        let lowercase = name.to_ascii_lowercase();
+        match lowercase.as_str() {
+            "windows" => Some("win32"),
+            "macos" => Some("darwin"),
+            _ => KNOWN_PLATFORMS
+                .iter()
+                .copied()
+                .find(|known| *known == lowercase),
+        }
+    }
+}
+
 impl Display for PythonPlatform {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -103,5 +146,44 @@ mod schema {
 
             schema
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PythonPlatform;
+
+    fn suggestion(platform: &str) -> Option<&'static str> {
+        PythonPlatform::from(platform.to_string()).suggested_spelling()
+    }
+
+    #[test]
+    fn well_known_platforms_have_no_suggestion() {
+        for platform in ["all", "linux", "darwin", "win32", "ios", "android"] {
+            assert_eq!(suggestion(platform), None, "{platform}");
+        }
+    }
+
+    #[test]
+    fn unknown_platforms_have_no_suggestion() {
+        for platform in ["freebsd14", "sunos5", "my-platform"] {
+            assert_eq!(suggestion(platform), None, "{platform}");
+        }
+    }
+
+    #[test]
+    fn wrong_casing_suggests_canonical_spelling() {
+        assert_eq!(suggestion("Linux"), Some("linux"));
+        assert_eq!(suggestion("Darwin"), Some("darwin"));
+        assert_eq!(suggestion("WIN32"), Some("win32"));
+        assert_eq!(suggestion("All"), Some("all"));
+    }
+
+    #[test]
+    fn common_aliases_suggest_canonical_spelling() {
+        assert_eq!(suggestion("windows"), Some("win32"));
+        assert_eq!(suggestion("Windows"), Some("win32"));
+        assert_eq!(suggestion("macos"), Some("darwin"));
+        assert_eq!(suggestion("macOS"), Some("darwin"));
     }
 }

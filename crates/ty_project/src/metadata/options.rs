@@ -268,6 +268,15 @@ impl Options {
             .python_version
             .as_ref()
             .map(python_version_from_config);
+        if let Some(python_platform) = environment.python_platform.as_ref()
+            && let Some(suggestion) = python_platform.suggested_spelling()
+        {
+            diagnostics.push(ProgramSettingsDiagnostic::MisspelledPythonPlatform {
+                python_platform: python_platform.clone(),
+                suggestion,
+            });
+        }
+
         let python_platform = environment
             .python_platform
             .as_deref()
@@ -770,6 +779,11 @@ impl PythonVersionResolution {
 pub enum ProgramSettingsDiagnostic {
     /// The Python version inferred from the environment is newer than ty supports.
     UnsupportedInferredPythonVersion(PythonVersionWithSource),
+    /// The configured Python platform is very likely a misspelling of a well-known platform.
+    MisspelledPythonPlatform {
+        python_platform: RangedValue<PythonPlatform>,
+        suggestion: &'static str,
+    },
 }
 
 impl ProgramSettingsDiagnostic {
@@ -779,8 +793,37 @@ impl ProgramSettingsDiagnostic {
             Self::UnsupportedInferredPythonVersion(python_version) => {
                 unsupported_inferred_python_version_diagnostic(db, &python_version)
             }
+            Self::MisspelledPythonPlatform {
+                python_platform,
+                suggestion,
+            } => misspelled_python_platform_diagnostic(db, &python_platform, suggestion),
         }
     }
+}
+
+/// Construct an [`OptionDiagnostic`] to indicate that the configured Python platform is very
+/// likely a misspelling of a well-known platform.
+fn misspelled_python_platform_diagnostic(
+    db: &dyn Db,
+    python_platform: &RangedValue<PythonPlatform>,
+    suggestion: &'static str,
+) -> OptionDiagnostic {
+    let python_platform_value = &**python_platform;
+    OptionDiagnostic::new(
+        DiagnosticId::InvalidPythonPlatform,
+        format!(
+            "Unrecognized Python platform `{python_platform_value}`; did you mean `{suggestion}`?"
+        ),
+        Severity::Warning,
+    )
+    .at(db, python_platform, None)
+    .sub(SubDiagnostic::new(
+        SubDiagnosticSeverity::Info,
+        format!(
+            "ty will check `sys.platform` against `{python_platform_value}`, \
+            which is unlikely to match any platform."
+        ),
+    ))
 }
 
 /// Construct an [`OptionDiagnostic`] to indicate that the inferred Python version is unsupported.
