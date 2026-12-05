@@ -93,7 +93,7 @@ use crate::types::{
     TypeVarBoundOrConstraints, TypeVarVariance, UnionAccumulator, UnionBuilder, UnionType,
     WrapperDescriptorKind, enums, factory_name_literal, is_property_method, list_members,
 };
-use crate::{DisplaySettings, FxOrderSet};
+use crate::{DisplaySettings, FxIndexSet, FxOrderSet};
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span, SubDiagnostic, SubDiagnosticSeverity};
 use ruff_python_ast::{self as ast, AnyNodeRef, ArgOrKeyword, PythonVersion};
 use ty_python_core::definition::Definition;
@@ -4255,18 +4255,13 @@ impl<'db> CallableBinding<'db> {
 
         // Step 3: Perform "argument type expansion". Reference:
         // https://typing.python.org/en/latest/spec/overload.html#argument-type-expansion
-        let mut expansions = argument_expansions.iter().peekable();
-
-        // Return early if there are no argument types to expand.
-        if expansions.peek().is_none() {
+        if !(0..call_arguments.len()).any(|index| argument_expansions.is_expandable(index)) {
             return;
         }
 
-        // At this point, there's at least one argument that can be expanded.
-        //
-        // This heuristic tries to detect if there's any need to perform argument type expansion or
-        // not by checking whether there are any non-expandable argument type that cannot be
-        // assigned to any of the overloads.
+        // An argument that no overload accepts must expand for the call to succeed.
+        // Defer splitting other bounds so generic overloads can preserve those type variables.
+        let mut deferred_bounds = FxIndexSet::default();
         for (argument_index, call_argument) in call_arguments.iter().enumerate() {
             let argument = call_argument.kind();
             // TODO: Remove `Keywords` once `**kwargs` support is added
@@ -4278,45 +4273,16 @@ impl<'db> CallableBinding<'db> {
             let Some(argument_type) = call_argument.source_type() else {
                 continue;
             };
-            if argument_expansions.is_expandable(argument_index) {
-                continue;
-            }
-            let is_argument_assignable_to_any_overload = self.overloads.iter().any(|overload| {
-                let matched_parameters = &overload.argument_matches[argument_index].parameters;
-                if matched_parameters.is_empty() {
-                    return matches!(call_argument, CallArgument::Variadic(variadic)
-                        if variadic.sequence(db, env).is_some_and(|sequence| sequence.len().minimum() == 0));
-                }
-
-                // A starred argument contributes its individual element types, not the type of
-                // the iterable itself, and each element must match its corresponding parameter.
-                matched_parameters.iter().all(|matched_parameter| {
-                    let parameter = &overload.signature.parameters()[matched_parameter.index];
-                    if parameter.has_starred_annotation()
-                        && matched_parameter.expected_type.is_none()
-                    {
-                        return true;
-                    }
-
-                    let declared_type = matched_parameter
-                        .expected_type
-                        .or_else(|| parameter.argument_context_type());
-                    let argument_type = call_argument
-                        .matched_type(declared_type, matched_parameter.argument_type)
-                        .unwrap_or(Type::unknown());
-
-                    argument_type
-                        .when_assignable_to(
-                            db,
-                            env,
-                            declared_type.unwrap_or_else(|| parameter.annotated_type()),
-                            constraints,
-                            overload.inferable_typevars,
-                        )
-                        .is_always_satisfied(db, env, overload.inferable_typevars)
+            let matches_any_overload = |argument: &CallArgument<'_, 'db>| {
+                self.overloads.iter().any(|overload| {
+                    overload.accepts_argument(db, env, constraints, argument_index, argument)
                 })
-            });
-            if !is_argument_assignable_to_any_overload {
+            };
+            if argument_expansions.can_defer_bounds(argument_index, matches_any_overload) {
+                deferred_bounds.insert(argument_index);
+            } else if !argument_expansions.is_expandable(argument_index)
+                && !matches_any_overload(call_argument)
+            {
                 tracing::debug!(
                     "Argument at {argument_index} (`{}`) is not assignable to any of the \
                     remaining overloads, skipping argument type expansion",
@@ -4332,7 +4298,7 @@ impl<'db> CallableBinding<'db> {
         // the non-expanded argument types.
         let post_evaluation_snapshot = snapshotter.take(self);
 
-        for expansion in expansions {
+        for expansion in argument_expansions.iter(&deferred_bounds) {
             let expanded_argument_lists = match expansion {
                 Expansion::LimitReached(index) => {
                     snapshotter.restore(self, post_evaluation_snapshot);
@@ -9344,6 +9310,51 @@ pub(crate) struct Binding<'db> {
 }
 
 impl<'db> Binding<'db> {
+    /// Could this argument match on its own, ignoring the other arguments?
+    fn accepts_argument(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        constraints: Construction<'_, '_, 'db>,
+        argument_index: usize,
+        call_argument: &CallArgument<'_, 'db>,
+    ) -> bool {
+        let matched_parameters = &self.argument_matches[argument_index].parameters;
+        if matched_parameters.is_empty() {
+            return matches!(
+                call_argument,
+                CallArgument::Variadic(variadic)
+                    if variadic.sequence(db, env).is_some_and(|sequence| sequence.len().minimum() == 0)
+            );
+        }
+
+        // A starred argument contributes its individual element types, not the type of
+        // the iterable itself, and each element must match its corresponding parameter.
+        matched_parameters.iter().all(|matched_parameter| {
+            let parameter = &self.signature.parameters()[matched_parameter.index];
+            if parameter.has_starred_annotation() && matched_parameter.expected_type.is_none() {
+                return true;
+            }
+
+            let declared_type = matched_parameter
+                .expected_type
+                .or_else(|| parameter.argument_context_type());
+            let argument_type = call_argument
+                .matched_type(declared_type, matched_parameter.argument_type)
+                .unwrap_or(Type::unknown());
+
+            argument_type
+                .when_assignable_to(
+                    db,
+                    env,
+                    declared_type.unwrap_or_else(|| parameter.annotated_type()),
+                    constraints,
+                    self.inferable_typevars,
+                )
+                .is_always_satisfied(db, env, self.inferable_typevars)
+        })
+    }
+
     // TODO: Move the `inferable` parameter from `ConstraintSet.solutions` to each of the
     // various constructors.
     fn constraint_solver_scope(

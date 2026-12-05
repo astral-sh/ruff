@@ -1948,6 +1948,41 @@ def unsupported(x: U) -> None:
     freeze(x)  # error: [no-matching-overload]
 ```
 
+## Union bounds after alias expansion and narrowing
+
+A union alias inside a bound and a bounded type variable inside a union can both contribute
+alternatives. If the argument has been narrowed, only the remaining alternatives need to match.
+
+```py
+from typing import TypeVar, overload
+from typing_extensions import TypeAliasType
+
+@overload
+def size(x: str) -> int: ...
+@overload
+def size(x: bytes) -> int: ...
+@overload
+def size(x: None) -> int: ...
+def size(x):
+    return 0 if x is None else len(x)
+
+Text = TypeAliasType("Text", str | bytes)
+T = TypeVar("T", bound=Text | None)
+U = TypeVar("U", bound=Text)
+V = TypeVar("V", bound=str | bytes | int)
+
+def nested(x: T) -> None:
+    reveal_type(size(x))  # revealed: int
+
+def mixed(x: U | None) -> None:
+    reveal_type(size(x))  # revealed: int
+
+def narrowed(x: V) -> None:
+    size(x)  # error: [no-matching-overload]
+    if not isinstance(x, int):
+        reveal_type(size(x))  # revealed: int
+```
+
 ## Preserving a type variable during overload argument expansion
 
 In `or_default(x, value)`, expanding `value` alone lets us keep the original type `T` for the
@@ -1970,16 +2005,83 @@ def or_default(default: object, value: S) -> S: ...
 
 ```py
 from typing import TypeVar
-from typing_extensions import TypeAliasType
 from overloaded import or_default
 
-Text = TypeAliasType("Text", str | None)
-T = TypeVar("T", bound=Text)
+T = TypeVar("T", bound=str | None)
 
 def check(x: T, value: str | None) -> None:
     reveal_type(or_default(x, None))  # revealed: T@check
     reveal_type(or_default(x, value))  # revealed: str | T@check
     reveal_type(or_default(None, value=x))  # revealed: (T@check & str) | None
+```
+
+## Preserving unrelated arguments when expanding a bound
+
+Only `key` determines which overload matches. Expanding it first lets us infer a single list type
+for the whole union in `value`. When `value` comes first, we split off `None` but can still keep `T`
+intact, whether the key is a union or a type variable with that bound.
+
+```py
+from typing import TypeVar, overload
+
+V = TypeVar("V")
+
+@overload
+def collect(key: str, value: V) -> list[V]: ...
+@overload
+def collect(key: bytes, value: V) -> list[V]: ...
+def collect(key, value):
+    return [value]
+
+K = TypeVar("K", bound=str | bytes)
+T = TypeVar("T", bound=str | bytes)
+
+def check(key: K, plain: str | bytes, value: T | None) -> None:
+    reveal_type(collect(key, value))  # revealed: list[T@check | None]
+    reveal_type(collect(value=value, key=plain))  # revealed: list[T@check] | list[None]
+    reveal_type(collect(value=value, key=key))  # revealed: list[T@check] | list[None]
+```
+
+If `None` has its own overload, each argument can match an overload independently. Once we split
+`value` into `T` and `None`, splitting `key` is enough. Splitting `T` as well would lose the
+`list[T]` result.
+
+```py
+S = TypeVar("S", bound=str | bytes)
+
+@overload
+def maybe_collect(value: S, key: str) -> list[S]: ...
+@overload
+def maybe_collect(value: S, key: bytes) -> list[S]: ...
+@overload
+def maybe_collect(value: None, key: str | bytes) -> None: ...
+def maybe_collect(value, key):
+    return None if value is None else [value]
+
+def optional(value: T | None, key: K) -> None:
+    reveal_type(maybe_collect(value, key))  # revealed: list[T@optional] | None
+```
+
+## Retrying with a union bound after reaching the expansion limit
+
+Expanding the two tuples would produce 1,024 argument lists. Splitting the bound of `key` resolves
+the call in just two cases, with both tuples left intact.
+
+```py
+from typing import TypeVar, overload
+
+@overload
+def lookup(key: str, a: object, b: object) -> str: ...
+@overload
+def lookup(key: bytes, a: object, b: object) -> bytes: ...
+def lookup(key, a, b):
+    return key
+
+Flags = tuple[bool, bool, bool, bool, bool]
+K = TypeVar("K", bound=str | bytes)
+
+def check(key: K, flags: Flags) -> None:
+    reveal_type(lookup(key, flags, flags))  # revealed: str | bytes
 ```
 
 ## Independent specializations during overload argument expansion
