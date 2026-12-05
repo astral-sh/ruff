@@ -1296,3 +1296,117 @@ help: Remove assignment to unused variable `y`
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Continued conditional expressions
+
+Removing an unused binding retains calls whose result is discarded, but removes assignments whose
+conditional expressions have no side effects. Parenthesized and backslash-continued expressions
+keep their source spelling in the edit.
+
+```toml
+target-version = "py315"
+lint.select = ["F841"]
+```
+
+<!-- fmt:off -->
+
+```py
+"""Test case for fixing F841 violations."""
+
+
+def f(a, b):
+    # snapshot: unused-variable
+    x = (
+        a()
+        if a is not None
+        else b
+    )
+
+    # snapshot: unused-variable
+    y = \
+        a() if a is not None else b
+
+
+def f(a, b):
+    # snapshot: unused-variable
+    x = (
+        a
+        if a is not None
+        else b
+    )
+
+    # snapshot: unused-variable
+    y = \
+        a if a is not None else b
+
+
+pass
+
+```
+
+```snapshot
+error[F841]: Local variable `x` is assigned to but never used
+ --> src/mdtest_snippet.py:6:5
+  |
+6 |     x = (
+  |     ^
+help: Remove assignment to unused variable `x`
+  |
+5 |     # snapshot: unused-variable
+  -     x = (
+6 +     (
+7 |         a()
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[F841]: Local variable `y` is assigned to but never used
+  --> src/mdtest_snippet.py:13:5
+   |
+13 |     y = \
+   |     ^
+help: Remove assignment to unused variable `y`
+   |
+12 |     # snapshot: unused-variable
+   -     y = \
+   -         a() if a is not None else b
+13 +     a() if a is not None else b
+14 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[F841]: Local variable `x` is assigned to but never used
+  --> src/mdtest_snippet.py:19:5
+   |
+19 |     x = (
+   |     ^
+help: Remove assignment to unused variable `x`
+   |
+18 |     # snapshot: unused-variable
+   -     x = (
+   -         a
+   -         if a is not None
+   -         else b
+   -     )
+19 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[F841]: Local variable `y` is assigned to but never used
+  --> src/mdtest_snippet.py:26:5
+   |
+26 |     y = \
+   |     ^
+help: Remove assignment to unused variable `y`
+   |
+25 |     # snapshot: unused-variable
+   -     y = \
+   -         a if a is not None else b
+26 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
