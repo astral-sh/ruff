@@ -29,6 +29,7 @@ salsa = { workspace = true }
 [dev-dependencies]
 datatest-stable = { workspace = true }
 ruff_linter = { workspace = true, features = ["test-rules"] }
+tempfile = { workspace = true }
 
 [[test]]
 name = "mdtest"

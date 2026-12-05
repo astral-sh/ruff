@@ -3354,6 +3354,7 @@ dependencies = [
  "ruff_ranged_value",
  "ruff_workspace",
  "salsa",
+ "tempfile",
 ]
 
 [[package]]

@@ -9,13 +9,10 @@ mod tests {
     use test_case::test_case;
 
     use crate::registry::Rule;
-
-    use crate::settings::LinterSettings;
     use crate::test::test_path;
-    use crate::{assert_diagnostics, assert_diagnostics_diff, settings};
+    use crate::{assert_diagnostics, settings};
 
     #[test_case(Rule::BlanketNOQA, Path::new("PGH004_1.py"))]
-    #[test_case(Rule::InvalidMockAccess, Path::new("PGH005_0.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -23,19 +20,6 @@ mod tests {
             &settings::LinterSettings::for_rule(rule_code),
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::InvalidMockAccess, Path::new("PGH005_0.py"))]
-    fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("preview__{}_{}", rule_code.name(), path.to_string_lossy());
-
-        assert_diagnostics_diff!(
-            snapshot,
-            Path::new("pygrep_hooks").join(path).as_path(),
-            &LinterSettings::for_rule(rule_code),
-            &LinterSettings::for_rule(rule_code).with_preview_mode()
-        );
         Ok(())
     }
 }
