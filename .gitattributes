@@ -42,6 +42,8 @@ crates/ruff_linter/resources/mdtest/pyupgrade/str-format-whitespace.md whitespac
 crates/ruff_linter/resources/mdtest/pyupgrade/extraneous-parentheses-whitespace.md whitespace=-blank-at-eol
 crates/ruff_linter/resources/mdtest/pyupgrade/outdated-version-block-whitespace.md whitespace=-blank-at-eol
 
+crates/ruff_linter/resources/mdtest/ruff/starmap-zip-whitespace.md whitespace=-blank-at-eol
+
 # E101 exercises spaces before tabs in indentation.
 crates/ruff_linter/resources/mdtest/pycodestyle/mixed-spaces-and-tabs.md whitespace=-space-before-tab
 
