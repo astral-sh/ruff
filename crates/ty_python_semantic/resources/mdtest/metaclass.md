@@ -1471,6 +1471,58 @@ reveal_type(Specialized.__name__)  # revealed: str
 Specialized.missing()  # error: [missing-attribute]
 ```
 
+Combining the return types of two different factories can also introduce this overlap. We should
+infer the same metaclass whether we look up a class attribute first or call the factory first.
+
+```pyi
+class FirstFactory:
+    def __call__(self, *args: object) -> type[First] | Named: ...
+
+make_first: type[type] | FirstFactory
+
+class First(metaclass=make_first): ...
+
+First.missing()  # error: [missing-attribute]
+reveal_type(type(First))  # revealed: type[Named]
+
+class SecondFactory:
+    def __call__(self, *args: object) -> type[Second] | Named: ...
+
+make_second: SecondFactory | type[type]
+
+class Second(metaclass=make_second): ...
+
+reveal_type(make_second("Second", (), {}))  # revealed: Named
+Second.missing()  # error: [missing-attribute]
+reveal_type(type(Second))  # revealed: type[Named]
+```
+
+We can also simplify a union of factories before calling them. Both `Callable` and the generic
+`Factory` below are covariant in their return type, so each union simplifies to its last member.
+
+```pyi
+from typing import Callable
+
+type Callables = Callable[..., type[Aliased]] | Callable[..., type] | Callable[..., Named]
+make_aliased: Callables
+
+class Aliased(metaclass=make_aliased): ...
+
+Aliased.missing()  # error: [missing-attribute]
+reveal_type(make_aliased())  # revealed: Named
+
+class Factory[T]:
+    def __call__(self, *args: object) -> T: ...
+
+type Choices = Factory[type[Covariant]] | Factory[type] | Factory[Named]
+make_covariant: Choices
+
+class Covariant(metaclass=make_covariant): ...
+
+Covariant.missing()  # error: [missing-attribute]
+reveal_type(type(Covariant))  # revealed: type[Named]
+```
+
 Once `Named` has absorbed `type`, we need to compare `type[D]` with `Named` itself. Here the
 metaclass of `D` depends on `items` and ultimately inherits from `object`. Dropping `type[D]` while
 inferring that base would leave an extra `list[Named]` and prevent us from appending `value`.

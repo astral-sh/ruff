@@ -1432,7 +1432,7 @@ impl<'db> StaticClassLiteral<'db> {
                 let arguments = CallArguments::positional([name, bases, namespace]);
 
                 let return_ty_result = match metaclass.try_call(db, &env, &arguments) {
-                    Ok(bindings) => Ok(bindings.return_type(db, &env)),
+                    Ok(bindings) => Ok(bindings.metaclass_factory_return_type(db, &env)),
 
                     Err(CallError(CallErrorKind::NotCallable, bindings)) => Err(MetaclassError {
                         kind: MetaclassErrorKind::NotCallable(bindings.callable_type()),
@@ -1441,7 +1441,7 @@ impl<'db> StaticClassLiteral<'db> {
                     // TODO we should also check for binding errors that would indicate the metaclass
                     // does not accept the right arguments
                     Err(CallError(CallErrorKind::BindingError, bindings)) => {
-                        Ok(bindings.return_type(db, &env))
+                        Ok(bindings.metaclass_factory_return_type(db, &env))
                     }
 
                     Err(CallError(CallErrorKind::PossiblyNotCallable, _)) => Err(MetaclassError {

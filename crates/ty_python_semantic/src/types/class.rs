@@ -3440,6 +3440,11 @@ pub(super) fn metaclass_instance_type<'db>(
     env: &ProgramEnvironment<'db>,
     metaclass: Type<'db>,
 ) -> Type<'db> {
+    // During metaclass selection we already know its instances are class objects.
+    // This also lets us compare `type[C]` with `type` inside a callable return type.
+    if metaclass.is_divergent_metaclass() {
+        return SubclassOfType::subclass_of_unknown();
+    }
     let instance = metaclass
         .to_instance_approximation(db, env)
         .expect("the type of a metaclass should always be instantiable");

@@ -1577,12 +1577,32 @@ impl<'db> Bindings<'db> {
     /// For calls with binding errors, this is a type that best approximates the return type. For
     /// types that are not callable, returns `Type::Unknown`.
     pub(crate) fn return_type(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
-        UnionType::from_elements(
+        self.return_type_impl(db, env, false)
+    }
+
+    /// A factory can be a union of callables. Apply the class-object bound while combining
+    /// their return annotations, before a protocol can absorb the `type[object]` alternative.
+    pub(in crate::types) fn metaclass_factory_return_type(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Type<'db> {
+        self.return_type_impl(db, env, true)
+    }
+
+    fn return_type_impl(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        recover_metaclasses: bool,
+    ) -> Type<'db> {
+        UnionType::from_elements_with_metaclass_recovery(
             db,
             env,
             self.elements
                 .iter()
                 .map(|element| element.return_type(db, env)),
+            recover_metaclasses,
         )
     }
 
