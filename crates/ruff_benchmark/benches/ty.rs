@@ -1916,6 +1916,30 @@ fn benchmark_dict_literal_union_context(criterion: &mut Criterion) {
     );
 }
 
+/// Measure the cost of validating many subclasses of a wide `TypedDict`.
+fn benchmark_typed_dict_shared_base(criterion: &mut Criterion) {
+    const SUBCLASSES: usize = 200;
+
+    let mut code = String::from("from typing import TypedDict\n\nclass Base(TypedDict):\n");
+    for i in 0..200 {
+        writeln!(code, "    field_{i}: int").unwrap();
+    }
+    for i in 0..SUBCLASSES {
+        writeln!(code, "\nclass Child{i}(Base):\n    extra_{i}: str").unwrap();
+    }
+    benchmark_micro_case(criterion, "ty_micro[typed_dict_shared_base]", &code);
+
+    // Synthesizing `get` also needs the fields in declaration order.
+    for i in 0..SUBCLASSES {
+        writeln!(
+            code,
+            "\ndef read_{i}(row: Child{i}) -> int:\n    return row.get('field_0')"
+        )
+        .unwrap();
+    }
+    benchmark_micro_case(criterion, "ty_micro[typed_dict_shared_base_get]", &code);
+}
+
 fn benchmark_typed_dict_union_assignability(criterion: &mut Criterion) {
     let variants = |name: &str, count| {
         (0..count)
@@ -3622,6 +3646,7 @@ criterion_group!(
     benchmark_vararg_parameter_type_accumulation,
     benchmark_typed_dict_get_large_literal_union,
     benchmark_dict_literal_union_context,
+    benchmark_typed_dict_shared_base,
     benchmark_typed_dict_union_assignability,
     benchmark_very_large_tuple,
     benchmark_nested_tuple_comparison,

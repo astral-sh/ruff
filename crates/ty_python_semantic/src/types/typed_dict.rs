@@ -12,9 +12,7 @@ use ruff_python_ast::{self as ast, AnyNodeRef, StmtClassDef, name::Name};
 use ruff_text_size::Ranged;
 use rustc_hash::FxHashMap;
 
-use super::class::{
-    ClassLiteral, ClassType, CodeGeneratorKind, DynamicTypedDictLiteral, Field, KnownClass,
-};
+use super::class::{ClassLiteral, ClassType, DynamicTypedDictLiteral, KnownClass};
 use super::context::InferContext;
 use super::diagnostic::{
     self, INVALID_ARGUMENT_TYPE, INVALID_ASSIGNMENT, INVALID_TYPED_DICT_KEY,
@@ -29,7 +27,6 @@ use super::{
 };
 use crate::types::TypeContext;
 use crate::types::TypeDefinition;
-use crate::types::class::FieldKind;
 use crate::types::constraints::{ConstraintSet, IteratorConstraintsExtension};
 use crate::types::relation::{
     DisjointnessChecker, TypeRelation, TypeRelationChecker, try_constraint,
@@ -558,27 +555,9 @@ impl<'db> TypedDictType<'db> {
                 return TypedDictSchema::default();
             };
             class_literal
-                .fields(db, specialization, CodeGeneratorKind::TypedDict)
-                .into_iter()
-                .map(|(name, field)| {
-                    let field = match field {
-                        Field {
-                            first_declaration,
-                            declared_ty,
-                            kind:
-                                FieldKind::TypedDict {
-                                    is_required,
-                                    is_read_only,
-                                },
-                        } => TypedDictFieldBuilder::new(*declared_ty)
-                            .required(*is_required)
-                            .read_only(*is_read_only)
-                            .first_declaration(*first_declaration)
-                            .build(),
-                        _ => unreachable!("TypedDict field expected"),
-                    };
-                    (name.clone(), field)
-                })
+                .typed_dict_fields(db, specialization)
+                .iter()
+                .cloned()
                 .collect()
         }
 
@@ -3238,7 +3217,7 @@ impl<'db> TypedDictField<'db> {
         self.first_declaration
     }
 
-    /// Create a `TypedDictField` from a [`Field`] with `FieldKind::TypedDict`.
+    /// Create a `TypedDictField` from a [`Field`](super::class::Field) with `FieldKind::TypedDict`.
     pub(crate) fn from_field(field: &super::class::Field<'db>) -> Self {
         TypedDictFieldBuilder::new(field.declared_ty)
             .required(field.is_required())

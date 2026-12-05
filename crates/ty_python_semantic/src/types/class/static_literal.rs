@@ -52,7 +52,9 @@ use crate::{
         mro::{Mro, MroIterator},
         signatures::CallableSignature,
         tuple::{FixedLengthTuple, Tuple},
-        typed_dict::{TypedDictParams, TypedDictType, typed_dict_params_from_class_def},
+        typed_dict::{
+            TypedDictField, TypedDictParams, TypedDictType, typed_dict_params_from_class_def,
+        },
         variance::{MemberVariance, VarianceInferable, VarianceOrigin, VarianceTerm},
         visitor::{TypeCollector, TypeVisitor, walk_type_with_recursion_guard},
     },
@@ -2530,7 +2532,7 @@ impl<'db> StaticClassLiteral<'db> {
                     .as_typed_dict()
                     .expect("TypedDict code generation should use a TypedDict instance"),
                 name,
-                || TypedDictFields::Static(self.fields(db, specialization, field_policy)),
+                || TypedDictFields::Static(self.typed_dict_fields(db, specialization)),
             ),
             _ => None,
         }
@@ -2787,6 +2789,43 @@ impl<'db> StaticClassLiteral<'db> {
         specialization: Option<Specialization<'db>>,
         field_policy: CodeGeneratorKind<'db>,
     ) -> FxIndexMap<Name, Field<'db>> {
+        let mut fields = self.collect_fields(db, specialization, field_policy, Field::clone);
+        fields.shrink_to_fit();
+        fields
+    }
+
+    /// The fields of a class-based `TypedDict` in declaration order.
+    ///
+    /// Method synthesis and schema construction must share this query because both can
+    /// recursively request these fields. Both callers iterate, so we only need to
+    /// retain the names and `TypedDict` fields after merging the bases.
+    #[salsa::tracked(
+        returns(deref),
+        cycle_initial=|_, _, _, _, _| Box::default(),
+        heap_size=ruff_memory_usage::heap_size
+    )]
+    pub(crate) fn typed_dict_fields(
+        self,
+        db: &'db dyn Db,
+        specialization: Option<Specialization<'db>>,
+    ) -> Box<[(Name, TypedDictField<'db>)]> {
+        self.collect_fields(
+            db,
+            specialization,
+            CodeGeneratorKind::TypedDict,
+            TypedDictField::from_field,
+        )
+        .into_iter()
+        .collect()
+    }
+
+    fn collect_fields<F>(
+        self,
+        db: &'db dyn Db,
+        specialization: Option<Specialization<'db>>,
+        field_policy: CodeGeneratorKind<'db>,
+        convert: impl Fn(&Field<'db>) -> F,
+    ) -> FxIndexMap<Name, F> {
         enum FieldSource<'db> {
             Static(StaticClassLiteral<'db>, Option<Specialization<'db>>),
             DynamicTypedDict(DynamicTypedDictLiteral<'db>),
@@ -2797,6 +2836,11 @@ impl<'db> StaticClassLiteral<'db> {
             CodeGeneratorKind::NamedTuple,
             "Collecting `fields` for NamedTuples should short-circuit in `fields()`"
         );
+
+        let field_entry = |(name, field): (&Name, &Field<'db>)| {
+            // Exclude KW_ONLY sentinels so they cannot shadow inherited fields.
+            (!field.is_kw_only_sentinel(db)).then(|| (name.clone(), convert(field)))
+        };
 
         let mut class_variables = FxIndexSet::default();
         let mut map: FxIndexMap<_, _> = self
@@ -2836,32 +2880,22 @@ impl<'db> StaticClassLiteral<'db> {
                         }
                     }
 
-                    Either::Left(
-                        own_fields
-                            .fields
-                            .iter()
-                            .map(|(name, field)| (name.clone(), field.clone())),
-                    )
+                    Either::Left(own_fields.fields.iter().filter_map(field_entry))
                 }
                 FieldSource::DynamicTypedDict(typeddict) => {
-                    Either::Right(typeddict.items(db).iter().map(|(name, td_field)| {
-                        (
-                            name.clone(),
-                            Field {
-                                declared_ty: td_field.declared_ty,
-                                kind: FieldKind::TypedDict {
-                                    is_required: td_field.is_required(),
-                                    is_read_only: td_field.is_read_only(),
-                                },
-                                first_declaration: td_field.first_declaration(),
+                    Either::Right(typeddict.items(db).iter().filter_map(|(name, td_field)| {
+                        let field = Field {
+                            declared_ty: td_field.declared_ty,
+                            kind: FieldKind::TypedDict {
+                                is_required: td_field.is_required(),
+                                is_read_only: td_field.is_read_only(),
                             },
-                        )
+                            first_declaration: td_field.first_declaration(),
+                        };
+                        field_entry((name, &field))
                     }))
                 }
             })
-            // KW_ONLY sentinels are markers, not real fields. Exclude them so
-            // they cannot shadow an inherited field with the same name.
-            .filter(|(_, field)| !field.is_kw_only_sentinel(db))
             // We collect into a FxOrderMap here to deduplicate attributes
             .collect();
 
@@ -2871,7 +2905,6 @@ impl<'db> StaticClassLiteral<'db> {
             map.retain(|name, _| !class_variables.contains(name));
         }
 
-        map.shrink_to_fit();
         map
     }
 
