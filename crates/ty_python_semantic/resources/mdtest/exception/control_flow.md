@@ -49,6 +49,50 @@ def known_safe_conditions(value: int | None) -> None:
     reveal_type(state)  # revealed: Literal[1]
 ```
 
+## Writes on guards that raise
+
+A handler sees writes on either failing guard. The path that passed the guard starts with the
+bindings from before the guard.
+
+```py
+def setup(code: int, out: dict[str, int]) -> None:
+    state = 0
+    failure = ValueError()
+    try:
+        state = 1
+        if code == 1:
+            state = 2
+            raise failure
+        out["a"] = state
+        state = 3
+        if code == 2:
+            state = 4
+            raise failure
+        out["b"] = state
+    except Exception:
+        reveal_type(state)  # revealed: Literal[1, 2, 3, 4]
+    else:
+        reveal_type(state)  # revealed: Literal[3]
+```
+
+## Exceptions after an assertion that always succeeds
+
+The lookup can raise `KeyError` while `stage` is `"read"`. Its result is a `str`, so the assertion
+always succeeds. Parsing that string can raise `ValueError` while `stage` is `"parse"`.
+
+```py
+def parse(row: dict[str, str], key: str, base: int) -> int | None:
+    stage = "read"
+    try:
+        raw = row[key]
+        stage = "parse"
+        assert raw is not None
+        return int(raw, base)
+    except Exception:
+        reveal_type(stage)  # revealed: Literal["read", "parse"]
+        return None
+```
+
 ## Annotated assignments that can raise
 
 An annotation applies to assignments in the exception handler even if evaluating the annotated
