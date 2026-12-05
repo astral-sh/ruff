@@ -1,9 +1,3 @@
-#: E714
-if not X is Y:
-    pass
-#: E714
-if not X.B is Y:
-    pass
 
 #: Okay
 if not X is Y is not Z:

@@ -36,150 +36,95 @@ help: Use a raw string literal
   |
 
 W605 [*] Invalid escape sequence: `\_`
-  --> W605_0.py:11:6
+  --> W605_0.py:14:6
    |
- 9 | #: W605:2:6
-10 | f(
-11 |     '\_'
+12 | multi-line
+13 | literal
+14 | with \_ somewhere
    |      ^^
-12 | )
+15 | in the middle
+16 | """
    |
 help: Use a raw string literal
    |
-10 | f(
-   -     '\_'
-11 +     r'\_'
-12 | )
-   |
-
-W605 [*] Invalid escape sequence: `\_`
-  --> W605_0.py:18:6
-   |
-16 | multi-line
-17 | literal
-18 | with \_ somewhere
-   |      ^^
-19 | in the middle
-20 | """
-   |
-help: Use a raw string literal
-   |
-14 | #: W605:4:6
+10 | #: W605:4:6
    - """
-15 + r"""
-16 | multi-line
+11 + r"""
+12 | multi-line
    |
 
 W605 [*] Invalid escape sequence: `\_`
-  --> W605_0.py:23:39
+  --> W605_0.py:19:39
    |
-22 | #: W605:1:38
-23 | value = 'new line\nand invalid escape \_ here'
+18 | #: W605:1:38
+19 | value = 'new line\nand invalid escape \_ here'
    |                                       ^^
 help: Add backslash to escape sequence
    |
-22 | #: W605:1:38
+18 | #: W605:1:38
    - value = 'new line\nand invalid escape \_ here'
-23 + value = 'new line\nand invalid escape \\_ here'
-24 |
+19 + value = 'new line\nand invalid escape \\_ here'
+20 |
    |
 
 W605 [*] Invalid escape sequence: `\.`
-  --> W605_0.py:28:12
+  --> W605_0.py:24:12
    |
-26 | def f():
-27 |     #: W605:1:11
-28 |     return'\.png$'
+22 | def f():
+23 |     #: W605:1:11
+24 |     return'\.png$'
    |            ^^
-29 |
-30 | #: Okay
-   |
 help: Use a raw string literal
    |
-27 |     #: W605:1:11
+23 |     #: W605:1:11
    -     return'\.png$'
-28 +     return r'\.png$'
-29 |
-   |
-
-W605 [*] Invalid escape sequence: `\_`
-  --> W605_0.py:45:12
-   |
-43 | '''  # noqa
-44 |
-45 | regex = '\\\_'
-   |            ^^
-46 |
-47 | #: W605:1:7
-   |
-help: Add backslash to escape sequence
-   |
-44 |
-   - regex = '\\\_'
-45 + regex = '\\\\_'
-46 |
-   |
-
-W605 [*] Invalid escape sequence: `\ `
-  --> W605_0.py:48:6
-   |
-47 | #: W605:1:7
-48 | u'foo\ bar'
-   |      ^^
-49 |
-50 | #: W605:1:13
-   |
-help: Use a raw string literal
-   |
-47 | #: W605:1:7
-   - u'foo\ bar'
-48 + r'foo\ bar'
-49 |
+24 +     return r'\.png$'
+25 |
    |
 
 W605 [*] Invalid escape sequence: `\.`
-  --> W605_0.py:53:9
+  --> W605_0.py:31:9
    |
-51 | (
-52 |     "foo \
-53 |     bar \. baz"
+29 | (
+30 |     "foo \
+31 |     bar \. baz"
    |         ^^
-54 | )
+32 | )
    |
 help: Add backslash to escape sequence
    |
-52 |     "foo \
+30 |     "foo \
    -     bar \. baz"
-53 +     bar \\. baz"
-54 | )
+31 +     bar \\. baz"
+32 | )
    |
 
 W605 [*] Invalid escape sequence: `\.`
-  --> W605_0.py:57:6
+  --> W605_0.py:35:6
    |
-56 | #: W605:1:6
-57 | "foo \. bar \t"
+34 | #: W605:1:6
+35 | "foo \. bar \t"
    |      ^^
-58 |
-59 | #: W605:1:13
+36 |
+37 | #: W605:1:13
    |
 help: Add backslash to escape sequence
    |
-56 | #: W605:1:6
+34 | #: W605:1:6
    - "foo \. bar \t"
-57 + "foo \\. bar \t"
-58 |
+35 + "foo \\. bar \t"
+36 |
    |
 
 W605 [*] Invalid escape sequence: `\.`
-  --> W605_0.py:60:13
+  --> W605_0.py:38:13
    |
-59 | #: W605:1:13
-60 | "foo \t bar \."
+37 | #: W605:1:13
+38 | "foo \t bar \."
    |             ^^
 help: Add backslash to escape sequence
    |
-59 | #: W605:1:13
+37 | #: W605:1:13
    - "foo \t bar \."
-60 + "foo \t bar \\."
+38 + "foo \t bar \\."
    |

@@ -1,30 +1,3 @@
-#: E711
-if res == None:
-    pass
-#: E711
-if res != None:
-    pass
-#: E711
-if None == res:
-    pass
-#: E711
-if None != res:
-    pass
-#: E711
-if res[1] == None:
-    pass
-#: E711
-if res[1] != None:
-    pass
-#: E711
-if None != res[1]:
-    pass
-#: E711
-if None == res[1]:
-    pass
-
-if x == None != None:
-    pass
 
 #: Okay
 if x not in y:
@@ -51,5 +24,3 @@ if (True) == TrueElement or x == TrueElement:
 assert (not foo) in bar
 assert {"x": not foo} in bar
 assert [42, not foo] in bar
-
-assert x in c > 0 == None

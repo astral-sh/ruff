@@ -22,6 +22,15 @@ max_line_length = 100
 [crates/ruff_linter/resources/test/fixtures/isort/line_ending_crlf.py]
 end_of_line = crlf
 
+[crates/ruff_linter/resources/test/fixtures/pycodestyle/W292_{0,1,3,4}.py]
+insert_final_newline = false
+
+[crates/ruff_linter/resources/test/fixtures/pycodestyle/{W29,W291,W292_4,W293}.py]
+trim_trailing_whitespace = false
+
+[crates/ruff_linter/resources/test/fixtures/pycodestyle/E30.pyi]
+trim_trailing_whitespace = false
+
 [crates/ruff_linter/resources/test/fixtures/pygrep_hooks/PGH004_1.py]
 insert_final_newline = false
 

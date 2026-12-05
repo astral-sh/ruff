@@ -1,3 +1,17 @@
+# `useless-semicolon` (`E703`) in notebooks
+
+```toml
+target-version = "py315"
+lint.select = ["E703"]
+```
+
+## Final expressions and nested statements
+
+A semicolon on a cell's final expression suppresses its displayed result and is accepted. Semicolons on earlier expressions or nested statements are unnecessary and have safe fixes. Comments and blank lines after the final expression do not change that behavior.
+
+`semicolons.ipynb`:
+
+```ipynb
 {
  "cells": [
   {
@@ -29,6 +43,7 @@
    "outputs": [],
    "source": [
     "# Only skip the last expression\n",
+    "# snapshot: useless-semicolon\n",
     "x;  # E703\n",
     "x;"
    ]
@@ -42,6 +57,7 @@
    "source": [
     "# Nested expressions isn't relevant\n",
     "if True:\n",
+    "    # snapshot: useless-semicolon\n",
     "    x;"
    ]
   },
@@ -92,3 +108,34 @@
  "nbformat": 4,
  "nbformat_minor": 5
 }
+```
+
+```snapshot
+error[E703]: Statement ends with an unnecessary semicolon
+ --> src/semicolons.ipynb:cell 3:3:2
+  |
+3 | x;  # E703
+  |  ^
+help: Remove unnecessary semicolon
+ ::: cell 3
+  |
+2 | # snapshot: useless-semicolon
+  - x;  # E703
+3 + x  # E703
+4 | x;
+  |
+
+
+error[E703]: Statement ends with an unnecessary semicolon
+ --> src/semicolons.ipynb:cell 4:4:6
+  |
+4 |     x;
+  |      ^
+help: Remove unnecessary semicolon
+ ::: cell 4
+  |
+3 |     # snapshot: useless-semicolon
+  -     x;
+4 +     x
+  |
+```
