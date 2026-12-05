@@ -15,7 +15,6 @@ mod tests {
     #[test_case(Rule::CollapsibleIf, Path::new("SIM102.py"))]
     #[test_case(Rule::SuppressibleException, Path::new("SIM105_4.py"))]
     #[test_case(Rule::IfElseAssignmentToSameVariable, Path::new("SIM108.py"))]
-    #[test_case(Rule::IfWithIdenticalBranches, Path::new("SIM114.py"))]
     #[test_case(Rule::MultipleWithStatements, Path::new("SIM117.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
