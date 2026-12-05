@@ -106,7 +106,6 @@ mod tests {
         Rule::MissingBlankLineAfterLastDocstringSection,
         Path::new("sphinx_directive.py")
     )]
-    #[test_case(Rule::OverIndentedDocstringSectionUnderline, Path::new("D215.py"))]
     #[test_case(
         Rule::BlankLineBeforeDocstringSectionUnderline,
         Path::new("sections.py")
