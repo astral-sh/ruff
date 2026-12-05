@@ -313,8 +313,13 @@ pub(crate) fn is_discarded_dict_key_assignment<'db>(
 #[salsa::tracked(
     returns(ref),
     cycle_initial=|_, _, _, _| FunctionDecoratorInference {
+        is_cycle_head: true,
         may_produce_abstract_method: true,
         ..FunctionDecoratorInference::default()
+    },
+    cycle_fn=|_, _, _, mut inference: FunctionDecoratorInference<'db>, _| {
+        inference.is_cycle_head = true;
+        inference
     },
     heap_size=ruff_memory_usage::heap_size
 )]
@@ -355,6 +360,7 @@ pub(crate) fn function_known_decorator_flags<'db>(
 /// function-definition inference.
 #[derive(Debug, Eq, PartialEq, Default, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct FunctionDecoratorInference<'db> {
+    is_cycle_head: bool,
     expression_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
     deferred_name_loads: FrozenSet<ExpressionNodeKey>,
     bindings: Box<[(Definition<'db>, Type<'db>)]>,
