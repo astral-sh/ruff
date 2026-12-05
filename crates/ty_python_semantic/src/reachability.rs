@@ -298,26 +298,44 @@ fn type_narrowed_after_pattern<'db>(
 ) -> Type<'db> {
     let narrowed_by_previous_patterns =
         type_narrowed_by_previous_patterns(db, predicate, expansion);
+    let env = ProgramEnvironment::from_file(predicate.program_file(db));
+    match_case_fallthrough_type(
+        db,
+        &env,
+        predicate.kind(db),
+        predicate.guard(db),
+        narrowed_by_previous_patterns,
+    )
+}
 
-    let narrowed_by_pattern =
-        type_narrowed_by_pattern(db, predicate, narrowed_by_previous_patterns);
+/// Return `subject_ty` without the values a case's pattern matches, unless its guard might
+/// reject them.
+///
+/// This is the step [`type_narrowed_after_pattern`] applies for each case. It takes the pattern
+/// and guard directly so that callers without a [`PatternPredicate`], such as completions, can
+/// apply the same narrowing to cases they rebuild from the AST.
+pub(crate) fn match_case_fallthrough_type<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    pattern: &PatternPredicateKind<'db>,
+    guard: Option<Expression<'db>>,
+    subject_ty: Type<'db>,
+) -> Type<'db> {
+    let narrowed_by_pattern = pattern_binding_fallthrough_type(db, env, pattern, subject_ty);
+
     // If the pattern does not narrow the subject, the guard's truthiness cannot affect the result.
     // Skipping its inference also avoids cycles through the subject or a pattern capture.
-    if narrowed_by_pattern == narrowed_by_previous_patterns
-        || !pattern_guard_allows_all_matches(db, predicate)
-    {
-        narrowed_by_previous_patterns
+    if narrowed_by_pattern == subject_ty || !guard_allows_all_matches(db, guard) {
+        subject_ty
     } else {
         narrowed_by_pattern
     }
 }
 
-/// Whether the guard cannot reject a value matched by the pattern.
-fn pattern_guard_allows_all_matches(db: &dyn Db, predicate: PatternPredicate<'_>) -> bool {
+/// Whether a case's guard cannot reject a value matched by its pattern.
+fn guard_allows_all_matches(db: &dyn Db, guard: Option<Expression<'_>>) -> bool {
     // Condition analysis recovers cycles as ambiguous, so an unresolved guard cannot exclude values.
-    predicate
-        .guard(db)
-        .is_none_or(|guard| infer_predicate_truthiness(db, guard).is_always_true())
+    guard.is_none_or(|guard| infer_predicate_truthiness(db, guard).is_always_true())
 }
 
 /// Narrow `subject_ty` by a match pattern.
@@ -482,7 +500,7 @@ fn analyze_enum_literal_union_pattern_predicate<'db>(
     while let Some(previous) = previous_predicate.previous_predicate(db) {
         previous_predicate = *previous;
 
-        if !pattern_guard_allows_all_matches(db, previous_predicate) {
+        if !guard_allows_all_matches(db, previous_predicate.guard(db)) {
             continue;
         }
 

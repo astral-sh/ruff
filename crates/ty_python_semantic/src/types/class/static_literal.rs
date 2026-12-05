@@ -61,7 +61,7 @@ use ty_python_core::{
     ProgramFile, attribute_scopes,
     definition::{Definition, DefinitionKind, DefinitionState},
     place_table,
-    scope::ScopeId,
+    scope::{ScopeId, ScopeKind},
     semantic_index, use_def_map,
 };
 
@@ -317,6 +317,34 @@ impl<'db> StaticClassLiteral<'db> {
         ["__lt__", "__le__", "__gt__", "__ge__"]
             .iter()
             .all(|method| !class_member(db, body_scope, method).is_undefined())
+    }
+
+    /// Returns the names that reach this class from its module's global scope, such as
+    /// `["Outer", "Color"]` for `class Outer: class Color: ...`. Returns `None` when a function
+    /// encloses the class, since no name reaches it from outside that function.
+    ///
+    /// This reads the enclosing classes' names from the module's AST. Tracking it means callers
+    /// depend on this result instead of on the syntax tree.
+    #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
+    pub(crate) fn path_from_module(self, db: &'db dyn Db) -> Option<Box<[Name]>> {
+        let body_scope = self.body_scope(db);
+        let file = body_scope.program_file(db);
+        let index = semantic_index(db, file);
+        let module = parsed_module(db, file.python_file(db)).load(db);
+        let mut path = vec![self.name(db).clone()];
+        for (_, scope) in index.ancestor_scopes(body_scope.file_scope_id(db)).skip(1) {
+            match scope.kind() {
+                ScopeKind::Module => break,
+                ScopeKind::Class => {
+                    let class_def = scope.node().as_class()?;
+                    path.push(class_def.node(&module).name.id.clone());
+                }
+                ScopeKind::TypeParams => {}
+                _ => return None,
+            }
+        }
+        path.reverse();
+        Some(path.into_boxed_slice())
     }
 
     /// Returns `true` if any class in this class's MRO (excluding `object`) defines an ordering
