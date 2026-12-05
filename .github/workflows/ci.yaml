@@ -32,6 +32,9 @@ env:
   # The parser uses the first 501 seeds from ty's corpus.
   FUZZ_CORPUS_SEEDS: 0-20000
   NEXTEST_PROFILE: ci
+  # Nextest runs each test in a separate process. Set the workspace root so
+  # Insta can skip running `cargo metadata` in each snapshot test.
+  INSTA_WORKSPACE_ROOT: ${{ github.workspace }}
   # Enable mdtests that require external dependencies
   MDTEST_EXTERNAL: "1"
 
