@@ -22,7 +22,6 @@ mod tests {
     use crate::test::{test_contents, test_path, test_resource_path, test_snippet};
     use crate::{UnresolvedRuleSelector, assert_diagnostics, assert_diagnostics_diff, settings};
 
-    #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008_deferred.py"))]
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_0.py"))]
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_1.py"))]
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_2.py"))]

@@ -316,3 +316,26 @@ error[RUF008]: Do not use mutable default values for dataclass attributes
 29 |     mutable_default2: set[int] = attr.attrib(default=set())  # RUF008
    |                                                      ^^^^^
 ```
+
+## A deferred `ClassVar` annotation
+
+A mutable default is accepted for a class variable even when postponed annotations allow
+`ClassVar` to be imported later under `TYPE_CHECKING` ([#15857](https://github.com/astral-sh/ruff/issues/15857)).
+
+```py
+from __future__ import annotations
+
+import typing
+from dataclasses import dataclass
+
+
+@dataclass
+class Example:
+    """Class that uses ClassVar."""
+
+    options: ClassVar[dict[str, str]] = {}
+
+
+if typing.TYPE_CHECKING:
+    from typing import ClassVar
+```
