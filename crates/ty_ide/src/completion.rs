@@ -24,7 +24,7 @@ use ty_python_semantic::HasType;
 use ty_python_semantic::importer::{ImportRequest, Importer};
 use ty_python_semantic::types::{SpecialFormType, UnionType};
 use ty_python_semantic::{
-    Completion as SemanticCompletion, MatchCaseLiteralValue, NameKind, SemanticModel,
+    Completion as SemanticCompletion, MatchCaseValueKind, NameKind, SemanticModel,
     types::{CycleDetector, KnownClass, Type},
 };
 
@@ -2563,9 +2563,8 @@ fn add_match_case_completions<'db>(
                 position,
             });
 
-        if let Some(member) = value.enum_member
-            && let Ok(Some((module, Some(class_name)))) =
-                importable_definition(db, file, member.class)
+        if let Some(MatchCaseValueKind::EnumMember { class, member }) = value.kind
+            && let Ok(Some((module, Some(class_name)))) = importable_definition(db, file, class)
         {
             let (importer, members) = importer.get_or_insert_with(|| {
                 let importer = Importer::new(db, file, parsed);
@@ -2579,7 +2578,7 @@ fn add_match_case_completions<'db>(
             );
             if auto_import || action.import().is_none() {
                 builder = builder
-                    .insert(format!("{}.{}", action.symbol_text(), member.member))
+                    .insert(format!("{}.{member}", action.symbol_text()))
                     .module_name(module_name)
                     .import(action.import().cloned());
             }
@@ -2610,11 +2609,11 @@ fn add_match_case_string_completions<'db>(
     let values = model.match_case_completions(ctx.match_stmt, ctx.case, ctx.alternative_index);
 
     for (position, value) in values.into_iter().enumerate() {
-        let name_and_insert = match value.literal_value {
-            Some(MatchCaseLiteralValue::String(string)) if !in_bytes_literal => {
+        let name_and_insert = match value.kind {
+            Some(MatchCaseValueKind::String(string)) if !in_bytes_literal => {
                 escape_for_quote(string, quote_style).map(|insert| (string.to_owned(), insert))
             }
-            Some(MatchCaseLiteralValue::Bytes(bytes)) if in_bytes_literal => {
+            Some(MatchCaseValueKind::Bytes(bytes)) if in_bytes_literal => {
                 escape_bytes_for_quote(bytes, quote_style).map(|insert| (insert.clone(), insert))
             }
             _ => None,

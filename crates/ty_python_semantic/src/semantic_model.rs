@@ -24,10 +24,10 @@ use crate::reachability::match_case_fallthrough_type;
 use crate::types::ide_support::{ImportAliasResolution, definition_for_name};
 use crate::types::list_members::{MemberNames, all_members, reachable_members};
 use crate::types::{
-    ClassLiteral, CycleDetector, DisplaySettings, ProgramEnvironment, SpecialFormType, Type,
-    TypeQualifiers, UnionType, binding_type, infer_complete_scope_types, infer_definition_types,
-    inferred_declaration, is_discarded_dict_key_assignment, match_subject_values,
-    pattern_binding_fallthrough_type,
+    ClassLiteral, CycleDetector, DisplaySettings, LiteralValueTypeKind, ProgramEnvironment,
+    SpecialFormType, Type, TypeQualifiers, UnionType, binding_type, infer_complete_scope_types,
+    infer_definition_types, inferred_declaration, is_discarded_dict_key_assignment,
+    match_subject_values, pattern_binding_fallthrough_type,
 };
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::place::PlaceExpr;
@@ -811,26 +811,25 @@ impl<'db> SemanticModel<'db> {
                     .to_string(),
                 ty,
                 already_matched: !ty.is_subtype_of(db, &env, remaining_ty),
-                literal_value: match ty {
-                    Type::LiteralValue(literal) => literal
-                        .as_string()
-                        .map(|string| MatchCaseLiteralValue::String(string.value(db)))
-                        .or_else(|| {
-                            literal
-                                .as_bytes()
-                                .map(|bytes| MatchCaseLiteralValue::Bytes(bytes.value(db)))
-                        }),
+                kind: match ty {
+                    Type::LiteralValue(literal) => match literal.kind() {
+                        LiteralValueTypeKind::String(string) => {
+                            Some(MatchCaseValueKind::String(string.value(db)))
+                        }
+                        LiteralValueTypeKind::Bytes(bytes) => {
+                            Some(MatchCaseValueKind::Bytes(bytes.value(db)))
+                        }
+                        LiteralValueTypeKind::Enum(member) => match member.enum_class(db) {
+                            ClassLiteral::Static(class) => Some(MatchCaseValueKind::EnumMember {
+                                class: class.definition(db),
+                                member: member.name(db).clone(),
+                            }),
+                            _ => None,
+                        },
+                        _ => None,
+                    },
                     _ => None,
                 },
-                enum_member: ty.as_enum_literal().and_then(|member| {
-                    let ClassLiteral::Static(class) = member.enum_class(db) else {
-                        return None;
-                    };
-                    Some(MatchCaseEnumMember {
-                        class: class.definition(db),
-                        member: member.name(db).clone(),
-                    })
-                }),
             })
             .collect()
     }
@@ -1063,30 +1062,29 @@ pub struct MatchCaseCompletion<'db> {
     /// Whether an earlier case, or an earlier alternative in the same case, already matches
     /// this value.
     pub already_matched: bool,
-    /// The contents of a string or bytes value, such as `ok` for `"ok"`. Completions inside a
-    /// string literal (`case "<CURSOR>"`) insert these contents, escaped for the literal's quotes,
-    /// instead of the label.
-    pub literal_value: Option<MatchCaseLiteralValue<'db>>,
-    /// The enum class and member name, when the value is a member of an enum defined with a
-    /// `class` statement. Completions use this to refer to the member from a file where the class
-    /// isn't in scope, such as `colors.Color.RED` or through an added import.
-    pub enum_member: Option<MatchCaseEnumMember<'db>>,
+    /// Details completions need to insert the value differently from its label, or `None` for
+    /// values such as `True` and `None` that are inserted as their label.
+    pub kind: Option<MatchCaseValueKind<'db>>,
 }
 
-/// An enum member offered as a `case` pattern.
+/// Details of a value offered as a `case` pattern.
 #[derive(Clone, Debug)]
-pub struct MatchCaseEnumMember<'db> {
-    /// The definition of the enum class, such as `class Color(Enum): ...`.
-    pub class: Definition<'db>,
-    /// The member's name, such as `RED`.
-    pub member: Name,
-}
-
-/// The contents of a string or bytes value offered as a `case` pattern.
-#[derive(Clone, Copy, Debug)]
-pub enum MatchCaseLiteralValue<'db> {
+pub enum MatchCaseValueKind<'db> {
+    /// The contents of a string value, such as `ok` for `"ok"`. Completions inside a string
+    /// literal (`case "<CURSOR>"`) insert these contents, escaped for the literal's quotes.
     String(&'db str),
+    /// The contents of a bytes value. Completions inside a bytes literal (`case b"<CURSOR>"`)
+    /// insert these contents, escaped for the literal's quotes.
     Bytes(&'db [u8]),
+    /// A member of an enum defined with a `class` statement. Completions use this to refer to the
+    /// member from a file where the class isn't in scope, such as `colors.Color.RED` or through an
+    /// added import.
+    EnumMember {
+        /// The definition of the enum class, such as `class Color(Enum): ...`.
+        class: Definition<'db>,
+        /// The member's name, such as `RED`.
+        member: Name,
+    },
 }
 
 pub trait HasType {
