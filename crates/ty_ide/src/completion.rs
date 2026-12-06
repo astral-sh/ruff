@@ -1098,9 +1098,6 @@ impl<'m> ContextCursor<'m> {
     ///     case x: <CURSOR>           # None: in the body
     /// ```
     fn case_at_cursor(&self) -> Option<(&'m ast::StmtMatch, &'m ast::MatchCase)> {
-        // Inside parentheses, a line break before the cursor, as in `case (Color.RED |` followed
-        // by a new line, is a `NonLogicalNewline` token, which isn't part of the pattern. Use the
-        // last token that is.
         let last_token = self
             .tokens_before
             .iter()
