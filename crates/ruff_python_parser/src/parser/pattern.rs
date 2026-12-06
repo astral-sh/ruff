@@ -731,7 +731,9 @@ impl Parser<'_> {
             RecoveryContextKind::MatchPatternClassArguments,
             |parser| {
                 let pattern_start = parser.node_start();
+                let parenthesized = parser.at(TokenKind::Lpar);
                 let pattern = parser.parse_match_pattern(AllowStarPattern::No);
+                let key_range = parser.node_range(pattern_start);
 
                 if parser.eat(TokenKind::Equal) {
                     has_seen_pattern = false;
@@ -739,11 +741,41 @@ impl Parser<'_> {
 
                     let key = if let Pattern::MatchAs(ast::PatternMatchAs {
                         pattern: None,
-                        name: Some(name),
+                        name,
+                        range,
                         ..
                     }) = pattern
                     {
-                        name
+                        // test_ok match_class_pattern_underscore_keyword
+                        // # parse_options: {"target-version": "3.13"}
+                        // match subject:
+                        //     case Box(_=x): ...
+                        //     case Box(p, attr=y, _=_): ...
+
+                        // test_err match_class_pattern_underscore_keyword_after_positional
+                        // # parse_options: {"target-version": "3.13"}
+                        // match subject:
+                        //     case Box(p, _=x): ...
+
+                        // test_ok match_class_pattern_underscore_keyword_after_positional_py314
+                        // # parse_options: {"target-version": "3.14"}
+                        // match subject:
+                        //     case Box(p, _=x): ...
+
+                        if parenthesized {
+                            parser.add_error(
+                                ParseErrorType::OtherError(
+                                    "Keyword pattern name cannot be parenthesized".into(),
+                                ),
+                                key_range,
+                            );
+                        } else if name.is_none() && !patterns.is_empty() && keywords.is_empty() {
+                            parser.add_unsupported_syntax_error(
+                                UnsupportedSyntaxErrorKind::UnderscoreKeywordAfterPositionalPattern,
+                                range,
+                            );
+                        }
+                        name.unwrap_or_else(|| ast::Identifier::new(Name::new_static("_"), range))
                     } else {
                         parser.add_error(
                             ParseErrorType::OtherError(

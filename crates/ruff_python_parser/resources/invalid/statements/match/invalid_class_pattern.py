@@ -12,6 +12,10 @@ match subject:
         pass
     case Foo(Bar()=1):
         pass
+    case Foo((attr)=y):
+        pass
+    case Foo((_)=x):
+        pass
     # Positional pattern cannot follow keyword pattern
     # case Foo(x, y=1, z):
     #     pass
