@@ -39,10 +39,13 @@
 //! subtype of `str`, so checking one member suffices to remove the entire group. When a type can
 //! distinguish individual literals, we check each member of the group.
 
+mod intersection_index;
+
 use std::convert::Infallible;
 use std::hint::cold_path;
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 
+use self::intersection_index::IntersectionIndex;
 use super::generic_gradual_intersections::{GenericIntersection, generic_gradual_intersection};
 use super::{OrderedUnionInput, RecursivelyDefined, WIDE_UNION};
 use crate::types::enums::EnumComplement;
@@ -725,8 +728,16 @@ struct LiteralChecks<'db> {
     candidates: SmallVec<[usize; 4]>,
 }
 
+/// A run of intersections can follow a prefix of e.g. nominal instances.
+/// Later insertions can use either index. Moving members invalidates both.
+#[derive(Clone, Default)]
+struct UnionChecks<'db> {
+    prefix: Option<PrefixChecks<'db>>,
+    intersections: Option<Box<IntersectionIndex>>,
+}
+
 #[derive(Clone)]
-enum UnionChecks<'db> {
+enum PrefixChecks<'db> {
     Literals(LiteralChecks<'db>),
     Members(MemberChecks<'db>),
 }
@@ -764,14 +775,59 @@ impl<'db> MemberKey<'db> {
     }
 }
 
-/// Remember the first position of each key. We can skip everything before the
-/// earliest matching key. Appends leave the index valid, but moving or replacing
-/// a member invalidates it.
+/// Remember the first position of each key in a contiguous run of union members.
+/// Appends leave the index valid, but moving or replacing a member invalidates it.
+#[derive(Clone)]
+struct IndexedRun<K> {
+    first: FxHashMap<K, usize>,
+    range: Range<usize>,
+}
+
+impl<K> Default for IndexedRun<K> {
+    fn default() -> Self {
+        Self {
+            first: FxHashMap::default(),
+            range: 0..0,
+        }
+    }
+}
+
+impl<K: Copy + Eq + std::hash::Hash> IndexedRun<K> {
+    /// Index consecutive members with keys around `anchor`. Before the anchor,
+    /// discard runs that end too soon. Once we reach it, stop at the first
+    /// member without a key. Appends must use the same anchor and key function.
+    fn extend<'db>(
+        &mut self,
+        elements: &[UnionElement<'db>],
+        anchor: usize,
+        mut key: impl FnMut(usize, Type<'db>) -> Option<K>,
+    ) {
+        while let Some(element) = elements.get(self.range.end) {
+            let index = self.range.end;
+            if let UnionElement::Type(ty) = element
+                && let Some(key) = key(index, *ty)
+            {
+                self.first.entry(key).or_insert(index);
+            } else if index < anchor {
+                self.first.clear();
+                self.range.start = index + 1;
+            } else {
+                break;
+            }
+            self.range.end += 1;
+        }
+    }
+
+    /// Resume the ordinary scan at the first match, or just after the run.
+    fn first_candidate(&self, key: K) -> usize {
+        self.first.get(&key).copied().unwrap_or(self.range.end)
+    }
+}
+
 #[derive(Clone)]
 struct MemberChecks<'db> {
     family: std::mem::Discriminant<MemberKey<'db>>,
-    first: FxHashMap<MemberKey<'db>, usize>,
-    checked: usize,
+    index: IndexedRun<MemberKey<'db>>,
     first_instance: Option<usize>,
 }
 
@@ -793,12 +849,7 @@ impl<'db> MemberChecks<'db> {
             .metaclass_instance_type(db, env)
             .as_nominal_instance()?
             .class_for_redundancy(db)?;
-        let lookup = |class| {
-            self.first
-                .get(&MemberKey::Instance(class))
-                .copied()
-                .unwrap_or(self.checked)
-        };
+        let lookup = |class| self.index.first_candidate(MemberKey::Instance(class));
         let mut first = lookup(metaclass);
         for base in metaclass.try_mro_ancestors(db, None).ok()? {
             match base {
@@ -1014,10 +1065,13 @@ impl<'db> UnionBuilder<'db> {
         let mut to_remove = None;
         let mut negated = None;
 
-        let checks = self.checks.as_deref().and_then(|checks| match checks {
-            UnionChecks::Literals(checks) if checks.kind == kind => Some(checks),
-            _ => None,
-        });
+        let checks = self
+            .checks
+            .as_deref()
+            .and_then(|checks| match &checks.prefix {
+                Some(PrefixChecks::Literals(checks)) if checks.kind == kind => Some(checks),
+                _ => None,
+            });
         let checked = checks.map_or(0, |checks| checks.checked);
         let mut covered = checks.is_some_and(|checks| checks.covered);
         let end = if covered {
@@ -1096,19 +1150,20 @@ impl<'db> UnionBuilder<'db> {
         }
 
         if next > checked {
-            if let Some(UnionChecks::Literals(checks)) = self.checks.as_deref_mut()
+            let prefix = &mut self.checks.get_or_insert_default().prefix;
+            if let Some(PrefixChecks::Literals(checks)) = prefix
                 && checks.kind == kind
             {
                 checks.candidates.extend(additional);
                 checks.checked = next;
                 checks.covered = covered;
             } else {
-                self.checks = Some(Box::new(UnionChecks::Literals(LiteralChecks {
+                *prefix = Some(PrefixChecks::Literals(LiteralChecks {
                     kind,
                     checked: next,
                     covered,
                     candidates: additional,
-                })));
+                }));
             }
         }
         if covered {
@@ -1457,48 +1512,65 @@ impl<'db> UnionBuilder<'db> {
         }
     }
 
+    /// Return the consecutive members that cannot simplify the incoming type.
+    fn skippable_members(&mut self, ty: Type<'db>) -> Range<usize> {
+        if self.elements.len() < WIDE_UNION {
+            return 0..0;
+        }
+        match ty {
+            Type::Intersection(incoming) => {
+                self.skippable_intersections(incoming).unwrap_or_default()
+            }
+            _ => 0..self.first_prefix_candidate(ty),
+        }
+    }
+
     /// Skip the prefix whose members cannot simplify the incoming type.
-    /// Small unions are cheaper to scan directly.
-    fn first_candidate(&mut self, ty: Type<'db>) -> usize {
+    fn first_prefix_candidate(&mut self, ty: Type<'db>) -> usize {
         let Some(key) = MemberKey::of(self.db, ty) else {
             return 0;
         };
         let family = std::mem::discriminant(&key);
-        if self.checks.is_none() {
+        if self
+            .checks
+            .as_ref()
+            .is_none_or(|checks| checks.prefix.is_none())
+        {
             let UnionElement::Type(first) = self.elements[0] else {
                 return 0;
             };
             if key.prefix_key(self.db, first).is_none() {
                 return 0;
             }
-            self.checks = Some(Box::new(UnionChecks::Members(MemberChecks {
-                family,
-                first: FxHashMap::default(),
-                checked: 0,
-                first_instance: None,
-            })));
+            self.checks.get_or_insert_default().prefix =
+                Some(PrefixChecks::Members(MemberChecks {
+                    family,
+                    index: IndexedRun::default(),
+                    first_instance: None,
+                }));
         }
-        let Some(UnionChecks::Members(checks)) = self.checks.as_deref_mut() else {
+        let Some(PrefixChecks::Members(checks)) = self
+            .checks
+            .as_mut()
+            .and_then(|checks| checks.prefix.as_mut())
+        else {
             return 0;
         };
         if checks.family != family {
             return 0;
         }
-        while let Some(UnionElement::Type(existing)) = self.elements.get(checks.checked) {
-            let Some(existing) = key.prefix_key(self.db, *existing) else {
-                break;
-            };
+        checks.index.extend(&self.elements, 0, |index, ty| {
+            let existing = key.prefix_key(self.db, ty)?;
             if matches!(existing, MemberKey::Instance(_)) {
                 // During cycle recovery, avoid querying the incoming class's metaclass.
                 if self.cycle_recovery {
-                    break;
+                    return None;
                 }
-                checks.first_instance.get_or_insert(checks.checked);
+                checks.first_instance.get_or_insert(index);
             }
-            checks.first.entry(existing).or_insert(checks.checked);
-            checks.checked += 1;
-        }
-        let first = checks.first.get(&key).copied().unwrap_or(checks.checked);
+            Some(existing)
+        });
+        let first = checks.index.first_candidate(key);
         if let Some(first_instance) = checks.first_instance
             && first_instance < first
             && let MemberKey::Class(class) = key
@@ -1533,12 +1605,9 @@ impl<'db> UnionBuilder<'db> {
         let mut ty_negated: Option<Type> = None;
         let mut reductions = UnionReductions::default();
 
-        let start = if self.elements.len() >= WIDE_UNION {
-            self.first_candidate(ty)
-        } else {
-            0
-        };
-        for (i, element) in self.elements.iter().enumerate().skip(start) {
+        let skip = self.skippable_members(ty);
+        for i in (0..skip.start).chain(skip.end..self.elements.len()) {
+            let element = &self.elements[i];
             let UnionElement::Type(element_type) = *element else {
                 match element.reduce_group(
                     db,

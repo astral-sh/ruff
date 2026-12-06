@@ -2303,6 +2303,29 @@ fn benchmark_class_or_pattern_captures(criterion: &mut Criterion) {
     }
 }
 
+/// Each case can fail because the pattern fails or because the guard fails.
+/// The resulting intersections share many of the same classes and exclusions.
+/// Returning `x` forces ty to build their union after the final case.
+fn benchmark_guarded_class_match(criterion: &mut Criterion) {
+    const NUM_CASES: usize = 9;
+
+    let mut code = String::from("class Ready: pass\n");
+    for i in 0..NUM_CASES {
+        writeln!(code, "class C{i}: pass").unwrap();
+    }
+    code.push_str("def dispatch(x: object):\n    match x:\n");
+    for i in 0..NUM_CASES {
+        writeln!(
+            code,
+            "        case C{i}() if isinstance(x, Ready): return {i}"
+        )
+        .unwrap();
+    }
+    code.push_str("    return x\n");
+
+    benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
+}
+
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/5187>.
 ///
 /// Each class can have a subclass that implements `Mapping`. Computing what reaches the
@@ -3703,6 +3726,7 @@ criterion_group!(
     benchmark_literal_union_aliases,
     benchmark_large_union_narrowing,
     benchmark_class_or_pattern_captures,
+    benchmark_guarded_class_match,
     benchmark_mapping_class_pattern_fallthrough,
     benchmark_positive_intersection_narrowing,
     benchmark_large_isinstance_narrowing,
