@@ -1098,7 +1098,14 @@ impl<'m> ContextCursor<'m> {
     ///     case x: <CURSOR>           # None: in the body
     /// ```
     fn case_at_cursor(&self) -> Option<(&'m ast::StmtMatch, &'m ast::MatchCase)> {
-        let last_token = self.tokens_before.last()?;
+        // Inside parentheses, a line break before the cursor, as in `case (Color.RED |` followed
+        // by a new line, is a `NonLogicalNewline` token, which isn't part of the pattern. Use the
+        // last token that is.
+        let last_token = self
+            .tokens_before
+            .iter()
+            .rev()
+            .find(|token| !token.kind().is_trivia())?;
         let covering_node = self.covering_node(last_token.range());
         let mut ancestors = covering_node.ancestors();
 
@@ -10305,6 +10312,7 @@ def f(color: Color, flag: bool):
                 case <CURSOR>
 ",
         )
+        .skip_builtins()
         .skip_auto_import()
         .build()
         .contains("True")
@@ -10402,6 +10410,7 @@ def f(xs: Cons):
         case <CURSOR>
 ",
         )
+        .skip_builtins()
         .skip_auto_import()
         .build()
         .contains("None");
@@ -10462,6 +10471,50 @@ def f(value: A | B):
         f
         "#,
         );
+    }
+
+    #[test]
+    fn match_case_values_with_different_literal_sources_are_offered_once() {
+        for (source, name) in [
+            (
+                "\
+from typing import Literal
+
+type Yes = Literal[True]
+
+def f(flag: Yes | bool):
+    match flag:
+        case <CURSOR>
+",
+                "True",
+            ),
+            (
+                "\
+from enum import Enum
+from typing import Literal
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+
+type Primary = Literal[Color.RED]
+
+def f(color: Primary | Color):
+    match color:
+        case <CURSOR>
+",
+                "Color.RED",
+            ),
+        ] {
+            let builder = completion_test_builder(source).skip_auto_import();
+            let test = builder.build();
+            let count = test
+                .completions()
+                .iter()
+                .filter(|completion| completion.name == name)
+                .count();
+            assert_eq!(count, 1, "Expected `{name}` once in:\n{source}");
+        }
     }
 
     /// The subject's type comes from a function in another module, so `main.py` never names the
@@ -11306,6 +11359,37 @@ def f(color: Color):
                 .iter()
                 .any(|completion| completion.name == "Color.GREEN")
         );
+    }
+
+    #[test]
+    fn match_case_values_after_line_break_in_parenthesized_pattern() {
+        for case in [
+            "case (Color.RED |\n              <CURSOR>",
+            "case (Color.RED |\n              <CURSOR>):",
+        ] {
+            let source = format!(
+                "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+
+def f(color: Color):
+    match color:
+        {case}
+"
+            );
+            let builder = completion_test_builder(&source).skip_auto_import();
+            let test = builder.build();
+            let names: Vec<_> = test
+                .completions()
+                .iter()
+                .map(|completion| completion.name.as_str())
+                .collect();
+            assert_eq!(names.first(), Some(&"Color.GREEN"), "{case}");
+            assert!(!names.contains(&"and"), "{case}");
+        }
     }
 
     #[test]

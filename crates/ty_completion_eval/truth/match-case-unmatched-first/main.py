@@ -37,7 +37,7 @@ def guarded_case(status: Status, flag: bool):
 
 def bool_values(flag: bool):
     match flag:
-        case False:
+        case True:
             pass
-        case <CURSOR: True>:
+        case <CURSOR: False>:
             pass

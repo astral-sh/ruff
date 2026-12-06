@@ -1554,8 +1554,22 @@ pub(crate) fn match_subject_values<'db>(
         })
     }
 
+    /// A literal value, keyed without flags such as promotability, or any other value.
+    #[derive(PartialEq, Eq, Hash)]
+    enum ValueKey<'db> {
+        Literal(LiteralValueTypeKind<'db>),
+        Other(Type<'db>),
+    }
+
     let mut values = collect(db, env, subject_ty, &MatchSubjectValuesVisitor::default());
+    // The same literal can come from different sources with different flags, as in `Yes | bool`
+    // with `type Yes = Literal[True]`. Compare literals by value so each is offered once.
     let mut seen = FxHashSet::default();
-    values.retain(|ty| seen.insert(*ty));
+    values.retain(|ty| {
+        seen.insert(match ty {
+            Type::LiteralValue(literal) => ValueKey::Literal(literal.kind()),
+            ty => ValueKey::Other(*ty),
+        })
+    });
     values
 }
