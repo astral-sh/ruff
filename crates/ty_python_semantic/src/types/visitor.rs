@@ -1,9 +1,9 @@
 use crate::Db;
 use crate::ProgramEnvironment;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::Hash;
 
-use rustc_hash::{FxBuildHasher, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use ty_python_core::definition::Definition;
 
@@ -1116,40 +1116,114 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
     ty: Type<'db>,
     query: impl Fn(Type<'db>) -> bool,
 ) -> bool {
-    fn search<'db>(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        query: &impl Fn(Type<'db>) -> bool,
-        active_aliases: &ActiveRecursionDetector<TypeIdentity<'db>>,
-    ) -> bool {
-        any_over_type(db, env, ty, false, |nested| {
-            query(nested)
-                || match nested {
-                    Type::TypeAlias(alias) => active_aliases.visit(
-                        &nested.to_type_identity(db),
-                        || true,
-                        || search(db, env, alias.value_type(db), query, active_aliases),
-                    ),
-                    Type::Recursive(recursive) => active_aliases.visit(
-                        &nested.to_type_identity(db),
-                        || true,
-                        || {
-                            search(
-                                db,
-                                env,
-                                recursive.unfold(db, env).into_type(),
-                                query,
-                                active_aliases,
-                            )
-                        },
-                    ),
-                    _ => false,
-                }
-        })
+    #[derive(Default)]
+    struct AliasVisits<'db> {
+        active: ActiveRecursionDetector<TypeIdentity<'db>>,
+        completed: RefCell<FxHashMap<Type<'db>, u64>>,
+        last_completion: Cell<u64>,
+        scope_start: Cell<u64>,
     }
 
-    search(db, env, ty, &query, &ActiveRecursionDetector::default())
+    impl<'db> AliasVisits<'db> {
+        fn remember_no_match(&self, ty: Type<'db>) {
+            // A predicate can start another search while this cache is still live.
+            const MAX_CACHED_ALIASES: usize = 64;
+
+            let completion = self.last_completion.get() + 1;
+            self.last_completion.set(completion);
+
+            let mut completed = self.completed.borrow_mut();
+            completed.insert(ty, completion);
+
+            if completed.len() > MAX_CACHED_ALIASES {
+                // Keep recent results for the next sibling and make room for new entries.
+                let cutoff = completion - (MAX_CACHED_ALIASES / 2) as u64;
+                completed.retain(|_, completed_at| *completed_at > cutoff);
+            }
+        }
+    }
+
+    struct AliasSearch<'db, 'a, F> {
+        db: &'db dyn Db,
+        env: &'a ProgramEnvironment<'db>,
+        query: &'a F,
+        visits: OnceCell<Box<AliasVisits<'db>>>,
+    }
+
+    impl<'db, F: Fn(Type<'db>) -> bool> AliasSearch<'db, '_, F> {
+        fn visits(&self) -> &AliasVisits<'db> {
+            self.visits.get_or_init(Box::default)
+        }
+
+        fn begin_expansion(
+            &self,
+            ty: Type<'db>,
+            identity: TypeIdentity<'db>,
+        ) -> Option<(Type<'db>, u64)> {
+            let visits = self.visits();
+            let scope_start = visits.scope_start.get();
+
+            // A negative result found since entering the innermost growing definition
+            // has already ruled out cycles with every growing definition active here.
+            if let Some(&completed_at) = visits.completed.borrow().get(&ty)
+                && completed_at > scope_start
+            {
+                return None;
+            }
+
+            let value = match ty {
+                Type::TypeAlias(alias) => alias.value_type(self.db),
+                Type::Recursive(recursive) => recursive.unfold(self.db, self.env).into_type(),
+                _ => return None,
+            };
+
+            // Inside a growing definition, reaching another specialization of it counts
+            // as a cycle. Only reuse results found after entering its body.
+            if !matches!(identity, TypeIdentity::Other(_)) {
+                visits.scope_start.set(visits.last_completion.get());
+            }
+
+            Some((value, scope_start))
+        }
+
+        fn expand(&self, nested: Type<'db>) -> bool {
+            let identity = nested.to_type_identity(self.db);
+            self.visits().active.visit(
+                &identity,
+                || true,
+                || {
+                    if let Some((value, scope_start)) = self.begin_expansion(nested, identity) {
+                        let matched = self.search(value);
+                        self.visits().scope_start.set(scope_start);
+
+                        if matched {
+                            return true;
+                        }
+                    }
+
+                    // Refresh cache hits too, since later siblings may share this child.
+                    self.visits().remember_no_match(nested);
+                    false
+                },
+            )
+        }
+
+        fn search(&self, ty: Type<'db>) -> bool {
+            any_over_type(self.db, self.env, ty, false, |nested| {
+                (self.query)(nested)
+                    || (matches!(nested, Type::TypeAlias(_) | Type::Recursive(_))
+                        && self.expand(nested))
+            })
+        }
+    }
+
+    AliasSearch {
+        db,
+        env,
+        query: &query,
+        visits: OnceCell::new(),
+    }
+    .search(ty)
 }
 
 /// Recurse into a type and calls the passed-in closure on every nested type
