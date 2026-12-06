@@ -1,6 +1,5 @@
 use ruff_index::{IndexVec, newtype_index};
 use ruff_python_ast as ast;
-use ruff_python_ast::ExprRef;
 use rustc_hash::FxHashMap;
 
 use crate::Db;
@@ -375,38 +374,10 @@ impl HasScopedUseId for ast::Identifier {
     }
 }
 
-impl HasScopedUseId for ast::ExprName {
-    fn scoped_use_id(&self, db: &dyn Db, file: ProgramFile<'_>) -> ScopedUseId {
-        let expression_ref = ExprRef::from(self);
-        expression_ref.scoped_use_id(db, file)
-    }
-}
-
-impl HasScopedUseId for ast::ExprAttribute {
-    fn scoped_use_id(&self, db: &dyn Db, file: ProgramFile<'_>) -> ScopedUseId {
-        let expression_ref = ExprRef::from(self);
-        expression_ref.scoped_use_id(db, file)
-    }
-}
-
-impl HasScopedUseId for ast::ExprSubscript {
-    fn scoped_use_id(&self, db: &dyn Db, file: ProgramFile<'_>) -> ScopedUseId {
-        let expression_ref = ExprRef::from(self);
-        expression_ref.scoped_use_id(db, file)
-    }
-}
-
 impl HasScopedUseId for ast::Keyword {
     fn scoped_use_id(&self, db: &dyn Db, file: ProgramFile<'_>) -> ScopedUseId {
         let ast_ids = ast_ids(db, file);
         ast_ids.use_id(self)
-    }
-}
-
-impl HasScopedUseId for ast::ExprRef<'_> {
-    fn scoped_use_id(&self, db: &dyn Db, file: ProgramFile<'_>) -> ScopedUseId {
-        let ast_ids = ast_ids(db, file);
-        ast_ids.use_id(*self)
     }
 }
 

@@ -20,7 +20,6 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use ty_module_resolver::{SearchPath, file_to_module};
 use ty_python_core::{
     Truthiness,
-    ast_ids::HasScopedUseId,
     definition::{Definition, DefinitionKind},
     place::{PlaceExpr, PlaceExprRef},
     predicate::{Predicate, PredicateNode},
@@ -1540,8 +1539,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     fn type_before_if_chain(&self, name: &ast::ExprName) -> Option<Type<'db>> {
         let db = self.db();
         let use_def = self.index.use_def_map(db, self.scope().file_scope_id(db));
-        let snapshot =
-            use_def.if_chain_start_for_use(name.scoped_use_id(db, self.program_file()))?;
+        let use_id = self.index.try_expression_use_id(name.into())?;
+        let snapshot = use_def.if_chain_start_for_use(use_id)?;
         let place_expr = PlaceExpr::from_expr_name(name);
         let resolver = PlaceLoadResolver::new(
             db,

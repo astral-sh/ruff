@@ -6,10 +6,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ty_module_resolver::{KnownModule, file_to_module};
 use ty_python_core::{
     DeclarationsIterator, ScopedDefinitionId,
-    ast_ids::HasScopedUseId,
     definition::{Definition, DefinitionKind},
     place::ScopedPlaceId,
-    use_def_map,
+    semantic_index,
 };
 
 use crate::place::known_module_symbol;
@@ -201,14 +200,14 @@ impl<'db> FieldDecorators<'db> {
         }
 
         let module = parsed_module(db, definition.python_file(db)).load(db);
-        let use_def = use_def_map(db, definition.scope(db));
+        let index = semantic_index(db, definition.program_file(db));
+        let use_def = index.use_def_map(db, definition.file_scope(db));
         for decorator in &function.node(&module).decorator_list {
             if let Some(attr) = decorator.expression.as_attribute_expr()
                 && matches!(attr.attr.id.as_str(), "default" | "converter")
                 && let Some(name) = attr.value.as_name_expr()
-                && let Ok(binding) = use_def
-                    .bindings_at_use(name.scoped_use_id(db, definition.program_file(db)))
-                    .exactly_one()
+                && let Some(use_id) = index.try_expression_use_id(name.into())
+                && let Ok(binding) = use_def.bindings_at_use(use_id).exactly_one()
                 && let Some(field) = binding.binding.definition()
             {
                 let place = field.place(db);
