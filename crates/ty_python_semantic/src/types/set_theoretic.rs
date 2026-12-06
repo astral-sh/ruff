@@ -39,56 +39,6 @@ pub struct UnionType<'db> {
 // can avoid a quadratic number of pairwise comparisons.
 const WIDE_UNION: usize = 8;
 
-impl<'db> VarianceInferable<'db> for UnionType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        fn build_term<'db>(
-            db: &'db dyn Db,
-            elements: &[Type<'db>],
-            env: &ProgramEnvironment<'db>,
-            typevar: BoundTypeVarIdentity<'db>,
-        ) -> VarianceTerm<'db> {
-            VarianceTerm::union(
-                db,
-                typevar,
-                elements.iter().map(|ty| ty.variance_of(db, env, typevar)),
-            )
-        }
-
-        // Every variant of a recursive schema can contain the same union. Share
-        // the symbolic term so we visit its alternatives once per type parameter.
-        #[salsa::tracked(
-            returns(copy),
-            cycle_initial=|_, _, _, _, _, _| VarianceTerm::BIVARIANT,
-            heap_size=ruff_memory_usage::heap_size
-        )]
-        fn wide_union_variance_term<'db>(
-            db: &'db dyn Db,
-            union: UnionType<'db>,
-            program: Program<'db>,
-            typevar: BoundTypeVarIdentity<'db>,
-        ) -> VarianceTerm<'db> {
-            build_term(
-                db,
-                union.elements(db),
-                &ProgramEnvironment::from_program(program),
-                typevar,
-            )
-        }
-
-        let elements = self.elements(db);
-        if elements.len() >= WIDE_UNION {
-            wide_union_variance_term(db, self, env.program(db), typevar)
-        } else {
-            build_term(db, elements, env, typevar)
-        }
-    }
-}
-
 #[salsa::interned(heap_size=ruff_memory_usage::heap_size)]
 struct OrderedUnionInput<'db> {
     #[returns(copy)]
@@ -346,6 +296,29 @@ impl<'db> UnionType<'db> {
             builder.add_in_place(element);
         }
         builder.or_recursively_defined(recursively_defined).build()
+    }
+
+    /// Each variant of a recursive schema can refer to this union. Share its
+    /// symbolic variance term so those references only walk the members once.
+    #[salsa::tracked(
+        returns(copy),
+        cycle_initial=|_, _, _, _, _, _| VarianceTerm::BIVARIANT,
+        heap_size=ruff_memory_usage::heap_size
+    )]
+    pub(super) fn variance_term(
+        self,
+        db: &'db dyn Db,
+        program: Program<'db>,
+        typevar: BoundTypeVarIdentity<'db>,
+    ) -> VarianceTerm<'db> {
+        let env = ProgramEnvironment::from_program(program);
+        VarianceTerm::union(
+            db,
+            typevar,
+            self.elements(db)
+                .iter()
+                .map(|ty| ty.variance_of(db, &env, typevar)),
+        )
     }
 
     /// Returns `true` if the union contains exactly the provided type as a member.
