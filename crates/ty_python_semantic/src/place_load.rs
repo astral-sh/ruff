@@ -11,7 +11,7 @@
 
 use ruff_python_ast::{self as ast, name::Name};
 use smallvec::SmallVec;
-use ty_python_core::ast_ids::{PlaceUse, ScopedUseId};
+use ty_python_core::ast_ids::{HasScopedUseId, PlaceUse, ScopedUseId};
 use ty_python_core::definition::Definition;
 use ty_python_core::narrowing_constraints::ConstraintKey;
 use ty_python_core::place::{PlaceExpr, PlaceExprRef, ScopedPlaceId};
@@ -1240,10 +1240,17 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
 
         match self.mode {
             PlaceLoadMode::AtExpression(expr_ref) => {
-                let use_id = self
-                    .local_operand
-                    .map(|operand| operand.use_id)
-                    .or_else(|| self.index.try_expression_use_id(expr_ref))?;
+                if expr_ref
+                    .as_name_expr()
+                    .is_some_and(|name| name.is_invalid())
+                {
+                    return None;
+                }
+
+                let use_id = self.local_operand.map_or_else(
+                    || expr_ref.scoped_use_id(self.db, self.file),
+                    |operand| operand.use_id,
+                );
                 Some((
                     use_def.bindings_at_use(use_id),
                     Some((scope, ConstraintKey::UseId(use_id))),
@@ -1317,6 +1324,13 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
                             };
                         }
 
+                        if prefix_expr_ref
+                            .as_name_expr()
+                            .is_some_and(|name| name.is_invalid())
+                        {
+                            return None;
+                        }
+
                         if let ast::ExprRef::Named(named) = prefix_expr_ref {
                             return named
                                 .target
@@ -1324,9 +1338,9 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
                                 .then_some(PlaceExprPrefixLoad::DefinitelyBound);
                         }
 
-                        self.index
-                            .try_expression_use_id(prefix_expr_ref)
-                            .map(PlaceExprPrefixLoad::AtUse)
+                        Some(PlaceExprPrefixLoad::AtUse(
+                            prefix_expr_ref.scoped_use_id(self.db, self.file),
+                        ))
                     }
                 }),
         )

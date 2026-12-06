@@ -1244,7 +1244,7 @@ mod tests {
     use super::*;
 
     use crate::{
-        ast_ids::ScopedUseId,
+        ast_ids::{HasScopedUseId, ScopedUseId},
         db::tests::{TestDb, TestDbBuilder},
         definition::{
             DefinitionKind, DefinitionState, LambdaParameterDefinitionNodeKind,
@@ -1933,7 +1933,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             .elt
             .as_name_expr()
             .unwrap();
-        let element_use_id = index.try_expression_use_id(element.into()).unwrap();
+        let element_use_id = element.scoped_use_id(&db, program_file(&db, file));
 
         let binding = use_def.first_binding_at_use(element_use_id).unwrap();
         let DefinitionKind::Comprehension(comprehension) = binding.kind(&db) else {
@@ -2218,9 +2218,7 @@ class C[T]:
         let ast::Expr::Name(x_use_expr_name) = x_use_expr.as_ref() else {
             panic!("expected a Name");
         };
-        let x_use_id = semantic_index(&db, program_file(&db, file))
-            .try_expression_use_id(x_use_expr_name.into())
-            .unwrap();
+        let x_use_id = x_use_expr_name.scoped_use_id(&db, program_file(&db, file));
         let use_def = use_def_map(&db, scope);
         let binding = use_def.first_binding_at_use(x_use_id).unwrap();
         let DefinitionKind::Assignment(assignment) = binding.kind(&db) else {

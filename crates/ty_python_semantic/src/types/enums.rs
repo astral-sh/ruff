@@ -31,6 +31,7 @@ use crate::{
 use ty_module_resolver::KnownModule;
 use ty_python_core::{
     ExpressionNodeKey,
+    ast_ids::HasScopedUseId,
     definition::{BindingsOwner, Definition, DefinitionKind},
     place_table,
     scope::ScopeId,
@@ -1353,10 +1354,9 @@ fn enum_assignment<'db>(
 
     let scope = definition.scope(db);
     let local_name = |expr: &Expr| {
-        let name = expr.as_name_expr()?;
-        let use_id =
-            semantic_index(db, definition.program_file(db)).try_expression_use_id(name.into())?;
-        let bindings = use_def_map(db, scope).bindings_at_use(use_id);
+        let name = expr.as_name_expr().filter(|name| name.ctx.is_load())?;
+        let bindings = use_def_map(db, scope)
+            .bindings_at_use(name.scoped_use_id(db, definition.program_file(db)));
         place_from_bindings(db, &ProgramEnvironment::from_scope(scope), bindings)
             .place
             .is_definitely_bound()

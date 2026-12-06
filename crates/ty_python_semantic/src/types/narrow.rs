@@ -28,6 +28,7 @@ use crate::types::{
     singleton_pattern_type, starred_sequence_pattern_type, typed_dict_matches_class_pattern,
 };
 use crate::{Db, ProgramEnvironment};
+use ty_python_core::ast_ids::HasScopedUseId;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::expression::Expression;
 use ty_python_core::frozen::FrozenMap;
@@ -1905,11 +1906,7 @@ impl<'db, 'ast> NarrowingConstraintsBuilder<'db, 'ast> {
                 .is_some_and(Symbol::is_local);
 
         use_def
-            .bindings_at_use(
-                index
-                    .try_expression_use_id(name.into())
-                    .expect("narrowing alias predicates are registered only for recorded uses"),
-            )
+            .bindings_at_use(name.scoped_use_id(db, expression.program_file(db)))
             .all(|binding| {
                 let Some(definition) = binding.binding.definition() else {
                     return unbound_is_terminal
