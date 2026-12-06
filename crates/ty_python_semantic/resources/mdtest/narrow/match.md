@@ -3812,6 +3812,25 @@ def guard_with_changing_flag(value: int | str, again: bool) -> None:
                 flag = True
 ```
 
+The pattern `0` matches both `False` and `0`. The capture excludes both values but includes
+`"missing"`, which can reach it on the next iteration.
+
+```py
+from typing import Literal
+
+Key = Literal[False, 0, 1, 2, "a", "b", b"a", b"b"]
+
+def match_literal_in_loop(initial: Key) -> None:
+    value = initial
+    while True:
+        match value:
+            case 0:
+                value = "missing"
+            case other:
+                reveal_type(other)  # revealed: Literal[1, 2, "a", "b", "missing", b"a", b"b"]
+                return
+```
+
 ## Value patterns
 
 Value patterns are evaluated by equality, which is overridable. Apart from the optimistic treatment

@@ -1186,6 +1186,9 @@ impl<'db> UnionBuilder<'db> {
 
         for index in candidates.iter().copied().chain(checked..end) {
             match &self.elements[index] {
+                // Both literals survive even when their values compare equal (`False == 0`).
+                // Skipping the comparison here preserves the index of earlier union members.
+                UnionElement::Type(existing) if existing.is_bool_literal() => continue,
                 UnionElement::Type(existing) => {
                     let existing = *existing;
                     if self.cycle_recovery {

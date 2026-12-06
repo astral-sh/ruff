@@ -38,6 +38,7 @@ pub struct UnionType<'db> {
 // can avoid a quadratic number of pairwise comparisons.
 const WIDE_UNION: usize = 8;
 
+/// The cache key for union normalization. Order matters for both display and widening.
 #[salsa::interned(heap_size=ruff_memory_usage::heap_size)]
 struct OrderedUnionInput<'db> {
     #[returns(copy)]
@@ -100,6 +101,47 @@ impl<'db> OrderedUnionInput<'db> {
             .or_recursively_defined(self.recursively_defined(db))
             .build()
     }
+
+    fn from_slice(db: &'db dyn Db, program: Program<'db>, elements: &[Type<'db>]) -> Self {
+        Self::new(db, program, elements, true, RecursivelyDefined::No)
+    }
+
+    /// Narrowing a literal union often produces the same members with `Never` in
+    /// different positions. Give those inputs the same key.
+    fn from_wide_elements(
+        db: &'db dyn Db,
+        program: Program<'db>,
+        mut elements: Vec<Type<'db>>,
+    ) -> Self {
+        if elements
+            .iter()
+            .all(|ty| *ty == Type::Never || ty.is_builtin_literal_or_bool(db))
+        {
+            elements.retain(|ty| *ty != Type::Never);
+            if elements.len() >= WIDE_UNION {
+                // Use the same key as reading the union from a single binding. When the
+                // members are already in normalized order, the key and the result share
+                // their storage. Only the builder can decide whether to merge or widen them.
+                let element = match elements.iter().copied().all_equal_value() {
+                    Ok(single) => single,
+                    Err(_) => Type::Union(UnionType::new(
+                        db,
+                        elements.into_boxed_slice(),
+                        RecursivelyDefined::No,
+                    )),
+                };
+                return Self::from_slice(db, program, &[element]);
+            }
+        }
+
+        Self::new(
+            db,
+            program,
+            elements.into_boxed_slice(),
+            true,
+            RecursivelyDefined::No,
+        )
+    }
 }
 
 pub(crate) fn walk_union<'db, V: visitor::TypeVisitor<'db> + ?Sized>(
@@ -133,15 +175,9 @@ impl<'db> UnionType<'db> {
     {
         let mut iter_elements = elements.into_iter();
         if iter_elements.size_hint().0 >= WIDE_UNION {
-            let elements = iter_elements.map(Into::into).collect::<Box<[_]>>();
-            return OrderedUnionInput::new(
-                db,
-                env.program(db),
-                elements,
-                true,
-                RecursivelyDefined::No,
-            )
-            .normalize(db);
+            let elements = iter_elements.map(Into::into).collect();
+            return OrderedUnionInput::from_wide_elements(db, env.program(db), elements)
+                .normalize(db);
         }
 
         if let Some(first) = iter_elements.next() {
@@ -187,14 +223,7 @@ impl<'db> UnionType<'db> {
                 |ty| matches!(ty, Type::Union(union) if union.elements(db).len() >= WIDE_UNION),
             )
         {
-            return OrderedUnionInput::new(
-                db,
-                env.program(db),
-                types,
-                true,
-                RecursivelyDefined::No,
-            )
-            .normalize(db);
+            return OrderedUnionInput::from_slice(db, env.program(db), types).normalize(db);
         }
 
         let mut builder = UnionBuilder::new(db, env);
@@ -295,6 +324,38 @@ impl<'db> UnionType<'db> {
             builder.add_in_place(element);
         }
         builder.or_recursively_defined(recursively_defined).build()
+    }
+
+    /// Repeated matches can reuse an intersection before it distributes over a wide
+    /// literal union. Only cache it if the constraint removes a value. Otherwise a
+    /// tuple pattern can retain an intersection for every subject and alternative.
+    pub(super) fn should_cache_literal_intersection(
+        self,
+        db: &'db dyn Db,
+        constraint: Type<'db>,
+    ) -> bool {
+        let Type::Intersection(exclusions) = constraint else {
+            return false;
+        };
+        let elements = self.elements(db);
+        if elements.len() < WIDE_UNION
+            || !elements.iter().all(|ty| ty.is_builtin_literal_or_bool(db))
+        {
+            return false;
+        }
+
+        // Compare values independently of promotion and recursion flags. The equality
+        // constraint for `0` also excludes `False`, which can narrow a `bool` member.
+        let contains_value = |literal: LiteralValueType<'db>| {
+            elements.iter().any(|ty| {
+                ty.as_literal_value_kind() == Some(literal.kind())
+                    || (literal.is_bool() && ty.is_bool(db))
+            })
+        };
+        exclusions
+            .iter_negative(db)
+            .filter_map(Type::as_literal_value)
+            .any(contains_value)
     }
 
     /// Returns `true` if the union contains exactly the provided type as a member.
@@ -1773,5 +1834,65 @@ impl RecursivelyDefined {
             (RecursivelyDefined::Yes, _) | (_, RecursivelyDefined::Yes) => RecursivelyDefined::Yes,
             _ => RecursivelyDefined::No,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OrderedUnionInput, RecursivelyDefined, UnionBuilder, UnionType, WIDE_UNION};
+    use crate::db::tests::setup_db;
+    use crate::types::{KnownClass, LiteralValueType, Type};
+
+    #[test]
+    fn narrowing_and_reading_share_a_union_key() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let program = env.program(&db);
+        let mut inputs = vec![KnownClass::Bool.to_instance(&db, &env)];
+        inputs.extend((1..WIDE_UNION).map(|i| Type::string_literal(&db, i.to_string().as_str())));
+        inputs.push(Type::Never);
+
+        let key = OrderedUnionInput::from_wide_elements(&db, program, inputs.clone());
+        inputs.rotate_right(1);
+        assert!(key == OrderedUnionInput::from_wide_elements(&db, program, inputs));
+
+        let result = key.normalize(&db);
+        assert!(key == OrderedUnionInput::from_slice(&db, program, &[result]));
+    }
+
+    #[test]
+    fn compact_repeated_bool_inputs() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let bool_ty = KnownClass::Bool.to_instance(&db, &env);
+        let key =
+            OrderedUnionInput::from_wide_elements(&db, env.program(&db), vec![bool_ty; WIDE_UNION]);
+        assert_eq!(key.elements(&db), &[bool_ty]);
+    }
+
+    #[test]
+    fn wide_literal_inputs_still_normalize() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let recursive =
+            LiteralValueType::promotable(2_i64).with_recursively_defined(RecursivelyDefined::Yes);
+        let inputs = [
+            Type::int_literal(1),
+            Type::string_literal(&db, "a"),
+            Type::Never,
+            Type::from(recursive),
+            Type::bool_literal(false),
+            Type::from(LiteralValueType::unpromotable(1_i64)),
+            Type::string_literal(&db, "b"),
+            Type::bool_literal(true),
+            Type::int_literal(3),
+        ];
+        // The cache must preserve grouping, boolean folding, and the promotion and
+        // recursion flags of the ordinary union builder.
+        let expected = inputs
+            .into_iter()
+            .fold(UnionBuilder::new(&db, &env), UnionBuilder::add)
+            .build();
+        assert_eq!(UnionType::from_elements(&db, &env, inputs), expected);
     }
 }

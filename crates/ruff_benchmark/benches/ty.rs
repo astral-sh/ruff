@@ -1008,6 +1008,81 @@ fn benchmark_string_literal_union_comparison(criterion: &mut Criterion) {
     }
 }
 
+/// Each failed comparison removes a member of the annotated literal union.
+fn benchmark_narrow_literal_union(criterion: &mut Criterion) {
+    let members = (0..=512).map(|i| format!("'key{i}'")).join(", ");
+    let condition = (0..512).map(|i| format!("key == 'key{i}'")).join(" or ");
+    let code = format!(
+        "from typing import Literal
+
+def lookup(key: Literal[{members}]) -> str | None:
+    if {condition}:
+        return key
+    return None
+"
+    );
+    benchmark_micro_case(criterion, "ty_micro[narrow_literal_union_512]", &code);
+}
+
+/// Each function repeats the same narrowing. When zero fails to match, `True`
+/// remains alongside the strings. The fallback expression excludes `None`.
+fn benchmark_repeated_literal_narrowing(criterion: &mut Criterion) {
+    let members = (0..256).map(|i| format!("'key{i}'")).join(", ");
+    let mut matches = format!("from typing import Literal\n\nKey = Literal[{members}]\n");
+    let mut defaults = matches.clone();
+    for i in 0..128 {
+        writeln!(
+            matches,
+            "
+def lookup_{i}(key: bool | Key):
+    match key:
+        case 0 | 'key0':
+            return False
+        case other:
+            return other"
+        )
+        .unwrap();
+        writeln!(
+            defaults,
+            "
+def lookup_{i}(key: Key | None):
+    return key or 'key0'"
+        )
+        .unwrap();
+    }
+    benchmark_micro_case(criterion, "ty_micro[narrow_mixed_literal_union]", &matches);
+    benchmark_micro_case(criterion, "ty_micro[optional_literal_fallback]", &defaults);
+}
+
+/// Iterating the tuple builds a union. If adding the literals discards the method
+/// index, each copy of the last method requires scanning all the preceding methods.
+fn benchmark_bound_method_union_with_literals(criterion: &mut Criterion) {
+    const NUM_METHODS: usize = 64;
+
+    let mut code = String::from("class Handler:\n");
+    for i in 0..NUM_METHODS {
+        writeln!(code, "    def method_{i}(self) -> None: ...").unwrap();
+    }
+    let methods = (0..NUM_METHODS)
+        .map(|i| format!("handler.method_{i}"))
+        .join(", ");
+    writeln!(
+        code,
+        "
+def visit(handler: Handler):
+    methods = ({methods})
+    repeated = (methods[-1],)"
+    )
+    .unwrap();
+    code.push_str(&"    repeated = (*repeated, *repeated)\n".repeat(13));
+    code.push_str("    for item in (*methods, False, 1, *repeated):\n        pass\n");
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[bound_method_union_with_literals]",
+        &code,
+    );
+}
+
 /// Micro-benchmark that tests our performance when slicing and unpacking
 /// a very large tuple that has many varied literal strings inside it.
 ///
@@ -3071,6 +3146,37 @@ fn benchmark_literal_or_pattern_reachability(criterion: &mut Criterion) {
     );
 }
 
+/// Each literal alternative misses every fixed tag but can match the final
+/// `tuple[str, None]`. Caching each failed comparison retains a quadratic
+/// number of pairs as the row count and the pattern grow together.
+fn benchmark_tuple_literal_pattern_fallthrough(criterion: &mut Criterion) {
+    for size in [32, 64] {
+        let rows = (0..size)
+            .map(|i| format!("tuple[Literal[Common, 'tag{i}'], Literal[{i}]]"))
+            .join(", ");
+        let alternatives = (0..size).map(|i| format!("'other{i}'")).join(" | ");
+        let code = format!(
+            "from typing import Literal, Union
+
+Common = Literal['a', 'b', 'c', 'd', 'e', 'f', 'g']
+Row = Union[{rows}, tuple[str, None]]
+
+def lookup(row: Row):
+    match row:
+        case [{alternatives}, _]:
+            return None
+        case rest:
+            return rest
+"
+        );
+        benchmark_micro_case(
+            criterion,
+            &format!("ty_micro[tuple_literal_pattern_fallthrough_{size}]"),
+            &code,
+        );
+    }
+}
+
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/4893>.
 ///
 /// Checking for an implicit return requires proving that the two OR patterns cover every member.
@@ -3707,6 +3813,9 @@ criterion_group!(
     benchmark_string_literal_concatenation,
     benchmark_integer_literal_arithmetic,
     benchmark_string_literal_union_comparison,
+    benchmark_narrow_literal_union,
+    benchmark_repeated_literal_narrowing,
+    benchmark_bound_method_union_with_literals,
     benchmark_many_enum_members_2,
     benchmark_many_protocol_members_mismatch,
     benchmark_typed_dict_copy_with_overrides,
@@ -3759,6 +3868,7 @@ criterion_group!(
     benchmark_gradual_intersection_union_equality,
     benchmark_gradual_intersection_negation,
     benchmark_literal_or_pattern_reachability,
+    benchmark_tuple_literal_pattern_fallthrough,
     benchmark_enum_or_pattern_exhaustiveness,
     benchmark_tuple_class_pattern_captures,
     benchmark_nested_class_pattern_capture,
