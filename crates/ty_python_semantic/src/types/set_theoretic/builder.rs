@@ -2102,6 +2102,58 @@ pub(crate) struct IntersectionBuilder<'db> {
 }
 
 impl<'db> IntersectionBuilder<'db> {
+    /// Intersect two types without memoizing the pair.
+    pub(crate) fn intersect(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        left: Type<'db>,
+        right: Type<'db>,
+    ) -> Type<'db> {
+        let resolved = left.resolve_type_alias(db);
+        if let Type::Union(union) = resolved
+            && let Type::Intersection(exclusions) = right
+            && exclusions.positive(db).is_empty()
+            && let Some(result) = Self::subtract_literals(db, env, union, exclusions)
+        {
+            return result;
+        }
+
+        let mut builder = Self::new(db, env);
+        let ControlFlow::Continue(()) =
+            builder.add_resolved_positive::<UnboundedIntersection>(left, resolved, &mut vec![]);
+        builder.add_positive(right).build()
+    }
+
+    /// Distribute literal exclusions over a union of built-in literals without allocating
+    /// an intersection builder for every member. A literal either survives intact or becomes
+    /// `Never`. Only `bool` can narrow to a different value, so simplify it with the builder.
+    fn subtract_literals(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        union: UnionType<'db>,
+        exclusions: IntersectionType<'db>,
+    ) -> Option<Type<'db>> {
+        let members = union.elements(db);
+        if !members.iter().all(|ty| ty.is_builtin_literal_or_bool(db)) {
+            return None;
+        }
+
+        let excluded = exclusions.negative(db).builtin_literal_membership()?;
+
+        // Structural substitutions can leave duplicate members. Like `extend_distributed`,
+        // deduplicate before narrowing so a duplicate cannot trigger literal widening.
+        let members: FxOrderSet<_> = members.iter().copied().collect();
+        let remaining = members.into_iter().map(|ty| match ty {
+            Type::LiteralValue(literal) if excluded(literal) => Type::Never,
+            Type::LiteralValue(_) => ty,
+            _ => Self::new(db, env)
+                .add_positive(ty)
+                .add_positive(Type::Intersection(exclusions))
+                .build(),
+        });
+        Some(UnionType::from_elements(db, env, remaining))
+    }
+
     pub(crate) fn new(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
         Self {
             db,
@@ -2260,25 +2312,36 @@ impl<'db> IntersectionBuilder<'db> {
         ty: Type<'db>,
         seen_aliases: &mut Vec<Type<'db>>,
     ) -> ControlFlow<L::Break> {
-        let db = self.db;
-        let original = ty;
-        let ty = match ty {
-            Type::TypeAlias(_) | Type::Recursive(_) => {
-                if seen_aliases.contains(&ty) {
-                    // Recursive alias, add it without expanding to avoid infinite recursion.
-                    for inner in &mut self.intersections {
-                        inner.positive.insert(ty);
-                    }
-                    return ControlFlow::Continue(());
+        let resolved = if ty.is_alias_like() {
+            if seen_aliases.contains(&ty) {
+                // Recursive alias, add it without expanding to avoid infinite recursion.
+                for inner in &mut self.intersections {
+                    inner.positive.insert(ty);
                 }
-                seen_aliases.push(ty);
-                ty.resolve_type_alias(db)
+                return ControlFlow::Continue(());
             }
-            _ => ty,
+            ty.resolve_type_alias(self.db)
+        } else {
+            ty
         };
-        match ty {
+        self.add_resolved_positive::<L>(ty, resolved, seen_aliases)
+    }
+
+    /// Add a positive operand after resolving its outer alias chain. Keep the original
+    /// alias for recursive references encountered while distributing the resolved type.
+    fn add_resolved_positive<L: IntersectionLimits>(
+        &mut self,
+        original: Type<'db>,
+        resolved: Type<'db>,
+        seen_aliases: &mut Vec<Type<'db>>,
+    ) -> ControlFlow<L::Break> {
+        let db = self.db;
+        if original.is_alias_like() {
+            seen_aliases.push(original);
+        }
+        match resolved {
             Type::TypeAlias(_) | Type::Recursive(_) => {
-                self.add_positive_impl::<L>(ty, seen_aliases)?;
+                self.add_positive_impl::<L>(resolved, seen_aliases)?;
             }
             Type::Union(union) => {
                 // Distribute ourself over this union: for each union element, clone ourself and
@@ -2334,7 +2397,7 @@ impl<'db> IntersectionBuilder<'db> {
                     if self.preserve_positive_aliases && matches!(original, Type::TypeAlias(_)) {
                         original
                     } else {
-                        ty
+                        resolved
                     };
                 for inner in &mut self.intersections {
                     inner.add_positive(db, &self.env, element);
@@ -2926,7 +2989,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
             let Type::LiteralValue(literal) = ty else {
                 return false;
             };
-            literal.has_same_flags(*first)
+            literal.flags() == first.flags()
                 && match enum_class {
                     Some(class) => literal
                         .as_enum()
