@@ -2536,8 +2536,9 @@ fn add_keyword_completions<'db>(
 ///
 /// A member of an enum defined at the top level of another module is referred to the way an
 /// existing import allows (`colors.Color.RED` after `import colors`), or, when `auto_import` is
-/// enabled, imported along with the completion, like other unimported symbols. Members of enums
-/// nested in another class are inserted as their label, which may not resolve.
+/// enabled, imported along with the completion, like other unimported symbols. The completion is
+/// labeled with that text, so that typing an alias or module name (`C`, `colors`) matches it.
+/// Members of enums nested in another class are inserted as their label, which may not resolve.
 fn add_match_case_completions<'db>(
     model: &SemanticModel<'db>,
     parsed: &ParsedModuleRef,
@@ -2553,15 +2554,8 @@ fn add_match_case_completions<'db>(
 
     for (position, value) in values.into_iter().enumerate() {
         let kind = is_keyword(&value.label).then_some(CompletionKind::Keyword);
-
-        let mut builder = CompletionBuilder::new(value.label)
-            .ty(value.ty)
-            .kind(kind)
-            .context_specific(true)
-            .match_case_rank(MatchCaseRank {
-                already_matched: value.already_matched,
-                position,
-            });
+        let mut name = value.label;
+        let mut import = None;
 
         if let Some(MatchCaseValueKind::EnumMember { class, member }) = value.kind
             && let Ok(Some((module, Some(class_name)))) = importable_definition(db, file, class)
@@ -2577,11 +2571,21 @@ fn add_match_case_completions<'db>(
                 members,
             );
             if auto_import || action.import().is_none() {
-                builder = builder
-                    .insert(format!("{}.{member}", action.symbol_text()))
-                    .module_name(module_name)
-                    .import(action.import().cloned());
+                name = format!("{}.{member}", action.symbol_text());
+                import = Some((module_name, action.import().cloned()));
             }
+        }
+
+        let mut builder = CompletionBuilder::new(name)
+            .ty(value.ty)
+            .kind(kind)
+            .context_specific(true)
+            .match_case_rank(MatchCaseRank {
+                already_matched: value.already_matched,
+                position,
+            });
+        if let Some((module_name, edit)) = import {
+            builder = builder.module_name(module_name).import(edit);
         }
 
         completions.add(builder);
@@ -10466,6 +10470,8 @@ def f(value: A | B):
         );
     }
 
+    /// The subject's type comes from a function in another module, so `main.py` never names the
+    /// enum class. Completing a member imports the class along with it.
     #[test]
     fn match_case_enum_member_from_unimported_module() {
         let builder = CursorTest::builder()
@@ -10510,6 +10516,47 @@ match get_color():
         );
     }
 
+    /// An import inside `if TYPE_CHECKING:` doesn't bind `Color` at runtime, so `case Color.RED`
+    /// needs another import. The importer only reuses top-level imports, so it adds
+    /// `from colors import Color` at the top of the file.
+    #[test]
+    fn match_case_enum_member_imported_only_for_type_checking() {
+        let builder = CursorTest::builder()
+            .source(
+                "colors.py",
+                "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+",
+            )
+            .source(
+                "main.py",
+                "\
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from colors import Color
+
+def f(color: \"Color\"):
+    match color:
+        case <CURSOR>
+",
+            )
+            .completion_test_builder()
+            .filter(|completion| {
+                completion.name.ends_with(".RED") || completion.name.ends_with(".GREEN")
+            });
+
+        assert_snapshot!(builder.imports().build().snapshot(), @"
+        Color.RED :: from colors import Color
+
+        Color.GREEN :: from colors import Color
+        ");
+    }
+
     #[test]
     fn match_case_enum_member_from_unimported_module_with_name_conflict() {
         let builder = CursorTest::builder()
@@ -10543,7 +10590,9 @@ match get_color():
 ",
             )
             .completion_test_builder()
-            .filter(|completion| completion.name.starts_with("Color."));
+            .filter(|completion| {
+                completion.name.ends_with(".RED") || completion.name.ends_with(".GREEN")
+            });
 
         assert_snapshot!(builder.imports().build().snapshot(), @"
         colors.Color.RED :: import colors
@@ -10672,16 +10721,10 @@ def f(color: C):
         );
     }
 
-    /// While the user is partway through typing `C.GREEN`, the bare `C` in the current case is a
-    /// capture pattern, which makes `C` a local variable throughout `f`. That local hides the
-    /// imported `C`, so the earlier `case C.RED` no longer resolves to `Color.RED`. As a result,
-    /// `Color.RED` isn't recognized as already matched and keeps its declaration-order rank
-    /// instead of moving after `Color.GREEN`.
-    ///
-    /// TODO: Resolve earlier patterns through the binding that the capture hides, so that
-    /// `Color.GREEN` ranks first here, as it does when the class isn't aliased.
+    /// Completions are labeled with the text they insert, so typing the start of an alias
+    /// matches them.
     #[test]
-    fn match_case_capture_hides_alias_in_earlier_cases() {
+    fn match_case_enum_member_through_import_alias_partially_typed() {
         let builder = CursorTest::builder()
             .source(
                 "colors.py",
@@ -10696,17 +10739,82 @@ class Color(Enum):
             .source(
                 "main.py",
                 "\
-from colors import Color as C
+from colors import Color as Hue
 
-def f(color: C):
+def f(color: Hue):
     match color:
-        case C.RED: ...
-        case C<CURSOR>
+        case H<CURSOR>
 ",
             )
             .completion_test_builder()
-            .skip_auto_import()
-            .filter(|completion| completion.name.starts_with("Color."));
+            .filter(|completion| completion.name.starts_with("Hue."));
+
+        assert_snapshot!(builder.imports().build().snapshot(), @"
+        Hue.RED :: <no import edit>
+        Hue.GREEN :: <no import edit>
+        ");
+    }
+
+    /// Completions are labeled with the text they insert, so typing the start of a module name
+    /// matches them.
+    #[test]
+    fn match_case_enum_member_through_module_import_partially_typed() {
+        let builder = CursorTest::builder()
+            .source(
+                "colors.py",
+                "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+",
+            )
+            .source(
+                "main.py",
+                "\
+import colors
+
+def f(color: colors.Color):
+    match color:
+        case col<CURSOR>
+",
+            )
+            .completion_test_builder()
+            .filter(|completion| completion.name.starts_with("colors."));
+
+        assert_snapshot!(builder.imports().build().snapshot(), @"
+        colors.Color.RED :: <no import edit>
+        colors.Color.GREEN :: <no import edit>
+        ");
+    }
+
+    /// While the user is typing `Color.GREEN`, a bare `Color` in the current case is a capture
+    /// pattern. It binds `Color`, which makes `Color` a local variable throughout `f`, so the
+    /// earlier `case Color.RED` no longer refers to the enum class. As a result, `Color.RED` isn't
+    /// recognized as already matched and keeps its declaration-order rank instead of moving after
+    /// `Color.GREEN`. This happens only when the typed name exactly matches a name the function
+    /// uses: `case Colo<CURSOR>` or `case Color.<CURSOR>` rank as expected.
+    ///
+    /// TODO: Don't let an incomplete `case` clause bind names, so that `Color.GREEN` ranks first.
+    #[test]
+    fn match_case_capture_shadows_name_in_earlier_cases() {
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+
+def f(color: Color):
+    match color:
+        case Color.RED: ...
+        case Color<CURSOR>
+",
+        )
+        .skip_auto_import()
+        .filter(|completion| completion.name.starts_with("Color."));
         let test = builder.build();
         let names: Vec<_> = test
             .completions()
@@ -10714,6 +10822,33 @@ def f(color: C):
             .map(|completion| completion.name.as_str())
             .collect();
         assert_eq!(names, ["Color.RED", "Color.GREEN"]);
+    }
+
+    /// Like [`match_case_capture_shadows_name_in_earlier_cases`], the bare `Color` being typed
+    /// makes `Color` a local variable throughout `f`. Here the subject `Color(raw)` uses it, so
+    /// the subject's type is unknown and no values are offered.
+    ///
+    /// TODO: Don't let an incomplete `case` clause bind names, so that `Color.GREEN` and
+    /// `Color.RED` are offered.
+    #[test]
+    fn match_case_capture_shadows_name_used_by_subject() {
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+
+def f(raw: int):
+    match Color(raw):
+        case Color<CURSOR>
+",
+        )
+        .skip_auto_import()
+        .filter(|completion| completion.name.starts_with("Color."));
+        let test = builder.build();
+        assert!(test.completions().is_empty());
     }
 
     /// Members of an enum nested in another class are inserted as their label, which doesn't
