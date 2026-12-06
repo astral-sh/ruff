@@ -21,3 +21,9 @@ Calling a non-callable object will raise a `TypeError` at runtime.
 ## Rule history
 
 - v0.0.102: Renamed from `call-non-callable`, which remains as a deprecated alias for this rule.
+
+## Fix safety
+
+If the code calls `NotImplemented`, this rule's fix replaces it with `NotImplementedError`. The fix
+is always marked as unsafe because it changes what happens at runtime: calling `NotImplemented`
+raises a `TypeError`, while the fixed code creates a `NotImplementedError`.
