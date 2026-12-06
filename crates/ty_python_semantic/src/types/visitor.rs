@@ -18,13 +18,14 @@ use crate::types::{
     class::walk_generic_alias,
     cyclic::{ActiveRecursionDetector, TypeIdentity},
     function::{FunctionType, walk_function_type},
-    generics::{GenericContext, walk_specialization_types},
+    generics::walk_specialization_types,
     instance::{walk_nominal_instance_type, walk_protocol_instance_type},
     known_instance::walk_known_instance_type,
     method::{walk_bound_method_type, walk_method_wrapper_type},
     newtype::{NewType, walk_newtype_base, walk_newtype_instance_type},
     protocol_class::walk_protocol_instance_interface,
     set_theoretic::{walk_intersection_type, walk_union},
+    signatures::Parameter,
     subclass_of::walk_subclass_of_type,
     type_alias::{walk_type_alias_arguments, walk_type_alias_type},
     type_form::walk_typeform_type,
@@ -50,6 +51,11 @@ pub(crate) trait TypeVisitor<'db> {
     fn notify_skipped_lazy_type_attributes(&self) {}
 
     fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>);
+
+    /// Most type operations inspect a parameter's annotation and can skip its default value.
+    fn visit_parameter(&self, db: &'db dyn Db, parameter: &Parameter<'db>) {
+        self.visit_type(db, parameter.annotated_type());
+    }
 
     fn visit_union_type(&self, db: &'db dyn Db, union: UnionType<'db>) {
         walk_union(db, union, self);
@@ -365,6 +371,16 @@ pub(crate) fn walk_type_with_recursion_guard<'db>(
     visitor: &impl TypeVisitor<'db>,
     recursion_guard: &TypeCollector<'db>,
 ) {
+    // An ordinary nominal instance visits only its class. Class literals have no children,
+    // and generic aliases have their own recursion guard. Exact tuples visit their elements
+    // directly, so they still need the guard on the instance.
+    if let Type::NominalInstance(instance) = ty
+        && !instance.is_exact_tuple()
+    {
+        visitor.visit_nominal_instance_type(db, instance);
+        return;
+    }
+
     match TypeKind::from(ty) {
         TypeKind::Atomic => {}
         TypeKind::NonAtomic(non_atomic_type) => {
@@ -623,7 +639,7 @@ pub(super) fn dynamic_content_impl<'db>(
             let protocol_ty = Type::ProtocolInstance(protocol);
             let Some((origin, specialization)) = protocol
                 .class_origin(db)
-                .and_then(|class| class.static_class_literal(db))
+                .and_then(|class| class.static_class_literal_and_specialization(db))
             else {
                 // The synthesized interface is immutable. A changed member produces a different
                 // protocol type; lazy types inside its members are still inspected here.
@@ -652,7 +668,7 @@ pub(super) fn dynamic_content_impl<'db>(
         }
 
         fn visit_typed_dict_type(&self, db: &'db dyn Db, typed_dict: TypedDictType<'db>) {
-            let Some((origin, _)) = typed_dict
+            let Some(origin) = typed_dict
                 .defining_class()
                 .and_then(|class| class.static_class_literal(db))
             else {
@@ -684,21 +700,21 @@ pub(super) fn dynamic_content_impl<'db>(
     visitor.content.get()
 }
 
-/// Whether a type may depend on variables from a generic context, including in lazy attributes.
+/// Whether a type may depend on any matching type variables, including in lazy attributes.
 ///
 /// Recursive definitions can keep changing their specialization without introducing any of the
 /// variables we are looking for. After visiting a definition's body, inspect the arguments of a
 /// recursive reference instead of expanding the body again. This can overestimate dependencies
 /// carried in unused recursive arguments, but a recursion cutoff alone is not a dependency.
-pub(super) fn may_contain_typevar_from<'db>(
+pub(super) fn may_contain_typevar_matching<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
-    generic_context: GenericContext<'db>,
+    matches: impl Fn(BoundTypeVarInstance<'db>) -> bool,
 ) -> bool {
     struct TypeVarOccurrenceVisitor<'a, 'db> {
         env: &'a ProgramEnvironment<'db>,
-        generic_context: GenericContext<'db>,
+        matches: &'a dyn Fn(BoundTypeVarInstance<'db>) -> bool,
         visited_types: TypeCollector<'db>,
         active_types: ActiveRecursionDetector<TypeIdentity<'db>>,
         active_protocols: ActiveRecursionDetector<Definition<'db>>,
@@ -742,8 +758,7 @@ pub(super) fn may_contain_typevar_from<'db>(
                 return;
             }
 
-            if matches!(ty, Type::TypeVar(typevar) if self.generic_context.contains(db, typevar.identity(db)))
-            {
+            if ty.as_typevar().is_some_and(self.matches) {
                 self.found.set(true);
                 return;
             }
@@ -800,9 +815,9 @@ pub(super) fn may_contain_typevar_from<'db>(
                 || {
                     // The body has already exposed any captured variables. Only argument
                     // substitution can introduce further dependencies on this recursive edge.
-                    if let Some((_, Some(specialization))) = protocol
+                    if let Some(specialization) = protocol
                         .class_origin(db)
-                        .and_then(|class| class.static_class_literal(db))
+                        .and_then(|class| class.specialization(db))
                     {
                         walk_specialization_types(db, specialization, self);
                     }
@@ -848,7 +863,7 @@ pub(super) fn may_contain_typevar_from<'db>(
 
     let visitor = TypeVarOccurrenceVisitor {
         env,
-        generic_context,
+        matches: &matches,
         visited_types: TypeCollector::default(),
         active_types: ActiveRecursionDetector::default(),
         active_protocols: ActiveRecursionDetector::default(),
@@ -926,7 +941,7 @@ pub(super) fn contains_growing_type<'db>(
             let protocol_ty = Type::ProtocolInstance(protocol);
             let Some((origin, specialization)) = protocol
                 .class_origin(db)
-                .and_then(|class| class.static_class_literal(db))
+                .and_then(|class| class.static_class_literal_and_specialization(db))
             else {
                 walk_protocol_instance_interface(db, protocol.interface(db), protocol_ty, self);
                 return;
@@ -1038,15 +1053,6 @@ where
                     }
                     return;
                 }
-            }
-            // An ordinary nominal instance visits only its class. Class literals have no
-            // children, and generic aliases have their own recursion guard. An exact tuple
-            // visits its elements directly, so it still needs the guard on the instance.
-            if let Type::NominalInstance(instance) = ty
-                && !instance.is_exact_tuple()
-            {
-                walk_nominal_instance_type(db, instance, self);
-                return;
             }
             walk_type_with_recursion_guard(db, ty, self, &self.recursion_guard);
         }

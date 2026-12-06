@@ -50,6 +50,21 @@ def _(buf: bytes):
     reveal_type(unpack("3D", buf))  # revealed: tuple[complex*, complex*, complex*]
 ```
 
+## Unpacking with an offset
+
+The offset controls where `unpack_from` starts reading. The format determines the tuple's element
+types.
+
+```py
+from struct import unpack_from
+
+def _(buf: bytes, offset: int, fmt: str):
+    reveal_type(unpack_from("<QQ", buf, 0))  # revealed: tuple[int, int]
+    reveal_type(unpack_from("<I?", buf))  # revealed: tuple[int, bool]
+    reveal_type(unpack_from("<I?", buffer=buf, offset=offset))  # revealed: tuple[int, bool]
+    reveal_type(unpack_from(fmt, buf))  # revealed: tuple[Any, ...]
+```
+
 ## Escape Large Repetition Counts
 
 ```py

@@ -701,6 +701,45 @@ def _(
     Target(maybe, b=2)
 ```
 
+When copying a `TypedDict`, we still check keyword overrides for invalid values and duplicate
+arguments.
+
+```py
+def _(target: Target):
+    reveal_type(Target(target, b=2))  # revealed: Target
+    Target(target, b="wrong")  # error: [invalid-argument-type]
+    Target(target, **{"b": 1}, b=2)  # error: [parameter-already-assigned]
+```
+
+The positional argument still gets the declared types of fields that the keywords leave intact. Here
+the constructor supplies the lambda's parameter type and replaces the original `count`.
+
+```py
+from typing import Callable
+
+class Factory(TypedDict):
+    make: Callable[[int], str]
+    count: int
+
+def _(factory: Factory, cond: bool):
+    Factory(
+        factory if cond else {"make": lambda n: str(reveal_type(n)), "count": "ignored"},  # revealed: int
+        count=1,
+    )
+```
+
+An unannotated dictionary keeps its inferred type. The diagnostic shows the keys left after the
+overrides.
+
+```py
+def _():
+    mapping = {}
+    mapping["a"] = 1
+    # error: [invalid-argument-type] "Argument of type `dict[str, int]` is not assignable to `<TypedDict with items 'a'>`"
+    Target(mapping, b=2)
+    reveal_type(mapping)  # revealed: dict[str, int]
+```
+
 Mixed constructors should stay lenient for non-`TypedDict` positional mappings once the keyword
 arguments cover the full schema:
 
@@ -1185,6 +1224,33 @@ x1: IntCallback | StrCallback = {"f": lambda value: reveal_type(value)}
 reveal_type(x1)  # revealed: IntCallback | StrCallback
 ```
 
+## Matching the final value of a tag
+
+When a literal assigns the same key twice, its last value determines which `TypedDict` matches.
+
+```py
+from typing import Literal, TypedDict
+
+class Start(TypedDict):
+    event: Literal["start"]
+
+class Stop(TypedDict):
+    event: Literal["stop"]
+
+event: Start | Stop = {"event": "start", "event": "stop"}
+reveal_type(event)  # revealed: Stop
+```
+
+An unpack or computed key can also replace an earlier tag.
+
+```py
+def _(stop: Stop, key: Literal["event"]):
+    unpacked: Start | Stop = {"event": "start", **stop}
+    reveal_type(unpacked)  # revealed: Stop
+    computed: Start | Stop = {"event": "start", key: "stop"}
+    reveal_type(computed)  # revealed: Stop
+```
+
 ## Union of `TypedDict` behind a type alias
 
 ```toml
@@ -1221,6 +1287,35 @@ reveal_type(union_alias_in_union)  # revealed: Person
 
 alias_type_in_union: PersonOrIdAliasType | str = {"name": "Alice", "age": 30}
 reveal_type(alias_type_in_union)  # revealed: Person
+```
+
+A mapping can accept a literal even when it precedes an aliased `TypedDict`. If the mapping rejects
+the literal, the single `TypedDict` still reports errors for its fields.
+
+```py
+from collections.abc import Mapping
+
+type Names = Mapping[str, str]
+
+fallback_first: Names | PersonOrId = {"nickname": "Ali"}  # ok
+
+# error: [unknown-typed-dict-constructor-key]
+bad_fallback: Names | PersonOrId = {"name": "Alice", "age": 30, "nickname": "Ali"}
+```
+
+With multiple `TypedDict`s, a matching field takes precedence over a compatible mapping. Errors in
+the chosen field's value are reported once.
+
+```py
+class Label(TypedDict):
+    label: str
+
+def make_label(name: str) -> str:
+    return name
+
+# error: [too-many-positional-arguments]
+label: Names | PersonOrId | Label = {"label": make_label("name", "extra")}
+reveal_type(label)  # revealed: Label
 ```
 
 A dictionary constructed with keyword arguments uses the same aliased `TypedDict` context:
@@ -2430,6 +2525,29 @@ static_assert(is_assignable_to(Person1, Person2))
 static_assert(is_equivalent_to(Person1, Person2))
 ```
 
+`Tree` lacks the `name` field required by both `Other` and `NamedNode`. When checking the child
+field of `NamedNode`, ty reuses the failure against `Other` and provisionally accepts `Tree` as a
+`NamedNode` to break the cycle. Caching that union result would incorrectly make `Tree` assignable
+to `Parent`.
+
+```py
+from typing_extensions import ReadOnly
+
+class Tree(TypedDict):
+    child: "Tree | None"
+
+class Other(TypedDict):
+    name: int
+
+class Parent(TypedDict):
+    child: ReadOnly["Other | NamedNode | None"]
+
+class NamedNode(Parent):
+    name: str
+
+static_assert(not is_assignable_to(Tree, Other | NamedNode | Parent))
+```
+
 ## Recursively-specialized generic `TypedDict`s
 
 ```toml
@@ -3137,6 +3255,83 @@ def _(payload: Payload | Payload2) -> None:
     takes_resolved(payload.get("resolved", {}))
 ```
 
+Keys with identical declared types retain their common value type when the key is a union of
+literals. Required and non-required fields remain separate because only non-required fields can
+return the default:
+
+```py
+from typing import Literal, NotRequired, TypedDict
+
+class Counts(TypedDict):
+    first: int
+    second: int
+    optional_first: NotRequired[int]
+    optional_second: NotRequired[int]
+
+def equivalent_keys(
+    data: Counts,
+    required: Literal["first", "second"],
+    optional: Literal["optional_first", "optional_second"],
+    default: bytes,
+) -> None:
+    reveal_type(data.get(required))  # revealed: int
+    reveal_type(data.get(required, default))  # revealed: int
+    reveal_type(data.get(optional))  # revealed: int | None
+    reveal_type(data.get(optional, default))  # revealed: int | bytes
+    reveal_type(data.get("optional_second", default))  # revealed: int | bytes
+```
+
+The field type also provides context for an empty dictionary default with a union of optional keys:
+
+```py
+class ResolvedPayload(TypedDict, total=False):
+    first: ResolvedData
+    second: ResolvedData
+
+def _(data: ResolvedPayload, key: Literal["first", "second"]):
+    reveal_type(data.get(key, {}))  # revealed: ResolvedData
+```
+
+Grouping currently uses type identity. Reordered unions get separate overloads, as do a PEP 695 type
+alias and its target. TODO: Group keys with equivalent declared types.
+
+```py
+class ReorderedFields(TypedDict):
+    first: int | str
+    second: str | int
+
+def _(data: ReorderedFields, key: Literal["first", "second"]):
+    reveal_type(data.get(key))  # revealed: Unknown | None
+```
+
+Nested calls can infer different defaults even when the overloads for different keys share a
+synthetic type variable.
+
+```py
+from typing import TypedDict
+from typing_extensions import assert_type
+
+class Record(TypedDict, total=False):
+    name: str
+    count: int
+
+def _(record: Record, backup: bytes) -> None:
+    assert_type(record.get("count", record.get("name", backup)), int | str | bytes)
+```
+
+The overload for a later key can give the default a different type context.
+
+```py
+from typing_extensions import NotRequired, TypeForm, TypedDict
+
+class Fields(TypedDict):
+    text: str
+    form: NotRequired[TypeForm[int]]
+
+def _(data: Fields):
+    value: TypeForm[int] = data.get("form", 1)  # error: [invalid-type-form]
+```
+
 With a gradual default, the specialized known-key overload and generic default overload both match,
 so we currently fall back to `Unknown`:
 
@@ -3166,9 +3361,20 @@ def _(u: HasX | NoX) -> None:
     # Key "x" is missing from `NoX`, so specialization does not apply.
     reveal_type(u.get("x"))  # revealed: int | Unknown | None
 
-def union_get(u: HasX | OptX) -> None:
+def union_get(u: HasX | OptX, default: bytes) -> None:
     # `HasX.x` is required (returns `int`), `OptX.x` is not (returns `int | None`).
     reveal_type(u.get("x"))  # revealed: int | None
+    reveal_type(u.get("x", default))  # revealed: int | bytes
+
+def mixed_get(u: OptX | dict[str, bytes]) -> None:
+    reveal_type(u.get("x"))  # revealed: int | None | bytes
+
+class Wrapper:
+    def __init__(self, record: OptX):
+        self.get = record.pop
+
+def stored_method(wrapper: Wrapper) -> None:
+    reveal_type(wrapper.get("x"))  # revealed: int
 ```
 
 `pop()` also uses the field type as bidirectional context for the default argument:
@@ -3218,6 +3424,28 @@ class StrX(TypedDict):
 def _(u: IntX | StrX) -> None:
     # error: [invalid-argument-type]
     reveal_type(u.setdefault("x", 1))  # revealed: int | str
+```
+
+## `get()` with an overloaded method on another union member
+
+Both alternatives of the default are valid for `Row`. When checking `Other.get`, we expand the
+default so that each alternative can match a different overload.
+
+```py
+from typing import Protocol, TypedDict, overload
+
+class Row(TypedDict):
+    count: int
+    items: list[object]
+
+class Other(Protocol):
+    @overload
+    def get(self, key: str, default: list[int]) -> list[object]: ...
+    @overload
+    def get(self, key: str, default: int) -> list[object]: ...
+
+def get_items(row: Row | Other, flag: bool) -> list[object]:
+    return row.get("items", [1] if flag else 0)
 ```
 
 ## `get()` with literal union defaults
@@ -4032,6 +4260,111 @@ bad_child1 = Child(c=[1])
 
 # error: [missing-typed-dict-key] "Missing required key 'c' in TypedDict `Child` constructor"
 bad_child2 = Child(b="test")
+```
+
+## Subclassing an imported recursive `TypedDict`
+
+Checking a subclass can be the first time ty needs the fields of its base. Here, resolving
+`Node.parent` leads back to `Node` itself. We should still diagnose the incompatible override.
+
+```toml
+[environment]
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+from typing_extensions import ReadOnly, TypedDict
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    parent: Node | None
+
+class Linked(Base):
+    next: Linked | None
+
+class Node(Linked): ...
+```
+
+`app.py`:
+
+```py
+from model import Node
+
+class Leaf(Node):
+    parent: str  # error: [invalid-typed-dict-field] "Inherited mutable field type `Node | None` is incompatible with `str`"
+```
+
+## Imported fields that refer back to sibling subclasses
+
+To check `Child`, ty needs the fields of `Node`. Resolving their annotations leads back to `Child`
+and `Sibling`. We should still infer both alternatives for the inherited `extra` field.
+
+```toml
+[environment]
+python-version = "3.12"
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Self
+from typing_extensions import ReadOnly, TypedDict
+
+if TYPE_CHECKING:
+    from child import Child, Sibling
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    value: Self | Sibling
+
+class Linked(Base):
+    target: Sibling | None
+
+class Node(Linked):
+    tag: Sibling | Self
+    extra: Child | Sibling
+```
+
+`child.py`:
+
+```py
+from model import Node
+
+class Child(Node): ...
+class Sibling(Node): ...
+
+def check(child: Child):
+    reveal_type(child["extra"])  # revealed: Child | Sibling
+```
+
+## Calling `get` on a recursive `TypedDict`
+
+To infer the return type of `Left.get`, ty collects the inherited fields of `Left`. Resolving
+`Base.value` can lead back to those fields through `Child`.
+
+```py
+from __future__ import annotations
+from typing_extensions import ReadOnly, TypedDict
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    value: Child | None
+
+class Left(Base):
+    left: Left | None
+
+class Right(Base):
+    right: int | Child
+
+class Child(Left, Right): ...
+
+def make_left() -> Left:
+    return {"value": None, "left": None}
+
+reveal_type(make_left().get("value"))  # revealed: Child | None
 ```
 
 ## Incompatible field overrides
@@ -5949,12 +6282,12 @@ TypedDict("Foo")
 # error: [invalid-argument-type] "Invalid argument to parameter `typename` of `TypedDict()`: Expected `str`, found `Literal[123]`"
 Bad1 = TypedDict(123, {"name": str})
 
-# error: [mismatched-type-name] "The name passed to `TypedDict` must match the variable it is assigned to: Expected "BadTypedDict3", got "WrongName""
+# error: [mismatched-typeddict-name] "The name passed to `TypedDict` must match the variable it is assigned to: Expected "BadTypedDict3", got "WrongName""
 BadTypedDict3 = TypedDict("WrongName", {"name": str})
 reveal_type(BadTypedDict3)  # revealed: <class 'WrongName'>
 
 def f(x: str) -> None:
-    # error: [mismatched-type-name] "The name passed to `TypedDict` must match the variable it is assigned to: Expected "Y", got variable of type `str`"
+    # error: [mismatched-typeddict-name] "The name passed to `TypedDict` must match the variable it is assigned to: Cannot verify that a value of type `str` matches "Y""
     Y = TypedDict(x, {})
 
 def g(x: str) -> None:

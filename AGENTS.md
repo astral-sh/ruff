@@ -26,6 +26,8 @@ If you have permission, apply the selected labels when creating the PR or afterw
 that the PR's actual labels include them and have the intended effect on each changelog. If the
 available labels or a Rooster configuration could not be inspected, say so when reporting the PR.
 
+In PR descriptions, don't list checks that CI already runs.
+
 ## Code Review Rules
 
 For security reviews of Ruff and ty runtime changes, use the
@@ -120,6 +122,8 @@ When running tests with `INSTA_FORCE_PASS=1`, check for `.pending-snap` files if
 Never edit snapshot files or inline snapshot bodies manually. Regenerate them by running the relevant tests with the snapshot-update environment variables documented above, then review the generated diff.
 
 ## Writing mdtests
+
+- To check an inferred type, use `reveal_type` without an import, as in `reveal_type(1)  # revealed: Literal[1]`. The mdtest harness checks that ty displays exactly the type written after `# revealed:`. Reserve `assert_type` for tests of the directive itself or of type equivalence that the displayed type alone cannot establish.
 
 - Write mdtests as readable, literate specifications, and minimize the context a reader must hold in mind. Prefer short, focused code blocks, and define types, fixtures, and helpers close to the assertions that use them. Sections and subsections can be long when they develop a coherent topic through many short examples interspersed with prose. Do not split a subsection, or flag it in review, solely because of its length. Give independent scenarios separate sibling Markdown test headings at the same level; only introduce child headings if any existing code beneath their parent is first moved into child sections. When scenarios need shared setup, interleave short prose-and-code blocks under the same heading.
 

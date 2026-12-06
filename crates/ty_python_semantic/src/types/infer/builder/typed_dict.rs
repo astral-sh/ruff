@@ -1,3 +1,4 @@
+use ruff_diagnostics::Applicability;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::{self as ast, AnyNodeRef, HasNodeIndex, NodeIndex, PythonVersion};
 use rustc_hash::FxHashMap;
@@ -5,13 +6,13 @@ use smallvec::SmallVec;
 use strum::IntoEnumIterator;
 
 use super::{ArgumentsIter, TypeInferenceBuilder};
-use crate::TypeQualifiers;
 use crate::types::call::CallError;
 use crate::types::class::{ClassLiteral, DynamicTypedDictAnchor, DynamicTypedDictLiteral};
 use crate::types::diagnostic::{
-    INVALID_ARGUMENT_TYPE, INVALID_TYPE_FORM, MISSING_ARGUMENT, TOO_MANY_POSITIONAL_ARGUMENTS,
-    UNKNOWN_ARGUMENT, report_mismatched_type_name,
+    INVALID_ARGUMENT_TYPE, INVALID_TYPE_FORM, MISMATCHED_TYPEDDICT_NAME, MISSING_ARGUMENT,
+    TOO_MANY_POSITIONAL_ARGUMENTS, UNKNOWN_ARGUMENT, report_mismatched_type_name,
 };
+use crate::types::generics::resolve_typevar_reference;
 use crate::types::special_form::TypeQualifier;
 use crate::types::typed_dict::{
     TypedDictOpenness, TypedDictSchema, UnpackedTypedDictCache, collect_guaranteed_keyword_keys,
@@ -23,7 +24,48 @@ use crate::types::{
     ClassType, DeclaredType, IntersectionType, KnownClass, Type, TypeContext, TypedDictType,
     TypingModule, any_over_type,
 };
+use crate::{Db, TypeQualifiers};
 use ty_python_core::definition::Definition;
+
+/// Skips union members whose required fields already rule out the literal, before inferring
+/// its values in each member's type context.
+pub(super) fn literal_candidates<'db>(
+    db: &'db dyn Db,
+    dict: &ast::ExprDict,
+    candidates: Vec<TypedDictType<'db>>,
+) -> impl Iterator<Item = TypedDictType<'db>> {
+    // The last value for each key wins. An unpack or a computed key could supply any required
+    // field or overwrite its value, so fall back to full inference for those literals.
+    let fields = dict
+        .iter()
+        .map(|item| {
+            let key = item.key.as_ref()?.as_string_literal_expr()?;
+            Some((key.value.to_str(), &item.value))
+        })
+        .collect::<Option<FxHashMap<_, _>>>();
+
+    candidates.into_iter().filter(move |candidate| {
+        let Some(fields) = &fields else {
+            return true;
+        };
+        candidate
+            .items(db)
+            .iter()
+            .filter(|(_, field)| field.is_required())
+            .all(|(name, field)| {
+                let Some(value) = fields.get(name.as_str()) else {
+                    return false;
+                };
+                match (
+                    field.declared_ty.as_string_literal(),
+                    value.as_string_literal_expr(),
+                ) {
+                    (Some(tag), Some(literal)) => tag.value(db) == literal.value.to_str(),
+                    _ => true,
+                }
+            })
+    })
+}
 
 /// The shape of a `TypedDict` constructor call that affects how we prepare it for inference.
 #[derive(Debug, Clone, Copy)]
@@ -266,11 +308,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
 
         let name = name_type
-            .as_string_literal()
+            .resolve_string_literal(db)
             .map(|literal| literal.value(db));
 
-        if name.is_none()
-            && !name_type.is_assignable_to(db, env, KnownClass::Str.to_instance(db, env))
+        let valid_name_type = name.is_some()
+            || name_type.is_assignable_to(db, env, KnownClass::Str.to_instance(db, env));
+
+        if !valid_name_type
             && let Some(builder) = self.context.report_lint(&INVALID_ARGUMENT_TYPE, name_arg)
         {
             let mut diagnostic = builder.into_diagnostic(format_args!(
@@ -280,17 +324,21 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 "Expected `str`, found `{}`",
                 name_type.display(db, env)
             ));
-        } else if let Some(definition) = definition
+        }
+
+        if valid_name_type
+            && let Some(definition) = definition
             && let Some(assigned_name) = definition.name(db)
             && Some(assigned_name.as_str()) != name
         {
             report_mismatched_type_name(
                 &self.context,
+                &MISMATCHED_TYPEDDICT_NAME,
                 name_arg,
                 "TypedDict",
                 &assigned_name,
-                name,
-                name_type,
+                name.ok_or(name_type),
+                Some(Applicability::Safe),
             );
         }
 
@@ -395,7 +443,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             dict,
             dict.into(),
             unpacked_cache,
-            |expr, _| {
+            |expr| {
                 item_types
                     .get(&expr.node_index().load())
                     .copied()
@@ -455,11 +503,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         } else {
             callable_type
         };
-        let bindings =
-            self.bindings_for_call(binding_callable)
-                .match_parameters(db, env, &call_arguments);
+        let bindings = self
+            .bindings_for_call(binding_callable, None)
+            .match_parameters(db, env, &call_arguments);
 
         if can_infer && !bindings.satisfies(|_| true) {
+            self.context.mark_failed_call(call_expression);
             self.prepare_typed_dict_constructor(typed_dict, form, arguments, error_node);
             return fallback_ty;
         }
@@ -480,6 +529,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         let return_ty = result.map(|inferred| inferred.into_bindings().return_type(db, env));
         return_ty.unwrap_or_else(|CallError(_, bindings)| {
+            self.context.mark_failed_call(call_expression);
             if can_infer
                 && arguments.keywords.iter().any(|keyword| {
                     keyword
@@ -500,7 +550,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     typed_dict,
                     arguments,
                     error_node,
-                    |expr, _| self.expression_type(expr),
+                    |expr| self.expression_type(expr),
                 );
                 return fallback_ty;
             }
@@ -530,9 +580,19 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let db = self.db();
         let env = self.program_environment();
         let class_literal = class.class_literal(db);
+        let scope = self.scope().file_scope_id(db);
+        let has_unresolved_typevar = |ty| {
+            any_over_type_expanding_aliases(db, env, ty, |nested| {
+                nested.as_typevar().is_some_and(|variable| {
+                    resolve_typevar_reference(db, self.index, scope, variable.typevar(db))
+                        .is_none_or(|bound| !bound.is_same_typevar_as(db, variable))
+                })
+            })
+        };
 
         // An inner `Node(value=1)` must retain `Node[Unknown]` when its enclosing
-        // `Node(child=...)` cannot infer through the recursive field.
+        // `Node(child=...)` cannot infer through the recursive field. A caller's type variable
+        // in `Box[T]` can instead constrain the inferred type argument while staying fixed.
         let has_gradual_class_context = class_literal
             .as_static()
             .zip(call_expression_tcx.expected_type())
@@ -544,7 +604,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             specialization
                                 .types(db)
                                 .iter()
-                                .any(|ty| ty.is_unknown() || ty.has_typevar(db, env))
+                                .any(|&ty| ty.is_unknown() || has_unresolved_typevar(ty))
                         })
                 })
             });
@@ -637,13 +697,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             );
         }
 
-        validate_typed_dict_constructor(
-            &self.context,
-            typed_dict,
-            arguments,
-            error_node,
-            |expr, _| self.expression_type(expr),
-        );
+        validate_typed_dict_constructor(&self.context, typed_dict, arguments, error_node, |expr| {
+            self.expression_type(expr)
+        });
     }
 
     /// Infer keyword argument values for a `TypedDict` constructor.
@@ -662,8 +718,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 .arg
                 .as_ref()
                 .and_then(|arg_name| typed_dict.item(self.db(), arg_name.id.as_str()))
-                .map(|field| tcx.with_expected_type(Some(field.declared_ty)))
-                .unwrap_or_default();
+                .map_or_default(|field| tcx.with_expected_type(Some(field.declared_ty)));
             self.get_or_infer_expression(&keyword.value, value_tcx);
         }
     }

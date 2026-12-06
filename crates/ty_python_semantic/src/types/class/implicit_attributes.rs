@@ -72,14 +72,14 @@ impl<'db> StaticClassLiteral<'db> {
         ClassMemberSources {
             scope,
             table: index.shared_place_table(scope.file_scope_id(db)),
-            implicit_names: collect_implicit_attribute_names(db, scope, true),
+            implicit_names: collect_implicit_attribute_names(db, scope, true).into(),
         }
     }
 
     #[salsa::tracked(
         returns(copy),
         cycle_fn=implicit_attribute_cycle_recover,
-        cycle_initial=|_, id, _| ImplicitAttribute {
+        cycle_initial=|_, id, _, _| ImplicitAttribute {
             member: Member {
                 inner: Place::bound(Type::divergent(id)).into(),
             },
@@ -98,7 +98,7 @@ impl<'db> StaticClassLiteral<'db> {
         result
     }
 
-    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _| true, heap_size=ruff_memory_usage::heap_size)]
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| true, heap_size=ruff_memory_usage::heap_size)]
     fn has_implicit_attribute_inner(
         db: &'db dyn Db,
         attribute: ImplicitAttributeName<'db>,
@@ -163,7 +163,7 @@ impl<'db> StaticClassLiteral<'db> {
             if initializer_only && !is_final_attribute_initializer(db, index, function_node) {
                 return false;
             }
-            let definition = index.expect_single_definition(method_def);
+            let definition = index.expect_single_definition(db, method_def);
 
             let mut is_classmethod = false;
             let mut is_staticmethod = false;
@@ -267,7 +267,7 @@ impl<'db> StaticClassLiteral<'db> {
             let Some(method_place) = class_table.symbol_id(&method_def.node(&module).name) else {
                 continue;
             };
-            let method = index.expect_single_definition(method_def);
+            let method = index.expect_single_definition(db, method_def);
             let is_method_reachable = class_map
                 .reachable_symbol_bindings(method_place)
                 .find_map(|bind| {
@@ -306,7 +306,8 @@ impl<'db> StaticClassLiteral<'db> {
                     union_of_inferred_types
                         .build()
                         .promote(db, env)
-                        .promote_singletons(db, env),
+                        .promote_singletons(db, env)
+                        .propagate_widened_inference(db, env),
                 )
                 .with_provenance(provenance)
                 .with_qualifiers(qualifiers),
@@ -467,11 +468,11 @@ pub(super) fn implicit_attribute_names<'db>(
 }
 
 /// Syntax-derived sources for an explicit class member or an implicit receiver attribute.
-#[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Clone, Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct ClassMemberSources<'db> {
     pub(super) scope: ScopeId<'db>,
     pub(super) table: Arc<ty_python_core::place::PlaceTable>,
-    implicit_names: Box<[Name]>,
+    implicit_names: Arc<[Name]>,
 }
 
 impl<'db> ClassMemberSources<'db> {

@@ -29,14 +29,14 @@ use crate::{
             INVALID_ASSIGNMENT, INVALID_BASE, INVALID_DATACLASS, INVALID_DATACLASS_FIELD_ORDER,
             INVALID_GENERIC_CLASS, INVALID_GENERIC_ENUM, INVALID_METACLASS, INVALID_NAMED_TUPLE,
             INVALID_PROTOCOL, INVALID_TYPE_FORM, INVALID_TYPED_DICT_HEADER, IncompatibleBases,
-            SUBCLASS_OF_DATACLASS_WITH_ORDER, SUBCLASS_OF_FINAL_CLASS, UNKNOWN_ARGUMENT,
-            report_bad_frozen_dataclass_inheritance, report_conflicting_metaclass_from_bases,
-            report_duplicate_bases, report_inconsistent_generic_bases,
-            report_instance_layout_conflict, report_invalid_attribute_assignment,
-            report_invalid_named_tuple_field_qualifier, report_invalid_or_unsupported_base,
-            report_invalid_total_ordering, report_invalid_type_param_order,
-            report_invalid_typevar_default_reference, report_missing_type_arguments,
-            report_named_tuple_field_with_leading_underscore,
+            SHADOWED_TYPE_VARIABLE, SUBCLASS_OF_DATACLASS_WITH_ORDER, SUBCLASS_OF_FINAL_CLASS,
+            UNKNOWN_ARGUMENT, report_bad_frozen_dataclass_inheritance,
+            report_conflicting_metaclass_from_bases, report_duplicate_bases,
+            report_inconsistent_generic_bases, report_instance_layout_conflict,
+            report_invalid_attribute_assignment, report_invalid_named_tuple_field_qualifier,
+            report_invalid_or_unsupported_base, report_invalid_total_ordering,
+            report_invalid_type_param_order, report_invalid_typevar_default_reference,
+            report_missing_type_arguments, report_named_tuple_field_with_leading_underscore,
             report_namedtuple_field_without_default_after_field_with_default,
             report_shadowed_type_variable,
             report_subclass_of_class_with_non_callable_init_subclass, report_unsupported_base,
@@ -101,7 +101,7 @@ fn check_class_slots<'db>(
 
     let scope_id = class.body_scope(db).file_scope_id(db);
     let table = index.place_table(scope_id);
-    let use_def = index.use_def_map(scope_id);
+    let use_def = index.use_def_map(db, scope_id);
 
     for name in slot_names {
         let Some(symbol) = table.symbol_id(name) else {
@@ -170,8 +170,8 @@ pub(crate) fn check_static_class_definitions<'db>(
 
     check_class_slots(context, class, index);
 
-    // Check that the class is not an enum and generic
-    if is_enum_class_by_inheritance(db, env, class) && class.generic_context(db).is_some() {
+    // Only generic classes need the enum inheritance check here.
+    if class.generic_context(db).is_some() && is_enum_class_by_inheritance(db, env, class) {
         if let Some(builder) = context.report_lint(&INVALID_GENERIC_ENUM, class_node) {
             builder.into_diagnostic(format_args!(
                 "Enum class `{}` cannot be generic",
@@ -306,7 +306,7 @@ pub(crate) fn check_static_class_definitions<'db>(
     let mut protocol_base_with_generic_context: Option<(&ast::Expr, _)> = None;
     let mut direct_typed_dict_bases = vec![];
 
-    let class_definition = index.expect_single_definition(class_node);
+    let class_definition = index.expect_single_definition(db, class_node);
 
     // Iterate through the class's explicit bases to check for various possible errors:
     //     - Check for inheritance from plain `Generic`,
@@ -384,8 +384,8 @@ pub(crate) fn check_static_class_definitions<'db>(
                     if let ast::Expr::Subscript(node) = node {
                         let source = source_text(db, context.file());
                         // The parser can recover a type parameter list without a closing bracket.
-                        if let Some(type_params) = source[type_params.range()].strip_prefix('[')
-                            && let Some(type_params) = type_params.strip_suffix(']')
+                        if let Some(type_params) =
+                            source[type_params.range()].strip_circumfix('[', ']')
                             && type_params == &source[node.slice.range()]
                         {
                             diagnostic.help("Remove the type parameters from the `Protocol` base");
@@ -486,7 +486,7 @@ pub(crate) fn check_static_class_definitions<'db>(
             ));
         }
 
-        if let Some((base_class_literal, _)) = base_class.static_class_literal(db)
+        if let Some(base_class_literal) = base_class.static_class_literal(db)
             && let (Some(base_is_frozen), Some(class_is_frozen)) = (
                 base_class_literal.is_frozen_dataclass(db),
                 class.is_frozen_dataclass(db),
@@ -635,7 +635,7 @@ pub(crate) fn check_static_class_definitions<'db>(
     }
 
     // Check that `@total_ordering` has a valid ordering method in the MRO
-    if class.total_ordering(db) && !class.has_ordering_method_in_mro(db, None) {
+    if class.total_ordering(db) && !class.has_ordering_method_in_mro(db) {
         // Find the `@total_ordering` decorator to report the diagnostic at its location
         if let Some(decorator) = class_node.decorator_list.iter().find(|decorator| {
             file_expression_type(&decorator.expression)
@@ -923,8 +923,7 @@ pub(crate) fn check_static_class_definitions<'db>(
             {
                 report_invalid_type_param_order(
                     context,
-                    class,
-                    class_node,
+                    &expanded_base_entries,
                     state.typevar_with_default,
                     &state.invalid_later_tvars,
                 );
@@ -970,46 +969,47 @@ pub(crate) fn check_static_class_definitions<'db>(
                 }
             }
         }
+    }
 
-        let scope = class.body_scope(db).scope(db);
-        if let Some(parent) = scope.parent() {
-            // Check that the class's own type parameters don't shadow
-            // type variables from enclosing scopes (by name).
-            if let Some(generic_context) = class.generic_context(db) {
-                for self_typevar in generic_context.variables(db) {
-                    let name = self_typevar.typevar(db).name(db);
-                    for enclosing in enclosing_generic_contexts(db, index, parent) {
-                        if let Some(other_typevar) = enclosing.binds_named_typevar(db, name) {
-                            report_shadowed_type_variable(
-                                context,
-                                name,
-                                "class",
-                                &class_node.name.id,
-                                class.header_range(db),
-                                self_typevar.kind(db),
-                                other_typevar,
-                            );
-                        }
-                    }
-                }
-            }
-
-            // Check that the class's base classes don't reference type
-            // variables from enclosing scopes (by identity).
-            for base_typevar in class.typevars_referenced_in_bases(db) {
-                let typevar = base_typevar.typevar(db);
+    if context.is_lint_enabled(&SHADOWED_TYPE_VARIABLE)
+        && let Some(parent) = class.body_scope(db).scope(db).parent()
+    {
+        // Check that the class's own type parameters don't shadow
+        // type variables from enclosing scopes (by name).
+        if let Some(generic_context) = class.generic_context(db) {
+            for self_typevar in generic_context.variables(db) {
+                let name = self_typevar.typevar(db).name(db);
                 for enclosing in enclosing_generic_contexts(db, index, parent) {
-                    if let Some(other_typevar) = enclosing.binds_typevar(db, typevar) {
+                    if let Some(other_typevar) = enclosing.binds_named_typevar(db, name) {
                         report_shadowed_type_variable(
                             context,
-                            typevar.name(db),
+                            name,
                             "class",
                             &class_node.name.id,
                             class.header_range(db),
-                            base_typevar.kind(db),
+                            self_typevar.kind(db),
                             other_typevar,
                         );
                     }
+                }
+            }
+        }
+
+        // Check that the class's base classes don't reference type
+        // variables from enclosing scopes (by identity).
+        for base_typevar in class.typevars_referenced_in_bases(db) {
+            let typevar = base_typevar.typevar(db);
+            for enclosing in enclosing_generic_contexts(db, index, parent) {
+                if let Some(other_typevar) = enclosing.binds_typevar(db, typevar) {
+                    report_shadowed_type_variable(
+                        context,
+                        typevar.name(db),
+                        "class",
+                        &class_node.name.id,
+                        class.header_range(db),
+                        base_typevar.kind(db),
+                        other_typevar,
+                    );
                 }
             }
         }
@@ -1074,7 +1074,7 @@ pub(crate) fn check_static_class_definitions<'db>(
 
         if !field_order_violations.is_empty() {
             let body_scope = class.body_scope(db).file_scope_id(db);
-            let use_def_map = index.use_def_map(body_scope);
+            let use_def_map = index.use_def_map(db, body_scope);
             let place_table = index.place_table(body_scope);
 
             for (default_name, default_field, name, field) in field_order_violations {
@@ -1172,7 +1172,7 @@ fn check_inferred_classvars<'db>(
     let body_scope = class.body_scope(db);
     let scope_id = body_scope.file_scope_id(db);
     let table = index.place_table(scope_id);
-    let use_def = index.use_def_map(scope_id);
+    let use_def = index.use_def_map(db, scope_id);
     for (symbol_id, bindings) in use_def.all_end_of_scope_symbol_bindings() {
         let symbol = table.symbol(symbol_id);
         if !symbol.is_local() || !symbol.is_bound() {
@@ -1259,7 +1259,7 @@ fn has_inherited_dataclass_field_order_violation<'db>(
         .iter_mro(db, None)
         .skip(1)
         .filter_map(ClassBase::into_class)
-        .filter_map(|ancestor| ancestor.static_class_literal(db))
+        .filter_map(|ancestor| ancestor.static_class_literal_and_specialization(db))
         .any(|(ancestor, specialization)| {
             let Some(field_policy @ CodeGeneratorKind::DataclassLike(_)) =
                 CodeGeneratorKind::from_class(db, ancestor.into())
@@ -1297,13 +1297,13 @@ fn metaclass_namespace_members<'db>(
     for metaclass in metaclass
         .iter_mro(db)
         .filter_map(ClassBase::into_class)
-        .filter_map(|class| class.static_class_literal(db).map(|(literal, _)| literal))
+        .filter_map(|class| class.static_class_literal(db))
     {
         let body_scope = metaclass.body_scope(db);
         let metaclass_index = semantic_index(db, body_scope.program_file(db));
         let body_scope_id = body_scope.file_scope_id(db);
         let metaclass_table = metaclass_index.place_table(body_scope_id);
-        let metaclass_use_def = metaclass_index.use_def_map(body_scope_id);
+        let metaclass_use_def = metaclass_index.use_def_map(db, body_scope_id);
 
         for (symbol_id, _) in metaclass_use_def.all_end_of_scope_symbol_declarations() {
             members
@@ -1361,7 +1361,7 @@ fn check_class_namespace_against_metaclass_members<'db>(
 
     let scope = class.body_scope(db).file_scope_id(db);
     let table = index.place_table(scope);
-    let use_def = index.use_def_map(scope);
+    let use_def = index.use_def_map(db, scope);
 
     let Some(metaclass) = metaclass.to_class_type(db) else {
         return;
@@ -1452,7 +1452,7 @@ fn ordered_dataclass_base_class<'db>(
     base_class: ClassType<'db>,
 ) -> Option<ClassType<'db>> {
     for ancestor in base_class.iter_mro(db).filter_map(ClassBase::into_class) {
-        let Some((ancestor_literal, _)) = ancestor.static_class_literal(db) else {
+        let Some(ancestor_literal) = ancestor.static_class_literal(db) else {
             continue;
         };
 
@@ -1567,7 +1567,7 @@ fn check_class_final_without_value<'db>(
     let env = context.program_environment();
     let body_scope = class.body_scope(db);
     let body_scope_id = body_scope.file_scope_id(db);
-    let use_def = index.use_def_map(body_scope_id);
+    let use_def = index.use_def_map(db, body_scope_id);
     let place_table = index.place_table(body_scope_id);
 
     // In dataclasses (and similar code-generated classes), Final fields without

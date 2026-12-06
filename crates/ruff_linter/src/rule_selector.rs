@@ -224,6 +224,19 @@ pub enum ParseError {
 }
 
 impl RuleSelector {
+    /// Display an exact rule by name and optional code, or a broader selector by its text.
+    /// The alternate format surrounds names, codes, and selectors with backticks.
+    pub fn name_and_code(&self) -> impl std::fmt::Display + '_ {
+        std::fmt::from_fn(|f| match self {
+            Self::Rule { rule } => std::fmt::Display::fmt(&rule.name_and_code(), f),
+            _ => {
+                let (prefix, code) = self.prefix_and_code();
+                let quote = if f.alternate() { "`" } else { "" };
+                write!(f, "{quote}{prefix}{code}{quote}")
+            }
+        })
+    }
+
     pub fn prefix_and_code(&self) -> (&'static str, &'static str) {
         match self {
             RuleSelector::All => ("", "ALL"),
@@ -270,6 +283,7 @@ impl RuleSelector {
     pub fn rules<'a>(&'a self, preview: &PreviewOptions) -> impl Iterator<Item = Rule> + use<'a> {
         let preview_enabled = preview.mode.is_enabled();
         let preview_require_explicit = preview.require_explicit;
+        let allow_preview_rules = preview.allow_preview_rules;
 
         self.all_rules().filter(move |rule| {
             match rule.status() {
@@ -277,7 +291,8 @@ impl RuleSelector {
                 RuleStatus::Stable { .. } => true,
                 // Enabling preview includes all preview rules unless explicit selection is turned on
                 RuleStatus::Preview { .. } => {
-                    preview_enabled && (self.is_exact() || !preview_require_explicit)
+                    (preview_enabled || allow_preview_rules)
+                        && (self.is_exact() || !preview_require_explicit)
                 }
                 // Deprecated rules are excluded by default unless explicitly selected
                 RuleStatus::Deprecated { .. } => !preview_enabled && self.is_exact(),
@@ -321,6 +336,8 @@ pub struct PreviewOptions {
     /// If true, preview rule selection requires explicit codes e.g. not prefixes.
     /// Generally this should be derived from the user-facing `explicit-preview-rules` option.
     pub require_explicit: bool,
+    /// Permit preview rules without enabling preview behavior. Used by mdtests.
+    pub allow_preview_rules: bool,
 }
 
 #[cfg(feature = "schemars")]
@@ -383,17 +400,17 @@ mod schema {
             })
             .filter(|_rule| {
                 // Filter out all test-only rules
-                #[cfg(any(feature = "test-rules", test))]
-                #[expect(clippy::used_underscore_binding)]
-                if _rule.starts_with("RUF9")
-                    || _rule == "PLW0101"
-                    || Rule::from_name(_rule)
-                        .is_ok_and(|rule| matches!(rule.category(), Category::Testing))
-                {
-                    return false;
+                cfg_select! {
+                    any(feature = "test-rules", test) => {
+                        #[expect(clippy::used_underscore_binding)]
+                        let is_test_rule = _rule.starts_with("RUF9")
+                            || _rule == "PLW0101"
+                            || Rule::from_name(_rule)
+                                .is_ok_and(|rule| matches!(rule.category(), Category::Testing));
+                        !is_test_rule
+                    }
+                    _ => true,
                 }
-
-                true
             })
             .sorted()
             .collect();

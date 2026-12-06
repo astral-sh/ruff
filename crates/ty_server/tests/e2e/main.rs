@@ -1190,6 +1190,36 @@ impl TestServer {
         })
     }
 
+    pub(crate) fn document_highlights_request(
+        &mut self,
+        uri: &Uri,
+        position: Position,
+    ) -> Option<Vec<lsp_types::DocumentHighlight>> {
+        self.send_request_await::<lsp_types::DocumentHighlightRequest>(
+            lsp_types::DocumentHighlightParams {
+                text_document_position_params: lsp_types::TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position,
+                },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            },
+        )
+    }
+
+    pub(crate) fn document_symbols_request(
+        &mut self,
+        uri: &Uri,
+    ) -> Option<lsp_types::DocumentSymbolResponse> {
+        self.send_request_await::<lsp_types::DocumentSymbolRequest>(
+            lsp_types::DocumentSymbolParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            },
+        )
+    }
+
     /// Adds a workspace folder configuration to this wrapper's state.
     ///
     /// This is meant to roughly model VS Code's "Add Folder to Workspace"
@@ -1356,16 +1386,23 @@ impl TestServerBuilder {
         self
     }
 
-    /// Enable uv integration using the uv executable on the test process's PATH.
+    /// Use the uv executable on the test process's PATH.
     #[cfg(feature = "test-uv")]
-    pub(crate) fn with_real_uv(mut self, use_uv: UseUv) -> Result<Self> {
+    pub(crate) fn with_real_uv(mut self) -> Result<Self> {
         let uv = OsSystem::default().which("uv")?;
         self.env_vars
             .extend(uv_test_env_vars().map(|(name, value)| (name.to_owned(), Some(value))));
-        Ok(self.with_use_uv(use_uv).with_env_var("UV", uv.as_str()))
+        Ok(self.with_env_var("UV", uv.as_str()))
     }
 
-    /// Configure which uv integrations the test server enables.
+    /// Select uv as the script project manager in the editor configuration.
+    pub(crate) fn with_uv_script_manager(mut self) -> Self {
+        let options = self.initialization_options.get_or_insert_with(|| json!({}));
+        options["configuration"]["project-manager"]["script"] = json!("uv");
+        self
+    }
+
+    /// Set the legacy `experimental.useUv` editor option.
     pub(crate) fn with_use_uv(mut self, use_uv: UseUv) -> Self {
         self.initialization_options.get_or_insert_with(|| json!({}))["experimental"]["useUv"] =
             json!(use_uv);
@@ -1423,6 +1460,17 @@ impl TestServerBuilder {
         } else {
             None
         };
+        self
+    }
+
+    /// Enable or disable hierarchical document symbol responses.
+    pub(crate) fn enable_hierarchical_document_symbols(mut self, enabled: bool) -> Self {
+        self.client_capabilities
+            .text_document
+            .get_or_insert_default()
+            .document_symbol
+            .get_or_insert_default()
+            .hierarchical_document_symbol_support = Some(enabled);
         self
     }
 

@@ -3,6 +3,7 @@ use std::fmt::{Display, Write};
 
 use camino::Utf8Path;
 use colored::Colorize;
+use path_slash::PathExt;
 use similar::{ChangeTag, TextDiff};
 
 use ruff_db::Db;
@@ -25,9 +26,9 @@ const MDTEST_TEST_FILTER: &str = "MDTEST_TEST_FILTER";
 /// If set to a value other than "0", updates the content of inline snapshots.
 const MDTEST_UPDATE_SNAPSHOTS: &str = "MDTEST_UPDATE_SNAPSHOTS";
 
-/// Switch mdtest output format to GitHub Actions annotations.
+/// Add GitHub Actions annotations to mdtest failure output.
 ///
-/// If set (to any value), mdtest will output errors in GitHub Actions format.
+/// If set (to any value), mdtest also emits errors as GitHub Actions workflow commands.
 const MDTEST_GITHUB_ANNOTATIONS_FORMAT: &str = "MDTEST_GITHUB_ANNOTATIONS_FORMAT";
 
 mod assertion;
@@ -80,7 +81,7 @@ pub fn run<C>(
         let this_test_failed = result.is_err();
         any_failures = any_failures || this_test_failed;
 
-        if this_test_failed && output_format.is_cli() {
+        if this_test_failed {
             let _ = writeln!(assertion, "\n\n{}\n", test.name().bold().underline());
         }
 
@@ -128,7 +129,7 @@ pub fn run<C>(
             }
         }
 
-        if this_test_failed && output_format.is_cli() {
+        if this_test_failed {
             assertion.push_str(&test_assertion);
 
             let escaped_test_name = test.name().replace('\'', "\\'");
@@ -170,25 +171,17 @@ fn output_format() -> OutputFormat {
 pub enum OutputFormat {
     /// The format `cargo test` should use by default.
     Cli,
-    /// A format that will provide annotations from GitHub Actions
-    /// if mdtest fails on a PR.
+    /// CLI failure details with GitHub Actions annotations.
     /// See <https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/workflow-commands-for-github-actions#setting-an-error-message>
     GitHub,
 }
 
 impl OutputFormat {
-    const fn is_cli(self) -> bool {
-        matches!(self, OutputFormat::Cli)
-    }
-
     /// Write a test error in the appropriate format.
     ///
-    /// For CLI format, errors are appended to `assertion_buf` so they appear
-    /// in the assertion-failure message.
-    ///
-    /// For GitHub format, errors are printed directly to stdout so that GitHub
-    /// Actions can detect them as workflow commands. Workflow commands must
-    /// appear at the beginning of a line in stdout to be parsed by GitHub.
+    /// Errors are appended to `assertion_buf` so they appear in the panic message.
+    /// GitHub annotations are also printed on separate lines so the runner can
+    /// recognize them when the test runner displays captured output.
     #[expect(clippy::print_stdout)]
     fn write_error(
         self,
@@ -197,31 +190,27 @@ impl OutputFormat {
         line: OneIndexed,
         failure: &Failure,
     ) {
-        match self {
-            OutputFormat::Cli => {
-                let _ = writeln!(
-                    assertion_buf,
-                    "{file_line} {message}",
-                    file_line = format!("{file}:{line}").cyan(),
-                    message = Indented(failure.message()),
-                );
-                if let Some((expected, actual)) = failure.diff() {
-                    let _ = render_diff(assertion_buf, actual, expected);
-                }
-            }
-            OutputFormat::GitHub => {
-                println!(
-                    "::error file={file},line={line}::{message}",
-                    message = failure.message()
-                );
-            }
+        let _ = writeln!(
+            assertion_buf,
+            "{file_line} {message}",
+            file_line = format!("{file}:{line}").cyan(),
+            message = Indented(failure.message()),
+        );
+        if let Some((expected, actual)) = failure.diff() {
+            let _ = render_diff(assertion_buf, actual, expected);
+        }
+        if matches!(self, Self::GitHub) {
+            println!(
+                "::error file={file},line={line}::{message}",
+                message = failure.message()
+            );
         }
     }
 
     /// Write a module-resolution inconsistency in the appropriate format.
     ///
-    /// See `write_error` for details on why GitHub-format
-    /// messages must be printed directly to stdout.
+    /// Include CLI details in the panic message and emit a GitHub annotation
+    /// when requested.
     #[expect(clippy::print_stdout)]
     pub fn write_inconsistency(
         self,
@@ -229,14 +218,10 @@ impl OutputFormat {
         fixture_path: &Utf8Path,
         inconsistency: &impl Display,
     ) {
-        match self {
-            OutputFormat::Cli => {
-                let info = fixture_path.to_string().cyan();
-                let _ = writeln!(assertion_buf, "  {info} {inconsistency}");
-            }
-            OutputFormat::GitHub => {
-                println!("::error file={fixture_path}::{inconsistency}");
-            }
+        let info = fixture_path.to_string().cyan();
+        let _ = writeln!(assertion_buf, "  {info} {inconsistency}");
+        if matches!(self, Self::GitHub) {
+            println!("::error file={fixture_path}::{inconsistency}");
         }
     }
 }
@@ -349,9 +334,63 @@ fn is_update_inline_snapshots_enabled() -> bool {
 }
 
 fn apply_snapshot_filters(rendered: &str) -> std::borrow::Cow<'_, str> {
-    static INLINE_SNAPSHOT_PATH_FILTER: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r#"\\(\w\w|\.|")"#).unwrap());
-    INLINE_SNAPSHOT_PATH_FILTER.replace_all(rendered, "/$1")
+    #[cfg(windows)]
+    {
+        normalize_windows_snapshot_paths(rendered)
+    }
+
+    #[cfg(not(windows))]
+    {
+        std::borrow::Cow::Borrowed(rendered)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn normalize_windows_snapshot_paths(rendered: &str) -> std::borrow::Cow<'_, str> {
+    // Capture the path in primary (`--> path:line:column`) and secondary
+    // (`::: path:line:column`) diagnostic locations; the column is optional.
+    static LOCATION_PATH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?m)^[ \t]*(?:-->|:::)[ \t]+(.+?):\d+(?::\d+)?$").unwrap()
+    });
+    // Match displayed source (`1 | ...`) and fix lines (`  - ...`, `1 + ...`),
+    // whose contents must retain their original backslashes.
+    static SOURCE_OR_FIX_LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^[ \t]*(?:\d+[ \t]*[|+-]|[+-][ \t])").unwrap()
+    });
+
+    // Normalize displayed file paths across platforms, but preserve backslashes in Python
+    // source, diagnostic messages, and fixes so snapshots assert their exact spelling.
+    if !rendered.contains('\\') {
+        return std::borrow::Cow::Borrowed(rendered);
+    }
+
+    let paths: Vec<_> = LOCATION_PATH
+        .captures_iter(rendered)
+        .filter_map(|captures| captures.get(1))
+        .map(|capture| capture.as_str())
+        .filter(|path| path.contains('\\'))
+        .map(|path| (path, path.replace('\\', "/")))
+        .collect();
+
+    let mut result = String::with_capacity(rendered.len());
+    for line in rendered.split_inclusive('\n') {
+        if SOURCE_OR_FIX_LINE.is_match(line) {
+            result.push_str(line);
+            continue;
+        }
+
+        let mut normalized = matcher::normalize_paths(line).into_owned();
+        for (path, replacement) in &paths {
+            normalized = normalized.replace(path, replacement);
+        }
+        result.push_str(&normalized);
+    }
+
+    if result == rendered {
+        std::borrow::Cow::Borrowed(rendered)
+    } else {
+        std::borrow::Cow::Owned(result)
+    }
 }
 
 pub fn validate_inline_snapshot(
@@ -465,11 +504,7 @@ pub fn validate_inline_snapshot(
         }
     }
 
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(failures)
-    }
+    failures.is_empty().ok_or(failures)
 }
 
 fn render_diff(f: &mut dyn std::fmt::Write, expected: &str, actual: &str) -> std::fmt::Result {
@@ -536,7 +571,12 @@ fn create_diagnostic_snapshot<'d, C>(
     writeln!(snapshot).unwrap();
     writeln!(snapshot, "---").unwrap();
     writeln!(snapshot, "mdtest name: {}", test.uncontracted_name()).unwrap();
-    writeln!(snapshot, "mdtest path: {relative_fixture_path}").unwrap();
+    writeln!(
+        snapshot,
+        "mdtest path: {}",
+        relative_fixture_path.as_std_path().to_slash_lossy()
+    )
+    .unwrap();
     writeln!(snapshot, "---").unwrap();
     writeln!(snapshot).unwrap();
 
@@ -551,7 +591,7 @@ fn create_diagnostic_snapshot<'d, C>(
     writeln!(snapshot, "# {source_heading}").unwrap();
     writeln!(snapshot).unwrap();
     for file in test.files() {
-        writeln!(snapshot, "## {}", file.relative_path()).unwrap();
+        writeln!(snapshot, "## {}", file.relative_path().replace('\\', "/")).unwrap();
         writeln!(snapshot).unwrap();
         // Note that we don't use ```py here because the line numbering
         // we add makes it invalid Python. This sacrifices syntax
@@ -726,13 +766,13 @@ pub fn snapshot_diagnostics<C>(
                 .iter()
                 .filter(|diagnostic| snapshot_filter(diagnostic)),
         );
+        let snapshot = apply_snapshot_filters(&snapshot);
 
         let name = test.name().replace(' ', "_").replace(':', "__");
         insta::with_settings!(
             {
                 snapshot_path => snapshot_path,
                 input_file => name.clone(),
-                filters => vec![(r"\\", "/")],
                 prepend_module_to_snapshot => false,
             },
             { insta::assert_snapshot!(name, snapshot) }
@@ -742,11 +782,12 @@ pub fn snapshot_diagnostics<C>(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::apply_snapshot_filters;
+    use super::{apply_snapshot_filters, normalize_windows_snapshot_paths};
     use ruff_db::Db;
     use ruff_db::files::Files;
     use ruff_db::system::{DbWithTestSystem, System, TestSystem};
     use ruff_db::vendored::VendoredFileSystem;
+    use ruff_python_trivia::textwrap::dedent;
 
     /// Database that can be used for testing.
     ///
@@ -800,5 +841,75 @@ pub(crate) mod tests {
         let rendered = " ::: .venv/lib/python3.10/site-packages/dependency.py:1:5";
 
         assert_eq!(apply_snapshot_filters(rendered), rendered);
+    }
+
+    fn assert_normalized_windows_snapshot_paths(rendered: &str, expected: &str) {
+        let rendered = dedent(rendered);
+        let rendered = rendered.trim_matches('\n');
+        let expected = dedent(expected);
+        let expected = expected.trim_matches('\n');
+
+        assert_eq!(normalize_windows_snapshot_paths(rendered), expected);
+        if cfg!(windows) {
+            assert_eq!(apply_snapshot_filters(rendered), expected);
+        } else {
+            assert_eq!(apply_snapshot_filters(rendered), rendered);
+        }
+    }
+
+    #[test]
+    fn normalizes_paths_without_changing_python_escapes() {
+        assert_normalized_windows_snapshot_paths(
+            r#"
+                error: invalid escape `\x41`
+                  --> src\example.py:1:1
+                 ::: src\other.py:2:1
+                1 | value = b"\x41"
+                  - value = b"\033"
+                1 + value = b"\a"
+                help: See src\other.py
+                "#,
+            r#"
+                error: invalid escape `\x41`
+                  --> src/example.py:1:1
+                 ::: src/other.py:2:1
+                1 | value = b"\x41"
+                  - value = b"\033"
+                1 + value = b"\a"
+                help: See src/other.py
+                "#,
+        );
+    }
+
+    #[test]
+    fn normalizes_paths_in_diagnostic_titles() {
+        assert_normalized_windows_snapshot_paths(
+            r#"
+                error: Widget @ src\pkg.with.dot\widget.py:1:1
+                 --> src\main.py:2:1
+                "#,
+            r#"
+                error: Widget @ src/pkg.with.dot/widget.py:1:1
+                 --> src/main.py:2:1
+                "#,
+        );
+    }
+
+    #[test]
+    fn normalizes_drive_and_unc_paths() {
+        assert_normalized_windows_snapshot_paths(
+            r#"
+                error: escaped path
+                 --> C:\src\example.py:1:1
+                 ::: \\server\share\other.py:2:1
+                1 | value = "C:\src\example.py"
+                "#,
+            r#"
+                error: escaped path
+                 --> C:/src/example.py:1:1
+                 ::: //server/share/other.py:2:1
+                1 | value = "C:\src\example.py"
+                "#,
+        );
     }
 }

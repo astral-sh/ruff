@@ -61,6 +61,46 @@ class DataFrame:
     pass
 ```
 
+## Disjoint `TypeIs` types
+
+`left.py`:
+
+```py
+from typing import final
+
+@final
+class Item: ...
+```
+
+`right.py`:
+
+```py
+from typing import final
+
+@final
+class Item: ...
+```
+
+```pyi
+from typing_extensions import TypeIs
+
+import left
+import right
+
+# snapshot: disjoint-type-is-narrowing
+def is_right_item(value: left.Item) -> TypeIs[right.Item]: ...
+```
+
+```snapshot
+error[disjoint-type-is-narrowing]: Narrowed type `right.Item` is disjoint from the declared parameter type `left.Item`
+ --> src/mdtest_snippet.pyi:7:40
+  |
+7 | def is_right_item(value: left.Item) -> TypeIs[right.Item]: ...
+  |                                        ^^^^^^^^^^^^^^^^^^
+info: `left.Item` is disjoint from `right.Item`
+info: `right.Item` is `@final` and not a subclass of `left.Item`
+```
+
 ## Variadic positional parameter annotations
 
 A variadic positional parameter's annotation uses the same qualified type name as the assignment
@@ -122,14 +162,13 @@ def assign(**values: first.Value) -> None:
 ```
 
 ```snapshot
-error[invalid-assignment]: Object of type `dict[str, first.Value | second.Value]` is not assignable to `dict[str, first.Value]`
+error[invalid-assignment]: Object of type `dict[str, second.Value]` is not assignable to `dict[str, first.Value]`
  --> src/mdtest_snippet.py:5:14
   |
 4 | def assign(**values: first.Value) -> None:
   |                      ----------- Keyword-variadic parameter annotation declares the type as `dict[str, first.Value]`
 5 |     values = {"item": second.Value()}  # snapshot: invalid-assignment
-  |              ^^^^^^^^^^^^^^^^^^^^^^^^ Incompatible value of type `dict[str, first.Value | second.Value]`
-info: element `second.Value` of union `first.Value | second.Value` is not assignable to `first.Value`
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^ Incompatible value of type `dict[str, second.Value]`
 ```
 
 ## Ambiguous declaration origins

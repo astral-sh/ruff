@@ -8,6 +8,7 @@ use std::collections::hash_map::Entry;
 use std::ops::ControlFlow;
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 use ty_python_core::definition::Definition;
 
 use crate::{AnalysisSettings, Db, Program, ProgramEnvironment, place::PlaceAndQualifiers};
@@ -15,17 +16,18 @@ use crate::{AnalysisSettings, Db, Program, ProgramEnvironment, place::PlaceAndQu
 use super::{
     CallArguments, EnumLiteralType, IntersectionBuilder, KnownBoundMethodType, KnownClass,
     LiteralValueType, LiteralValueTypeKind, MemberLookupPolicy, SubclassOfInner, Truthiness, Type,
-    TypeContext, TypeVarBoundOrConstraints, UnionBuilder,
+    TypeContext, TypeVarBoundOrConstraints, UnionBuilder, UnionType,
     bool::BoolError,
     cyclic::ActiveRecursionDetector,
     enums::{enum_member_literals, enum_metadata},
+    infer::RichCompareOperator,
     literal::{LiteralComparisonKind, WideLiteralComparison},
 };
 
 mod enums;
 
-pub(super) use self::enums::enum_has_distinct_member_equality;
 use self::enums::evaluate_enum_comparison;
+pub(super) use self::enums::{enum_has_distinct_member_equality, enum_value_comparison_pairs};
 
 /// The result of evaluating a runtime comparison between two types.
 ///
@@ -254,6 +256,7 @@ fn evaluate_type_comparison<'db>(
         .or_else(|| {
             builtin_literal_constraint(db, env, left, right, operator, condition_expects_equality)
         })
+        .or_else(|| enums::enum_value_constraint(db, env, left, right, operator, branch))
         .or_else(|| {
             ComparisonEvaluator::new(db, env, soundness_policy)
                 .evaluate(left, right, branch, operator)
@@ -335,13 +338,18 @@ impl<'db> ContainerElementEqualityEvaluator<'db> {
             return Ok(truthiness);
         }
 
-        let Some(result) = Type::try_call_rich_comparison_dunder(
+        // Both the normal and reflected methods on these builtins return `bool`.
+        // Calling them cannot refine an ambiguous result, and binding a reflected
+        // method to every literal in a wide union can itself be quadratic.
+        if has_builtin_scalar_equality(db, left) && has_builtin_scalar_equality(db, right) {
+            return Ok(Truthiness::Ambiguous);
+        }
+
+        let Some(result) = RichCompareOperator::Eq.try_call(
             db,
             &self.evaluator.env,
             left,
             right,
-            "__eq__",
-            "__eq__",
             MemberLookupPolicy::default(),
         ) else {
             return Ok(Truthiness::Ambiguous);
@@ -354,6 +362,39 @@ impl<'db> ContainerElementEqualityEvaluator<'db> {
             Truthiness::Uninhabited => Truthiness::AlwaysTrue,
             Truthiness::AlwaysFalse | Truthiness::Ambiguous => Truthiness::Ambiguous,
         })
+    }
+}
+
+fn is_builtin_scalar<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    match ty {
+        Type::LiteralValue(literal) => literal.kind().known_class().is_some(),
+        Type::NominalInstance(instance) => matches!(
+            instance.known_class(db),
+            Some(
+                KnownClass::Int
+                    | KnownClass::Bool
+                    | KnownClass::Str
+                    | KnownClass::Bytes
+                    | KnownClass::NoneType
+            )
+        ),
+        _ => false,
+    }
+}
+
+fn has_builtin_scalar_equality<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    // Membership can compare the same union against every element in a container.
+    #[salsa::tracked(returns(copy))]
+    fn all_builtin_scalars<'db>(db: &'db dyn Db, union: UnionType<'db>) -> bool {
+        union
+            .elements(db)
+            .iter()
+            .all(|&ty| is_builtin_scalar(db, ty))
+    }
+
+    match ty.resolve_type_alias(db) {
+        Type::Union(union) => all_builtin_scalars(db, union),
+        ty => is_builtin_scalar(db, ty),
     }
 }
 
@@ -1393,6 +1434,7 @@ fn evaluate_against_results<'db>(
     let mut all_false = true;
     let mut builder = UnionBuilder::new(db, env);
     let mut any = false;
+    let mut excluded_member = None;
 
     for result in results {
         any = true;
@@ -1410,6 +1452,30 @@ fn evaluate_against_results<'db>(
                 }
             }
             ComparisonResult::CanNarrow(narrowed) => {
+                // Suppose `text` is a `str` and `code` is a member of a `StrEnum` called
+                // `Code`, either `Code.A` or `Code.B`. Then `text != code` constrains
+                // `text` to `~Literal[Code.A] | ~Literal[Code.B]`.
+                //
+                // If we know `A` and `B` are distinct, the union of their negations
+                // simplifies to `object`, just as it does for two distinct non-enum
+                // literals. If we know they are aliases, both names resolve to the
+                // same member, so we only have a single exclusion.
+                //
+                // The expensive case is when we can't tell whether the names are
+                // aliases, for example because their values are computed at runtime.
+                // Neither simplification applies, so building the union can require
+                // comparing every pair of exclusions in a large enum. To avoid this,
+                // we conservatively stop narrowing `text` as soon as we see two
+                // different enum literals.
+                if let Type::Intersection(exclusion) = narrowed
+                    && exclusion.is_simple_negation(db)
+                    && let Some(excluded) = exclusion.iter_negative(db).next()
+                    && let Some(member) = excluded.as_enum_literal()
+                    && let Some(previous) = excluded_member.replace(member)
+                    && previous != member
+                {
+                    return ComparisonResult::Ambiguous;
+                }
                 all_true = false;
                 all_false = false;
                 builder = builder.add(narrowed);
@@ -1454,8 +1520,7 @@ fn evaluate_intersection_left<'db>(
     let mut any_true = false;
     let mut any_false = false;
     let mut any_ambiguous = false;
-    let mut any_narrowing = false;
-    let mut builder = IntersectionBuilder::new(db, &evaluator.env).add_positive(original);
+    let mut narrowed_types = SmallVec::<[_; 1]>::new();
 
     for element in positive {
         match evaluator.evaluate(*element, other, branch, operator) {
@@ -1474,14 +1539,13 @@ fn evaluate_intersection_left<'db>(
                     return ComparisonResult::Ambiguous;
                 }
 
-                any_narrowing = true;
-                builder.add_positive_in_place(narrowed);
+                narrowed_types.push(narrowed);
             }
             ComparisonResult::Ambiguous => any_ambiguous = true,
         }
     }
 
-    if any_ambiguous || (any_narrowing && (any_true || any_false)) {
+    if any_ambiguous || (!narrowed_types.is_empty() && (any_true || any_false)) {
         return ComparisonResult::Ambiguous;
     }
 
@@ -1489,7 +1553,12 @@ fn evaluate_intersection_left<'db>(
         (true, false) => ComparisonResult::AlwaysTrue,
         (false, true) => ComparisonResult::AlwaysFalse,
         (true, true) => ComparisonResult::Ambiguous,
-        (false, false) => ComparisonResult::CanNarrow(builder.build()),
+        (false, false) => ComparisonResult::CanNarrow(
+            IntersectionBuilder::new(db, &evaluator.env)
+                .add_positive(original)
+                .positive_elements(narrowed_types)
+                .build(),
+        ),
     }
 }
 
@@ -1857,6 +1926,14 @@ enum ComparisonOperator {
 }
 
 impl ComparisonOperator {
+    fn from_rich(op: RichCompareOperator) -> Option<Self> {
+        match op {
+            RichCompareOperator::Eq => Some(Self::Equality),
+            RichCompareOperator::Ne => Some(Self::Inequality),
+            _ => None,
+        }
+    }
+
     const fn dunder(self) -> &'static str {
         match self {
             ComparisonOperator::Equality => "__eq__",
@@ -1894,6 +1971,7 @@ enum KnownComparisonSemantics {
     Str,
     Bytes,
     Tuple,
+    List,
     Dict,
 }
 
@@ -2036,7 +2114,7 @@ impl KnownComparisonSemantics {
 }
 
 /// Classify the implementation once per class so every enum member can reuse it.
-#[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
 fn class_comparison_semantics<'db>(
     db: &'db dyn Db,
     program: Program<'db>,
@@ -2047,23 +2125,14 @@ fn class_comparison_semantics<'db>(
     let dunder = lookup_dunder(db, env, class, operator.dunder())?;
 
     if dunder.place.is_undefined() {
-        if operator == ComparisonOperator::Inequality {
-            let equality = lookup_dunder(db, env, class, "__eq__")?;
-            // `tuple.__ne__` delegates to its builtin equality implementation.
-            let tuple_equality = lookup_dunder(
-                db,
-                env,
-                KnownClass::Tuple.to_class_literal(db, env),
-                "__eq__",
-            )?;
-            if same_member_implementation(db, equality, tuple_equality) {
-                return Some(KnownComparisonSemantics::Tuple);
+        return match operator {
+            ComparisonOperator::Equality => Some(KnownComparisonSemantics::Object),
+            // Typeshed omits `__ne__` for builtins like `list`, `tuple`, and `dict` whose
+            // inequality negates equality. Custom equality remains unknown.
+            ComparisonOperator::Inequality => {
+                class_comparison_semantics(db, program, class, ComparisonOperator::Equality)
             }
-            if !equality.place.is_undefined() {
-                return None;
-            }
-        }
-        return Some(KnownComparisonSemantics::Object);
+        };
     }
 
     for (known_class, semantics) in [
@@ -2071,6 +2140,7 @@ fn class_comparison_semantics<'db>(
         (KnownClass::Str, KnownComparisonSemantics::Str),
         (KnownClass::Bytes, KnownComparisonSemantics::Bytes),
         (KnownClass::Tuple, KnownComparisonSemantics::Tuple),
+        (KnownClass::List, KnownComparisonSemantics::List),
         (KnownClass::Dict, KnownComparisonSemantics::Dict),
     ] {
         if same_member_implementation(

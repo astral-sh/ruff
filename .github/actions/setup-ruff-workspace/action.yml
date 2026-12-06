@@ -30,20 +30,20 @@ runs:
       run: |
         case "$RUNNER_OS/$RUNNER_ARCH" in
           Linux/X64)
-            uv_version="0.13.7"
-            uv_checksum="c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
+            uv_version="0.13.12"
+            uv_checksum="0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee"
             ;;
           Linux/ARM64)
-            uv_version="0.13.7"
-            uv_checksum="71279f8d3c67241e807b9d8db872d1bf541579fb9f08b7d1eb1682196d1e57dc"
+            uv_version="0.13.12"
+            uv_checksum="33566e9a9736a658745e843cae59e9d749c46b370ec1a96394a1bbae4cfc64bc"
             ;;
           macOS/ARM64)
-            uv_version="0.13.7"
-            uv_checksum="81b811b57e4624df7ed3aac148e0359100d9962f3d9dce00aec533dc2e086731"
+            uv_version="0.13.12"
+            uv_checksum="d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c"
             ;;
           Windows/X64)
-            uv_version="0.13.7"
-            uv_checksum="0cdc5b38fe5a8168ed6a25814f5ba43c21d313dd3187314fccb37b7cec46e021"
+            uv_version="0.13.12"
+            uv_checksum="12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d"
             ;;
           *)
             echo "Unsupported uv runner: $RUNNER_OS/$RUNNER_ARCH" >&2
@@ -55,7 +55,7 @@ runs:
           echo "checksum=$uv_checksum"
         } >> "$GITHUB_OUTPUT"
 
-    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
       with:
         version: ${{ steps.release.outputs.version }}
         checksum: ${{ steps.release.outputs.checksum }}

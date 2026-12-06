@@ -62,8 +62,9 @@ use crate::types::{
 };
 use crate::{Db, FxIndexSet};
 
+pub(super) use builder::MethodCall;
 use builder::TypeInferenceBuilder;
-pub(super) use comparisons::UnsupportedComparisonError;
+pub(super) use comparisons::{RichCompareOperator, UnsupportedComparisonError};
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::expression::{Expression, ExpressionKind};
 use ty_python_core::scope::ScopeId;
@@ -73,7 +74,6 @@ use ty_python_core::{ExpressionNodeKey, SemanticIndex, Statement, Truthiness, se
 
 mod builder;
 mod legacy_type_alias;
-use legacy_type_alias::legacy_type_alias_definition;
 pub(super) use legacy_type_alias::legacy_type_alias_parameters;
 mod comparisons;
 mod expression_truthiness;
@@ -109,7 +109,7 @@ pub(super) struct CyclicTypeAliasError<'db> {
 /// which recursive references remain in the recovered type.
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|db, id, definition: Definition<'db>, parameters: Option<crate::types::GenericContext<'db>>| {
+    cycle_initial=|db, id, _, definition: Definition<'db>, parameters: Option<crate::types::GenericContext<'db>>| {
         LegacyTypeAliasInference {
             ty: Ok(Type::Recursive(RecursiveType::initial(db, definition, id, parameters))),
             context: InferContextResult::default(),
@@ -167,7 +167,7 @@ pub(super) struct LegacyTypeAliasInference<'db> {
 /// separately so unchecked dependencies and local suppressions do not hide the explanation.
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|_, _, _| TypeCheckDiagnostics::default(),
+    cycle_initial=|_, _, _, _| TypeCheckDiagnostics::default(),
     heap_size=ruff_memory_usage::heap_size
 )]
 pub(super) fn non_alias_type_expression_diagnostics<'db>(
@@ -256,7 +256,7 @@ fn normalize_collection_use_constraints<'db>(
 /// Use when resolving a place use or public type of a place.
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|db, id, definition: Definition<'db>| {
+    cycle_initial=|db, id, _, definition: Definition<'db>| {
         DefinitionInference::cycle_initial(db, definition, Type::divergent(id))
     },
     cycle_fn=|db: &'db dyn Db, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
@@ -312,9 +312,14 @@ pub(crate) fn is_discarded_dict_key_assignment<'db>(
 /// `@staticmethod`).
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|_, _, _| FunctionDecoratorInference {
+    cycle_initial=|_, _, _, _| FunctionDecoratorInference {
+        is_cycle_head: true,
         may_produce_abstract_method: true,
         ..FunctionDecoratorInference::default()
+    },
+    cycle_fn=|_, _, _, mut inference: FunctionDecoratorInference<'db>, _| {
+        inference.is_cycle_head = true;
+        inference
     },
     heap_size=ruff_memory_usage::heap_size
 )]
@@ -355,6 +360,7 @@ pub(crate) fn function_known_decorator_flags<'db>(
 /// function-definition inference.
 #[derive(Debug, Eq, PartialEq, Default, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct FunctionDecoratorInference<'db> {
+    is_cycle_head: bool,
     expression_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
     deferred_name_loads: FrozenSet<ExpressionNodeKey>,
     bindings: Box<[(Definition<'db>, Type<'db>)]>,
@@ -413,7 +419,7 @@ impl<'db> FunctionDecoratorInference<'db> {
 /// Function parameter defaults are inferred separately by [`infer_function_default_types`].
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|db, id, definition: Definition<'db>| {
+    cycle_initial=|db, id, _, definition: Definition<'db>| {
         DefinitionInference::cycle_initial(db, definition, Type::divergent(id))
     },
     cycle_fn=|db: &'db dyn Db, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
@@ -459,7 +465,7 @@ pub(crate) fn infer_deferred_types<'db>(
 /// Keeping the results separate also avoids caching annotation expressions twice.
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|db, id, definition: Definition<'db>| {
+    cycle_initial=|db, id, _, definition: Definition<'db>| {
         DefinitionInference::cycle_initial(db, definition, Type::divergent(id))
     },
     cycle_fn=|db: &'db dyn Db, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
@@ -493,9 +499,9 @@ pub(crate) fn infer_function_default_types<'db>(
 /// Use when checking a scope, or needing to provide a type for an arbitrary expression in the
 /// scope.
 ///
-/// Unlike [`infer_scope_types`], this function does not take a type context, as it may infer
+/// Unlike `infer_scope_types`, this function does not take a type context, as it may infer
 /// the parent scope to obtain the necessary type context by which to infer the inner scope.
-pub(crate) fn infer_complete_scope_types<'db>(
+pub fn infer_complete_scope_types<'db>(
     db: &'db dyn Db,
     scope: ScopeId<'db>,
 ) -> &'db ScopeInference<'db> {
@@ -533,7 +539,7 @@ pub(crate) fn infer_scope_types<'db>(
 
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|_, id, _| ScopeInference::cycle_initial(Type::divergent(id)),
+    cycle_initial=|_, id, _, _| ScopeInference::cycle_initial(Type::divergent(id)),
     cycle_fn=|db, cycle, previous: &ScopeInference<'db>, inference: ScopeInference<'db>, input: InferScope<'db>| {
         let (scope, _) = input.into_inner(db);
         let env = ProgramEnvironment::from_scope(scope);
@@ -602,7 +608,7 @@ pub(crate) fn infer_predicate_truthiness<'db>(
 /// Reachability walks can revisit the same predicate for many different bindings.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _| Truthiness::Ambiguous,
+    cycle_initial = |_, _, _, _| Truthiness::Ambiguous,
     cycle_fn = |_, cycle: &salsa::Cycle, previous: &Truthiness, current: Truthiness, _| {
         // A predicate can guard one of its own inputs. Keep both outcomes when iterations
         // disagree, but give the initial ambiguous result a chance to resolve first.
@@ -638,7 +644,7 @@ fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'d
 
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=expression_cycle_initial,
+    cycle_initial=|db, id, _, input| expression_cycle_initial(db, id, input),
     cycle_fn=|db, cycle, previous: &ExpressionInference<'db>, inference: ExpressionInference<'db>, input: InferExpression<'db>| {
         let (expression, _) = input.into_inner(db);
         let env = ProgramEnvironment::from_scope(expression.scope(db));
@@ -720,7 +726,7 @@ pub(crate) fn infer_expression_type<'db>(
 
 #[salsa::tracked(
     returns(copy),
-    cycle_initial=|_, id, _| Type::divergent(id),
+    cycle_initial=|_, id, _, _| Type::divergent(id),
     cycle_fn=|db, cycle, previous: &Type<'db>, result: Type<'db>, input: InferExpression<'db>| {
         let (expression, _) = input.into_inner(db);
         let env = ProgramEnvironment::from_scope(expression.scope(db));
@@ -760,7 +766,7 @@ pub(super) fn infer_statement_types<'db>(
 
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|db, id, statement: StatementInner<'db>| {
+    cycle_initial=|db, id, _, statement: StatementInner<'db>| {
         StatementInferenceInner::cycle_initial(statement.scope(db), Type::divergent(id))
     },
     cycle_fn=|db, cycle, previous: &StatementInferenceInner<'db>, inference: StatementInferenceInner<'db>, statement: StatementInner<'db>| {
@@ -884,7 +890,7 @@ impl<'db> InferScope<'db> {
 /// during this unpacking.
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|_, id, _| UnpackResult::cycle_initial(Type::divergent(id)),
+    cycle_initial=|_, id, _, _| UnpackResult::cycle_initial(Type::divergent(id)),
     cycle_fn=|db, cycle, previous: &UnpackResult<'db>, result: UnpackResult<'db>, unpack: Unpack<'db>| {
         let env = ProgramEnvironment::from_file(unpack.program_file(db));
         result.cycle_normalized(db, &env, previous, cycle)
@@ -926,7 +932,7 @@ pub(crate) fn nearest_enclosing_class<'db>(
         .ancestor_scopes(scope.file_scope_id(db))
         .find_map(|(_, ancestor_scope)| {
             let class = ancestor_scope.node().as_class()?;
-            let definition = semantic.expect_single_definition(class);
+            let definition = semantic.expect_single_definition(db, class);
             original_class_type(db, definition).and_then(ClassLiteral::as_static)
         })
 }
@@ -973,7 +979,7 @@ pub(crate) fn nearest_enclosing_function<'db>(
         .ancestor_scopes(scope.file_scope_id(db))
         .find_map(|(_, ancestor_scope)| {
             let func = ancestor_scope.node().as_function()?;
-            let definition = semantic.expect_single_definition(func);
+            let definition = semantic.expect_single_definition(db, func);
             infer_definition_types(db, definition).function_type(definition)
         })
 }
@@ -998,6 +1004,12 @@ pub(crate) enum InferenceRegion<'db> {
 }
 
 impl<'db> InferenceRegion<'db> {
+    /// Whether to collect binding types from nested inference regions.
+    /// Scope inference leaves these types to the individual definition queries.
+    fn collects_bindings(self) -> bool {
+        !matches!(self, Self::Scope(..))
+    }
+
     fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
         match self {
             InferenceRegion::Statement(statement) => statement.scope(db),
@@ -1013,7 +1025,7 @@ impl<'db> InferenceRegion<'db> {
 
 /// The inferred types for a scope region.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-pub(crate) struct ScopeInference<'db> {
+pub struct ScopeInference<'db> {
     /// The types of every expression in this region.
     expressions: FrozenValueMap<ExpressionNodeKey, Type<'db>>,
 
@@ -1642,7 +1654,7 @@ impl<'db> DefinitionInference<'db> {
 
             if assignment.value(&module).is_none()
                 && index
-                    .use_def_map(definition.file_scope(db))
+                    .use_def_map(db, definition.file_scope(db))
                     .bindings_at_definition(definition)
                     .any(|binding| {
                         binding
@@ -1726,12 +1738,7 @@ impl<'db> DefinitionInference<'db> {
                 .and_then(DefinitionInferenceExtra::collection_use_constraints)
             && !previous_constraints.is_empty()
         {
-            let mut extra = self
-                .extra
-                .take()
-                .map_or_else(OtherDefinitionInferenceExtra::default, |extra| {
-                    extra.into_other()
-                });
+            let mut extra = self.extra.take().map_or_default(|extra| extra.into_other());
             extend_collection_use_constraints(
                 &mut extra.collection_use_constraints,
                 previous_constraints,
@@ -1769,12 +1776,7 @@ impl<'db> DefinitionInference<'db> {
             |expression| previous.expression_type(expression).bool(db, env),
         );
         if comparison_truthiness.iter().next().is_some() {
-            let mut extra = self
-                .extra
-                .take()
-                .map_or_else(OtherDefinitionInferenceExtra::default, |extra| {
-                    extra.into_other()
-                });
+            let mut extra = self.extra.take().map_or_default(|extra| extra.into_other());
             extra.comparison_truthiness = comparison_truthiness;
             self.extra = Some(Box::new(DefinitionInferenceExtra::Other(Box::new(extra))));
         }

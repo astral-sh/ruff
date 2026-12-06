@@ -1,0 +1,23 @@
+---
+source: crates/ruff_linter/src/rules/pydocstyle/mod.rs
+---
+D403 [*] First word of the docstring should be capitalized: `here` -> `Here`
+ --> D403.py:2:5
+  |
+1 |   def first_word_lots_of_whitespace():
+2 | /     """
+3 | |
+4 | |
+5 | |
+6 | |     here is the start of my docstring!
+7 | |
+8 | |     What do you think?    
+9 | |     """
+  | |_______^
+help: Capitalize `here` to `Here`
+  |
+5 |
+  -     here is the start of my docstring!
+6 +     Here is the start of my docstring!
+7 |
+  |

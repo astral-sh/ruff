@@ -1,0 +1,154 @@
+---
+source: crates/ruff_linter/src/rules/flake8_simplify/mod.rs
+---
+SIM114 [*] Combine `if` branches using logical `or` operator
+  --> SIM114.py:1:1
+   |
+ 1 | / if x == 1:
+ 2 | |     if True:
+ 3 | |         for _ in range(20):
+ 4 | |             print("hello")
+ 5 | |     elif False:
+ 6 | |         for _ in range(20):
+ 7 | |             print("hello")
+ 8 | | elif x == 2:
+ 9 | |     if True:
+10 | |         for _ in range(20):
+11 | |             print("hello")
+12 | |     elif False:
+13 | |         for _ in range(20):
+14 | |             print("hello")
+   | |__________________________^
+15 |
+16 |   if result.eofs == "O":
+   |
+help: Combine `if` branches
+  |
+  - if x == 1:
+  -     if True:
+  -         for _ in range(20):
+  -             print("hello")
+  -     elif False:
+  -         for _ in range(20):
+  -             print("hello")
+  - elif x == 2:
+1 + if x == 1 or x == 2:
+2 |     if True:
+  |
+
+SIM114 [*] Combine `if` branches using logical `or` operator
+ --> SIM114.py:2:5
+  |
+1 |   if x == 1:
+2 | /     if True:
+3 | |         for _ in range(20):
+4 | |             print("hello")
+5 | |     elif False:
+6 | |         for _ in range(20):
+7 | |             print("hello")
+  | |__________________________^
+8 |   elif x == 2:
+9 |       if True:
+  |
+help: Combine `if` branches
+  |
+1 | if x == 1:
+  -     if True:
+  -         for _ in range(20):
+  -             print("hello")
+  -     elif False:
+2 +     if True or False:
+3 |         for _ in range(20):
+  |
+
+SIM114 [*] Combine `if` branches using logical `or` operator
+  --> SIM114.py:9:5
+   |
+ 7 |               print("hello")
+ 8 |   elif x == 2:
+ 9 | /     if True:
+10 | |         for _ in range(20):
+11 | |             print("hello")
+12 | |     elif False:
+13 | |         for _ in range(20):
+14 | |             print("hello")
+   | |__________________________^
+15 |
+16 |   if result.eofs == "O":
+   |
+help: Combine `if` branches
+   |
+8  | elif x == 2:
+   -     if True:
+   -         for _ in range(20):
+   -             print("hello")
+   -     elif False:
+9  +     if True or False:
+10 |         for _ in range(20):
+   |
+
+SIM114 [*] Combine `if` branches using logical `or` operator
+  --> SIM114.py:20:1
+   |
+18 |   elif result.eofs == "S":
+19 |       skipped = 1
+20 | / elif result.eofs == "F":
+21 | |     errors = 1
+22 | | elif result.eofs == "E":
+23 | |     errors = 1
+   | |______________^
+24 |   elif result.eofs == "X":
+25 |       errors = 1
+   |
+help: Combine `if` branches
+   |
+19 |     skipped = 1
+   - elif result.eofs == "F":
+   -     errors = 1
+   - elif result.eofs == "E":
+20 + elif result.eofs == "F" or result.eofs == "E":
+21 |     errors = 1
+   |
+
+SIM114 [*] Combine `if` branches using logical `or` operator
+  --> SIM114.py:22:1
+   |
+20 |   elif result.eofs == "F":
+21 |       errors = 1
+22 | / elif result.eofs == "E":
+23 | |     errors = 1
+24 | | elif result.eofs == "X":
+25 | |     errors = 1
+   | |______________^
+26 |   elif result.eofs == "C":
+27 |       errors = 1
+   |
+help: Combine `if` branches
+   |
+21 |     errors = 1
+   - elif result.eofs == "E":
+   -     errors = 1
+   - elif result.eofs == "X":
+22 + elif result.eofs == "E" or result.eofs == "X":
+23 |     errors = 1
+   |
+
+SIM114 [*] Combine `if` branches using logical `or` operator
+  --> SIM114.py:24:1
+   |
+22 |   elif result.eofs == "E":
+23 |       errors = 1
+24 | / elif result.eofs == "X":
+25 | |     errors = 1
+26 | | elif result.eofs == "C":
+27 | |     errors = 1
+   | |______________^
+help: Combine `if` branches
+   |
+23 |     errors = 1
+   - elif result.eofs == "X":
+   -     errors = 1
+   - elif result.eofs == "C":
+24 + elif result.eofs == "X" or result.eofs == "C":
+25 |     errors = 1
+   |

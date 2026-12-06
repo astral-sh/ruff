@@ -7,6 +7,7 @@ use crate::{
         diagnostic::{
             INVALID_LEGACY_TYPE_VARIABLE, INVALID_PARAMSPEC, INVALID_TYPE_VARIABLE_BOUND,
             INVALID_TYPE_VARIABLE_CONSTRAINTS, INVALID_TYPE_VARIABLE_DEFAULT,
+            MISMATCHED_PARAMSPEC_NAME, MISMATCHED_TYPEVAR_NAME, MISMATCHED_TYPEVARTUPLE_NAME,
             report_mismatched_type_name,
         },
         infer::{
@@ -24,6 +25,7 @@ use ruff_db::{
     diagnostic::{Annotation, Span},
     parsed::parsed_module,
 };
+use ruff_diagnostics::Applicability;
 use ruff_python_ast::{self as ast, PythonVersion};
 use ruff_text_size::{Ranged, TextRange};
 use ty_python_core::{
@@ -481,10 +483,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // when processing the class definition.
         let expected_binding_def = match self.scope().node(db) {
             NodeWithScopeKind::FunctionTypeParameters(function) => {
-                self.index.expect_single_definition(function)
+                self.index.expect_single_definition(db, function)
             }
             NodeWithScopeKind::TypeAliasTypeParameters(type_alias) => {
-                self.index.expect_single_definition(type_alias)
+                self.index.expect_single_definition(db, type_alias)
             }
             _ => return false,
         };
@@ -781,8 +783,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let mut covariant = false;
         let mut contravariant = false;
         let mut infer_variance = false;
-        let mut name_param_ty = None;
-        let mut name_param_node = None;
+        let mut name_argument = None;
 
         if arguments.args.len() > 1 {
             return error(
@@ -817,9 +818,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             kwarg,
                         );
                     }
-                    name_param_node = Some(&kwarg.value);
-                    name_param_ty =
-                        Some(self.infer_expression(&kwarg.value, TypeContext::default()));
+                    let ty = self.infer_expression(&kwarg.value, TypeContext::default());
+                    name_argument = Some((&kwarg.value, ty));
                 }
                 "default" => {
                     if !assume_all_features
@@ -964,10 +964,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             (false, false, true) => None,
         };
 
-        let Some(name_param_ty) = name_param_ty.or_else(|| {
+        let Some((name_arg, name_param_ty)) = name_argument.or_else(|| {
             arguments
                 .find_positional(0)
-                .map(|arg| self.infer_expression(arg, TypeContext::default()))
+                .map(|arg| (arg, self.infer_expression(arg, TypeContext::default())))
         }) else {
             return error(
                 &self.context,
@@ -976,14 +976,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         };
 
-        let Some(name_param) = name_param_ty.as_string_literal().map(|name| name.value(db)) else {
+        let name_param = name_param_ty
+            .resolve_string_literal(db)
+            .map(|name| name.value(db));
+        if name_param.is_none()
+            && !name_param_ty.is_assignable_to(db, env, KnownClass::Str.to_instance(db, env))
+        {
             return error(
                 &self.context,
-                "The first argument to `TypeVarTuple` must be a string literal",
+                "The first argument to `TypeVarTuple` must be a string",
                 call_expr,
             );
-        };
-        let name_param_node = name_param_node.or_else(|| arguments.find_positional(0));
+        }
 
         let ast::Expr::Name(ast::ExprName {
             id: target_name, ..
@@ -996,16 +1000,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         };
 
-        if name_param != target_name {
+        if name_param != Some(target_name.as_str()) {
             report_mismatched_type_name(
                 &self.context,
-                name_param_node
-                    .map(Ranged::range)
-                    .unwrap_or_else(|| call_expr.range()),
+                &MISMATCHED_TYPEVARTUPLE_NAME,
+                name_arg,
                 "TypeVarTuple",
                 target_name,
-                Some(name_param),
-                name_param_ty,
+                name_param.ok_or(name_param_ty),
+                Some(Applicability::Safe),
             );
         }
 
@@ -1055,8 +1058,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let mut covariant = false;
         let mut contravariant = false;
         let mut infer_variance = false;
-        let mut name_param_ty = None;
-        let mut name_param_node = None;
+        let mut name_argument = None;
 
         if arguments.args.len() > 1 {
             return error(
@@ -1085,7 +1087,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             match identifier.id().as_str() {
                 "name" => {
                     // Duplicate keyword argument is a syntax error, so we don't have to check if
-                    // `name_param_ty.is_some()` here.
+                    // `name_argument.is_some()` here.
                     if !arguments.args.is_empty() {
                         return error(
                             &self.context,
@@ -1093,9 +1095,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             kwarg,
                         );
                     }
-                    name_param_node = Some(&kwarg.value);
-                    name_param_ty =
-                        Some(self.infer_expression(&kwarg.value, TypeContext::default()));
+                    let ty = self.infer_expression(&kwarg.value, TypeContext::default());
+                    name_argument = Some((&kwarg.value, ty));
                 }
                 "bound" => {
                     return error(
@@ -1217,10 +1218,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             (false, false, true) => None,
         };
 
-        let Some(name_param_ty) = name_param_ty.or_else(|| {
+        let Some((name_arg, name_param_ty)) = name_argument.or_else(|| {
             arguments
                 .find_positional(0)
-                .map(|arg| self.infer_expression(arg, TypeContext::default()))
+                .map(|arg| (arg, self.infer_expression(arg, TypeContext::default())))
         }) else {
             return error(
                 &self.context,
@@ -1229,14 +1230,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         };
 
-        let Some(name_param) = name_param_ty.as_string_literal().map(|name| name.value(db)) else {
+        let name_param = name_param_ty
+            .resolve_string_literal(db)
+            .map(|name| name.value(db));
+        if name_param.is_none()
+            && !name_param_ty.is_assignable_to(db, env, KnownClass::Str.to_instance(db, env))
+        {
             return error(
                 &self.context,
-                "The first argument to `ParamSpec` must be a string literal",
+                "The first argument to `ParamSpec` must be a string",
                 call_expr,
             );
-        };
-        let name_param_node = name_param_node.or_else(|| arguments.find_positional(0));
+        }
 
         let ast::Expr::Name(ast::ExprName {
             id: target_name, ..
@@ -1249,16 +1254,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         };
 
-        if name_param != target_name {
+        if name_param != Some(target_name.as_str()) {
             report_mismatched_type_name(
                 &self.context,
-                name_param_node
-                    .map(Ranged::range)
-                    .unwrap_or_else(|| call_expr.range()),
+                &MISMATCHED_PARAMSPEC_NAME,
+                name_arg,
                 "ParamSpec",
                 target_name,
-                Some(name_param),
-                name_param_ty,
+                name_param.ok_or(name_param_ty),
+                Some(Applicability::Safe),
             );
         }
 
@@ -1309,8 +1313,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let mut covariant = false;
         let mut contravariant = false;
         let mut infer_variance = false;
-        let mut name_param_ty = None;
-        let mut name_param_node = None;
+        let mut name_argument = None;
 
         if let Some(starred) = arguments.args.iter().find(|arg| arg.is_starred_expr()) {
             return error(
@@ -1331,7 +1334,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             match identifier.id().as_str() {
                 "name" => {
                     // Duplicate keyword argument is a syntax error, so we don't have to check if
-                    // `name_param_ty.is_some()` here.
+                    // `name_argument.is_some()` here.
                     if !arguments.args.is_empty() {
                         return error(
                             &self.context,
@@ -1339,9 +1342,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             kwarg,
                         );
                     }
-                    name_param_node = Some(&kwarg.value);
-                    name_param_ty =
-                        Some(self.infer_expression(&kwarg.value, TypeContext::default()));
+                    let ty = self.infer_expression(&kwarg.value, TypeContext::default());
+                    name_argument = Some((&kwarg.value, ty));
                 }
                 "bound" => has_bound = true,
                 "covariant" => {
@@ -1460,10 +1462,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             (false, false, true) => None,
         };
 
-        let Some(name_param_ty) = name_param_ty.or_else(|| {
+        let Some((name_arg, name_param_ty)) = name_argument.or_else(|| {
             arguments
                 .find_positional(0)
-                .map(|arg| self.infer_expression(arg, TypeContext::default()))
+                .map(|arg| (arg, self.infer_expression(arg, TypeContext::default())))
         }) else {
             return error(
                 &self.context,
@@ -1472,14 +1474,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         };
 
-        let Some(name_param) = name_param_ty.as_string_literal().map(|name| name.value(db)) else {
+        let name_param = name_param_ty
+            .resolve_string_literal(db)
+            .map(|name| name.value(db));
+        if name_param.is_none()
+            && !name_param_ty.is_assignable_to(db, env, KnownClass::Str.to_instance(db, env))
+        {
             return error(
                 &self.context,
-                "The first argument to `TypeVar` must be a string literal.",
+                "The first argument to `TypeVar` must be a string",
                 call_expr,
             );
-        };
-        let name_param_node = name_param_node.or_else(|| arguments.find_positional(0));
+        }
 
         let ast::Expr::Name(ast::ExprName {
             id: target_name, ..
@@ -1492,20 +1498,19 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         };
 
-        if name_param != target_name {
+        if name_param != Some(target_name.as_str()) {
             report_mismatched_type_name(
                 &self.context,
-                name_param_node
-                    .map(Ranged::range)
-                    .unwrap_or_else(|| call_expr.range()),
+                &MISMATCHED_TYPEVAR_NAME,
+                name_arg,
                 "TypeVar",
                 target_name,
-                Some(name_param),
-                name_param_ty,
+                name_param.ok_or(name_param_ty),
+                Some(Applicability::Safe),
             );
         }
         let previous_definition_in = |scope, place, before| {
-            let use_def = self.index.use_def_map(scope);
+            let use_def = self.index.use_def_map(db, scope);
             use_def
                 .reachable_bindings(place)
                 .map(|binding| {
@@ -1536,7 +1541,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let scope = definition.file_scope(db);
         let place = definition.place(db);
-        let use_def = self.index.use_def_map(scope);
+        let use_def = self.index.use_def_map(db, scope);
         let definition_order = use_def.reachable_bindings(place).find_map(|binding| {
             (binding.binding.definition() == Some(definition)).then_some(binding.binding_order)
         });
@@ -1547,7 +1552,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             .or_else(|| {
                 self.forwarded_assignment_owner(scope, place.expect_symbol())
                     .and_then(|(owner_scope, owner_place)| {
-                        let owner_use_def = self.index.use_def_map(owner_scope);
+                        let owner_use_def = self.index.use_def_map(db, owner_scope);
                         let before = owner_use_def
                             .reachable_bindings(owner_place.into())
                             .find_map(|binding| {
@@ -1583,11 +1588,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // Inference of bounds, constraints, and defaults must be deferred, to avoid cycles. So we
         // only check presence/absence/number here.
 
-        let num_constraints = arguments.args.len().saturating_sub(1);
+        let constraints = arguments.args.get(1..).unwrap_or_default();
 
-        let bound_or_constraints = match (has_bound, num_constraints) {
-            (false, 0) => None,
-            (true, 0) => Some(TypeVarBoundOrConstraintsEvaluation::LazyUpperBound),
+        let bound_or_constraints = match (has_bound, constraints) {
+            (false, []) => None,
+            (true, []) => Some(TypeVarBoundOrConstraintsEvaluation::LazyUpperBound),
             (true, _) => {
                 return error(
                     &self.context,
@@ -1595,12 +1600,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     call_expr,
                 );
             }
-            (_, 1) => {
-                return error(
-                    &self.context,
-                    "A `TypeVar` cannot have exactly one constraint",
-                    &arguments.args[1],
-                );
+            (false, [constraint]) => {
+                if let Some(builder) = self
+                    .context
+                    .report_lint(&INVALID_TYPE_VARIABLE_CONSTRAINTS, constraint)
+                {
+                    builder.into_diagnostic("A `TypeVar` cannot have exactly one constraint");
+                }
+                return KnownClass::TypeVar.to_instance(db, env);
             }
             (false, _) => Some(TypeVarBoundOrConstraintsEvaluation::LazyConstraints),
         };

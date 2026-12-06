@@ -357,7 +357,7 @@ def test($):  # ty: ignore
 ```py
 a = 10
 # revealed: Literal[10]
-# error: [ignore-comment-unknown-rule] "Unknown rule `revealed-type`"
+# error: [unknown-rule-in-ignore-comment] "Unknown rule `revealed-type`"
 reveal_type(a)  # ty: ignore[revealed-type]
 ```
 
@@ -461,17 +461,61 @@ a = 10 + 4  # ty: ignore[division-by-zer]
 ```
 
 ```snapshot
-warning[ignore-comment-unknown-rule]: Unknown rule `division-by-zer`. Did you mean `division-by-zero`?
+warning[unknown-rule-in-ignore-comment]: Unknown rule `division-by-zer`. Did you mean `division-by-zero`?
  --> src/mdtest_snippet.py:2:26
   |
 2 | a = 10 + 4  # ty: ignore[division-by-zer]
   |                          ^^^^^^^^^^^^^^^
 ```
 
+## Removed rules
+
+```py
+# snapshot
+x = 1  # ty: ignore[invalid-overload]
+```
+
+```snapshot
+warning[unknown-rule-in-ignore-comment]: Rule `invalid-overload` has been removed
+ --> src/mdtest_snippet.py:2:21
+  |
+2 | x = 1  # ty: ignore[invalid-overload]
+  |                     ^^^^^^^^^^^^^^^^
+info: This rule has been split into multiple focussed rules with different severities.
+```
+
+```py
+# snapshot
+y = 2  # ty: ignore[mismatched-type-name]
+```
+
+```snapshot
+warning[unknown-rule-in-ignore-comment]: Rule `mismatched-type-name` has been removed
+ --> src/mdtest_snippet.py:4:21
+  |
+4 | y = 2  # ty: ignore[mismatched-type-name]
+  |                     ^^^^^^^^^^^^^^^^^^^^
+info: This rule has been split into a separate rule for each kind of type.
+```
+
+```py
+# snapshot
+z = 3  # ty: ignore[invalid-type-guard-call]
+```
+
+```snapshot
+warning[unknown-rule-in-ignore-comment]: Rule `invalid-type-guard-call` has been removed
+ --> src/mdtest_snippet.py:6:21
+  |
+6 | z = 3  # ty: ignore[invalid-type-guard-call]
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^
+info: Type guard calls without a narrowing target are valid and have no narrowing effect.
+```
+
 ## Code with `lint:` prefix
 
 ```py
-# error:[ignore-comment-unknown-rule] "Unknown rule `lint:division-by-zero`. Did you mean `division-by-zero`?"
+# error: [unknown-rule-in-ignore-comment] "Unknown rule `lint:division-by-zero`. Did you mean `division-by-zero`?"
 # error: [division-by-zero]
 a = 10 / 0  # ty: ignore[lint:division-by-zero]
 ```

@@ -9,6 +9,32 @@ def get_int() -> int:
 reveal_type(get_int())  # revealed: int
 ```
 
+## Calling a dynamic value
+
+A call through `Any` or `Unknown` returns the same dynamic type. Its arguments get no expected type,
+but we still check their expressions and validate unpacking.
+
+```py
+from typing import Any
+
+def needs_int(value: int) -> int:
+    return value
+
+def use(callback: Any, other):
+    reveal_type(callback())  # revealed: Any
+    reveal_type(other(1, mode="x"))  # revealed: Unknown
+    reveal_type(other.method(callback(1)))  # revealed: Unknown
+    callback((value := 1), key=reveal_type(value))  # revealed: Literal[1]
+
+    callback(needs_int("x"))  # error: [invalid-argument-type]
+    callback(key=missing)  # error: [unresolved-reference]
+    callback(
+        needs_int("x"),  # error: [invalid-argument-type]
+        *42,  # error: [not-iterable]
+    )
+    callback(**42)  # error: [invalid-argument-type]
+```
+
 ## Gradual variadic parameters
 
 ```py
@@ -1398,7 +1424,15 @@ def _(args: list[str]) -> None:
     f(*args, 1.0, c=1)  # ok
 ```
 
-Unpacking a dictionary afterwards does not prevent the positional argument from filling `b`:
+A keyword supplied by a dictionary literal also reserves its parameter. This leaves room for `1.0`
+to fill `b` even when several iterables precede it.
+
+```py
+def _(left: list[str], right: list[str]) -> None:
+    f(*left, *right, 1.0, **{"c": 1})  # no diagnostic
+```
+
+A dictionary with unknown keys leaves `b` available for the positional argument.
 
 ```py
 def g(a: str, b: float) -> None: ...

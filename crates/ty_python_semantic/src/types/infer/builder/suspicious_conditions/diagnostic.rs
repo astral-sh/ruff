@@ -1444,11 +1444,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .unwrap_or_else(|| Cow::Owned(format!("{indentation}{}", importer.indentation())));
 
         let line_ending = find_newline(&source)
-            .map(|(_, ending)| ending)
-            .unwrap_or_default()
+            .map_or_default(|(_, ending)| ending)
             .as_str();
 
-        let mut end = logical_line_end(&source, self.module().tokens(), clause.end());
+        let mut end = logical_line_end(&source, self.module().tokens(db), clause.end());
 
         // Keep trailing body comments with the `elif`, including those after a nested statement.
         for line in UniversalNewlineIterator::with_offset(&source[usize::from(end)..], end) {
@@ -1540,7 +1539,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// This preserves earlier narrowing, including constraints on captured variables.
     fn type_before_if_chain(&self, name: &ast::ExprName) -> Option<Type<'db>> {
         let db = self.db();
-        let use_def = self.index.use_def_map(self.scope().file_scope_id(db));
+        let use_def = self.index.use_def_map(db, self.scope().file_scope_id(db));
         let snapshot =
             use_def.if_chain_start_for_use(name.scoped_use_id(db, self.program_file()))?;
         let place_expr = PlaceExpr::from_expr_name(name);
@@ -1577,7 +1576,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) -> Option<Fix> {
         let first_statement = clause.body.first()?;
         let source = source_text(self.db(), self.file());
-        let tokens = self.module().tokens();
+        let tokens = self.module().tokens(self.db());
         let first_statement_line_start = source.line_start(first_statement.start());
 
         if first_statement_line_start < logical_line_end(&source, tokens, clause.start()) {
@@ -1616,8 +1615,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             condition.to_string()
         };
         let line_ending = find_newline(&source)
-            .map(|(_, ending)| ending)
-            .unwrap_or_default()
+            .map_or_default(|(_, ending)| ending)
             .as_str();
 
         Some(Fix::unsafe_edits(
