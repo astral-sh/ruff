@@ -1,5 +1,6 @@
 //! Implicit instance and class attributes inferred from method assignments.
 
+use super::member_names::NameFilter;
 use std::{convert::Infallible, ops::ControlFlow, sync::Arc};
 
 use super::{MethodDecorator, static_literal::StaticClassLiteral};
@@ -69,10 +70,14 @@ impl<'db> StaticClassLiteral<'db> {
     pub(super) fn member_sources(self, db: &'db dyn Db) -> ClassMemberSources<'db> {
         let scope = self.body_scope(db);
         let index = semantic_index(db, scope.program_file(db));
+        let table = index.shared_place_table(scope.file_scope_id(db));
+        let implicit_names = collect_implicit_attribute_names(db, scope, true);
+        let names = NameFilter::from_sources(&table, &implicit_names);
         ClassMemberSources {
             scope,
-            table: index.shared_place_table(scope.file_scope_id(db)),
-            implicit_names: collect_implicit_attribute_names(db, scope, true).into(),
+            table,
+            implicit_names: implicit_names.into(),
+            names,
         }
     }
 
@@ -470,6 +475,7 @@ pub(super) fn implicit_attribute_names<'db>(
 /// Syntax-derived sources for an explicit class member or an implicit receiver attribute.
 #[derive(Clone, Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct ClassMemberSources<'db> {
+    pub(super) names: NameFilter,
     pub(super) scope: ScopeId<'db>,
     pub(super) table: Arc<ty_python_core::place::PlaceTable>,
     implicit_names: Arc<[Name]>,
