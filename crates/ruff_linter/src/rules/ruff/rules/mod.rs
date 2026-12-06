@@ -61,6 +61,7 @@ pub(crate) use static_key_dict_comprehension::*;
 pub(crate) use tarfile_ignore_zeros_true::*;
 #[cfg(any(feature = "test-rules", test))]
 pub(crate) use test_rules::*;
+pub(crate) use unannotated_attrs_field::*;
 pub(crate) use unclear_boolean_precedence::*;
 pub(crate) use unknown_rule_in_suppression_comment::*;
 pub(crate) use unmatched_suppression_comment::*;
@@ -149,6 +150,7 @@ mod suppression_comment_visitor;
 mod tarfile_ignore_zeros_true;
 #[cfg(any(feature = "test-rules", test))]
 pub(crate) mod test_rules;
+mod unannotated_attrs_field;
 mod unclear_boolean_precedence;
 mod unknown_rule_in_suppression_comment;
 mod unmatched_suppression_comment;

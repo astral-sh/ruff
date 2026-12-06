@@ -23,18 +23,13 @@ fn is_stdlib_dataclass_field(func: &Expr, semantic: &SemanticModel) -> bool {
     semantic.matches_qualified_name(func, &["dataclasses", "field"])
 }
 
-/// Returns `true` if the given [`Expr`] is a call to an `attrs` field function.
-fn is_attrs_field(func: &Expr, semantic: &SemanticModel) -> bool {
-    semantic
-        .resolve_qualified_name(func)
-        .is_some_and(|qualified_name| {
-            // See https://github.com/python-attrs/attrs/blob/main/src/attr/__init__.py#L33
-            matches!(
-                qualified_name.segments(),
-                ["attrs", "field" | "Factory"]
-                    | ["attr", "ib" | "attr" | "attrib" | "field" | "Factory"]
-            )
-        })
+/// Returns whether this function declares an explicit attrs field.
+pub(super) fn is_attrs_field(qualified_name: &[&str]) -> bool {
+    // See https://github.com/python-attrs/attrs/blob/main/src/attr/__init__.py#L33
+    matches!(
+        qualified_name,
+        ["attrs", "field"] | ["attr", "ib" | "attr" | "attrib" | "field"]
+    )
 }
 
 /// Return `true` if `func` represents a `field()` call corresponding to the `dataclass_kind` variant passed in.
@@ -49,7 +44,10 @@ pub(super) fn is_dataclass_field(
     dataclass_kind: DataclassKind,
 ) -> bool {
     match dataclass_kind {
-        DataclassKind::Attrs(..) => is_attrs_field(func, semantic),
+        DataclassKind::Attrs(..) => semantic.resolve_qualified_name(func).is_some_and(|name| {
+            is_attrs_field(name.segments())
+                || matches!(name.segments(), ["attr" | "attrs", "Factory"])
+        }),
         DataclassKind::Stdlib => is_stdlib_dataclass_field(func, semantic),
     }
 }
