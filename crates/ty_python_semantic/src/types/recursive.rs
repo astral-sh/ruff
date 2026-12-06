@@ -72,7 +72,7 @@ use super::constraints::{ConstraintSet, IteratorConstraintsExtension};
 use super::generics::{ApplySpecialization, Specialization};
 use super::relation::{TypeRelation, TypeRelationChecker};
 use super::type_alias::AliasCycleSummary;
-use super::variance::{VarianceInferable, VarianceOrigin};
+use super::variance::{VarianceContext, VarianceInferable, VarianceOrigin};
 use super::visitor::any_over_type_including_alias_arguments;
 use super::{
     ApplyTypeMappingVisitor, BoundTypeVarIdentity, GenericContext, MaterializationKind, Type,
@@ -900,13 +900,8 @@ fn materialized_unfold<'db>(db: &'db dyn Db, recursive: RecursiveType<'db>) -> T
 }
 
 impl<'db> VarianceInferable<'db> for RecursiveType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        _env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        VarianceTerm::variable(db, VarianceOrigin::Recursive(self), typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        VarianceTerm::variable(context.db, VarianceOrigin::Recursive(self), context.typevar)
     }
 }
 

@@ -1807,6 +1807,45 @@ fn inserting_a_binding_before_a_function_preserves_importer_inference() -> anyho
 }
 
 #[test]
+fn shared_fields_use_one_union_variance_query() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY313)
+        .build()?;
+    db.write_dedented(
+        "/src/main.pyi",
+        r#"
+        from typing import Generic, ReadOnly, TypedDict, TypeVar
+
+        T_co = TypeVar("T_co", covariant=True)
+
+        class Data[T](TypedDict):
+            first: ReadOnly[tuple[tuple[T] | None] | None]
+            second: ReadOnly[tuple[tuple[T] | None] | None]
+
+        class Reader(Generic[T_co]):
+            def get(self) -> Data[T_co]: ...
+        "#,
+    )?;
+    assert_file_diagnostics(&db, "/src/main.pyi", &[]);
+
+    // Both fields share the outer query. The inner optional tuple belongs to
+    // that traversal so deeper annotations keep the same union query depth.
+    let queries = db
+        .take_salsa_events()
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.kind,
+                salsa::EventKind::WillExecute { database_key }
+                    if db.ingredient_debug_name(database_key.ingredient_index()) == "union_variance_term"
+            )
+        })
+        .count();
+    assert_eq!(queries, 1);
+    Ok(())
+}
+
+#[test]
 fn compatible_variance_change_preserves_importer_inference() -> anyhow::Result<()> {
     let mut db = TestDbBuilder::new()
         .with_python_version(PythonVersion::PY312)

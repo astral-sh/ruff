@@ -11,12 +11,11 @@ use crate::place::{
 };
 use crate::types::class::KnownClass;
 use crate::types::enums::EnumComplement;
-use crate::types::variance::{VarianceInferable, VarianceTerm};
 use crate::types::{
     ApplyTypeMappingVisitor, InstanceProjection, LiteralValueType, PromotionKind, PromotionMode,
     RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, TypePair, TypeQualifiers,
 };
-use crate::types::{BoundTypeVarIdentity, TypeVarBoundOrConstraints, visitor};
+use crate::types::{TypeVarBoundOrConstraints, visitor};
 use crate::{Db, FxOrderSet, Program};
 
 pub(crate) mod builder;
@@ -296,29 +295,6 @@ impl<'db> UnionType<'db> {
             builder.add_in_place(element);
         }
         builder.or_recursively_defined(recursively_defined).build()
-    }
-
-    /// Each variant of a recursive schema can refer to this union. Share its
-    /// symbolic variance term so those references only walk the members once.
-    #[salsa::tracked(
-        returns(copy),
-        cycle_initial=|_, _, _, _, _, _| VarianceTerm::BIVARIANT,
-        heap_size=ruff_memory_usage::heap_size
-    )]
-    pub(super) fn variance_term(
-        self,
-        db: &'db dyn Db,
-        program: Program<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        let env = ProgramEnvironment::from_program(program);
-        VarianceTerm::union(
-            db,
-            typevar,
-            self.elements(db)
-                .iter()
-                .map(|ty| ty.variance_of(db, &env, typevar)),
-        )
     }
 
     /// Returns `true` if the union contains exactly the provided type as a member.
