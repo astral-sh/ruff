@@ -105,19 +105,22 @@ impl ExceptionCheckpointState {
 pub(crate) struct ExceptionCheckpoints {
     runs: Vec<CheckpointRun>,
     revision: Revision,
+    /// Highest pending reachability ID recorded by this handler.
+    highest_tip: usize,
     // Lengths of the first checkpoint in the active run.
     initial_symbols: usize,
     initial_members: usize,
 }
 
-/// Along one path, keep only changes since the preceding checkpoint. Writing
-/// one field at a time then takes linear space. Restores and joins change the
-/// control-flow revision and start a new run.
+/// Keep changes since the preceding checkpoint along one path. A guard such
+/// as `if err: raise ValueError(err)` can also record one checkpoint on a
+/// side branch. Store both arms as updates from the checkpoint at the fork.
 ///
-/// During capture, the snapshot holds the latest checkpoint and each update
-/// saves the values it replaced. When the run ends, we undo the updates in
-/// reverse order. This leaves the first checkpoint in the snapshot and the
-/// values needed to replay the run in the updates.
+/// During capture, the snapshot holds the latest checkpoint on the current
+/// path. Updates on that path save the values they replaced. We undo a side
+/// branch when we return to the fork, and the remaining updates in reverse
+/// order when the run ends. This leaves the first checkpoint in the snapshot
+/// and the values needed to replay every checkpoint in the updates.
 #[derive(Debug)]
 struct CheckpointRun {
     snapshot: FlowSnapshot,
@@ -125,7 +128,16 @@ struct CheckpointRun {
 }
 
 #[derive(Debug)]
+enum UpdateKind {
+    InPlace,
+    AddsPlaces,
+    /// Already undone during capture. Undo it after replaying this checkpoint too.
+    SideBranch,
+}
+
+#[derive(Debug)]
 struct CheckpointUpdate {
+    kind: UpdateKind,
     state: ExceptionCheckpointSnapshot,
     reachability: ScopedReachabilityConstraintId,
     checkpoint_flow: ScopedReachabilityConstraintId,
@@ -136,9 +148,25 @@ struct CheckpointUpdate {
 impl ExceptionCheckpoints {
     pub(crate) fn push(&mut self, builder: &UseDefMapBuilder<'_>) {
         let revision = builder.checkpoint_state.control_flow_revision;
-        if self.revision == revision
-            && let Some(run) = self.runs.last_mut()
-            && let Some(mut update) = CheckpointUpdate::between(&run.snapshot, builder)
+        let same_path = self.revision == revision;
+        self.revision = revision;
+        let pending = &builder.pending_reachability;
+        // Pending IDs are append-only. For a new tip, its parent is the nearest
+        // possible earlier checkpoint and can cover unchanged places during replay.
+        let fresh_tip = pending.current.index() > self.highest_tip;
+        self.highest_tip = self.highest_tip.max(pending.current.index());
+        let retained_places = if same_path {
+            builder.symbol_states.len() + builder.member_states.len()
+        } else {
+            // Starting a run would shrink the old tables to their initial sizes.
+            // Continuing replaces those tables with an update.
+            self.initial_symbols + self.initial_members
+        };
+        if let Some(run) = self.runs.last_mut()
+            && (same_path
+                || (fresh_tip && run.resume_at(pending.constraints[pending.current].parent)))
+            && let Some(mut update) =
+                CheckpointUpdate::between(&run.snapshot, builder, retained_places)
         {
             run.snapshot.swap_update(&mut update);
             run.updates.push(update);
@@ -149,7 +177,6 @@ impl ExceptionCheckpoints {
             previous.symbol_states.shrink_to_fit();
             previous.member_states.shrink_to_fit();
         }
-        self.revision = revision;
         self.initial_symbols = builder.symbol_states.len();
         self.initial_members = builder.member_states.len();
         self.runs.push(CheckpointRun {
@@ -162,7 +189,9 @@ impl ExceptionCheckpoints {
     fn rewind(&mut self) -> Option<&mut FlowSnapshot> {
         let run = self.runs.last_mut()?;
         for update in run.updates.iter_mut().rev() {
-            run.snapshot.swap_update(update);
+            if !matches!(update.kind, UpdateKind::SideBranch) {
+                run.snapshot.swap_update(update);
+            }
         }
         // A place added during the run has no previous value to swap back in.
         // Remove it now that its initial value is in the update that introduced it.
@@ -172,8 +201,31 @@ impl ExceptionCheckpoints {
     }
 }
 
+impl CheckpointRun {
+    /// Resume at the latest checkpoint or undo a single update to recover the fork.
+    fn resume_at(&mut self, parent: PendingReachabilityId) -> bool {
+        if parent == self.snapshot.pending_reachability {
+            return true;
+        }
+        if let Some(arm) = self.updates.last_mut()
+            && parent == arm.pending_reachability
+            && matches!(arm.kind, UpdateKind::InPlace)
+        {
+            // With no new places, swapping back restores the exact fork.
+            self.snapshot.swap_update(arm);
+            arm.kind = UpdateKind::SideBranch;
+            return true;
+        }
+        false
+    }
+}
+
 impl CheckpointUpdate {
-    fn between(previous: &FlowSnapshot, current: &UseDefMapBuilder<'_>) -> Option<Self> {
+    fn between(
+        previous: &FlowSnapshot,
+        current: &UseDefMapBuilder<'_>,
+        retained_places: usize,
+    ) -> Option<Self> {
         fn changed<'a, I: Idx + Into<ScopedPlaceId>>(
             previous: &IndexSlice<I, PendingPlaceState>,
             current: &'a IndexSlice<I, PendingPlaceState>,
@@ -205,11 +257,16 @@ impl CheckpointUpdate {
         );
         let count = current.symbol_states.len() + current.member_states.len();
         if changes.len() * size_of::<(ScopedPlaceId, PendingPlaceState)>()
-            >= count * size_of::<PendingPlaceState>()
+            >= retained_places * size_of::<PendingPlaceState>()
         {
             return None;
         }
         Some(Self {
+            kind: if count == previous.symbol_states.len() + previous.member_states.len() {
+                UpdateKind::InPlace
+            } else {
+                UpdateKind::AddsPlaces
+            },
             state: current.checkpoint_state.snapshot(),
             reachability: current.reachability,
             checkpoint_flow: current.checkpoint_flow,
@@ -279,6 +336,7 @@ impl UseDefMapBuilder<'_> {
             let mut snapshot = run.snapshot;
             let mut covered = coverage.changes.get_mut(index).and_then(Option::take);
             let mut updates = run.updates.into_iter();
+            let mut side_branch = None;
             let mut offset = 0;
             loop {
                 if self.can_cover_checkpoints() {
@@ -299,12 +357,19 @@ impl UseDefMapBuilder<'_> {
                     break;
                 };
                 replay(Cow::Borrowed(&snapshot));
+                if let Some(mut arm) = side_branch.take() {
+                    // The next update starts at the fork.
+                    snapshot.swap_update(&mut arm);
+                }
                 snapshot.swap_update(&mut update);
                 offset += 1;
                 if self.can_cover_checkpoints() {
                     covered.get_or_insert_default().reset(&snapshot, &update);
                 } else {
                     covered = None;
+                }
+                if matches!(update.kind, UpdateKind::SideBranch) {
+                    side_branch = Some(update);
                 }
             }
         }
@@ -319,7 +384,7 @@ impl UseDefMapBuilder<'_> {
 }
 
 impl CheckpointCoverage {
-    /// The preceding checkpoint covers exactly the places omitted from the update.
+    /// The checkpoint at the source of this update covers exactly the places omitted from the update.
     fn reset(&mut self, snapshot: &FlowSnapshot, update: &CheckpointUpdate) {
         self.symbols.resize(snapshot.symbol_states.len(), true);
         self.symbols.fill(true);
@@ -334,7 +399,7 @@ impl CheckpointCoverage {
     }
 }
 
-/// Within a run the preceding checkpoint always covers unchanged places. A new
+/// Within a run the source checkpoint always covers unchanged places. A new
 /// run can branch from any earlier checkpoint, including one before a call in
 /// the middle of a run. Compare each branch's first checkpoint as soon as
 /// replay reaches its ancestor. Keeping only the masks lets sibling
@@ -443,9 +508,41 @@ fn covered_places<I: Idx>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scope::ScopeKind;
+    use crate::symbol::ScopedSymbolId;
 
     const FLOW: Option<ScopedReachabilityConstraintId> =
         Some(ScopedReachabilityConstraintId::AMBIGUOUS);
+
+    #[test]
+    fn sibling_update_must_fit_in_the_rewound_tables() {
+        let mut builder = UseDefMapBuilder::new(ScopeKind::Function);
+        let mut checkpoints = ExceptionCheckpoints::default();
+        for index in 0..2 {
+            builder.add_place(ScopedSymbolId::from_usize(index).into());
+            checkpoints.push(&builder);
+        }
+
+        let fork = builder.snapshot();
+        builder.record_reachability_constraint(ScopedReachabilityConstraintId::AMBIGUOUS);
+        checkpoints.push(&builder);
+        let arm = builder.restore(fork);
+        builder.record_reachability_constraint(ScopedReachabilityConstraintId::AMBIGUOUS);
+        builder.add_place(ScopedSymbolId::from_usize(2).into());
+        checkpoints.push(&builder);
+
+        // The indexed change fits in the two-place table at the fork. Splitting
+        // the run retains just its first place and costs less.
+        assert_eq!(checkpoints.runs.len(), 2);
+        let previous = &checkpoints.runs[0];
+        assert_eq!(previous.snapshot.symbol_states.len(), 1);
+        // The arm was already undone to compare the sibling with the fork.
+        // Its update still holds the values for replay after the split.
+        assert_eq!(
+            previous.updates[1].pending_reachability,
+            arm.pending_reachability,
+        );
+    }
 
     #[test]
     fn unchanged_branches_preserve_binding_identity() {
