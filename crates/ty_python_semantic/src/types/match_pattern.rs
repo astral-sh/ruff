@@ -3,7 +3,7 @@ use std::hash::{Hash, Hasher};
 use crate::{Db, FxOrderSet, ProgramEnvironment};
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ty_python_core::Truthiness;
 use ty_python_core::predicate::{
     ClassPatternPredicateKind, MappingPatternPredicateKind, PatternPredicateKind,
@@ -21,10 +21,10 @@ use crate::types::signatures::CallableSignature;
 use crate::types::tuple::TupleType;
 use crate::types::visitor::any_over_type;
 use crate::types::{
-    CallableType, ClassBase, ClassLiteral, EnumLiteralType, IntersectionBuilder, IntersectionType,
-    KnownClass, Parameter, Parameters, Signature, SpecialFormType, Type, TypeContext,
-    TypeVarBoundOrConstraints, TypedDictType, UnionType, binding_type, equality_truthiness,
-    infer_same_file_expression_type,
+    CallableType, ClassBase, ClassLiteral, CycleDetector, EnumLiteralType, IntersectionBuilder,
+    IntersectionType, KnownClass, LiteralValueTypeKind, Parameter, Parameters, Signature,
+    SpecialFormType, Type, TypeContext, TypeVarBoundOrConstraints, TypedDictType, UnionType,
+    binding_type, equality_truthiness, expand_type, infer_same_file_expression_type,
 };
 
 /// Identifies a pattern by its address and subject type without hashing the pattern subtree.
@@ -1469,4 +1469,107 @@ fn build_definite_sequence_pattern_type<'db>(
             element_types.into_iter(),
         ))
     }
+}
+
+/// Returns the values a `match` subject of type `subject_ty` can take, in the order the type lists them
+/// and without duplicates.
+///
+/// Unions and type aliases are expanded, and a type variable is replaced by its bound or
+/// constraints, as for `self` in `match self:` inside an enum method. Types without a finite set of
+/// values, such as `int` or `str`, contribute nothing.
+pub(crate) fn match_subject_values<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    subject_ty: Type<'db>,
+) -> Vec<Type<'db>> {
+    struct MatchSubjectValues;
+    type MatchSubjectValuesVisitor<'db> =
+        CycleDetector<'db, MatchSubjectValues, Type<'db>, Vec<Type<'db>>, 3>;
+
+    fn collect<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        visitor: &MatchSubjectValuesVisitor<'db>,
+    ) -> Vec<Type<'db>> {
+        match ty {
+            Type::LiteralValue(literal) => {
+                if matches!(literal.kind(), LiteralValueTypeKind::LiteralString) {
+                    Vec::new()
+                } else {
+                    vec![ty]
+                }
+            }
+            _ if ty.is_none(db) => vec![ty],
+            Type::TypeAlias(alias) => {
+                visitor.visit(db, ty, || collect(db, env, alias.value_type(db), visitor))
+            }
+            Type::TypeVar(typevar) => visitor.visit(db, ty, || {
+                match typevar.typevar(db).bound_or_constraints(db, env) {
+                    Some(TypeVarBoundOrConstraints::UpperBound(bound)) => {
+                        collect(db, env, bound, visitor)
+                    }
+                    Some(TypeVarBoundOrConstraints::Constraints(constraints)) => constraints
+                        .elements(db)
+                        .iter()
+                        .flat_map(|constraint| collect(db, env, *constraint, visitor))
+                        .collect(),
+                    None => Vec::new(),
+                }
+            }),
+            Type::NominalInstance(instance) => {
+                if instance.tuple_spec(db, env).is_some() {
+                    return Vec::new();
+                }
+                if let Some(enum_class) = instance
+                    .class(db, env)
+                    .class_literal(db)
+                    .into_enum_class(db)
+                {
+                    return enum_class
+                        .member_names(db)
+                        .iter()
+                        .map(|name| Type::enum_literal(EnumLiteralType::new(db, enum_class, name)))
+                        .collect();
+                }
+                expand(db, env, ty, visitor)
+            }
+            _ => expand(db, env, ty, visitor),
+        }
+    }
+
+    fn expand<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        visitor: &MatchSubjectValuesVisitor<'db>,
+    ) -> Vec<Type<'db>> {
+        visitor.visit(db, ty, || {
+            expand_type(db, env, ty).map_or_default(|types| {
+                types
+                    .into_iter()
+                    .flat_map(|ty| collect(db, env, ty, visitor))
+                    .collect()
+            })
+        })
+    }
+
+    /// A literal value, keyed without flags such as promotability, or any other value.
+    #[derive(PartialEq, Eq, Hash)]
+    enum ValueKey<'db> {
+        Literal(LiteralValueTypeKind<'db>),
+        Other(Type<'db>),
+    }
+
+    let mut values = collect(db, env, subject_ty, &MatchSubjectValuesVisitor::default());
+    // The same literal can come from different sources with different flags, as in `Yes | bool`
+    // with `type Yes = Literal[True]`. Compare literals by value so each is offered once.
+    let mut seen = FxHashSet::default();
+    values.retain(|ty| {
+        seen.insert(match ty {
+            Type::LiteralValue(literal) => ValueKey::Literal(literal.kind()),
+            ty => ValueKey::Other(*ty),
+        })
+    });
+    values
 }
