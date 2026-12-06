@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::mem::swap;
 
 use bitvec::prelude::BitVec;
@@ -284,20 +285,20 @@ impl UseDefMapBuilder<'_> {
                     coverage.prepare(index, offset, &snapshot, later);
                 }
 
-                let mut replay = |snapshot| {
+                let mut replay = |snapshot: Cow<'_, FlowSnapshot>| {
                     if normal_exit.is_none() {
-                        normal_exit = Some(self.restore(snapshot));
+                        normal_exit = Some(self.restore(snapshot.into_owned()));
                     } else {
                         self.merge_with_coverage(snapshot, covered.as_ref());
                     }
                 };
 
-                // Keep the growing tables for replay until the final merge.
+                // Borrow the tables while another update still needs them.
                 let Some(mut update) = updates.next() else {
-                    replay(snapshot);
+                    replay(Cow::Owned(snapshot));
                     break;
                 };
-                replay(snapshot.clone());
+                replay(Cow::Borrowed(&snapshot));
                 snapshot.swap_update(&mut update);
                 offset += 1;
                 if self.can_cover_checkpoints() {
