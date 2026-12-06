@@ -122,6 +122,53 @@ class Foo(ABC):
 Foo.method()
 ```
 
+## Raising an expression of type `Never`
+
+Evaluating `fail()` raises an exception before the outer `raise` can run. These methods have an
+implementation, even though `Never` is a subtype of `NotImplementedError`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from abc import ABC, abstractmethod
+from typing import Never, Protocol
+
+def fail() -> Never:
+    raise RuntimeError
+
+class P(Protocol):
+    def method(self) -> int:
+        raise fail()
+
+class Concrete(P): ...
+
+Concrete()
+
+# A union of aliases can also be equivalent to `Never`.
+type A = Never
+type B = Never
+
+def fail_via_aliases() -> A | B:
+    raise RuntimeError
+
+class Foo(ABC):
+    @classmethod
+    @abstractmethod
+    def method(cls) -> int:
+        raise fail()
+
+    @staticmethod
+    @abstractmethod
+    def other() -> int:
+        raise fail_via_aliases()
+
+Foo.method()
+Foo.other()
+```
+
 ## Concrete subclass calling inherited abstract classmethod
 
 ```py
