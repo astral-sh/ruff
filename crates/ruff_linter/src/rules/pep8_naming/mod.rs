@@ -20,6 +20,7 @@ mod tests {
     #[test_case(Rule::NonLowercaseParameterName, Path::new("N804.py"))]
     #[test_case(Rule::ClassMethodReceiverNotNamedCls, Path::new("N804.py"))]
     #[test_case(Rule::InstanceMethodReceiverNotNamedSelf, Path::new("N805.py"))]
+    #[test_case(Rule::DunderFunctionName, Path::new("N807.py"))]
     #[test_case(Rule::CamelCaseImportedAsAcronym, Path::new("N817.py"))]
     #[test_case(
         Rule::InvalidModuleName,

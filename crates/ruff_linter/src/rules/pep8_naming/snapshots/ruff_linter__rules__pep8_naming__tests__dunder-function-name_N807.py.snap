@@ -1,0 +1,10 @@
+---
+source: crates/ruff_linter/src/rules/pep8_naming/mod.rs
+---
+N807 Function name should not start and end with `__`
+  --> N807.py:23:5
+   |
+23 | def __my_invented_dunder__():
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+24 |     ...
+   |
