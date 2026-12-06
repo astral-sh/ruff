@@ -2799,6 +2799,44 @@ class Bar(Foo):
         ");
     }
 
+    /// Go-to-definition on a `super()` attribute that isn't called searches the MRO after the
+    /// pivot class, skipping the override in the current class.
+    #[test]
+    fn goto_definition_super_attribute_access() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                "
+class Base:
+    @property
+    def size(self) -> int:
+        return 1
+
+class Middle(Base):
+    pass
+
+class Child(Middle):
+    @property
+    def size(self) -> int:
+        return super().si<CURSOR>ze + 1
+",
+            )
+            .build();
+
+        assert_snapshot!(test.goto_definition(), @"
+        info[goto-definition]: Go to definition
+          --> main.py:13:24
+           |
+        13 |         return super().size + 1
+           |                        ^^^^ Clicking here
+        info: Found 1 definition
+         --> main.py:4:9
+          |
+        4 |     def size(self) -> int:
+          |         ----
+        ");
+    }
+
     /// Go-to-definition should resolve to the parent class
     #[test]
     fn goto_definition_resolves_super_for_generic_class() {
