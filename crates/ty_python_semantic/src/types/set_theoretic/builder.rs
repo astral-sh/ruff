@@ -50,14 +50,15 @@ use crate::types::function::FunctionLiteral;
 use crate::types::set_theoretic::expand_intersection_typevars_and_newtypes;
 use crate::types::visitor::any_over_type;
 use crate::types::{
-    BytesLiteralType, ClassBase, ClassLiteral, ClassType, EnumLiteralType, IntersectionType,
-    KnownBoundMethodType, KnownClass, KnownInstanceType, LiteralValueType, LiteralValueTypeKind,
-    NegativeIntersectionElements, StaticClassLiteral, StringLiteralType, SubclassOfInner,
-    SubclassOfType, Type, TypePair, TypeVarBoundOrConstraints, UnionType,
+    BytesLiteralType, ClassBase, ClassLiteral, ClassType, EnumLiteralType, GenericAlias,
+    IntersectionType, KnownBoundMethodType, KnownClass, KnownInstanceType, LiteralValueType,
+    LiteralValueTypeKind, NegativeIntersectionElements, StaticClassLiteral, StringLiteralType,
+    SubclassOfInner, SubclassOfType, Type, TypePair, TypeVarBoundOrConstraints, UnionType,
 };
 use crate::{Db, FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
 use itertools::Itertools;
 use rustc_hash::{FxHashMap, FxHashSet};
+use salsa::plumbing::AsId;
 use smallvec::SmallVec;
 
 /// The truthiness excluded by a single guard, e.g. `AlwaysFalsy` in `A & ~AlwaysFalsy`.
@@ -137,6 +138,106 @@ fn has_unrelated_nominal_bound<'db>(
         ty.as_nominal_instance()
             .is_some_and(|instance| bound.has_unrelated_class(db, instance))
     })
+}
+
+/// Awaiting a union of coroutines builds unions of their bound `__await__` methods
+/// and then of the returned generators. In each union, unrelated result classes
+/// rule out redundancy. Bound methods compare their receivers, and we compare
+/// two `Generator` protocols nominally. Both bundled classes are covariant in
+/// their third argument.
+struct CovariantReturn<'db> {
+    kind: std::mem::Discriminant<Type<'db>>,
+    origin: StaticClassLiteral<'db>,
+    result: StaticClassLiteral<'db>,
+}
+
+impl<'db> CovariantReturn<'db> {
+    fn of(db: &'db dyn Db, ty: Type<'db>) -> Option<Self> {
+        let (alias, expected) = Self::wrapper(db, ty)?;
+        let origin = alias.origin(db);
+        if !origin.is_known(db, expected) || !origin.file(db).path(db).is_vendored_path() {
+            return None;
+        }
+        Some(Self {
+            kind: std::mem::discriminant(&ty),
+            origin,
+            result: Self::result_class(db, alias)?,
+        })
+    }
+
+    fn rules_out_redundancy(&self, db: &'db dyn Db, other: Type<'db>) -> bool {
+        if self.kind == std::mem::discriminant(&other)
+            && let Some((alias, _)) = Self::wrapper(db, other)
+            && alias.origin(db) == self.origin
+            && let Some(result) = Self::result_class(db, alias)
+        {
+            self.result != result
+                && Self::excludes_ancestor(db, self.result, result)
+                && Self::excludes_ancestor(db, result, self.result)
+        } else {
+            false
+        }
+    }
+
+    fn excludes_ancestor(
+        db: &'db dyn Db,
+        result: StaticClassLiteral<'db>,
+        target: StaticClassLiteral<'db>,
+    ) -> bool {
+        // The coroutine, bound method and generator unions compare the same result classes.
+        // Resolve their generic bases once, even when we build the unions in different orders.
+        #[salsa::tracked(returns(as_deref), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        fn coroutine_result_ancestors<'db>(
+            db: &'db dyn Db,
+            result: StaticClassLiteral<'db>,
+        ) -> Option<Box<[StaticClassLiteral<'db>]>> {
+            let bases = result.try_mro_ancestors(db, None).ok()?;
+            let mut ancestors = Vec::with_capacity(bases.len());
+            for base in bases {
+                match base {
+                    ClassBase::Class(class) => {
+                        if let Some(literal) = class.static_class_literal(db) {
+                            ancestors.push(literal);
+                        }
+                    }
+                    ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => {
+                        return None;
+                    }
+                    ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => {}
+                }
+            }
+            ancestors.sort_unstable_by_key(AsId::as_id);
+            Some(ancestors.into_boxed_slice())
+        }
+
+        coroutine_result_ancestors(db, result).is_some_and(|ancestors| {
+            ancestors
+                .binary_search_by_key(&target.as_id(), AsId::as_id)
+                .is_err()
+        })
+    }
+
+    fn wrapper(db: &'db dyn Db, ty: Type<'db>) -> Option<(GenericAlias<'db>, KnownClass)> {
+        let (instance, expected) = match ty {
+            Type::NominalInstance(instance) => (instance, KnownClass::CoroutineType),
+            Type::BoundMethod(method) => (
+                method.self_instance(db).as_nominal_instance()?,
+                KnownClass::CoroutineType,
+            ),
+            Type::ProtocolInstance(protocol) if protocol.materialization_kind(db).is_none() => {
+                (protocol.nominal_origin_instance(db)?, KnownClass::Generator)
+            }
+            _ => return None,
+        };
+        Some((instance.ordinary_class(db)?.into_generic_alias()?, expected))
+    }
+
+    fn result_class(db: &'db dyn Db, alias: GenericAlias<'db>) -> Option<StaticClassLiteral<'db>> {
+        let [_, _, result] = alias.specialization(db).types(db) else {
+            return None;
+        };
+        result.as_nominal_instance()?.class_for_redundancy(db)
+    }
 }
 
 /// Fold `(T & ~A) | (T & ~B)` to `T` when `A` and `B` are disjoint.
@@ -1530,6 +1631,7 @@ impl<'db> UnionBuilder<'db> {
         let should_simplify_full = !ty.is_alias_like() && !self.cycle_recovery;
 
         let mut incoming_tuple = None;
+        let mut incoming_return = None;
         let mut ty_negated: Option<Type> = None;
         let mut reductions = UnionReductions::default();
 
@@ -1578,6 +1680,14 @@ impl<'db> UnionBuilder<'db> {
 
             if ty == element_type {
                 return;
+            }
+
+            if should_simplify_full
+                && let Some(result) =
+                    incoming_return.get_or_insert_with(|| CovariantReturn::of(db, ty))
+                && result.rules_out_redundancy(db, element_type)
+            {
+                continue;
             }
 
             // Both represent the same gradual type. Keep the marker so that wrapping this
