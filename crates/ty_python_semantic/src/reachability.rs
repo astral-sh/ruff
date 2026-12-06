@@ -333,7 +333,7 @@ pub(crate) fn match_case_fallthrough_type<'db>(
 }
 
 /// Whether a case's guard cannot reject a value matched by its pattern.
-pub(crate) fn guard_allows_all_matches(db: &dyn Db, guard: Option<Expression<'_>>) -> bool {
+fn guard_allows_all_matches(db: &dyn Db, guard: Option<Expression<'_>>) -> bool {
     // Condition analysis recovers cycles as ambiguous, so an unresolved guard cannot exclude values.
     guard.is_none_or(|guard| infer_predicate_truthiness(db, guard).is_always_true())
 }

@@ -20,13 +20,12 @@ use crate::place::definitions::{DefinitionResolution, definitions_for_module_glo
 use crate::place::implicit_globals::all_implicit_module_globals;
 use crate::place::{builtins_module_scope, implicit_builtins_symbol_scope};
 use crate::place_load::{PlaceLoadMode, PlaceLoadResolver};
-use crate::reachability::{guard_allows_all_matches, match_case_fallthrough_type};
+use crate::reachability::match_case_fallthrough_type;
 use crate::types::ide_support::{ImportAliasResolution, definition_for_name};
 use crate::types::list_members::{MemberNames, all_members, reachable_members};
 use crate::types::{
-    ComparisonSoundnessPolicy, CycleDetector, DisplaySettings, MemberLookupPolicy,
-    ProgramEnvironment, SpecialFormType, Type, TypeQualifiers, UnionType, binding_type,
-    enum_member_path, equality_truthiness, infer_complete_scope_types, infer_definition_types,
+    CycleDetector, DisplaySettings, ProgramEnvironment, SpecialFormType, Type, TypeQualifiers,
+    UnionType, binding_type, infer_complete_scope_types, infer_definition_types,
     inferred_declaration, is_discarded_dict_key_assignment, match_subject_values,
     pattern_binding_fallthrough_type,
 };
@@ -37,7 +36,7 @@ use ty_python_core::predicate::PatternPredicateKind;
 use ty_python_core::scope::{FileScopeId, Scope};
 use ty_python_core::semantic_index;
 use ty_python_core::symbol::Symbol;
-use ty_python_core::{Program, ProgramFile, Truthiness};
+use ty_python_core::{Program, ProgramFile};
 
 /// The primary interface the LSP should use for querying semantic information about a [`File`].
 ///
@@ -780,21 +779,6 @@ impl<'db> SemanticModel<'db> {
         let resolve_expr = &mut |expr: &ast::Expr| index.try_expression(expr).ok_or(());
         let values = match_subject_values(db, &env, subject_ty);
         let mut remaining_ty = UnionType::from_elements(db, &env, values.iter().copied());
-        let typed_pattern = match (&case.pattern, alternative_index) {
-            (ast::Pattern::MatchOr(pattern), Some(index)) => pattern.patterns.get(index),
-            (pattern, _) => Some(pattern),
-        };
-        let shadowed_capture = match typed_pattern {
-            Some(ast::Pattern::MatchAs(ast::PatternMatchAs {
-                pattern: None,
-                name: Some(name),
-                ..
-            })) => self
-                .match_capture_outer_type(&match_stmt.subject, name)
-                .map(|ty| (name.id.as_str(), ty)),
-            _ => None,
-        };
-        let mut recovered_values = Vec::new();
 
         for earlier in match_stmt
             .cases
@@ -805,16 +789,6 @@ impl<'db> SemanticModel<'db> {
                 && let Ok(guard) = earlier.guard.as_deref().map(&mut *resolve_expr).transpose()
             {
                 remaining_ty = match_case_fallthrough_type(db, &env, &pattern, guard, remaining_ty);
-                if let Some(capture) = shadowed_capture
-                    && guard_allows_all_matches(db, guard)
-                {
-                    self.recover_match_value_patterns(
-                        &earlier.pattern,
-                        capture,
-                        &env,
-                        &mut recovered_values,
-                    );
-                }
             }
         }
 
@@ -825,20 +799,9 @@ impl<'db> SemanticModel<'db> {
                 if let Ok(pattern) = PatternPredicateKind::from_ast(alternative, resolve_expr) {
                     remaining_ty =
                         pattern_binding_fallthrough_type(db, &env, &pattern, remaining_ty);
-                    if let Some(capture) = shadowed_capture {
-                        self.recover_match_value_patterns(
-                            alternative,
-                            capture,
-                            &env,
-                            &mut recovered_values,
-                        );
-                    }
                 }
             }
         }
-        let comparison_policy = (!recovered_values.is_empty()).then(|| {
-            ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(self.file()))
-        });
 
         values
             .into_iter()
@@ -847,13 +810,7 @@ impl<'db> SemanticModel<'db> {
                     .representation(db, &env, DisplaySettings::default())
                     .to_string(),
                 ty,
-                already_matched: !ty.is_subtype_of(db, &env, remaining_ty)
-                    || comparison_policy.is_some_and(|policy| {
-                        recovered_values.iter().any(|matched| {
-                            equality_truthiness(db, &env, ty, *matched, policy)
-                                == Truthiness::AlwaysTrue
-                        })
-                    }),
+                already_matched: !ty.is_subtype_of(db, &env, remaining_ty),
                 literal_value: match ty {
                     Type::LiteralValue(literal) => literal
                         .as_string()
@@ -865,105 +822,8 @@ impl<'db> SemanticModel<'db> {
                         }),
                     _ => None,
                 },
-                enum_member: enum_member_path(db, ty)
-                    .map(|(file, path)| MatchCaseEnumMember { file, path }),
             })
             .collect()
-    }
-
-    /// Recover the enclosing binding hidden by the capture currently being completed.
-    ///
-    /// In `case C.RED | C<CURSOR>`, the unfinished `C` makes `C` local, so ordinary inference
-    /// cannot resolve the earlier `C.RED`. Ignore that binding for completions, but only when
-    /// there are no other local definitions or declarations of `C`.
-    fn match_capture_outer_type(
-        &self,
-        subject: &ast::Expr,
-        capture: &ast::Identifier,
-    ) -> Option<Type<'db>> {
-        let db = self.db;
-        let index = semantic_index(db, self.program_file());
-        let scope = self.scope(subject.into())?;
-        let table = index.place_table(scope);
-        let symbol = table.symbol_id(capture.id.as_str())?;
-        if table.symbol(symbol).is_declared() || table.symbol(symbol).has_scope_declaration() {
-            return None;
-        }
-        let module = parsed_module(db, self.program_file().python_file(db)).load(db);
-        let mut definitions = index
-            .use_def_map(db, scope)
-            .reachable_symbol_bindings(symbol)
-            .filter_map(|binding| binding.binding.definition());
-        let definition = definitions.next()?;
-        if definition.kind(db).target_range(&module) != capture.range()
-            || definitions
-                .any(|definition| definition.kind(db).target_range(&module) != capture.range())
-        {
-            return None;
-        }
-        for (outer, _) in index.visible_ancestor_scopes(scope).skip(1) {
-            if index
-                .place_table(outer)
-                .symbol_by_name(capture.id.as_str())
-                .is_some_and(Symbol::is_local)
-            {
-                return reachable_members(
-                    db,
-                    outer.to_scope_id(db, self.program_file()),
-                    MemberNames::Only(&[capture.id.as_str()]),
-                )
-                .next()
-                .map(|member| member.member.ty);
-            }
-        }
-        None
-    }
-
-    fn recover_match_value_patterns(
-        &self,
-        pattern: &ast::Pattern,
-        capture: (&str, Type<'db>),
-        env: &ProgramEnvironment<'db>,
-        values: &mut Vec<Type<'db>>,
-    ) {
-        fn resolve<'db>(
-            db: &'db dyn Db,
-            env: &ProgramEnvironment<'db>,
-            expr: &ast::Expr,
-            capture: (&str, Type<'db>),
-        ) -> Option<Type<'db>> {
-            match expr {
-                ast::Expr::Name(name) if name.id == capture.0 => Some(capture.1),
-                ast::Expr::Attribute(attribute) => resolve(db, env, &attribute.value, capture)?
-                    .member_lookup_with_policy(
-                        db,
-                        env,
-                        attribute.attr.as_str(),
-                        MemberLookupPolicy::default(),
-                    )
-                    .place
-                    .ignore_possibly_undefined(),
-                _ => None,
-            }
-        }
-
-        match pattern {
-            ast::Pattern::MatchValue(pattern) => {
-                if let Some(ty) = resolve(self.db, env, &pattern.value, capture) {
-                    values.push(ty);
-                }
-            }
-            ast::Pattern::MatchOr(pattern) => {
-                for alternative in &pattern.patterns {
-                    self.recover_match_value_patterns(alternative, capture, env, values);
-                }
-            }
-            ast::Pattern::MatchAs(ast::PatternMatchAs {
-                pattern: Some(pattern),
-                ..
-            }) => self.recover_match_value_patterns(pattern, capture, env, values),
-            _ => {}
-        }
     }
 
     /// Appends literal string keys from dictionary initializers that can reach `receiver`.
@@ -1198,10 +1058,6 @@ pub struct MatchCaseCompletion<'db> {
     /// string literal (`case "<CURSOR>"`) insert these contents, escaped for the literal's quotes,
     /// instead of the label.
     pub literal_value: Option<MatchCaseLiteralValue<'db>>,
-    /// Where the value's enum class is defined, when the value is an enum member. The label
-    /// uses the class's bare name, so completions use this to reach the member from a scope or
-    /// file where that name isn't bound, such as through an import.
-    pub enum_member: Option<MatchCaseEnumMember<'db>>,
 }
 
 /// The contents of a string or bytes value offered as a `case` pattern.
@@ -1209,16 +1065,6 @@ pub struct MatchCaseCompletion<'db> {
 pub enum MatchCaseLiteralValue<'db> {
     String(&'db str),
     Bytes(&'db [u8]),
-}
-
-/// Where an enum member offered as a `case` pattern is defined.
-#[derive(Clone, Debug)]
-pub struct MatchCaseEnumMember<'db> {
-    /// The file that defines the enum class.
-    pub file: ProgramFile<'db>,
-    /// The names that reach the member from that file's global scope, such as
-    /// `["Color", "RED"]`, or `["Outer", "Color", "RED"]` for a class nested in `Outer`.
-    pub path: Vec<Name>,
 }
 
 pub trait HasType {

@@ -22,7 +22,7 @@ use ruff_python_codegen::Stylist;
 use rustc_hash::FxHasher;
 pub use semantic_model::{
     Completion, ExpectedStringLiteralCompletion, HasDefinition, HasType, MatchCaseCompletion,
-    MatchCaseEnumMember, MatchCaseLiteralValue, NameKind, SemanticModel,
+    MatchCaseLiteralValue, NameKind, SemanticModel,
 };
 use std::hash::BuildHasherDefault;
 pub use suppression::suppress_single;

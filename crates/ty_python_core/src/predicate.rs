@@ -304,13 +304,6 @@ pub enum PatternPredicateKind<'db> {
 }
 
 impl<'db> PatternPredicateKind<'db> {
-    /// Builds the predicate kind for a pattern.
-    ///
-    /// `resolve_expr` returns the [`Expression`] for each value expression in the pattern: the
-    /// value in `case Color.RED`, the class in `case Point()`, and each key in `case {"a": _}`.
-    /// Semantic indexing passes a function that registers a new standalone expression. Code that
-    /// rebuilds a case's predicate after indexing, such as completions, passes one that looks up
-    /// the expression that indexing registered, and fails if it's missing.
     pub fn from_ast<E>(
         pattern: &ast::Pattern,
         resolve_expr: &mut impl FnMut(&ast::Expr) -> Result<Expression<'db>, E>,

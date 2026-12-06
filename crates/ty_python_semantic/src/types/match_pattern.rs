@@ -4,11 +4,11 @@ use crate::{Db, FxOrderSet, ProgramEnvironment};
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
+use ty_python_core::Truthiness;
 use ty_python_core::predicate::{
     ClassPatternPredicateKind, MappingPatternPredicateKind, PatternPredicateKind,
     SequencePatternPredicateKind,
 };
-use ty_python_core::{ProgramFile, Truthiness};
 
 use crate::place::{DefinedPlace, Place};
 use crate::types::callable::CallableTypeKind;
@@ -1558,25 +1558,4 @@ pub(crate) fn match_subject_values<'db>(
     let mut seen = FxHashSet::default();
     values.retain(|ty| seen.insert(*ty));
     values
-}
-
-/// Returns where an enum member offered as a `case` pattern is defined: the file that defines
-/// its class, and the names that reach the member from that file's global scope. For `RED` in
-/// `class Outer: class Color(Enum): ...`, the names are `["Outer", "Color", "RED"]`.
-///
-/// Completions use this to refer to the member from another scope or file, such as through an
-/// import. Returns `None` for any other value, and for a class that only a function body can
-/// name, such as one defined inside a function. See
-/// [`StaticClassLiteral::path_from_module`](crate::types::StaticClassLiteral::path_from_module).
-pub(crate) fn enum_member_path<'db>(
-    db: &'db dyn Db,
-    value: Type<'db>,
-) -> Option<(ProgramFile<'db>, Vec<Name>)> {
-    let member = value.as_enum_literal()?;
-    let ClassLiteral::Static(class) = member.enum_class(db) else {
-        return None;
-    };
-    let mut path = class.path_from_module(db).as_deref()?.to_vec();
-    path.push(member.name(db).clone());
-    Some((class.body_scope(db).program_file(db), path))
 }
