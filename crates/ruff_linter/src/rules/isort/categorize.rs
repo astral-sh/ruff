@@ -166,7 +166,7 @@ fn same_package(package: Option<PackageRoot<'_>>, module_base: &str) -> bool {
 ///
 /// - The module named `foo.baz` will match `[SRC]` only if `[SRC]/foo/baz`
 ///   is a directory, or `[SRC]/foo/baz.py` exists,
-///   or `[SRC]/foo/baz.pyi` exists.
+///   or `[SRC]/foo/baz.pyi`, `[SRC]/foo/baz.pyd`, or `[SRC]/foo/baz.so` exists.
 fn match_sources<'a>(paths: &'a [PathBuf], name: &str) -> Option<&'a Path> {
     let relative_path: PathBuf = name.split('.').collect();
     relative_path.components().next()?;
@@ -175,7 +175,7 @@ fn match_sources<'a>(paths: &'a [PathBuf], name: &str) -> Option<&'a Path> {
         if candidate.is_dir() {
             return Some(root);
         }
-        if ["py", "pyi"]
+        if ["py", "pyi", "pyd", "so"]
             .into_iter()
             .any(|extension| candidate.with_extension(extension).is_file())
         {
@@ -603,6 +603,29 @@ mod tests {
             match_sources(&paths, "mypackage.module1"),
             Some(project_dir.as_path())
         );
+    }
+
+    /// Tests compiled extension modules under a configured `src` path:
+    /// ```
+    /// project/
+    /// └── src/
+    ///     ├── native.pyd
+    ///     └── pkg/
+    ///         └── accel.so
+    /// ```
+    #[test]
+    fn test_compiled_extensions() {
+        let temp_dir = tempdir().unwrap();
+        let src_dir = temp_dir.path().join("src");
+
+        create_file(src_dir.join("native.pyd"));
+        create_file(src_dir.join("pkg/accel.so"));
+
+        let paths = vec![src_dir.clone()];
+
+        assert_eq!(match_sources(&paths, "native"), Some(src_dir.as_path()));
+        assert_eq!(match_sources(&paths, "pkg.accel"), Some(src_dir.as_path()));
+        assert_eq!(match_sources(&paths, "pkg.missing"), None);
     }
 
     /// Tests a package with both a module and a directory having the same name:
