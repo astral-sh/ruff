@@ -2081,6 +2081,28 @@ fn benchmark_union_construction(criterion: &mut Criterion) {
         &type_form,
     );
 
+    // Each notification fetches a different event, as in the Stripe SDK.
+    // The call and the await compare the same event classes, all of which inherit from Event[int].
+    let mut notifications = String::from("from typing import Union\nclass Event[T]: ...\n");
+    for index in 0..NUM_CLASSES {
+        writeln!(
+            notifications,
+            "class Event{index}(Event[int]): ...\nclass C{index}:\n    async def fetch(self) -> Event{index}:\n        return Event{index}()"
+        )
+        .ok();
+    }
+    let handlers = (0..NUM_CLASSES).map(|index| format!("C{index}")).join(", ");
+    writeln!(
+        notifications,
+        "async def handle(item: Union[{handlers}]):\n    return await item.fetch()"
+    )
+    .ok();
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[await_coroutine_union_256]",
+        &notifications,
+    );
+
     // Looking up one inherited method binds the same function to each subclass. Building
     // the union of bound methods should avoid caching a comparison for every receiver pair.
     let mut methods = String::from("class Base:\n    def link(self) -> None: ...\n");

@@ -267,14 +267,18 @@ impl<'db> NominalInstanceType<'db> {
 
     /// The class whose ancestry determines redundancy for an ordinary nominal instance.
     /// Object and tuples have dedicated relation rules.
+    pub(super) fn ordinary_class(self, db: &'db dyn Db) -> Option<ClassType<'db>> {
+        let NominalInstanceInner::NonTuple(class) = self.0 else {
+            return None;
+        };
+        Some(class.class(db))
+    }
+
     pub(super) fn class_for_redundancy(
         self,
         db: &'db dyn Db,
     ) -> Option<super::StaticClassLiteral<'db>> {
-        let NominalInstanceInner::NonTuple(class) = self.0 else {
-            return None;
-        };
-        class.class(db).static_class_literal(db)
+        self.ordinary_class(db)?.static_class_literal(db)
     }
 
     /// Can neither instance be redundant with the other in a union, regardless of
