@@ -88,6 +88,13 @@ error[unsupported-operator]: Unsupported `|` operation
 info: All parameter annotations are evaluated at runtime by default on Python <3.14
 info: Python 3.13 was assumed when inferring types because it was specified on the command line
 help: Put quotes around the whole union rather than just certain elements
+  |
+1 | # snapshot: unsupported-operator
+  - def f(x: int | "Foo"):
+2 + def f(x: "int | Foo"):
+3 |     reveal_type(x)  # revealed: int | Foo
+  |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 Quoting both operands separately still leaves the `|` operation outside the quotes. When ty infers
@@ -107,6 +114,13 @@ error[unsupported-operator]: Unsupported `|` operation
 info: All parameter annotations are evaluated at runtime by default on Python <3.14
 info: Python 3.13 was assumed when inferring types because it was specified on the command line
 help: Put quotes around the whole union rather than just certain elements
+   |
+9  | # snapshot: unsupported-operator
+   - def f(x: "int" | "int"): ...
+10 + def f(x: "int | int"): ...
+11 | # snapshot: unsupported-operator
+   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 ty suggests quoting the whole union only if at least one operand is a string literal or a PEP 613
@@ -189,6 +203,13 @@ error[unsupported-operator]: Unsupported `|` operation
 info: All parameter annotations are evaluated at runtime by default on Python <3.14
 info: Python 3.13 was assumed when inferring types because it was specified on the command line
 help: Put quotes around the whole union rather than just certain elements
+   |
+23 | # snapshot: unsupported-operator
+   - def f(x: int | Alias):
+24 + def f(x: "int | Alias"):
+25 |     reveal_type(x)  # revealed: int | Foo
+   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 The same advice applies when the alias is the left operand.
@@ -213,6 +234,13 @@ error[unsupported-operator]: Unsupported `|` operation
 info: All parameter annotations are evaluated at runtime by default on Python <3.14
 info: Python 3.13 was assumed when inferring types because it was specified on the command line
 help: Put quotes around the whole union rather than just certain elements
+   |
+29 | # snapshot: unsupported-operator
+   - def f(x: Alias | None): ...
+30 + def f(x: "Alias | None"): ...
+31 |
+   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 ty checks each `|` operation in a chained or nested union.
@@ -307,6 +335,13 @@ error[unsupported-operator]: Unsupported `|` operation
 info: All type expressions are evaluated at runtime by default on Python <3.14
 info: Python 3.13 was assumed when inferring types because it was specified on the command line
 help: Put quotes around the whole union rather than just certain elements
+   |
+80 | # snapshot: unsupported-operator
+   - X = list["int" | None]
+81 + X = list["int | None"]
+82 | from typing import TYPE_CHECKING
+   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 An `if TYPE_CHECKING` block is skipped at runtime, including any class body inside it.
@@ -383,6 +418,13 @@ error[unsupported-operator]: Unsupported `|` operation
 info: All parameter annotations are evaluated at runtime by default on Python <3.14
 info: Python 3.13 was assumed when inferring types because it was specified on the command line
 help: Put quotes around the whole union rather than just certain elements
+   |
+17 | # snapshot: unsupported-operator
+   - def f(x: list[bytes] | "str"): ...
+18 + def f(x: "list[bytes] | str"): ...
+19 | def g(x: Stream[bytes] | "str"): ...  # ok
+   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 The distinction carries over to chained unions. `bytes | list[bytes]` produces a `types.UnionType`,
@@ -404,6 +446,303 @@ error[unsupported-operator]: Unsupported `|` operation
    |          |                     Has type `Literal["str"]`
    |          Has type `<types.UnionType special-form 'bytes | list[bytes]'>`
 info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+   |
+20 | # snapshot: unsupported-operator
+   - def f(x: bytes | list[bytes] | "str"): ...
+21 + def f(x: "bytes | list[bytes] | str"): ...
+22 | def g(x: bytes | Stream[bytes] | "str"): ...  # ok
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+### Quoting a whole union
+
+ty flags the first `|` below, but the `unsupported-operator` fix quotes the whole union. Quoting
+only the first two operands together would leave a string on the left of the second `|`, which would
+also fail at runtime.
+
+The fix unquotes `'int'` inside the tuple and `"str"` in the last operand. It keeps `'a'` quoted
+because it's a literal value. Although ty recognizes `"bytes"` in `list["bytes"]` as a forward
+reference, expanding it would change the `Annotated` metadata from `list["bytes"]` to `list[bytes]`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Annotated, Literal
+
+# snapshot: unsupported-operator
+x: int | "tuple['int', Literal['a']]" | list[Annotated["str", list["bytes"]]]
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:4:4
+  |
+4 | x: int | "tuple['int', Literal['a']]" | list[Annotated["str", list["bytes"]]]
+  |    ---^^^----------------------------
+  |    |     |
+  |    |     Has type `Literal["tuple['int', Literal['a']]"]`
+  |    Has type `<class 'int'>`
+info: All type expressions are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+  |
+3 | # snapshot: unsupported-operator
+  - x: int | "tuple['int', Literal['a']]" | list[Annotated["str", list["bytes"]]]
+4 + x: "int | tuple[int, Literal['a']] | list[Annotated[str, list['bytes']]]"
+5 | y: (
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+ty omits the fix if there are comments between operands or if the outer string would require escape
+sequences. For example, preserving `\n` in the `Literal` argument below would require escaping the
+backslash, which ty rejects in a string annotation.
+
+```py
+y: (
+    # snapshot: unsupported-operator
+    int  # Keep this comment.
+    | "str"
+)
+
+# snapshot: unsupported-operator
+z: list[Literal["\n"]] | "str"
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:7:5
+  |
+7 |       int  # Keep this comment.
+  |       ^--
+  |       |
+  |  _____Has type `<class 'int'>`
+  | |
+8 | |     | "str"
+  | |_______----^
+  |         |
+  |         Has type `Literal["str"]`
+info: All type expressions are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+
+
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:12:4
+   |
+12 | z: list[Literal["\n"]] | "str"
+   |    -------------------^^^-----
+   |    |                     |
+   |    |                     Has type `Literal["str"]`
+   |    Has type `<class 'list[Literal["\n"]]'>`
+info: All type expressions are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
+When wrapping a union in double quotes, ty normally uses single quotes for inner strings to avoid
+escapes. Here that would turn `Literal[r"a', 'b"]` into `Literal[r'a', 'b']`, which allows two
+different strings. Keeping the original quotes would require an escape in the outer string, so ty
+omits the fix.
+
+```py
+# snapshot: unsupported-operator
+raw: list[Literal[r"a', 'b"]] | "str"
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:14:6
+   |
+14 | raw: list[Literal[r"a', 'b"]] | "str"
+   |      ------------------------^^^-----
+   |      |                          |
+   |      |                          Has type `Literal["str"]`
+   |      Has type `<class 'list[Literal["a', 'b"]]'>`
+info: All type expressions are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
+### Multiple unsupported operations in one union
+
+Both diagnostics offer the same fix for the whole union.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+# snapshot: unsupported-operator
+# snapshot: unsupported-operator
+x: (bytes | "str") | (int | "float")
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:3:5
+  |
+3 | x: (bytes | "str") | (int | "float")
+  |     -----^^^-----
+  |     |       |
+  |     |       Has type `Literal["str"]`
+  |     Has type `<class 'bytes'>`
+info: All type expressions are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+  |
+2 | # snapshot: unsupported-operator
+  - x: (bytes | "str") | (int | "float")
+3 + x: "bytes | str | (int | float)"
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:3:23
+  |
+3 | x: (bytes | "str") | (int | "float")
+  |                       ---^^^-------
+  |                       |     |
+  |                       |     Has type `Literal["float"]`
+  |                       Has type `<class 'int'>`
+info: All type expressions are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+  |
+2 | # snapshot: unsupported-operator
+  - x: (bytes | "str") | (int | "float")
+3 + x: "bytes | str | (int | float)"
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+### No fix for unions inside or containing f-strings
+
+ty omits the fix inside f-strings. On Python 3.11, using double quotes around the union below would
+terminate the enclosing f-string.
+
+```toml
+[environment]
+python-version = "3.11"
+```
+
+```py
+from typing import cast
+
+text = "foo"
+# snapshot: unsupported-operator
+result = f"{cast(int | 'str', text)}"
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:5:18
+  |
+5 | result = f"{cast(int | 'str', text)}"
+  |                  ---^^^-----
+  |                  |     |
+  |                  |     Has type `Literal["str"]`
+  |                  Has type `<class 'int'>`
+info: All type expressions are evaluated at runtime by default on Python <3.14
+info: Python 3.11 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
+ty also omits the fix when the union contains an f-string. If ty wrapped the union in double quotes
+and changed `"key"` to `'key'` to avoid escapes, the quotes around `key` would terminate the
+single-quoted f-string on Python 3.11.
+
+```py
+from typing import Annotated
+
+labels = {"key": "value"}
+# fmt: off
+# snapshot: unsupported-operator
+x: "str" | list[Annotated[int, f'{labels["key"]}']]
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:11:4
+   |
+11 | x: "str" | list[Annotated[int, f'{labels["key"]}']]
+   |    -----^^^----------------------------------------
+   |    |       |
+   |    |       Has type `<class 'list[int]'>`
+   |    Has type `Literal["str"]`
+info: All type expressions are evaluated at runtime by default on Python <3.14
+info: Python 3.11 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
+### No fix for a union with an ambiguous subscript
+
+Depending on which import runs, `"int"` in `Form["int"]` is either a forward reference or a string
+value. ty suggests quoting the union but offers no fix.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+if input():
+    from builtins import list as Form
+else:
+    from typing import Literal as Form
+
+# snapshot: unsupported-operator
+x: list[Form["int"]] | "str"
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:7:4
+  |
+7 | x: list[Form["int"]] | "str"
+  |    -----------------^^^-----
+  |    |                   |
+  |    |                   Has type `Literal["str"]`
+  |    Has type `<class 'list[list[int] | Literal["int"]]'>`
+info: All type expressions are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
+### No fix for a union with an unresolved import
+
+An unknown binding also makes the subscript ambiguous, even inside a quoted operand.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from missing_module import UnknownForm  # error: [import-not-found]
+
+# snapshot: unsupported-operator
+y: int | "UnknownForm['int']"
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:4:4
+  |
+4 | y: int | "UnknownForm['int']"
+  |    ---^^^--------------------
+  |    |     |
+  |    |     Has type `Literal["UnknownForm['int']"]`
+  |    Has type `<class 'int'>`
+info: All type expressions are evaluated at runtime by default on Python <3.14
 info: Python 3.13 was assumed when inferring types because it was specified on the command line
 help: Put quotes around the whole union rather than just certain elements
 ```
@@ -594,6 +933,13 @@ error[unsupported-operator]: Unsupported `|` operation
   |          |       Has type `None`
   |          Has type `Literal["int"]`
 help: Put quotes around the whole union rather than just certain elements
+  |
+5 | # snapshot: unsupported-operator
+  - X = list["int" | None]
+6 + X = list["int | None"]
+7 |
+  |
+note: This is an unsafe fix and may change runtime behavior
 
 
 error[unsupported-operator]: Unsupported `|` operation
@@ -602,6 +948,13 @@ error[unsupported-operator]: Unsupported `|` operation
 9 | Y = list["int" | "int"]
   |          ^^^^^^^^^^^^^ Both operands have type `Literal["int"]`
 help: Put quotes around the whole union rather than just certain elements
+   |
+8  | # snapshot: unsupported-operator
+   - Y = list["int" | "int"]
+9  + Y = list["int | int"]
+10 | from typing import TypeAlias
+   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 PEP 613 alias assignments also evaluate their right-hand sides eagerly. On Python 3.13, `int | None`

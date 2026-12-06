@@ -2011,7 +2011,7 @@
         },
         "unsupported-operator": {
           "title": "detects binary, unary, or comparison expressions where the operands don't support the operator",
-          "description": "## What it does\n\nChecks for binary expressions, comparisons, and unary expressions where the operands don't support\nthe operator.\n\n## Why is this bad?\n\nAttempting to use an unsupported operator will raise a `TypeError` at runtime.\n\n## Examples\n\n```python\nclass A: ...\n\n\n# TypeError: unsupported operand type(s) for +: 'A' and 'A'\nA() + A()  # error\n```",
+          "description": "## What it does\n\nChecks for binary expressions, comparisons, and unary expressions where the operands don't support\nthe operator.\n\n## Why is this bad?\n\nAttempting to use an unsupported operator will raise a `TypeError` at runtime.\n\n## Examples\n\n```python\nclass A: ...\n\n\n# TypeError: unsupported operand type(s) for +: 'A' and 'A'\nA() + A()  # error\n```\n\n## Fix safety\n\nWhen a type union contains a quoted operand or a type alias bound to a string, ty may offer to quote\nthe whole union. For example, `int | \"Foo\"` becomes `\"int | Foo\"`.\n\nThe fix is unsafe because code that inspects the annotation at runtime can now see a string, and\nnames in the union may resolve differently when evaluated later. The fix can also remove comments\ninside quoted operands.",
           "default": "error",
           "oneOf": [
             {
