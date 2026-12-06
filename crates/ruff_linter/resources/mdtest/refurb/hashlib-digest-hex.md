@@ -185,7 +185,7 @@ class Hash:
 Hash().digest().hex()
 ```
 
-A comment removed from inside the method chain makes the fix unsafe.
+A comment inside the `.digest()` call is kept, so the fix stays safe.
 
 ```py
 hashed = (
@@ -210,14 +210,94 @@ error[FURB181]: Use of hashlib's `.digest().hex()`
    | |__________^
 help: Replace with `.hexdigest()`
    |
-71 |     # snapshot: hashlib-digest-hex
-   -     sha512(b"some data")
+72 |     sha512(b"some data")
    -     .digest(
-   -         # text
-   -     )
+73 +     .hexdigest(
+74 |         # text
+75 |     )
    -     .hex()
-72 +     sha512(b"some data").hexdigest()
-73 | )
+76 | )
+   |
+```
+
+Parentheses around the `.digest()` call are kept, so the fix doesn't leave an unmatched
+parenthesis behind.
+
+```py
+# snapshot: hashlib-digest-hex
+(sha256(b"text").digest()).hex()
+
+# snapshot: hashlib-digest-hex
+digest = (
+    sha256(b"text")
+    .digest()
+).hex()
+```
+
+```snapshot
+error[FURB181]: Use of hashlib's `.digest().hex()`
+  --> src/mdtest_snippet.py:79:1
+   |
+79 | (sha256(b"text").digest()).hex()
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `.hexdigest()`
+   |
+78 | # snapshot: hashlib-digest-hex
+   - (sha256(b"text").digest()).hex()
+79 + (sha256(b"text").hexdigest())
+80 |
+   |
+
+
+error[FURB181]: Use of hashlib's `.digest().hex()`
+  --> src/mdtest_snippet.py:82:10
+   |
+82 |   digest = (
+   |  __________^
+83 | |     sha256(b"text")
+84 | |     .digest()
+85 | | ).hex()
+   | |_______^
+help: Replace with `.hexdigest()`
+   |
+83 |     sha256(b"text")
+   -     .digest()
+   - ).hex()
+84 +     .hexdigest()
+85 + )
+86 | hashed = (
+   |
+```
+
+A comment between `.digest()` and `.hex()` would be removed, so that fix is unsafe.
+
+```py
+hashed = (
+    # snapshot: hashlib-digest-hex
+    sha512(b"some data")
+    .digest()
+    # text
+    .hex()
+)
+```
+
+```snapshot
+error[FURB181]: Use of hashlib's `.digest().hex()`
+  --> src/mdtest_snippet.py:88:5
+   |
+88 | /     sha512(b"some data")
+89 | |     .digest()
+90 | |     # text
+91 | |     .hex()
+   | |__________^
+help: Replace with `.hexdigest()`
+   |
+88 |     sha512(b"some data")
+   -     .digest()
+   -     # text
+   -     .hex()
+89 +     .hexdigest()
+90 | )
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
