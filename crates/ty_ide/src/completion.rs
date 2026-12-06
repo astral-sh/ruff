@@ -2533,12 +2533,6 @@ fn add_keyword_completions<'db>(
 ///         case Color.RED: ...
 ///         case <CURSOR>  # `Color.GREEN`, `Color.BLUE`, then `Color.RED`
 /// ```
-///
-/// A member of an enum defined at the top level of another module is referred to the way an
-/// existing import allows (`colors.Color.RED` after `import colors`), or, when `auto_import` is
-/// enabled, imported along with the completion, like other unimported symbols. The completion is
-/// labeled with that text, so that typing an alias or module name (`C`, `colors`) matches it.
-/// Members of enums nested in another class are inserted as their label, which may not resolve.
 fn add_match_case_completions<'db>(
     model: &SemanticModel<'db>,
     parsed: &ParsedModuleRef,
