@@ -171,6 +171,8 @@ impl get_size2::GetSize for VarianceProduct<'_> {}
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) enum VarianceOrigin<'db> {
     Class(StaticClassLiteral<'db>),
+    /// Attributes assigned through an instance while the class equation is provisional.
+    InstanceAttributes(StaticClassLiteral<'db>),
     /// A use of an explicitly declared protocol parameter, distinct from inferring its body.
     ProtocolParameter(StaticClassLiteral<'db>, TypeVarVariance),
     GenericAlias(GenericAlias<'db>),
@@ -209,6 +211,7 @@ impl<'db> VarianceVariable<'db> {
     fn effective_equation(self, db: &'db dyn Db) -> VarianceTerm<'db> {
         match self.origin(db) {
             VarianceOrigin::ProtocolParameter(_, declared) => declared.into(),
+            VarianceOrigin::Class(class) => class.effective_variance_equation(db, self.typevar(db)),
             _ => self.equation(db),
         }
     }
@@ -249,6 +252,14 @@ impl<'db> VarianceVariable<'db> {
     /// Apply the path's polarity to the cached result at its endpoint. A cycle
     /// of forwarding equations has no independent occurrence of the parameter.
     fn effective_variance(self, db: &'db dyn Db) -> TypeVarVariance {
+        // Resolve the class equation before entering the tracked path query. If building
+        // the equation needs this variance, iteration can then use the value at this key.
+        if let VarianceOrigin::Class(class) = self.origin(db)
+            && let VarianceTerm::Constant(variance) =
+                class.effective_variance_equation(db, self.typevar(db))
+        {
+            return variance;
+        }
         let Some(path) = self.variance_target(db) else {
             return TypeVarVariance::Bivariant;
         };
@@ -277,6 +288,9 @@ impl<'db> VarianceVariable<'db> {
                     .is_none_or(|protocol| !protocol.supports_variance_inference(db)) =>
             {
                 declared.into()
+            }
+            VarianceOrigin::InstanceAttributes(class) => {
+                class.instance_attribute_variance_equation(db, typevar)
             }
             VarianceOrigin::Class(class) | VarianceOrigin::ProtocolParameter(class, _) => {
                 class.variance_equation(db, typevar)

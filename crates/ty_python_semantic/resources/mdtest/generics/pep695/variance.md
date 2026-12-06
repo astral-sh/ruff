@@ -636,6 +636,68 @@ static_assert(not is_subtype_of(D[Any], D[A]))
 static_assert(not is_subtype_of(D[Any], D[B]))
 ```
 
+## Unions of mutually recursive specializations
+
+The mutable `item` makes `Parent` invariant, so `Child.parent` retains both specializations. That
+makes `Child` invariant in turn when we simplify `Parent.child`.
+
+```py
+class Parent[T]:
+    item: T
+    child: "Child[object] | Child[T]"
+
+class Child[T]:
+    parent: Parent[T] | Parent[object]
+
+def check(parent: Parent[int], child: Child[int]) -> None:
+    reveal_type(parent.child)  # revealed: Child[object] | Child[int]
+    reveal_type(child.parent)  # revealed: Parent[int] | Parent[object]
+```
+
+## Recursive protocol in a method signature
+
+Comparing the `Link` specializations in `send` requires the variance of `Node` through the return
+type of `pair`. The mutable list makes `Node` invariant.
+
+```py
+from typing import Protocol
+
+class Node[T]:
+    def send(self, value: T, links: "list[Link[object] | Link[T]]") -> None: ...
+
+class Link[T](Protocol):
+    def pair(self) -> "tuple[Node[T], Link[T]] | tuple[Node[object], Link[object]]": ...
+
+def check(node: Node[int] | Node[object]) -> None:
+    reveal_type(node)  # revealed: Node[int] | Node[object]
+```
+
+## Recursive specialization in an overload for an inferred attribute
+
+`Node` consumes `T` in `put`. Once we infer contravariance, the call to `project` selects the second
+overload, so the inferred type of `field` is `object`.
+
+```py
+from __future__ import annotations
+
+from typing import overload
+
+@overload
+def project[U](key: Node[object], value: U) -> U: ...
+@overload
+def project(key: object, value: object) -> object: ...
+def project(key: object, value: object) -> object:
+    return value
+
+class Node[T]:
+    def put(self, key: Node[int], value: T) -> Node[T] | Node[object]:
+        self.field = project(key, [value])
+        return self
+
+def specialize(node: Node[object]) -> Node[int]:
+    return node
+```
+
 ## Class Attributes
 
 ### Mutable Attributes
