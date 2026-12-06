@@ -200,6 +200,20 @@ dc.sentinel
 DC.sentinel
 ```
 
+In `DC`, `sentinel: KW_ONLY` makes `name` keyword-only. It creates no `sentinel` attribute, so
+`Incomplete` still needs to implement `HasSentinel.sentinel`.
+
+```py
+from typing import Protocol
+
+class HasSentinel(Protocol):
+    sentinel: int
+
+class Incomplete(DC, HasSentinel): ...
+
+Incomplete(name="Alice")  # error: [abstract-class-instantiation]
+```
+
 When a child uses `_: KW_ONLY` and a parent defines `_` as a real field, the parent's `_` field is
 inherited and the sentinel only affects subsequent fields in the child:
 

@@ -131,7 +131,7 @@ use ty_python_core::place::ScopedPlaceId;
 use ty_python_core::scope::ScopeId;
 use ty_python_core::{ProgramFile, Truthiness, place_table, semantic_index, use_def_map};
 
-mod abstract_methods;
+mod abstract_members;
 mod annotation_target;
 mod attribute_write;
 mod bool;
@@ -12401,7 +12401,7 @@ impl std::fmt::Display for DynamicType<'_> {
 
 bitflags! {
     /// Type qualifiers from annotations or synthesized member metadata.
-    #[derive(Copy, Clone, Debug, Eq, PartialEq, Default, Hash)]
+    #[derive(Copy, Clone, Debug, Eq, PartialEq, Default, Hash, salsa::SalsaValue)]
     pub struct TypeQualifiers: u16 {
         /// `typing.ClassVar`
         const CLASS_VAR = 1 << 0;
