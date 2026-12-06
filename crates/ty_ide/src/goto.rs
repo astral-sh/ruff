@@ -342,14 +342,18 @@ impl<'db> Definitions<'db> {
     /// if the definition we have is found in a stub file.
     pub(crate) fn goto_definition(
         self,
+        db: &'db dyn crate::Db,
         model: &SemanticModel<'db>,
         goto_target: &GotoTarget<'_>,
     ) -> Option<Definitions<'db>> {
         let mut definitions = self;
 
         if let GotoTarget::Parameter(parameter) = goto_target {
-            let fixture_bindings =
-                fixture_bindings_for_parameter(model.db(), parameter.definition(model));
+            let fixture_bindings = fixture_bindings_for_parameter(
+                model.db(),
+                parameter.definition(model),
+                db.project().root(db),
+            );
 
             if !fixture_bindings.is_empty() {
                 definitions = Self::new(
