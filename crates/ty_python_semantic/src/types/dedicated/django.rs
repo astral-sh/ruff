@@ -287,6 +287,15 @@ fn is_field_type<'db>(
         .is_some_and(|class| class.is_subtype_of_class_literal(db, field_class.into()))
 }
 
+/// Rule out names that Django cannot generate before looking for a model in the MRO.
+pub(in crate::types) fn may_synthesize_member(name: &str) -> bool {
+    matches!(name, "id" | "pk")
+        || name.ends_with("_id")
+        || name.starts_with("get_") && name.ends_with("_display")
+        || name.starts_with("get_next_by_")
+        || name.starts_with("get_previous_by_")
+}
+
 /// Provides synthesized attributes and methods for Django models.
 pub(in crate::types) fn synthesized_member<'db>(
     db: &'db dyn Db,
@@ -295,16 +304,7 @@ pub(in crate::types) fn synthesized_member<'db>(
     specialization: Option<Specialization<'db>>,
     name: &str,
 ) -> Option<Type<'db>> {
-    // A quick filter on the name, so that we can return quickly for almost all attribute names.
-    if !(matches!(name, "id" | "pk")
-        || name.ends_with("_id")
-        || name.starts_with("get_") && name.ends_with("_display")
-        || name.starts_with("get_next_by_")
-        || name.starts_with("get_previous_by_"))
-    {
-        return None;
-    }
-    if !is_model(db, class) {
+    if !may_synthesize_member(name) || !is_model(db, class) {
         return None;
     }
     let model = || class.apply_optional_specialization(db, specialization);

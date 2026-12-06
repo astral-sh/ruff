@@ -1979,6 +1979,8 @@ impl<'db> StaticClassLiteral<'db> {
         })
     }
 
+    /// When adding a source of generated members, ensure that inherited conflict checks
+    /// in `overrides` still consider bases that can supply those names.
     pub(in crate::types) fn own_generated_member(
         self,
         db: &'db dyn Db,
