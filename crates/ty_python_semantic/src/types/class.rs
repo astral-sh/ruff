@@ -68,7 +68,7 @@ use ruff_db::parsed::parsed_module;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::{self as ast, NodeIndex};
 use ruff_text_size::{Ranged, TextRange};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use ty_python_core::ProgramFile;
 use ty_python_core::definition::Definition;
@@ -564,6 +564,23 @@ impl<'db> GenericAlias<'db> {
             origin.explicit_bases(db),
         )
         .map_err(Box::new)
+    }
+
+    pub(super) fn try_runtime_mro_ancestors(
+        self,
+        db: &'db dyn Db,
+    ) -> Result<&'db [ClassBase<'db>], &'db StaticMroError<'db>> {
+        let specialization = self.specialization(db);
+        // Only an unpacked TypeVarTuple needs a different specialization for its
+        // bases. Otherwise the alias itself already keys the required MRO.
+        let runtime = specialization.tuple_runtime_element_specialization(db);
+        if runtime == specialization {
+            self.try_mro_ancestors(db)
+                .map(Box::as_ref)
+                .map_err(Box::as_ref)
+        } else {
+            self.origin(db).try_mro_ancestors(db, Some(runtime))
+        }
     }
 
     /// Reuse a known class's unspecialized MRO to compute this alias's ancestors.
@@ -1557,6 +1574,12 @@ impl<'db> ClassType<'db> {
         target: Self,
         relation: TypeRelation,
     ) -> bool {
+        if let ClassType::NonGeneric(origin) = target
+            && self.class_literal(db) != origin
+            && let Some(index) = self.ancestor_index(db)
+        {
+            return index.get(origin) == Some(target);
+        }
         let constraints = ConstraintSetBuilder::new();
         let visitors = RelationVisitors::new(constraints.unlimited());
         let materialization_visitor = ApplyTypeMappingVisitor::new(env);
@@ -2571,6 +2594,134 @@ impl<'db> VarianceInferable<'db> for ClassType<'db> {
     }
 }
 
+/// Projection of the proper ancestors in a fully known MRO.
+#[derive(PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+pub(super) struct AncestorIndex<'db> {
+    by_origin: FxHashMap<StaticClassLiteral<'db>, ClassType<'db>>,
+    tuple: Option<ClassType<'db>>,
+}
+
+impl<'db> AncestorIndex<'db> {
+    pub(super) fn tuple(&self) -> Option<ClassType<'db>> {
+        self.tuple
+    }
+
+    pub(super) fn get(&self, origin: ClassLiteral<'db>) -> Option<ClassType<'db>> {
+        self.by_origin.get(&origin.as_static()?).copied()
+    }
+}
+
+impl<'db> ClassType<'db> {
+    /// Index the proper ancestors of this class when every entry has a known,
+    /// unambiguous origin. Comparisons with this class itself still need the
+    /// lazy first MRO entry, which may specialize a bare class.
+    pub(super) fn ancestor_index(self, db: &'db dyn Db) -> Option<&'db AncestorIndex<'db>> {
+        // Changes to the underlying traversal must invalidate callers even
+        // when they leave this lookup table equal (e.g. reordering bases).
+        #[salsa::tracked(
+            returns(as_ref),
+            no_eq,
+            cycle_result = |_, _, _| None,
+            heap_size = ruff_memory_usage::heap_size
+        )]
+        fn index<'db>(db: &'db dyn Db, source: ClassType<'db>) -> Option<AncestorIndex<'db>> {
+            let bases = match source {
+                ClassType::NonGeneric(ClassLiteral::Static(literal)) => {
+                    literal.try_mro_ancestors(db, None)
+                }
+                ClassType::Generic(alias) => alias.try_runtime_mro_ancestors(db),
+                ClassType::NonGeneric(_) => return None,
+            }
+            .ok()?;
+            let mut by_origin = FxHashMap::with_capacity_and_hasher(bases.len(), FxBuildHasher);
+            let mut tuple = None;
+            for base in bases {
+                match *base {
+                    ClassBase::Class(class) => {
+                        let origin = class.static_class_literal(db)?;
+                        if by_origin.insert(origin, class).is_some() {
+                            return None;
+                        }
+                        if tuple.is_none() && origin.known(db) == Some(KnownClass::Tuple) {
+                            tuple = Some(class);
+                        }
+                    }
+                    ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => {
+                        return None;
+                    }
+                    ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => {}
+                }
+            }
+            Some(AncestorIndex { by_origin, tuple })
+        }
+        index(db, self)
+    }
+
+    pub(super) fn ancestors_with_origin<'a>(
+        self,
+        db: &'db dyn Db,
+        env: &'a ProgramEnvironment<'db>,
+        origin: ClassLiteral<'db>,
+    ) -> impl Iterator<Item = Self> + use<'a, 'db> {
+        let primary = match self.ancestor_index(db) {
+            Some(index) => Either::Left(index.get(origin).into_iter()),
+            None => Either::Right(self.iter_mro(db).skip(1).filter_map(ClassBase::into_class)),
+        };
+        primary
+            .chain(
+                std::iter::once_with(move || self.additional_ancestors(db, env, false)).flatten(),
+            )
+            .filter(move |ancestor| ancestor.class_literal(db) == origin)
+    }
+
+    fn additional_ancestors<'a>(
+        self,
+        db: &'db dyn Db,
+        env: &'a ProgramEnvironment<'db>,
+        preserve_repeated: bool,
+    ) -> impl Iterator<Item = Self> + use<'a, 'db> {
+        // Cache the exact explicit sequence when every entry occurs in the
+        // primary MRO. Stop at the first different entry: continued expansion
+        // may grow exponentially when paths introduce distinct specializations.
+        // Editing a redundant explicit base can leave this deduplicated sequence
+        // equal. Callers still need to see changes to the underlying traversal.
+        #[salsa::tracked(
+            returns(as_ref),
+            no_eq,
+            cycle_result = |_, _, _| None,
+            heap_size = ruff_memory_usage::heap_size
+        )]
+        fn covered<'db>(
+            db: &'db dyn Db,
+            source: ClassType<'db>,
+        ) -> Option<(crate::Program<'db>, Box<[ClassType<'db>]>)> {
+            let primary = source.ancestor_index(db)?;
+            let literal = source.static_class_literal(db)?;
+            let env = ProgramEnvironment::from_scope(literal.body_scope(db));
+            let mut explicit = Vec::new();
+            for base in source.iter_explicit_ancestors(db, &env).skip(1) {
+                if primary.get(base.class_literal(db)) != Some(base) {
+                    return None;
+                }
+                explicit.push(base);
+            }
+            Some((env.program(db), explicit.into_boxed_slice()))
+        }
+        if let Some((program, bases)) = covered(db, self)
+            && *program == env.program(db)
+        {
+            let bases = if preserve_repeated {
+                bases.as_ref()
+            } else {
+                &[]
+            };
+            Either::Left(bases.iter().copied())
+        } else {
+            Either::Right(self.iter_explicit_ancestors(db, env).skip(1))
+        }
+    }
+}
+
 impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     pub(super) fn check_class_pair(
         &self,
@@ -2634,22 +2785,40 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             return result;
         }
 
+        result.or(db, self.constraints, || {
+            self.check_explicit_paths(db, source, target_alias)
+        })
+    }
+
+    pub(super) fn check_explicit_paths(
+        &self,
+        db: &'db dyn Db,
+        source: ClassType<'db>,
+        target_alias: GenericAlias<'db>,
+    ) -> ConstraintSet<'db, 'c> {
+        let origin = target_alias.origin(db);
         // The MRO retains only one specialization per class. A different inheritance path can
         // still establish the relation: `Child(Gradual, Concrete)` is a subtype of `Base[int]`
         // through `Concrete`, even if `Gradual` contributes `Base[Any]` to Child's MRO.
-        result.or(db, self.constraints, || {
-            source
-                .iter_explicit_ancestors(db, self.env)
-                .filter_map(ClassType::into_generic_alias)
-                .filter(|ancestor| ancestor.origin(db) == origin)
-                .when_any(db, self.constraints, |ancestor| {
-                    self.check_specialization_pair(
-                        db,
-                        ancestor.specialization(db),
-                        target_alias.specialization(db),
-                    )
-                })
-        })
+
+        // A repeated specialization can contribute to diagnostic context
+        // or consume a limited solver budget even when already compared.
+        let preserve_repeated = self.is_context_collection_enabled()
+            || matches!(
+                self.constraints.budget,
+                crate::types::constraints::ConstructionBudget::Limited(_)
+            );
+        source
+            .additional_ancestors(db, self.env, preserve_repeated)
+            .filter_map(ClassType::into_generic_alias)
+            .filter(|ancestor| ancestor.origin(db) == origin)
+            .when_any(db, self.constraints, |ancestor| {
+                self.check_specialization_pair(
+                    db,
+                    ancestor.specialization(db),
+                    target_alias.specialization(db),
+                )
+            })
     }
 }
 

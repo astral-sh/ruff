@@ -805,11 +805,7 @@ pub(super) fn check_override<'db>(
         if let Some(MemberContract::Attribute(parent_source)) =
             member_contract(db, env, parent, parent_receiver, name, inherited_kind)
             && parent
-                .iter_mro(db)
-                .skip(1)
-                .filter_map(ClassBase::into_class)
-                .chain(parent.iter_explicit_ancestors(db, env).skip(1))
-                .filter(|ancestor| ancestor.class_literal(db) == superclass.class_literal(db))
+                .ancestors_with_origin(db, env, superclass.class_literal(db))
                 .any(|ancestor| {
                     member_contract(db, env, ancestor, parent_receiver, name, inherited_kind)
                         .is_some_and(|parent_target| {
@@ -994,13 +990,7 @@ fn conflicting_parent_member<'db>(
     kind: AttributeContractKind,
 ) -> Option<ClassType<'db>> {
     let env = ProgramEnvironment::from_program(program);
-    let mut ancestors = parent
-        .iter_mro(db)
-        .skip(1)
-        .filter_map(ClassBase::into_class)
-        .chain(parent.iter_explicit_ancestors(db, &env).skip(1))
-        .filter(|ancestor| ancestor.class_literal(db) == target)
-        .peekable();
+    let mut ancestors = parent.ancestors_with_origin(db, &env, target).peekable();
     ancestors.peek()?;
     let owner = parent
         .iter_mro(db)
