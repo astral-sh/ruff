@@ -1357,7 +1357,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
         if try_family_solution {
             let has_preservable_typevar_evidence = bounds.any(|ty| {
-                any_over_type(db, env, ty, false, |ty| {
+                any_over_type(db, env, ty, |ty| {
                     ty.as_typevar().is_some_and(is_preservable_typevar)
                 })
             });
