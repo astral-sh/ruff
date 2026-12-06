@@ -7609,7 +7609,7 @@ impl<'db> CallInference<'_, 'db> {
                 );
 
                 let preliminary_solver = CandidateSolutions::preliminary_solver(db, self.env);
-                let solutions = path_bounds.solve_with(|variance, path_bound| {
+                let solutions = path_bounds.solve_with(db, self.env, |variance, path_bound| {
                     let outcome = preliminary_solver(path_bound);
                     // Each path has already combined its lower and upper evidence; having both
                     // makes its variance invariant. Paths are alternatives, so invariant evidence
@@ -7640,20 +7640,13 @@ impl<'db> CallInference<'_, 'db> {
                     for binding in &solution.solved_typevars {
                         let identity = binding.bound_typevar.identity(db);
 
-                        // Filter out inferable typevars (cross-typevar references from
-                        // SequentMap transitivity) and provisional markers.
-                        let inferred_ty = builder
-                            .remove_inferable_typevar_artifacts_from_solution(
-                                binding.bound_typevar,
-                                binding.solution,
-                            )
-                            .filter_union(db, self.env, |ty| {
-                                if ty.has_provisional_marker(db, self.env) {
-                                    partially_specialized_declared_type.insert(identity);
-                                    return false;
-                                }
-                                true
-                            });
+                        let inferred_ty = binding.solution.filter_union(db, self.env, |ty| {
+                            if ty.has_provisional_marker(db, self.env) {
+                                partially_specialized_declared_type.insert(identity);
+                                return false;
+                            }
+                            true
+                        });
                         if inferred_ty.has_provisional_marker(db, self.env) {
                             continue;
                         }

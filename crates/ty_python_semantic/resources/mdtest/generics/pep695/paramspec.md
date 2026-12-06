@@ -3337,6 +3337,120 @@ reveal_type(pair(1, "a"))  # revealed: tuple[Literal[1], Literal["a"]]
 reveal_type(pair("x", 2.5))  # revealed: tuple[Literal["x"], float*]
 ```
 
+### Preserving a constrained type variable
+
+The decorator adds `None` to the return type. Passing an `int` to the decorated function should
+therefore give `int | None`.
+
+```py
+from typing import Callable
+
+def decorate[**P, R](fn: Callable[P, R]) -> Callable[P, R | None]:
+    return fn
+
+@decorate
+def identity[T: (int, str)](value: T) -> T:
+    return value
+
+# revealed: [T](value: T) -> T | None
+reveal_type(identity)
+# revealed: int | None
+reveal_type(identity(1))
+```
+
+### Only some choices of a captured type variable are valid
+
+The callback returned by `make` must accept `True`. Both `int` and `float` work, but `str` does not.
+We choose `int`, the narrower of the two remaining choices.
+
+```py
+from typing import Callable
+
+def make[T: (int, float, str)](default: T | None = None) -> Callable[[T], T]:
+    return lambda value: value if default is None else default
+
+def invoke[**P, R](factory: Callable[P, Callable[[bool], R]], *args: P.args, **kwargs: P.kwargs) -> R:
+    return factory(*args, **kwargs)(True)
+
+# revealed: int
+reveal_type(invoke(make))
+```
+
+### A parameter list captured in one union member
+
+`as_callback` passes callables through and wraps constants in zero-argument functions. When
+`Registry` uses it to adapt an `Echo`, the resulting callback can return both `str` and `bytes`. We
+should be able to record either result.
+
+Matching `Callable[P, str]` lets `P` capture the parameter list that binds `T`. The other union
+member, `Callable[..., R]`, has no such binder. Both choices of `T` must contribute to `R` on that
+path. Otherwise, `record` expects a type variable local to `Echo.__call__`.
+
+```py
+from typing import Callable, overload
+
+class Echo:
+    def __call__[T: (str, bytes)](self, value: T) -> T:
+        return value
+
+@overload
+def as_callback[**Q, V](value: Callable[Q, V]) -> Callable[Q, V]: ...
+@overload
+def as_callback[V](value: V) -> Callable[[], V]: ...
+def as_callback(value: object) -> Callable[..., object]:
+    return value if callable(value) else lambda: value
+
+class Registry[**P, R]:
+    def __init__(self, adapt: Callable[[Echo], Callable[P, str] | Callable[..., R]]) -> None: ...
+    def record(self, value: R) -> None: ...
+
+registry = Registry(as_callback)
+registry.record("text")  # ok
+registry.record(b"data")  # ok
+registry.record(42)  # error: [invalid-argument-type]
+```
+
+### Calling and registering the same generic function
+
+`Task.run` calls the wrapped function and returns its result along with a callback for registering
+an item later. Here the item is the wrapped function itself.
+
+Matching `task.fn` against the callable accepted by `Registry` lets `Q` capture the parameter list
+that binds `T`. We still need to specialize `T` for the call to `task.fn(1)`. Both `int` and `float`
+are valid choices, and we should infer the narrower `int`.
+
+```py
+from typing import Callable
+
+class Registry[**Q, V]:
+    def __call__(self, fn: Callable[Q, V]) -> None: ...
+
+class Task[**P, R]:
+    def __init__(self, fn: Callable[P, R]) -> None:
+        self.fn = fn
+
+    def run[F, **A](
+        self,
+        item: F,
+        factory: Callable[A, Callable[[F], None]],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> tuple[R, Callable[A, None]]:
+        def register(*args: A.args, **kwargs: A.kwargs) -> None:
+            factory(*args, **kwargs)(item)
+
+        return self.fn(*args, **kwargs), register
+
+def identity[T: (int, float)](value: T) -> T:
+    return value
+
+task = Task(identity)
+result, register = task.run(task.fn, Registry, 1)
+# revealed: int
+reveal_type(result)
+```
+
 ### Chained decorators with generic functions
 
 ```py

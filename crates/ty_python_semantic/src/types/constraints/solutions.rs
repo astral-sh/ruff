@@ -17,9 +17,10 @@ use crate::types::constraints::variables::{
 use crate::types::constraints::{
     ALWAYS_FALSE, ALWAYS_TRUE, Assignment, AtomicConstraintId, BoundedSolutionLimits,
     CandidateSearch, CandidateSolution, CandidateSolutions, CandidateTypeVarSolution,
-    CandidateTypeVarSolver, ConstraintFailureEvidence, ConstraintSetStorage, EvidenceSource,
-    InteriorNodeData, Node, NodeId, ProjectionError, SolutionContext, SolutionValidity,
-    SolutionViolation, SolutionViolationKind, continue_if_ok,
+    CandidateTypeVarSolver, ConstraintFailureEvidence, ConstraintSetStorage,
+    DeclaredConstraintSolution, EvidenceSource, InteriorNodeData, Node, NodeId, ProjectionError,
+    SolutionContext, SolutionDependencies, SolutionValidity, SolutionViolation,
+    SolutionViolationKind, continue_if_ok,
 };
 use crate::types::typevar::{TypeVarBoundOrConstraints, TypeVarConstraints, TypeVarSet};
 use crate::types::visitor::any_over_type_expanding_aliases;
@@ -84,13 +85,17 @@ pub(super) struct SolutionWalker<'db, 'budget> {
     /// since derived bounds can obscure the original evidence.
     original_node: NodeId,
     inferable: TypeVarSet<'db>,
+    /// Start each path's capture search here. `inferable` also includes typevars
+    /// captured on other paths.
+    requested_typevars: TypeVarSet<'db>,
     context: SolutionContext<'budget, 'db>,
     /// Number of valid candidates still needed, if the caller can stop early.
     remaining_valid: Option<usize>,
     /// How many rejected paths can be rechecked within the traversal budget.
     remaining_failed_paths: Option<usize>,
 
-    declared_constraint_solutions: FxHashMap<BoundTypeVarIdentity<'db>, Type<'db>>,
+    declared_constraint_solutions:
+        FxHashMap<BoundTypeVarIdentity<'db>, DeclaredConstraintSolution<'db>>,
 
     /// Different paths often share atoms. Cache only facts that are independent
     /// of the path, and compute them lazily so pruned paths do no extra work.
@@ -144,11 +149,11 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         // discard gradual evidence before solution extraction.
         let path = original_node.path_assignments(db, env, storage, &source_orders);
         let captures = inferable.captured_typevars(db, storage, || path.discovered_constraints());
-        let inferable = inferable.merge(db, captures);
         let walker = Self {
             source_orders,
             original_node,
-            inferable,
+            requested_typevars: inferable,
+            inferable: inferable.merge(db, captures),
             context,
             remaining_valid: None,
             remaining_failed_paths: None,
@@ -734,11 +739,22 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         )
     }
 
+    fn declared_constraint(
+        &self,
+        db: &'db dyn Db,
+        typevar: BoundTypeVarInstance<'db>,
+    ) -> DeclaredConstraintSolution<'db> {
+        self.declared_constraint_solutions
+            .get(&typevar.identity(db))
+            .copied()
+            .unwrap_or(DeclaredConstraintSolution::Unrestricted)
+    }
+
     fn with_declared_constraint_solution<R>(
         &mut self,
         db: &'db dyn Db,
         bound_typevar: BoundTypeVarInstance<'db>,
-        declared_constraint_solution: Type<'db>,
+        declared_constraint_solution: DeclaredConstraintSolution<'db>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let identity = bound_typevar.identity(db);
@@ -1335,8 +1351,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 .has_evidence_without_validity(EvidenceSource::All);
         let is_preservable_typevar = |typevar: BoundTypeVarInstance<'db>| {
             typevar.can_specialize_typevar(db, env, bound_typevar)
-                || (typevar.is_inferable(db, self.inferable)
-                    && bound_typevar.can_specialize_typevar(db, env, typevar))
         };
         let mut bounds = evidence
             .evidence_lower
@@ -1344,23 +1358,44 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             .chain(evidence.as_single_upper_bound(db, env));
         let mut try_family_solution =
             has_no_evidence || evidence.has_only_non_concrete_evidence == Some(true);
+        let mut preserve = false;
         for peer in bounds.clone().filter_map(Type::as_typevar) {
             if is_preservable_typevar(peer) {
                 try_family_solution = true;
             } else if peer.is_inferable(db, self.inferable) {
-                // Neither variable can stand for this family. Checking individual alternatives
-                // retains directional assignments such as `bool <= int`.
-                try_family_solution = false;
-                break;
+                if !bound_typevar.can_specialize_typevar(db, env, peer) {
+                    try_family_solution = false;
+                    break;
+                }
+                // For example, matching `[T](x: T) -> T` against `Callable[P, R]` gives
+                // `T ≤ R`. The captured signature can bind T in the result, so we can
+                // choose R = T without having to choose a particular T.
+                try_family_solution = true;
+                preserve = true;
             }
         }
 
-        if try_family_solution {
-            let has_preservable_typevar_evidence = bounds.any(|ty| {
-                any_over_type(db, env, ty, false, |ty| {
-                    ty.as_typevar().is_some_and(is_preservable_typevar)
-                })
+        if try_family_solution && preserve {
+            // A capture on a different path cannot supply the binder for this solution.
+            let captures = self.requested_typevars.captured_typevars(db, storage, || {
+                path.positive_constraints().map(|(id, _)| id)
             });
+            try_family_solution = bound_typevar.is_inferable(db, captures);
+        }
+
+        if try_family_solution {
+            // Keeping the original binder exposes all its declared choices to the caller.
+            let required_choices = if preserve {
+                constrained_typevar.declared_constraints.len()
+            } else {
+                2
+            };
+            let has_preservable_typevar_evidence = preserve
+                || bounds.any(|ty| {
+                    any_over_type(db, env, ty, false, |ty| {
+                        ty.as_typevar().is_some_and(is_preservable_typevar)
+                    })
+                });
 
             let mut potentially_satisfied_constraint_count = 0;
             for declared_constraint in &constrained_typevar.declared_constraints {
@@ -1390,7 +1425,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 }
             }
 
-            if potentially_satisfied_constraint_count > 1 {
+            if potentially_satisfied_constraint_count >= required_choices {
                 // We're eligible to return a family solution, but first we need to find it! First
                 // check any remaining constrained typevars with _no_ validity assignment for this
                 // typevar.
@@ -1446,47 +1481,35 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                             }
                         }
 
-                        match satisfied_constraint_count {
-                            0 => {
-                                // This family solution does not satisfy _any_ of the declared
-                                // constraints. It definitely cannot be used as a solution, and
-                                // also does not affect whether any other potential family
-                                // solutions can be used.
-                                ControlFlow::Continue(())
-                            }
-                            1 => {
-                                // This family solution satisfies exactly one declared constraint.
-                                // Family solutions are only used when the can consolidate more
-                                // than one declared constraint. That means we don't want to use
-                                // this family solution _or any other_. We'll create one or more
-                                // individual solutions below.
-                                individual_solution_is_required.set(true);
-                                ControlFlow::Continue(())
-                            }
-                            _ => {
-                                // This solution satisfies more than one declared constraint, so
-                                // it's one of the eligible family solutions that we can report.
-                                has_family_solution.set(true);
-                                process_satisfied(this, storage, path)
-                            }
+                        if satisfied_constraint_count == 0 {
+                            return ControlFlow::Continue(());
+                        }
+                        if satisfied_constraint_count < required_choices {
+                            individual_solution_is_required.set(true);
+                            return ControlFlow::Continue(());
+                        }
+
+                        has_family_solution.set(true);
+                        if preserve {
+                            this.with_declared_constraint_solution(
+                                db,
+                                bound_typevar,
+                                DeclaredConstraintSolution::Preserve,
+                                |this| process_satisfied(this, storage, path),
+                            )
+                        } else {
+                            process_satisfied(this, storage, path)
                         }
                     },
                 )?;
 
-                // If we found at least one valid family solution, we can go ahead and return them.
-                // If any potential family solution only matched a single declared constraint, we
-                // need to fall through and find individual solutions
-                // If every valid assignment for the remaining typevars admitted a family
-                // solution, there is no need to also record the individual constraints.
                 if has_family_solution.into_inner() && !individual_solution_is_required.into_inner()
                 {
                     return ControlFlow::Continue(());
                 }
 
-                // If any family solution only matched a single declared constraint; or if we
-                // didn't find any family solutions at all, we have to fall through and look for
-                // individual solutions. Before proceeding, we remove any potential family
-                // solutions we might have found during our search.
+                // If any viable path needs individual solutions, discard the tentative
+                // families and check each declared choice below.
                 self.pending.truncate(previously_pending);
             }
         }
@@ -1619,7 +1642,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             self.with_declared_constraint_solution(
                 db,
                 bound_typevar,
-                declared_constraint.constrained_ty,
+                DeclaredConstraintSolution::Individual(declared_constraint.constrained_ty),
                 |this| {
                     this.visit_constraints_and_then(
                         db,
@@ -1686,14 +1709,15 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         let typevars = path.ordered_constraints(&self.source_orders);
         let source_orders = typevars
             .iter()
-            .map(|(_, source_order)| *source_order)
+            .map(|(_, source_order, _)| *source_order)
             .collect();
 
         // Then collect the combined lower and upper bounds for each typevar.
         let mut mappings: FxIndexMap<BoundTypeVarInstance<'db>, CandidateTypeVarSolver<'db>> =
             FxIndexMap::default();
 
-        for (id, _) in typevars {
+        let mut dependencies = Vec::new();
+        for (id, _, is_original) in typevars {
             let constraint = storage.atomic_constraint_data(id);
             let subjects = self.candidate_subjects.entry(id).or_insert_with(|| {
                 constraint.candidate_subjects(
@@ -1704,17 +1728,53 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                     self.unspecialized_type_var_policy,
                 )
             });
-            for typevar in subjects.iter().copied().flatten() {
-                mappings
-                    .entry(typevar)
-                    .or_default()
-                    .add_constraint(db, typevar, constraint);
+            let mut add_bound = |typevar| {
+                let entry = mappings.entry(typevar);
+                let index = entry.index();
+                entry.or_default().add_constraint(db, typevar, constraint);
+                (typevar, index)
+            };
+            let left = subjects[0].map(&mut add_bound);
+            let right = subjects[1].map(add_bound);
+
+            // A fixed or preserved endpoint is a symbolic bound. Deferring that bound
+            // would assume we can still choose a specialization for it later.
+            if let (Some((left, i)), Some((right, j))) = (left, right)
+                && left.is_inferable(db, self.inferable)
+                && right.is_inferable(db, self.inferable)
+                && self.declared_constraint(db, left) != DeclaredConstraintSolution::Preserve
+                && self.declared_constraint(db, right) != DeclaredConstraintSolution::Preserve
+            {
+                dependencies.resize_with(mappings.len(), SolutionDependencies::default);
+                if dependencies[i].successors.insert(right, j).is_none() {
+                    dependencies[j].predecessors += 1;
+                }
+                if matches!(constraint, AtomicConstraint::TypeVarEquivalence(_))
+                    && dependencies[j].successors.insert(left, i).is_none()
+                {
+                    dependencies[i].predecessors += 1;
+                }
+            } else if is_original && constraint.provenance().is_evidence() {
+                for (_, index) in [left, right].into_iter().flatten() {
+                    mappings[index].has_original_evidence = true;
+                }
             }
+        }
+
+        if !dependencies.is_empty() {
+            dependencies.resize_with(mappings.len(), SolutionDependencies::default);
         }
 
         let mut violations = Vec::new();
         let mut typevars = Vec::with_capacity(mappings.len());
         for (bound_typevar, solver) in mappings {
+            if let Some(node) = dependencies.get_mut(typevars.len())
+                && (node.predecessors != 0 || !node.successors.is_empty())
+            {
+                node.lower = solver.lower.clauses.iter().copied().collect();
+                node.has_original_evidence = solver.has_original_evidence;
+                node.successors.shrink_to_fit();
+            }
             let Some(mut solution) = continue_if_ok(solver.finish(
                 db,
                 env,
@@ -1725,14 +1785,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             else {
                 return ControlFlow::Continue(None);
             };
-            let argument = match self
-                .declared_constraint_solutions
-                .get(&bound_typevar.identity(db))
-            {
-                Some(&ty) => {
-                    solution.selected_declared_constraint = Some(ty);
-                    Some(ty)
-                }
+            solution.declared_constraint = self.declared_constraint(db, bound_typevar);
+            let argument = match solution.declared_constraint.individual() {
+                Some(ty) => Some(ty),
                 None => solution
                     .has_lower_inference()
                     .then(|| solution.effective_lower(db, env, EvidenceSource::All)),
@@ -1762,7 +1817,11 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             Some(_) if violations.is_empty() => return ControlFlow::Continue(None),
             Some(_) => SolutionValidity::Invalid(violations.into_boxed_slice()),
         };
-        let candidate = CandidateSolution { typevars, validity };
+        let candidate = CandidateSolution {
+            typevars,
+            dependencies: dependencies.into_boxed_slice(),
+            validity,
+        };
         let pending = PendingCandidateSolution {
             candidate,
             source_orders,

@@ -2728,22 +2728,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let capture = self.paramspec_capture(db, overloads, other);
         let mut contexts = SmallVec::<[GenericContext<'db>; 1]>::new();
         let freshen = |signature: &Signature<'db>| {
-            let Some(mut context) = local_context(signature) else {
+            let Some(context) = local_context(signature) else {
                 return signature.clone();
             };
-            if self.typevar_evaluation == TypeVarEvaluation::LazyForSolver {
-                // Substituting P in Callable[P, R] merges P's binders with the signature's
-                // own binders. The fresh binders already in scope belong to the surrounding
-                // inference and keep their identities through subsequent comparisons.
-                let locals = context.variables(db).filter(|binder| {
-                    !binder.is_fresh(db) || !binder.is_inferable(db, self.inferable)
-                });
-                let Some(locals) = GenericContext::try_from_typevar_instances(db, self.env, locals)
-                else {
-                    return signature.clone();
-                };
-                context = locals;
-            }
             let freshening = capture.or_else(|| {
                 // Check for collisions with earlier overloads before interning the combined scope.
                 let preceding = contexts.iter().flat_map(|context| context.variables(db));
