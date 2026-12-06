@@ -55,7 +55,9 @@ use crate::{
         typed_dict::{
             TypedDictField, TypedDictParams, TypedDictType, typed_dict_params_from_class_def,
         },
-        variance::{MemberVariance, VarianceInferable, VarianceOrigin, VarianceTerm},
+        variance::{
+            MemberVariance, VarianceContext, VarianceInferable, VarianceOrigin, VarianceTerm,
+        },
         visitor::{TypeCollector, TypeVisitor, walk_type_with_recursion_guard},
     },
 };
@@ -3861,13 +3863,8 @@ fn expanded_fixed_length_starred_class_base_tuple<'db>(
 }
 
 impl<'db> VarianceInferable<'db> for StaticClassLiteral<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        _: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        VarianceTerm::variable(db, VarianceOrigin::Class(self), typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        VarianceTerm::variable(context.db, VarianceOrigin::Class(self), context.typevar)
     }
 }
 
@@ -3886,7 +3883,7 @@ impl<'db> StaticClassLiteral<'db> {
 
         if self.is_typed_dict(db) {
             return TypedDictType::new(self.identity_specialization(db))
-                .variance_of_items(db, &env, typevar);
+                .variance_of_items(&VarianceContext::new(db, &env, typevar));
         }
 
         let typevar_in_generic_context = self

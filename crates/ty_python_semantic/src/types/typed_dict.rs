@@ -21,8 +21,8 @@ use super::diagnostic::{
 };
 use super::infer::{TypeExpressionFlags, infer_deferred_types};
 use super::{
-    ApplyTypeMappingVisitor, BoundTypeVarIdentity, ErrorContext, IntersectionType, Type,
-    TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder, VarianceInferable, VarianceTerm,
+    ApplyTypeMappingVisitor, ErrorContext, IntersectionType, Type, TypeMapping, TypeQualifiers,
+    TypeVarVariance, UnionBuilder, VarianceContext, VarianceInferable, VarianceTerm,
     definition_expression_annotation, definition_expression_type, visitor,
 };
 use crate::types::TypeContext;
@@ -574,12 +574,8 @@ impl<'db> TypedDictType<'db> {
         }
     }
 
-    pub(super) fn variance_of_items(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    pub(super) fn variance_of_items(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        let db = context.db;
         let variances = self
             .items(db)
             .values()
@@ -594,7 +590,7 @@ impl<'db> TypedDictType<'db> {
                 } else {
                     TypeVarVariance::Invariant
                 };
-                ty.with_polarity(polarity).variance_of(db, env, typevar)
+                ty.with_polarity(polarity).build_variance_term(context)
             });
         VarianceTerm::join(db, variances)
     }
@@ -1400,23 +1396,20 @@ pub(super) fn walk_typed_dict_fields<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 }
 
 impl<'db> VarianceInferable<'db> for TypedDictType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         match self {
-            Self::Class(class) if class.static_class_literal(db).is_some() => {
+            Self::Class(class) if class.static_class_literal(context.db).is_some() => {
                 // Compose each type parameter's variance with its type argument. Inferred variance
                 // is computed on the unspecialized class: expanding specialized fields here would
                 // not terminate for a recursive item such as `child: Node[list[T]]`.
-                class.variance_of(db, env, typevar)
+                class.build_variance_term(context)
             }
-            Self::Class(class) => {
-                VarianceTerm::variable(db, VarianceOrigin::TypedDict(class), typevar)
-            }
-            Self::Synthesized(_) => self.variance_of_items(db, env, typevar),
+            Self::Class(class) => VarianceTerm::variable(
+                context.db,
+                VarianceOrigin::TypedDict(class),
+                context.typevar,
+            ),
+            Self::Synthesized(_) => self.variance_of_items(context),
         }
     }
 }

@@ -45,7 +45,8 @@ use crate::types::{
     CallableType, ClassLiteral, ErrorContext, ErrorContextTree, FindLegacyTypeVarsVisitor,
     MaterializationKind, ParamSpecAttrKind, ParamSpecValue, ParameterDescription, SelfBinding,
     SelfTypeVarOrigin, TypeContext, TypeMapping, TypeVarBoundOrConstraints, TypedDictType,
-    UnionBuilder, VarianceInferable, VarianceTerm, infer_complete_scope_types, todo_type,
+    UnionBuilder, VarianceContext, VarianceInferable, VarianceTerm, infer_complete_scope_types,
+    todo_type,
 };
 use crate::{Db, FxOrderSet};
 use ruff_db::parsed::parsed_module;
@@ -654,17 +655,12 @@ impl<'a, 'db> IntoIterator for &'a CallableSignature<'db> {
 
 impl<'db> VarianceInferable<'db> for &CallableSignature<'db> {
     // TODO: possibly need to replace self
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         VarianceTerm::join(
-            db,
+            context.db,
             self.overloads
                 .iter()
-                .map(|signature| signature.variance_of(db, env, typevar)),
+                .map(|signature| signature.build_variance_term(context)),
         )
     }
 }
@@ -2550,22 +2546,17 @@ impl<'db> Signature<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for &Signature<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         tracing::trace!(
             "Checking variance of `{tvar}` in `{self:?}`",
-            tvar = typevar.identity.name(db)
+            tvar = context.typevar.identity.name(context.db)
         );
 
         let parameter_variance = |parameter: &Parameter<'db>| {
             parameter
                 .annotated_type()
                 .with_polarity(TypeVarVariance::Contravariant)
-                .variance_of(db, env, typevar)
+                .build_variance_term(context)
         };
 
         let parameter_variances = if let Some((prefix_parameters, paramspec)) =
@@ -2578,7 +2569,7 @@ impl<'db> VarianceInferable<'db> for &Signature<'db> {
                     .chain(std::iter::once(
                         Type::TypeVar(paramspec)
                             .with_polarity(TypeVarVariance::Contravariant)
-                            .variance_of(db, env, typevar),
+                            .build_variance_term(context),
                     )),
             )
         } else {
@@ -2586,10 +2577,10 @@ impl<'db> VarianceInferable<'db> for &Signature<'db> {
         };
 
         VarianceTerm::join(
-            db,
+            context.db,
             itertools::chain(
                 parameter_variances,
-                Some(self.return_ty.variance_of(db, env, typevar)),
+                Some(self.return_ty.build_variance_term(context)),
             ),
         )
     }

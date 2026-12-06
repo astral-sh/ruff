@@ -444,6 +444,33 @@ class Tree(Generic[T_co]):
     def write(self, children: Children) -> None: ...
 ```
 
+## Method variance through a recursive union
+
+A sink can return a scalar or a source that produces another sink. `Sink` is contravariant because
+`put` consumes `T`. A covariant class can accept a `Sink[T_co]`. Returning one would let a caller
+widen the class's type argument and send the sink values it cannot accept.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```pyi
+from typing import Generic, Protocol, TypeVar
+
+T_co = TypeVar("T_co", covariant=True)
+
+class Consumer(Generic[T_co]):
+    def accept(self, sink: Sink[T_co]) -> None: ...  # no diagnostic
+    def sink(self) -> Sink[T_co]: ...  # error: [invalid-generic-class]
+
+class Sink[T]:
+    def put(self, value: T) -> Source[T] | Source[object] | int: ...
+
+class Source[T](Protocol):
+    def pair(self) -> tuple[Sink[T], Source[T]] | tuple[Sink[object], Source[object]]: ...
+```
+
 ## Variance in composed return types
 
 A mutable member makes a union or intersection return type invariant. A union of read-only types can

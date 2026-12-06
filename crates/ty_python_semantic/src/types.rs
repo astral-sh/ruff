@@ -113,7 +113,7 @@ pub use crate::types::typevar::{BoundTypeVarInstance, TypeVarKind};
 use crate::types::typevar::{TypeVarDomain, TypeVarFreshening, TypeVarInstance, TypeVarSet};
 use crate::types::union_type_instance::UnionTypeInstance;
 pub use crate::types::variance::TypeVarVariance;
-use crate::types::variance::{VarianceInferable, VarianceTerm};
+use crate::types::variance::{VarianceContext, VarianceInferable, VarianceTerm};
 use crate::types::visitor::{
     any_over_type, any_over_type_including_alias_arguments, dynamic_content,
 };
@@ -11738,12 +11738,10 @@ impl<'db> From<&Type<'db>> for Type<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for Type<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        let VarianceContext {
+            db, env, typevar, ..
+        } = *context;
         tracing::trace!(
             "Checking variance of '{tvar}' in `{ty:?}`",
             tvar = typevar.identity.name(db),
@@ -11754,8 +11752,8 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
             Type::RecursiveVar(_) => {
                 unreachable!("semantic operation on an unbound recursive variable")
             }
-            Type::ClassLiteral(class_literal) => class_literal.variance_of(db, env, typevar),
-            Type::Recursive(recursive) => recursive.variance_of(db, env, typevar),
+            Type::ClassLiteral(class_literal) => class_literal.build_variance_term(context),
+            Type::Recursive(recursive) => recursive.build_variance_term(context),
 
             Type::FunctionLiteral(function_type) => {
                 // TODO: do we need to replace self?
@@ -11770,26 +11768,26 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
                     Type::FunctionLiteral(_) | Type::Callable(_)
                 ) && let Some(signatures) = method_type.bound_signatures(db)
                 {
-                    signatures.variance_of(db, env, typevar)
+                    signatures.build_variance_term(context)
                 } else {
                     // A callable object's type does not include the additional receiver bound
                     // by classmethod, which is also exposed through `__self__`.
                     VarianceTerm::join(
                         db,
                         [
-                            method_type.func(db).variance_of(db, env, typevar),
-                            method_type.self_instance(db).variance_of(db, env, typevar),
+                            method_type.func(db).build_variance_term(context),
+                            method_type.self_instance(db).build_variance_term(context),
                         ],
                     )
                 }
             }
 
             Type::NominalInstance(nominal_instance_type) => {
-                nominal_instance_type.variance_of(db, env, typevar)
+                nominal_instance_type.build_variance_term(context)
             }
-            Type::GenericAlias(generic_alias) => generic_alias.variance_of(db, env, typevar),
+            Type::GenericAlias(generic_alias) => generic_alias.build_variance_term(context),
             Type::Callable(callable_type) => {
-                callable_type.signatures(db).variance_of(db, env, typevar)
+                callable_type.signatures(db).build_variance_term(context)
             }
             // A type variable is always covariant in itself.
             Type::TypeVar(other_typevar) if other_typevar.identity(db) == typevar => {
@@ -11797,18 +11795,11 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
                 TypeVarVariance::Covariant.into()
             }
             Type::ProtocolInstance(protocol_instance_type) => {
-                protocol_instance_type.variance_of(db, env, typevar)
+                protocol_instance_type.build_variance_term(context)
             }
-            Type::TypedDict(typed_dict) => typed_dict.variance_of(db, env, typevar),
+            Type::TypedDict(typed_dict) => typed_dict.build_variance_term(context),
             // unions are covariant in their disjuncts
-            Type::Union(union_type) => VarianceTerm::union(
-                db,
-                typevar,
-                union_type
-                    .elements(db)
-                    .iter()
-                    .map(|ty| ty.variance_of(db, env, typevar)),
-            ),
+            Type::Union(union_type) => context.union_term(union_type),
 
             // Products are covariant in their conjuncts. For negative
             // conjuncts, they're contravariant. To see this, suppose we have
@@ -11821,15 +11812,15 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
                 intersection_type
                     .positive(db)
                     .iter()
-                    .map(|ty| ty.variance_of(db, env, typevar))
+                    .map(|ty| ty.build_variance_term(context))
                     .chain(intersection_type.negative(db).iter().map(|ty| {
                         ty.with_polarity(TypeVarVariance::Contravariant)
-                            .variance_of(db, env, typevar)
+                            .build_variance_term(context)
                     })),
             ),
             Type::EnumComplement(complement) => complement
                 .to_intersection(db, env)
-                .variance_of(db, env, typevar),
+                .build_variance_term(context),
             Type::PropertyInstance(property_instance_type) => VarianceTerm::join(
                 db,
                 [
@@ -11840,7 +11831,7 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
                 ]
                 .into_iter()
                 .flatten()
-                .map(|ty| ty.variance_of(db, env, typevar)),
+                .map(|ty| ty.build_variance_term(context)),
             ),
             // A generic class can store another class's slot descriptor directly:
             //
@@ -11851,13 +11842,13 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
             Type::SlotDescriptor(descriptor) => descriptor
                 .value_type(db)
                 .with_polarity(TypeVarVariance::Invariant)
-                .variance_of(db, env, typevar),
-            Type::SubclassOf(subclass_of_type) => subclass_of_type.variance_of(db, env, typevar),
-            Type::TypeIs(type_is_type) => type_is_type.variance_of(db, env, typevar),
-            Type::TypeGuard(type_guard_type) => type_guard_type.variance_of(db, env, typevar),
-            Type::TypeForm(typeform_type) => typeform_type.variance_of(db, env, typevar),
-            Type::KnownInstance(known_instance) => known_instance.variance_of(db, env, typevar),
-            Type::TypeAlias(alias) => alias.variance_of(db, env, typevar),
+                .build_variance_term(context),
+            Type::SubclassOf(subclass_of_type) => subclass_of_type.build_variance_term(context),
+            Type::TypeIs(type_is_type) => type_is_type.build_variance_term(context),
+            Type::TypeGuard(type_guard_type) => type_guard_type.build_variance_term(context),
+            Type::TypeForm(typeform_type) => typeform_type.build_variance_term(context),
+            Type::KnownInstance(known_instance) => known_instance.build_variance_term(context),
+            Type::TypeAlias(alias) => alias.build_variance_term(context),
             Type::Dynamic(_)
             | Type::Divergent(_)
             | Type::Never
@@ -13375,15 +13366,10 @@ impl<'db> TypeIsType<'db> {
 impl<'db> VarianceInferable<'db> for TypeIsType<'db> {
     // See the [typing spec] on why `TypeIs` is invariant in its type.
     // [typing spec]: https://typing.python.org/en/latest/spec/narrowing.html#typeis
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        self.type_argument(db)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        self.type_argument(context.db)
             .with_polarity(TypeVarVariance::Invariant)
-            .variance_of(db, env, typevar)
+            .build_variance_term(context)
     }
 }
 
@@ -13447,13 +13433,8 @@ impl<'db> TypeGuardType<'db> {
 impl<'db> VarianceInferable<'db> for TypeGuardType<'db> {
     // `TypeGuard` is covariant in its type parameter. See the `TypeGuard`
     // section of mdtest/generics/pep695/variance.md for details.
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        self.return_type(db).variance_of(db, env, typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        self.return_type(context.db).build_variance_term(context)
     }
 }
 
