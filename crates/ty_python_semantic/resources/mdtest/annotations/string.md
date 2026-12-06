@@ -109,8 +109,9 @@ info: Python 3.13 was assumed when inferring types because it was specified on t
 help: Put quotes around the whole union rather than just certain elements
 ```
 
-ty suggests quoting the whole union only if at least one operand is a string literal. For example,
-`None | None` also raises a `TypeError`, but neither operand is a string.
+ty suggests quoting the whole union only if at least one operand is a string literal or a PEP 613
+type alias bound to one. For example, `None | None` also raises a `TypeError`, but neither operand
+is a string.
 
 ```py
 # snapshot: unsupported-operator
@@ -168,12 +169,50 @@ from typing import TypeAlias
 
 Alias: TypeAlias = "Foo"
 
-# TODO: Report [unsupported-operator] here.
+# snapshot: unsupported-operator
 def f(x: int | Alias):
     reveal_type(x)  # revealed: int | Foo
 
 def g(x: "int | Alias"):  # ok
     reveal_type(x)  # revealed: int | Foo
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:24:10
+   |
+24 | def f(x: int | Alias):
+   |          ---^^^-----
+   |          |     |
+   |          |     Has type `str`
+   |          Has type `<class 'int'>`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
+The same advice applies when the alias is the left operand.
+
+```py
+# snapshot: unsupported-operator
+def f(x: Alias | None): ...
+
+# error: [unsupported-operator]
+def g(x: Alias | list[int]): ...
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:30:10
+   |
+30 | def f(x: Alias | None): ...
+   |          -----^^^----
+   |          |       |
+   |          |       Has type `None`
+   |          Has type `str`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
 ```
 
 ty checks each `|` operation in a chained or nested union.
@@ -208,7 +247,8 @@ def f(
     reveal_type(y)  # revealed: P | None
 ```
 
-Some operands accept strings through `__or__` or `__ror__`.
+Some operands accept strings through `__or__` or `__ror__`. For example, `Meta.__or__` accepts both
+the literal `"Foo"` and the string bound to `Alias`.
 
 ```py
 from typing import Any, Callable, TypeVar
@@ -229,6 +269,8 @@ def f(
     reveal_type(x)  # revealed: T@f | Foo
     reveal_type(y)  # revealed: Foo | ((...) -> None)
     reveal_type(z)  # revealed: UsesMeta | Foo
+
+def g(x: UsesMeta | Alias): ...  # ok
 ```
 
 If both operands are undefined, ty cannot tell whether they support `|` and reports only the
@@ -255,9 +297,9 @@ X = list["int" | None]
 
 ```snapshot
 error[unsupported-operator]: Unsupported `|` operation
-  --> src/mdtest_snippet.py:74:10
+  --> src/mdtest_snippet.py:81:10
    |
-74 | X = list["int" | None]
+81 | X = list["int" | None]
    |          -----^^^----
    |          |       |
    |          |       Has type `None`
@@ -278,6 +320,92 @@ if TYPE_CHECKING:
 
     class Bar:
         def f(x: "int" | "None"): ...
+```
+
+### Union operands on Python 3.13
+
+Enum classes, PEP 695 aliases and `types.UnionType` objects such as `int | None` reject string
+operands. `Literal[1] | None` produces a `typing.Union` that accepts a string as a forward
+reference.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from enum import Enum
+from typing import Literal
+
+class Color(Enum):
+    RED = 1
+
+type Alias = int
+
+def f(
+    a: Color | "str",  # error: [unsupported-operator]
+    b: Alias | "str",  # error: [unsupported-operator]
+    c: int | None | "str",  # error: [unsupported-operator]
+    d: Literal[1] | None | "str",  # ok
+): ...
+```
+
+When used with `|`, a `types.GenericAlias` rejects string operands, while a `typing._GenericAlias`
+accepts them as forward references.
+
+ty generally does not attempt to track whether subscripting a class will create a
+`types.GenericAlias` or a `typing._GenericAlias`. However, it *does* know that subscripting a
+built-in generic class such as `list` will *always* produce a `types.GenericAlias`. This knowledge
+allows it to report `unsupported-operator` for `list[bytes] | "str"` in the below example.
+
+There is no attempt to exhaustively report errors for all `types.GenericAlias`es combined with
+strings in `|` expressions. Our first priority is to avoid reporting false-positive diagnostics on
+things like `Stream[bytes] | "str"` in the below example, which succeeds at runtime on all Python
+versions.
+
+```py
+class Stream[T]: ...
+
+# snapshot: unsupported-operator
+def f(x: list[bytes] | "str"): ...
+def g(x: Stream[bytes] | "str"): ...  # ok
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:18:10
+   |
+18 | def f(x: list[bytes] | "str"): ...
+   |          -----------^^^-----
+   |          |             |
+   |          |             Has type `Literal["str"]`
+   |          Has type `<class 'list[bytes]'>`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
+The distinction carries over to chained unions. `bytes | list[bytes]` produces a `types.UnionType`,
+while `bytes | Stream[bytes]` produces a `typing.Union`.
+
+```py
+# snapshot: unsupported-operator
+def f(x: bytes | list[bytes] | "str"): ...
+def g(x: bytes | Stream[bytes] | "str"): ...  # ok
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:21:10
+   |
+21 | def f(x: bytes | list[bytes] | "str"): ...
+   |          -------------------^^^-----
+   |          |                     |
+   |          |                     Has type `Literal["str"]`
+   |          Has type `<types.UnionType special-form 'bytes | list[bytes]'>`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
 ```
 
 ### Generic function annotations before Python 3.14
@@ -448,9 +576,6 @@ class Foo: ...
 Python still evaluates the right-hand side of an ordinary assignment immediately. The unions below
 raise a `TypeError` on all Python versions, so ty correctly omits the version notes.
 
-TODO: Suggest quoting the whole union on Python 3.14 and later too. For example,
-`list["int | None"]` avoids the `TypeError`.
-
 ```py
 # snapshot: unsupported-operator
 X = list["int" | None]
@@ -468,6 +593,7 @@ error[unsupported-operator]: Unsupported `|` operation
   |          |       |
   |          |       Has type `None`
   |          Has type `Literal["int"]`
+help: Put quotes around the whole union rather than just certain elements
 
 
 error[unsupported-operator]: Unsupported `|` operation
@@ -475,6 +601,20 @@ error[unsupported-operator]: Unsupported `|` operation
   |
 9 | Y = list["int" | "int"]
   |          ^^^^^^^^^^^^^ Both operands have type `Literal["int"]`
+help: Put quotes around the whole union rather than just certain elements
+```
+
+PEP 613 alias assignments also evaluate their right-hand sides eagerly. On Python 3.13, `int | None`
+produces a `types.UnionType` that rejects string operands. Starting in Python 3.14, it produces a
+`typing.Union` that accepts `"str"` as a forward reference. `type[int]` rejects string operands on
+both versions.
+
+```py
+from typing import TypeAlias
+
+A: TypeAlias = int | None | "str"  # ok
+# error: [unsupported-operator] "Operator `|` is unsupported between objects of type `<special-form 'type[int]'>` and `Literal["str"]`"
+B: TypeAlias = type[int] | "str"
 ```
 
 ## `typing.Literal`

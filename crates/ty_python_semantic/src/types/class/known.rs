@@ -1206,7 +1206,7 @@ impl KnownClass {
     }
 
     /// Return the module in which we should look up the definition for this class
-    fn canonical_module(self, python_version: PythonVersion) -> KnownModule {
+    pub(crate) fn canonical_module(self, python_version: PythonVersion) -> KnownModule {
         match self {
             Self::Bool
             | Self::Object
