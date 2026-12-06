@@ -28,7 +28,7 @@ use ty_python_core::ast_ids::HasScopedUseId;
 use ty_python_core::statement::StatementInner;
 
 use super::{
-    CollectionUseConstraints, DeferredAndUndecorated, DefinitionInference,
+    AnnotationQualifiers, CollectionUseConstraints, DeferredAndUndecorated, DefinitionInference,
     DefinitionInferenceExtra, DefinitionTypes, ExpressionInference, ExpressionInferenceExtra,
     FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference, InferenceRegion,
     OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra, infer_deferred_types,
@@ -338,7 +338,7 @@ pub(super) struct TypeInferenceBuilder<'db, 'ast> {
 
     /// Type qualifiers (`Required`, `NotRequired`, etc.) for annotation expressions.
     /// Only populated for expressions that have non-empty qualifiers.
-    qualifiers: FxHashMap<ExpressionNodeKey, TypeQualifiers>,
+    qualifiers: FxHashMap<ExpressionNodeKey, AnnotationQualifiers>,
 
     /// Metadata for type expressions.
     /// Only populated for expressions that have non-empty flags.
@@ -791,7 +791,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if let Some(extra) = &inference.extra {
             match extra.as_ref() {
                 DefinitionInferenceExtra::Qualifiers(qualifiers) => {
-                    self.qualifiers.extend(qualifiers.iter().copied());
+                    self.extend_definition_qualifiers(inference, qualifiers);
                 }
                 DefinitionInferenceExtra::Deferred(deferred) => {
                     self.deferred.extend(deferred.iter().copied());
@@ -838,7 +838,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         .extend(extra.deferred_name_loads.iter().copied());
                     self.expected_types
                         .extend(extra.expected_types.iter().copied());
-                    self.qualifiers.extend(extra.qualifiers.iter().copied());
+                    self.extend_definition_qualifiers(inference, &extra.qualifiers);
                     self.type_expression_flags
                         .extend(extra.type_expression_flags.iter().copied());
 
@@ -1243,10 +1243,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             .unwrap_or_else(|| self.infer_expression(expr, tcx))
     }
 
-    /// Store qualifiers for an annotation expression.
-    fn store_qualifiers(&mut self, expr: &ast::Expr, qualifiers: TypeQualifiers) {
-        if !qualifiers.is_empty() {
-            self.qualifiers.insert(expr.into(), qualifiers);
+    fn extend_definition_qualifiers(
+        &mut self,
+        inference: &DefinitionInference<'db>,
+        qualifiers: &FrozenMap<ExpressionNodeKey, AnnotationQualifiers>,
+    ) {
+        for &(key, mut annotation) in qualifiers {
+            if let Some(range) = annotation.class_var_range.take() {
+                self.check_class_var_type(inference.expression_type(key), range);
+            }
+            self.qualifiers.insert(key, annotation);
         }
     }
 
@@ -4837,7 +4843,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // Pydantic supports field specifiers in annotations via `Annotated[T, Field(...)]`.
         self.setup_dataclass_field_specifiers();
-        let declared = self.infer_annotation_expression_allow_pep_613(
+        let declared = self.infer_assignment_annotation(
             annotation,
             DeferredExpressionState::from(self.defer_annotations()),
         );
