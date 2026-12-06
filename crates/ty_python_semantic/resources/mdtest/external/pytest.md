@@ -236,3 +236,21 @@ else:
 def test_value(value):
     reveal_type(value)  # revealed: int | str
 ```
+
+## Unknown fixture value types
+
+An unannotated fixture with an unknown return type provides too little information to report a
+mismatch.
+
+`test_user.py`:
+
+```py
+import pytest
+
+@pytest.fixture
+def username():
+    return "Ada"
+
+def test_user(username: int):
+    reveal_type(username)  # revealed: int
+```
