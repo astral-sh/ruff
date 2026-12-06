@@ -14,9 +14,10 @@ use crate::system::{
 };
 use filetime::FileTime;
 use ruff_notebook::{Notebook, NotebookError};
+use rustc_hash::FxHashSet;
 use std::num::NonZeroUsize;
 use std::process::Output;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::{any::Any, path::PathBuf};
 
 /// A system implementation that uses the OS file system.
@@ -303,6 +304,7 @@ impl DirectoryWalker for OsDirectoryWalker {
             paths,
             ignore_hidden: hidden,
             standard_filters,
+            directory_filter,
         } = configuration;
 
         let Some((first, additional)) = paths.split_first() else {
@@ -315,6 +317,42 @@ impl DirectoryWalker for OsDirectoryWalker {
         builder.standard_filters(standard_filters);
         builder.hidden(hidden);
 
+        // A rejected directory containing ignore files must still go through
+        // the visitor so we can report any syntax errors in those files. Most
+        // walks have none of these directories and never allocate the set.
+        let deferred = Arc::new(OnceLock::<Mutex<FxHashSet<PathBuf>>>::new());
+        if let Some(filter) = directory_filter {
+            let deferred = Arc::clone(&deferred);
+            // `ignore` reads the entire directory and parses its ignore files before
+            // calling the parallel visitor. Filter while the parent queues its children.
+            builder.filter_entry(move |entry| {
+                if entry.depth() == 0 || !entry.file_type().is_some_and(|ty| ty.is_dir()) {
+                    return true;
+                }
+                // The visitor reports paths that aren't valid UTF-8.
+                let Some(path) = SystemPath::from_std_path(entry.path()) else {
+                    return true;
+                };
+                if filter(path) {
+                    return true;
+                }
+
+                if standard_filters
+                    && [".ignore", ".gitignore", ".git"]
+                        .iter()
+                        .any(|name| entry.path().join(name).try_exists().unwrap_or(true))
+                {
+                    deferred
+                        .get_or_init(Mutex::default)
+                        .lock()
+                        .unwrap()
+                        .insert(entry.path().to_owned());
+                    return true;
+                }
+                false
+            });
+        }
+
         for additional_path in additional {
             builder.add(additional_path.as_std_path());
         }
@@ -322,6 +360,7 @@ impl DirectoryWalker for OsDirectoryWalker {
         builder.threads(max_parallelism().min(NonZeroUsize::new(12).unwrap()).get());
 
         builder.build_parallel().run(|| {
+            let deferred = &deferred;
             let mut visitor = visitor_builder.build();
 
             Box::new(move |entry| {
@@ -337,6 +376,14 @@ impl DirectoryWalker for OsDirectoryWalker {
                         // But we log the error here for better visibility (same as ripgrep, Ruff ignores it)
                         if let Some(error) = entry.error() {
                             tracing::warn!("{error}");
+                        }
+
+                        if depth > 0
+                            && file_type.is_dir()
+                            && let Some(paths) = deferred.get()
+                            && paths.lock().unwrap().contains(entry.path())
+                        {
+                            return ::ignore::WalkState::Skip;
                         }
 
                         match SystemPathBuf::from_path_buf(entry.into_path()) {
@@ -383,6 +430,7 @@ impl DirectoryWalker for OsDirectoryWalker {
             paths,
             ignore_hidden: hidden,
             standard_filters,
+            directory_filter: _,
         } = configuration;
 
         let mut builder = ::ignore::WalkBuilder::from_iter(paths.iter().map(|p| p.as_std_path()));
@@ -658,6 +706,56 @@ mod tests {
 }"#
         );
 
+        Ok(())
+    }
+
+    #[test]
+    fn filter_directory_preserves_explicit_roots_and_ignores() -> std::io::Result<()> {
+        let tempdir = TempDir::new()?;
+        let root = tempdir.path();
+        std::fs::create_dir_all(root.join("src"))?;
+        std::fs::create_dir_all(root.join("skip"))?;
+        std::fs::create_dir_all(root.join("ignored"))?;
+        std::fs::write(root.join(".ignore"), "ignored/\n")?;
+        std::fs::write(root.join("src/keep.py"), "")?;
+        std::fs::write(root.join("skip/main.py"), "")?;
+        // Malformed ignore files are reported even in rejected directories.
+        std::fs::write(root.join("skip/.ignore"), "bad\\\n")?;
+
+        let root = SystemPath::from_std_path(root).unwrap();
+        let system = OsSystem::new(root);
+        let seen = Mutex::new(Vec::new());
+        system
+            .walk_directory(root)
+            .add(root.join("skip"))
+            .filter_directory(|path| {
+                // The ignore matcher runs first. It already rejected "ignored".
+                assert_ne!(path.file_name(), Some("ignored"));
+                path.file_name() != Some("skip")
+            })
+            .run(|| {
+                Box::new(|entry| {
+                    let entry = entry.unwrap();
+                    let path = entry.path().strip_prefix(root).unwrap();
+                    seen.lock().unwrap().push((
+                        path.as_str().replace(std::path::MAIN_SEPARATOR, "/"),
+                        entry.depth(),
+                    ));
+                    WalkState::Continue
+                })
+            });
+        let mut seen = seen.into_inner().unwrap();
+        seen.sort();
+        assert_eq!(
+            seen,
+            [
+                (String::new(), 0),
+                ("skip".to_owned(), 0),
+                ("skip/main.py".to_owned(), 1),
+                ("src".to_owned(), 1),
+                ("src/keep.py".to_owned(), 2),
+            ]
+        );
         Ok(())
     }
 
