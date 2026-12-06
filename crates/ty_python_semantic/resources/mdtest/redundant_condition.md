@@ -4216,6 +4216,23 @@ help: Add an `else` branch that calls `assert_never`
 note: This is an unsafe fix and may change runtime behavior
 ```
 
+## Redundant comparison with a missing operand
+
+```py
+from typing import Literal
+
+class AlwaysEqual:
+    def __eq__(self, other: object) -> Literal[True]:
+        return True
+
+def check(value: AlwaysEqual, flag: bool):
+    if flag:
+        pass
+    # error: [invalid-syntax] "Expected an expression"
+    elif value == :  # error: [redundant-condition-strict]
+        pass
+```
+
 ## Exhaustiveness checks with imported aliases
 
 An existing runtime import of `assert_never` can be reused, including an alias:

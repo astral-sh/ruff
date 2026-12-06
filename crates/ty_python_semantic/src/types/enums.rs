@@ -1354,7 +1354,7 @@ fn enum_assignment<'db>(
 
     let scope = definition.scope(db);
     let local_name = |expr: &Expr| {
-        let name = expr.as_name_expr()?;
+        let name = expr.as_name_expr().filter(|name| name.ctx.is_load())?;
         let bindings = use_def_map(db, scope)
             .bindings_at_use(name.scoped_use_id(db, definition.program_file(db)));
         place_from_bindings(db, &ProgramEnvironment::from_scope(scope), bindings)
