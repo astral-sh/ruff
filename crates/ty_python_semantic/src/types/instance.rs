@@ -28,10 +28,8 @@ use crate::types::protocol_class::{
     walk_protocol_interface,
 };
 use crate::types::relation::{
-    DisjointnessChecker, HasRelationToVisitor, IsDisjointVisitor, TypeRelation,
-    TypeRelationChecker, try_constraint,
+    DisjointnessChecker, RelationVisitors, TypeRelation, TypeRelationChecker, try_constraint,
 };
-use crate::types::signatures::SignatureRelationVisitor;
 use crate::types::tuple::{TupleSpec, TupleType, walk_tuple_type};
 use crate::types::typevar::{TypeVarBoundOrConstraints, TypeVarSet};
 use crate::types::visitor::{
@@ -241,24 +239,6 @@ pub(super) fn walk_nominal_instance_type<'db, V: super::visitor::TypeVisitor<'db
     }
 }
 
-/// Whether the unspecialized MRO rules out `target` as a proper base of `source`.
-///
-/// Specialization changes the arguments of a base, not its class identity. If the
-/// MRO is invalid or incomplete, leave the decision to the full relation.
-fn excludes_ancestor<'db>(
-    db: &'db dyn Db,
-    source: super::StaticClassLiteral<'db>,
-    target: super::StaticClassLiteral<'db>,
-) -> bool {
-    source.try_mro_ancestors(db, None).is_ok_and(|bases| {
-        bases.iter().all(|base| match base {
-            ClassBase::Class(class) => class.class_literal(db) != ClassLiteral::Static(target),
-            ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => false,
-            ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => true,
-        })
-    })
-}
-
 impl<'db> NominalInstanceType<'db> {
     fn from_class(db: &'db dyn Db, class: ClassType<'db>, flags: ClassInstanceFlags) -> Self {
         Self(NominalInstanceInner::NonTuple(
@@ -285,6 +265,22 @@ impl<'db> NominalInstanceType<'db> {
         }
     }
 
+    /// The class whose ancestry determines redundancy for an ordinary nominal instance.
+    /// Object and tuples have dedicated relation rules.
+    pub(super) fn ordinary_class(self, db: &'db dyn Db) -> Option<ClassType<'db>> {
+        let NominalInstanceInner::NonTuple(class) = self.0 else {
+            return None;
+        };
+        Some(class.class(db))
+    }
+
+    pub(super) fn class_for_redundancy(
+        self,
+        db: &'db dyn Db,
+    ) -> Option<super::StaticClassLiteral<'db>> {
+        self.ordinary_class(db)?.static_class_literal(db)
+    }
+
     /// Can neither instance be redundant with the other in a union, regardless of
     /// their type arguments? Only ordinary instances are decided by class ancestry.
     ///
@@ -294,22 +290,13 @@ impl<'db> NominalInstanceType<'db> {
     /// check: an unknown base does not make an instance redundant in a union.
     /// Object and exact tuples have dedicated rules and are excluded here.
     pub(super) fn has_unrelated_class(self, db: &'db dyn Db, other: Self) -> bool {
-        let (NominalInstanceInner::NonTuple(left), NominalInstanceInner::NonTuple(right)) =
-            (self.0, other.0)
-        else {
-            return false;
-        };
         let (Some(left), Some(right)) = (
-            left.class(db).class_literal(db).as_static(),
-            right.class(db).class_literal(db).as_static(),
+            self.class_for_redundancy(db),
+            other.class_for_redundancy(db),
         ) else {
             return false;
         };
-        if left == right {
-            return false;
-        }
-
-        excludes_ancestor(db, left, right) && excludes_ancestor(db, right, left)
+        left.is_unrelated_to(db, right)
     }
 
     /// Returns the class literal for this instance.
@@ -422,9 +409,8 @@ impl<'db> NominalInstanceType<'db> {
             | NominalInstanceInner::SysVersionInfo
             | NominalInstanceInner::Object => return None,
         };
-        let (class_literal, specialization) = class.static_class_literal(db)?;
-        let specialization = specialization?;
-        if !class_literal.is_known(db, KnownClass::Slice) {
+        let specialization = class.specialization(db)?;
+        if !class.is_known(db, KnownClass::Slice) {
             return None;
         }
         let [start, stop, step] = specialization.types(db) else {
@@ -552,9 +538,7 @@ impl<'db> NominalInstanceType<'db> {
 
 /// Returns the tuple shape for a specialization of the built-in `tuple` class.
 fn builtin_tuple_spec<'db>(db: &'db dyn Db, class: ClassType<'db>) -> Cow<'db, TupleSpec<'db>> {
-    let specialization = class
-        .into_generic_alias()
-        .map(|alias| alias.specialization(db));
+    let specialization = class.specialization(db);
     if let Some(tuple) = specialization.and_then(|spec| spec.tuple(db)) {
         return Cow::Borrowed(tuple);
     }
@@ -734,7 +718,7 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
                     };
                     if class.class_literal(db) != self.origin {
                         self.invalid.set(true);
-                    } else if let Some((_, Some(specialization))) = class.static_class_literal(db) {
+                    } else if let Some(specialization) = class.specialization(db) {
                         // Type variables in a recursive specialization are expected, but an
                         // embedded gradual or unresolved type can change under materialization.
                         self.invalid.set(
@@ -775,9 +759,7 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
         }
     }
 
-    let Some((origin, specialization)) = class.static_class_literal(db) else {
-        return false;
-    };
+    let (origin, specialization) = class.class_literal_and_specialization(db);
     if specialization
         .is_some_and(|specialization| specialization.materialization_kind(db).is_some())
     {
@@ -828,7 +810,7 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
     }
     let visitor = ParameterVisitor {
         env,
-        origin: origin.into(),
+        origin,
         class_context,
         invalid: Cell::new(false),
         recursion_guard: TypeCollector::default(),
@@ -838,12 +820,8 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
     let mut has_explicit_receiver = false;
     for (member, template_member) in interface.members(db).zip(template_view.members(db)) {
         if member.name() != template_member.name()
-            || !member.supports_type_parameter_materialization_proof(db, env, origin.into())
-            || !template_member.supports_type_parameter_materialization_proof(
-                db,
-                env,
-                origin.into(),
-            )
+            || !member.supports_type_parameter_materialization_proof(db, env, origin)
+            || !template_member.supports_type_parameter_materialization_proof(db, env, origin)
         {
             return false;
         }
@@ -921,11 +899,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     // `Bottom` protocol wrapper then has that top-materialized specialization
                     // as its origin, not the original gradual `P[Any]`.
                     source_origin
-                        .static_class_literal(db)
-                        .is_some_and(|(_, specialization)| {
-                            specialization.is_none_or(|specialization| {
-                                specialization.materialization_kind(db).is_none()
-                            })
+                        .specialization(db)
+                        .is_none_or(|specialization| {
+                            specialization.materialization_kind(db).is_none()
                         })
                 }
                 _ => false,
@@ -1455,13 +1431,13 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 NominalInstanceInner::ExactTuple(target_tuple),
             ) => self.check_tuple_type_pair(db, source_tuple, target_tuple),
             (NominalInstanceInner::ExactTuple(tuple), NominalInstanceInner::NonTuple(class))
-                if let Some(target) = class.class(db).class_literal(db).as_static()
+                if let Some(target) = class.class(db).static_class_literal(db)
                     && let Some(source) = KnownClass::Tuple.try_to_class_literal(
                         db,
                         &ProgramEnvironment::from_program(tuple.program(db)),
                     )
                     && source != target
-                    && excludes_ancestor(db, source, target) =>
+                    && source.excludes_ancestor(db, target) =>
             {
                 self.never()
             }
@@ -1568,17 +1544,11 @@ fn non_recursive_protocol_constraints<'db>(
     let env = ProgramEnvironment::from_program(target.base().program(db));
     let constraints = ConstraintSetBuilder::new();
     constraints.try_into_owned(|constraints| {
-        let relation_visitor = HasRelationToVisitor::default(constraints.builder);
-        let disjointness_visitor = IsDisjointVisitor::default(constraints.builder);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints);
         let materialization_visitor = ApplyTypeMappingVisitor::new(&env);
         let checker = TypeRelationChecker::constraint_set_assignability(
-            &env,
-            constraints,
             inferable,
-            &relation_visitor,
-            &disjointness_visitor,
-            &signature_relation_visitor,
+            &visitors,
             &materialization_visitor,
         );
         checker.check_protocol_interface_pair(
@@ -1763,9 +1733,9 @@ pub(super) fn walk_protocol_instance_type<'db, V: super::visitor::TypeVisitor<'d
         match protocol.inner {
             Protocol::FromClass(_) | Protocol::Materialized(_) => {
                 visitor.notify_skipped_lazy_type_attributes();
-                if let Some((_, Some(specialization))) = protocol
+                if let Some(specialization) = protocol
                     .class_origin(db)
-                    .and_then(|class| class.static_class_literal(db))
+                    .and_then(|class| class.specialization(db))
                 {
                     walk_specialization(db, specialization, visitor);
                 }
@@ -1905,8 +1875,7 @@ impl<'db> ProtocolInstanceType<'db> {
         };
         let origin = materialized.origin(db);
         if origin
-            .static_class_literal(db)
-            .and_then(|(_, specialization)| specialization)
+            .specialization(db)
             .and_then(|specialization| specialization.materialization_kind(db))
             .is_some()
         {
@@ -1991,17 +1960,12 @@ impl<'db> ProtocolInstanceType<'db> {
                 TypeVarVariance::Invariant,
             ));
             let constraints = ConstraintSetBuilder::new();
-            let relation_visitor = HasRelationToVisitor::default(&constraints);
-            let disjointness_visitor = IsDisjointVisitor::default(&constraints);
-            let signature_relation_visitor = SignatureRelationVisitor::default();
+            let visitors = RelationVisitors::new(constraints.unlimited());
             let materialization_visitor = ApplyTypeMappingVisitor::new(&env);
-            let checker = TypeRelationChecker::subtyping(
-                &env,
-                constraints.unlimited(),
+            let checker = TypeRelationChecker::new(
+                TypeRelation::Subtyping,
                 TypeVarSet::None,
-                &relation_visitor,
-                &disjointness_visitor,
-                &signature_relation_visitor,
+                &visitors,
                 &materialization_visitor,
             );
             checker

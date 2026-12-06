@@ -1,3 +1,8 @@
+use bitvec::prelude::BitVec;
+use ruff_index::{Idx, IndexSlice};
+use rustc_hash::FxHashMap;
+
+use super::{FlowSnapshot, PendingPlaceState, PendingReachability, PendingReachabilityId};
 use crate::reachability_constraints::ScopedReachabilityConstraintId;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -86,6 +91,88 @@ impl ExceptionCheckpointState {
             ),
         }
     }
+}
+
+/// Places whose contribution to an exception handler is already present in an earlier checkpoint.
+pub(super) struct CheckpointCoverage {
+    pub(super) symbols: BitVec,
+    pub(super) members: BitVec,
+}
+
+impl CheckpointCoverage {
+    fn between(earlier: &FlowSnapshot, incoming: &FlowSnapshot) -> Self {
+        Self {
+            symbols: covered_places(&earlier.symbol_states, &incoming.symbol_states),
+            members: covered_places(&earlier.member_states, &incoming.member_states),
+        }
+    }
+}
+
+impl PendingReachability {
+    /// Computes coverage for each checkpoint after the first.
+    ///
+    /// Along one path, intervening conditions and calls can only restrict the visibility
+    /// of an unchanged binding. A checkpoint on a sibling path gives no such guarantee,
+    /// even if it shares the same place state.
+    pub(super) fn checkpoint_coverage(
+        &self,
+        first: &FlowSnapshot,
+        rest: &[FlowSnapshot],
+    ) -> Vec<Option<CheckpointCoverage>> {
+        let mut checkpoints = FxHashMap::default();
+        checkpoints.insert(first.pending_reachability, first);
+        let mut earliest = first.pending_reachability.index();
+        let mut coverage = Vec::with_capacity(rest.len());
+
+        for snapshot in rest {
+            let tip = snapshot.pending_reachability;
+            let earlier = self
+                .nearest_checkpoint(tip, &checkpoints, earliest)
+                .filter(|checkpoint| !checkpoint.is_always_unreachable());
+            coverage.push(earlier.map(|earlier| CheckpointCoverage::between(earlier, snapshot)));
+            earliest = earliest.min(tip.index());
+            checkpoints.insert(tip, snapshot);
+        }
+        coverage
+    }
+
+    fn nearest_checkpoint<'a>(
+        &self,
+        mut tip: PendingReachabilityId,
+        checkpoints: &FxHashMap<PendingReachabilityId, &'a FlowSnapshot>,
+        earliest: usize,
+    ) -> Option<&'a FlowSnapshot> {
+        // Parents have smaller IDs. Stop before walking the prefix that predates
+        // every checkpoint in this handler.
+        while tip.index() >= earliest {
+            if let Some(&checkpoint) = checkpoints.get(&tip) {
+                return Some(checkpoint);
+            }
+            let parent = self.constraints[tip].parent;
+            if parent == tip {
+                break;
+            }
+            tip = parent;
+        }
+        None
+    }
+}
+
+fn covered_places<I: Idx>(
+    earlier: &IndexSlice<I, PendingPlaceState>,
+    incoming: &IndexSlice<I, PendingPlaceState>,
+) -> BitVec {
+    // Most places are unchanged. Only clear bits for changed or newly discovered places.
+    let mut covered = BitVec::repeat(true, incoming.len());
+    for (place, state) in incoming.iter_enumerated() {
+        if earlier
+            .get(place)
+            .is_none_or(|old| !state.shares_state_with(old))
+        {
+            covered.set(place.index(), false);
+        }
+    }
+    covered
 }
 
 #[cfg(test)]

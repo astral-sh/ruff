@@ -1670,6 +1670,143 @@ reveal_type(client("storage"))  # revealed: int
 reveal_type(client("other"))  # revealed: str
 ```
 
+### Different overloads cover different argument positions
+
+We check each position independently. The first overload accepts any `y`, and the second accepts any
+`x`, so we can drop the fallback after the second overload.
+
+`api.pyi`:
+
+```pyi
+from typing import Any, overload
+
+@overload
+def convert(x: bytes, y: Any) -> str: ...
+@overload
+def convert(x: int | Any, y: type[bytes]) -> str: ...
+@overload
+def convert(x: object, y: object) -> int: ...
+```
+
+```py
+from typing import Any
+from api import convert
+
+def f(x: Any, y: Any):
+    reveal_type(convert(x, y))  # revealed: str
+```
+
+### Earlier overloads still contribute after the argument context changes
+
+The first overload cannot cover the first argument, even after narrowing away `None`. The empty list
+has a different inferred type in the second overload. When checking that overload, the first
+overload's third parameter must still contribute to the union.
+
+`api.pyi`:
+
+```pyi
+from typing import Any, overload
+
+@overload
+def carry(x: bytes, y: list[int], z: Any) -> int: ...
+@overload
+def carry(x: Any, y: list[str], z: str) -> int: ...
+@overload
+def carry(x: object, y: object, z: object) -> str: ...
+```
+
+```py
+from typing import Any
+from api import carry
+
+def f(x: Any):
+    if x is not None:
+        reveal_type(carry(x, [], x))  # revealed: int
+```
+
+### Finding the first covering prefix across multiple argument contexts
+
+The empty list gets a different type in each of the first three overloads. The first two overloads
+only accept bytes and callables for `x`. The third accepts any `x`, and the first already accepts
+any `y`. These three overloads agree on the first tuple element, and the fallback is excluded.
+
+`api.pyi`:
+
+```pyi
+from collections.abc import Callable
+from typing import Any, overload
+
+@overload
+def select(x: bytes, y: object) -> tuple[int, int]: ...
+@overload
+def select(x: Callable[..., int], y: list[int]) -> tuple[int, int]: ...
+@overload
+def select(x: Any, y: list[str]) -> tuple[int, str]: ...
+@overload
+def select(x: object, y: object) -> object: ...
+```
+
+```py
+from typing import Any
+from api import select
+
+def f(x: Any):
+    reveal_type(select(x, []))  # revealed: tuple[int, Unknown]
+```
+
+### Two overloads can cover an argument together
+
+Neither of the first two overloads accepts every possible value of `x`. Their parameter types cover
+`object` together, so we can still drop the fallback.
+
+`api.pyi`:
+
+```pyi
+from typing import overload
+from ty_extensions import Not
+
+@overload
+def convert(x: int) -> str: ...
+@overload
+def convert(x: Not[int]) -> str: ...
+@overload
+def convert(x: object) -> bytes: ...
+```
+
+```py
+from typing import Any
+from api import convert
+
+def f(x: Any):
+    reveal_type(convert(x))  # revealed: str
+```
+
+### Class objects and an argument of type `Any`
+
+The first two overloads accept only classes. A dynamic argument can also be an ordinary instance, so
+the fallback still contributes to the result.
+
+`api.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def create(x: type[int] | type[bytes]) -> int: ...
+@overload
+def create(x: type[str]) -> int: ...
+@overload
+def create(x: object) -> str: ...
+```
+
+```py
+from typing import Any
+from api import create
+
+def f(x: Any):
+    reveal_type(create(x))  # revealed: Unknown
+```
+
 ### Single list argument
 
 `overloaded.pyi`:

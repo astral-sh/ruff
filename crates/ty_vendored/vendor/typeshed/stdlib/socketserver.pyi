@@ -121,7 +121,7 @@ BaseServer:
 import sys
 import types
 from _socket import _Address, _RetAddress
-from _typeshed import ReadableBuffer
+from _typeshed import FloatInt, ReadableBuffer
 from collections.abc import Callable
 from io import BufferedIOBase
 from socket import socket as _socket
@@ -204,7 +204,7 @@ class BaseServer:
     """
 
     server_address: _Address
-    timeout: float | None
+    timeout: FloatInt | None
     RequestHandlerClass: Callable[[Any, _RetAddress, Self], BaseRequestHandler]
     def __init__(
         self, server_address: _Address, RequestHandlerClass: Callable[[Any, _RetAddress, Self], BaseRequestHandler]
@@ -217,7 +217,7 @@ class BaseServer:
         Respects self.timeout.
         """
 
-    def serve_forever(self, poll_interval: float = 0.5) -> None:
+    def serve_forever(self, poll_interval: FloatInt = 0.5) -> None:
         """Handle one request at a time until shutdown.
 
         Polls for shutdown every poll_interval seconds. Ignores
@@ -410,7 +410,7 @@ if sys.platform != "win32":
     class ForkingMixIn:
         """Mix-in class to handle each request in a new process."""
 
-        timeout: float | None  # undocumented
+        timeout: FloatInt | None  # undocumented
         active_children: set[int] | None  # undocumented
         max_children: int  # undocumented
         block_on_close: bool
@@ -501,7 +501,7 @@ class StreamRequestHandler(BaseRequestHandler):
 
     rbufsize: ClassVar[int]  # undocumented
     wbufsize: ClassVar[int]  # undocumented
-    timeout: ClassVar[float | None]  # undocumented
+    timeout: ClassVar[FloatInt | None]  # undocumented
     disable_nagle_algorithm: ClassVar[bool]  # undocumented
     connection: Any  # undocumented
     rfile: BufferedIOBase

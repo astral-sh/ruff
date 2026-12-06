@@ -3,7 +3,7 @@ name = "py-fuzzer"
 version = "0.0.0"
 description = "Run Ruff or ty on randomly generated Python source files."
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
     "jinja2>=3.1.6",
     "pysource-codegen>=0.6.0",
@@ -11,6 +11,7 @@ dependencies = [
     "rich-argparse>=1.7.0",
     "ruff>=0.16.8",
     "termcolor>=3.1.0",
+    "typing-extensions>=4.16.0",
 ]
 
 [project.scripts]
@@ -22,7 +23,7 @@ requires = ["flit-core>=3.12,<5"]
 build-backend = "flit_core.buildapi"
 
 [dependency-groups]
-dev = ["mypy", "ruff", "ty"]
+dev = ["mypy>=2.4.0", "ruff", "ty"]
 
 [tool.flit.module]
 name = "fuzz"

@@ -956,6 +956,7 @@ mod tests {
         let preview_options = PreviewOptions {
             mode: PreviewMode::Enabled,
             require_explicit: false,
+            ..PreviewOptions::default()
         };
         let preview_defaults = Category::default_categories()
             .map(RuleSelector::Category)

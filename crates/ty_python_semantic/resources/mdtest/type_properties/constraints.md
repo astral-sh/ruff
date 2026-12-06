@@ -1142,6 +1142,30 @@ def f[T]():
     static_assert(c1 == c2)
 ```
 
+### Union bounds with an alias of `object`
+
+Every specialization of `T` is a subtype of both `Top` and `object`, whichever union member we check
+first.
+
+```py
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet
+
+type Top = object
+
+def check[T, U]() -> None:
+    expected = ConstraintSet.upper_bound(U, tuple[Top, object])
+    forward = ConstraintSet.upper_bound(U, tuple[T, int] | tuple[int, T])
+    reverse = ConstraintSet.upper_bound(U, tuple[int, T] | tuple[T, int])
+
+    # TODO(#31237): no error
+    # error: [static-assert-error]
+    static_assert(forward.satisfies(expected))
+    # TODO(#31237): no error
+    # error: [static-assert-error]
+    static_assert(reverse.satisfies(expected))
+```
+
 ### Implication with gradual bounds
 
 A constraint implies another when every specialization allowed by the first also satisfies the
@@ -1207,6 +1231,37 @@ def _[T]():
     alternatives = is_constraint_set_assignable_to(Any, T) | ConstraintSet.lower_bound(object, T)
     constraints = alternatives & ConstraintSet.upper_bound(T, int)
     static_assert(constraints.solutions_for(T, inferable=tuple[T]) is not None)
+```
+
+### Gradual upper bounds for unions and overloaded callables
+
+Both members of the union are assignable to `tuple[Any, object]` for every specialization of `T`.
+The first member places `T` in the `Any` position and the second places it in the `object` position.
+
+```pyi
+from collections.abc import Callable
+from typing import Any, overload
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet, RegularCallableTypeOf
+
+def check_union[T, U]() -> None:
+    actual = ConstraintSet.equality(U, tuple[T, int] | tuple[int, T])
+    expected = ConstraintSet.upper_bound(U, tuple[Any, object])
+    static_assert(actual.satisfies(expected))
+```
+
+The callable accepts both `int` and `str` arguments. Its return type `T` is assignable to both
+overloads' return types, `Any` and `object`.
+
+```pyi
+@overload
+def callback(x: int, /) -> Any: ...
+@overload
+def callback(x: str, /) -> object: ...
+def check_overloads[T, F]() -> None:
+    actual = ConstraintSet.equality(F, Callable[[object], T])
+    expected = ConstraintSet.upper_bound(F, RegularCallableTypeOf[callback])
+    static_assert(actual.satisfies(expected))
 ```
 
 ### Constraints on the same typevar
@@ -1349,6 +1404,28 @@ def alternatives[T]() -> None:
     static_assert(not possible.is_never_satisfied(inferable=tuple[T]))
     static_assert(not (impossible | possible).is_never_satisfied(inferable=tuple[T]))
     static_assert(not (~(impossible | possible)).is_always_satisfied(inferable=tuple[T]))
+```
+
+All upper bounds must admit the same specialization. Both callable comparisons below leave us a
+choice of how to satisfy the return type. We can choose `B = C = int` when only `A ≤ str` is
+required. If we also require `B ≤ str`, neither alternative can satisfy `int ≤ B | A`.
+
+```py
+from typing import Callable
+
+def shared_specialization[X, A, B, C, D]() -> None:
+    lower = ConstraintSet.lower_bound(Callable[[str], int], X)
+    returns = ConstraintSet.upper_bound(X, Callable[[str], B | A])
+
+    # possible = ([str] -> int ≤ X) ∧ (X ≤ [str] -> B | A) ∧ (X ≤ [A] -> C | D)
+    accepts_a = ConstraintSet.upper_bound(X, Callable[[A], C | D])
+    possible = lower & returns & accepts_a
+    static_assert(not possible.is_never_satisfied(inferable=tuple[X, A, B, C, D]))
+
+    # impossible = ([str] -> int ≤ X) ∧ (X ≤ [str] -> B | A) ∧ (X ≤ [A | B] -> C | D)
+    accepts_both = ConstraintSet.upper_bound(X, Callable[[A | B], C | D])
+    impossible = lower & returns & accepts_both
+    static_assert(impossible.is_never_satisfied(inferable=tuple[X, A, B, C, D]))
 ```
 
 These checks do not validate declared type-variable bounds. Solution extraction performs that
@@ -1666,6 +1743,51 @@ def correlated[I, J]() -> None:
 
 ## Solving declared bounds and constraints
 
+### Excluding declared choices
+
+A negative constraint can rule out a declared choice. If only one choice remains, it determines the
+solution.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def choices[T: (int, str)]() -> None:
+    exclude_int = ~ConstraintSet.equality(T, int)
+    exclude_str = ~ConstraintSet.equality(T, str)
+
+    # revealed: tuple[Solution[T=str]]
+    reveal_type(exclude_int.solutions(inferable=tuple[T]))
+
+    # revealed: None
+    reveal_type((exclude_int & exclude_str).solutions(inferable=tuple[T]))
+```
+
+### Excluding a consequence of a declared bound
+
+This example lets us test contradictions involving constraints with different provenances.
+
+We end up with the overall constraint set `list[A] ≤ X ∧ X ≤ list[int] ∧ A ≠ int`. The constraints
+have different provenances: `X ≤ list[int]` is a _validity_ constraint, since it comes from a
+declared upper bound. The other two are _inferred_ constraints.
+
+When solving, transitivity tells us that `list[A] ≤ list[int]`; that, plus `list` being invariant
+lets us derive a fourth constraint, `A = int`. Its provenance records that it was derived from an
+inferred constraint and a validity constraint.
+
+This gives us two contradictory constraints, `A = int` and `A ≠ int`, which have different
+provenances. We must be able to detect that contradiction, and report that there are no solutions,
+even with those differing provenances.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def bound[X: list[int], A]() -> None:
+    lower = ConstraintSet.lower_bound(list[A], X)
+    impossible = lower & ~ConstraintSet.equality(A, int)
+    # revealed: None
+    reveal_type(impossible.solutions(inferable=tuple[X, A]))
+```
+
 ### Valid alternatives after a declared-bound violation
 
 With `T` bounded by `list[Any]`, the `list[int]` alternative still yields a solution when the `int`
@@ -1686,6 +1808,25 @@ def legacy_valid_alternative(target: T) -> None:
     valid = ConstraintSet.lower_bound(list[int], T)
     invalid = ConstraintSet.lower_bound(int, T) | ConstraintSet.lower_bound(str, T)
     reveal_type((valid | invalid).solutions(inferable=tuple[T]))  # revealed: tuple[Solution[T=list[int]]]
+```
+
+### A declared bound alone does not determine a solution
+
+In `¬(T ≤ int) ∨ U = str`, the declared bound on `T` rules out the first alternative. The remaining
+path leaves `T` open. We infer `T = int` when that path explicitly requires `T ≤ int`.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def alternatives[T: int, U]() -> None:
+    bound = ConstraintSet.upper_bound(T, int)
+    other = ConstraintSet.equality(U, str)
+
+    # revealed: tuple[Solution[U=str]]
+    reveal_type((~bound | other).solutions(inferable=tuple[T, U]))
+
+    # revealed: tuple[Solution[T=int]]
+    reveal_type((bound & other).solutions_for(T, inferable=tuple[T, U]))
 ```
 
 ### Collecting solutions within the traversal budget
@@ -2402,4 +2543,21 @@ def missing_bounds[**P]() -> None:
     reveal_type(ConstraintSet.upper_bound(P, Callable[[int], None]).with_detailed_display())
     # revealed: ConstraintSet[(((...) ≤ P@missing_bounds) ∧ (P@missing_bounds ≤ (int, /)))]
     reveal_type(ConstraintSet.range(Callable[..., None], P, Callable[[int], None]).with_detailed_display())
+```
+
+## Implication between generic callable bounds
+
+`with_int` can return `int`, so it doesn't match the first callable. We still need to check the
+second callable, which matches when we choose `T = int`.
+
+```pyi
+from collections.abc import Callable
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet, RegularCallableTypeOf
+
+def with_int[T](arg: T, /) -> T | int: ...
+def check[F]() -> None:
+    expected = ConstraintSet.upper_bound(F, Callable[[bytes], bytes] | Callable[[int], int])
+    actual = ConstraintSet.upper_bound(F, RegularCallableTypeOf[with_int])
+    static_assert(actual.satisfies(expected))
 ```

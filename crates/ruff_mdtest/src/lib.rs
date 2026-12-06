@@ -95,7 +95,7 @@ fn run_test(
         project_root.as_std_path(),
     )
     .expect("Failed to construct configuration from options")
-    .into_settings(project_root.as_std_path())
+    .into_settings_for_mdtest(project_root.as_std_path())
     .expect("Failed to construct settings");
 
     let mut all_diagnostics = vec![];

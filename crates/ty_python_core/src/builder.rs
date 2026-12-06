@@ -1,13 +1,14 @@
 use std::cell::{OnceCell, RefCell};
 use std::hash::BuildHasher;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use except_handlers::{ExceptionContextStackManager, ExceptionHandlers};
 use itertools::Itertools;
 use ruff_python_ast::helpers::{Truthiness, any_over_expr, is_dotted_name};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
-use ruff_db::parsed::ParsedModuleRef;
+use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 
 use ruff_db::source::{SourceText, source_text};
 use ruff_index::IndexVec;
@@ -69,7 +70,7 @@ use crate::unpack::{Unpack, UnpackKind, UnpackPosition, UnpackValue};
 use crate::use_def::{
     BindingKind, EnclosingSnapshotKey, FlowSnapshot, FutureDefinitions, ImportedQualifierAction,
     LiveBinding, LiveBindingStatus, PreviousDefinitions, ScopedDefinitionId,
-    ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMaps,
+    ScopedEnclosingSnapshotId, StubParameter, StubParameters, UseDefMapBuilder, UseDefMaps,
 };
 use crate::{
     AncestorsIter, EvaluationMode, LoopHeader, LoopHeaderId, NarrowingAliasPredicate,
@@ -289,6 +290,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     scope_ids_by_scope: IndexVec<FileScopeId, ScopeId<'db>>,
     place_tables: IndexVec<FileScopeId, PlaceTableBuilder>,
     ast_ids: AstIdsBuilder<'db>,
+    deferred_parameters: Vec<(DefinitionNodeKey, (FileScopeId, u32))>,
     use_def_maps: UseDefMaps<'db>,
     scopes_by_node: FxHashMap<NodeWithScopeKey, FileScopeId>,
     expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
@@ -352,6 +354,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             scopes: IndexVec::new(),
             place_tables: IndexVec::new(),
             ast_ids: AstIdsBuilder::with_node_count(module_ref.node_count()),
+            deferred_parameters: Vec::new(),
             scope_ids_by_scope: IndexVec::new(),
             use_def_maps: UseDefMaps::default(),
 
@@ -1393,6 +1396,22 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     /// Resumes another path and returns the state of the path we're leaving.
     fn flow_restore(&mut self, state: FlowSnapshot) -> FlowSnapshot {
         self.current_use_def_map_mut().restore(state)
+    }
+
+    /// Save the exit of an `if` or `match` branch for the eventual merge and resume the
+    /// unmatched path, if any. Even a terminal branch must restore the unmatched path.
+    ///
+    /// The merge ignores statically unreachable exits. Keeping them until then could
+    /// retain a growing copy of the place tables for every branch in a dispatch chain.
+    fn finish_branch(&mut self, exits: &mut Vec<FlowSnapshot>, unmatched: Option<FlowSnapshot>) {
+        let reachable =
+            self.current_use_def_map().reachability != ScopedReachabilityConstraintId::ALWAYS_FALSE;
+        let exit = unmatched.map(|state| self.flow_restore(state));
+        if reachable {
+            // A final catch-all stays current as the merge base. Keep its place at
+            // the end of the merge as well to preserve the order of constraint joins.
+            exits.push(exit.unwrap_or_else(|| self.flow_snapshot()));
+        }
     }
 
     fn flow_merge(&mut self, state: FlowSnapshot) {
@@ -3217,26 +3236,26 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn declare_parameters(&mut self, parameters: &'ast ast::Parameters, parameter_only: bool) {
-        let nodes = parameters
-            .iter_non_variadic_params()
-            .map(ParameterDefinitionNodeRef::Parameter)
-            .chain(
-                parameters
-                    .vararg
-                    .as_deref()
-                    .map(ParameterDefinitionNodeRef::VariadicPositionalParameter),
-            )
-            .chain(
-                parameters
-                    .kwarg
-                    .as_deref()
-                    .map(ParameterDefinitionNodeRef::VariadicKeywordParameter),
-            );
-        if parameter_only {
+        let nodes = parameter_nodes(parameters);
+        if parameter_only && self.source_type.is_stub() && !self.in_type_checking_block {
+            // These bodies have no control flow. Inside a TYPE_CHECKING block we still
+            // need the map to retain the ranges of statements guarded by the block.
+            self.current_use_def_map_mut().stub_parameters = Some(StubParameters::Deferred);
+            let scope = self.current_scope();
+            for (position, node) in nodes.enumerate() {
+                self.declare_stub_symbol(node);
+                // Use the position because repeated names share a symbol.
+                let position =
+                    u32::try_from(position).expect("parameter positions fit in a node index");
+                self.deferred_parameters
+                    .push((node.parameter().into(), (scope, position)));
+            }
+        } else if parameter_only {
             let parameters = nodes
                 .map(|node| self.declare_stub_parameter(node))
                 .collect();
-            self.current_use_def_map_mut().stub_parameters = Some(parameters);
+            self.current_use_def_map_mut().stub_parameters =
+                Some(StubParameters::Eager(parameters));
         } else {
             for node in nodes {
                 let symbol = self.add_symbol(node.parameter().name.id().clone());
@@ -3254,6 +3273,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         &mut self,
         node: ParameterDefinitionNodeRef<'ast>,
     ) -> StubParameter<'db> {
+        let symbol = self.declare_stub_symbol(node);
+        StubParameter {
+            symbol,
+            definition: self.create_definition(symbol.into(), node),
+            annotated: node.parameter().annotation.is_some(),
+        }
+    }
+
+    fn declare_stub_symbol(&mut self, node: ParameterDefinitionNodeRef<'ast>) -> ScopedSymbolId {
         let parameter = node.parameter();
         let (symbol, _) = self
             .current_place_table_mut()
@@ -3261,15 +3289,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let info = self.current_place_table_mut().symbol_mut(symbol);
         info.mark_bound();
         info.mark_parameter();
-        let annotated = parameter.annotation.is_some();
-        if annotated {
+        if parameter.annotation.is_some() {
             info.mark_declared();
         }
-        StubParameter {
-            symbol,
-            definition: self.create_definition(symbol.into(), node),
-            annotated,
-        }
+        symbol
     }
 
     fn declare_lambda_parameters(
@@ -3445,8 +3468,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .collect();
 
         SemanticIndex {
+            deferred_parameters: FrozenMap::from_entries(self.deferred_parameters),
             place_tables,
             scopes: self.scopes.into(),
+            prefetching_completed: AtomicBool::new(false),
             expressions_by_node: self.expressions_by_node,
             unpacks_by_target: FrozenMap::from(self.unpacks_by_target),
             statements_by_node: self.statements_by_node,
@@ -4564,9 +4589,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 });
 
                 for (clause_test, clause_body) in elif_else_clauses {
-                    // Save this branch for the merge and resume the path where no test
-                    // has succeeded yet.
-                    post_clauses.push(self.flow_restore(falsy));
+                    self.finish_branch(&mut post_clauses, Some(falsy));
 
                     self.record_negated_narrowing_constraint(last_predicate, last_narrowing_id);
                     self.record_negated_reachability_constraint(last_reachability_constraint);
@@ -4757,13 +4780,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 self.visit_body(body);
 
                 for item in items.iter().rev() {
-                    let mut exceptional_entries = self
+                    let exceptional_entries = self
                         .exception_context_stack_manager
-                        .finish_context_manager_context()
-                        .into_iter();
+                        .finish_context_manager_context();
 
-                    if let Some(exceptional_entry) = exceptional_entries.next() {
-                        let normal_exit = self.flow_snapshot();
+                    if let Some(normal_exit) = self
+                        .current_use_def_map_mut()
+                        .merge_exception_checkpoints(exceptional_entries)
+                    {
                         if normal_exit.is_always_unreachable() {
                             self.exception_context_stack_manager
                                 .record_deferred_terminal_context_manager_exit();
@@ -4783,24 +4807,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         });
                         let predicate_id = self.add_predicate(predicate);
 
-                        self.flow_restore(exceptional_entry);
-                        for exceptional_entry in exceptional_entries {
-                            self.flow_merge(exceptional_entry);
-                        }
-
                         self.record_ambiguous_reachability();
-                        let reachability_constraint = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
-                        let narrowing_constraint = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
                         self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                reachability_constraint,
-                                narrowing_constraint,
-                            );
+                            .record_call_gate(predicate_id);
 
                         self.flow_merge(normal_exit);
                     }
@@ -5000,8 +5009,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     }
                 }
 
-                let mut no_case_matched = self.flow_snapshot();
-
                 let has_catchall = cases
                     .last()
                     .is_some_and(|case| case.guard.is_none() && case.pattern.is_wildcard());
@@ -5010,6 +5017,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 let mut previous_pattern: Option<PatternPredicate<'_>> = None;
 
                 for (i, case) in cases.iter().enumerate() {
+                    let is_catchall = has_catchall && i == cases.len() - 1;
+                    // Keep pattern bindings on the successful path. A final catch-all
+                    // serves as the base for the merge and has no unmatched path.
+                    let no_case_matched = (!is_catchall).then(|| self.flow_snapshot());
                     let match_pattern_predicate = self.create_pattern_predicate(
                         subject_expr,
                         &case.pattern,
@@ -5029,11 +5040,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     {
                         self.extend_match_subject_bindings(&case.pattern, *symbol, bindings);
                     }
-                    // unlike in [Stmt::If], we don't reset [no_case_matched]
-                    // here because the effects of visiting a pattern is binding
-                    // symbols, and this doesn't occur unless the pattern
-                    // actually matches
-                    let is_catchall = has_catchall && i == cases.len() - 1;
                     let (match_predicate, match_narrowing_id) = self
                         .add_pattern_narrowing_constraint(
                             match_pattern_predicate,
@@ -5078,13 +5084,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                     self.visit_body(&case.body);
 
-                    post_case_snapshots.push(self.flow_snapshot());
-
-                    if i != cases.len() - 1 || !has_catchall {
-                        // We need to restore the state after each case, but not after the last
-                        // one. The last one will just become the state that we merge the other
-                        // snapshots into.
-                        self.flow_restore(no_case_matched.clone());
+                    self.finish_branch(&mut post_case_snapshots, no_case_matched);
+                    if !is_catchall {
                         self.record_negated_narrowing_constraint(
                             match_predicate,
                             match_narrowing_id,
@@ -5099,8 +5100,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         debug_assert!(match_success_guard_failure.is_none());
                         debug_assert!(case.guard.is_none());
                     }
-
-                    no_case_matched = self.flow_snapshot();
                 }
 
                 for post_clause_state in post_case_snapshots {
@@ -5144,21 +5143,16 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 let try_block_snapshots = self.exception_context_stack_manager.end_try_suite();
 
                 if !handlers.is_empty() {
-                    // Resume the first checkpoint, keeping the normal exit from the try suite
-                    // for the else suite. If nothing could raise, start the handlers on an
-                    // unreachable copy of that exit instead.
-                    let mut try_block_snapshots = try_block_snapshots.into_iter();
-                    let post_try_block_state = if let Some(first) = try_block_snapshots.next() {
-                        let normal_exit = self.flow_restore(first);
-                        for snapshot in try_block_snapshots {
-                            self.flow_merge(snapshot);
-                        }
-                        normal_exit
-                    } else {
-                        let normal_exit = self.flow_restore(self.flow_snapshot());
-                        self.mark_unreachable();
-                        normal_exit
-                    };
+                    // Keep the normal exit for the `else` suite. If nothing could raise,
+                    // start the handlers on an unreachable copy of that exit.
+                    let post_try_block_state = self
+                        .current_use_def_map_mut()
+                        .merge_exception_checkpoints(try_block_snapshots)
+                        .unwrap_or_else(|| {
+                            let normal_exit = self.flow_restore(self.flow_snapshot());
+                            self.mark_unreachable();
+                            normal_exit
+                        });
 
                     let pre_except_state = (handlers.len() > 1).then(|| self.flow_snapshot());
 
@@ -5263,35 +5257,18 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     if has_deferred_terminal_context_manager_exit
                         && let Some(snapshot) = terminal_snapshots.next()
                     {
-                        let continuation = self.current_use_def_map().reachability;
-                        self.current_reachability_constraints_mut()
-                            .mark_used(continuation);
-                        let predicate_id =
-                            self.add_predicate(PredicateOrLiteral::Predicate(Predicate {
-                                node: PredicateNode::FinallyNormalPathImpossible {
-                                    scope: self.current_scope_id(),
-                                    continuation,
-                                },
-                                is_positive: true,
-                            }));
+                        let scope = self.current_scope_id();
+                        let predicate_id = self
+                            .current_use_def_map_mut()
+                            .add_finally_terminal_predicate(scope);
 
                         let normal_pre_finally_state = self.flow_restore(snapshot);
                         for snapshot in terminal_snapshots {
                             self.flow_merge(snapshot);
                         }
 
-                        let reachability_constraint = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
-                        let narrowing_constraint = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
                         self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                reachability_constraint,
-                                narrowing_constraint,
-                            );
+                            .record_call_gate(predicate_id);
 
                         if finalbody.is_empty() {
                             let terminal_snapshot = self.flow_restore(normal_pre_finally_state);
@@ -5319,35 +5296,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         && self.current_use_def_map().reachability
                             != ScopedReachabilityConstraintId::ALWAYS_FALSE
                     {
-                        let post_finally_state = self.flow_snapshot();
-                        let terminal_reachability = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
-                        let terminal_narrowing = self
+                        let terminal_snapshot = self
                             .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
-                        self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                terminal_reachability,
-                                terminal_narrowing,
-                            );
-                        let terminal_snapshot = self.flow_restore(post_finally_state);
+                            .split_finally_paths(predicate_id);
                         self.exception_context_stack_manager
                             .propagate_deferred_terminal_context_manager_exit(terminal_snapshot);
-
-                        let normal_reachability = self
-                            .current_reachability_constraints_mut()
-                            .add_not_constraint(terminal_reachability);
-                        let normal_narrowing = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_negated_atom(predicate_id);
-                        self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                normal_reachability,
-                                normal_narrowing,
-                            );
                     }
                 }
                 self.in_try_statement = was_in_try_statement;
@@ -5586,19 +5539,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                         let predicate_id =
                             self.add_predicate(PredicateOrLiteral::Predicate(predicate));
-                        let narrowing_constraint = self
-                            .current_use_def_map_mut()
-                            .narrowing_constraints
-                            .add_atom(predicate_id);
-
-                        let reachability_constraint = self
-                            .current_reachability_constraints_mut()
-                            .add_atom(predicate_id);
                         self.current_use_def_map_mut()
-                            .record_non_terminal_call_constraints(
-                                reachability_constraint,
-                                narrowing_constraint,
-                            );
+                            .record_call_gate(predicate_id);
                     }
                 }
             }
@@ -5607,6 +5549,55 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             }
         }
     }
+}
+
+/// Iterate in the order in which the function scope assigns symbol IDs.
+fn parameter_nodes(
+    parameters: &ast::Parameters,
+) -> impl Iterator<Item = ParameterDefinitionNodeRef<'_>> {
+    parameters
+        .iter_non_variadic_params()
+        .map(ParameterDefinitionNodeRef::Parameter)
+        .chain(
+            parameters
+                .vararg
+                .as_deref()
+                .map(ParameterDefinitionNodeRef::VariadicPositionalParameter),
+        )
+        .chain(
+            parameters
+                .kwarg
+                .as_deref()
+                .map(ParameterDefinitionNodeRef::VariadicKeywordParameter),
+        )
+}
+
+/// Create a stub function's parameter definitions on first use. Signature inference and
+/// the use-def map must share the same definitions regardless of which query runs first.
+#[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
+pub(super) fn stub_parameters<'db>(
+    db: &'db dyn Db,
+    scope: ScopeId<'db>,
+) -> Box<[StubParameter<'db>]> {
+    let module = parsed_module(db, scope.python_file(db)).load(db);
+    let function = scope.node(db).expect_function().node(&module);
+    let table =
+        crate::semantic_index(db, scope.program_file(db)).place_table(scope.file_scope_id(db));
+    parameter_nodes(&function.parameters)
+        .map(|node| {
+            let parameter = node.parameter();
+            let symbol = table
+                .symbol_id(parameter.name.id())
+                .expect("stub parameter has an indexed symbol");
+            let kind = DefinitionNodeRef::from(node).into_owned(&module);
+            let is_reexported = kind.is_reexported();
+            StubParameter {
+                symbol,
+                definition: Definition::new(db, scope, symbol.into(), kind, is_reexported),
+                annotated: parameter.annotation.is_some(),
+            }
+        })
+        .collect()
 }
 
 impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {

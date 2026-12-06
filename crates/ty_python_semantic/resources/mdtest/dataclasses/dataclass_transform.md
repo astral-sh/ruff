@@ -2457,6 +2457,39 @@ static_assert(is_subtype_of(Basic, HasConvertedField))
 static_assert(is_assignable_to(Basic, HasConvertedField))
 ```
 
+A `NewType` over `Basic` accepts the same writes and satisfies the same protocol.
+
+```py
+from typing import NewType
+
+Wrapped = NewType("Wrapped", Basic)
+
+def _(obj: Wrapped):
+    obj.a = "2"  # ok
+    obj.a = 2  # error: [invalid-assignment]
+    converted: HasConvertedField = obj  # ok
+```
+
+The converter below stores the parent's ID. Since it accepts `Self`, assigning to `parent_id` on a
+`Node` requires another `Node`.
+
+```py
+from typing import ClassVar, Self
+
+@my_model
+class Linked:
+    id: int
+    get_id: ClassVar[Callable[[Self], int]] = lambda obj: obj.id
+    parent_id: int = field(converter=get_id)
+
+Node = NewType("Node", Linked)
+
+def _(node: Node, parent: Node, linked: Linked):
+    reveal_type(node.parent_id)  # revealed: int
+    node.parent_id = parent  # ok
+    node.parent_id = linked  # error: [invalid-assignment]
+```
+
 The default parameter for a converter field should also be verified against the converter's input
 type:
 

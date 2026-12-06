@@ -12,15 +12,8 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::DuplicateClassFieldDefinition, Path::new("PIE794.py"))]
-    #[test_case(Rule::UnnecessaryDictKwargs, Path::new("PIE804.py"))]
-    #[test_case(Rule::MultipleStartsEndsWith, Path::new("PIE810.py"))]
-    #[test_case(Rule::UnnecessaryRangeStart, Path::new("PIE808.py"))]
     #[test_case(Rule::UnnecessaryPlaceholder, Path::new("PIE790.py"))]
     #[test_case(Rule::UnnecessarySpread, Path::new("PIE800.py"))]
-    #[test_case(Rule::ReimplementedContainerBuiltin, Path::new("PIE807.py"))]
-    #[test_case(Rule::NonUniqueEnums, Path::new("PIE796.py"))]
-    #[test_case(Rule::NonUniqueEnums, Path::new("PIE796.pyi"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(

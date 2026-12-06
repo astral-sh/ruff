@@ -18,3 +18,119 @@ trim_trailing_whitespace = false
 
 [*.md]
 max_line_length = 100
+
+[crates/ruff_linter/resources/test/fixtures/isort/line_ending_crlf.py]
+end_of_line = crlf
+
+[crates/ruff_linter/resources/test/fixtures/pycodestyle/W292_4.py]
+insert_final_newline = false
+
+[crates/ruff_linter/resources/test/fixtures/pycodestyle/{W29,W292_4,W293}.py]
+trim_trailing_whitespace = false
+
+[crates/ruff_linter/resources/test/fixtures/pycodestyle/E30.pyi]
+trim_trailing_whitespace = false
+
+[crates/ruff_linter/resources/test/fixtures/flake8_simplify/SIM108.py]
+trim_trailing_whitespace = false
+
+[crates/ruff_linter/resources/mdtest/ruff/indented-form-feed.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+indent_style = unset
+indent_size = unset
+
+[crates/ruff_linter/resources/test/fixtures/pydocstyle/D403.py]
+trim_trailing_whitespace = false
+
+[crates/ruff_linter/resources/test/fixtures/pyflakes/multi_statement_lines.py]
+insert_final_newline = false
+
+[crates/ruff_linter/resources/test/fixtures/pylint/boolean_chained_comparison.py]
+trim_trailing_whitespace = false
+
+[crates/ruff_linter/resources/test/fixtures/ruff/RUF020.py]
+insert_final_newline = false
+
+[crates/ruff_linter/resources/mdtest/isort/missing-required-import-whitespace.md]
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/isort/unsorted-imports-whitespace.md]
+generated_code = true
+ij_formatter_enabled = false
+indent_style = unset
+indent_size = unset
+
+[crates/ruff_linter/resources/mdtest/pycodestyle/trailing-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/pydocstyle/unconventional-docstring-quotes-whitespace.md]
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/pycodestyle/blank-line-with-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/pyflakes/unused-import-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/flake8-type-checking/runtime-import-in-type-checking-block-whitespace.md]
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/flake8-pyi/docstring-in-stub-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/flake8-simplify/in-dict-keys-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/pyupgrade/str-format-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/pyupgrade/extraneous-parentheses-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/pyupgrade/outdated-version-block-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/ruff/starmap-zip-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/flake8-raise/unnecessary-paren-on-raise-exception-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/flake8-pie/unnecessary-spread-whitespace.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/pycodestyle/redundant-backslash.md]
+trim_trailing_whitespace = false
+generated_code = true
+ij_formatter_enabled = false
+
+[crates/ruff_linter/resources/mdtest/pylint/unescaped-backspace-character.md]
+generated_code = true
+ij_formatter_enabled = false

@@ -1,0 +1,195 @@
+---
+source: crates/ruff_python_parser/tests/fixtures.rs
+input_file: crates/ruff_python_parser/resources/inline/err/unparenthesized_yield_operand.py
+---
+## AST
+
+```
+Module(
+    ModModule {
+        node_index: NodeIndex(None),
+        range: 0..91,
+        body: [
+            FunctionDef(
+                StmtFunctionDef {
+                    node_index: NodeIndex(None),
+                    range: 0..90,
+                    is_async: false,
+                    decorator_list: [],
+                    name: Identifier {
+                        id: Name("generate"),
+                        range: 4..12,
+                        node_index: NodeIndex(None),
+                    },
+                    type_params: None,
+                    parameters: Parameters {
+                        range: 12..18,
+                        node_index: NodeIndex(None),
+                        posonlyargs: [],
+                        args: [
+                            ParameterWithDefault {
+                                range: 13..17,
+                                node_index: NodeIndex(None),
+                                parameter: Parameter {
+                                    range: 13..17,
+                                    node_index: NodeIndex(None),
+                                    name: Identifier {
+                                        id: Name("flag"),
+                                        range: 13..17,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    annotation: None,
+                                },
+                                default: None,
+                            },
+                        ],
+                        vararg: None,
+                        kwonlyargs: [],
+                        kwarg: None,
+                    },
+                    returns: None,
+                    body: [
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 24..47,
+                                value: If(
+                                    ExprIf {
+                                        node_index: NodeIndex(None),
+                                        range: 24..47,
+                                        test: Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 33..37,
+                                                id: Name("flag"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                        body: Yield(
+                                            ExprYield {
+                                                node_index: NodeIndex(None),
+                                                range: 24..29,
+                                                value: None,
+                                            },
+                                        ),
+                                        orelse: NoneLiteral(
+                                            ExprNoneLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 43..47,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            },
+                        ),
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 52..62,
+                                value: Tuple(
+                                    ExprTuple {
+                                        node_index: NodeIndex(None),
+                                        range: 52..62,
+                                        elts: [
+                                            Yield(
+                                                ExprYield {
+                                                    node_index: NodeIndex(None),
+                                                    range: 53..58,
+                                                    value: None,
+                                                },
+                                            ),
+                                            NumberLiteral(
+                                                ExprNumberLiteral {
+                                                    node_index: NodeIndex(None),
+                                                    range: 60..61,
+                                                    value: Int(
+                                                        1,
+                                                    ),
+                                                },
+                                            ),
+                                        ],
+                                        ctx: Load,
+                                        parenthesized: true,
+                                    },
+                                ),
+                            },
+                        ),
+                        With(
+                            StmtWith {
+                                node_index: NodeIndex(None),
+                                range: 67..90,
+                                is_async: false,
+                                items: [
+                                    WithItem {
+                                        range: 73..83,
+                                        node_index: NodeIndex(None),
+                                        context_expr: BoolOp(
+                                            ExprBoolOp {
+                                                node_index: NodeIndex(None),
+                                                range: 73..83,
+                                                op: Or,
+                                                values: [
+                                                    Yield(
+                                                        ExprYield {
+                                                            node_index: NodeIndex(None),
+                                                            range: 73..78,
+                                                            value: None,
+                                                        },
+                                                    ),
+                                                    NumberLiteral(
+                                                        ExprNumberLiteral {
+                                                            node_index: NodeIndex(None),
+                                                            range: 82..83,
+                                                            value: Int(
+                                                                1,
+                                                            ),
+                                                        },
+                                                    ),
+                                                ],
+                                            },
+                                        ),
+                                        optional_vars: None,
+                                    },
+                                ],
+                                body: [
+                                    Pass(
+                                        StmtPass {
+                                            node_index: NodeIndex(None),
+                                            range: 86..90,
+                                        },
+                                    ),
+                                ],
+                            },
+                        ),
+                    ],
+                },
+            ),
+        ],
+    },
+)
+```
+## Errors
+
+  |
+1 | def generate(flag):
+2 |     yield if flag else None
+  |     ^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
+3 |     (yield, 1)
+4 |     with (yield or 1): pass
+  |
+
+
+  |
+1 | def generate(flag):
+2 |     yield if flag else None
+3 |     (yield, 1)
+  |      ^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
+4 |     with (yield or 1): pass
+  |
+
+
+  |
+2 |     yield if flag else None
+3 |     (yield, 1)
+4 |     with (yield or 1): pass
+  |           ^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

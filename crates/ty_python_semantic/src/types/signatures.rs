@@ -23,8 +23,8 @@ use smallvec::{SmallVec, smallvec_inline};
 
 use super::{DynamicType, Type, TypeVarVariance, UnionType, any_over_type, semantic_index};
 use crate::types::constraints::{
-    CandidateSolutions, ConstraintProvenance, ConstraintSet, ConstraintSetBuilder, Construction,
-    ConstructionBudget, IteratorConstraintsExtension,
+    CandidateSolutions, CollectConstraints, ConstraintGoal, ConstraintProvenance, ConstraintSet,
+    ConstraintSetBuilder, Construction, ConstructionBudget, IteratorConstraintsExtension,
 };
 use crate::types::cyclic::ActiveRecursionDetector;
 use crate::types::generics::{
@@ -35,8 +35,7 @@ use crate::types::infer::{
     TypeExpressionFlags, infer_deferred_types, infer_function_default_types,
 };
 use crate::types::relation::{
-    HasRelationToVisitor, IsDisjointVisitor, TypeRelation, TypeRelationChecker, TypeVarEvaluation,
-    try_constraint,
+    RelationVisitors, TypeRelation, TypeRelationChecker, TypeVarEvaluation, try_constraint,
 };
 use crate::types::tuple::{Tuple, TupleType, VariableSegment};
 use crate::types::typed_dict::unpacked_typed_dict_from_kwargs_annotation;
@@ -161,7 +160,7 @@ impl<'db> CallableSignature<'db> {
             [signature]
                 if signature.generic_context.is_none()
                     && signature.definition.is_none()
-                    && signature.parameters == Parameters::bottom()
+                    && signature.parameters.is_bottom()
                     && signature.return_ty.is_divergent()
         )
     }
@@ -273,6 +272,12 @@ impl<'db> CallableSignature<'db> {
         previous: &Self,
         cycle: &salsa::Cycle,
     ) -> Self {
+        // A nested query can return its cycle-initial signature after an earlier iteration saw
+        // the declaration. Its synthetic parameters have no counterparts in that declaration.
+        if self.is_cycle_initial() {
+            return self.clone();
+        }
+
         if previous.overloads.len() == self.overloads.len() {
             Self {
                 overloads: self
@@ -627,17 +632,11 @@ impl<'db> CallableSignature<'db> {
         constraints: Construction<'_, 'c, 'db>,
         inferable: TypeVarSet<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        let relation_visitor = HasRelationToVisitor::default(constraints.builder);
-        let disjointness_visitor = IsDisjointVisitor::default(constraints.builder);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints);
         let materialization_visitor = ApplyTypeMappingVisitor::new(env);
         let checker = TypeRelationChecker::constraint_set_assignability(
-            env,
-            constraints,
             inferable,
-            &relation_visitor,
-            &disjointness_visitor,
-            &signature_relation_visitor,
+            &visitors,
             &materialization_visitor,
         );
         checker.check_callable_signature_pair_inner(db, source, &self.overloads)
@@ -897,10 +896,8 @@ pub(super) fn walk_signature<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
     for ty in signature.receiver_constraint_types() {
         visitor.visit_type(db, ty);
     }
-    // By default we usually don't visit the type of the default value,
-    // as it isn't relevant to most things
     for parameter in &signature.parameters {
-        visitor.visit_type(db, parameter.annotated_type());
+        visitor.visit_parameter(db, parameter);
     }
     if !signature.is_paramspec_value() {
         visitor.visit_type(db, signature.return_ty);
@@ -2441,19 +2438,14 @@ impl<'db> Signature<'db> {
         let implementation = self.clone().with_return_type(Type::unknown());
         let overload = overload.clone().with_return_type(Type::unknown());
         let constraints = ConstraintSetBuilder::new();
-        let relation_visitor = HasRelationToVisitor::default(&constraints);
-        let disjointness_visitor = IsDisjointVisitor::default(&constraints);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints.unlimited());
         let materialization_visitor = ApplyTypeMappingVisitor::new(env);
-        let checker = TypeRelationChecker::constraint_set_assignability_with_context(
-            env,
-            constraints.unlimited(),
+        let checker = TypeRelationChecker::constraint_set_assignability(
             TypeVarSet::None,
-            &relation_visitor,
-            &disjointness_visitor,
-            &signature_relation_visitor,
+            &visitors,
             &materialization_visitor,
-        );
+        )
+        .with_error_context();
 
         let is_consistent = checker
             .check_signature_pair(db, &implementation, &overload)
@@ -2478,18 +2470,15 @@ impl<'db> Signature<'db> {
         debug_assert!(overload.is_non_generic());
 
         let constraints = ConstraintSetBuilder::new();
-        let relation_visitor = HasRelationToVisitor::default(&constraints);
-        let disjointness_visitor = IsDisjointVisitor::default(&constraints);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+        let visitors = RelationVisitors::new(constraints.unlimited());
         let materialization_visitor = ApplyTypeMappingVisitor::new(env);
-        let checker = TypeRelationChecker::assignability_with_context(
-            env,
-            constraints.unlimited(),
-            &relation_visitor,
-            &disjointness_visitor,
-            &signature_relation_visitor,
+        let checker = TypeRelationChecker::new(
+            TypeRelation::Assignability,
+            TypeVarSet::None,
+            &visitors,
             &materialization_visitor,
-        );
+        )
+        .with_error_context();
 
         let is_consistent = checker
             .check_type_pair(db, overload.return_ty, self.return_ty)
@@ -2785,9 +2774,20 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     fn check_callable_signature_pair_inner(
         &self,
         db: &'db dyn Db,
+        source: &[Signature<'db>],
+        target: &[Signature<'db>],
+    ) -> ConstraintSet<'db, 'c> {
+        let Ok(result) = self.query_callable_signatures(db, source, target, CollectConstraints);
+        result
+    }
+
+    pub(super) fn query_callable_signatures<G: ConstraintGoal<'db, 'c>>(
+        &self,
+        db: &'db dyn Db,
         source_overloads: &[Signature<'db>],
         target_overloads: &[Signature<'db>],
-    ) -> ConstraintSet<'db, 'c> {
+        goal: G,
+    ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
         let has_bare_paramspec = || {
             [source_overloads, target_overloads]
                 .into_iter()
@@ -2822,23 +2822,24 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 source_overloads,
                 &mut inferable,
             );
-            let when = self
+            let Ok(when) = self
                 .with_inferable_typevars(inferable)
                 .check_callable_overloads(
                     db,
                     source.as_deref().unwrap_or(source_overloads),
                     target.as_deref().unwrap_or(target_overloads),
                     match_paramspecs,
+                    CollectConstraints,
                 );
             if has_bare_paramspec() {
                 // A bare P can capture the whole generic signature, including its binders.
-                return when.reduce_uncaptured_typevars(
+                return Ok(when.reduce_uncaptured_typevars(
                     db,
                     self.env,
                     self.inferable,
                     inferable,
                     self.constraints.budget,
-                );
+                ));
             }
             // Matching `[T](x: T, y: T) -> T` against `Callable[Concatenate[int, P], R]`
             // gives `int <= T <= R`. Project out the local T to preserve `int <= R` for the
@@ -2846,21 +2847,28 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             // TODO(#30566): If the enclosing call forwards arguments through `P`, defer
             // projection until those arguments have also constrained `T`.
             let locals = inferable.difference(db, self.inferable);
-            return when.reduce_inferable(db, self.env, self.constraints, locals, inferable);
+            return Ok(when.reduce_inferable(db, self.env, self.constraints, locals, inferable));
         }
-        self.check_callable_overloads(db, source_overloads, target_overloads, match_paramspecs)
+        self.check_callable_overloads(
+            db,
+            source_overloads,
+            target_overloads,
+            match_paramspecs,
+            goal,
+        )
     }
 
-    fn check_callable_overloads(
+    fn check_callable_overloads<G: ConstraintGoal<'db, 'c>>(
         &self,
         db: &'db dyn Db,
         source_overloads: &[Signature<'db>],
         target_overloads: &[Signature<'db>],
         match_paramspecs: bool,
-    ) -> ConstraintSet<'db, 'c> {
+        goal: G,
+    ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
         if match_paramspecs {
             if let ([source], [target]) = (source_overloads, target_overloads) {
-                return self.check_signature_pair_inner(db, source, target);
+                return Ok(self.check_signature_pair_inner(db, source, target));
             }
 
             // TODO: Oof, maybe ParamSpec needs to live at CallableSignature, not Signature?
@@ -2909,7 +2917,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             )
                         })
                     };
-                    return param_spec_matches.and(db, self.constraints, return_types_match);
+                    return Ok(param_spec_matches.and(db, self.constraints, return_types_match));
                 }
 
                 (None, Some((target_tvar, target_signature))) if source_overloads.len() > 1 => {
@@ -2921,7 +2929,10 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         let returns = self.without_context_collection(|| {
                             self.check_signature_return_pair(db, signature, target_signature)
                         });
-                        if !try_constraint!(self.try_is_never_satisfied(db, returns)) {
+                        let Ok(never) = self.try_is_never_satisfied(db, returns) else {
+                            return Ok(ConstraintSet::BudgetExceeded);
+                        };
+                        if !never {
                             matching.push(capture_parameters(signature));
                         }
                     }
@@ -2948,14 +2959,14 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             )
                         })
                     };
-                    return param_spec_matches.and(db, self.constraints, return_types_match);
+                    return Ok(param_spec_matches.and(db, self.constraints, return_types_match));
                 }
 
                 _ => {}
             }
         }
 
-        match (source_overloads, target_overloads) {
+        Ok(match (source_overloads, target_overloads) {
             ([source_signature], [target_signature]) => {
                 // Base case: both callable types contain a single signature.
                 self.check_signature_pair(db, source_signature, target_signature)
@@ -2968,7 +2979,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     source_overloads,
                     target_signature,
                 ) {
-                    return aggregate_relation;
+                    return Ok(aggregate_relation);
                 }
 
                 // TODO: Similar to how we do this for unions, we should collect error
@@ -2986,30 +2997,22 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 })
             }
 
-            // source is definitely not overloaded while target is possibly overloaded.
-            ([_], _) => {
-                target_overloads
-                    .iter()
-                    .when_all(db, self.constraints, |target_signature| {
+            // Each target overload must match at least one source signature.
+            (_, _) => {
+                return goal.when_all(
+                    db,
+                    self.constraints,
+                    target_overloads.iter(),
+                    |target_signature| {
                         self.check_callable_signature_pair_inner(
                             db,
                             source_overloads,
                             std::slice::from_ref(target_signature),
                         )
-                    })
+                    },
+                );
             }
-
-            // source is definitely overloaded while target is possibly overloaded.
-            (_, _) => target_overloads
-                .iter()
-                .when_all(db, self.constraints, |target_signature| {
-                    self.check_callable_signature_pair_inner(
-                        db,
-                        source_overloads,
-                        std::slice::from_ref(target_signature),
-                    )
-                }),
-        }
+        })
     }
 
     /// Implementation of subtyping and assignability for signature.
@@ -3188,8 +3191,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         // Use `always` as the cycle value so valid fixed points can close; any real mismatch in
         // the finite layer still bubbles out of `work`, because only exact active revisits take
         // this branch and the result is not memoized.
-        self.signature_relation_visitor
-            .visit(&key, || self.always(), work)
+        self.visitors.signatures.visit(&key, || self.always(), work)
     }
 
     fn check_paramspec_equivalence(
@@ -5586,7 +5588,7 @@ impl<'db> Parameters<'db> {
 
         let default_type = |param: &ast::ParameterWithDefault| {
             param.default().map(|_| {
-                ParameterDefault::Deferred(index.expect_single_definition(&param.parameter))
+                ParameterDefault::Deferred(index.expect_single_definition(db, &param.parameter))
             })
         };
 
@@ -5727,11 +5729,27 @@ impl<'db> Parameters<'db> {
 
         // Parameters are in contravariant position, so we need to flip the type mapping.
         let type_mapping = type_mapping.flip();
-        let value: Box<[_]> = self
+        let mut mapped = self
             .iter()
-            .map(|param| param.apply_type_mapping_impl(db, &type_mapping, tcx, visitor))
-            .collect();
-        let parameters = Self::new(value, kind);
+            .map(|param| param.apply_type_mapping_impl(db, &type_mapping, tcx, visitor));
+
+        // A specialization can affect only the return type. Keep sharing the parameter
+        // list until the mapping changes a parameter or the kind of the list.
+        let parameters = if kind != self.data.kind {
+            Self::new(mapped.collect::<Box<[_]>>(), kind)
+        } else if let Some((index, changed)) = mapped
+            .by_ref()
+            .enumerate()
+            .find(|(index, parameter)| *parameter != self.data.value[*index])
+        {
+            let mut value = Vec::with_capacity(self.len());
+            value.extend_from_slice(&self.data.value[..index]);
+            value.push(changed);
+            value.extend(mapped);
+            Self::new(value, kind)
+        } else {
+            self.clone()
+        };
         if matches!(type_mapping, TypeMapping::FreshenBoundTypeVars { .. })
             && let Some((_, variadic)) = parameters.variadic()
             && variadic.has_starred_annotation()
@@ -6342,7 +6360,7 @@ impl<'db> Parameter<'db> {
         parameter: &ast::Parameter,
         kind: ParameterKind<'db>,
     ) -> Self {
-        let definition = Some(index.expect_single_definition(parameter));
+        let definition = Some(index.expect_single_definition(db, parameter));
 
         let (annotated_type, inferred_annotation, annotation_flags, has_starred_annotation) =
             if let Some(annotation) = parameter.annotation() {
@@ -6586,7 +6604,7 @@ fn parameter_default_type<'db>(db: &'db dyn Db, parameter: Definition<'db>) -> T
         return Type::unknown();
     };
     let program_file = parameter.program_file(db);
-    let function = semantic_index(db, program_file).expect_single_definition(function);
+    let function = semantic_index(db, program_file).expect_single_definition(db, function);
     let module = parsed_module(db, program_file.python_file(db)).load(db);
     let Some(default) = node.node(&module).default() else {
         return Type::unknown();

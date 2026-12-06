@@ -224,6 +224,6 @@ Module(
 4 | match *x and y, z:
 5 |     case _: ...
 6 | match yield x:
-  |       ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |       ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 7 |     case _: ...
   |

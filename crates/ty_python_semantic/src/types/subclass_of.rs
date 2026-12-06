@@ -31,6 +31,20 @@ pub(super) fn walk_subclass_of_type<'db, V: super::visitor::TypeVisitor<'db> + ?
 }
 
 impl<'db> SubclassOfType<'db> {
+    /// Whether the MROs of two non-generic static `type[C]` receivers rule out subtyping
+    /// in either direction. For generic receivers, querying the unspecialized MRO here
+    /// can re-enter inference of a recursive base before its type arguments are resolved.
+    pub(super) fn has_unrelated_class(self, db: &'db dyn Db, other: Self) -> bool {
+        let (
+            SubclassOfInner::Class(ClassType::NonGeneric(ClassLiteral::Static(left))),
+            SubclassOfInner::Class(ClassType::NonGeneric(ClassLiteral::Static(right))),
+        ) = (self.subclass_of, other.subclass_of)
+        else {
+            return false;
+        };
+        left.is_unrelated_to(db, right)
+    }
+
     /// Construct a new [`Type`] instance representing a given class object (or a given dynamic type)
     /// and all possible subclasses of that class object/dynamic type.
     ///
