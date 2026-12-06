@@ -31,6 +31,7 @@ use ty_python_semantic::{
 use crate::annotation_expression::is_in_annotation_expression;
 use crate::docstring::Docstring;
 use crate::goto::Definitions;
+use crate::importable::importable_definition;
 use crate::symbols::QueryPattern;
 use crate::{Db, all_symbols, signature_help};
 
@@ -122,7 +123,14 @@ pub fn completion<'db>(
                     );
                 }
                 if let Some(ctx) = context.cursor.match_case_context() {
-                    add_match_case_completions(&model, &ctx, &mut completions);
+                    add_match_case_completions(
+                        &model,
+                        &parsed,
+                        scoped,
+                        settings.auto_import,
+                        &ctx,
+                        &mut completions,
+                    );
                 }
                 add_keyword_completions(db, &env, &mut completions);
                 add_argument_completions(
@@ -2525,17 +2533,28 @@ fn add_keyword_completions<'db>(
 ///         case Color.RED: ...
 ///         case <CURSOR>  # `Color.GREEN`, `Color.BLUE`, then `Color.RED`
 /// ```
+///
+/// A member of an enum defined at the top level of another module is referred to the way an
+/// existing import allows (`colors.Color.RED` after `import colors`), or, when `auto_import` is
+/// enabled, imported along with the completion, like other unimported symbols. Members of enums
+/// nested in another class are inserted as their label, which may not resolve.
 fn add_match_case_completions<'db>(
     model: &SemanticModel<'db>,
+    parsed: &ParsedModuleRef,
+    scoped: ScopedTarget<'_>,
+    auto_import: bool,
     ctx: &MatchCaseContext<'_>,
     completions: &mut Completions<'db>,
 ) {
+    let db = completions.db;
+    let file = completions.program_file;
     let values = model.match_case_completions(ctx.match_stmt, ctx.case, ctx.alternative_index);
+    let mut importer = None;
 
     for (position, value) in values.into_iter().enumerate() {
         let kind = is_keyword(&value.label).then_some(CompletionKind::Keyword);
 
-        let builder = CompletionBuilder::new(value.label)
+        let mut builder = CompletionBuilder::new(value.label)
             .ty(value.ty)
             .kind(kind)
             .context_specific(true)
@@ -2543,6 +2562,28 @@ fn add_match_case_completions<'db>(
                 already_matched: value.already_matched,
                 position,
             });
+
+        if let Some(member) = value.enum_member
+            && let Ok(Some((module, Some(class_name)))) =
+                importable_definition(db, file, member.class)
+        {
+            let (importer, members) = importer.get_or_insert_with(|| {
+                let importer = Importer::new(db, file, parsed);
+                let members = importer.members_in_scope_at(scoped.node, scoped.node.start());
+                (importer, members)
+            });
+            let module_name = module.name(db);
+            let action = importer.import(
+                ImportRequest::import_from(module_name.as_str(), &class_name),
+                members,
+            );
+            if auto_import || action.import().is_none() {
+                builder = builder
+                    .insert(format!("{}.{}", action.symbol_text(), member.member))
+                    .module_name(module_name)
+                    .import(action.import().cloned());
+            }
+        }
 
         completions.add(builder);
     }
@@ -10431,26 +10472,85 @@ def f(value: A | B):
         let builder = CursorTest::builder()
             .source(
                 "colors.py",
-                "from enum import Enum\n\nclass Color(Enum):\n    RED = 1\n    GREEN = 2\n",
+                "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+",
             )
             .source(
                 "api.py",
-                "from colors import Color\n\ndef get_color() -> Color: ...\n",
+                "\
+from colors import Color
+
+def get_color() -> Color: ...
+",
             )
             .source(
                 "main.py",
-                "from api import get_color\n\nmatch get_color():\n    case <CURSOR>\n",
+                "\
+from api import get_color
+
+match get_color():
+    case <CURSOR>
+",
             )
             .completion_test_builder();
 
         assert_snapshot!(
             builder.skip_keywords().skip_builtins().imports().build().snapshot(),
             @"
-        Color.RED :: <no import edit>
-        Color.GREEN :: <no import edit>
+        Color.RED :: from colors import Color
+
+        Color.GREEN :: from colors import Color
+
         get_color :: <no import edit>
         ",
         );
+    }
+
+    #[test]
+    fn match_case_enum_member_from_unimported_module_with_name_conflict() {
+        let builder = CursorTest::builder()
+            .source(
+                "colors.py",
+                "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+",
+            )
+            .source(
+                "api.py",
+                "\
+from colors import Color
+
+def get_color() -> Color: ...
+",
+            )
+            .source(
+                "main.py",
+                "\
+from api import get_color
+
+class Color: ...
+
+match get_color():
+    case <CURSOR>
+",
+            )
+            .completion_test_builder()
+            .filter(|completion| completion.name.starts_with("Color."));
+
+        assert_snapshot!(builder.imports().build().snapshot(), @"
+        colors.Color.RED :: import colors
+
+        colors.Color.GREEN :: import colors
+        ");
     }
 
     #[test]
@@ -10458,15 +10558,30 @@ def f(value: A | B):
         let builder = CursorTest::builder()
             .source(
                 "colors.py",
-                "from enum import Enum\n\nclass Color(Enum):\n    RED = 1\n    GREEN = 2\n",
+                "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+",
             )
             .source(
                 "api.py",
-                "from colors import Color\n\ndef get_color() -> Color: ...\n",
+                "\
+from colors import Color
+
+def get_color() -> Color: ...
+",
             )
             .source(
                 "main.py",
-                "from api import get_color\n\nmatch get_color():\n    case <CURSOR>\n",
+                "\
+from api import get_color
+
+match get_color():
+    case <CURSOR>
+",
             )
             .completion_test_builder();
 
@@ -10491,19 +10606,31 @@ def f(value: A | B):
         let builder = CursorTest::builder()
             .source(
                 "colors.py",
-                "from enum import Enum\n\nclass Color(Enum):\n    RED = 1\n    GREEN = 2\n",
+                "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+",
             )
             .source(
                 "main.py",
-                "import colors\n\ndef f(color: colors.Color):\n    match color:\n        case <CURSOR>\n",
+                "\
+import colors
+
+def f(color: colors.Color):
+    match color:
+        case <CURSOR>
+",
             )
             .completion_test_builder();
 
         assert_snapshot!(
             builder.skip_keywords().skip_builtins().imports().build().snapshot(),
             @"
-        Color.RED :: <no import edit>
-        Color.GREEN :: <no import edit>
+        colors.Color.RED :: <no import edit>
+        colors.Color.GREEN :: <no import edit>
         colors :: <no import edit>
         f :: <no import edit>
         ",
@@ -10515,19 +10642,31 @@ def f(value: A | B):
         let builder = CursorTest::builder()
             .source(
                 "colors.py",
-                "from enum import Enum\n\nclass Color(Enum):\n    RED = 1\n    GREEN = 2\n",
+                "\
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+",
             )
             .source(
                 "main.py",
-                "from colors import Color as C\n\ndef f(color: C):\n    match color:\n        case <CURSOR>\n",
+                "\
+from colors import Color as C
+
+def f(color: C):
+    match color:
+        case <CURSOR>
+",
             )
             .completion_test_builder();
 
         assert_snapshot!(
             builder.skip_keywords().skip_builtins().imports().build().snapshot(),
             @"
-        Color.RED :: <no import edit>
-        Color.GREEN :: <no import edit>
+        C.RED :: <no import edit>
+        C.GREEN :: <no import edit>
         C :: <no import edit>
         f :: <no import edit>
         ",
@@ -10578,6 +10717,10 @@ def f(color: C):
         assert_eq!(names, ["Color.RED", "Color.GREEN"]);
     }
 
+    /// Members of an enum nested in another class are inserted as their label, which doesn't
+    /// resolve here: the class is only reachable as `O.Color`.
+    ///
+    /// TODO: Insert `O.Color.RED`.
     #[test]
     fn match_case_nested_enum_member_through_import_alias() {
         let builder = CursorTest::builder()
@@ -10653,7 +10796,11 @@ def color_name(color: Color) -> str: ...
             )
             .source(
                 "main.py",
-                "def f(value):\n    match value:\n        case Col<CURSOR>\n",
+                "\
+def f(value):
+    match value:
+        case Col<CURSOR>
+",
             )
             .completion_test_builder();
 
@@ -10683,7 +10830,13 @@ def color_name(color: Color) -> str: ...
             .source("colors.py", "N = 1\n")
             .source(
                 "main.py",
-                "import colors\n\ndef f(value):\n    match value:\n        case N<CURSOR>\n",
+                "\
+import colors
+
+def f(value):
+    match value:
+        case N<CURSOR>
+",
             )
             .completion_test_builder();
         let completions = builder.build();
@@ -10764,6 +10917,11 @@ match value:
         );
     }
 
+    /// Members of an enum nested in another class are labeled and inserted as `Color.RED`, which
+    /// doesn't resolve at the top level of the module: the class is only reachable as
+    /// `Outer.Color`.
+    ///
+    /// TODO: Insert `Outer.Color.RED`.
     #[test]
     fn match_case_nested_enum_class() {
         let builder = completion_test_builder(

@@ -24,8 +24,8 @@ use crate::reachability::match_case_fallthrough_type;
 use crate::types::ide_support::{ImportAliasResolution, definition_for_name};
 use crate::types::list_members::{MemberNames, all_members, reachable_members};
 use crate::types::{
-    CycleDetector, DisplaySettings, ProgramEnvironment, SpecialFormType, Type, TypeQualifiers,
-    UnionType, binding_type, infer_complete_scope_types, infer_definition_types,
+    ClassLiteral, CycleDetector, DisplaySettings, ProgramEnvironment, SpecialFormType, Type,
+    TypeQualifiers, UnionType, binding_type, infer_complete_scope_types, infer_definition_types,
     inferred_declaration, is_discarded_dict_key_assignment, match_subject_values,
     pattern_binding_fallthrough_type,
 };
@@ -822,6 +822,15 @@ impl<'db> SemanticModel<'db> {
                         }),
                     _ => None,
                 },
+                enum_member: ty.as_enum_literal().and_then(|member| {
+                    let ClassLiteral::Static(class) = member.enum_class(db) else {
+                        return None;
+                    };
+                    Some(MatchCaseEnumMember {
+                        class: class.definition(db),
+                        member: member.name(db).clone(),
+                    })
+                }),
             })
             .collect()
     }
@@ -1058,6 +1067,19 @@ pub struct MatchCaseCompletion<'db> {
     /// string literal (`case "<CURSOR>"`) insert these contents, escaped for the literal's quotes,
     /// instead of the label.
     pub literal_value: Option<MatchCaseLiteralValue<'db>>,
+    /// The enum class and member name, when the value is a member of an enum defined with a
+    /// `class` statement. Completions use this to refer to the member from a file where the class
+    /// isn't in scope, such as `colors.Color.RED` or through an added import.
+    pub enum_member: Option<MatchCaseEnumMember<'db>>,
+}
+
+/// An enum member offered as a `case` pattern.
+#[derive(Clone, Debug)]
+pub struct MatchCaseEnumMember<'db> {
+    /// The definition of the enum class, such as `class Color(Enum): ...`.
+    pub class: Definition<'db>,
+    /// The member's name, such as `RED`.
+    pub member: Name,
 }
 
 /// The contents of a string or bytes value offered as a `case` pattern.
