@@ -561,7 +561,7 @@ fn collect_fixture_reference_roots<'db>(
             fixture_exposures_for_definition(db, source)
                 .iter()
                 .filter(|source_exposure| {
-                    source_exposure.fixture() == exposure.fixture()
+                    source_exposure.fixture(db) == exposure.fixture(db)
                         && source_exposure.name() == exposure.name()
                 })
         {

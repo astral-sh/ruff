@@ -311,6 +311,9 @@ pub enum KnownModule {
     PytestFixtures,
     #[strum(serialize = "_pytest.mark.structures")]
     PytestMarkStructures,
+    /// Defines pytest's legacy `LocalPath` class.
+    #[strum(serialize = "_pytest._py.path")]
+    PytestPyPath,
 }
 
 impl KnownModule {
@@ -367,6 +370,7 @@ impl KnownModule {
             Self::PytestConfig => "_pytest.config",
             Self::PytestFixtures => "_pytest.fixtures",
             Self::PytestMarkStructures => "_pytest.mark.structures",
+            Self::PytestPyPath => "_pytest._py.path",
         }
     }
 
@@ -407,7 +411,8 @@ impl KnownModule {
             | Self::PytestAsyncioPlugin
             | Self::PytestConfig
             | Self::PytestFixtures
-            | Self::PytestMarkStructures => true,
+            | Self::PytestMarkStructures
+            | Self::PytestPyPath => true,
             Self::Builtins
             | Self::Enum
             | Self::Types

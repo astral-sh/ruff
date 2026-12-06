@@ -751,6 +751,32 @@ mod tests {
         }
     }
 
+    /// Creates a cursor test with a stub for the pytest fixture decorator.
+    pub(super) fn pytest_cursor_test_builder() -> SitePackagesCursorTestBuilder {
+        let mut builder = CursorTest::builder().with_site_packages();
+        builder
+            .site_packages("_pytest/__init__.pyi", "")
+            .site_packages(
+                "_pytest/fixtures.pyi",
+                r#"
+                from typing import Any, Callable
+
+                def fixture(
+                    function: Callable[..., Any] | None = ...,
+                    *,
+                    name: str | None = ...,
+                ) -> Any: ...
+                "#,
+            )
+            .site_packages(
+                "pytest/__init__.pyi",
+                r#"
+                from _pytest.fixtures import fixture as fixture
+                "#,
+            );
+        builder
+    }
+
     fn add_source(
         sources: &mut Vec<Source>,
         path: impl Into<SystemPathBuf>,

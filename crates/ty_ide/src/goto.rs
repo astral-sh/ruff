@@ -355,7 +355,7 @@ impl<'db> Definitions<'db> {
                 definitions = Self::new(
                     fixture_bindings
                         .iter()
-                        .map(|binding| ResolvedDefinition::Definition(binding.fixture()))
+                        .map(|binding| ResolvedDefinition::Definition(binding.fixture(model.db())))
                         .collect(),
                 );
             }
