@@ -296,12 +296,7 @@ pub(in crate::types) fn synthesized_member<'db>(
     name: &str,
 ) -> Option<Type<'db>> {
     // A quick filter on the name, so that we can return quickly for almost all attribute names.
-    if !(matches!(name, "id" | "pk")
-        || name.ends_with("_id")
-        || name.starts_with("get_") && name.ends_with("_display")
-        || name.starts_with("get_next_by_")
-        || name.starts_with("get_previous_by_"))
-    {
+    if !may_synthesize_member(name) {
         return None;
     }
     if !is_model(db, class) {
@@ -551,4 +546,12 @@ fn date_navigation_method<'db>(
         self_ty,
     );
     Type::function_like_callable(db, signature)
+}
+
+pub(in crate::types) fn may_synthesize_member(name: &str) -> bool {
+    matches!(name, "id" | "pk")
+        || name.ends_with("_id")
+        || name.starts_with("get_") && name.ends_with("_display")
+        || name.starts_with("get_next_by_")
+        || name.starts_with("get_previous_by_")
 }

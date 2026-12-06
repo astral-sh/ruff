@@ -77,6 +77,31 @@ use ty_python_core::{place_table, use_def_map};
 mod dynamic_literal;
 mod enum_literal;
 mod implicit_attributes;
+mod member_names;
+pub(super) use self::static_literal::ClassNamespace;
+
+impl MemberLookupPolicy {
+    fn excludes_mro_base<'db>(
+        self,
+        db: &'db dyn Db,
+        class: StaticClassLiteral<'db>,
+        is_self_object: bool,
+    ) -> bool {
+        if !self.mro_no_object_fallback()
+            && !self.meta_class_no_type_fallback()
+            && !self.mro_no_int_or_str_fallback()
+        {
+            return false;
+        }
+        match class.known(db) {
+            Some(KnownClass::Object) => self.mro_no_object_fallback() && !is_self_object,
+            Some(KnownClass::Type) => self.meta_class_no_type_fallback(),
+            Some(KnownClass::Int | KnownClass::Str) => self.mro_no_int_or_str_fallback(),
+            _ => false,
+        }
+    }
+}
+
 mod known;
 mod named_tuple;
 mod slots;
@@ -3001,22 +3026,11 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
                     dynamic_type.get_or_insert(Type::from(superclass));
                 }
                 ClassBase::Class(class) => {
-                    let known = class.known(db);
-
-                    // Only exclude `object` members if this is not an `object` class itself
-                    if known == Some(KnownClass::Object)
-                        && policy.mro_no_object_fallback()
-                        && !is_self_object
-                    {
-                        continue;
-                    }
-
-                    if known == Some(KnownClass::Type) && policy.meta_class_no_type_fallback() {
-                        continue;
-                    }
-
-                    if matches!(known, Some(KnownClass::Int | KnownClass::Str))
-                        && policy.mro_no_int_or_str_fallback()
+                    if let Some(literal) = class.static_class_literal(db)
+                        && (policy.excludes_mro_base(db, literal, is_self_object)
+                            || !literal
+                                .class_namespace(db)
+                                .may_have_class_member(db, literal, name))
                     {
                         continue;
                     }
@@ -3110,6 +3124,16 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
                     return InstanceMemberResult::Done(PlaceAndQualifiers::unbound());
                 }
                 ClassBase::Class(class) => {
+                    // A pending augmented assignment can read the class-body
+                    // default even when the base has no instance member.
+                    if pending_augmented_bindings.is_empty()
+                        && class.static_class_literal(db).is_some_and(|literal| {
+                            !literal.member_sources(db).names.may_contain(name)
+                        })
+                    {
+                        continue;
+                    }
+
                     let member = class.own_instance_member(db, &self.env, name);
                     let definitely_declared = matches!(
                         member.inner.place,
