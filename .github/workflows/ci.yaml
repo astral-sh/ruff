@@ -463,6 +463,33 @@ jobs:
         with:
           enable-cache: "true"
           cache-python: true
+      # Nextest runs fixtures in lexicographic order by default, which can lead to
+      # suboptimal execution order compared to prioritizing longer fixtures first.
+      - &prioritize-ty-mdtests
+        name: "Set mdtest priorities"
+        run: |
+          uv run --locked --only-dev python - <<'PYTHON' >> .config/nextest.toml
+          from pathlib import Path
+
+          root = Path("crates/ty_python_semantic/resources/mdtest")
+          fixtures = {path: path.stat().st_size for path in root.rglob("*.md")}
+          sizes = sorted(set(fixtures.values()), reverse=True)
+          # Spread size ranks across nextest's priority range from 100 to -100.
+          max_rank = max(1, len(sizes) - 1)
+          priorities = {
+              size: 100 - round(200 * rank / max_rank)
+              for rank, size in enumerate(sizes)
+          }
+          for path, size in fixtures.items():
+              name = path.relative_to(root).as_posix()
+              name = "".join(
+                  c if c.isascii() and (c.isalnum() or c in "/._-") else rf"\u{{{ord(c):x}}}"
+                  for c in name
+              )
+              print("\n[[profile.default.overrides]]")
+              print(f"filter = 'binary_id(=ty_python_semantic::mdtest) and test(=mdtest::{name})'")
+              print(f"priority = {priorities[size]}")
+          PYTHON
       - name: "Run tests"
         run: uv run --locked --only-dev cargo insta test --all-features --unreferenced reject --test-runner nextest --disable-nextest-doctest
         env:
@@ -566,6 +593,7 @@ jobs:
         with:
           enable-cache: "true"
           cache-python: true
+      - *prioritize-ty-mdtests
       - name: "Run tests"
         run: |
           uv run --locked --only-dev cargo nextest run --all-features --profile ci
