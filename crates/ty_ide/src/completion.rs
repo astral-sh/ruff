@@ -10516,9 +10516,6 @@ match get_color():
         );
     }
 
-    /// An import inside `if TYPE_CHECKING:` doesn't bind `Color` at runtime, so `case Color.RED`
-    /// needs another import. The importer only reuses top-level imports, so it adds
-    /// `from colors import Color` at the top of the file.
     #[test]
     fn match_case_enum_member_imported_only_for_type_checking() {
         let builder = CursorTest::builder()
@@ -10721,8 +10718,6 @@ def f(color: C):
         );
     }
 
-    /// Completions are labeled with the text they insert, so typing the start of an alias
-    /// matches them.
     #[test]
     fn match_case_enum_member_through_import_alias_partially_typed() {
         let builder = CursorTest::builder()
@@ -10755,8 +10750,6 @@ def f(color: Hue):
         ");
     }
 
-    /// Completions are labeled with the text they insert, so typing the start of a module name
-    /// matches them.
     #[test]
     fn match_case_enum_member_through_module_import_partially_typed() {
         let builder = CursorTest::builder()
@@ -10958,8 +10951,6 @@ def f(value):
 
     #[test]
     fn match_case_offers_names_through_imported_module() {
-        // With `colors` already imported, `N` is inserted as `colors.N`, a value pattern that
-        // compares against `colors.N` instead of capturing.
         let builder = CursorTest::builder()
             .source("colors.py", "N = 1\n")
             .source(
@@ -11051,10 +11042,6 @@ match value:
         );
     }
 
-    /// Members of an enum nested in another class are labeled and inserted as `Color.RED`, which
-    /// doesn't resolve at the top level of the module: the class is only reachable as
-    /// `Outer.Color`.
-    ///
     /// TODO: Insert `Outer.Color.RED`.
     #[test]
     fn match_case_nested_enum_class() {

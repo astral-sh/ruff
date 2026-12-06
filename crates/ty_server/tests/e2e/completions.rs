@@ -952,7 +952,6 @@ def handle_status(status: Status) -> None:
 
     let completions = server.completion_request(&server.file_uri(foo), Position::new(8, 14));
 
-    // This response contains no paths; retain the backslashes in escaped Python string values.
     let mut settings = insta::Settings::clone_current();
     settings.set_filters(std::iter::empty::<(&str, &str)>());
     let _guard = settings.bind_to_scope();
