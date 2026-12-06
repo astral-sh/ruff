@@ -4,12 +4,28 @@ use ty_module_resolver::Db as ModuleResolverDb;
 #[cfg(any(test, feature = "testing"))]
 use crate::program::{Program, ProgramSettings};
 
+/// Which dependency functions may omit their local index, subject to the body's contents.
+#[derive(Debug, Clone, Copy)]
+pub enum FunctionBodyOutlining {
+    Disabled,
+    /// Only functions with an explicit return annotation.
+    AnnotatedOnly,
+    /// Functions with or without a return annotation.
+    IncludeUnannotated,
+}
+
 /// Database giving access to semantic information about a Python program.
 #[salsa::db]
 pub trait Db: ModuleResolverDb {
     /// Whether indexing and type inference should collect diagnostics for this file.
     /// An editor can collect diagnostics for closed files and report them when opened.
     fn should_check_file(&self, file: File) -> bool;
+
+    /// Choose which function bodies the index may omit for an unchecked Python file.
+    /// The default keeps all bodies because IDE queries can inspect even closed files.
+    fn function_body_outlining(&self, _file: File) -> FunctionBodyOutlining {
+        FunctionBodyOutlining::Disabled
+    }
 }
 
 #[cfg(any(test, feature = "testing"))]
