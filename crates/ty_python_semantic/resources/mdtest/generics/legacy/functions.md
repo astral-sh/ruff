@@ -1911,6 +1911,179 @@ def check(receiver: A | B, ints: list[int]) -> None:
     receiver.run(0, *ints)  # error: [invalid-argument-type]
 ```
 
+## Overload resolution with a union upper bound
+
+If no overload accepts `T` directly, we try each member of its union bound. Every member must match.
+Here, the `bytearray` overload returns `bytes`, so the combined result is `str | bytes` and we can't
+promise to return `T`.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def freeze(x: str) -> str: ...
+@overload
+def freeze(x: bytearray) -> bytes: ...
+```
+
+```py
+from typing import TypeVar
+from overloaded import freeze
+
+T = TypeVar("T", bound=str | bytearray)
+
+def good(x: T) -> tuple[T, str | bytes]:
+    reveal_type(freeze(x))  # revealed: str | bytes
+    return x, freeze(x)  # ok
+
+def bad(x: T) -> T:
+    # error: [invalid-explicit-return] "expected `T@bad`, found `str | bytes`"
+    return freeze(x)
+
+U = TypeVar("U", bound=str | int)
+
+def unsupported(x: U) -> None:
+    freeze(x)  # error: [no-matching-overload]
+```
+
+## Union bounds after alias expansion and narrowing
+
+A union alias inside a bound and a bounded type variable inside a union can both contribute
+alternatives. If the argument has been narrowed, only the remaining alternatives need to match.
+
+```py
+from typing import TypeVar, overload
+from typing_extensions import TypeAliasType
+
+@overload
+def size(x: str) -> int: ...
+@overload
+def size(x: bytes) -> int: ...
+@overload
+def size(x: None) -> int: ...
+def size(x):
+    return 0 if x is None else len(x)
+
+Text = TypeAliasType("Text", str | bytes)
+T = TypeVar("T", bound=Text | None)
+U = TypeVar("U", bound=Text)
+V = TypeVar("V", bound=str | bytes | int)
+
+def nested(x: T) -> None:
+    reveal_type(size(x))  # revealed: int
+
+def mixed(x: U | None) -> None:
+    reveal_type(size(x))  # revealed: int
+
+def narrowed(x: V) -> None:
+    size(x)  # error: [no-matching-overload]
+    if not isinstance(x, int):
+        reveal_type(size(x))  # revealed: int
+```
+
+## Preserving a type variable during overload argument expansion
+
+In `or_default(x, value)`, expanding `value` alone lets us keep the original type `T` for the
+default. In `or_default(None, value=x)`, we need to split `T` itself. The string case still returns
+`x`, so its type is `T & str`.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import TypeVar, overload
+
+T = TypeVar("T")
+S = TypeVar("S", bound=str)
+
+@overload
+def or_default(default: T, value: None) -> T: ...
+@overload
+def or_default(default: object, value: S) -> S: ...
+```
+
+```py
+from typing import TypeVar
+from overloaded import or_default
+
+T = TypeVar("T", bound=str | None)
+
+def check(x: T, value: str | None) -> None:
+    reveal_type(or_default(x, None))  # revealed: T@check
+    reveal_type(or_default(x, value))  # revealed: str | T@check
+    reveal_type(or_default(None, value=x))  # revealed: (T@check & str) | None
+```
+
+## Preserving unrelated arguments when expanding a bound
+
+Only `key` determines which overload matches. Expanding it first lets us infer a single list type
+for the whole union in `value`. When `value` comes first, we split off `None` but can still keep `T`
+intact, whether the key is a union or a type variable with that bound.
+
+```py
+from typing import TypeVar, overload
+
+V = TypeVar("V")
+
+@overload
+def collect(key: str, value: V) -> list[V]: ...
+@overload
+def collect(key: bytes, value: V) -> list[V]: ...
+def collect(key, value):
+    return [value]
+
+K = TypeVar("K", bound=str | bytes)
+T = TypeVar("T", bound=str | bytes)
+
+def check(key: K, plain: str | bytes, value: T | None) -> None:
+    reveal_type(collect(key, value))  # revealed: list[T@check | None]
+    reveal_type(collect(value=value, key=plain))  # revealed: list[T@check] | list[None]
+    reveal_type(collect(value=value, key=key))  # revealed: list[T@check] | list[None]
+```
+
+If `None` has its own overload, each argument can match an overload independently. Once we split
+`value` into `T` and `None`, splitting `key` is enough. Splitting `T` as well would lose the
+`list[T]` result.
+
+```py
+S = TypeVar("S", bound=str | bytes)
+
+@overload
+def maybe_collect(value: S, key: str) -> list[S]: ...
+@overload
+def maybe_collect(value: S, key: bytes) -> list[S]: ...
+@overload
+def maybe_collect(value: None, key: str | bytes) -> None: ...
+def maybe_collect(value, key):
+    return None if value is None else [value]
+
+def optional(value: T | None, key: K) -> None:
+    reveal_type(maybe_collect(value, key))  # revealed: list[T@optional] | None
+```
+
+## Retrying with a union bound after reaching the expansion limit
+
+Expanding the two tuples would produce 1,024 argument lists. Splitting the bound of `key` resolves
+the call in just two cases, with both tuples left intact.
+
+```py
+from typing import TypeVar, overload
+
+@overload
+def lookup(key: str, a: object, b: object) -> str: ...
+@overload
+def lookup(key: bytes, a: object, b: object) -> bytes: ...
+def lookup(key, a, b):
+    return key
+
+Flags = tuple[bool, bool, bool, bool, bool]
+K = TypeVar("K", bound=str | bytes)
+
+def check(key: K, flags: Flags) -> None:
+    reveal_type(lookup(key, flags, flags))  # revealed: str | bytes
+```
+
 ## Independent specializations during overload argument expansion
 
 Expanding a union can evaluate the same generic overload with different type arguments.
