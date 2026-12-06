@@ -544,6 +544,9 @@ def g() -> int:
 partial_f = partial(f)
 partial_g = partial(g)
 
+static_assert(not is_disjoint_from(TypeOf[partial_f], partial[int]))
+static_assert(is_disjoint_from(TypeOf[partial_f], partial[str]))
+
 static_assert(is_disjoint_from(TypeOf[partial_f], TypeOf[partial_g]))
 static_assert(is_disjoint_from(TypeOf[partial_g], TypeOf[partial_f]))
 static_assert(is_disjoint_from(TypeOf[partial_f.__call__], TypeOf[partial_g.__call__]))

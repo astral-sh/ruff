@@ -511,17 +511,16 @@ impl<'db> KnownInstanceType<'db> {
     /// Return the instance type which this type is a subtype of.
     ///
     /// For example, an alias created using the `type` statement is an instance of
-    /// `typing.TypeAliasType`, so `KnownInstanceType::TypeAliasType(_).instance_fallback(db, python_version)`
-    /// returns `Type::NominalInstance(NominalInstanceType { class: <typing.TypeAliasType> })`.
+    /// `typing.TypeAliasType`.
     pub(super) fn instance_fallback(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
-        if let Self::MethodWrapper(wrapper) = self {
-            wrapper.instance_fallback(db, env)
-        } else {
-            self.class(db).to_instance(db, env)
+        match self {
+            Self::MethodWrapper(wrapper) => wrapper.instance_fallback(db, env),
+            Self::FunctoolsPartial(partial) => partial.instance_fallback(db, env),
+            _ => self.class(db).to_instance(db, env),
         }
     }
 
@@ -866,6 +865,24 @@ impl<'db> FieldInstance<'db> {
 
 #[salsa::tracked]
 impl<'db> FunctoolsPartialInstance<'db> {
+    /// Return the nominal `functools.partial[T]` for this partial's return type.
+    pub(super) fn instance_fallback(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Type<'db> {
+        let signatures = self.partial(db).signatures(db);
+        // Identity comparisons erase the signature. Since `partial[T]` is invariant,
+        // `partial[object]` would exclude partials with more specific return types.
+        if matches!(signatures.overloads.as_slice(), [signature] if signature.is_top()) {
+            return KnownClass::FunctoolsPartial
+                .to_instance(db, env)
+                .top_materialization(db, env);
+        }
+        let return_ty = signatures.overload_return_type_or_unknown(db, env);
+        KnownClass::FunctoolsPartial.to_specialized_instance(db, env, &[return_ty])
+    }
+
     /// Normalizes the wrapped and reduced callables. Union alternatives can share inner
     /// partials, so reuse their normalization when walking the chain.
     #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
