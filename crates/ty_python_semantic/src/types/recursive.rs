@@ -71,7 +71,7 @@ use ty_python_core::place_table;
 use super::constraints::{ConstraintSet, IteratorConstraintsExtension};
 use super::generics::{ApplySpecialization, Specialization};
 use super::relation::{TypeRelation, TypeRelationChecker};
-use super::type_alias::AliasCycleSummary;
+use super::type_alias::{AliasCycleSummary, CycleCheck};
 use super::variance::{VarianceInferable, VarianceOrigin};
 use super::visitor::any_over_type_including_alias_arguments;
 use super::{
@@ -328,21 +328,32 @@ impl<'db> RecursiveType<'db> {
     }
 
     /// Summarize the open constructor body without applying semantic substitutions.
-    pub(super) fn cycle_summary(self, db: &'db dyn Db) -> &'db AliasCycleSummary<'db> {
+    pub(super) fn cycle_summary(
+        self,
+        db: &'db dyn Db,
+        check: CycleCheck,
+    ) -> &'db AliasCycleSummary<'db> {
         #[salsa::tracked(
             returns(ref),
-            cycle_initial=|db, _, _, recursive: RecursiveType<'db>, ()| AliasCycleSummary::from_type(db, Type::divergent_alias(recursive.cycle(db).0), None),
+            cycle_initial=|db, _, _, recursive: RecursiveType<'db>, check| AliasCycleSummary::from_type(db, Type::divergent_alias(recursive.cycle(db).0), None, check),
             heap_size=ruff_memory_usage::heap_size
         )]
         fn cycle_summary_impl<'db>(
             db: &'db dyn Db,
             recursive: RecursiveType<'db>,
-            (): (),
+            check: CycleCheck,
         ) -> AliasCycleSummary<'db> {
-            AliasCycleSummary::from_type(db, recursive.body(db), Some(recursive))
+            let node = &recursive.graph(db).nodes(db)[recursive.index(db)];
+            // The initial self-reference stands in for a body we haven't inferred yet.
+            // Treating it as an unguarded cycle would discard references that the owning
+            // alias still needs to bind. Once bound, we can check its actual body.
+            if check == CycleCheck::BoundOnly && node.iteration == 0 {
+                return AliasCycleSummary::default();
+            }
+            AliasCycleSummary::from_type(db, node.body, Some(recursive), check)
         }
 
-        cycle_summary_impl(db, self.constructor(db), ())
+        cycle_summary_impl(db, self.constructor(db), check)
     }
 
     /// Seed a query cycle with a one-node graph representing `μa. a`.
@@ -451,7 +462,7 @@ impl<'db> RecursiveType<'db> {
             original
         };
         // An earlier recovery can leave an unguarded cycle even without references to bind.
-        if result.has_unguarded_alias_cycle(db) {
+        if AliasCycleSummary::has_bound_cycle(db, result) {
             Type::divergent_alias(self.cycle(db).0)
         } else {
             result

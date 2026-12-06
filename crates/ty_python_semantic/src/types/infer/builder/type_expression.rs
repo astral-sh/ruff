@@ -19,7 +19,8 @@ use crate::types::diagnostic::{
     report_unsupported_binary_operation,
 };
 use crate::types::infer::legacy_type_alias::{
-    TypeExpressionAssignment, non_alias_assignment, type_expression_assignment,
+    TypeExpressionAssignment, non_alias_assignment, quoted_union_definition,
+    type_expression_assignment,
 };
 use crate::types::infer::{
     CyclicTypeAliasError, InferenceFlags, LegacyTypeAliasInference, TypeExpressionFlags,
@@ -60,7 +61,7 @@ enum LegacyTypeAliasReference<'db> {
 impl<'db> TypeInferenceBuilder<'db, '_> {
     fn legacy_type_alias_reference(
         &mut self,
-        value_ty: Type<'db>,
+        value_ty: Option<Type<'db>>,
         assignment: Option<TypeExpressionAssignment<'db>>,
         reference: &ast::Expr,
     ) -> LegacyTypeAliasReference<'db> {
@@ -89,7 +90,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             // For example, `Number = 1 + 2` is invalid because of its right-hand side,
             // independently of the resulting `Literal[3]` value. Generic subscriptions with
             // invalid arguments, such as `list[1]`, can still recover as `list[Unknown]`.
-            return if self.reject_non_alias_reference(value_ty, Some(definition), reference) {
+            return if value_ty
+                .is_some_and(|ty| self.reject_non_alias_reference(ty, Some(definition), reference))
+            {
                 LegacyTypeAliasReference::Invalid
             } else {
                 LegacyTypeAliasReference::ValueFallback
@@ -286,6 +289,26 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
     }
 
+    /// Apply the default specialization when an alias is used without type arguments.
+    fn infer_bare_alias_reference(
+        &mut self,
+        value_ty: Option<Type<'db>>,
+        assignment: Option<TypeExpressionAssignment<'db>>,
+        annotation: &ast::Expr,
+    ) -> Option<Type<'db>> {
+        let db = self.db();
+        match self.legacy_type_alias_reference(value_ty, assignment, annotation) {
+            LegacyTypeAliasReference::Alias(alias, parameters) => {
+                let specialization =
+                    parameters.map(|params| params.default_specialization(db, None));
+                let ty = alias.apply_optional_specialization(db, specialization);
+                Some(self.check_type_variable_scope(annotation, ty))
+            }
+            LegacyTypeAliasReference::Invalid => Some(Type::unknown()),
+            LegacyTypeAliasReference::ValueFallback => None,
+        }
+    }
+
     pub(super) fn infer_name_or_attribute_type_expression(
         &mut self,
         ty: Type<'db>,
@@ -296,15 +319,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let env = self.program_environment();
         let assignment =
             definition.and_then(|definition| type_expression_assignment(db, definition));
-        match self.legacy_type_alias_reference(ty, assignment, annotation) {
-            LegacyTypeAliasReference::Alias(alias, parameters) => {
-                let specialization =
-                    parameters.map(|params| params.default_specialization(db, None));
-                let ty = alias.apply_optional_specialization(db, specialization);
-                return self.check_type_variable_scope(annotation, ty);
-            }
-            LegacyTypeAliasReference::Invalid => return Type::unknown(),
-            LegacyTypeAliasReference::ValueFallback => {}
+        if let Some(alias) = self.infer_bare_alias_reference(Some(ty), assignment, annotation) {
+            return alias;
         }
         if annotation.is_attribute_expr()
             && let Type::TypeVar(tvar) = ty
@@ -459,6 +475,16 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         match expression {
             ast::Expr::Name(name) => match name.ctx {
                 ast::ExprContext::Load => {
+                    if self.in_string_annotation()
+                        && let Some(definition) = quoted_union_definition(db, self.scope(), name)
+                        && let Some(ty) = self.infer_bare_alias_reference(
+                            None,
+                            type_expression_assignment(db, definition),
+                            expression,
+                        )
+                    {
+                        return ty;
+                    }
                     let (ty, definition) = self.infer_type_expression_reference(expression);
                     self.infer_name_or_attribute_type_expression(ty, definition, expression)
                 }
@@ -1505,7 +1531,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let assignment =
             definition.and_then(|definition| type_expression_assignment(db, definition));
         let alias_reference =
-            self.legacy_type_alias_reference(value_ty, assignment, &subscript.value);
+            self.legacy_type_alias_reference(Some(value_ty), assignment, &subscript.value);
         if let LegacyTypeAliasReference::Alias(alias, parameters) = alias_reference
             && (parameters.is_some() || !alias.is_dynamic())
         {
