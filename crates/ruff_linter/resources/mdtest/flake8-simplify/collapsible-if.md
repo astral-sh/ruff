@@ -3,6 +3,7 @@
 ```toml
 target-version = "py315"
 lint.select = ["SIM102"]
+lint.preview = false
 ```
 
 ## Nested conditions

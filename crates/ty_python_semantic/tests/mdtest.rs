@@ -37,6 +37,7 @@ fn lint_doc(fixture_path: &Utf8Path, content: String) -> datatest_stable::Result
         "./resources/lint_docs",
         ty_test::RunOptions {
             default_error_rule: Some(rule.name.as_str()),
+            ..ty_test::RunOptions::default()
         },
     )
 }

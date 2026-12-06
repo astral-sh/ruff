@@ -88,6 +88,18 @@ impl<'s> InlineFileAssertions<'s> {
         }
     }
 
+    /// Retain assertions matching the predicate, passing the line each assertion targets.
+    pub(crate) fn retain(
+        &mut self,
+        mut predicate: impl FnMut(OneIndexed, &UnparsedAssertion<'s>) -> bool,
+    ) {
+        self.by_line.retain_mut(|line| {
+            line.assertions
+                .retain(|assertion| predicate(line.line_number, assertion));
+            !line.assertions.is_empty()
+        });
+    }
+
     fn from_comment_ranges(
         source: &'s str,
         comment_ranges: impl Iterator<Item = TextRange>,
@@ -234,9 +246,9 @@ pub(crate) enum UnparsedAssertion<'a> {
     /// A `# revealed:` assertion.
     Revealed(&'a str),
     /// An `# error:` assertion.
-    Error(&'a str),
+    Error(&'a str, Option<&'a str>),
     /// A `# snapshot` assertion
-    Snapshot(&'a str),
+    Snapshot(&'a str, Option<&'a str>),
 }
 
 impl std::fmt::Display for UnparsedAssertion<'_> {
@@ -245,8 +257,8 @@ impl std::fmt::Display for UnparsedAssertion<'_> {
             Self::Revealed(expected_type) => {
                 write!(f, "revealed: {expected_type}")
             }
-            Self::Error(assertion) => write!(f, "error: {assertion}"),
-            Self::Snapshot(assertion) => write!(f, "snapshot: {assertion}"),
+            Self::Error(assertion, _) => write!(f, "error: {assertion}"),
+            Self::Snapshot(assertion, _) => write!(f, "snapshot: {assertion}"),
         }
     }
 }
@@ -270,10 +282,14 @@ impl<'a> UnparsedAssertion<'a> {
         let keyword = keyword.trim();
         let body = body.trim();
 
+        let (keyword, qualifier) = match keyword.strip_suffix(')').and_then(|s| s.split_once('(')) {
+            Some((keyword, qualifier)) => (keyword, Some(qualifier)),
+            None => (keyword, None),
+        };
         match keyword {
-            "revealed" => Some(Self::Revealed(body)),
-            "error" => Some(Self::Error(body)),
-            "snapshot" => Some(Self::Snapshot(body)),
+            "revealed" if qualifier.is_none() => Some(Self::Revealed(body)),
+            "error" => Some(Self::Error(body, qualifier)),
+            "snapshot" => Some(Self::Snapshot(body, qualifier)),
             _ => None,
         }
     }
@@ -291,7 +307,7 @@ impl<'a> UnparsedAssertion<'a> {
                     Ok(ParsedAssertion::Revealed(revealed))
                 }
             }
-            Self::Error(error) => {
+            Self::Error(error, _) => {
                 let parsed = match (error.is_empty(), options.default_error_rule) {
                     (true, Some(default_rule)) => Ok(ErrorAssertion {
                         rule: Some(default_rule),
@@ -309,7 +325,7 @@ impl<'a> UnparsedAssertion<'a> {
                     .map(ParsedAssertion::Error)
                     .map_err(PragmaParseError::ErrorAssertionParseError)
             }
-            Self::Snapshot(rule) => {
+            Self::Snapshot(rule, _) => {
                 if rule.is_empty() {
                     Ok(ParsedAssertion::Snapshot(None))
                 } else {
@@ -722,7 +738,7 @@ mod tests {
         assert_eq!(line1.line_number, OneIndexed::from_zero_indexed(2));
         assert_eq!(line2.line_number, OneIndexed::from_zero_indexed(3));
 
-        let [UnparsedAssertion::Error(error1)] = &line1.assertions[..] else {
+        let [UnparsedAssertion::Error(error1, None)] = &line1.assertions[..] else {
             panic!("expected one error assertion");
         };
 
@@ -730,7 +746,7 @@ mod tests {
 
         assert_eq!(error1.rule, Some("invalid-assignment"));
 
-        let [UnparsedAssertion::Error(error2)] = &line2.assertions[..] else {
+        let [UnparsedAssertion::Error(error2, None)] = &line2.assertions[..] else {
             panic!("expected one error assertion");
         };
 
@@ -758,7 +774,7 @@ mod tests {
         assert_eq!(line2.line_number, OneIndexed::from_zero_indexed(3));
 
         let [
-            UnparsedAssertion::Error(error1),
+            UnparsedAssertion::Error(error1, None),
             UnparsedAssertion::Revealed(expected_ty),
         ] = &line1.assertions[..]
         else {
@@ -770,7 +786,7 @@ mod tests {
         assert_eq!(error1.rule, Some("invalid-assignment"));
         assert_eq!(expected_ty.trim(), "str");
 
-        let [UnparsedAssertion::Error(error2)] = &line2.assertions[..] else {
+        let [UnparsedAssertion::Error(error2, None)] = &line2.assertions[..] else {
             panic!("expected one error assertion");
         };
 
