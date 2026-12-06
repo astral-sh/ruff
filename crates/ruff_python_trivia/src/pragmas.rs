@@ -12,31 +12,66 @@
 /// assert!(ruff_python_trivia::is_pragma_comment("# pyrefly: ignore[missing-attribute]"));
 /// ```
 pub fn is_pragma_comment(comment: &str) -> bool {
-    let Some(content) = comment.strip_prefix('#') else {
-        return false;
-    };
-    let trimmed = content.trim_start();
+    PragmaComment::from_comment(comment).is_some()
+}
 
-    // Case-insensitive match against `noqa` (which doesn't require a trailing colon).
-    if matches!(
-        trimmed.as_bytes(),
-        [b'n' | b'N', b'o' | b'O', b'q' | b'Q', b'a' | b'A', ..]
-    ) {
-        return true;
+/// A known pragma comment, like `# noqa: F401` or `# type: ignore`.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum PragmaComment {
+    Flake8,
+    Isort,
+    Noqa,
+    Nosec,
+    Pylint,
+    Pyrefly,
+    Pyright,
+    Ruff,
+    Ty,
+    Type,
+}
+
+impl PragmaComment {
+    /// Returns the pragma a comment starts with, or `None` if it isn't a known pragma comment.
+    ///
+    /// ```
+    /// use ruff_python_trivia::PragmaComment;
+    ///
+    /// assert_eq!(PragmaComment::from_comment("# NoQA: F401"), Some(PragmaComment::Noqa));
+    /// assert_eq!(PragmaComment::from_comment("# ruff: noqa"), Some(PragmaComment::Ruff));
+    /// assert_eq!(PragmaComment::from_comment("# nosec B602"), Some(PragmaComment::Nosec));
+    /// assert_eq!(PragmaComment::from_comment("# mypy: ignore"), None);
+    /// assert_eq!(PragmaComment::from_comment("noqa"), None);
+    /// ```
+    pub fn from_comment(comment: &str) -> Option<Self> {
+        let trimmed = comment.strip_prefix('#')?.trim_start();
+
+        // Case-insensitive match against `noqa` (which doesn't require a trailing colon).
+        if matches!(
+            trimmed.as_bytes(),
+            [b'n' | b'N', b'o' | b'O', b'q' | b'Q', b'a' | b'A', ..]
+        ) {
+            return Some(Self::Noqa);
+        }
+
+        // Match against pragmas that don't require a trailing colon.
+        if trimmed.starts_with("nosec") {
+            return Some(Self::Nosec);
+        }
+
+        // Case-sensitive match against a variety of pragmas that _do_ require a trailing colon.
+        let (name, _) = trimmed.split_once(':')?;
+        match name {
+            "flake8" => Some(Self::Flake8),
+            "isort" => Some(Self::Isort),
+            "pylint" => Some(Self::Pylint),
+            "pyrefly" => Some(Self::Pyrefly),
+            "pyright" => Some(Self::Pyright),
+            "ruff" => Some(Self::Ruff),
+            "ty" => Some(Self::Ty),
+            "type" => Some(Self::Type),
+            _ => None,
+        }
     }
-
-    // Case-insensitive match against pragmas that don't require a trailing colon.
-    if trimmed.starts_with("nosec") {
-        return true;
-    }
-
-    // Case-sensitive match against a variety of pragmas that _do_ require a trailing colon.
-    trimmed.split_once(':').is_some_and(|(maybe_pragma, _)| {
-        matches!(
-            maybe_pragma,
-            "isort" | "type" | "pyright" | "pyrefly" | "pylint" | "flake8" | "ruff" | "ty"
-        )
-    })
 }
 
 /// Returns the byte offset within `comment` where a trailing pragma comment starts,
