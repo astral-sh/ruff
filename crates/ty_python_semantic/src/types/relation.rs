@@ -2377,6 +2377,37 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         )
     }
 
+    /// Look up the target directly before setting up a recursive comparison.
+    /// Only a matching pair of generic aliases can need the recursion guard.
+    fn check_indexed_nominal_pair(
+        &self,
+        db: &'db dyn Db,
+        source: Type<'db>,
+        target: Type<'db>,
+    ) -> Option<ConstraintSet<'db, 'c>> {
+        let class = source.as_nominal_instance()?.ordinary_class(db)?;
+        let base = target.as_nominal_instance()?.ordinary_class(db)?;
+        let origin = base.class_literal(db);
+        if class.class_literal(db) == origin {
+            return None;
+        }
+        let candidates = class.ancestor_index(db)?.get(origin);
+        Some(match (candidates, base) {
+            (Some(ClassType::Generic(left)), ClassType::Generic(right)) => self
+                .with_recursion_guard(db, source, target, || {
+                    self.check_specialization_pair(
+                        db,
+                        left.specialization(db),
+                        right.specialization(db),
+                    )
+                    .or(db, self.constraints, || {
+                        self.check_explicit_paths(db, class, right)
+                    })
+                }),
+            _ => self.when(candidates == Some(base)),
+        })
+    }
+
     fn with_recursion_guard(
         &self,
         db: &'db dyn Db,
@@ -3793,6 +3824,11 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             // `bool` is a subtype of `int`, because `bool` subclasses `int`,
             // which means that all instances of `bool` are also instances of `int`
             (Type::NominalInstance(source_i), Type::NominalInstance(target_i)) => {
+                if !self.is_context_collection_enabled()
+                    && let Some(result) = self.check_indexed_nominal_pair(db, source, target)
+                {
+                    return Ok(result);
+                }
                 // As an optimization, skip the recursion guard when the target is
                 // non-generic and has no tuple specification. These comparisons only
                 // inspect MRO class identities; there are no type arguments or tuple

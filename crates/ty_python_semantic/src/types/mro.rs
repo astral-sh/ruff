@@ -738,29 +738,21 @@ impl<'db> ClassType<'db> {
         if self.class_literal(db) == target {
             return Either::Left(self.iter_mro(db));
         }
+        if let Some(index) = self.ancestor_index(db) {
+            return Either::Right(Either::Left(
+                index.get(target).map(ClassBase::Class).into_iter(),
+            ));
+        }
         let tail = match self {
             ClassType::NonGeneric(literal) => {
                 literal.iter_mro(db).full_mro_except_first_element().clone()
             }
-            ClassType::Generic(alias) => {
-                let specialization = alias.specialization(db);
-                // Only an unpacked TypeVarTuple needs a different specialization for its
-                // bases. Otherwise the alias itself already keys the required MRO.
-                let runtime = specialization.tuple_runtime_element_specialization(db);
-                let ancestors = if runtime == specialization {
-                    alias
-                        .try_mro_ancestors(db)
-                        .map(Box::as_ref)
-                        .map_err(Box::as_ref)
-                } else {
-                    alias.origin(db).try_mro_ancestors(db, Some(runtime))
-                };
-                ancestors
-                    .unwrap_or_else(StaticMroError::fallback_ancestors)
-                    .iter()
-            }
+            ClassType::Generic(alias) => alias
+                .try_runtime_mro_ancestors(db)
+                .unwrap_or_else(StaticMroError::fallback_ancestors)
+                .iter(),
         };
-        Either::Right(tail.copied())
+        Either::Right(Either::Right(tail.copied()))
     }
 }
 

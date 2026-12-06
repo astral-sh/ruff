@@ -1590,11 +1590,7 @@ fn is_inherited_method_violation<'db>(
             // invalid when the child also inherits `Base[int]`. Include implicit ancestors such
             // as `object` and explicit inheritance paths for specializations omitted from the MRO.
             parent
-                .iter_mro(db)
-                .skip(1)
-                .filter_map(ClassBase::into_class)
-                .chain(parent.iter_explicit_ancestors(db, env).skip(1))
-                .filter(|ancestor| ancestor.class_literal(db) == superclass.class_literal(db))
+                .ancestors_with_origin(db, env, superclass.class_literal(db))
                 .any(|ancestor| {
                     let Place::Defined(DefinedPlace {
                         ty: ancestor_type, ..
