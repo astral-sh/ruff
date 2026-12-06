@@ -10,7 +10,7 @@
 //! * Members can be visible outside the module, even when assigned inside a function.
 //! * Parameters can also have cross-file references through keyword argument labels.
 
-use crate::goto::{Definitions, GotoTarget};
+use crate::goto::{Definitions, GotoTarget, property_getter_definitions};
 use crate::{Db, ReferenceKind, ReferenceTarget};
 use rayon::prelude::*;
 use ruff_db::files::File;
@@ -24,10 +24,12 @@ use ruff_python_ast::{
 use ruff_python_trivia::NameMatcher;
 use ruff_text_size::Ranged;
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 use ty_project::parallel::{ParallelIteratorExt, minimum_parallel_job_len};
 use ty_python_core::ProgramFile;
 use ty_python_core::definition::{Definition, DefinitionKind, DefinitionState};
 use ty_python_core::scope::{FileScopeId, NodeWithScopeKind, ScopeKind};
+use ty_python_semantic::types::ide_support::function_definitions_rev;
 use ty_python_semantic::{
     Db as SemanticDb, FixtureExposure, FixtureNameSource, ImportAliasResolution,
     ResolvedDefinition, SemanticModel, fixture_bindings_for_parameter,
@@ -125,7 +127,7 @@ pub(crate) fn references(
     let search = LocalReferenceSearch {
         target_text: &target_text,
         matcher: NameMatcher::new(&target_text),
-        target_definitions,
+        target_definitions: target_definitions.iter().cloned().collect(),
         import_alias_resolution,
         fixture_resolution,
     };
@@ -270,6 +272,7 @@ fn references_for_keyword_arguments_in_file(
         references: &mut references,
         mode,
         fixture_match_cache: FxHashMap::default(),
+        overload_match_cache: FxHashMap::default(),
         ancestors: Vec::new(),
     });
 
@@ -324,6 +327,7 @@ fn references_for_file(
         references: &mut references,
         mode,
         fixture_match_cache: FxHashMap::default(),
+        overload_match_cache: FxHashMap::default(),
         ancestors: Vec::new(),
     };
 
@@ -412,7 +416,7 @@ impl<'db> FixtureReferenceTarget<'db> {
         let search = LocalReferenceSearch {
             target_text: &self.name,
             matcher: NameMatcher::new(&self.name),
-            target_definitions: Definitions::new(Vec::new()),
+            target_definitions: FxHashSet::default(),
             import_alias_resolution: ImportAliasResolution::PreserveAliases,
             fixture_resolution: Some(self.resolution),
         };
@@ -459,7 +463,7 @@ impl<'db> FixtureReferenceTarget<'db> {
 struct LocalReferenceSearch<'db> {
     target_text: &'db str,
     matcher: NameMatcher<'db>,
-    target_definitions: Definitions<'db>,
+    target_definitions: FxHashSet<ResolvedDefinition<'db>>,
     import_alias_resolution: ImportAliasResolution,
     fixture_resolution: Option<FixtureReferenceResolution<'db>>,
 }
@@ -597,6 +601,7 @@ struct LocalReferencesFinder<'a> {
     references: &'a mut Vec<ReferenceTarget>,
     mode: ReferencesMode,
     fixture_match_cache: FxHashMap<Definition<'a>, bool>,
+    overload_match_cache: FxHashMap<Definition<'a>, bool>,
     ancestors: Vec<AnyNodeRef<'a>>,
 }
 
@@ -692,6 +697,7 @@ impl<'a> SourceOrderVisitor<'a> for LocalReferencesFinder<'a> {
                         references: self.references,
                         mode: self.mode,
                         fixture_match_cache: FxHashMap::default(),
+                        overload_match_cache: FxHashMap::default(),
                         ancestors: Vec::new(),
                     };
                     sub_finder.visit_expr(sub_ast.expr());
@@ -800,11 +806,8 @@ impl<'a> LocalReferencesFinder<'a> {
         // Fall back to Python definitions if fixture matching did not identify this occurrence.
         // A search starting from an explicit fixture-name literal has no Python definitions.
         let ordinary_match = !fixture_match
-            && self.search.target_definitions.iter().next().is_some()
-            && goto_target
-                .definitions(self.model, self.search.import_alias_resolution)
-                .and_then(|definitions| definitions.goto_declaration(self.model, &goto_target))
-                .is_some_and(|definitions| self.search.target_definitions.intersects(&definitions));
+            && !self.search.target_definitions.is_empty()
+            && self.matches_declaration(&goto_target);
 
         if !fixture_match && !ordinary_match {
             return;
@@ -831,6 +834,53 @@ impl<'a> LocalReferencesFinder<'a> {
             kind.to_reference_kind(),
         );
         self.references.push(target);
+    }
+
+    /// A reference can expose only part of the target's definitions, or expose
+    /// them in a different order. Any shared definition is enough.
+    fn matches_declaration(&mut self, target: &GotoTarget<'_>) -> bool {
+        let targets = &self.search.target_definitions;
+        let aliases = self.search.import_alias_resolution;
+        if let GotoTarget::FunctionDef(function) = target {
+            let mut chain = function_definitions_rev(self.model, function);
+            if chain.next().is_some_and(|definition| {
+                targets.contains(&ResolvedDefinition::Definition(definition))
+            }) {
+                return true;
+            }
+
+            // Only cache preceding overloads. The first definition can also appear
+            // on its own when a decorator strips the overloads. Each predecessor
+            // always includes the same prefix, so we can reuse its match result.
+            let mut pending = SmallVec::<[_; 2]>::new();
+            let matched = chain
+                .find_map(|definition| {
+                    if let Some(&matched) = self.overload_match_cache.get(&definition) {
+                        return Some(matched);
+                    }
+                    pending.push(definition);
+                    targets
+                        .contains(&ResolvedDefinition::Definition(definition))
+                        .then_some(true)
+                })
+                .unwrap_or(false);
+            self.overload_match_cache
+                .extend(pending.into_iter().map(|definition| (definition, matched)));
+
+            // A getter is a co-definition of this accessor only.
+            return matched
+                || property_getter_definitions(function, self.model, aliases)
+                    .is_some_and(|getters| getters.iter().any(|getter| targets.contains(getter)));
+        }
+
+        target
+            .definitions(self.model, aliases)
+            .and_then(|definitions| definitions.goto_declaration(self.model, target))
+            .is_some_and(|definitions| {
+                definitions
+                    .iter()
+                    .any(|definition| targets.contains(definition))
+            })
     }
 
     fn definition_matches_fixture_target(
