@@ -2280,6 +2280,7 @@ fn benchmark_class_or_pattern_captures(criterion: &mut Criterion) {
 
 /// Each case can fail because the pattern fails or because the guard fails.
 /// The resulting intersections share many of the same classes and exclusions.
+/// Returning `x` forces ty to build their union after the final case.
 fn benchmark_guarded_class_match(criterion: &mut Criterion) {
     const NUM_CASES: usize = 9;
 
@@ -2287,7 +2288,7 @@ fn benchmark_guarded_class_match(criterion: &mut Criterion) {
     for i in 0..NUM_CASES {
         writeln!(code, "class C{i}: pass").unwrap();
     }
-    code.push_str("def dispatch(x: object) -> int:\n    match x:\n");
+    code.push_str("def dispatch(x: object):\n    match x:\n");
     for i in 0..NUM_CASES {
         writeln!(
             code,
@@ -2295,55 +2296,9 @@ fn benchmark_guarded_class_match(criterion: &mut Criterion) {
         )
         .unwrap();
     }
-    code.push_str("    return -1\n");
-
-    benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
-}
-
-/// The subclasses can overlap, so each outer test can double the number of
-/// alternatives. Reading `x` at the end forces ty to build the whole union.
-fn benchmark_nested_isinstance(criterion: &mut Criterion) {
-    const NUM_CLASSES: usize = 9;
-
-    let mut code = String::from("class Event: pass\nclass Ready: pass\n");
-    for i in 0..NUM_CLASSES {
-        writeln!(code, "class C{i}(Event): pass").unwrap();
-    }
-    code.push_str("def dispatch(x: Event):\n");
-    for i in 0..NUM_CLASSES {
-        writeln!(code, "    if isinstance(x, C{i}):").unwrap();
-        writeln!(code, "        if isinstance(x, Ready): return {i}").unwrap();
-    }
     code.push_str("    return x\n");
 
-    benchmark_micro_case(criterion, "ty_micro[nested_isinstance]", &code);
-}
-
-/// Each intersection uses a different pair of classes. This measures the
-/// overhead of looking for shared bounds when there are none.
-fn benchmark_distinct_intersection_bounds(criterion: &mut Criterion) {
-    const NUM_ARMS: usize = 64;
-
-    let classes = (0..NUM_ARMS)
-        .map(|i| format!("class A{i}: ...\nclass B{i}: ..."))
-        .join("\n");
-    let arms = (0..NUM_ARMS)
-        .map(|i| format!("Intersection[A{i}, Not[B{i}]]"))
-        .join(", ");
-    let code = format!(
-        "from typing import Union
-from ty_extensions import Intersection, Not
-
-{classes}
-
-Cases = Union[{arms}]
-
-def identity(x: Cases):
-    return x
-"
-    );
-
-    benchmark_micro_case(criterion, "ty_micro[distinct_intersection_bounds]", &code);
+    benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
 }
 
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/5187>.
@@ -3738,8 +3693,6 @@ criterion_group!(
     benchmark_large_union_narrowing,
     benchmark_class_or_pattern_captures,
     benchmark_guarded_class_match,
-    benchmark_nested_isinstance,
-    benchmark_distinct_intersection_bounds,
     benchmark_mapping_class_pattern_fallthrough,
     benchmark_positive_intersection_narrowing,
     benchmark_large_isinstance_narrowing,
