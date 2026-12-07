@@ -19,7 +19,7 @@ mod tests {
     use crate::settings::LinterSettings;
     use crate::settings::types::{CompiledPerFileIgnoreList, PerFileIgnore, PreviewMode};
     use crate::source_kind::SourceKind;
-    use crate::test::{test_contents, test_path, test_resource_path};
+    use crate::test::{test_contents, test_path, test_resource_path, test_snippet};
     use crate::{UnresolvedRuleSelector, assert_diagnostics, assert_diagnostics_diff, settings};
 
     #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008.py"))]
@@ -257,6 +257,32 @@ mod tests {
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
+    }
+
+    // mdtest can't cover these: its assertion comments take a line above the delimiter, so the
+    // flagged delimiter can never be on the first line.
+    #[test_case("# %%\n\n# %% A\n# coding: latin-1\n", &[true]; "second line after the deletion")]
+    #[test_case("# %%\n# %% A\n# %%\n# %% coding: latin-1\n", &[false, true]; "earlier fix in same pass")]
+    #[test_case("# %%\n# %% A\n# B\n# %%\n# %% coding: latin-1\n", &[false, false]; "kept line in between")]
+    fn empty_percent_format_cell_encoding_fix_safety(source: &str, expected_unsafe: &[bool]) {
+        let diagnostics = test_snippet(
+            source,
+            &LinterSettings {
+                preview: PreviewMode::Enabled,
+                ..LinterSettings::for_rule(Rule::EmptyPercentFormatCell)
+            },
+        );
+        let is_unsafe: Vec<bool> = diagnostics
+            .iter()
+            .map(|diagnostic| {
+                diagnostic
+                    .fix()
+                    .expect("every diagnostic has a fix")
+                    .applicability()
+                    == crate::Applicability::Unsafe
+            })
+            .collect();
+        assert_eq!(is_unsafe, expected_unsafe);
     }
 
     #[test]
