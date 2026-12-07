@@ -8,7 +8,7 @@
   },
   "scripts": {
     "check": "npm run dev:wasm && npm run check:ts",
-    "check:ts": "npm run lint && npm run tsc",
+    "check:ts": "npm run lint && npm run tsc && npm test --workspace shared",
     "dev:wasm": "npm run dev:wasm --workspaces",
     "dev:build": "npm run dev:wasm && npm exec --workspace ty-playground --workspace ruff-playground -- vite build",
     "fmt": "prettier --cache -w .",

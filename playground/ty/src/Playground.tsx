@@ -16,6 +16,7 @@ import {
   useTheme,
   downloadZip,
 } from "shared";
+import { configureToml } from "shared/tomlEditor";
 import { FileHandle, PositionEncoding, Workspace } from "ty_wasm";
 import {
   copyAsMarkdown,
@@ -633,6 +634,7 @@ async function startPlayground(): Promise<InitializedPlayground> {
     fileMatch: ["ty.json"],
     schema: tySchema,
   });
+  configureToml("ty.toml", tySchema);
 
   const restored = await restore();
 
