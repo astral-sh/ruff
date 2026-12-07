@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use itertools::{Either, Itertools};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::name::Name;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use crate::{
@@ -16,19 +16,22 @@ use crate::{
     types::{
         ApplySpecialization, ApplyTypeMappingVisitor, ClassLiteral, CycleDetector, DynamicType,
         GenericAlias, GenericContext, InstanceProjection, IntersectionType, KnownClass,
-        KnownInstanceType, MaterializationKind, Parameter, Parameters, RecursiveType, Signature,
-        Specialization, Type, TypeAliasType, TypeContext, TypeMapping, TypeVarVariance,
-        UnionBuilder, UnionType, any_over_type, any_over_type_including_alias_arguments,
-        binding_type,
-        cyclic::TypeIdentity,
+        KnownInstanceType, MaterializationKind, Parameter, Parameters, ProtocolInstanceType,
+        RecursiveType, Signature, Specialization, Type, TypeAliasType, TypeContext, TypeMapping,
+        TypeVarVariance, TypedDictType, UnionBuilder, UnionType, any_over_type,
+        any_over_type_including_alias_arguments, binding_type,
+        cyclic::{ActiveRecursionDetector, TypeIdentity},
         definition_expression_type,
+        function::FunctionType,
         generics::{enclosing_binding_contexts, walk_specialization_types},
+        protocol_class::{ProtocolClass, walk_protocol_instance_interface},
         tuple::Tuple,
         type_alias::walk_type_alias_arguments,
+        typed_dict::walk_typed_dict_fields,
         variance::VarianceInferable,
         visitor::{
-            self, NonAtomicType, TypeCollector, TypeKind, TypeVisitor, walk_non_atomic_type,
-            walk_type_with_recursion_guard,
+            self, NonAtomicType, RecursiveTypeGuard, TypeCollector, TypeKind, TypeVisitor,
+            walk_non_atomic_type, walk_type_with_recursion_guard,
         },
         walk_signature,
     },
@@ -117,13 +120,10 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
-        any_over_type(
-            db,
-            env,
-            self,
-            false,
-            |ty| matches!(ty, Type::TypeVar(tv) if !tv.typevar(db).is_self(db)),
-        )
+        find_free_typevar(db, env, self, |ty| {
+            matches!(ty, Type::TypeVar(tv) if !tv.typevar(db).is_self(db)).then_some(())
+        })
+        .is_some()
     }
 
     pub(crate) fn has_typevar_or_typevar_instance(
@@ -164,6 +164,409 @@ impl<'db> Type<'db> {
             self,
             Self::Dynamic(DynamicType::UnspecializedTypeVar | DynamicType::UnknownLambdaParameter)
         )
+    }
+}
+
+/// Returns the first non-`None` result of `query` over free type-variable occurrences in the type's
+/// value, including alias values and structural members. Type-variable bounds and defaults are
+/// metadata, not occurrences, and parameters bound by a nested callable's signature are not free
+/// in the enclosing type.
+///
+/// For an outer type variable `U`, `Erased[U]` has no free occurrence, while `Retained[U]` does:
+///
+/// ```python
+/// type Erased[T] = int
+/// type Retained[T] = list[T]
+/// ```
+///
+/// Recursive definitions can generate arbitrarily many specializations. Stop expanding them
+/// after a bounded number of revisits and keep looking for a free occurrence in other branches.
+fn find_free_typevar<'db, T: Copy>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+    query: impl Fn(Type<'db>) -> Option<T>,
+) -> Option<T> {
+    let visitor = FreeTypeVarVisitor {
+        env,
+        query: &query,
+        found: Cell::new(None),
+        bound_contexts: RefCell::default(),
+        protocols: RefCell::default(),
+        visited: RefCell::default(),
+        active_types: ActiveRecursionDetector::default(),
+        recursion: RecursiveTypeGuard::default(),
+        dependencies: RefCell::default(),
+    };
+    visitor.visit_type(db, ty);
+    visitor.found.get()
+}
+
+// An alias can have a different value when reached through another protocol's members.
+type ActiveType<'db> = (Type<'db>, Option<ProtocolClass<'db>>);
+
+/// Dependencies of a cached search. Check recursive paths and alias specializations before
+/// reuse, then reconsider occurrences hidden by outer binders.
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum SearchDependency<'db> {
+    // An exact back-edge relies on the ancestor inspecting its remaining children.
+    Type(ActiveType<'db>),
+    // An alias expanded under this specialization of its declaring class.
+    Owner(ScopeId<'db>, Option<Specialization<'db>>),
+    // A different specialization could not be expanded under the current recursion limit.
+    Definition(Definition<'db>, usize),
+    // A shallower path may have room to continue the search.
+    Depth,
+    // This occurrence is free in the subtree but bound by an enclosing signature.
+    Binder(Type<'db>),
+}
+
+struct FreeTypeVarSearch<'db> {
+    depth: usize,
+    // Preserve traversal order when replaying occurrences under different binders.
+    dependencies: FxIndexSet<SearchDependency<'db>>,
+}
+
+struct FreeTypeVarVisitor<'a, 'db, T> {
+    env: &'a ProgramEnvironment<'db>,
+    query: &'a dyn Fn(Type<'db>) -> Option<T>,
+    found: Cell<Option<T>>,
+    bound_contexts: RefCell<Vec<GenericContext<'db>>>,
+    protocols: RefCell<Vec<ProtocolClass<'db>>>,
+    visited: RefCell<FxHashMap<Type<'db>, FreeTypeVarSearch<'db>>>,
+    active_types: ActiveRecursionDetector<ActiveType<'db>>,
+    recursion: RecursiveTypeGuard<'db>,
+    dependencies: RefCell<FxIndexSet<SearchDependency<'db>>>,
+}
+
+impl<'db, T> FreeTypeVarVisitor<'_, 'db, T> {
+    fn visit_definition(
+        &self,
+        db: &'db dyn Db,
+        definition: Option<Definition<'db>>,
+        ty: Type<'db>,
+        visit: impl FnOnce(),
+    ) {
+        let Some(definition) = definition else {
+            return visit();
+        };
+        self.recursion.visit(
+            db,
+            self.env,
+            definition,
+            ty,
+            |remaining| {
+                self.dependencies
+                    .borrow_mut()
+                    .insert(SearchDependency::Definition(definition, remaining));
+            },
+            visit,
+        );
+        // Once we leave the outermost occurrence, this cutoff is internal to the search.
+        // Another visit to the whole definition would encounter the same limit.
+        if self.recursion.remaining(definition).is_none() {
+            self.dependencies.borrow_mut().retain(|dependency| {
+                !matches!(dependency, SearchDependency::Definition(blocked, _) if *blocked == definition)
+            });
+        }
+    }
+
+    fn alias_owner(&self, db: &'db dyn Db, scope: ScopeId<'db>) -> Option<Specialization<'db>> {
+        self.protocols
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|protocol| Self::member_specialization(db, *protocol, scope))
+    }
+
+    fn member_specialization(
+        db: &'db dyn Db,
+        protocol: ProtocolClass<'db>,
+        scope: ScopeId<'db>,
+    ) -> Option<Specialization<'db>> {
+        protocol.iter_mro(db).find_map(|base| {
+            let alias = base.into_class()?.into_generic_alias()?;
+            (alias.origin(db).body_scope(db) == scope).then(|| alias.specialization(db))
+        })
+    }
+
+    fn with_protocol(
+        &self,
+        db: &'db dyn Db,
+        class: Option<ProtocolClass<'db>>,
+        visit: impl FnOnce(),
+    ) {
+        let Some(class) = class else {
+            return visit();
+        };
+
+        let parent = self.dependencies.take();
+        self.protocols.borrow_mut().push(class);
+        visit();
+        self.protocols.borrow_mut().pop();
+
+        // This protocol fixes its own and its bases' specializations. Only aliases
+        // owned by other classes can depend on the enclosing search.
+        let dependencies = self.dependencies.replace(parent);
+        self.dependencies
+            .borrow_mut()
+            .extend(
+                dependencies
+                    .into_iter()
+                    .filter(|dependency| match dependency {
+                        SearchDependency::Owner(scope, _) => {
+                            Self::member_specialization(db, class, *scope).is_none()
+                        }
+                        _ => true,
+                    }),
+            );
+    }
+
+    fn binds(db: &'db dyn Db, context: GenericContext<'db>, ty: Type<'db>) -> bool {
+        match ty {
+            Type::TypeVar(typevar) => context.contains(db, typevar.identity(db)),
+            Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) => {
+                context.binds_typevar(db, typevar).is_some()
+            }
+            _ => false,
+        }
+    }
+
+    fn visit_occurrence(&self, db: &'db dyn Db, ty: Type<'db>) {
+        if self
+            .bound_contexts
+            .borrow()
+            .iter()
+            .rev()
+            .any(|context| Self::binds(db, *context, ty))
+        {
+            self.dependencies
+                .borrow_mut()
+                .insert(SearchDependency::Binder(ty));
+        } else {
+            self.found.set((self.query)(ty));
+        }
+    }
+
+    /// Visit a type or signature with its local type parameters bound.
+    fn with_bound_context(
+        &self,
+        db: &'db dyn Db,
+        context: Option<GenericContext<'db>>,
+        visit: impl FnOnce(),
+    ) {
+        let Some(context) = context else {
+            return visit();
+        };
+        let parent = self.dependencies.take();
+        self.bound_contexts.borrow_mut().push(context);
+        visit();
+        self.bound_contexts.borrow_mut().pop();
+
+        // Occurrences bound here can never become free by changing the enclosing context.
+        let dependencies = self.dependencies.replace(parent);
+        self.dependencies.borrow_mut().extend(dependencies.into_iter().filter(|dependency| {
+            !matches!(dependency, SearchDependency::Binder(ty) if Self::binds(db, context, *ty))
+        }));
+    }
+}
+
+impl<'db, T: Copy> TypeVisitor<'db> for FreeTypeVarVisitor<'_, 'db, T> {
+    fn program_environment(&self) -> &ProgramEnvironment<'db> {
+        self.env
+    }
+
+    fn should_visit_lazy_type_attributes(&self) -> bool {
+        false
+    }
+
+    fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+        if self.found.get().is_some() {
+            return;
+        }
+        if matches!(
+            ty,
+            Type::TypeVar(_) | Type::KnownInstance(KnownInstanceType::TypeVar(_))
+        ) {
+            return self.visit_occurrence(db, ty);
+        }
+        if let TypeKind::NonAtomic(ty_kind) = TypeKind::from(ty) {
+            // A shared type can occur under exponentially many different combinations of
+            // enclosing signatures. Only the variables hidden by those signatures need to be
+            // reconsidered. An unbound occurrence has already been tested by the same query.
+            let depth = self.recursion.depth();
+            if let Some(search) = self.visited.borrow().get(&ty)
+                && search
+                    .dependencies
+                    .iter()
+                    .all(|dependency| match dependency {
+                        SearchDependency::Type(ty) => self.active_types.contains(ty),
+                        SearchDependency::Definition(definition, remaining) => self
+                            .recursion
+                            .remaining(*definition)
+                            .is_some_and(|current| current <= *remaining),
+                        SearchDependency::Depth => depth >= search.depth,
+                        SearchDependency::Owner(scope, owner) => {
+                            self.alias_owner(db, *scope) == *owner
+                        }
+                        SearchDependency::Binder(_) => true,
+                    })
+            {
+                for &dependency in &search.dependencies {
+                    if let SearchDependency::Binder(variable) = dependency {
+                        self.visit_occurrence(db, variable);
+                        if self.found.get().is_some() {
+                            return;
+                        }
+                    } else {
+                        self.dependencies.borrow_mut().insert(dependency);
+                    }
+                }
+                return;
+            }
+
+            let active = (ty, self.protocols.borrow().last().copied());
+            self.active_types.visit(
+                &active,
+                || {
+                    self.dependencies
+                        .borrow_mut()
+                        .insert(SearchDependency::Type(active));
+                },
+                || {
+                    let parent = self.dependencies.take();
+                    if !self
+                        .recursion
+                        .within_depth_limit(|| walk_non_atomic_type(db, ty_kind, self))
+                    {
+                        self.dependencies
+                            .borrow_mut()
+                            .insert(SearchDependency::Depth);
+                    }
+                    let mut dependencies = self.dependencies.replace(parent);
+                    dependencies.shift_remove(&SearchDependency::Type(active));
+                    self.dependencies.borrow_mut().extend(&dependencies);
+                    self.visited.borrow_mut().insert(
+                        ty,
+                        FreeTypeVarSearch {
+                            depth,
+                            dependencies,
+                        },
+                    );
+                },
+            );
+        }
+    }
+
+    fn visit_signature(&self, db: &'db dyn Db, signature: &Signature<'db>) {
+        self.with_bound_context(db, signature.generic_context, || {
+            // An unbound method accepts its receiver as an argument. For `Box[T].get`, the
+            // signature binds `Self`, but the receiver must still satisfy its bound `Box[T]`.
+            // A standalone `Self` annotation has no such argument requirement.
+            if let Some(receiver) = signature.receiver_self_typevar(db)
+                && signature
+                    .generic_context
+                    .is_some_and(|context| context.contains(db, receiver.identity(db)))
+                && let Some(bound) = receiver.typevar(db).upper_bound(db, self.env)
+            {
+                self.visit_type(db, bound);
+            }
+            walk_signature(db, signature, self);
+        });
+    }
+
+    fn visit_type_in_generic_context(
+        &self,
+        db: &'db dyn Db,
+        ty: Type<'db>,
+        context: Option<GenericContext<'db>>,
+    ) {
+        self.with_bound_context(db, context, || self.visit_type(db, ty));
+    }
+
+    fn visit_type_var_type(&self, _db: &'db dyn Db, _typevar: TypeVarInstance<'db>) {}
+
+    fn visit_function_type(&self, db: &'db dyn Db, function: FunctionType<'db>) {
+        self.visit_definition(
+            db,
+            Some(function.definition(db)),
+            Type::FunctionLiteral(function),
+            || {
+                for signature in &function.signature(db).overloads {
+                    self.visit_signature(db, signature);
+                }
+            },
+        );
+    }
+
+    fn visit_type_alias_object(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+        // A runtime alias object exposes its stored arguments, even when its value
+        // discards them. Captures in its lazy annotation are not part of the object type.
+        walk_type_alias_arguments(db, alias, self);
+    }
+
+    fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+        self.visit_definition(
+            db,
+            Some(alias.definition(db)),
+            Type::TypeAlias(alias),
+            || {
+                // Member specialization substitutes an alias's arguments. Its lazy body
+                // can also capture the declaring class's parameters directly.
+                let mut value = alias.value_type(db);
+                if let Some(scope) = alias.declaring_class_scope(db) {
+                    let owner = self.alias_owner(db, scope);
+                    self.dependencies
+                        .borrow_mut()
+                        .insert(SearchDependency::Owner(scope, owner));
+                    value = value.apply_optional_owner_specialization_to_member(db, owner);
+                }
+                self.visit_type(db, value);
+            },
+        );
+    }
+
+    fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
+        self.visit_definition(
+            db,
+            Some(recursive.definition(db)),
+            Type::Recursive(recursive),
+            || {
+                self.visit_type(db, recursive.unfold(db, self.env).into_type());
+            },
+        );
+    }
+
+    fn visit_protocol_instance_type(&self, db: &'db dyn Db, protocol: ProtocolInstanceType<'db>) {
+        let origin = protocol.class_origin(db);
+        if let Some(arguments) = origin.and_then(|class| class.specialization(db)) {
+            walk_specialization_types(db, arguments, self);
+        }
+        let definition = origin.and_then(|class| class.definition(db));
+        self.visit_definition(db, definition, Type::ProtocolInstance(protocol), || {
+            self.with_protocol(db, origin, || {
+                walk_protocol_instance_interface(
+                    db,
+                    protocol.interface(db),
+                    Type::ProtocolInstance(protocol),
+                    self,
+                );
+            });
+        });
+    }
+
+    fn visit_typed_dict_type(&self, db: &'db dyn Db, typed_dict: TypedDictType<'db>) {
+        if let Some(class) = typed_dict.defining_class() {
+            self.visit_type(db, class.into());
+        }
+        self.visit_definition(
+            db,
+            typed_dict.definition(db),
+            Type::TypedDict(typed_dict),
+            || {
+                walk_typed_dict_fields(db, typed_dict, self);
+            },
+        );
     }
 }
 
@@ -2646,9 +3049,120 @@ impl<'db> super::cyclic::HasIdentity<'db> for TypeVarInstance<'db> {
 mod tests {
     use super::*;
 
+    use ruff_db::files::system_path_to_file;
+    use ruff_db::system::DbWithWritableSystem as _;
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
+    use ty_python_core::ProgramFile;
 
     use crate::db::tests::setup_db;
+    use crate::place::global_symbol;
+    use crate::types::CallableType;
+
+    #[test]
+    fn free_typevar_search_reuses_a_shallower_search() -> anyhow::Result<()> {
+        let mut db = setup_db();
+        db.write_dedented(
+            "/src/a.py",
+            r#"
+                type Growing[T] = list[Growing[list[T]]]
+                type Leaf[T] = tuple[Growing[int], T]
+                type Left[T, U] = tuple[Left[T, list[U]], Leaf[T]]
+                type Right[T, U] = tuple[Right[T, list[U]], Leaf[T]]
+                type Shared[T] = tuple[Leaf[T], Left[T, int], Right[T, int]]
+            "#,
+        )?;
+        let env = db.program_environment();
+        let file = system_path_to_file(&db, "/src/a.py")?;
+        let module = ProgramFile::new(&db, file, env.program(&db));
+        let Type::KnownInstance(KnownInstanceType::TypeAliasType(alias)) =
+            global_symbol(&db, module, "Shared").place.expect_type()
+        else {
+            anyhow::bail!("expected a type alias");
+        };
+
+        // Search Leaf on the shortest path first. Neither recursive branch can go further
+        // into Growing, so both can reuse that search even though it reached the depth limit.
+        let visits = Cell::new(0);
+        find_free_typevar(&db, &env, alias.raw_value_type(&db), |_| {
+            visits.set(visits.get() + 1);
+            None::<()>
+        });
+        assert_eq!(visits.get(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn free_typevar_search_retries_on_a_shallower_path() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let t = BoundTypeVarInstance::synthetic(
+            &db,
+            &env,
+            Name::new_static("T"),
+            TypeVarVariance::Invariant,
+        );
+
+        // The first path reaches the shared tuple but runs out of depth before finding T.
+        // Reusing that incomplete result on the shorter path would hide T.
+        let nest = |ty| (0..40).fold(ty, |inner, _| Type::heterogeneous_tuple(&db, &env, [inner]));
+        let shared = nest(Type::TypeVar(t));
+        let ty = Type::heterogeneous_tuple(&db, &env, [nest(shared), shared]);
+        assert!(ty.has_non_self_typevar(&db, &env));
+    }
+
+    #[test]
+    fn free_typevar_search_distinguishes_callable_binders() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let t = BoundTypeVarInstance::synthetic(
+            &db,
+            &env,
+            Name::new_static("T"),
+            TypeVarVariance::Invariant,
+        );
+        let u = BoundTypeVarInstance::synthetic(
+            &db,
+            &env,
+            Name::new_static("U"),
+            TypeVarVariance::Invariant,
+        );
+        let v = BoundTypeVarInstance::synthetic(
+            &db,
+            &env,
+            Name::new_static("V"),
+            TypeVarVariance::Invariant,
+        );
+        let shared = Type::heterogeneous_tuple(&db, &env, [Type::TypeVar(t)]);
+        let callable = |bound_typevar| {
+            Type::Callable(CallableType::single(
+                &db,
+                Signature::new_generic(
+                    Some(GenericContext::from_typevar_instances(
+                        &db,
+                        &env,
+                        [bound_typevar],
+                    )),
+                    Parameters::empty(),
+                    shared,
+                ),
+            ))
+        };
+
+        // The shared return type is valid under the first signature's binder, but T is free
+        // under the second signature's binder.
+        let ty = Type::heterogeneous_tuple(&db, &env, [callable(t), callable(u)]);
+        assert!(ty.has_non_self_typevar(&db, &env));
+
+        // Neither U nor V binds T. Revisiting the shared return type for every combination
+        // of unrelated enclosing signatures would take exponential time in a nested example.
+        let ty = Type::heterogeneous_tuple(&db, &env, [callable(u), callable(v)]);
+        let visits = Cell::new(0);
+        find_free_typevar(&db, &env, ty, |_| {
+            visits.set(visits.get() + 1);
+            None::<()>
+        });
+        assert_eq!(visits.get(), 1);
+    }
 
     fn bound_typevar<'db>(
         db: &'db dyn Db,
