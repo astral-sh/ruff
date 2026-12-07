@@ -185,6 +185,127 @@ data = [1, 2, 3]
 print(data)
 ```
 
+## Fix safety
+
+### Suppression comments
+
+Removing a delimiter also removes a suppression comment after it, which can change the reported
+diagnostics, so the fix is unsafe.
+
+```py
+# %% Load
+data = [1, 2, 3]
+
+# snapshot: empty-percent-format-cell
+# %% # ruff: noqa: F401
+
+# %% Setup
+print(data)
+```
+
+```snapshot
+error[empty-percent-format-cell]: Cell delimiter starts an empty cell
+ --> src/mdtest_snippet.py:5:1
+  |
+5 | # %% # ruff: noqa: F401
+  | ^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove empty cell
+  |
+4 | # snapshot: empty-percent-format-cell
+  - # %% # ruff: noqa: F401
+  -
+5 | # %% Setup
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+`# flake8: noqa` is a suppression comment too.
+
+```py
+# error: [empty-percent-format-cell]
+# %% # flake8: noqa: F401
+
+# %% Plot
+print(data)
+```
+
+### Encoding declarations
+
+Python reads an encoding declaration from the first two lines of a file (PEP 263). Removing the
+first cell moves the `Encoding: categorical variables` title, which matches the declaration
+pattern, into the second line, so the fix is unsafe.
+
+```py
+# snapshot: empty-percent-format-cell
+# %%
+
+# %% Encoding: categorical variables
+print(1)
+```
+
+```snapshot
+error[empty-percent-format-cell]: Cell delimiter starts an empty cell
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | # %%
+  | ^^^^
+help: Remove empty cell
+  |
+1 | # snapshot: empty-percent-format-cell
+  - # %%
+  -
+2 | # %% Encoding: categorical variables
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+### Encoding declarations below the second line
+
+The fix is safe when the title stays below the second line.
+
+```py
+data = [1, 2, 3]
+
+# snapshot: empty-percent-format-cell
+# %%
+
+# %% Encoding: categorical variables
+print(data)
+```
+
+```snapshot
+error[empty-percent-format-cell]: Cell delimiter starts an empty cell
+ --> src/mdtest_snippet.py:4:1
+  |
+4 | # %%
+  | ^^^^
+help: Remove empty cell
+  |
+3 | # snapshot: empty-percent-format-cell
+  - # %%
+  -
+4 | # %% Encoding: categorical variables
+  |
+```
+
+## Known problems
+
+Other languages use `%%` in comments, like the comment lines of a Mermaid diagram. The rule can't
+tell these comments apart from cell delimiters.
+
+```py
+# %% Load data
+data = [1, 2, 3]
+
+# Mermaid diagram of the data flow:
+# flowchart LR
+#     A --> B
+# error: [empty-percent-format-cell]
+# %%
+# %% Error handling
+#     B --> C
+```
+
 ## Comments that aren't delimiters
 
 A comment after a line continuation belongs to the continued line. Indented comments and comments

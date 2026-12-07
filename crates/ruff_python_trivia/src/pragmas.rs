@@ -1,20 +1,3 @@
-/// Returns `true` if a comment appears to be a pragma comment.
-///
-/// ```
-/// assert!(ruff_python_trivia::is_pragma_comment("# type: ignore"));
-/// assert!(ruff_python_trivia::is_pragma_comment("# noqa: F401"));
-/// assert!(ruff_python_trivia::is_pragma_comment("# noqa"));
-/// assert!(ruff_python_trivia::is_pragma_comment("# NoQA"));
-/// assert!(ruff_python_trivia::is_pragma_comment("# nosec"));
-/// assert!(ruff_python_trivia::is_pragma_comment("# nosec B602, B607"));
-/// assert!(ruff_python_trivia::is_pragma_comment("# isort: off"));
-/// assert!(ruff_python_trivia::is_pragma_comment("# isort: skip"));
-/// assert!(ruff_python_trivia::is_pragma_comment("# pyrefly: ignore[missing-attribute]"));
-/// ```
-pub fn is_pragma_comment(comment: &str) -> bool {
-    PragmaComment::from_comment(comment).is_some()
-}
-
 /// A known pragma comment, like `# noqa: F401` or `# type: ignore`.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum PragmaComment {
@@ -38,7 +21,13 @@ impl PragmaComment {
     ///
     /// assert_eq!(PragmaComment::from_comment("# NoQA: F401"), Some(PragmaComment::Noqa));
     /// assert_eq!(PragmaComment::from_comment("# ruff: noqa"), Some(PragmaComment::Ruff));
-    /// assert_eq!(PragmaComment::from_comment("# nosec B602"), Some(PragmaComment::Nosec));
+    /// assert_eq!(PragmaComment::from_comment("# nosec B602, B607"), Some(PragmaComment::Nosec));
+    /// assert_eq!(PragmaComment::from_comment("# type: ignore"), Some(PragmaComment::Type));
+    /// assert_eq!(PragmaComment::from_comment("# isort: skip"), Some(PragmaComment::Isort));
+    /// assert_eq!(
+    ///     PragmaComment::from_comment("# pyrefly: ignore[missing-attribute]"),
+    ///     Some(PragmaComment::Pyrefly)
+    /// );
     /// assert_eq!(PragmaComment::from_comment("# mypy: ignore"), None);
     /// assert_eq!(PragmaComment::from_comment("noqa"), None);
     /// ```
@@ -89,12 +78,7 @@ impl PragmaComment {
 /// assert_eq!(ruff_python_trivia::find_trailing_pragma_offset("# just a comment"), None);
 /// ```
 pub fn find_trailing_pragma_offset(comment: &str) -> Option<usize> {
-    comment.match_indices('#').find_map(|(offset, _)| {
-        let sub_comment = &comment[offset..];
-        if is_pragma_comment(sub_comment) {
-            Some(offset)
-        } else {
-            None
-        }
-    })
+    comment
+        .match_indices('#')
+        .find_map(|(offset, _)| PragmaComment::from_comment(&comment[offset..]).map(|_| offset))
 }

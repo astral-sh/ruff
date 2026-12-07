@@ -356,6 +356,32 @@ mod tests {
         assert_diagnostics!("PY313_RUF036_runtime_evaluated", diagnostics);
     }
 
+    // mdtest can't cover these: its assertion comments take a line above the delimiter, so the
+    // flagged delimiter can never be on the first line.
+    #[test_case("# %%\n\n# %% A\n# coding: latin-1\n", &[true]; "second line after the deletion")]
+    #[test_case("# %%\n# %% A\n# %%\n# %% coding: latin-1\n", &[false, true]; "earlier fix in same pass")]
+    #[test_case("# %%\n# %% A\n# B\n# %%\n# %% coding: latin-1\n", &[false, false]; "kept line in between")]
+    fn empty_percent_format_cell_encoding_fix_safety(source: &str, expected_unsafe: &[bool]) {
+        let diagnostics = test_snippet(
+            source,
+            &LinterSettings {
+                preview: PreviewMode::Enabled,
+                ..LinterSettings::for_rule(Rule::EmptyPercentFormatCell)
+            },
+        );
+        let is_unsafe: Vec<bool> = diagnostics
+            .iter()
+            .map(|diagnostic| {
+                diagnostic
+                    .fix()
+                    .expect("every diagnostic has a fix")
+                    .applicability()
+                    == crate::Applicability::Unsafe
+            })
+            .collect();
+        assert_eq!(is_unsafe, expected_unsafe);
+    }
+
     #[test]
     fn quadratic_list_summation_py315() -> Result<()> {
         let diagnostics = test_path(
