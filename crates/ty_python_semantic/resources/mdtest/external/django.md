@@ -634,6 +634,45 @@ def _(book1: Book1, book2: Book2):
     reveal_type(book2.title)  # revealed: str
 ```
 
+## Model forms
+
+A model form is configured through a nested `Meta` class. Like a model's `Meta`, it does not have to
+inherit from the `Meta` of a base form.
+
+```py
+from django import forms
+from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.models import User
+from django.db import models
+
+class Book(models.Model):
+    title = models.CharField(max_length=200)
+
+class BookForm(forms.ModelForm[Book]):
+    class Meta:
+        model = Book
+        fields = ["title"]
+
+class ChildForm(BookForm):
+    class Meta:  # ok
+        model = Book
+        fields = ["title"]
+
+class SignUpForm(UserCreationForm[User]):
+    class Meta:  # ok
+        fields = ["username"]
+```
+
+The `Meta` class of other forms has no special meaning.
+
+```py
+class PlainForm(forms.Form):
+    class Meta: ...
+
+class ChildPlainForm(PlainForm):
+    class Meta: ...  # error: [incompatible-attribute-override]
+```
+
 ## Completions for generated members
 
 Completions on a model and its instances include the attributes and methods Django generates,

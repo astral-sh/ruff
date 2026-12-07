@@ -117,6 +117,9 @@ pub enum KnownClass {
     /// `django.db.models.fields.related.ForeignKey`
     DjangoForeignKey,
 
+    /// `django.forms.models.ModelForm`
+    DjangoModelForm,
+
     /// `enum.auto`
     Auto,
     /// `enum.Enum`
@@ -431,6 +434,7 @@ impl KnownClass {
             | Self::DjangoField
             | Self::DjangoDateField
             | Self::DjangoForeignKey
+            | Self::DjangoModelForm
             | Self::FactoryMetaClass
             | Self::PydanticBaseModel
             | Self::PydanticBaseSettings
@@ -574,6 +578,7 @@ impl KnownClass {
             | Self::DjangoField
             | Self::DjangoDateField
             | Self::DjangoForeignKey
+            | Self::DjangoModelForm
             | Self::FactoryMetaClass
             | Self::PydanticBaseModel
             | Self::PydanticBaseSettings
@@ -661,6 +666,7 @@ impl KnownClass {
             Self::DjangoField => Properties::empty(),
             Self::DjangoForeignKey => Properties::empty(),
             Self::DjangoModel => Properties::empty(),
+            Self::DjangoModelForm => Properties::empty(),
             Self::Enum => Properties::empty(),
             Self::EnumProperty => Properties::empty(),
             Self::EnumType => Properties::empty(),
@@ -900,6 +906,7 @@ impl KnownClass {
             Self::DjangoField => "Field",
             Self::DjangoDateField => "DateField",
             Self::DjangoForeignKey => "ForeignKey",
+            Self::DjangoModelForm => "ModelForm",
             Self::FactoryMetaClass => "FactoryMetaClass",
             Self::PydanticBaseModel => "BaseModel",
             Self::PydanticBaseSettings => "BaseSettings",
@@ -1342,6 +1349,7 @@ impl KnownClass {
             Self::DjangoModel => KnownModule::DjangoDbModelsBase,
             Self::DjangoField | Self::DjangoDateField => KnownModule::DjangoDbModelsFields,
             Self::DjangoForeignKey => KnownModule::DjangoDbModelsFieldsRelated,
+            Self::DjangoModelForm => KnownModule::DjangoFormsModels,
             Self::FactoryMetaClass => KnownModule::FactoryBase,
             Self::PydanticBaseModel => KnownModule::PydanticMain,
             Self::PydanticBaseSettings | Self::PydanticSettingsConfigDict => {
@@ -1475,6 +1483,7 @@ impl KnownClass {
             "_TypedDict" => &[Self::ExtensionTypedDictFallback],
             "TestCase" => &[Self::UnittestTestCase],
             "Model" => &[Self::DjangoModel],
+            "ModelForm" => &[Self::DjangoModelForm],
             "BaseModel" => &[Self::PydanticBaseModel],
             "BaseSettings" => &[Self::PydanticBaseSettings],
             "ConfigDict" => &[Self::PydanticConfigDict],
@@ -1590,6 +1599,7 @@ impl KnownClass {
             | Self::DjangoField
             | Self::DjangoDateField
             | Self::DjangoForeignKey
+            | Self::DjangoModelForm
             | Self::FactoryMetaClass
             | Self::PydanticBaseModel
             | Self::PydanticBaseSettings

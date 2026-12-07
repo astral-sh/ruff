@@ -27,6 +27,18 @@ pub(in crate::types) fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral
         .any(|base| base.is_known(db, KnownClass::DjangoModel))
 }
 
+/// Returns whether `class` is a subclass of Django's `ModelForm`.
+pub(in crate::types) fn is_model_form<'db>(
+    db: &'db dyn Db,
+    class: StaticClassLiteral<'db>,
+) -> bool {
+    class
+        .iter_mro(db, None)
+        .skip(1)
+        .filter_map(ClassBase::into_class)
+        .any(|base| base.is_known(db, KnownClass::DjangoModelForm))
+}
+
 /// The type of a Django model field, and metadata extracted from the field construction.
 ///
 /// For example, `isbn` is a `CharField` with `metadata.primary_key` set to `true`.
