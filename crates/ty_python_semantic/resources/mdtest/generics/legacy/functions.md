@@ -6997,6 +6997,40 @@ def check(default: str):
     reveal_type(wrapped)
 ```
 
+Even though `log` accepts any object, `nonnegative` requires an integer. Choosing `int` for both `T`
+and `R` satisfies that bound and accommodates the default.
+
+```py
+IntT = TypeVar("IntT", bound=int)
+
+def log(x: object) -> None: ...
+def nonnegative(x: IntT) -> IntT:
+    if x < 0:
+        raise ValueError
+    return x
+
+# TODO(#29027): Accept this call and infer (int, /) -> int.
+checked = decorate(log, nonnegative, 0)  # error: [invalid-argument-type]
+# revealed: (object, /) -> object
+reveal_type(checked)
+checked(1)
+```
+
+Similarly, the wrapper around `twice` should only accept integers and strings.
+
+```py
+V = TypeVar("V", int, str)
+
+def twice(x: V) -> V:
+    return x + x
+
+doubled = decorate(log, twice, 0)
+# revealed: (object, /) -> object
+reveal_type(doubled)
+# TODO(#29027): Reject this call. Neither choice for V allows None.
+doubled(None)
+```
+
 The return type can also restrict the input. Passing `identity` below requires `T ≤ N`. Neither
 choice of `N` allows the wrapper to accept a string.
 
