@@ -545,6 +545,26 @@ fn benchmark_many_enum_members(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[many_enum_members]", &code);
 }
 
+/// Each early return excludes the next declared member from the remaining cases.
+fn benchmark_str_enum_member_guards(criterion: &mut Criterion) {
+    const NUM_MEMBERS: usize = 400;
+
+    let mut code = String::from("from enum import StrEnum\n\nclass Code(StrEnum):\n");
+    for index in 0..NUM_MEMBERS {
+        writeln!(code, "    M{index} = 'm{index}'").unwrap();
+    }
+    code.push_str("\ndef dispatch(code: Code) -> int:\n");
+    for index in 0..NUM_MEMBERS {
+        writeln!(
+            code,
+            "    if code == Code.M{index}:\n        return {index}"
+        )
+        .unwrap();
+    }
+
+    benchmark_micro_case(criterion, "ty_micro[str_enum_member_guards]", &code);
+}
+
 /// Regression benchmark for membership narrowing over a large enum.
 ///
 /// The right-hand-side union should be evaluated one listed member at a time. Evaluating it as a
@@ -3696,6 +3716,7 @@ criterion_group!(
     benchmark_gradual_vararg_call,
     benchmark_large_enum_membership,
     benchmark_many_enum_members,
+    benchmark_str_enum_member_guards,
     benchmark_narrowed_str_enum_comparison,
     benchmark_optional_str_enum_comparison,
     benchmark_str_enum_exclusions,
