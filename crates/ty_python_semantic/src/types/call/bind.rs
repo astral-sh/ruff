@@ -5734,7 +5734,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
             if keywords.is_complete() {
                 self.argument_matches[argument_index].matched = matched;
             }
-            self.match_typed_dict_openness(argument_index, openness);
+            self.match_typed_dict_openness(argument_index, openness, keywords.excluded_names());
         } else {
             for (parameter_index, parameter) in self.parameters.iter().enumerate() {
                 if self.parameter_info[parameter_index].contains(ParameterInfo::MATCHED)
@@ -5750,11 +5750,11 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
                     continue;
                 }
 
-                let parameter_name = self.parameters[parameter_index]
-                    .keyword_name()
-                    .map(Name::as_str);
-
-                let value_type = keywords.value_type(db, env, parameter_name);
+                let name = parameter.keyword_name();
+                if name.is_some_and(|name| keywords.excluded_names().contains(name)) {
+                    continue;
+                }
+                let value_type = keywords.value_type(db, env, name.map(Name::as_str));
 
                 self.assign_argument(
                     argument_index,
@@ -5779,6 +5779,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         &mut self,
         argument_index: usize,
         openness: TypedDictOpenness<'db>,
+        excluded: &[Name],
     ) {
         let (extra_items_ty, has_explicit_extra_items) = match openness {
             TypedDictOpenness::ImplicitlyOpen => (Type::object(), false),
@@ -5788,8 +5789,11 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
 
         if has_explicit_extra_items {
             for (parameter_index, parameter) in self.parameters.iter().enumerate() {
+                let Some(name) = parameter.keyword_name() else {
+                    continue;
+                };
                 if self.parameter_info[parameter_index].contains(ParameterInfo::MATCHED)
-                    || parameter.keyword_name().is_none()
+                    || excluded.contains(name)
                 {
                     continue;
                 }
@@ -8867,6 +8871,8 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
             ) {
                 KeywordUnpackKeyTypeCheck::NotApplicable => return,
                 KeywordUnpackKeyTypeCheck::Valid => {}
+                // The forwarded call already checked the keys of this mapping.
+                KeywordUnpackKeyTypeCheck::Invalid(_) if paramspec_component_start.is_some() => {}
                 KeywordUnpackKeyTypeCheck::Invalid(provided_ty) => {
                     self.errors.push(BindingError::InvalidKeyType {
                         argument_index: adjusted_argument_index,
@@ -9164,23 +9170,18 @@ fn select_paramspec_arguments<'a, 'db>(
         let consumed = matched.iter().filter(|p| p.index < prefix.len()).count();
         let mut argument = argument.clone();
         match &mut argument {
+            CallArgument::Keywords(keywords) => {
+                // A mapping can supply both wrapper and callback arguments. Only the
+                // wrapper's named parameters are unavailable to the callback.
+                keywords.remove_prefix(prefix);
+                has_forwarded_argument = true;
+            }
             _ if consumed == 0 => has_forwarded_argument = true,
             CallArgument::Variadic(variadic)
                 if let Some(suffix) = variadic.without_prefix(db, env, consumed) =>
             {
                 *variadic = suffix;
                 has_forwarded_argument = true;
-            }
-            CallArgument::Keywords(argument) => {
-                has_forwarded_argument |= argument.is_complete();
-                if let KeywordArgument::Known { keywords, .. } = argument {
-                    keywords.keys = keywords
-                        .keys
-                        .iter()
-                        .filter(|(name, _)| !prefix.iter().any(|p| p.keyword_name() == Some(name)))
-                        .cloned()
-                        .collect();
-                }
             }
             _ => {}
         }
@@ -9197,7 +9198,7 @@ fn select_paramspec_arguments<'a, 'db>(
     if has_forwarded_argument {
         (sub_arguments, sources)
     } else {
-        // If every unpack overlaps the prefix ambiguously, check the empty sub-call
+        // If every positional unpack overlaps the prefix ambiguously, check the empty sub-call
         // for missing arguments and let the wrapper check the unpacks.
         (CallArguments::none(), Vec::new())
     }

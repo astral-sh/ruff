@@ -89,7 +89,10 @@ impl<'a, 'db> CallArgument<'a, 'db> {
             Argument::Positional => Self::Positional(types),
             Argument::Keyword(name) => Self::Keyword { name, types },
             Argument::Variadic => Self::Variadic(VariadicArgument::Type(types)),
-            Argument::Keywords => Self::Keywords(KeywordArgument::Type(types)),
+            Argument::Keywords => Self::Keywords(KeywordArgument::Type {
+                types,
+                excluded: Vec::new(),
+            }),
         }
     }
 
@@ -118,9 +121,9 @@ impl<'a, 'db> CallArgument<'a, 'db> {
             Self::Variadic(
                 VariadicArgument::Type(types) | VariadicArgument::Sequence { types, .. },
             )
-            | Self::Keywords(KeywordArgument::Type(types) | KeywordArgument::Known { types, .. }) => {
-                types
-            }
+            | Self::Keywords(
+                KeywordArgument::Type { types, .. } | KeywordArgument::Known { types, .. },
+            ) => types,
         }
     }
 
@@ -381,7 +384,11 @@ impl<'db> VariadicArgument<'db> {
 /// A double-starred argument, with operations shared by all consumers of its keyword values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum KeywordArgument<'db> {
-    Type(CallArgumentTypes<'db>),
+    Type {
+        types: CallArgumentTypes<'db>,
+        /// Names consumed by wrappers before forwarding this mapping to a `ParamSpec`.
+        excluded: Vec<Name>,
+    },
     Known {
         types: CallArgumentTypes<'db>,
         keywords: UnpackedKeywords<'db>,
@@ -398,7 +405,7 @@ pub(crate) struct UnpackedKeywords<'db> {
 impl<'db> KeywordArgument<'db> {
     fn source_types(&self) -> &CallArgumentTypes<'db> {
         match self {
-            Self::Type(types) | Self::Known { types, .. } => types,
+            Self::Type { types, .. } | Self::Known { types, .. } => types,
         }
     }
 
@@ -415,18 +422,42 @@ impl<'db> KeywordArgument<'db> {
 
     pub(crate) fn explicit_keyword_names(&self) -> impl Iterator<Item = &Name> {
         let keys = match self {
-            Self::Type(_) => [].as_slice(),
+            Self::Type { .. } => [].as_slice(),
             Self::Known { keywords, .. } => keywords.keys.as_ref(),
         };
         keys.iter()
             .filter_map(|(name, key)| key.is_required.then_some(name))
     }
 
+    /// Removes the names that bind to the wrapper before forwarding the remaining keywords.
+    pub(super) fn remove_prefix(&mut self, prefix: &[Parameter<'db>]) {
+        match self {
+            Self::Type { excluded, .. } => {
+                excluded.extend(prefix.iter().filter_map(Parameter::keyword_name).cloned());
+            }
+            Self::Known { keywords, .. } => {
+                let mut keys = std::mem::take(&mut keywords.keys).into_vec();
+                keys.retain(|(name, _)| !prefix.iter().any(|p| p.keyword_name() == Some(name)));
+                keywords.keys = keys.into_boxed_slice();
+            }
+        }
+    }
+
+    pub(super) fn excluded_names(&self) -> &[Name] {
+        match self {
+            Self::Type { excluded, .. } => excluded,
+            Self::Known { .. } => &[],
+        }
+    }
+
     fn expand(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Vec<Self>> {
         Some(match self {
-            Self::Type(_) => expand_type(db, env, self.source_type()?)?
+            Self::Type { excluded, .. } => expand_type(db, env, self.source_type()?)?
                 .into_iter()
-                .map(|ty| Self::Type(CallArgumentTypes::new(Some(ty))))
+                .map(|ty| Self::Type {
+                    types: CallArgumentTypes::new(Some(ty)),
+                    excluded: excluded.clone(),
+                })
                 .collect(),
             Self::Known { types, keywords } => {
                 expand_elements(db, env, keywords.keys.iter().map(|(_, key)| key.value_ty))?
@@ -458,7 +489,11 @@ impl<'db> KeywordArgument<'db> {
         if let Self::Known { keywords, .. } = self {
             return Some(keywords.clone());
         }
-        let unpacked = extract_unpacked_typed_dict_from_value_type(db, env, self.source_type()?)?;
+        let mut unpacked =
+            extract_unpacked_typed_dict_from_value_type(db, env, self.source_type()?)?;
+        for name in self.excluded_names() {
+            unpacked.keys.remove(name);
+        }
         Some(UnpackedKeywords {
             keys: unpacked.keys.into_iter().collect(),
             openness: unpacked.openness,
