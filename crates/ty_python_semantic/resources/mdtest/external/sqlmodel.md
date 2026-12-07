@@ -49,18 +49,6 @@ Player(id=1, team_id=2, team=Team(id=2))
 Player(id=1, team_id=2, tem=Team(id=2))  # error: [pydantic-discarded-extra-argument]
 ```
 
-Models can opt into storing extra arguments with `extra="allow"`.
-
-```py
-from sqlmodel._compat import SQLModelConfig
-
-class Flexible(SQLModel):
-    model_config = SQLModelConfig(extra="allow")
-    name: str
-
-Flexible(name="Alice", age=30)
-```
-
 A subclass can consume extra arguments in its own initializer.
 
 ```py
