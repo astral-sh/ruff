@@ -284,7 +284,7 @@ reveal_type(result)  # revealed: Unknown
 Other subtypes of a constraint are rejected in the same way:
 
 ```py
-from typing import Literal, NewType
+from typing import Literal, Never, NewType
 
 StrNewType = NewType("StrNewType", str)
 
@@ -296,6 +296,9 @@ reveal_type(Exact[StrNewType]())  # revealed: Exact[Unknown]
 
 # error: [invalid-type-arguments] "Type `Literal["a"]` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
 reveal_type(Exact[Literal["a"]]())  # revealed: Exact[Unknown]
+
+# error: [invalid-type-arguments] "Type `Never` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+reveal_type(Exact[Never]())  # revealed: Exact[Unknown]
 ```
 
 A gradual type argument is accepted if a constraint is assignable to it and it is assignable to that
@@ -330,6 +333,25 @@ def subtype_constraint[U: (bool, str)](x: Exact[U]) -> None: ...
 
 # error: [invalid-type-arguments] "Type `U@bounded` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
 def bounded[U: str](x: Exact[U]) -> None: ...
+
+class Wide[T: (int, str, bytes)]: ...
+
+def fewer_constraints[U: (int, str)](x: Wide[U]) -> None:
+    reveal_type(x)  # revealed: Wide[U@fewer_constraints]
+```
+
+A type variable passed through a transparent type alias is checked like the type variable itself,
+and an alias that discards its argument is checked like the type it stands for:
+
+```py
+type Identity[X] = X
+type AlwaysBool[X] = bool
+
+def through_alias[U: (int, str)](x: Exact[Identity[U]]) -> None:
+    reveal_type(x)  # revealed: Exact[Identity[U@through_alias]]
+
+# error: [invalid-type-arguments]
+def discards_argument[U: (int, str)](x: Exact[AlwaysBool[U]]) -> None: ...
 ```
 
 A type argument that contains a type variable is currently only checked against the union of the
@@ -340,6 +362,11 @@ class TupleConstraint[T: (int, tuple[object, ...])]: ...
 
 # TODO: error: [invalid-type-arguments]
 def nested[U](x: TupleConstraint[tuple[U, U]]) -> None: ...
+
+type Pair[X] = tuple[X, X]
+
+# TODO: error: [invalid-type-arguments]
+def nested_alias[U](x: TupleConstraint[Pair[U]]) -> None: ...
 ```
 
 If the type variable has a default, it can be omitted:

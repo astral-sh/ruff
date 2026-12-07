@@ -1154,15 +1154,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             };
                             // A type variable constrained to `(int, str)` is a valid argument,
                             // since each of the types it can be specialized to is valid.
-                            let unsatisfied = if let Type::TypeVar(argument) = type_to_check
+                            // Look through a transparent alias such as `type Identity[X] = X`,
+                            // so that `Identity[U]` is checked like `U`.
+                            let argument_to_check = type_to_check.resolve_type_alias(db);
+                            let unsatisfied = if let Type::TypeVar(argument) = argument_to_check
                                 && let Some(argument_constraints) =
                                     argument.typevar(db).constraints(db, env)
                             {
                                 !argument_constraints
                                     .iter()
                                     .all(|constraint| is_one_of_the_constraints(*constraint))
-                            } else if !matches!(type_to_check, Type::TypeVar(_))
-                                && type_to_check.has_typevar(db, env)
+                            } else if !matches!(argument_to_check, Type::TypeVar(_))
+                                && argument_to_check.has_typevar(db, env)
                             {
                                 // TODO: `tuple[U, U]` is not a valid specialization of
                                 // `T: (int, tuple[object, ...])` either, but for now we only check

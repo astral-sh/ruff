@@ -885,7 +885,8 @@ subtype of one. A gradual type argument is accepted if a constraint is assignabl
 assignable to that constraint:
 
 ```py
-from typing import Any
+from typing import Any, Literal, NewType
+from typing_extensions import Never
 
 ExactT = TypeVar("ExactT", int, str)
 GradualT = TypeVar("GradualT", tuple[Any, ...], str)
@@ -896,6 +897,17 @@ class TupleSubclass(tuple[int, ...]): ...
 
 # error: [invalid-type-arguments] "Type `bool` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
 reveal_type(Exact[bool]())  # revealed: Exact[Unknown]
+
+StrNewType = NewType("StrNewType", str)
+
+# error: [invalid-type-arguments] "Type `StrNewType` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+reveal_type(Exact[StrNewType]())  # revealed: Exact[Unknown]
+
+# error: [invalid-type-arguments] "Type `Literal["a"]` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+reveal_type(Exact[Literal["a"]]())  # revealed: Exact[Unknown]
+
+# error: [invalid-type-arguments] "Type `Never` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+reveal_type(Exact[Never]())  # revealed: Exact[Unknown]
 
 reveal_type(Exact[Any]())  # revealed: Exact[Any]
 reveal_type(GradualConstraint[tuple[int, ...]]())  # revealed: GradualConstraint[tuple[int, ...]]
@@ -920,6 +932,30 @@ def subtype_constraint(x: Exact[SubtypeConstraintT]) -> None: ...
 
 # error: [invalid-type-arguments] "Type `BoundedStrT@bounded` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
 def bounded(x: Exact[BoundedStrT]) -> None: ...
+
+WiderConstraintsT = TypeVar("WiderConstraintsT", int, str, bytes)
+
+# error: [invalid-type-arguments] "Type `WiderConstraintsT@wider_constraints` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+def wider_constraints(x: Exact[WiderConstraintsT]) -> None: ...
+
+WideT = TypeVar("WideT", int, str, bytes)
+
+class Wide(Generic[WideT]): ...
+
+def fewer_constraints(x: Wide[SameConstraintsT]) -> None:
+    reveal_type(x)  # revealed: Wide[SameConstraintsT@fewer_constraints]
+```
+
+A type variable passed through a transparent type alias is checked like the type variable itself:
+
+```py
+from typing_extensions import TypeAliasType
+
+X = TypeVar("X")
+Identity = TypeAliasType("Identity", X, type_params=(X,))
+
+def through_alias(x: Exact[Identity[SameConstraintsT]]) -> None:
+    reveal_type(x)  # revealed: Exact[Identity[SameConstraintsT@through_alias]]
 ```
 
 If the type variable has a default, it can be omitted:
