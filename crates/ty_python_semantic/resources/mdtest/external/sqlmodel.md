@@ -6,7 +6,7 @@ python-version = "3.13"
 python-platform = "linux"
 
 [project]
-dependencies = ["sqlmodel==0.0.38"]
+dependencies = ["sqlmodel==0.0.50"]
 ```
 
 ## Basic model
