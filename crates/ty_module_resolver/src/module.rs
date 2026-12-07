@@ -308,6 +308,8 @@ pub enum KnownModule {
     PytestFixtures,
     #[strum(serialize = "_pytest.mark.structures")]
     PytestMarkStructures,
+    #[strum(serialize = "sqlmodel.main")]
+    SqlModelMain,
 }
 
 impl KnownModule {
@@ -363,6 +365,7 @@ impl KnownModule {
             Self::PytestConfig => "_pytest.config",
             Self::PytestFixtures => "_pytest.fixtures",
             Self::PytestMarkStructures => "_pytest.mark.structures",
+            Self::SqlModelMain => "sqlmodel.main",
         }
     }
 
@@ -402,7 +405,8 @@ impl KnownModule {
             | Self::Pytest
             | Self::PytestConfig
             | Self::PytestFixtures
-            | Self::PytestMarkStructures => true,
+            | Self::PytestMarkStructures
+            | Self::SqlModelMain => true,
             Self::Builtins
             | Self::Enum
             | Self::Types

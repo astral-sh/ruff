@@ -188,7 +188,8 @@ impl InstanceDictionary {
             | KnownClass::PydanticSettingsConfigDict
             | KnownClass::PydanticRootModel
             | KnownClass::PydanticStrict
-            | KnownClass::PytestParametrizeMarkDecorator => None,
+            | KnownClass::PytestParametrizeMarkDecorator
+            | KnownClass::SqlModel => None,
         }
     }
 

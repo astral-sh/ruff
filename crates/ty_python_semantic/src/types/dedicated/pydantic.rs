@@ -1448,7 +1448,7 @@ fn lax_alias<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, name: &str) ->
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ModelInitBehavior {
-    /// The model inherits Pydantic's ordinary `BaseModel` initializer.
+    /// The initializer handles extra keywords according to the model's Pydantic configuration.
     BaseModel,
     /// The model inherits `BaseSettings.__init__`, which accepts settings control parameters
     /// such as `_env_file` as well as model fields. The model's `extra` configuration determines
@@ -1468,17 +1468,16 @@ fn model_init_behavior(db: &dyn Db, class: StaticClassLiteral<'_>) -> ModelInitB
         .filter_map(ClassBase::into_class)
         .filter_map(|base| base.static_class_literal(db))
     {
-        if base.is_known(db, KnownClass::PydanticBaseModel) {
-            return ModelInitBehavior::BaseModel;
-        }
-
-        if base.is_known(db, KnownClass::PydanticBaseSettings) {
-            return ModelInitBehavior::BaseSettings;
-        }
-
-        // Root models use variadic keywords for specialized inputs, not arbitrary extras.
-        if base.is_known(db, KnownClass::PydanticRootModel) {
-            return ModelInitBehavior::Other;
+        match base.known(db) {
+            // SQLModel defines its own `__init__`, but also discards extra arguments by default.
+            // Relationship fields already have named parameters in the synthesized signature.
+            Some(KnownClass::PydanticBaseModel | KnownClass::SqlModel) => {
+                return ModelInitBehavior::BaseModel;
+            }
+            Some(KnownClass::PydanticBaseSettings) => return ModelInitBehavior::BaseSettings,
+            // Root models use variadic keywords for specialized inputs, not arbitrary extras.
+            Some(KnownClass::PydanticRootModel) => return ModelInitBehavior::Other,
+            _ => {}
         }
 
         let init = class_member(db, base.body_scope(db), "__init__");

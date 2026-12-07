@@ -167,6 +167,9 @@ pub enum KnownClass {
     /// `_pytest.mark.structures._ParametrizeMarkDecorator`
     PytestParametrizeMarkDecorator,
 
+    /// `sqlmodel.main.SQLModel`
+    SqlModel,
+
     /// `string.templatelib.Template`
     Template,
 
@@ -438,7 +441,8 @@ impl KnownClass {
             | Self::PydanticSettingsConfigDict
             | Self::PydanticRootModel
             | Self::PydanticStrict
-            | Self::PytestParametrizeMarkDecorator => false,
+            | Self::PytestParametrizeMarkDecorator
+            | Self::SqlModel => false,
         }
     }
 
@@ -581,7 +585,8 @@ impl KnownClass {
             | Self::PydanticSettingsConfigDict
             | Self::PydanticRootModel
             | Self::PydanticStrict
-            | Self::PytestParametrizeMarkDecorator => Some(Truthiness::Ambiguous),
+            | Self::PytestParametrizeMarkDecorator
+            | Self::SqlModel => Some(Truthiness::Ambiguous),
 
             // Evaluating `NotImplementedType` in a boolean context was deprecated in Python 3.9
             // and raises a `TypeError` in Python >=3.14
@@ -717,6 +722,7 @@ impl KnownClass {
             Self::Slice => Properties::empty(),
             Self::SpecialForm => Properties::empty(),
             Self::Specialization => Properties::empty(),
+            Self::SqlModel => Properties::empty(),
             Self::Staticmethod => Properties::empty(),
             Self::StdlibAlias => Properties::empty(),
             Self::Str => Properties::empty(),
@@ -908,6 +914,7 @@ impl KnownClass {
             Self::PydanticRootModel => "RootModel",
             Self::PydanticStrict => "Strict",
             Self::PytestParametrizeMarkDecorator => "_ParametrizeMarkDecorator",
+            Self::SqlModel => "SQLModel",
         }
     }
 
@@ -1351,6 +1358,7 @@ impl KnownClass {
             Self::PydanticRootModel => KnownModule::PydanticRootModel,
             Self::PydanticStrict => KnownModule::PydanticTypes,
             Self::PytestParametrizeMarkDecorator => KnownModule::PytestMarkStructures,
+            Self::SqlModel => KnownModule::SqlModelMain,
         }
     }
 
@@ -1482,6 +1490,7 @@ impl KnownClass {
             "RootModel" => &[Self::PydanticRootModel],
             "Strict" => &[Self::PydanticStrict],
             "_ParametrizeMarkDecorator" => &[Self::PytestParametrizeMarkDecorator],
+            "SQLModel" => &[Self::SqlModel],
             _ => return None,
         };
 
@@ -1597,9 +1606,8 @@ impl KnownClass {
             | Self::PydanticSettingsConfigDict
             | Self::PydanticRootModel
             | Self::PydanticStrict
-            | Self::PytestParametrizeMarkDecorator => {
-                module == self.canonical_module(python_version)
-            }
+            | Self::PytestParametrizeMarkDecorator
+            | Self::SqlModel => module == self.canonical_module(python_version),
 
             // no equivalent class exists in typing_extensions, nor ever will
             Self::StdlibAlias => module == self.canonical_module(python_version),
