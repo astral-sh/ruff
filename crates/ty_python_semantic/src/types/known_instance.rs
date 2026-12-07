@@ -4,9 +4,9 @@ use ruff_python_ast::name::Name;
 use crate::{
     Db, DisplaySettings,
     types::{
-        ApplyTypeMappingVisitor, BoundTypeVarIdentity, BoundTypeVarInstance, CallableType,
-        ClassType, GenericContext, KnownClass, PromotionKind, PromotionMode, StringLiteralType,
-        Type, TypeAliasType, TypeContext, TypeMapping, TypeVarNonce, UnionBuilder, VarianceTerm,
+        ApplyTypeMappingVisitor, BoundTypeVarInstance, CallableType, ClassType, GenericContext,
+        KnownClass, PromotionKind, PromotionMode, StringLiteralType, Type, TypeAliasType,
+        TypeContext, TypeMapping, TypeVarNonce, UnionBuilder, VarianceTerm,
         callable::{CallableTypeKind, CallableTypes},
         class::NamedTupleSpec,
         constraints::{OwnedConstraintSet, TypeVarSolution},
@@ -16,7 +16,7 @@ use crate::{
         newtype::NewType,
         typevar::TypeVarInstance,
         union_type_instance::{UnionTypeInstance, walk_union_type_instance},
-        variance::VarianceInferable,
+        variance::{VarianceContext, VarianceInferable},
         visitor,
     },
 };
@@ -376,18 +376,13 @@ pub(super) fn walk_known_instance_type<'db, V: visitor::TypeVisitor<'db> + ?Size
 }
 
 impl<'db> VarianceInferable<'db> for KnownInstanceType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         match self {
-            KnownInstanceType::TypeAliasType(type_alias) => {
-                type_alias.raw_value_type(db).variance_of(db, env, typevar)
-            }
+            KnownInstanceType::TypeAliasType(type_alias) => type_alias
+                .raw_value_type(context.db)
+                .build_variance_term(context),
             KnownInstanceType::MethodWrapper(wrapper) => {
-                wrapper.wrapped(db).variance_of(db, env, typevar)
+                wrapper.wrapped(context.db).build_variance_term(context)
             }
             _ => VarianceTerm::BIVARIANT,
         }
