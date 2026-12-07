@@ -8023,9 +8023,9 @@ def bounded(value: BoundedProtocol[int]) -> None:
 ### Recursive protocol specializations in `cast()`
 
 A protocol can refer to itself with a different type argument on every step. Since the sequence
-`Linked[int]`, `Linked[list[int]]`, and so on never repeats exactly, the inspection stops when it
-sees the same protocol definition again. The diagnostic is not reported because a later
-specialization could expose `Unknown`.
+`Linked[int]`, `Linked[list[int]]`, and so on never repeats exactly, the inspection eventually
+reaches its recursion limit. We omit the diagnostic because a later specialization could expose
+`Unknown`.
 
 ```toml
 [environment]
