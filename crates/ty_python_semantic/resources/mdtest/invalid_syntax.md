@@ -129,6 +129,18 @@ def f(x: X):
     reveal_type(x)  # revealed: Unknown
 ```
 
+## Missing tuple element in an enum member
+
+```py
+from enum import Enum, auto
+
+class E(Enum):
+    A = auto()
+    B = (, A)  # error: [invalid-syntax] "Expected an expression"
+
+reveal_type(E.B.value)  # revealed: tuple[Unknown, Literal[1]]
+```
+
 ## Match-pattern alternatives binding different names
 
 A capture present in only one invalid `or` alternative is possibly undefined.

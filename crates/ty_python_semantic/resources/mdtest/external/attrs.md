@@ -358,6 +358,24 @@ class WrongDefault:
         return "0"
 ```
 
+## Missing field name in a default decorator
+
+```py
+from attrs import define, field
+
+@define
+class Person:
+    age: int = field()
+
+    # error: [invalid-syntax] "Expected an expression"
+    # error: [dynamic-function-decorator-return] "Decorator returns `Unknown`"
+    @.default
+    def _default_age(self) -> int:
+        return 0
+
+Person()  # error: [missing-argument] "No argument provided for required parameter `age`"
+```
+
 ## Field converters
 
 A field converter can be specified with `field(converter=...)` or by decorating a method with

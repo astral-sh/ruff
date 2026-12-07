@@ -206,6 +206,7 @@ impl<'db> FieldDecorators<'db> {
             if let Some(attr) = decorator.expression.as_attribute_expr()
                 && matches!(attr.attr.id.as_str(), "default" | "converter")
                 && let Some(name) = attr.value.as_name_expr()
+                && name.ctx.is_load()
                 && let Ok(binding) = use_def
                     .bindings_at_use(name.scoped_use_id(db, definition.program_file(db)))
                     .exactly_one()
