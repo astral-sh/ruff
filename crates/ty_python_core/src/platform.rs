@@ -30,16 +30,16 @@ impl From<String> for PythonPlatform {
     }
 }
 
-/// Well-known values of [`sys.platform`], plus ty's own `all`.
+/// The `sys.platform` values listed in the Python documentation.
 ///
 /// See <https://docs.python.org/3/library/sys.html#sys.platform>.
-const KNOWN_PLATFORMS: &[&str] = &[
-    "all",
+const KNOWN_IDENTIFIERS: &[&str] = &[
     "aix",
     "android",
     "cygwin",
     "darwin",
     "emscripten",
+    "freebsd",
     "ios",
     "linux",
     "wasi",
@@ -47,29 +47,43 @@ const KNOWN_PLATFORMS: &[&str] = &[
 ];
 
 impl PythonPlatform {
-    /// Returns the expected spelling if this platform is very likely a misspelling of a
-    /// well-known platform, e.g. `Linux` instead of `linux` or `windows` instead of `win32`.
+    /// Returns `true` if this is `all` or one of the `sys.platform` values listed in the
+    /// Python documentation.
     ///
-    /// Returns `None` for well-known platforms and for any other value, because there's no
-    /// complete list of valid `sys.platform` values.
-    pub fn suggested_spelling(&self) -> Option<&'static str> {
+    /// An unknown platform isn't necessarily wrong: on Unix systems not listed in the
+    /// documentation, `sys.platform` is the OS name with its major version, e.g. `sunos5`.
+    pub fn is_known(&self) -> bool {
+        match self {
+            PythonPlatform::All => true,
+            PythonPlatform::Identifier(name) => KNOWN_IDENTIFIERS.contains(&name.as_str()),
+        }
+    }
+
+    /// Returns the known platform that an unknown platform most likely refers to,
+    /// e.g. `linux` for `Linux` or `win32` for `windows`.
+    pub fn suggestion(&self) -> Option<&'static str> {
         let PythonPlatform::Identifier(name) = self else {
             return None;
         };
-
-        if KNOWN_PLATFORMS.contains(&name.as_str()) {
+        if self.is_known() {
             return None;
         }
 
-        let lowercase = name.to_ascii_lowercase();
-        match lowercase.as_str() {
+        let name = name.to_ascii_lowercase();
+        match name.as_str() {
+            "all" => Some("all"),
             "windows" => Some("win32"),
             "macos" => Some("darwin"),
-            _ => KNOWN_PLATFORMS
+            _ => KNOWN_IDENTIFIERS
                 .iter()
                 .copied()
-                .find(|known| *known == lowercase),
+                .find(|known| *known == name),
         }
+    }
+
+    /// Returns `all` and the `sys.platform` values listed in the Python documentation.
+    pub fn known_values() -> impl Iterator<Item = &'static str> {
+        std::iter::once("all").chain(KNOWN_IDENTIFIERS.iter().copied())
     }
 }
 
@@ -153,37 +167,39 @@ mod schema {
 mod tests {
     use super::PythonPlatform;
 
-    fn suggestion(platform: &str) -> Option<&'static str> {
-        PythonPlatform::from(platform.to_string()).suggested_spelling()
+    fn platform(name: &str) -> PythonPlatform {
+        PythonPlatform::from(name.to_string())
     }
 
     #[test]
-    fn well_known_platforms_have_no_suggestion() {
-        for platform in ["all", "linux", "darwin", "win32", "ios", "android"] {
-            assert_eq!(suggestion(platform), None, "{platform}");
+    fn known_platforms() {
+        for name in PythonPlatform::known_values() {
+            assert!(platform(name).is_known(), "{name}");
+            assert_eq!(platform(name).suggestion(), None, "{name}");
         }
     }
 
     #[test]
-    fn unknown_platforms_have_no_suggestion() {
-        for platform in ["freebsd14", "sunos5", "my-platform"] {
-            assert_eq!(suggestion(platform), None, "{platform}");
+    fn unknown_platforms_without_suggestion() {
+        for name in ["sunos5", "freebsd14", "my-platform"] {
+            assert!(!platform(name).is_known(), "{name}");
+            assert_eq!(platform(name).suggestion(), None, "{name}");
         }
     }
 
     #[test]
-    fn wrong_casing_suggests_canonical_spelling() {
-        assert_eq!(suggestion("Linux"), Some("linux"));
-        assert_eq!(suggestion("Darwin"), Some("darwin"));
-        assert_eq!(suggestion("WIN32"), Some("win32"));
-        assert_eq!(suggestion("All"), Some("all"));
-    }
-
-    #[test]
-    fn common_aliases_suggest_canonical_spelling() {
-        assert_eq!(suggestion("windows"), Some("win32"));
-        assert_eq!(suggestion("Windows"), Some("win32"));
-        assert_eq!(suggestion("macos"), Some("darwin"));
-        assert_eq!(suggestion("macOS"), Some("darwin"));
+    fn unknown_platforms_with_suggestion() {
+        for (name, expected) in [
+            ("Linux", "linux"),
+            ("WIN32", "win32"),
+            ("All", "all"),
+            ("windows", "win32"),
+            ("Windows", "win32"),
+            ("macos", "darwin"),
+            ("macOS", "darwin"),
+        ] {
+            assert!(!platform(name).is_known(), "{name}");
+            assert_eq!(platform(name).suggestion(), Some(expected), "{name}");
+        }
     }
 }

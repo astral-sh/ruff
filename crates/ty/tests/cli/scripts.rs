@@ -115,6 +115,63 @@ fn unknown_rule_diagnostics_point_to_script_metadata() -> anyhow::Result<()> {
 }
 
 #[test]
+fn unknown_sys_platform_points_to_script_metadata() -> anyhow::Result<()> {
+    let case = CliTest::with_file(
+        "script.py",
+        r#"
+        # /// script
+        # [tool.ty.environment]
+        # python-platform = "windows"
+        # ///
+        "#,
+    )?;
+
+    assert_cmd_snapshot!(case.command(), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    warning[unknown-sys-platform]: Unknown Python platform `windows`
+     --> script.py:4:21
+      |
+    4 | # python-platform = "windows"
+      |                     ^^^^^^^^^
+    help: Did you mean `win32`?
+
+    Found 1 diagnostic
+
+    ----- stderr -----
+    "#);
+
+    Ok(())
+}
+
+/// A platform from the CLI overrides the script's platform and is reported only once.
+#[test]
+fn unknown_sys_platform_on_cli_is_reported_once_for_scripts() -> anyhow::Result<()> {
+    let script = r#"
+        # /// script
+        # [tool.ty.environment]
+        # python-platform = "win32"
+        # ///
+    "#;
+    let case = CliTest::with_files([("a.py", script), ("b.py", script)])?;
+
+    assert_cmd_snapshot!(case.command().arg("--python-platform").arg("windows"), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    warning[unknown-sys-platform]: Unknown Python platform `windows`
+    help: Did you mean `win32`?
+
+    Found 1 diagnostic
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
+#[test]
 fn shared_config_override_warns_once_across_scripts() -> anyhow::Result<()> {
     let script = "
         # /// script
