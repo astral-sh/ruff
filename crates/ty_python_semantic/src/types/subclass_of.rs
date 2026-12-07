@@ -1,7 +1,10 @@
 use crate::Db;
 use crate::FxOrderSet;
 use crate::place::PlaceAndQualifiers;
-use crate::types::class::{DynamicClassLiteral, metaclass_instance_type};
+use crate::types::class::{
+    DynamicClassLiteral, DynamicEnumLiteral, DynamicNamedTupleLiteral, DynamicTypedDictLiteral,
+    StaticClassLiteral, metaclass_instance_type,
+};
 use crate::types::constraints::ConstraintSet;
 use crate::types::relation::{DisjointnessChecker, TypeRelationChecker, try_constraint};
 use crate::types::variance::{VarianceContext, VarianceInferable, VarianceTerm};
@@ -12,6 +15,7 @@ use crate::types::{
     TypeQualifiers, TypeRecursionContext, TypeVarBoundOrConstraints, TypedDictType, UnionBuilder,
     todo_type,
 };
+use crate::types::{GenericAlias, GenericContext, TodoType, WideningLimit};
 use crate::{Program, ProgramEnvironment};
 use ty_python_core::definition::Definition;
 
@@ -19,7 +23,71 @@ use ty_python_core::definition::Definition;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub struct SubclassOfType<'db> {
     // Keep this field private, so that the only way of constructing the struct is through the `from` method.
-    subclass_of: SubclassOfInner<'db>,
+    subclass_of: SubclassOfStorage<'db>,
+}
+
+// A protocol instance uses twelve bytes in release builds. Its discriminant has
+// enough spare values to store the other variants, provided their payloads are
+// at most eight bytes. Flattening class and dynamic payloads meets this constraint
+// and leaves room for Type's own tag. Keep the conversions inverse by construction.
+macro_rules! subclass_of_storage {
+    ($db:lifetime, $($name:ident $(($value:ident: $ty:ty))? => $variant:ident($($inner:tt)*)),* $(,)?) => {
+        #[derive(Clone, Copy, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+        enum SubclassOfStorage<$db> {
+            $($name $(($ty))?),*
+        }
+
+        impl<$db> SubclassOfStorage<$db> {
+            #[inline]
+            const fn new(inner: SubclassOfInner<$db>) -> Self {
+                match inner {
+                    $(SubclassOfInner::$variant($($inner)*) => Self::$name $(($value))?),*
+                }
+            }
+
+            #[inline]
+            const fn view(self) -> SubclassOfInner<$db> {
+                match self {
+                    $(Self::$name $(($value))? => SubclassOfInner::$variant($($inner)*)),*
+                }
+            }
+        }
+    };
+}
+
+subclass_of_storage! {
+    'db,
+    Protocol(p: ProtocolInstanceType<'db>) => Protocol(p),
+    Static(c: StaticClassLiteral<'db>) => Class(ClassType::NonGeneric(ClassLiteral::Static(c))),
+    DynamicClass(c: DynamicClassLiteral<'db>) => Class(ClassType::NonGeneric(ClassLiteral::Dynamic(c))),
+    NamedTuple(c: DynamicNamedTupleLiteral<'db>) => Class(ClassType::NonGeneric(ClassLiteral::DynamicNamedTuple(c))),
+    TypedDict(c: DynamicTypedDictLiteral<'db>) => Class(ClassType::NonGeneric(ClassLiteral::DynamicTypedDict(c))),
+    Enum(c: DynamicEnumLiteral<'db>) => Class(ClassType::NonGeneric(ClassLiteral::DynamicEnum(c))),
+    Generic(c: GenericAlias<'db>) => Class(ClassType::Generic(c)),
+    Any => Dynamic(DynamicType::Any),
+    Unknown => Dynamic(DynamicType::Unknown),
+    Widened(w: WideningLimit) => Dynamic(DynamicType::Widened(w)),
+    UnknownGeneric(g: GenericContext<'db>) => Dynamic(DynamicType::UnknownGeneric(g)),
+    UnspecializedTypeVar => Dynamic(DynamicType::UnspecializedTypeVar),
+    UnknownLambdaParameter => Dynamic(DynamicType::UnknownLambdaParameter),
+    InvalidConcatenateUnknown => Dynamic(DynamicType::InvalidConcatenateUnknown),
+    AmbiguousOverload => Dynamic(DynamicType::AmbiguousOverload),
+    Todo(t: TodoType) => Dynamic(DynamicType::Todo(t)),
+    TypeVar(v: BoundTypeVarInstance<'db>) => TypeVar(v),
+}
+
+impl std::fmt::Debug for SubclassOfStorage<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.view().fmt(f)
+    }
+}
+
+// Keep the structural hash used to order type-relation operands.
+impl std::hash::Hash for SubclassOfStorage<'_> {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.view().hash(state);
+    }
 }
 
 pub(super) fn walk_subclass_of_type<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
@@ -38,7 +106,7 @@ impl<'db> SubclassOfType<'db> {
         let (
             SubclassOfInner::Class(ClassType::NonGeneric(ClassLiteral::Static(left))),
             SubclassOfInner::Class(ClassType::NonGeneric(ClassLiteral::Static(right))),
-        ) = (self.subclass_of, other.subclass_of)
+        ) = (self.subclass_of(), other.subclass_of())
         else {
             return false;
         };
@@ -69,20 +137,18 @@ impl<'db> SubclassOfType<'db> {
                 } else if class.is_object(db) {
                     Self::subclass_of_object(db, env)
                 } else {
-                    Type::SubclassOf(Self { subclass_of })
+                    Type::SubclassOf(Self::new(subclass_of))
                 }
             }
             SubclassOfInner::Dynamic(_)
             | SubclassOfInner::Protocol(_)
-            | SubclassOfInner::TypeVar(_) => Type::SubclassOf(Self { subclass_of }),
+            | SubclassOfInner::TypeVar(_) => Type::SubclassOf(Self::new(subclass_of)),
         }
     }
 
     /// Construct the meta-type of a class-backed protocol.
     pub(super) const fn from_protocol(protocol: ProtocolInstanceType<'db>) -> Type<'db> {
-        Type::SubclassOf(Self {
-            subclass_of: SubclassOfInner::Protocol(protocol),
-        })
+        Type::SubclassOf(Self::new(SubclassOfInner::Protocol(protocol)))
     }
 
     /// Given the class object `T`, returns a [`Type`] instance representing `type[T]`.
@@ -143,17 +209,13 @@ impl<'db> SubclassOfType<'db> {
 
     /// Return a [`Type`] instance representing the type `type[Unknown]`.
     pub(crate) const fn subclass_of_unknown() -> Type<'db> {
-        Type::SubclassOf(SubclassOfType {
-            subclass_of: SubclassOfInner::unknown(),
-        })
+        Type::SubclassOf(Self::new(SubclassOfInner::unknown()))
     }
 
     /// Return a [`Type`] instance representing the type `type[Any]`.
     #[cfg(test)]
     pub(crate) const fn subclass_of_any() -> Type<'db> {
-        Type::SubclassOf(SubclassOfType {
-            subclass_of: SubclassOfInner::Dynamic(DynamicType::Any),
-        })
+        Type::SubclassOf(Self::new(SubclassOfInner::Dynamic(DynamicType::Any)))
     }
 
     /// Return a [`Type`] instance representing the type `type[object]`.
@@ -163,8 +225,15 @@ impl<'db> SubclassOfType<'db> {
     }
 
     /// Return the inner [`SubclassOfInner`] value wrapped by this `SubclassOfType`.
+    #[inline]
     pub(crate) const fn subclass_of(self) -> SubclassOfInner<'db> {
-        self.subclass_of
+        self.subclass_of.view()
+    }
+    #[inline]
+    const fn new(subclass_of: SubclassOfInner<'db>) -> Self {
+        Self {
+            subclass_of: SubclassOfStorage::new(subclass_of),
+        }
     }
 
     /// Returns the effective write requirement exposed by `type[Protocol]` attribute lookup.
@@ -174,7 +243,7 @@ impl<'db> SubclassOfType<'db> {
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> Option<(Option<Type<'db>>, TypeQualifiers)> {
-        let SubclassOfInner::Protocol(protocol) = self.subclass_of else {
+        let SubclassOfInner::Protocol(protocol) = self.subclass_of() else {
             return None;
         };
         protocol
@@ -188,18 +257,15 @@ impl<'db> SubclassOfType<'db> {
     }
 
     pub(crate) const fn is_dynamic(self) -> bool {
-        // Unpack `self` so that we're forced to update this method if any more fields are added in the future.
-        let Self { subclass_of } = self;
-        subclass_of.is_dynamic()
+        self.subclass_of().is_dynamic()
     }
 
     pub(crate) const fn is_type_var(self) -> bool {
-        let Self { subclass_of } = self;
-        subclass_of.is_type_var()
+        self.subclass_of().is_type_var()
     }
 
     pub const fn into_type_var(self) -> Option<BoundTypeVarInstance<'db>> {
-        self.subclass_of.into_type_var()
+        self.subclass_of().into_type_var()
     }
 
     /// Return the exact class-object type of this `type[T]` `TypeVar`'s upper bound, if it has one.
@@ -225,15 +291,10 @@ impl<'db> SubclassOfType<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
-        match self.subclass_of {
-            SubclassOfInner::Class(class) => Type::SubclassOf(Self {
-                subclass_of: SubclassOfInner::Class(class.apply_type_mapping_impl(
-                    db,
-                    type_mapping,
-                    tcx,
-                    visitor,
-                )),
-            }),
+        match self.subclass_of() {
+            SubclassOfInner::Class(class) => Type::SubclassOf(Self::new(SubclassOfInner::Class(
+                class.apply_type_mapping_impl(db, type_mapping, tcx, visitor),
+            ))),
             SubclassOfInner::Protocol(protocol) => protocol
                 .apply_type_mapping_impl(db, type_mapping, tcx, visitor)
                 .to_meta_type(db, visitor.env),
@@ -260,7 +321,7 @@ impl<'db> SubclassOfType<'db> {
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
         visitor: &FindLegacyTypeVarsVisitor<'db>,
     ) {
-        match self.subclass_of {
+        match self.subclass_of() {
             SubclassOfInner::Dynamic(_) => {}
             SubclassOfInner::Class(class) => {
                 class.find_legacy_typevars_impl(db, env, binding_context, typevars, visitor);
@@ -287,7 +348,7 @@ impl<'db> SubclassOfType<'db> {
         name: &str,
         policy: MemberLookupPolicy,
     ) -> Option<PlaceAndQualifiers<'db>> {
-        if let SubclassOfInner::Protocol(protocol) = self.subclass_of {
+        if let SubclassOfInner::Protocol(protocol) = self.subclass_of() {
             let interface = protocol.interface(db);
             if let Some(member) = interface.meta_member(db, env, name) {
                 return Some(member);
@@ -297,7 +358,7 @@ impl<'db> SubclassOfType<'db> {
             }
         }
 
-        let class_like = match self.subclass_of.with_transposed_type_var(db, env) {
+        let class_like = match self.subclass_of().with_transposed_type_var(db, env) {
             SubclassOfInner::Class(class) => Type::from(class),
             SubclassOfInner::Dynamic(dynamic) => Type::Dynamic(dynamic),
             SubclassOfInner::Protocol(protocol) => Type::from(*protocol.class_origin(db)?),
@@ -322,15 +383,14 @@ impl<'db> SubclassOfType<'db> {
         div: Type<'db>,
         nested: bool,
     ) -> Option<Self> {
-        Some(Self {
-            subclass_of: self
-                .subclass_of
+        Some(Self::new(
+            self.subclass_of()
                 .recursive_type_normalized_impl(db, env, div, nested)?,
-        })
+        ))
     }
 
     pub(crate) fn to_instance(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
-        match self.subclass_of {
+        match self.subclass_of() {
             SubclassOfInner::Class(class) => Type::instance(db, env, class),
             SubclassOfInner::Dynamic(dynamic_type) => Type::Dynamic(dynamic_type),
             SubclassOfInner::Protocol(protocol) => Type::ProtocolInstance(protocol),
@@ -394,7 +454,7 @@ impl<'db> SubclassOfType<'db> {
         context: &TypeRecursionContext<'db>,
     ) -> Type<'db> {
         match self
-            .subclass_of
+            .subclass_of()
             .with_transposed_type_var_with_recursion(db, env, context)
         {
             SubclassOfInner::Dynamic(dynamic) => {
@@ -432,7 +492,7 @@ impl<'db> SubclassOfType<'db> {
     }
 
     pub(crate) fn is_typed_dict(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
-        self.subclass_of
+        self.subclass_of()
             .into_class(db, env)
             .is_some_and(|class| class.class_literal(db).is_typed_dict(db))
     }
@@ -440,7 +500,7 @@ impl<'db> SubclassOfType<'db> {
 
 impl<'db> VarianceInferable<'db> for SubclassOfType<'db> {
     fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
-        match self.subclass_of {
+        match self.subclass_of() {
             SubclassOfInner::Class(class) => class.build_variance_term(context),
             SubclassOfInner::Protocol(protocol) => protocol.build_variance_term(context),
             SubclassOfInner::TypeVar(inner) => Type::TypeVar(inner).build_variance_term(context),
@@ -457,14 +517,14 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         source: SubclassOfType<'db>,
         target: SubclassOfType<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        if let SubclassOfInner::Protocol(target_protocol) = target.subclass_of {
+        if let SubclassOfInner::Protocol(target_protocol) = target.subclass_of() {
             return self.check_meta_type_satisfies_protocol(
                 db,
                 Type::SubclassOf(source),
                 target_protocol,
             );
         }
-        if let SubclassOfInner::Protocol(source_protocol) = source.subclass_of {
+        if let SubclassOfInner::Protocol(source_protocol) = source.subclass_of() {
             return self.check_type_pair(
                 db,
                 Type::ProtocolInstance(source_protocol),
@@ -472,7 +532,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             );
         }
 
-        match (source.subclass_of, target.subclass_of) {
+        match (source.subclass_of(), target.subclass_of()) {
             (SubclassOfInner::Dynamic(_), SubclassOfInner::Dynamic(_)) => {
                 self.when(!self.relation.is_subtyping())
             }
@@ -510,15 +570,15 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
         left: SubclassOfType<'db>,
         right: SubclassOfType<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        if matches!(left.subclass_of, SubclassOfInner::Protocol(_))
-            || matches!(right.subclass_of, SubclassOfInner::Protocol(_))
+        if matches!(left.subclass_of(), SubclassOfInner::Protocol(_))
+            || matches!(right.subclass_of(), SubclassOfInner::Protocol(_))
         {
             // Protocols are open structural types, so their meta-types can generally overlap with
             // concrete class-object types and with other protocol meta-types.
             return self.never();
         }
 
-        match (left.subclass_of, right.subclass_of) {
+        match (left.subclass_of(), right.subclass_of()) {
             (SubclassOfInner::Dynamic(_), _) | (_, SubclassOfInner::Dynamic(_)) => self.never(),
             (SubclassOfInner::Class(left), SubclassOfInner::Class(right)) => self.when(
                 !try_constraint!(left.try_could_coexist_in_mro_with(db, right, self)),
@@ -721,7 +781,7 @@ impl<'db> From<BoundTypeVarInstance<'db>> for SubclassOfInner<'db> {
 
 impl<'db> From<SubclassOfType<'db>> for Type<'db> {
     fn from(value: SubclassOfType<'db>) -> Self {
-        match value.subclass_of {
+        match value.subclass_of() {
             SubclassOfInner::Class(class) => class.into(),
             SubclassOfInner::Dynamic(dynamic) => Type::Dynamic(dynamic),
             SubclassOfInner::Protocol(protocol) => Type::ProtocolInstance(protocol),

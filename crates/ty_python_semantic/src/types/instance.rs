@@ -9,7 +9,11 @@ use std::marker::PhantomData;
 
 use itertools::Itertools;
 
-use super::class::ClassInstanceFlags;
+use super::GenericAlias;
+use super::class::{
+    ClassInstanceFlags, DynamicClassLiteral, DynamicEnumLiteral, DynamicNamedTupleLiteral,
+    DynamicTypedDictLiteral, StaticClassLiteral,
+};
 use super::protocol_class::{ProtocolInterface, ProtocolInterfaceView, StructuralMemberPriority};
 use super::{
     BoundTypeVarInstance, ClassType, DivergentType, KnownClass, MaterializationKind,
@@ -47,13 +51,13 @@ use ty_python_core::definition::Definition;
 
 impl<'db> Type<'db> {
     pub(crate) const fn object() -> Self {
-        Type::NominalInstance(NominalInstanceType(NominalInstanceInner::Object))
+        Type::NominalInstance(NominalInstanceType(NominalInstanceRepr::Object))
     }
 
     pub(crate) const fn is_object(&self) -> bool {
         matches!(
             self,
-            Type::NominalInstance(NominalInstanceType(NominalInstanceInner::Object))
+            Type::NominalInstance(NominalInstanceType(NominalInstanceRepr::Object))
                 | Type::Divergent(DivergentType {
                     materialization: Some(MaterializationKind::Top),
                     ..
@@ -112,7 +116,7 @@ impl<'db> Type<'db> {
     }
 
     pub(crate) fn tuple(tuple: TupleType<'db>) -> Self {
-        Type::NominalInstance(NominalInstanceType(NominalInstanceInner::ExactTuple(tuple)))
+        Type::NominalInstance(NominalInstanceType(NominalInstanceRepr::ExactTuple(tuple)))
     }
 
     pub fn homogeneous_tuple(
@@ -147,7 +151,7 @@ impl<'db> Type<'db> {
         // Keep construction query-free: resolving the backing typeshed class here is on the hot
         // path for projects with many version guards. Resolve it lazily when class behavior is
         // actually needed instead.
-        Type::NominalInstance(NominalInstanceType(NominalInstanceInner::SysVersionInfo))
+        Type::NominalInstance(NominalInstanceType(NominalInstanceRepr::SysVersionInfo))
     }
 
     pub(crate) const fn is_nominal_instance(self) -> bool {
@@ -219,7 +223,7 @@ impl<'db> Type<'db> {
 pub struct NominalInstanceType<'db>(
     // Keep this field private, so that the only way of constructing `NominalInstanceType` instances
     // is through the `Type::instance` constructor function.
-    NominalInstanceInner<'db>,
+    NominalInstanceRepr<'db>,
 );
 
 pub(super) fn walk_nominal_instance_type<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
@@ -227,7 +231,7 @@ pub(super) fn walk_nominal_instance_type<'db, V: super::visitor::TypeVisitor<'db
     nominal: NominalInstanceType<'db>,
     visitor: &V,
 ) {
-    match nominal.0 {
+    match nominal.0.kind() {
         NominalInstanceInner::ExactTuple(tuple) => {
             walk_tuple_type(db, tuple, visitor);
         }
@@ -241,21 +245,18 @@ pub(super) fn walk_nominal_instance_type<'db, V: super::visitor::TypeVisitor<'db
 
 impl<'db> NominalInstanceType<'db> {
     fn from_class(db: &'db dyn Db, class: ClassType<'db>, flags: ClassInstanceFlags) -> Self {
-        Self(NominalInstanceInner::NonTuple(
+        Self(NominalInstanceRepr::non_tuple(
             NominalInstanceClass::from_class(db, class, flags),
         ))
     }
 
     /// Return whether this instance's class inherits from an explicit `Any` base.
     pub(super) const fn inherits_from_explicit_any(self) -> bool {
-        match self.0 {
-            NominalInstanceInner::NonTuple(class) => class.inherits_from_explicit_any(),
-            _ => false,
-        }
+        matches!(self.0, NominalInstanceRepr::InheritsFromExplicitAny(_))
     }
 
     pub(super) fn class(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> ClassType<'db> {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(tuple) => tuple.to_class_type(db),
             NominalInstanceInner::NonTuple(class) => class.class(db),
             NominalInstanceInner::SysVersionInfo => {
@@ -268,7 +269,7 @@ impl<'db> NominalInstanceType<'db> {
     /// The class whose ancestry determines redundancy for an ordinary nominal instance.
     /// Object and tuples have dedicated relation rules.
     pub(super) fn ordinary_class(self, db: &'db dyn Db) -> Option<ClassType<'db>> {
-        let NominalInstanceInner::NonTuple(class) = self.0 else {
+        let NominalInstanceInner::NonTuple(class) = self.0.kind() else {
             return None;
         };
         Some(class.class(db))
@@ -311,7 +312,7 @@ impl<'db> NominalInstanceType<'db> {
     /// Returns the [`KnownClass`] that this is a nominal instance of, or `None` if it is not an
     /// instance of a known class.
     pub(super) fn known_class(&self, db: &'db dyn Db) -> Option<KnownClass> {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(_) => Some(KnownClass::Tuple),
             NominalInstanceInner::NonTuple(class) => class.class(db).known(db),
             NominalInstanceInner::SysVersionInfo => Some(KnownClass::VersionInfo),
@@ -320,11 +321,11 @@ impl<'db> NominalInstanceType<'db> {
     }
 
     pub(super) const fn is_exact_tuple(self) -> bool {
-        matches!(self.0, NominalInstanceInner::ExactTuple(_))
+        matches!(self.0, NominalInstanceRepr::ExactTuple(_))
     }
 
     pub(super) const fn is_sys_version_info(self) -> bool {
-        matches!(self.0, NominalInstanceInner::SysVersionInfo)
+        matches!(self.0, NominalInstanceRepr::SysVersionInfo)
     }
 
     /// Returns whether this is a nominal instance of a particular [`KnownClass`].
@@ -341,7 +342,7 @@ impl<'db> NominalInstanceType<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Cow<'db, TupleSpec<'db>>> {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(tuple) => Some(Cow::Borrowed(tuple.tuple(db))),
             NominalInstanceInner::SysVersionInfo => {
                 Some(Cow::Owned(TupleSpec::version_info_spec(db, env)))
@@ -367,11 +368,11 @@ impl<'db> NominalInstanceType<'db> {
 
     /// Return `true` if this type represents instances of the class `builtins.object`.
     pub(super) const fn is_object(self) -> bool {
-        matches!(self.0, NominalInstanceInner::Object)
+        matches!(self.0, NominalInstanceRepr::Object)
     }
 
     pub(super) fn is_definition_generic(self, db: &'db dyn Db) -> bool {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(_) => true,
             NominalInstanceInner::SysVersionInfo | NominalInstanceInner::Object => false,
             NominalInstanceInner::NonTuple(class) => class.class(db).is_generic(),
@@ -389,7 +390,7 @@ impl<'db> NominalInstanceType<'db> {
     /// I.e., for the type `tuple[int, str]`, this will return the tuple spec `[int, str]`.
     /// But for a subclass of `tuple[int, str]`, it will return `None`.
     pub(super) fn own_tuple_spec(&self, db: &'db dyn Db) -> Option<Cow<'db, TupleSpec<'db>>> {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(tuple) => Some(Cow::Borrowed(tuple.tuple(db))),
             NominalInstanceInner::NonTuple(_)
             | NominalInstanceInner::SysVersionInfo
@@ -403,7 +404,7 @@ impl<'db> NominalInstanceType<'db> {
     /// The specialization must be one in which the typevars are solved as being statically known
     /// integers or `None`.
     pub(crate) fn slice_literal(self, db: &'db dyn Db) -> Option<SliceLiteral> {
-        let class = match self.0 {
+        let class = match self.0.kind() {
             NominalInstanceInner::NonTuple(class) => class.class(db),
             NominalInstanceInner::ExactTuple(_)
             | NominalInstanceInner::SysVersionInfo
@@ -443,21 +444,17 @@ impl<'db> NominalInstanceType<'db> {
         normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
-        match self.0 {
-            NominalInstanceInner::ExactTuple(tuple) => {
-                Some(Self(NominalInstanceInner::ExactTuple(
-                    tuple.normalize_recursive(db, normalizer, nested)?,
-                )))
-            }
-            NominalInstanceInner::SysVersionInfo => {
-                Some(Self(NominalInstanceInner::SysVersionInfo))
-            }
-            NominalInstanceInner::Object => Some(Self(NominalInstanceInner::Object)),
+        match self.0.kind() {
+            NominalInstanceInner::ExactTuple(tuple) => Some(Self(NominalInstanceRepr::ExactTuple(
+                tuple.normalize_recursive(db, normalizer, nested)?,
+            ))),
+            NominalInstanceInner::SysVersionInfo => Some(Self(NominalInstanceRepr::SysVersionInfo)),
+            NominalInstanceInner::Object => Some(Self(NominalInstanceRepr::Object)),
             NominalInstanceInner::NonTuple(class) => {
                 let transformed = class
                     .class(db)
                     .normalize_recursive(db, normalizer, nested)?;
-                Some(Self(NominalInstanceInner::NonTuple(
+                Some(Self(NominalInstanceRepr::non_tuple(
                     class.with_class(db, transformed),
                 )))
             }
@@ -465,7 +462,7 @@ impl<'db> NominalInstanceType<'db> {
     }
 
     pub(super) fn is_singleton(self, db: &'db dyn Db) -> bool {
-        match self.0 {
+        match self.0.kind() {
             // The empty tuple is a singleton on CPython and PyPy, but not on other Python
             // implementations such as GraalPy. Its *use* as a singleton is discouraged and
             // should not be relied on for type narrowing, so we do not treat it as one.
@@ -492,7 +489,7 @@ impl<'db> NominalInstanceType<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(tuple) => {
                 Type::tuple(tuple.apply_type_mapping_impl(db, type_mapping, tcx, visitor))
             }
@@ -503,7 +500,7 @@ impl<'db> NominalInstanceType<'db> {
                     class
                         .class(db)
                         .apply_type_mapping_impl(db, type_mapping, tcx, visitor);
-                Type::NominalInstance(Self(NominalInstanceInner::NonTuple(
+                Type::NominalInstance(Self(NominalInstanceRepr::non_tuple(
                     class.with_class(db, transformed),
                 )))
             }
@@ -518,7 +515,7 @@ impl<'db> NominalInstanceType<'db> {
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
         visitor: &FindLegacyTypeVarsVisitor<'db>,
     ) {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(tuple) => {
                 tuple.find_legacy_typevars_impl(db, env, binding_context, typevars, visitor);
             }
@@ -1424,7 +1421,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         source: NominalInstanceType<'db>,
         target: NominalInstanceType<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        match (source.0, target.0) {
+        match (source.0.kind(), target.0.kind()) {
             (_, NominalInstanceInner::Object) => self.always(),
             (
                 NominalInstanceInner::ExactTuple(source_tuple),
@@ -1616,11 +1613,89 @@ struct ExplicitAnyInstanceClass<'db> {
 // The Salsa heap is tracked separately.
 impl get_size2::GetSize for ExplicitAnyInstanceClass<'_> {}
 
+/// Store the instance kind and the concrete class kind in one discriminant.
+/// A single discriminant and a naturally aligned Salsa handle fit in twelve
+/// bytes, leaving room for the enclosing [`Type`] to have its own discriminant.
+#[derive(Copy, Clone, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+enum NominalInstanceRepr<'db> {
+    Object,
+    SysVersionInfo,
+    ExactTuple(TupleType<'db>),
+    Generic(GenericAlias<'db>),
+    Static(StaticClassLiteral<'db>),
+    Dynamic(DynamicClassLiteral<'db>),
+    DynamicNamedTuple(DynamicNamedTupleLiteral<'db>),
+    DynamicTypedDict(DynamicTypedDictLiteral<'db>),
+    DynamicEnum(DynamicEnumLiteral<'db>),
+    InheritsFromExplicitAny(ExplicitAnyInstanceClass<'db>),
+}
+
+impl<'db> NominalInstanceRepr<'db> {
+    #[inline]
+    fn non_tuple(class: NominalInstanceClass<'db>) -> Self {
+        let class = match class {
+            NominalInstanceClass::Plain(class) => class,
+            NominalInstanceClass::InheritsFromExplicitAny(class) => {
+                return Self::InheritsFromExplicitAny(class);
+            }
+        };
+        match class {
+            ClassType::Generic(class) => Self::Generic(class),
+            ClassType::NonGeneric(class) => match class {
+                ClassLiteral::Static(class) => Self::Static(class),
+                ClassLiteral::Dynamic(class) => Self::Dynamic(class),
+                ClassLiteral::DynamicNamedTuple(class) => Self::DynamicNamedTuple(class),
+                ClassLiteral::DynamicTypedDict(class) => Self::DynamicTypedDict(class),
+                ClassLiteral::DynamicEnum(class) => Self::DynamicEnum(class),
+            },
+        }
+    }
+
+    #[inline]
+    fn kind(self) -> NominalInstanceInner<'db> {
+        let class = match self {
+            Self::Object => return NominalInstanceInner::Object,
+            Self::SysVersionInfo => return NominalInstanceInner::SysVersionInfo,
+            Self::ExactTuple(tuple) => return NominalInstanceInner::ExactTuple(tuple),
+            Self::InheritsFromExplicitAny(class) => {
+                return NominalInstanceInner::NonTuple(
+                    NominalInstanceClass::InheritsFromExplicitAny(class),
+                );
+            }
+            Self::Generic(class) => ClassType::Generic(class),
+            Self::Static(class) => ClassType::NonGeneric(ClassLiteral::Static(class)),
+            Self::Dynamic(class) => ClassType::NonGeneric(ClassLiteral::Dynamic(class)),
+            Self::DynamicNamedTuple(class) => {
+                ClassType::NonGeneric(ClassLiteral::DynamicNamedTuple(class))
+            }
+            Self::DynamicTypedDict(class) => {
+                ClassType::NonGeneric(ClassLiteral::DynamicTypedDict(class))
+            }
+            Self::DynamicEnum(class) => ClassType::NonGeneric(ClassLiteral::DynamicEnum(class)),
+        };
+        NominalInstanceInner::NonTuple(NominalInstanceClass::Plain(class))
+    }
+}
+
+impl std::hash::Hash for NominalInstanceRepr<'_> {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // Type relations order operands by their structural hash.
+        self.kind().hash(state);
+    }
+}
+
+impl std::fmt::Debug for NominalInstanceRepr<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.kind().fmt(f)
+    }
+}
+
 /// The class stored by a non-tuple nominal instance.
 ///
 /// Interning the uncommon explicit-`Any` case lets this type store the additional semantic bit
 /// without increasing the size of [`Type`].
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Debug, Copy, Clone, Hash)]
 enum NominalInstanceClass<'db> {
     Plain(ClassType<'db>),
     InheritsFromExplicitAny(ExplicitAnyInstanceClass<'db>),
@@ -1633,10 +1708,6 @@ impl<'db> NominalInstanceClass<'db> {
         } else {
             Self::Plain(class)
         }
-    }
-
-    const fn inherits_from_explicit_any(self) -> bool {
-        matches!(self, Self::InheritsFromExplicitAny(_))
     }
 
     // Most protocol member annotations take the plain-class path when checking for `Self`.
@@ -1661,7 +1732,7 @@ impl<'db> NominalInstanceClass<'db> {
 /// [`NominalInstanceType`] is split into several variants internally as a pure optimization to
 /// avoid having to materialize the [`ClassType`] for tuple instances where it would be unnecessary
 /// (this is somewhat expensive!).
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Debug, Copy, Clone, Hash)]
 enum NominalInstanceInner<'db> {
     /// An instance of `object`.
     ///
@@ -1796,7 +1867,7 @@ impl<'db> ProtocolInstanceType<'db> {
         db: &'db dyn Db,
     ) -> Option<NominalInstanceType<'db>> {
         self.class_origin(db).map(|origin| {
-            NominalInstanceType(NominalInstanceInner::NonTuple(NominalInstanceClass::Plain(
+            NominalInstanceType(NominalInstanceRepr::non_tuple(NominalInstanceClass::Plain(
                 *origin,
             )))
         })
