@@ -1119,15 +1119,29 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
     ty: Type<'db>,
     query: impl Fn(Type<'db>) -> bool,
 ) -> bool {
+    /// The order in which alias searches finish without a match. Zero precedes the first search.
+    #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+    struct CompletionId(u64);
+
+    impl CompletionId {
+        fn next(self) -> Self {
+            Self(self.0 + 1)
+        }
+
+        fn steps_back(self, count: usize) -> Self {
+            Self(self.0 - count as u64)
+        }
+    }
+
     #[derive(Default)]
     struct AliasVisits<'db> {
         active: ActiveRecursionDetector<TypeIdentity<'db>>,
-        completed: RefCell<FxHashMap<Type<'db>, u64>>,
-        last_completion: Cell<u64>,
+        completed: RefCell<FxHashMap<Type<'db>, CompletionId>>,
+        last_completion: Cell<CompletionId>,
     }
 
     impl<'db> AliasVisits<'db> {
-        fn already_searched(&self, ty: Type<'db>, scope_start: u64) -> bool {
+        fn already_searched(&self, ty: Type<'db>, scope_start: CompletionId) -> bool {
             // A negative result found since entering the innermost growing definition
             // has already ruled out cycles with every growing definition active here.
             self.completed
@@ -1140,7 +1154,7 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
             // A predicate can start another search while this cache is still live.
             const MAX_CACHED_ALIASES: usize = 64;
 
-            let completion = self.last_completion.get() + 1;
+            let completion = self.last_completion.get().next();
             self.last_completion.set(completion);
 
             let mut completed = self.completed.borrow_mut();
@@ -1148,7 +1162,7 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
 
             if completed.len() > MAX_CACHED_ALIASES {
                 // Keep recent results for the next sibling and make room for new entries.
-                let cutoff = completion - (MAX_CACHED_ALIASES / 2) as u64;
+                let cutoff = completion.steps_back(MAX_CACHED_ALIASES / 2);
                 completed.retain(|_, completed_at| *completed_at > cutoff);
             }
         }
@@ -1165,7 +1179,7 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
         fn expand(
             &self,
             ty: Type<'db>,
-            scope_start: u64,
+            scope_start: CompletionId,
             value: impl FnOnce() -> Type<'db>,
         ) -> bool {
             let identity = ty.to_type_identity(self.db);
@@ -1194,7 +1208,7 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
             )
         }
 
-        fn search(&self, ty: Type<'db>, scope_start: u64) -> bool {
+        fn search(&self, ty: Type<'db>, scope_start: CompletionId) -> bool {
             any_over_type(self.db, self.env, ty, false, |nested| {
                 (self.query)(nested)
                     || match nested {
@@ -1216,7 +1230,7 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
         query: &query,
         visits: OnceCell::new(),
     }
-    .search(ty, 0)
+    .search(ty, CompletionId::default())
 }
 
 /// Recurse into a type and calls the passed-in closure on every nested type
