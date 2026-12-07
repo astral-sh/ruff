@@ -244,6 +244,50 @@ def tagged_factory(tag: TypeOf[Tag[T]]) -> Callable[[T], T]:
 reveal_type(generic_context(tagged_factory))
 ```
 
+A recursive alias can expose a type variable on a later expansion. The first nested tuple in
+`Later[int, T]` starts with `T`, so the factory binds it.
+
+```py
+B = TypeVar("B")
+Later = TypeAliasType("Later", tuple[A, list["Later[B, list[B]]"]], type_params=(A, B))
+
+def recursive_factory(value: Later[int, T]) -> Callable[[T], T]:
+    return lambda x: x
+
+def use_factory(tree: Later[int, str]) -> None:
+    reveal_type(recursive_factory(tree))  # revealed: (str, /) -> str
+    recursive_factory(tree)(1)  # error: [invalid-argument-type]
+```
+
+Here the recursive reference passes `B` to the unused parameter `C`. The returned callable stays
+generic whether we expand the alias once or leave it as written.
+
+```py
+C = TypeVar("C")
+Discard = TypeAliasType("Discard", list["Discard[list[A], int, B]"], type_params=(A, B, C))
+
+def direct(value: Discard[int, T, int]) -> Callable[[T], T]:
+    return lambda x: x
+
+def expanded(value: list[Discard[list[int], int, T]]) -> Callable[[T], T]:
+    return lambda x: x
+
+reveal_type(direct([])(1))  # revealed: Literal[1]
+reveal_type(expanded([])(1))  # revealed: Literal[1]
+```
+
+In a recursive return annotation, `T` can still occur only inside callables. The outermost callable
+gets its own type parameter.
+
+```py
+Tree = TypeAliasType("Tree", tuple[Callable[[A], A], list["Tree[list[A]]"]], type_params=(A,))
+
+def make_tree() -> Tree[T]:
+    raise NotImplementedError
+
+reveal_type(make_tree()[0](1))  # revealed: Literal[1]
+```
+
 ## Naming a generic `Callable` with paramspecs: function return values
 
 The same pattern holds if the callable involves a paramspec.
