@@ -1524,14 +1524,26 @@ impl<'db> ClassType<'db> {
 
     /// Whether following the explicit bases can find a specialization missing from the MRO.
     ///
-    /// In the example in [`Self::iter_explicit_ancestors`], this returns `false` for
-    /// `Concrete[int]` because its MRO already contains `Base[int]`. It returns `true` for
-    /// `Child` because its MRO contains `Base[Any]` and the path through `Concrete[int]`
-    /// adds `Base[int]`.
-    // Removing a redundant base can leave this answer unchanged. With `no_eq`, callers
-    // still recheck after the edit and can refine types inferred during cycle recovery.
-    // If this query encounters a cycle, return `true` so the caller walks the explicit bases.
-    #[salsa::tracked(returns(copy), no_eq, cycle_result = |_, _, _, _| true)]
+    /// ```python
+    /// from typing import Any
+    ///
+    /// class Base[T]: ...
+    /// class Gradual(Base[Any]): ...
+    /// class Concrete(Base[int]): ...
+    /// class Child(Gradual, Concrete): ...
+    /// ```
+    ///
+    /// For `Concrete`, this returns `false` because its MRO already contains `Base[int]`.
+    /// For `Child`, the MRO keeps `Base[Any]` from `Gradual` as its only entry for `Base`.
+    /// Following the path through `Concrete` also finds `Base[int]`, so this returns `true`.
+    #[salsa::tracked(
+        returns(copy),
+        // Removing a redundant base can leave this answer unchanged. Recheck callers
+        // after the edit so they can refine types inferred during cycle recovery.
+        no_eq,
+        // On a cycle, let the caller walk the explicit bases.
+        cycle_result = |_, _, _, _| true,
+    )]
     fn has_additional_specializations(self, db: &'db dyn Db, program: crate::Program<'db>) -> bool {
         let env = ProgramEnvironment::from_program(program);
         // A set lets us look up each explicit specialization without rescanning the MRO.
