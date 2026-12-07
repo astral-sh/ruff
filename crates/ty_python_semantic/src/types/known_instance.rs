@@ -343,6 +343,9 @@ pub(super) fn walk_known_instance_type<'db, V: visitor::TypeVisitor<'db> + ?Size
                 visitor.visit_type(db, input_ty);
                 visitor.visit_type(db, output_ty);
             }
+            if let Some(runtime_ty) = field.runtime_type(db) {
+                visitor.visit_type(db, runtime_ty);
+            }
         }
         KnownInstanceType::UnionType(instance) => walk_union_type_instance(db, instance, visitor),
         KnownInstanceType::Literal(ty)
@@ -778,14 +781,33 @@ pub struct FieldInstance<'db> {
     /// Whether Pydantic's `frozen` argument makes this field immutable.
     #[returns(copy)]
     pub frozen: ConfigBoolean,
+
+    #[returns(copy)]
+    pub runtime_type: Option<Type<'db>>,
 }
 
 // The Salsa heap is tracked separately.
 impl get_size2::GetSize for FieldInstance<'_> {}
 
 impl<'db> FieldInstance<'db> {
-    pub(super) fn with_default_type(self, db: &'db dyn Db, default_type: Type<'db>) -> Self {
-        self.with_default_and_converter(db, Some(default_type), self.converter(db))
+    pub(super) fn with_default_and_runtime_type(
+        self,
+        db: &'db dyn Db,
+        default_type: Option<Type<'db>>,
+        runtime_type: Option<Type<'db>>,
+    ) -> Self {
+        Self::new(
+            db,
+            self.kind(db),
+            default_type,
+            self.init(db),
+            self.kw_only(db),
+            self.alias(db),
+            self.converter(db),
+            self.strict(db),
+            self.frozen(db),
+            runtime_type,
+        )
     }
 
     fn with_default_and_converter(
@@ -804,6 +826,7 @@ impl<'db> FieldInstance<'db> {
             converter,
             self.strict(db),
             self.frozen(db),
+            self.runtime_type(db),
         )
     }
 

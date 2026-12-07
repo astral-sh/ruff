@@ -6950,6 +6950,13 @@ impl<'db> Type<'db> {
                     Place::bound(dedicated::attrs::generic_identity_function(db, env)).into()
                 }
 
+                Type::KnownInstance(KnownInstanceType::Field(field))
+                    if let Some(runtime_type) = field.runtime_type(db) =>
+                {
+                    runtime_type
+                        .member_lookup_with_policy_and_receiver(db, env, name_str, policy, None)
+                }
+
                 Type::KnownInstance(KnownInstanceType::FunctoolsPartial(partial))
                     if name_str == "__call__" =>
                 {

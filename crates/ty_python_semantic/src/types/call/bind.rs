@@ -2239,6 +2239,9 @@ impl<'db> Bindings<'db> {
                         });
 
                         let field_instance_kind = attrs::field_instance_kind(db, function_type);
+                        let runtime_type = (!field_instance_kind.is_attrs()
+                            && !function_type.is_known(db, KnownFunction::Field))
+                        .then_some(overload.return_ty);
 
                         // `typeshed` pretends that `dataclasses.field()` returns the type of the
                         // default value directly. At runtime, however, this function returns an
@@ -2258,6 +2261,7 @@ impl<'db> Bindings<'db> {
                                 converter,
                                 strict,
                                 frozen,
+                                runtime_type,
                             ),
                         )));
                     }

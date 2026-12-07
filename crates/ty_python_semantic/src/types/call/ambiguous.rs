@@ -126,18 +126,26 @@ impl<'db> AmbiguousReturnMerger<'_, 'db> {
         // into a single `Field` instance that uses the merged default type.
         if let Type::KnownInstance(KnownInstanceType::Field(first)) = first {
             let mut defaults = Vec::with_capacity(types.len());
-            defaults.push(first.default_type(db)?);
-            for ty in &types[1..] {
+            let mut runtime_types = Vec::with_capacity(types.len());
+            for ty in types {
                 let Type::KnownInstance(KnownInstanceType::Field(other)) = ty else {
                     return None;
                 };
-                let default = other.default_type(db)?;
-                if first.with_default_type(db, default) != *other {
+                let (default, runtime_type) = (other.default_type(db), other.runtime_type(db));
+                if default.is_some() != first.default_type(db).is_some()
+                    || runtime_type.is_some() != first.runtime_type(db).is_some()
+                    || first.with_default_and_runtime_type(db, default, runtime_type) != *other
+                {
                     return None;
                 }
-                defaults.push(default);
+                defaults.extend(default);
+                runtime_types.extend(runtime_type);
             }
-            let field = first.with_default_type(db, self.merge(&defaults));
+            let field = first.with_default_and_runtime_type(
+                db,
+                (!defaults.is_empty()).then(|| self.merge(&defaults)),
+                (!runtime_types.is_empty()).then(|| self.merge(&runtime_types)),
+            );
             return Some(Type::KnownInstance(KnownInstanceType::Field(field)));
         }
 
