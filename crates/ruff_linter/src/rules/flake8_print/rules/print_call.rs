@@ -126,7 +126,7 @@ pub(crate) fn print_call(checker: &Checker, call: &ast::ExprCall, qualified_name
     let semantic = checker.semantic();
 
     let diagnostic = match qualified_name.segments() {
-        ["" | "builtins", "print"] => {
+        ["" | "builtins", "print"] | ["termcolor", "cprint"] => {
             // If the print call has a `file=` argument (that isn't `None`, `"sys.stdout"`,
             // or `"sys.stderr"`), don't trigger T201.
             if has_non_default_output_target(semantic, call, "file") {

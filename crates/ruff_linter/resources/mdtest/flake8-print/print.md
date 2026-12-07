@@ -61,3 +61,21 @@ import tempfile
 with tempfile.NamedTemporaryFile() as fp:
     print("Hello, world!", file=fp)  # ok
 ```
+
+## `termcolor.cprint`
+
+`termcolor.cprint` delegates to `print` and is reported unless a non-default `file` is passed.
+
+```py
+import sys
+import tempfile
+import termcolor
+from termcolor import cprint
+
+cprint("Hello, world!")  # error: [print]
+termcolor.cprint("Hello, world!")  # error: [print]
+cprint("Hello, world!", file=sys.stderr)  # error: [print]
+
+with tempfile.NamedTemporaryFile() as fp:
+    cprint("Hello, world!", file=fp)  # ok
+```
