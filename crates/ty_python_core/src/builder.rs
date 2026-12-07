@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use except_handlers::{ExceptionContextStackManager, ExceptionHandlers};
 use itertools::Itertools;
+use loop_bindings_visitor::LoopBindings;
 use ruff_python_ast::helpers::{Truthiness, any_over_expr, is_dotted_name};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
@@ -1609,21 +1610,50 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
     fn delete_associated_bindings(&mut self, place: ScopedPlaceId) {
         let scope = self.current_scope();
-        // Don't delete associated bindings if the scope is a class scope & place is a name (it's never visible to nested scopes)
-        if self.scopes[scope].kind() == ScopeKind::Class && place.is_symbol() {
+        let associated = self.place_tables[scope].associated_place_ids(place);
+        if associated.is_empty() {
             return;
         }
-        for associated_place in self.place_tables[scope]
-            .associated_place_ids(place)
-            .iter()
-            .copied()
+        // Nested classes skip enclosing class scopes when looking up `x`. Preserve narrowing
+        // of the outer `x` when this class first shadows it. Reassigning a class-local `x`
+        // invalidates its members as usual.
+        if self.scopes[scope].kind().is_class()
+            && let Some(symbol) = place.as_symbol()
+            && self.use_def_maps[scope].symbol_live_binding_status(symbol)
+                == LiveBindingStatus::Unbound
         {
+            return;
+        }
+        for &associated_place in associated {
             self.use_def_maps[scope].delete_binding(associated_place.into());
         }
     }
 
     fn delete_binding(&mut self, place: ScopedPlaceId) {
         self.current_use_def_map_mut().delete_binding(place);
+    }
+
+    /// Even when `d[key]` has no place of its own, the write can invalidate `d["a"]`
+    /// and conditions saved about it.
+    fn record_untracked_store(&mut self, target: &ast::Expr) {
+        // An annotation without a value doesn't write to the subscript.
+        if let Some(CurrentAssignment::AnnAssign { node, .. }) = self.current_assignment()
+            && node.value.is_none()
+        {
+            return;
+        }
+        let Some(subscript) = target.as_subscript_expr() else {
+            return;
+        };
+        let Some(base) = PlaceExpr::try_from_expr(&subscript.value) else {
+            return;
+        };
+        let base = self.add_place(base);
+        let places: SmallVec<[_; 4]> = self.current_place_table().subscript_places(base).collect();
+        for member in places {
+            self.invalidate_narrowing_aliases_for(member.into());
+            self.delete_binding(member.into());
+        }
     }
 
     /// Records an already-created definition in the current scope.
@@ -1744,14 +1774,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         if !is_loop_header {
             self.mark_place_bound(place);
             self.invalidate_narrowing_aliases_for(place);
+            self.delete_associated_bindings(place);
         }
 
         let definition_id = self.current_use_def_map().next_definition_id();
         record(self.current_use_def_map_mut(), place);
-
-        if !is_loop_header {
-            self.delete_associated_bindings(place);
-        }
 
         if let Some(id) = place.as_symbol() {
             self.record_pending_capture_binding(id, definition_id);
@@ -1759,7 +1786,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         }
     }
 
-    // Creates a definition for each key-value assignment in the dictionary.
+    // Create definitions for dictionary entries whose keys we can still narrow.
     //
     // If there are multiple targets, no definitions will be created.
     fn add_dict_key_assignment_definitions(
@@ -1815,31 +1842,20 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         range: TextRange::default(),
                         node_index: AtomicNodeIndex::NONE,
                     }),
-                ) {
+                ) && let Some(place) = PlaceExpr::try_from_member_expr(target.clone())
+                {
+                    // Register the index before its children so a later write to `items[0][key]`
+                    // can find the keys of a dictionary inside a list or tuple.
+                    self.add_place(place);
                     self.add_dict_key_assignment_definitions_impl(&target, item.into(), assignment);
                 }
             }
             return;
         };
 
-        for item in &dict.items {
-            let Some(key) = item.key.as_ref() else {
-                if let ast::Expr::Dict(unpacked) = &item.value {
-                    // The unpacked keys belong to the same target. Recording them in order
-                    // lets later items replace earlier bindings, including nested keys.
-                    self.add_dict_key_assignment_definitions_impl(
-                        target,
-                        unpacked.into(),
-                        assignment,
-                    );
-                }
-                continue;
-            };
-
-            let Some(member_expr) = MemberExprBuilder::visit_subscript_expr(target, key) else {
-                continue;
-            };
-
+        let mut entries = Vec::new();
+        collect_known_dict_entries(target, dict, &mut entries);
+        for (key, value, member_expr) in entries {
             if let Some(place_expr) = PlaceExpr::try_from_member_expr(member_expr.clone()) {
                 let place_id = self.add_place(place_expr);
 
@@ -1847,8 +1863,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     place_id,
                     DictKeyAssignmentNodeRef {
                         key,
+                        value,
                         assignment,
-                        value: &item.value,
                     },
                 );
 
@@ -1858,7 +1874,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 // sub-member places correctly.
                 self.add_dict_key_assignment_definitions_impl(
                     &member_expr,
-                    (&item.value).into(),
+                    value.into(),
                     assignment,
                 );
             }
@@ -1871,10 +1887,16 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     fn synthesize_loop_header_definitions(
         &mut self,
         loop_stmt: LoopStmtRef<'ast>,
-        bound_places: Vec<PlaceExpr>,
+        bindings: LoopBindings,
     ) -> (LoopHeaderId, FxHashSet<ScopedPlaceId>, ScopedDefinitionId) {
         let loop_header_id = self.current_use_def_map_mut().reserve_loop_header();
-        let bound_places: Vec<_> = bound_places
+        // `add_member` links a new member only to parents already in the table. Register
+        // `d["a"]` before `d["a"]["b"]` so a write to `d["a"][key]` can invalidate the latter.
+        for parent in bindings.parents {
+            self.add_place(parent);
+        }
+        let bound_places: Vec<_> = bindings
+            .bound_places
             .into_iter()
             .map(|place| self.add_place(place))
             .collect();
@@ -1886,6 +1908,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .iter()
             .flat_map(|place| self.current_place_table().associated_place_ids(*place))
             .copied()
+            // A write to `d[key]` can change `d["a"]` on the next iteration without rebinding `d`.
+            .chain(
+                bindings
+                    .subscript_bases
+                    .iter()
+                    .filter_map(|base| self.current_place_table().place_id(base.into()))
+                    .flat_map(|base| self.current_place_table().subscript_places(base)),
+            )
             .map(ScopedPlaceId::from)
             .collect();
         let mut bound_place_ids: FxHashSet<ScopedPlaceId> = FxHashSet::default();
@@ -3594,7 +3624,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         self.ast_ids.record_expression(expr, self.current_scope());
                     }
                     self.record_exception_checkpoint();
-                    let Some(place) = place else { return };
+                    let Some(place) = place else {
+                        if matches!(access, PlaceAccess::Definition) {
+                            self.record_untracked_store(expr);
+                        }
+                        return;
+                    };
                     self.add_place(place)
                 };
 
@@ -4543,6 +4578,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     self.push_assignment(CurrentAssignment::AugAssign(aug_assign));
                     self.record_place_definition(place_id, target);
                     self.pop_assignment();
+                } else {
+                    self.record_untracked_store(target);
                 }
             }
             ast::Stmt::If(node) => {
@@ -6292,6 +6329,30 @@ fn is_if_not_type_checking(expr: &ast::Expr) -> bool {
             ..
         }) if is_if_type_checking(operand)
     )
+}
+
+/// Process unpacked dictionary literals in place. Keep the entries after the last unknown
+/// key or unpacking of a nonliteral mapping, in assignment order.
+/// An unknown key can overwrite any earlier entry. Discard those entries before creating
+/// definitions so we don't have to invalidate each key and its descendants individually.
+fn collect_known_dict_entries<'ast>(
+    target: &MemberExprBuilder,
+    dict: &'ast ast::ExprDict,
+    entries: &mut Vec<(&'ast ast::Expr, &'ast ast::Expr, MemberExprBuilder)>,
+) {
+    for item in &dict.items {
+        if let Some(key) = &item.key
+            && let Some(member) = MemberExprBuilder::visit_subscript_expr(target, key)
+        {
+            entries.push((key, &item.value, member));
+        } else if item.key.is_none()
+            && let ast::Expr::Dict(unpacked) = &item.value
+        {
+            collect_known_dict_entries(target, unpacked, entries);
+        } else {
+            entries.clear();
+        }
+    }
 }
 
 fn is_empty_collection_constructor_call(expr: &ast::Expr) -> bool {

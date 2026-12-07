@@ -223,6 +223,12 @@ impl MemberExpr {
         self.segments.len()
     }
 
+    pub(super) fn is_subscript_at(&self, index: usize) -> bool {
+        self.segment_infos()
+            .nth(index)
+            .is_some_and(|segment| segment.kind() != SegmentKind::Attribute)
+    }
+
     pub(crate) fn as_ref(&self) -> MemberExprRef<'_> {
         MemberExprRef {
             path: self.path.as_str(),

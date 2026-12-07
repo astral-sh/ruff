@@ -209,6 +209,16 @@ def _(l: list[int | None], lb: list[bool]):
         reveal_type(l[0])  # revealed: int | None
 ```
 
+A saved condition can become stale if a later write might overwrite the tested key.
+
+```py
+def _(d: dict[str, int | None], key: str):
+    was_non_none = d["a"] is not None
+    d[key] = None
+    if was_non_none:
+        reveal_type(d["a"])  # revealed: int | None
+```
+
 ## Narrowing is invalidated when target is reassigned
 
 If the target is reassigned between the definition of the alias and its use as a condition,

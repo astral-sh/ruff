@@ -4,36 +4,56 @@ use ruff_python_ast::visitor::{Visitor, walk_expr, walk_pattern, walk_stmt};
 use crate::place::PlaceExpr;
 use crate::symbol::Symbol;
 
-/// Do a pre-walk of a `while` loop to collect all the places that are bound, prior to visiting the
+/// Do a pre-walk of a `while` loop to collect places it binds or invalidates, prior to visiting the
 /// loop with `SemanticIndexBuilder`. This walk includes bindings in nested loops, but not in
 /// nested scopes. (I.e. we don't descend into function bodies or class definitions.) We need this
 /// pre-walk so that we can synthesize "loop header definitions" that are visible to the loop body
 /// (and condition). See `LoopHeader`.
 /// TODO: Handle `nonlocal` bindings from nested scopes somehow.
-pub(crate) fn collect_while_loop_bindings(while_stmt: &ast::StmtWhile) -> Vec<PlaceExpr> {
-    let mut collector = LoopBindingsVisitor::default();
+pub(super) fn collect_while_loop_bindings(while_stmt: &ast::StmtWhile) -> LoopBindings {
+    let mut collector = LoopBindings::default();
     collector.visit_expr(&while_stmt.test);
     collector.visit_body(&while_stmt.body);
-    collector.bound_places
+    collector
 }
 
 /// Like `collect_while_loop_bindings` above, but for `for` loops.
-pub(crate) fn collect_for_loop_bindings(for_stmt: &ast::StmtFor) -> Vec<PlaceExpr> {
-    let mut collector = LoopBindingsVisitor::default();
+pub(super) fn collect_for_loop_bindings(for_stmt: &ast::StmtFor) -> LoopBindings {
+    let mut collector = LoopBindings::default();
     collector.add_place_from_target(&for_stmt.target);
     collector.visit_body(&for_stmt.body);
-    collector.bound_places
+    collector
 }
 
 /// The visitor that powers `collect_while_loop_bindings` and `collect_for_loop_bindings`.
 ///
 /// This visitor doesn't walk nested function/class definitions since those are different scopes.
 #[derive(Debug, Default)]
-pub(crate) struct LoopBindingsVisitor {
-    bound_places: Vec<PlaceExpr>,
+pub(super) struct LoopBindings {
+    pub(super) bound_places: Vec<PlaceExpr>,
+    /// For `d[key]` with an unknown key, only the subscript descendants of `d` need headers.
+    pub(super) subscript_bases: Vec<PlaceExpr>,
+    /// Register these before their children. Being a parent alone doesn't require a header.
+    pub(super) parents: Vec<PlaceExpr>,
 }
 
-impl LoopBindingsVisitor {
+impl LoopBindings {
+    pub(super) fn is_empty(&self) -> bool {
+        self.bound_places.is_empty() && self.subscript_bases.is_empty()
+    }
+
+    fn collect_parents(&mut self, target: &ast::Expr) {
+        let parent = match target {
+            ast::Expr::Attribute(attr) => &attr.value,
+            ast::Expr::Subscript(subscript) => &subscript.value,
+            _ => return,
+        };
+        self.collect_parents(parent);
+        if let Some(place) = PlaceExpr::try_from_expr(parent) {
+            self.parents.push(place);
+        }
+    }
+
     fn add_place_from_target(&mut self, target: &ast::Expr) {
         match target {
             ast::Expr::Name(name) => {
@@ -41,7 +61,12 @@ impl LoopBindingsVisitor {
             }
             ast::Expr::Attribute(_) | ast::Expr::Subscript(_) => {
                 if let Some(place) = PlaceExpr::try_from_expr(target) {
+                    self.collect_parents(target);
                     self.bound_places.push(place);
+                } else if let ast::Expr::Subscript(subscript) = target
+                    && let Some(base) = PlaceExpr::try_from_expr(&subscript.value)
+                {
+                    self.subscript_bases.push(base);
                 }
             }
             ast::Expr::Tuple(tuple) => {
@@ -62,7 +87,7 @@ impl LoopBindingsVisitor {
     }
 }
 
-impl<'ast> Visitor<'ast> for LoopBindingsVisitor {
+impl<'ast> Visitor<'ast> for LoopBindings {
     fn visit_stmt(&mut self, stmt: &'ast ast::Stmt) {
         match stmt {
             ast::Stmt::Assign(node) => {
@@ -221,6 +246,7 @@ mod tests {
             panic!("Expected a while statement");
         };
         collect_while_loop_bindings(while_stmt)
+            .bound_places
             .into_iter()
             .map(|place| match place {
                 PlaceExpr::Symbol(sym) => sym.name().to_string(),
@@ -285,6 +311,7 @@ mod tests {
             panic!("Expected a for statement");
         };
         collect_for_loop_bindings(for_stmt)
+            .bound_places
             .into_iter()
             .map(|place| match place {
                 PlaceExpr::Symbol(sym) => sym.name().to_string(),
@@ -329,7 +356,7 @@ mod tests {
         assert_eq!(bindings, vec!["i", "a", "b", "c", "d", "f", "h", "g"]);
     }
 
-    /// `LoopBindingsVisitor` has to handle a lot of different types of bindings. Exercise all of
+    /// `LoopBindings` has to handle a lot of different types of bindings. Exercise all of
     /// them at least once.
     #[test]
     fn test_all_different_binding_kinds() {

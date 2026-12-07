@@ -384,6 +384,19 @@ impl PlaceTableBuilder {
             .map_or(&[], SmallVec::as_slice)
     }
 
+    /// Yield descendants whose first access after `base` is a subscript.
+    /// A write to `x[key]` can affect `x[0]` and `x[0].attr`, but leaves `x.attr[0]` alone.
+    pub(super) fn subscript_places(
+        &self,
+        base: ScopedPlaceId,
+    ) -> impl Iterator<Item = ScopedMemberId> {
+        let depth = self.place(base).num_member_segments();
+        self.associated_place_ids(base)
+            .iter()
+            .copied()
+            .filter(move |&id| self.member(id).expression().is_subscript_at(depth))
+    }
+
     pub(crate) fn iter(&self) -> impl Iterator<Item = PlaceExprRef<'_>> {
         self.symbols
             .iter()
