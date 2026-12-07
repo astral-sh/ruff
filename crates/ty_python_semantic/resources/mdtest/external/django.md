@@ -517,6 +517,105 @@ def _(author: Author):
     reveal_type(books.all())  # revealed: Unknown
 ```
 
+### Model not re-exported by the `models` package
+
+At runtime, Django registers `Book` when the `book` module is imported. This makes `author.book_set`
+available even though the `models` package does not re-export `Book`.
+
+`library/__init__.py`:
+
+```py
+# empty
+```
+
+`library/models/__init__.py`:
+
+```py
+from . import book
+from .author import Author as Author
+```
+
+`library/models/author.py`:
+
+```py
+from django.db import models
+
+class Author(models.Model):
+    pass
+```
+
+`library/models/book.py`:
+
+```py
+from django.db import models
+
+from .author import Author
+
+class Book(models.Model):
+    author = models.ForeignKey(Author, on_delete=models.CASCADE)
+```
+
+`library/views.py`:
+
+```py
+from .models import Author
+
+def _(author: Author):
+    # TODO: Infer `RelatedManager[Book]` for `author.book_set` and `QuerySet[Book]` for `books.all()`.
+    books = author.book_set  # error: [missing-attribute]
+    reveal_type(books)  # revealed: Unknown
+    reveal_type(books.all())  # revealed: Unknown
+```
+
+### Models defined outside the `models` module
+
+An app's `models.py` can import models defined in sibling modules.
+
+`library/__init__.py`:
+
+```py
+# empty
+```
+
+`library/models.py`:
+
+```py
+from .author import Author as Author
+from .book import Book as Book
+```
+
+`library/author.py`:
+
+```py
+from django.db import models
+
+class Author(models.Model):
+    pass
+```
+
+`library/book.py`:
+
+```py
+from django.db import models
+
+from .author import Author
+
+class Book(models.Model):
+    author = models.ForeignKey(Author, on_delete=models.CASCADE)
+```
+
+`library/views.py`:
+
+```py
+from .models import Author
+
+def _(author: Author):
+    # TODO: Infer `RelatedManager[Book]` for `author.book_set` and `QuerySet[Book]` for `books.all()`.
+    books = author.book_set  # error: [missing-attribute]
+    reveal_type(books)  # revealed: Unknown
+    reveal_type(books.all())  # revealed: Unknown
+```
+
 ### Other model is in a different app
 
 When both apps are installed, Django adds `book_set` to `Author` even though the `authors` app never
