@@ -1448,8 +1448,8 @@ fn lax_alias<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, name: &str) ->
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ModelInitBehavior {
-    /// Like `BaseModel.__init__`, the initializer discards extra keywords by default and
-    /// stores them when `extra="allow"`.
+    /// A model that inherits Pydantic's ordinary `BaseModel.__init__` function, or has a
+    /// constructor that acts like `BaseModel.__init__` with respect to extra keyword arguments.
     BaseModelLike,
     /// The model inherits `BaseSettings.__init__`, which accepts settings control parameters
     /// such as `_env_file` as well as model fields. The model's `extra` configuration determines
@@ -1470,8 +1470,6 @@ fn model_init_behavior(db: &dyn Db, class: StaticClassLiteral<'_>) -> ModelInitB
         .filter_map(|base| base.static_class_literal(db))
     {
         match base.known(db) {
-            // SQLModel handles relationship fields separately, but they already have named
-            // parameters in the synthesized signature and therefore never count as extras.
             Some(KnownClass::PydanticBaseModel | KnownClass::SqlModelSqlModel) => {
                 return ModelInitBehavior::BaseModelLike;
             }
