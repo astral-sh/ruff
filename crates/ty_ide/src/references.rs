@@ -493,13 +493,10 @@ fn fixture_reference_resolution_for_definition<'db>(
 
     match definition.kind(db) {
         DefinitionKind::Parameter(_) => {
-            // Fixture requests can use either a binding name or an explicit decorator name.
+            // Lookup already matched the runtime name, which can differ from the
+            // source spelling of a private parameter in a class.
             for binding in fixture_bindings_for_parameter(db, definition) {
-                binding
-                    .exposures()
-                    .iter()
-                    .filter(|exposure| exposure.name() == name)
-                    .for_each(&mut collect);
+                binding.exposures().iter().for_each(&mut collect);
             }
         }
         // Avoid fixture lookup for unrelated source bindings, but allow stubs to describe fixtures
@@ -527,8 +524,8 @@ fn fixture_reference_resolution_for_definition<'db>(
             fixture_exposures_for_definition(db, definition)
                 .iter()
                 .filter(|exposure| {
-                    exposure.name() == name
-                        && matches!(exposure.name_source(db), FixtureNameSource::Binding(_))
+                    matches!(exposure.name_source(db), FixtureNameSource::Binding(_))
+                        && (exposure.name() == name || definition.name(db).as_deref() == Some(name))
                 })
                 .for_each(collect);
         }

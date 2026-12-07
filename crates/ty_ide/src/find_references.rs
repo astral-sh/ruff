@@ -2558,6 +2558,32 @@ class C:
     }
 
     #[test]
+    fn references_private_pytest_fixture() {
+        let test = pytest_cursor_test(
+            r#"
+            import pytest
+
+            class TestAccess:
+                @pytest.fixture
+                def __token(self): ...
+
+                def test_use(self, *, __token<CURSOR>): ...
+            "#,
+        );
+
+        assert_snapshot!(test.references(), @"
+        info[references]: Found 2 references
+         --> src/test_example.py:6:9
+          |
+        6 |     def __token(self): ...
+          |         -------
+        7 |
+        8 |     def test_use(self, *, __token): ...
+          |                           -------
+        ");
+    }
+
+    #[test]
     fn references_pytest_fixture_relationships_from_explicit_name() {
         let request_test = pytest_cursor_test(
             r#"
