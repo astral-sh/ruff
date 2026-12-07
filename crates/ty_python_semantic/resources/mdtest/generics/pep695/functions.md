@@ -7214,6 +7214,35 @@ wrapped = ratio(consume_text, identity)
 wrapped("text")  # error: [invalid-argument-type]
 ```
 
+## Merging specializations of a constrained type variable
+
+Both arguments to `add` must use the same specialization of `T`. We can add two integers or
+concatenate two strings. Merging the two choices into `int | str` for each parameter loses that
+relationship.
+
+```py
+from collections.abc import Callable
+
+def identity[V](value: V) -> V:
+    return value
+
+def combine[T: (int, str), R](fn: Callable[[T], R], default: R) -> Callable[[T, T], R]:
+    def run(x: T, y: T) -> R:
+        try:
+            return fn(x + y)
+        except ValueError:
+            return default
+    return run
+
+def check(default: int) -> None:
+    add = combine(identity, default)
+    # revealed: (int | str, int | str, /) -> int | str
+    reveal_type(add)
+    add(1, 2)  # ok
+    # TODO: Reject this call. No specialization of T accepts both arguments.
+    add(1, "x")
+```
+
 ## Related type parameters in higher-order functions
 
 Both declaration orders preserve the output bound when the input tuple is empty.
