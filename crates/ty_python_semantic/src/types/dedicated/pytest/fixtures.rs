@@ -8,8 +8,8 @@
 //!
 //! The model distinguishes four concepts:
 //!
-//! - A [`FixtureDeclaration`] is a function decorated with pytest's canonical `fixture` or
-//!   `yield_fixture` decorator.
+//! - A [`FixtureDeclaration`] is a function decorated with `pytest.fixture`, `pytest.yield_fixture`,
+//!   or `pytest_asyncio.fixture`.
 //! - A [`FixtureExposure`] is the name under which that declaration is available during fixture
 //!   lookup. The decorator's `name` argument can make this differ from the Python binding name.
 //! - A [`FixtureRequest`] is an eligible parameter in a collected test or another fixture function.
@@ -1303,7 +1303,7 @@ fn conftest_files<'db>(db: &'db dyn Db, request_file: ProgramFile<'db>) -> Vec<P
         .collect()
 }
 
-/// Returns a fixture declaration for a function with a canonical pytest fixture decorator.
+/// Returns a fixture declaration for a function with a recognized fixture decorator.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 pub(super) fn fixture_declaration<'db>(
     db: &'db dyn Db,
@@ -1969,6 +1969,49 @@ def test_module_staticmethod(module_staticmethod): ...
             test.function("test_module_staticmethod")
                 .fixture_resolution("module_staticmethod"),
             @"No fixture resolved for parameter `module_staticmethod`"
+        );
+    }
+
+    #[test]
+    fn resolves_pytest_asyncio_fixtures_and_dependencies() {
+        let test = PytestTestCase::with_files(
+            "/src/test_example.py",
+            &[
+                (
+                    "/.venv/lib/python3.13/site-packages/pytest_asyncio/__init__.pyi",
+                    "from .plugin import fixture as fixture",
+                ),
+                (
+                    "/.venv/lib/python3.13/site-packages/pytest_asyncio/plugin.pyi",
+                    "def fixture(*args, **kwargs): ...",
+                ),
+                (
+                    "/src/test_example.py",
+                    r#"
+                    import pytest_asyncio
+                    from pytest_asyncio import fixture as async_fixture
+
+                    @pytest_asyncio.fixture
+                    async def connection(): ...
+
+                    @async_fixture(name="client")
+                    async def make_client(connection): ...
+
+                    async def test_request(client): ...
+                    "#,
+                ),
+            ],
+        );
+
+        test.function("make_client").assert_fixture(
+            "connection",
+            "/src/test_example.py",
+            "connection",
+        );
+        test.function("test_request").assert_fixture(
+            "client",
+            "/src/test_example.py",
+            "make_client",
         );
     }
 
