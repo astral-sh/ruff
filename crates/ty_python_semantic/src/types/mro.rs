@@ -4,6 +4,7 @@ use crate::ProgramEnvironment;
 use std::ops::Deref;
 
 use rustc_hash::FxHashSet;
+use salsa::plumbing::AsId;
 
 use crate::types::class::{DynamicClassLiteral, DynamicEnumLiteral};
 use crate::types::class_base::ClassBase;
@@ -738,21 +739,73 @@ impl<'db> ClassType<'db> {
         if self.class_literal(db) == target {
             return Either::Left(self.iter_mro(db));
         }
-        if let Some(index) = self.ancestor_index(db) {
-            return Either::Right(Either::Left(
-                index.get(target).map(ClassBase::Class).into_iter(),
-            ));
+        Either::Right(self.proper_relation_bases(db).copied())
+    }
+
+    /// Whether the known proper bases of this specialization rule out a static ancestor.
+    pub(super) fn excludes_ancestor(
+        self,
+        db: &'db dyn Db,
+        target: StaticClassLiteral<'db>,
+    ) -> bool {
+        // Many nominal comparisons use the same source. Resolve its bases to origins once.
+        #[salsa::tracked(returns(as_deref), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        fn known_ancestor_origins<'db>(
+            db: &'db dyn Db,
+            source: ClassType<'db>,
+        ) -> Option<Box<[StaticClassLiteral<'db>]>> {
+            let bases = source.proper_relation_bases(db);
+            let mut ancestors = Vec::with_capacity(bases.len());
+            for base in bases {
+                match base {
+                    ClassBase::Class(class) => {
+                        if let Some(literal) = class.static_class_literal(db) {
+                            ancestors.push(literal);
+                        }
+                    }
+                    ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => {
+                        return None;
+                    }
+                    ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => {}
+                }
+            }
+            ancestors.sort_unstable_by_key(AsId::as_id);
+            Some(ancestors.into_boxed_slice())
         }
-        let tail = match self {
+
+        known_ancestor_origins(db, self).is_some_and(|ancestors| {
+            ancestors
+                .binary_search_by_key(&target.as_id(), AsId::as_id)
+                .is_err()
+        })
+    }
+
+    pub(super) fn proper_relation_bases(
+        self,
+        db: &'db dyn Db,
+    ) -> std::slice::Iter<'db, ClassBase<'db>> {
+        match self {
             ClassType::NonGeneric(literal) => {
                 literal.iter_mro(db).full_mro_except_first_element().clone()
             }
-            ClassType::Generic(alias) => alias
-                .try_runtime_mro_ancestors(db)
-                .unwrap_or_else(StaticMroError::fallback_ancestors)
-                .iter(),
-        };
-        Either::Right(Either::Right(tail.copied()))
+            ClassType::Generic(alias) => {
+                let specialization = alias.specialization(db);
+                // Only an unpacked TypeVarTuple needs a different specialization for its
+                // bases. Otherwise the alias itself already keys the required MRO.
+                let runtime = specialization.tuple_runtime_element_specialization(db);
+                let ancestors = if runtime == specialization {
+                    alias
+                        .try_mro_ancestors(db)
+                        .map(Box::as_ref)
+                        .map_err(Box::as_ref)
+                } else {
+                    alias.origin(db).try_mro_ancestors(db, Some(runtime))
+                };
+                ancestors
+                    .unwrap_or_else(StaticMroError::fallback_ancestors)
+                    .iter()
+            }
+        }
     }
 }
 

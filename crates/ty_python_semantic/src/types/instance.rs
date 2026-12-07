@@ -351,14 +351,11 @@ impl<'db> NominalInstanceType<'db> {
             NominalInstanceInner::NonTuple(class) => {
                 let class = class.class(db);
                 // Avoid an expensive MRO traversal for common stdlib classes.
-                match class.known(db) {
-                    Some(known) if !known.is_tuple_subclass() => return None,
-                    None => {
-                        if let Some(index) = class.ancestor_index(db) {
-                            return index.tuple().map(|base| builtin_tuple_spec(db, base));
-                        }
-                    }
-                    _ => {}
+                if class
+                    .known(db)
+                    .is_some_and(|known_class| !known_class.is_tuple_subclass())
+                {
+                    return None;
                 }
                 class
                     .iter_mro(db)

@@ -5328,10 +5328,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
                 if let Some(formal_alias) = formal_nominal.class(db, self.env).into_generic_alias()
                 {
                     let formal_origin = formal_alias.origin(db);
-                    for base in actual_nominal
-                        .class(db, self.env)
-                        .relation_bases(db, formal_origin.into())
-                    {
+                    for base in actual_nominal.class(db, self.env).iter_mro(db) {
                         let ClassBase::Class(ClassType::Generic(base_alias)) = base else {
                             continue;
                         };
