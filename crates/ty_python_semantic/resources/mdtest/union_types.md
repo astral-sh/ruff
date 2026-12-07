@@ -244,6 +244,26 @@ def _(literals_first: Literal[1, 2] | NumeratorOne, protocol_first: NumeratorOne
     reveal_type(protocol_first)  # revealed: NumeratorOne | Literal[2]
 ```
 
+## Unions of string and bytes literals with a sequence
+
+A string is a sequence of its characters, and a bytes object is a sequence of integers. Only
+literals whose elements all satisfy the sequence's element type are redundant in the union.
+
+```py
+from collections.abc import Sequence
+from typing import Literal
+from ty_extensions import Intersection
+
+def _(
+    strings: Literal["aa", "ab"] | Sequence[Literal["a"]],
+    bytes_: Literal[b"ab", b"aa"] | Sequence[Literal[97]],
+    nested: Literal["aa", "ab"] | Intersection[str, Sequence[Literal["a"]]],
+):
+    reveal_type(strings)  # revealed: Literal["ab"] | Sequence[Literal["a"]]
+    reveal_type(bytes_)  # revealed: Literal[b"ab"] | Sequence[Literal[97]]
+    reveal_type(nested)  # revealed: Literal["ab"] | (str & Sequence[Literal["a"]])
+```
+
 ## Unions of string and bytes literals with a length protocol
 
 For both strings and bytes, a protocol can distinguish literals by their length.
@@ -297,6 +317,56 @@ def _(x: type[C] | Literal["a"]):
 def _(x: type[C] | Literal[1, 2], y: type[C] | Literal[b"a", b"b"]):
     reveal_type(x)  # revealed: Literal[1, 2]
     reveal_type(y)  # revealed: Literal[b"a", b"b"]
+```
+
+## Class objects in unions of instances
+
+A class object can be covered by its metaclass or one of the metaclass's bases. An instance of `C`
+and the class object `C` remain distinct, even when the class object appears twice.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+class Meta(type): ...
+class DerivedMeta(Meta): ...
+class A(metaclass=Meta): ...
+class B(metaclass=DerivedMeta): ...
+class C: ...
+
+def _(value: str | bytes | int | range | bytearray | Exception | C | Meta):
+    reveal_type([value, C, A, B, C])  # revealed: list[str | bytes | int | range | bytearray | Exception | C | Meta | <class 'C'>]
+```
+
+When a metaclass has a generic base, its specialization matters.
+
+```py
+class Tag[T]:
+    value: T
+
+class StringMeta(type, Tag[str]): ...
+class IntMeta(type, Tag[int]): ...
+class X(metaclass=StringMeta): ...
+class Y(metaclass=IntMeta): ...
+
+def _(value: str | bytes | int | range | bytearray | Exception | C | Tag[str]):
+    reveal_type([value, X, Y])  # revealed: list[str | bytes | int | range | bytearray | Exception | C | Tag[str] | <class 'Y'>]
+```
+
+A metaclass that never returns contributes no class object.
+
+```py
+from typing import Never
+
+def fail(*args: object) -> Never:
+    raise ValueError
+
+class Missing(metaclass=fail): ...
+
+def _(value: str | bytes | int | range | bytearray | Exception | C | Meta):
+    reveal_type([value, Missing])  # revealed: list[str | bytes | int | range | bytearray | Exception | C | Meta]
 ```
 
 ## A specialized sequence can distinguish literals of the same kind

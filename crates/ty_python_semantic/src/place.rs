@@ -11,7 +11,7 @@ use ty_module_resolver::{
 
 use crate::dunder_all::dunder_all_names;
 use crate::reachability::{
-    NarrowingProjector, ReachabilityEvaluationCache, evaluate_reachability,
+    NarrowingProjector, ProjectionSharing, ReachabilityEvaluationCache, evaluate_reachability,
     evaluate_reachability_with_cache,
 };
 use crate::types::{
@@ -1859,6 +1859,11 @@ fn place_from_bindings_impl<'db>(
     let predicates = bindings_with_constraints.predicates();
     let reachability_constraints = bindings_with_constraints.reachability_constraints();
     let boundness_analysis = bindings_with_constraints.boundness_analysis();
+    let sharing = if bindings_with_constraints.as_single().is_some() {
+        ProjectionSharing::Isolated
+    } else {
+        ProjectionSharing::Shared
+    };
     let mut bindings_with_constraints = bindings_with_constraints.peekable();
 
     let is_non_exported = |binding: Definition<'db>| {
@@ -2037,7 +2042,7 @@ fn place_from_bindings_impl<'db>(
                         )
                         .with_reachability_cache(reachability_cache, reachability_constraints)
                     })
-                    .narrow(constraint, binding_ty),
+                    .narrow(constraint, binding_ty, sharing),
             };
             Some((narrowed, static_reachability))
         },

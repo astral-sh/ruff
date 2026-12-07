@@ -7,7 +7,6 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use colored::Colorize;
-use path_slash::PathExt;
 use ruff_db::Db;
 use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId};
@@ -112,9 +111,10 @@ pub fn match_file(
         (assertions, diagnostics)
     } else {
         let parsed = parsed_module(db, PythonFile::new(db, file, python_version)).load(db);
+        let tokens = parsed.tokens(db);
         let assertions = InlineFileAssertions::from_file(
             source.as_str(),
-            AssertionSource::Python(&parsed),
+            AssertionSource::Python(tokens),
             &line_index,
         );
 
@@ -122,10 +122,7 @@ pub fn match_file(
         // which the diagnostic appears. This can differ from the line containing the start of the
         // diagnostic range, for example for syntax errors inside stringized annotations.
         let diagnostics = SortedDiagnostics::new(diagnostics, &|diagnostic_range| {
-            let token_start = parsed
-                .tokens()
-                .token_range(diagnostic_range.start())
-                .start();
+            let token_start = tokens.token_range(diagnostic_range.start()).start();
             line_index.line_index(token_start)
         });
         (assertions, diagnostics)
@@ -294,14 +291,12 @@ fn discard_todo_metadata(ty: &str) -> Cow<'_, str> {
 /// tests, since in some edge cases the display of a type can include a path to the
 /// file in which the type was defined (e.g. `foo.bar.A @ src/foo/bar.py:10:5` on Unix,
 /// but `foo.bar.A @ src\foo\bar.py:10:5` on Windows).
-fn normalize_paths(ty: &str) -> Cow<'_, str> {
+pub(crate) fn normalize_paths(ty: &str) -> Cow<'_, str> {
     static PATH_IN_CLASS_DISPLAY_REGEX: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"( @ )([^\.]+?)(\.pyi?:\d)").unwrap());
+        LazyLock::new(|| regex::Regex::new(r"( @ )(.+?)(\.pyi?:\d)").unwrap());
 
     fn normalize_path_captures(path_captures: &regex::Captures) -> String {
-        let normalized_path = std::path::Path::new(&path_captures[2])
-            .to_slash()
-            .expect("Python module paths should be valid UTF-8");
+        let normalized_path = path_captures[2].replace('\\', "/");
 
         format!(
             "{}{}{}",

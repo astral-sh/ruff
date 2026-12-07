@@ -701,6 +701,45 @@ def _(
     Target(maybe, b=2)
 ```
 
+When copying a `TypedDict`, we still check keyword overrides for invalid values and duplicate
+arguments.
+
+```py
+def _(target: Target):
+    reveal_type(Target(target, b=2))  # revealed: Target
+    Target(target, b="wrong")  # error: [invalid-argument-type]
+    Target(target, **{"b": 1}, b=2)  # error: [parameter-already-assigned]
+```
+
+The positional argument still gets the declared types of fields that the keywords leave intact. Here
+the constructor supplies the lambda's parameter type and replaces the original `count`.
+
+```py
+from typing import Callable
+
+class Factory(TypedDict):
+    make: Callable[[int], str]
+    count: int
+
+def _(factory: Factory, cond: bool):
+    Factory(
+        factory if cond else {"make": lambda n: str(reveal_type(n)), "count": "ignored"},  # revealed: int
+        count=1,
+    )
+```
+
+An unannotated dictionary keeps its inferred type. The diagnostic shows the keys left after the
+overrides.
+
+```py
+def _():
+    mapping = {}
+    mapping["a"] = 1
+    # error: [invalid-argument-type] "Argument of type `dict[str, int]` is not assignable to `<TypedDict with items 'a'>`"
+    Target(mapping, b=2)
+    reveal_type(mapping)  # revealed: dict[str, int]
+```
+
 Mixed constructors should stay lenient for non-`TypedDict` positional mappings once the keyword
 arguments cover the full schema:
 
@@ -3216,6 +3255,55 @@ def _(payload: Payload | Payload2) -> None:
     takes_resolved(payload.get("resolved", {}))
 ```
 
+Keys with identical declared types retain their common value type when the key is a union of
+literals. Required and non-required fields remain separate because only non-required fields can
+return the default:
+
+```py
+from typing import Literal, NotRequired, TypedDict
+
+class Counts(TypedDict):
+    first: int
+    second: int
+    optional_first: NotRequired[int]
+    optional_second: NotRequired[int]
+
+def equivalent_keys(
+    data: Counts,
+    required: Literal["first", "second"],
+    optional: Literal["optional_first", "optional_second"],
+    default: bytes,
+) -> None:
+    reveal_type(data.get(required))  # revealed: int
+    reveal_type(data.get(required, default))  # revealed: int
+    reveal_type(data.get(optional))  # revealed: int | None
+    reveal_type(data.get(optional, default))  # revealed: int | bytes
+    reveal_type(data.get("optional_second", default))  # revealed: int | bytes
+```
+
+The field type also provides context for an empty dictionary default with a union of optional keys:
+
+```py
+class ResolvedPayload(TypedDict, total=False):
+    first: ResolvedData
+    second: ResolvedData
+
+def _(data: ResolvedPayload, key: Literal["first", "second"]):
+    reveal_type(data.get(key, {}))  # revealed: ResolvedData
+```
+
+Grouping currently uses type identity. Reordered unions get separate overloads, as do a PEP 695 type
+alias and its target. TODO: Group keys with equivalent declared types.
+
+```py
+class ReorderedFields(TypedDict):
+    first: int | str
+    second: str | int
+
+def _(data: ReorderedFields, key: Literal["first", "second"]):
+    reveal_type(data.get(key))  # revealed: Unknown | None
+```
+
 Nested calls can infer different defaults even when the overloads for different keys share a
 synthetic type variable.
 
@@ -4172,6 +4260,111 @@ bad_child1 = Child(c=[1])
 
 # error: [missing-typed-dict-key] "Missing required key 'c' in TypedDict `Child` constructor"
 bad_child2 = Child(b="test")
+```
+
+## Subclassing an imported recursive `TypedDict`
+
+Checking a subclass can be the first time ty needs the fields of its base. Here, resolving
+`Node.parent` leads back to `Node` itself. We should still diagnose the incompatible override.
+
+```toml
+[environment]
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+from typing_extensions import ReadOnly, TypedDict
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    parent: Node | None
+
+class Linked(Base):
+    next: Linked | None
+
+class Node(Linked): ...
+```
+
+`app.py`:
+
+```py
+from model import Node
+
+class Leaf(Node):
+    parent: str  # error: [invalid-typed-dict-field] "Inherited mutable field type `Node | None` is incompatible with `str`"
+```
+
+## Imported fields that refer back to sibling subclasses
+
+To check `Child`, ty needs the fields of `Node`. Resolving their annotations leads back to `Child`
+and `Sibling`. We should still infer both alternatives for the inherited `extra` field.
+
+```toml
+[environment]
+python-version = "3.12"
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Self
+from typing_extensions import ReadOnly, TypedDict
+
+if TYPE_CHECKING:
+    from child import Child, Sibling
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    value: Self | Sibling
+
+class Linked(Base):
+    target: Sibling | None
+
+class Node(Linked):
+    tag: Sibling | Self
+    extra: Child | Sibling
+```
+
+`child.py`:
+
+```py
+from model import Node
+
+class Child(Node): ...
+class Sibling(Node): ...
+
+def check(child: Child):
+    reveal_type(child["extra"])  # revealed: Child | Sibling
+```
+
+## Calling `get` on a recursive `TypedDict`
+
+To infer the return type of `Left.get`, ty collects the inherited fields of `Left`. Resolving
+`Base.value` can lead back to those fields through `Child`.
+
+```py
+from __future__ import annotations
+from typing_extensions import ReadOnly, TypedDict
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    value: Child | None
+
+class Left(Base):
+    left: Left | None
+
+class Right(Base):
+    right: int | Child
+
+class Child(Left, Right): ...
+
+def make_left() -> Left:
+    return {"value": None, "left": None}
+
+reveal_type(make_left().get("value"))  # revealed: Child | None
 ```
 
 ## Incompatible field overrides

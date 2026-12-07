@@ -664,7 +664,7 @@ mod tests {
             // Configure search paths with site-packages
             let search_paths = SearchPathSettings {
                 src_roots: vec![project_root.clone()],
-                site_packages_paths: vec![site_packages_path.clone()],
+                site_packages_paths: vec![site_packages_path],
                 ..SearchPathSettings::empty()
             }
             .to_search_paths(db.system(), db.vendored(), &FallibleStrategy)
@@ -674,11 +674,6 @@ mod tests {
             let mut settings = project.program_settings(&db).clone();
             settings.search_paths = search_paths;
             project.update_program(&mut db, settings);
-
-            db.files()
-                .try_add_root(&db, &project_root, FileRootKind::Project);
-            db.files()
-                .try_add_root(&db, &site_packages_path, FileRootKind::SearchPath);
 
             let mut cursor: Option<Cursor> = None;
             for &Source {

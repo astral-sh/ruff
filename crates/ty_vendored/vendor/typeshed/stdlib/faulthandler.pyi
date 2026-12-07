@@ -1,7 +1,7 @@
 """faulthandler module."""
 
 import sys
-from _typeshed import FileDescriptorLike
+from _typeshed import FileDescriptorLike, FloatInt
 
 def cancel_dump_traceback_later() -> None:
     """Cancel the previous call to dump_traceback_later()."""
@@ -29,7 +29,7 @@ if sys.version_info >= (3, 14):
 
 if sys.version_info >= (3, 15):
     def dump_traceback_later(
-        timeout: float,
+        timeout: FloatInt,
         repeat: bool = False,
         file: FileDescriptorLike = sys.stderr,
         exit: bool = False,
@@ -45,7 +45,7 @@ if sys.version_info >= (3, 15):
 
 else:
     def dump_traceback_later(
-        timeout: float, repeat: bool = False, file: FileDescriptorLike = sys.stderr, exit: bool = False
+        timeout: FloatInt, repeat: bool = False, file: FileDescriptorLike = sys.stderr, exit: bool = False
     ) -> None:
         """Dump the traceback of all threads in timeout seconds,
         or each timeout seconds if repeat is True. If exit is True, call _exit(1) which is not safe.

@@ -1512,6 +1512,7 @@ reveal_type(D(1, "string"))  # revealed: D[Literal[1], Literal["string"]]
 
 ```py
 from dataclasses import dataclass
+from typing import Never
 from ty_extensions._internal import generic_context, into_regular_callable
 
 @dataclass
@@ -1528,6 +1529,7 @@ reveal_type(generic_context(A))
 reveal_type(generic_context(into_regular_callable(A)))
 
 reveal_type(A(x=1))  # revealed: A[int]
+A[Never](x=1)  # error: [invalid-argument-type]
 ```
 
 ### Self fields in generic dataclasses
@@ -2831,6 +2833,57 @@ class Sub(Base[Sub]): ...
 
 ```pyi
 class Derived[T](list[Derived[T]]): ...
+```
+
+### Related class objects in a recursive list base
+
+`Child[int]` inherits from `Parent[int]`, so the list element type simplifies to `type[Parent[int]]`
+even when the type parameter constraints refer to the same union.
+
+```py
+type Kind = type[Parent[int]] | type[Child[int]]
+
+class Parent[T: (int, Kind)](list["type[Parent[int]] | type[Child[int]]"]):
+    value: T
+
+class Child[T: (int, Kind)](Parent[T]): ...
+
+def check(cls: type[Parent[int]]):
+    items = cls([cls])
+    reveal_type(items[0])  # revealed: type[Parent[int]]
+    items.append(1)  # error: [invalid-argument-type]
+```
+
+### Inherited class methods in a recursive list base
+
+`bind` returns the same class method bound to different receivers. Since `B[int]` inherits from
+`A[int]`, the method bound to `type[A[int]]` covers both cases, even while resolving the recursive
+constraint on `T`.
+
+```py
+from __future__ import annotations
+from typing import cast
+from ty_extensions._internal import TypeOf
+
+class Base:
+    @classmethod
+    def hook(cls) -> None: ...
+
+def bind[U: Base](cls: type[U]) -> TypeOf[cast(type[U], Base).hook]:
+    return cls.hook
+
+class A[T: (int, TypeOf[bind(A[int])] | TypeOf[bind(B[int])])](
+    Base,
+    list["TypeOf[bind(A[int])] | TypeOf[bind(B[int])]"],
+):
+    value: T
+
+class B[T: (int, TypeOf[bind(A[int])] | TypeOf[bind(B[int])])](A[T]):
+    extra: T
+
+def check(items: A[int]):
+    reveal_type(items[0])  # revealed: bound method type[A[int]].hook() -> None
+    items.append(0)  # error: [invalid-argument-type]
 ```
 
 ### Direct cyclic inheritance

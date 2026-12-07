@@ -28,11 +28,14 @@ impl UnusedSuppressionKind {
 }
 
 /// ## What it does
-/// Checks for `noqa` directives that are no longer applicable.
+/// Checks for unused `noqa`, `ruff: ignore`, and `ruff: disable` comments.
+///
+/// Ruff skips this check if the file fails to parse. Rules that depend on the
+/// syntax tree don't run in that case, so their suppressions can appear unused.
 ///
 /// ## Why is this bad?
-/// A `noqa` directive that no longer matches any diagnostic violations is
-/// likely included by mistake, and should be removed to avoid confusion.
+/// A suppression that no longer matches any diagnostics can hide future
+/// violations of the same rule.
 ///
 /// ## Example
 /// ```python

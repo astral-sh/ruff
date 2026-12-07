@@ -49,7 +49,7 @@ impl EnvVars {
     /// Path to a `ty.toml` configuration file to use.
     ///
     /// When set, ty will use this file for configuration instead of
-    /// discovering configuration files automatically.
+    /// discovering project configuration files automatically.
     ///
     /// Equivalent to the `--config-file` command-line argument.
     pub const TY_CONFIG_FILE: &'static str = "TY_CONFIG_FILE";

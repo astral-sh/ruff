@@ -13,7 +13,7 @@ build-constraints = [{ name = "setuptools", specifier = "==84.0.0", hashes = ["s
 [[package]]
 name = "mypy-primer"
 version = "0.1.0"
-source = { git = "https://github.com/hauntsaninja/mypy_primer#4f8b6f3e4b3a970beb4eec66f0f84fc73a46cb3e" }
+source = { git = "https://github.com/hauntsaninja/mypy_primer#1abcf34f58c5658e72803cc0bc629ec5fe1d4663" }
 dependencies = [
     { name = "tomlkit" },
 ]

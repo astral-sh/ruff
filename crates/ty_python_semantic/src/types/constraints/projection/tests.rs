@@ -6,8 +6,8 @@ use rustc_hash::FxHashSet;
 use ty_python_core::ProgramFile;
 
 use super::{
-    CandidateSearch, ProjectionError, ProjectionTypeBudget, SolutionBudget, SolutionLimits,
-    SolutionProjection,
+    CandidateSearch, ProjectionError, ProjectionTypeBudget, SolutionBudget, SolutionCache,
+    SolutionContext, SolutionProjection,
 };
 use crate::db::tests::{TestDb, setup_db};
 use crate::place::global_symbol;
@@ -612,7 +612,7 @@ fn unspecialized_phantom_argument_respects_the_evidence_policy() -> anyhow::Resu
             &env,
             set,
             inferable,
-            SolutionLimits::unbounded(build.budget),
+            SolutionContext::unbounded(build.budget, &SolutionCache::default()),
             policy,
             CandidateSearch::All(ReportDiagnostics::Yes),
         )

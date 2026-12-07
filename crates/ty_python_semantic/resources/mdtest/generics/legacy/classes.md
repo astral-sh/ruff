@@ -2259,7 +2259,7 @@ reveal_type(D(1, "string"))  # revealed: D[int, Literal["string"]]
 
 ```py
 from dataclasses import dataclass
-from typing_extensions import Generic, TypeVar
+from typing_extensions import Generic, Never, TypeVar
 from ty_extensions._internal import generic_context, into_regular_callable
 
 T = TypeVar("T")
@@ -2278,6 +2278,7 @@ reveal_type(generic_context(A))
 reveal_type(generic_context(into_regular_callable(A)))
 
 reveal_type(A(x=1))  # revealed: A[int]
+A[Never](x=1)  # error: [invalid-argument-type]
 ```
 
 ### Self fields in generic dataclasses
@@ -3971,6 +3972,60 @@ from typing_extensions import Generic, TypeVar
 T = TypeVar("T")
 
 class Derived(list[Derived[T]], Generic[T]): ...
+```
+
+### Related class objects in a recursive list base
+
+`Child[int]` inherits from `Parent[int]`, so the list element type simplifies to `type[Parent[int]]`
+even when the type parameter constraints refer to the same union.
+
+```py
+from typing import Generic, TypeVar
+
+T = TypeVar("T", int, "type[Parent[int]] | type[Child[int]]")
+
+class Parent(list["type[Parent[int]] | type[Child[int]]"], Generic[T]):
+    value: T
+
+class Child(Parent[T]): ...
+
+def check(cls: type[Parent[int]]):
+    items = cls([cls])
+    reveal_type(items[0])  # revealed: type[Parent[int]]
+    items.append(1)  # error: [invalid-argument-type]
+```
+
+### Inherited class methods in a recursive list base
+
+`bind` returns the same class method bound to different receivers. Since `B[int]` inherits from
+`A[int]`, the method bound to `type[A[int]]` covers both cases, even while resolving the recursive
+constraint on `T`.
+
+```py
+from __future__ import annotations
+from typing import Generic, TypeVar, cast
+from ty_extensions._internal import TypeOf
+
+class Base:
+    @classmethod
+    def hook(cls) -> None: ...
+
+U = TypeVar("U", bound=Base)
+
+def bind(cls: type[U]) -> TypeOf[cast(type[U], Base).hook]:
+    return cls.hook
+
+T = TypeVar("T", int, "TypeOf[bind(A[int])] | TypeOf[bind(B[int])]")
+
+class A(Base, list["TypeOf[bind(A[int])] | TypeOf[bind(B[int])]"], Generic[T]):
+    value: T
+
+class B(A[T]):
+    extra: T
+
+def check(items: A[int]):
+    reveal_type(items[0])  # revealed: bound method type[A[int]].hook() -> None
+    items.append(0)  # error: [invalid-argument-type]
 ```
 
 ### Direct cyclic inheritance

@@ -169,7 +169,7 @@ fn unbound_member_contract<'db>(
     if owner.is_object(db) && matches!(name, "__class__" | "__hash__" | "__dict__") {
         return None;
     }
-    let (literal, _) = owner.static_class_literal(db)?;
+    let literal = owner.static_class_literal(db)?;
     // NamedTuple fields have a dedicated override rule, including synthesized properties.
     if CodeGeneratorKind::NamedTuple.matches(db, literal.into())
         && literal
@@ -475,7 +475,7 @@ fn attribute_violation<'db>(
         && receiver
             .nominal_class(db, env)
             .and_then(|class| class.static_class_literal(db))
-            .is_some_and(|(class, _)| django::is_model(db, class))
+            .is_some_and(|class| django::is_model(db, class))
     {
         return None;
     }
@@ -544,7 +544,7 @@ fn attribute_violation<'db>(
         && target_receiver
             .nominal_class(db, env)
             .and_then(|class| class.static_class_literal(db))
-            .is_some_and(|(literal, _)| literal.is_neutral_dataclass(db))
+            .is_some_and(|literal| literal.is_neutral_dataclass(db))
         && source.is_frozen_field
     {
         return None;
@@ -861,7 +861,7 @@ pub(super) fn check_instance_overrides<'db>(
 ) {
     let db = context.db();
     let env = &context.program_environment();
-    let Some((literal, _)) = class.static_class_literal(db) else {
+    let Some(literal) = class.static_class_literal(db) else {
         return;
     };
     for name in super::declared_instance_attribute_names(db, literal.body_scope(db)) {
@@ -1178,7 +1178,7 @@ pub(super) fn check_inherited_conflict<'db>(
             }
         }
         for owner in [owner, target_owner] {
-            let Some((literal, _)) = owner.static_class_literal(db) else {
+            let Some(literal) = owner.static_class_literal(db) else {
                 continue;
             };
             let definition = place_table(db, literal.body_scope(db))

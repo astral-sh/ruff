@@ -405,7 +405,7 @@ impl Notebook {
     /// `cell` is the cell's index among all of the notebook's cells, the same index that
     /// [`NotebookIndex::cell`] returns. Returns `None` for cells that aren't part of the
     /// concatenated document, such as Markdown cells and code cells that use a cell magic.
-    pub fn cell_range(&self, cell: OneIndexed) -> Option<TextRange> {
+    fn cell_range(&self, cell: OneIndexed) -> Option<TextRange> {
         // The concatenated document only contains valid Python code cells, so the cell offsets
         // are indexed by the cell's position among those cells, not among all cells.
         let raw_cell_index = u32::try_from(cell.to_zero_indexed()).ok()?;
@@ -420,8 +420,8 @@ impl Notebook {
     /// Returns the text range in the concatenated document of the contents of the cell with
     /// index `cell`, excluding the synthetic newline that separates it from the next cell.
     ///
-    /// Like [`Notebook::cell_range`], `cell` is the cell's index among all of the notebook's
-    /// cells.
+    /// `cell` is the cell's index among all notebook cells, the same index that
+    /// [`NotebookIndex::cell`] returns.
     pub fn cell_content_range(&self, cell: OneIndexed) -> Option<TextRange> {
         let range = self.cell_range(cell)?;
         let end = range

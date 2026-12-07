@@ -423,6 +423,27 @@ reveal_type(User.__init__)  # revealed: (self: User, /, age: bytes) -> None
 reveal_type(User(b"36").age)  # revealed: int
 ```
 
+Validators run after converters, so the constructor takes `int | None` as an input for `age` here:
+
+```py
+from attrs import Attribute
+
+def convert_age(value: int | None) -> int:
+    return 0 if value is None else value
+
+def non_negative(instance: object, attr: Attribute, value: int) -> None:  # error: [missing-type-argument]
+    if value < 0:
+        raise ValueError
+
+@define
+class Child:
+    age: int = field(default=0, converter=convert_age, validator=non_negative)
+
+reveal_type(Child.__init__)  # revealed: (self: Child, /, age: int | None = ...) -> None
+reveal_type(Child(age=None).age)  # revealed: int
+Child(age="5")  # error: [invalid-argument-type]
+```
+
 ## Custom initialization
 
 With `init=False`, attrs generates an `__attrs_init__` method that a custom `__init__` can call to

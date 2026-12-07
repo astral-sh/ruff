@@ -2,7 +2,7 @@ use crate::Db;
 use crate::types::typevar::TypeVarSet;
 use ruff_python_ast as ast;
 use ruff_text_size::TextRange;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::cell::RefCell;
 
@@ -11,12 +11,12 @@ use crate::types::constraints::ConstraintSetBuilder;
 use crate::types::context::InferContext;
 use crate::types::cyclic::CycleDetector;
 use crate::types::equality::{
-    ComparisonSoundnessPolicy, ContainerElementEqualityEvaluator, equality_truthiness,
+    self, ComparisonSoundnessPolicy, ContainerElementEqualityEvaluator, equality_truthiness,
     inequality_truthiness,
 };
 use crate::types::iteration::extract_literal_container_element_types;
 use crate::types::known_instance::{FunctoolsPartialInstance, InternedType, MethodWrapper};
-use crate::types::literal::{LiteralComparisonKind, WideLiteralComparison};
+use crate::types::literal::{LiteralComparisonKind, LiteralMembership, WideLiteralComparison};
 use crate::types::tuple::{Tuple, TupleSpec};
 use crate::types::{
     BoundMethodType, CallableType, DynamicType, FunctionType, IntersectionBuilder,
@@ -809,17 +809,28 @@ fn fixed_membership_truthiness<'db>(
 ) -> Truthiness {
     let db = context.db();
     let env = context.program_environment();
+    let literals = LiteralMembership::new(db, needle, elements.len());
     let soundness_policy =
         ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(context.file()));
     let mut equality = ContainerElementEqualityEvaluator::new(db, env, soundness_policy);
+    let mut compared = FxHashSet::default();
     let mut truthiness = Truthiness::AlwaysFalse;
     for &element in elements {
-        // It's okay to ignore errors here because Python doesn't call `__bool__`
-        // for different union variants. Instead, this is just for us to
-        // evaluate a possibly truthy value to `false` or `true`.
-        truthiness = truthiness.or(equality
-            .element_truthiness(element, needle)
-            .unwrap_or_else(|error| error.fallback_truthiness()));
+        let matches = match literals
+            .as_ref()
+            .and_then(|set| set.element_truthiness(db, element))
+        {
+            Some(matches) => matches,
+            // Each fallback comparison can walk the entire union. Repeating the
+            // same element type cannot change the result of membership.
+            None if literals.is_some() && !compared.insert(element) => continue,
+            // Python doesn't call `__bool__` for different union variants. We only
+            // need to know whether the comparison can be truthy or falsy here.
+            None => equality
+                .element_truthiness(element, needle)
+                .unwrap_or_else(|error| error.fallback_truthiness()),
+        };
+        truthiness = truthiness.or(matches);
         if truthiness.is_always_true() {
             break;
         }
@@ -881,6 +892,9 @@ fn infer_binary_type_comparison_inner<'db>(
     let db = context.db();
     let env = &context.program_environment();
 
+    // If `x` and `y` belong to a `StrEnum` with 100 distinct values, `x.value == y.value`
+    // compares two unions of 100 string literals. Check for overlap without visiting
+    // all 10,000 pairs. For `x.value < y.value`, check the operator on two `str` operands.
     if let Some(comparison) = WideLiteralComparison::new(db, env, left, right) {
         if let NonIdentityOperator::Rich(
             rich @ (RichCompareOperator::Eq | RichCompareOperator::Ne),
@@ -894,6 +908,25 @@ fn infer_binary_type_comparison_inner<'db>(
 
         let (left, right) = comparison.widened_operands(db, env);
         return infer_binary_type_comparison_inner(context, left, op, right, range, visitor);
+    }
+
+    // For `x == y.value` on the same enum, each possible string matches one member
+    // of the enum and differs from the rest. Infer the result once per string,
+    // keeping the whole enum as the type of `x`.
+    if let NonIdentityOperator::Rich(rich) = op
+        && let Some(pairs) = equality::enum_value_comparison_pairs(db, env, left, right, rich)
+    {
+        let mut builder = UnionBuilder::new(db, env);
+        for (left, right) in pairs {
+            builder.add_in_place(infer_rich_comparison(
+                context,
+                left,
+                right,
+                rich,
+                MemberLookupPolicy::default(),
+            )?);
+        }
+        return Ok(builder.build());
     }
 
     let try_dunder = |policy: MemberLookupPolicy| {
@@ -928,6 +961,12 @@ fn infer_binary_type_comparison_inner<'db>(
     {
         let truthiness = fixed_membership_truthiness(context, left, right_tuple.elements_slice())
             .negate_if(op.is_not_in());
+        return Ok(Type::from_truthiness(db, env, truthiness));
+    }
+
+    if let NonIdentityOperator::Rich(rich) = op
+        && let Some(truthiness) = equality::complement_member_truthiness(db, env, left, right, rich)
+    {
         return Ok(Type::from_truthiness(db, env, truthiness));
     }
 

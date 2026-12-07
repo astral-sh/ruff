@@ -27,6 +27,10 @@ use crate::{AlwaysFixableViolation, Edit, Fix};
 /// ```pyi
 /// def func(param: int) -> str: ...
 /// ```
+///
+/// ## Fix safety
+/// This fix is always marked as unsafe because removing a docstring deletes
+/// text that may contain useful documentation or context.
 #[derive(ViolationMetadata)]
 #[violation_metadata(stable_since = "v0.0.253", category = Category::Pedantic)]
 pub(crate) struct DocstringInStub;

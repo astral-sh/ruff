@@ -847,6 +847,46 @@ combine([right, left])  # error: [invalid-argument-type]
 reveal_type(combine([left, left]))  # revealed: (x: int, y: object, /) -> list[int]
 ```
 
+### Inferring a parameter list from one arm of a union
+
+The callable arm determines the parameter list. The `int` arm places no constraints on it.
+
+```py
+from typing import Callable
+
+def require_callback[**P, R](value: Callable[P, R] | int) -> Callable[P, R]:
+    if isinstance(value, int):
+        raise TypeError
+    return value
+
+def check[**P](concrete: Callable[[str], bool] | int, forwarded: Callable[P, bool] | int):
+    callback = require_callback(concrete)
+    reveal_type(callback)  # revealed: (str, /) -> bool
+    callback(1)  # error: [invalid-argument-type]
+    reveal_type(require_callback(forwarded))  # revealed: (**P@check) -> bool
+```
+
+### Inferring a shared parameter list in a type guard
+
+Both arms of the union share `P`. Preserving it lets `TypeIs` distinguish the callable with the
+extra parameter in both branches.
+
+```py
+from typing import Callable, Concatenate, TypeIs
+
+def has_int[**P](
+    f: Callable[Concatenate[int, P], bool] | Callable[P, bool],
+) -> TypeIs[Callable[Concatenate[int, P], bool]]:
+    raise NotImplementedError
+
+def check[**P](f: Callable[Concatenate[int, P], bool] | Callable[P, bool]):
+    if has_int(f):
+        reveal_type(f)  # revealed: (int, /, *args: P@check.args, **kwargs: P@check.kwargs) -> bool
+    else:
+        # revealed: ((**P@check) -> bool) & ~((int, /, *args: P@check.args, **kwargs: P@check.kwargs) -> bool)
+        reveal_type(f)
+```
+
 ### Repeated parameter lists retain outer variables
 
 A concrete parameter list cannot satisfy an arbitrary enclosing `ParamSpec`.
@@ -3668,4 +3708,53 @@ class Box[C]:
             callback(1)
 
         raise NotImplementedError
+```
+
+## Inferring a shared `ParamSpec` from overloaded methods
+
+The methods in each pair accept some of the same calls, but we currently fail to infer a shared `P`
+for `choose`.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import Callable, overload
+
+class A: ...
+class B(A): ...
+
+def choose[**P](a: Callable[P, int], b: Callable[P, int]) -> Callable[P, int]: ...
+
+class Scope[T]:
+    @overload
+    def left(self, x: int, /) -> int: ...
+    @overload
+    def left(self, x: T, /) -> int: ...
+    @overload
+    def left(self, x: A, /) -> int: ...
+    @overload
+    def right(self, x: int, /) -> int: ...
+    @overload
+    def right(self, x: B, /) -> int: ...
+    @overload
+    def right(self, x: str, /) -> int: ...
+    @overload
+    def other(self, x: str, /) -> int: ...
+    @overload
+    def other(self, x: A, /) -> int: ...
+    @overload
+    def other(self, x: bytes, /) -> int: ...
+```
+
+```py
+from overloaded import Scope, choose
+
+def f[T](s: Scope[T]):
+    # Both first overloads accept `int`. Only `left` accepts every `A`, and only
+    # `right` is guaranteed to accept `str`.
+    choose(s.left, s.right)  # error: [invalid-argument-type]
+
+    # The first overloads differ, but both methods accept `A` in a later overload.
+    # `other` rejects `int`, and `left` need not accept `bytes`.
+    choose(s.left, s.other)  # error: [invalid-argument-type]
 ```
