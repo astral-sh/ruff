@@ -16,7 +16,6 @@ use rayon::prelude::*;
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::find_node::CoveringNode;
-use ruff_python_ast::token::Tokens;
 use ruff_python_ast::{
     self as ast, AnyNodeRef,
     name::Name,
@@ -267,7 +266,6 @@ fn references_for_keyword_arguments_in_file(
 
     let mut finder = KeywordArgumentReferencesFinder(LocalReferencesFinder {
         model: &model,
-        tokens: module.tokens(),
         search,
         references: &mut references,
         mode,
@@ -325,7 +323,6 @@ fn references_for_file(
         search,
         references: &mut references,
         mode,
-        tokens: module.tokens(),
         fixture_match_cache: FxHashMap::default(),
         ancestors: Vec::new(),
     };
@@ -596,7 +593,6 @@ fn collect_fixture_reference_roots<'db>(
 /// AST visitor to find all references to a specific symbol by comparing semantic definitions
 struct LocalReferencesFinder<'a> {
     model: &'a SemanticModel<'a>,
-    tokens: &'a Tokens,
     search: &'a LocalReferenceSearch<'a>,
     references: &'a mut Vec<ReferenceTarget>,
     mode: ReferencesMode,
@@ -695,7 +691,6 @@ impl<'a> SourceOrderVisitor<'a> for LocalReferencesFinder<'a> {
                         search: self.search,
                         references: self.references,
                         mode: self.mode,
-                        tokens: sub_ast.tokens(),
                         fixture_match_cache: FxHashMap::default(),
                         ancestors: Vec::new(),
                     };
@@ -775,19 +770,8 @@ impl<'a> LocalReferencesFinder<'a> {
         self.check_covering_node(&covering_node, kind);
     }
 
-    fn goto_target_for_covering_node<'node>(
-        &self,
-        covering_node: &CoveringNode<'node>,
-    ) -> Option<GotoTarget<'node>> {
-        // Use the start of the covering node as the offset. Any offset within
-        // the node is fine here. Offsets matter only for import statements
-        // where the identifier might be a multi-part module name.
-        let offset = covering_node.node().start();
-        GotoTarget::from_covering_node(self.model, covering_node, offset, self.tokens)
-    }
-
     fn check_covering_node(&mut self, covering_node: &CoveringNode<'_>, kind: OccurrenceKind) {
-        let Some(goto_target) = self.goto_target_for_covering_node(covering_node) else {
+        let Some(goto_target) = GotoTarget::from_name(covering_node) else {
             return;
         };
 

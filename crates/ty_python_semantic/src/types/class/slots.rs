@@ -326,7 +326,7 @@ impl<'db> StaticClassLiteral<'db> {
                 .iter_mro(db, None)
                 .skip(1)
                 .filter_map(ClassBase::into_class)
-                .filter_map(|class| class.static_class_literal(db).map(|(class, _)| class))
+                .filter_map(|class| class.static_class_literal(db))
                 .filter_map(|class| class.slot_names(db))
                 .flatten()
                 .cloned()

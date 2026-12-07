@@ -85,6 +85,48 @@ enum EscapedChar {
     Escape(char),
 }
 
+/// Returns source ranges of recognized backslash escapes in a string or bytes
+/// literal, or a literal part of an f-string or t-string.
+/// Skips malformed escapes.
+pub fn escape_sequence_ranges(
+    source: &str,
+    range: TextRange,
+    flags: AnyStringFlags,
+) -> impl Iterator<Item = TextRange> + '_ {
+    let text = &source[range];
+    let mut backslashes = text
+        .bytes()
+        .enumerate()
+        .filter_map(|(index, byte)| (byte == b'\\').then_some(index))
+        .peekable();
+
+    std::iter::from_fn(move || {
+        if flags.is_raw_string() {
+            return None;
+        }
+
+        while let Some(index) = backslashes.next() {
+            // Only \\ can contain a second backslash. Bound the parser at the
+            // next candidate so even an unfinished \N{... stops there.
+            backslashes.next_if_eq(&(index + 1));
+            let end = backslashes.peek().copied().unwrap_or(text.len());
+
+            let mut parser = StringParser::new(&text[..end], flags, range.start(), range);
+            parser.skip_bytes(index + 1);
+
+            // A line continuation consumes the escape without producing a character.
+            if let Ok(Some(EscapedChar::Literal(_)) | None) = parser.parse_escaped_char() {
+                return Some(TextRange::new(
+                    parser.compute_position(index),
+                    parser.position(),
+                ));
+            }
+        }
+
+        None
+    })
+}
+
 struct StringParser<'src> {
     /// The raw content of the string e.g., the `foo` part in `"foo"`.
     source: &'src str,

@@ -181,7 +181,7 @@ Module(
 2 | @(*x)
 3 | @((*x))
 4 | @yield x
-  |  ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |  ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 5 | @yield from x
 6 | def foo(): ...
   |
@@ -191,6 +191,6 @@ Module(
 3 | @((*x))
 4 | @yield x
 5 | @yield from x
-  |  ^^^^^^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |  ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 6 | def foo(): ...
   |

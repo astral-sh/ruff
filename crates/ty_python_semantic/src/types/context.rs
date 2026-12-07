@@ -31,7 +31,7 @@ use crate::{
     lint::{LintId, LintMetadata},
     suppression::suppressions,
 };
-use ty_module_resolver::ResolverEnvironment;
+use ty_module_resolver::{ImportingFile, ResolverEnvironment};
 use ty_python_core::definition::Definition;
 use ty_python_core::scope::ScopeId;
 use ty_python_core::{ProgramFile, semantic_index};
@@ -218,6 +218,13 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
     #[inline]
     pub(crate) fn program_environment(&self) -> &'ast ProgramEnvironment<'db> {
         self.program_environment
+    }
+
+    pub(crate) fn importing_file(&self) -> ImportingFile<'db> {
+        ImportingFile::File(
+            self.file,
+            self.program_environment.resolver_environment(self.db),
+        )
     }
 
     /// The module for which the types are inferred.
@@ -426,7 +433,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
             .ancestor_scopes(scope_id)
             .filter_map(|(_, scope)| scope.node().as_function())
             .filter_map(|node| {
-                infer_definition_types(self.db(), index.expect_single_definition(node))
+                infer_definition_types(self.db(), index.expect_single_definition(self.db(), node))
                     .undecorated_type()
                     .and_then(Type::as_function_literal)
             })

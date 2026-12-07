@@ -219,4 +219,4 @@ Module(
 2 | f"{*}"
 3 | f"{*x and y}"
 4 | f"{*yield x}"
-  |     ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |     ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

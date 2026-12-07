@@ -86,7 +86,7 @@ pub fn signature_help<'db>(
     let source = source_text(db, python_file.file(db));
 
     // Get the call expression at the given position.
-    let (call_expr, current_arg_index) = get_call_expr(&parsed, &source, offset)?;
+    let (call_expr, current_arg_index) = get_call_expr(db, &parsed, &source, offset)?;
 
     let model = SemanticModel::new(db, file);
 
@@ -118,6 +118,7 @@ pub fn signature_help<'db>(
 /// Returns the innermost call expression that contains the specified offset
 /// and the index of the argument that the offset maps to.
 fn get_call_expr<'ast>(
+    db: &dyn Db,
     parsed: &'ast ruff_db::parsed::ParsedModuleRef,
     source: &str,
     offset: TextSize,
@@ -130,7 +131,7 @@ fn get_call_expr<'ast>(
 
     // Find the token under the cursor and use its offset to find the node
     let token = parsed
-        .tokens()
+        .tokens(db)
         .at_offset(token_offset)
         .max_by_key(|token| match token.kind() {
             TokenKind::Identifier

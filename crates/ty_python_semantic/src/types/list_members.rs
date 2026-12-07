@@ -7,15 +7,14 @@
 
 use std::cmp::Ordering;
 
-use itertools::Itertools;
+use itertools::{Either, Itertools};
 use ruff_python_ast::name::Name;
 use rustc_hash::FxHashSet;
 
 use crate::{
     Db,
     place::{
-        DefinedPlace, Place, PlaceWithDefinition, imported_symbol, place_from_bindings,
-        place_from_declarations,
+        Place, PlaceWithDefinition, imported_symbol, place_from_bindings, place_from_declarations,
     },
     reachability::ReachabilityConstraintsExtension,
     types::{
@@ -85,19 +84,38 @@ pub(crate) fn all_end_of_scope_members<'db>(
         ))
 }
 
-/// Iterate over all declarations and bindings that are reachable anywhere
-/// in the given scope.
-pub(crate) fn all_reachable_members<'db>(
+/// Which names to resolve in a scope.
+#[derive(Clone, Copy)]
+pub(crate) enum MemberNames<'a> {
+    All,
+    Only(&'a [&'a str]),
+}
+
+/// Iterate over declarations and bindings for the requested names that are
+/// reachable anywhere in the given scope.
+pub(crate) fn reachable_members<'db>(
     db: &'db dyn Db,
     scope_id: ScopeId<'db>,
-) -> impl Iterator<Item = MemberWithDefinition<'db>> + 'db {
+    names: MemberNames<'_>,
+) -> impl Iterator<Item = MemberWithDefinition<'db>> {
     let env = ProgramEnvironment::from_scope(scope_id);
 
     let use_def_map = use_def_map(db, scope_id);
     let table = place_table(db, scope_id);
 
-    use_def_map
-        .all_reachable_symbols()
+    let symbols = match names {
+        MemberNames::Only(names) => Either::Left(names.iter().filter_map(move |name| {
+            let id = table.symbol_id(name)?;
+            Some((
+                id,
+                use_def_map.reachable_symbol_declarations(id),
+                use_def_map.reachable_symbol_bindings(id),
+            ))
+        })),
+        MemberNames::All => Either::Right(use_def_map.all_reachable_symbols()),
+    };
+
+    symbols
         .flat_map(move |(symbol_id, declarations, bindings)| {
             let symbol = table.symbol(symbol_id);
 
@@ -168,20 +186,32 @@ enum MemberAccess {
     Instance,
 }
 
-struct AllMembers<'db> {
-    members: FxHashSet<Member<'db>>,
+/// Collects the names and types of attributes that can be accessed on an object
+/// of type `receiver`.
+struct MemberCollector<'a, 'db> {
+    db: &'db dyn Db,
+    env: &'a ProgramEnvironment<'db>,
+    receiver: Type<'db>,
+    members: &'a mut FxHashSet<Member<'db>>,
 }
 
-impl<'db> AllMembers<'db> {
-    fn of(db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) -> Self {
-        let mut all_members = Self {
-            members: FxHashSet::default(),
-        };
-        all_members.extend_with_type(db, env, ty);
-        all_members
+impl<'db> MemberCollector<'_, 'db> {
+    /// Add members to the same set, using `receiver` for attribute lookups.
+    /// For example, when following a type alias, we look up attributes on the aliased type.
+    fn extend_with_type(&mut self, receiver: Type<'db>) {
+        MemberCollector {
+            db: self.db,
+            env: self.env,
+            receiver,
+            members: self.members,
+        }
+        .collect();
     }
 
-    fn extend_with_type(&mut self, db: &'db dyn Db, env: &ProgramEnvironment<'db>, ty: Type<'db>) {
+    fn collect(&mut self) {
+        let db = self.db;
+        let env = self.env;
+        let ty = self.receiver;
         match ty {
             Type::RecursiveVar(_) => {
                 unreachable!("semantic operation on an unbound recursive variable")
@@ -202,13 +232,13 @@ impl<'db> AllMembers<'db> {
 
                 let union = match union.filter(db, |&ty| !is_dynamic(db, ty)) {
                     Type::Union(union) => union,
-                    ty => return self.extend_with_type(db, env, ty),
+                    ty => return self.extend_with_type(ty),
                 };
                 self.members.extend(
                     union
                         .elements(db)
                         .iter()
-                        .map(|ty| AllMembers::of(db, env, *ty).members)
+                        .map(|ty| all_members(db, env, *ty))
                         .reduce(|acc, members| acc.intersection(&members).cloned().collect())
                         .unwrap_or_default(),
                 );
@@ -218,115 +248,68 @@ impl<'db> AllMembers<'db> {
                 intersection
                     .positive(db)
                     .iter()
-                    .map(|ty| AllMembers::of(db, env, *ty).members)
+                    .map(|ty| all_members(db, env, *ty))
                     .reduce(|acc, members| acc.union(&members).cloned().collect())
                     .unwrap_or_default(),
             ),
 
             Type::EnumComplement(complement) => {
-                self.extend_with_type(db, env, complement.to_intersection(db, env));
+                self.extend_with_type(complement.to_intersection(db, env));
             }
 
             Type::NominalInstance(instance) => {
-                let class = instance.class(db, env);
-                if let Some((class_literal, _)) = class.static_class_literal(db) {
-                    self.extend_with_instance_members(db, env, ty, class_literal);
-                    self.extend_with_synthetic_members(
-                        db,
-                        env,
-                        ty,
-                        ClassLiteral::Static(class_literal),
-                    );
-                } else {
-                    // For dynamic classes, we can't enumerate instance members (requires body scope),
-                    // but we can still add synthetic members for dataclass-like classes.
-                    self.extend_with_synthetic_members(db, env, ty, class.class_literal(db));
+                let class = instance.class(db, env).class_literal(db);
+                // For dynamic classes, we can't enumerate instance members (requires body scope),
+                // but we can still add synthetic members for dataclass-like classes.
+                if let Some(static_class) = class.as_static() {
+                    self.extend_with_instance_members(static_class);
                 }
+                self.extend_with_synthetic_members(class);
             }
 
             Type::NewTypeInstance(newtype) => {
-                self.extend_with_type(db, env, newtype.concrete_base_type(db));
+                self.extend_with_type(newtype.concrete_base_type(db));
             }
 
             Type::ClassLiteral(class_literal) if class_literal.is_typed_dict(db) => {
-                self.extend_with_type(
-                    db,
-                    env,
-                    KnownClass::TypedDictFallback.to_class_literal(db, env),
-                );
+                self.extend_with_type(KnownClass::TypedDictFallback.to_class_literal(db, env));
             }
 
             Type::GenericAlias(generic_alias) if generic_alias.is_typed_dict(db) => {
-                self.extend_with_type(
-                    db,
-                    env,
-                    KnownClass::TypedDictFallback.to_class_literal(db, env),
-                );
+                self.extend_with_type(KnownClass::TypedDictFallback.to_class_literal(db, env));
             }
 
             Type::SubclassOf(subclass_of_type) if subclass_of_type.is_typed_dict(db, env) => {
-                self.extend_with_type(
-                    db,
-                    env,
-                    KnownClass::TypedDictFallback.to_class_literal(db, env),
-                );
+                self.extend_with_type(KnownClass::TypedDictFallback.to_class_literal(db, env));
             }
 
-            Type::ClassLiteral(class_literal) => {
-                self.extend_with_class_members(db, env, ty, class_literal);
-                self.extend_with_synthetic_members(db, env, ty, class_literal);
-                self.extend_with_metaclass_members(db, env, ty, class_literal.metaclass(db));
-            }
-
-            Type::GenericAlias(generic_alias) => {
-                let class_literal = generic_alias.origin(db);
-                self.extend_with_class_members(db, env, ty, ClassLiteral::Static(class_literal));
-                self.extend_with_synthetic_members(
-                    db,
-                    env,
-                    ty,
-                    ClassLiteral::Static(class_literal),
-                );
-                self.extend_with_metaclass_members(db, env, ty, class_literal.metaclass(db));
-            }
+            Type::ClassLiteral(class) => self.extend_with_class_object(class),
+            Type::GenericAlias(alias) => self.extend_with_class_object(alias.origin(db).into()),
 
             Type::SubclassOf(subclass_of_type) => match subclass_of_type.subclass_of() {
                 SubclassOfInner::Dynamic(_) => {
-                    self.extend_with_type(db, env, KnownClass::Type.to_instance(db, env));
+                    self.extend_with_type(KnownClass::Type.to_instance(db, env));
                 }
                 SubclassOfInner::Protocol(protocol) => {
-                    if let Some((class_literal, _)) = protocol
+                    if let Some(class_literal) = protocol
                         .class_origin(db)
                         .and_then(|origin| origin.static_class_literal(db))
                     {
-                        self.extend_with_class_members(
-                            db,
-                            env,
-                            ty,
-                            ClassLiteral::Static(class_literal),
-                        );
-                        self.extend_with_synthetic_members(
-                            db,
-                            env,
-                            ty,
-                            ClassLiteral::Static(class_literal),
-                        );
+                        self.extend_with_class_members(ClassLiteral::Static(class_literal));
+                        self.extend_with_synthetic_members(ClassLiteral::Static(class_literal));
                     }
                     // A structural implementation can use any metaclass, so only members of
                     // `type` itself are guaranteed in addition to the protocol interface.
-                    self.extend_with_type(db, env, KnownClass::Type.to_instance(db, env));
+                    self.extend_with_type(KnownClass::Type.to_instance(db, env));
                 }
                 _ => {
                     if let Some(class_type) = subclass_of_type.subclass_of().into_class(db, env)
-                        && let Some((class_literal, _)) = class_type.static_class_literal(db)
+                        && let Some(class_literal) = class_type.static_class_literal(db)
                     {
                         let static_class = ClassLiteral::Static(class_literal);
-                        self.extend_with_class_members(db, env, ty, static_class);
-                        self.extend_with_synthetic_members(db, env, ty, static_class);
+                        self.extend_with_class_members(static_class);
+                        self.extend_with_synthetic_members(static_class);
                         self.extend_with_metaclass_members(
-                            db,
-                            env,
-                            ty,
                             class_type.inferred_metaclass(db).for_inheritance(db, env),
                         );
                     }
@@ -339,29 +322,29 @@ impl<'db> AllMembers<'db> {
             | Type::AlwaysTruthy
             | Type::AlwaysFalsy
             | Type::TypeForm(_) => {
-                self.extend_with_type(db, env, Type::object());
+                self.extend_with_type(Type::object());
             }
 
             Type::TypeAlias(alias) => {
-                self.extend_with_type(db, env, alias.value_type(db));
+                self.extend_with_type(alias.value_type(db));
             }
 
             Type::Recursive(recursive) => {
                 let unfolded = recursive.unfold(db, env).unwrap_or_else(Type::object);
-                self.extend_with_type(db, env, unfolded);
+                self.extend_with_type(unfolded);
             }
 
             Type::TypeVar(bound_typevar) => {
                 match bound_typevar.require_bound_or_constraints(db, env) {
                     TypeVarBoundOrConstraints::UpperBound(bound) => {
-                        self.extend_with_type(db, env, bound);
+                        self.extend_with_type(bound);
                     }
                     TypeVarBoundOrConstraints::Constraints(constraints) => {
                         self.members.extend(
                             constraints
                                 .elements(db)
                                 .iter()
-                                .map(|ty| AllMembers::of(db, env, *ty).members)
+                                .map(|ty| all_members(db, env, *ty))
                                 .reduce(|acc, members| {
                                     acc.intersection(&members).cloned().collect()
                                 })
@@ -388,41 +371,31 @@ impl<'db> AllMembers<'db> {
             | Type::TypeIs(_)
             | Type::TypeGuard(_) => match ty.to_meta_type(db, env) {
                 Type::ClassLiteral(class_literal) => {
-                    self.extend_with_class_members(db, env, ty, class_literal);
+                    self.extend_with_class_members(class_literal);
                 }
                 Type::SubclassOf(subclass_of) => {
                     if let Some(class) = subclass_of.subclass_of().into_class(db, env)
-                        && let Some((class_literal, _)) = class.static_class_literal(db)
+                        && let Some(class_literal) = class.static_class_literal(db)
                     {
-                        self.extend_with_class_members(
-                            db,
-                            env,
-                            ty,
-                            ClassLiteral::Static(class_literal),
-                        );
+                        self.extend_with_class_members(ClassLiteral::Static(class_literal));
                     }
                 }
                 Type::GenericAlias(generic_alias) => {
                     let class_literal = generic_alias.origin(db);
-                    self.extend_with_class_members(
-                        db,
-                        env,
-                        ty,
-                        ClassLiteral::Static(class_literal),
-                    );
+                    self.extend_with_class_members(ClassLiteral::Static(class_literal));
                 }
                 _ => {}
             },
 
             Type::TypedDict(_) => {
                 if let Type::ClassLiteral(class_literal) = ty.to_meta_type(db, env) {
-                    self.extend_with_class_members(db, env, ty, class_literal);
+                    self.extend_with_class_members(class_literal);
                 }
 
                 if let Type::ClassLiteral(ClassLiteral::Static(class)) =
                     KnownClass::TypedDictFallback.to_class_literal(db, env)
                 {
-                    self.extend_with_instance_members(db, env, ty, class);
+                    self.extend_with_instance_members(class);
                 }
             }
 
@@ -442,7 +415,7 @@ impl<'db> AllMembers<'db> {
                     is_type_check_only: false,
                 });
 
-                self.extend_with_type(db, env, KnownClass::ModuleType.to_instance(db, env));
+                self.extend_with_type(KnownClass::ModuleType.to_instance(db, env));
 
                 let Some(file) = module.file(db) else {
                     return;
@@ -489,10 +462,19 @@ impl<'db> AllMembers<'db> {
         }
     }
 
+    /// Add the members accessible on the class object itself, including inherited
+    /// and synthesized members. Since the class is an instance of its metaclass,
+    /// it also exposes members of the metaclass.
+    fn extend_with_class_object(&mut self, class: ClassLiteral<'db>) {
+        self.extend_with_class_members(class);
+        self.extend_with_synthetic_members(class);
+        self.extend_with_metaclass_members(class.metaclass(self.db));
+    }
+
     /// Add members from `class_literal` (including following its
     /// parent classes).
     ///
-    /// `ty` should be the original type that we're adding members for.
+    /// `self.receiver` should be the original type that we're adding members for.
     /// For example, in:
     ///
     /// ```text
@@ -506,74 +488,42 @@ impl<'db> AllMembers<'db> {
     /// C.<CURSOR>
     /// ```
     ///
-    /// then `class_literal` might be `Meta`, but `ty` should be the
+    /// then `class_literal` might be `Meta`, but `self.receiver` should be the
     /// type of `C`. This ensures that the descriptor protocol is
     /// correctly used (or not used) to get the type of each member of
     /// `C`.
-    fn extend_with_class_members(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        class_literal: ClassLiteral<'db>,
-    ) {
-        self.extend_with_mro_members(db, env, ty, class_literal, MemberAccess::Class);
+    fn extend_with_class_members(&mut self, class_literal: ClassLiteral<'db>) {
+        self.extend_with_mro_members(class_literal, MemberAccess::Class);
     }
 
-    fn extend_with_instance_members(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        class_literal: StaticClassLiteral<'db>,
-    ) {
-        self.extend_with_mro_members(db, env, ty, class_literal.into(), MemberAccess::Instance);
+    fn extend_with_instance_members(&mut self, class_literal: StaticClassLiteral<'db>) {
+        self.extend_with_mro_members(class_literal.into(), MemberAccess::Instance);
     }
 
-    fn extend_with_mro_members(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        class_literal: ClassLiteral<'db>,
-        access: MemberAccess,
-    ) {
+    fn extend_with_mro_members(&mut self, class_literal: ClassLiteral<'db>, access: MemberAccess) {
+        let db = self.db;
         for parent in class_literal
             .iter_mro(db)
             .filter_map(ClassBase::into_class)
-            .filter_map(|class| class.static_class_literal(db).map(|(lit, _)| lit))
+            .filter_map(|class| class.static_class_literal(db))
         {
-            self.extend_with_slot_members(db, env, ty, parent);
+            self.extend_with_slot_members(parent);
 
             if matches!(access, MemberAccess::Instance) {
-                self.extend_with_instance_attributes(db, env, ty, parent);
+                self.extend_with_instance_attributes(parent);
             }
 
             let parent_scope = parent.body_scope(db);
             for memberdef in all_end_of_scope_members(db, parent_scope) {
-                let result = ty.member(db, env, memberdef.member.name.as_str());
-                let Some(ty) = result.place.ignore_possibly_undefined() else {
-                    continue;
-                };
-                self.members.insert(Member {
-                    name: memberdef.member.name,
-                    ty,
-                    is_type_check_only: memberdef.member.is_type_check_only,
-                });
+                self.insert_if_defined(memberdef.member.name, memberdef.member.is_type_check_only);
             }
 
             // Only check for synthesized Django members if we encounter
             // `django.db.models.Model` as a base class. This avoids an extra
             // MRO traversal for non-Django classes.
             if parent.is_known(db, KnownClass::DjangoModel) {
-                for name in django::synthesized_member_names(db, env, ty) {
-                    if let Some(ty) = ty.member(db, env, &name).place.ignore_possibly_undefined() {
-                        self.members.insert(Member {
-                            name,
-                            ty,
-                            is_type_check_only: false,
-                        });
-                    }
+                for name in django::synthesized_member_names(db, self.env, self.receiver) {
+                    self.insert_if_defined(name, false);
                 }
             }
         }
@@ -587,27 +537,14 @@ impl<'db> AllMembers<'db> {
     /// ```
     ///
     /// Both `Example` and `Example()` expose `value` even without an explicit attribute binding.
-    fn extend_with_slot_members(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        class_literal: StaticClassLiteral<'db>,
-    ) {
+    fn extend_with_slot_members(&mut self, class_literal: StaticClassLiteral<'db>) {
+        let db = self.db;
         let Some(slots) = class_literal.slot_names(db) else {
             return;
         };
 
         for name in slots {
-            let result = ty.member(db, env, name);
-            let Some(ty) = result.place.ignore_possibly_undefined() else {
-                continue;
-            };
-            self.members.insert(Member {
-                name: name.clone(),
-                ty,
-                is_type_check_only: false,
-            });
+            self.insert_if_defined(name.clone(), false);
         }
     }
 
@@ -615,31 +552,22 @@ impl<'db> AllMembers<'db> {
     ///
     /// A static metaclass can also assign attributes onto the class objects that it creates,
     /// so those implicit instance members are available on the class object as well.
-    fn extend_with_metaclass_members(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        metaclass: Type<'db>,
-    ) {
+    fn extend_with_metaclass_members(&mut self, metaclass: Type<'db>) {
+        let db = self.db;
         let Some(metaclass) = metaclass.to_class_type(db) else {
             return;
         };
 
-        self.extend_with_class_members(db, env, ty, metaclass.class_literal(db));
-        if let Some((metaclass, _)) = metaclass.static_class_literal(db) {
-            self.extend_with_instance_members(db, env, ty, metaclass);
+        let metaclass = metaclass.class_literal(db);
+        self.extend_with_class_members(metaclass);
+        if let Some(metaclass) = metaclass.as_static() {
+            self.extend_with_instance_members(metaclass);
         }
     }
 
     /// Add attributes assigned on instances in method bodies.
-    fn extend_with_instance_attributes(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        class_literal: StaticClassLiteral<'db>,
-    ) {
+    fn extend_with_instance_attributes(&mut self, class_literal: StaticClassLiteral<'db>) {
+        let db = self.db;
         let class_body_scope = class_literal.body_scope(db);
         let program_file = class_body_scope.program_file(db);
         let index = semantic_index(db, program_file);
@@ -649,39 +577,20 @@ impl<'db> AllMembers<'db> {
                 let Some(name) = place_expr.as_instance_attribute() else {
                     continue;
                 };
-                let result = ty.member(db, env, name);
-                let Some(ty) = result.place.ignore_possibly_undefined() else {
-                    continue;
-                };
-                self.members.insert(Member {
-                    name: Name::new(name),
-                    ty,
-                    is_type_check_only: false,
-                });
+                self.insert_if_defined(name, false);
             }
         }
     }
 
-    fn extend_with_synthetic_members(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        class_literal: ClassLiteral<'db>,
-    ) {
+    fn extend_with_synthetic_members(&mut self, class_literal: ClassLiteral<'db>) {
+        let db = self.db;
         match CodeGeneratorKind::from_class(db, class_literal) {
             Some(CodeGeneratorKind::NamedTuple) => {
-                if ty.is_nominal_instance() {
-                    self.extend_with_type(
-                        db,
-                        env,
-                        KnownClass::NamedTupleFallback.to_instance(db, env),
-                    );
+                if self.receiver.is_nominal_instance() {
+                    self.extend_with_type(KnownClass::NamedTupleFallback.to_instance(db, self.env));
                 } else {
                     self.extend_with_type(
-                        db,
-                        env,
-                        KnownClass::NamedTupleFallback.to_class_literal(db, env),
+                        KnownClass::NamedTupleFallback.to_class_literal(db, self.env),
                     );
                 }
             }
@@ -693,21 +602,22 @@ impl<'db> AllMembers<'db> {
                     SYNTHETIC_DATACLASS_ATTRIBUTES
                 };
 
-                for attr in synthetic_attributes {
-                    if let Place::Defined(DefinedPlace {
-                        ty: synthetic_member,
-                        ..
-                    }) = ty.member(db, env, attr).place
-                    {
-                        self.members.insert(Member {
-                            name: Name::from(*attr),
-                            ty: synthetic_member,
-                            is_type_check_only: false,
-                        });
-                    }
+                for &attr in synthetic_attributes {
+                    self.insert_if_defined(Name::new_static(attr), false);
                 }
             }
             None => {}
+        }
+    }
+
+    fn insert_if_defined(&mut self, name: impl AsRef<str> + Into<Name>, is_type_check_only: bool) {
+        let result = self.receiver.member(self.db, self.env, name.as_ref());
+        if let Some(ty) = result.place.ignore_possibly_undefined() {
+            self.members.insert(Member {
+                name: name.into(),
+                ty,
+                is_type_check_only,
+            });
         }
     }
 }
@@ -945,5 +855,13 @@ pub(crate) fn all_members<'db>(
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> FxHashSet<Member<'db>> {
-    AllMembers::of(db, env, ty).members
+    let mut members = FxHashSet::default();
+    MemberCollector {
+        db,
+        env,
+        receiver: ty,
+        members: &mut members,
+    }
+    .collect();
+    members
 }

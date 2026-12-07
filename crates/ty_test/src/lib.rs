@@ -32,6 +32,8 @@ use ty_python_semantic::{
 };
 
 mod config;
+mod corpus;
+pub use corpus::run_ruff_pull_types;
 mod db;
 mod external_dependencies;
 
@@ -427,6 +429,7 @@ fn run_test(
             all_diagnostics,
             Applicability::Unsafe,
             &token_source.token(),
+            None,
         )
         .expect("to succeed because fixing is never cancelled");
 

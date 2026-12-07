@@ -22,15 +22,20 @@ use crate::codes::Category;
 /// cause issues when using instances of the class as keys in a dictionary or
 /// members of a set.
 ///
+/// However, an object's hash value must never change during its lifetime, so
+/// implementing `__hash__` is only sound for _immutable_ objects. If a class
+/// defines `__eq__` and is intended to be mutable, it should remain unhashable
+/// by explicitly setting `__hash__ = None` rather than implementing `__hash__`.
+///
 /// ## Example
 ///
 /// ```python
 /// class Person:
 ///     def __init__(self):
-///         self.name = "monty"
+///         self._name = "monty"
 ///
 ///     def __eq__(self, other):
-///         return isinstance(other, Person) and other.name == self.name
+///         return isinstance(other, Person) and other._name == self._name
 /// ```
 ///
 /// Use instead:
@@ -38,13 +43,27 @@ use crate::codes::Category;
 /// ```python
 /// class Person:
 ///     def __init__(self):
-///         self.name = "monty"
+///         self._name = "monty"
 ///
 ///     def __eq__(self, other):
-///         return isinstance(other, Person) and other.name == self.name
+///         return isinstance(other, Person) and other._name == self._name
 ///
 ///     def __hash__(self):
-///         return hash(self.name)
+///         return hash(self._name)
+/// ```
+///
+/// If the class is mutable and should not be hashable, explicitly set `__hash__ = None`
+/// to make that intent clear and satisfy this rule:
+///
+/// ```python
+/// class MutablePerson:
+///     def __init__(self, name):
+///         self.name = name
+///
+///     def __eq__(self, other):
+///         return isinstance(other, MutablePerson) and other.name == self.name
+///
+///     __hash__ = None
 /// ```
 ///
 /// In general, it is unsound to inherit a `__hash__` implementation from a parent class while

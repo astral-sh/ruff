@@ -64,6 +64,7 @@ tempfile = { workspace = true }
 
 [features]
 default = []
+testing = []
 schemars = [
     "dep:schemars",
     "dep:serde_json",

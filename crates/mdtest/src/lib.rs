@@ -3,6 +3,7 @@ use std::fmt::{Display, Write};
 
 use camino::Utf8Path;
 use colored::Colorize;
+use path_slash::PathExt;
 use similar::{ChangeTag, TextDiff};
 
 use ruff_db::Db;
@@ -333,9 +334,63 @@ fn is_update_inline_snapshots_enabled() -> bool {
 }
 
 fn apply_snapshot_filters(rendered: &str) -> std::borrow::Cow<'_, str> {
-    static INLINE_SNAPSHOT_PATH_FILTER: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r#"\\(\w\w|\.|")"#).unwrap());
-    INLINE_SNAPSHOT_PATH_FILTER.replace_all(rendered, "/$1")
+    #[cfg(windows)]
+    {
+        normalize_windows_snapshot_paths(rendered)
+    }
+
+    #[cfg(not(windows))]
+    {
+        std::borrow::Cow::Borrowed(rendered)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn normalize_windows_snapshot_paths(rendered: &str) -> std::borrow::Cow<'_, str> {
+    // Capture the path in primary (`--> path:line:column`) and secondary
+    // (`::: path:line:column`) diagnostic locations; the column is optional.
+    static LOCATION_PATH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?m)^[ \t]*(?:-->|:::)[ \t]+(.+?):\d+(?::\d+)?$").unwrap()
+    });
+    // Match displayed source (`1 | ...`) and fix lines (`  - ...`, `1 + ...`),
+    // whose contents must retain their original backslashes.
+    static SOURCE_OR_FIX_LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^[ \t]*(?:\d+[ \t]*[|+-]|[+-][ \t])").unwrap()
+    });
+
+    // Normalize displayed file paths across platforms, but preserve backslashes in Python
+    // source, diagnostic messages, and fixes so snapshots assert their exact spelling.
+    if !rendered.contains('\\') {
+        return std::borrow::Cow::Borrowed(rendered);
+    }
+
+    let paths: Vec<_> = LOCATION_PATH
+        .captures_iter(rendered)
+        .filter_map(|captures| captures.get(1))
+        .map(|capture| capture.as_str())
+        .filter(|path| path.contains('\\'))
+        .map(|path| (path, path.replace('\\', "/")))
+        .collect();
+
+    let mut result = String::with_capacity(rendered.len());
+    for line in rendered.split_inclusive('\n') {
+        if SOURCE_OR_FIX_LINE.is_match(line) {
+            result.push_str(line);
+            continue;
+        }
+
+        let mut normalized = matcher::normalize_paths(line).into_owned();
+        for (path, replacement) in &paths {
+            normalized = normalized.replace(path, replacement);
+        }
+        result.push_str(&normalized);
+    }
+
+    if result == rendered {
+        std::borrow::Cow::Borrowed(rendered)
+    } else {
+        std::borrow::Cow::Owned(result)
+    }
 }
 
 pub fn validate_inline_snapshot(
@@ -516,7 +571,12 @@ fn create_diagnostic_snapshot<'d, C>(
     writeln!(snapshot).unwrap();
     writeln!(snapshot, "---").unwrap();
     writeln!(snapshot, "mdtest name: {}", test.uncontracted_name()).unwrap();
-    writeln!(snapshot, "mdtest path: {relative_fixture_path}").unwrap();
+    writeln!(
+        snapshot,
+        "mdtest path: {}",
+        relative_fixture_path.as_std_path().to_slash_lossy()
+    )
+    .unwrap();
     writeln!(snapshot, "---").unwrap();
     writeln!(snapshot).unwrap();
 
@@ -531,7 +591,7 @@ fn create_diagnostic_snapshot<'d, C>(
     writeln!(snapshot, "# {source_heading}").unwrap();
     writeln!(snapshot).unwrap();
     for file in test.files() {
-        writeln!(snapshot, "## {}", file.relative_path()).unwrap();
+        writeln!(snapshot, "## {}", file.relative_path().replace('\\', "/")).unwrap();
         writeln!(snapshot).unwrap();
         // Note that we don't use ```py here because the line numbering
         // we add makes it invalid Python. This sacrifices syntax
@@ -706,13 +766,13 @@ pub fn snapshot_diagnostics<C>(
                 .iter()
                 .filter(|diagnostic| snapshot_filter(diagnostic)),
         );
+        let snapshot = apply_snapshot_filters(&snapshot);
 
         let name = test.name().replace(' ', "_").replace(':', "__");
         insta::with_settings!(
             {
                 snapshot_path => snapshot_path,
                 input_file => name.clone(),
-                filters => vec![(r"\\", "/")],
                 prepend_module_to_snapshot => false,
             },
             { insta::assert_snapshot!(name, snapshot) }
@@ -722,11 +782,12 @@ pub fn snapshot_diagnostics<C>(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::apply_snapshot_filters;
+    use super::{apply_snapshot_filters, normalize_windows_snapshot_paths};
     use ruff_db::Db;
     use ruff_db::files::Files;
     use ruff_db::system::{DbWithTestSystem, System, TestSystem};
     use ruff_db::vendored::VendoredFileSystem;
+    use ruff_python_trivia::textwrap::dedent;
 
     /// Database that can be used for testing.
     ///
@@ -780,5 +841,75 @@ pub(crate) mod tests {
         let rendered = " ::: .venv/lib/python3.10/site-packages/dependency.py:1:5";
 
         assert_eq!(apply_snapshot_filters(rendered), rendered);
+    }
+
+    fn assert_normalized_windows_snapshot_paths(rendered: &str, expected: &str) {
+        let rendered = dedent(rendered);
+        let rendered = rendered.trim_matches('\n');
+        let expected = dedent(expected);
+        let expected = expected.trim_matches('\n');
+
+        assert_eq!(normalize_windows_snapshot_paths(rendered), expected);
+        if cfg!(windows) {
+            assert_eq!(apply_snapshot_filters(rendered), expected);
+        } else {
+            assert_eq!(apply_snapshot_filters(rendered), rendered);
+        }
+    }
+
+    #[test]
+    fn normalizes_paths_without_changing_python_escapes() {
+        assert_normalized_windows_snapshot_paths(
+            r#"
+                error: invalid escape `\x41`
+                  --> src\example.py:1:1
+                 ::: src\other.py:2:1
+                1 | value = b"\x41"
+                  - value = b"\033"
+                1 + value = b"\a"
+                help: See src\other.py
+                "#,
+            r#"
+                error: invalid escape `\x41`
+                  --> src/example.py:1:1
+                 ::: src/other.py:2:1
+                1 | value = b"\x41"
+                  - value = b"\033"
+                1 + value = b"\a"
+                help: See src/other.py
+                "#,
+        );
+    }
+
+    #[test]
+    fn normalizes_paths_in_diagnostic_titles() {
+        assert_normalized_windows_snapshot_paths(
+            r#"
+                error: Widget @ src\pkg.with.dot\widget.py:1:1
+                 --> src\main.py:2:1
+                "#,
+            r#"
+                error: Widget @ src/pkg.with.dot/widget.py:1:1
+                 --> src/main.py:2:1
+                "#,
+        );
+    }
+
+    #[test]
+    fn normalizes_drive_and_unc_paths() {
+        assert_normalized_windows_snapshot_paths(
+            r#"
+                error: escaped path
+                 --> C:\src\example.py:1:1
+                 ::: \\server\share\other.py:2:1
+                1 | value = "C:\src\example.py"
+                "#,
+            r#"
+                error: escaped path
+                 --> C:/src/example.py:1:1
+                 ::: //server/share/other.py:2:1
+                1 | value = "C:\src\example.py"
+                "#,
+        );
     }
 }

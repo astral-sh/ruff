@@ -27,6 +27,13 @@ use crate::{checkers::ast::Checker, importer::ImportRequest};
 /// cwd = Path.cwd()
 /// ```
 ///
+/// ## Fix safety
+/// This rule's fix is always marked as unsafe because `Path().resolve()` and
+/// `Path.cwd()` are not always equivalent. `Path().resolve()` resolves
+/// symbolic links (which can produce a different path on some platforms, such
+/// as Windows), and replacing the call also drops any comments or ignored
+/// keyword arguments passed to `Path()`.
+///
 /// ## References
 /// - [Python documentation: `Path.cwd`](https://docs.python.org/3/library/pathlib.html#pathlib.Path.cwd)
 #[derive(ViolationMetadata)]
