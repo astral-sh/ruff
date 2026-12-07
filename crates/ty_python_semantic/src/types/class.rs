@@ -2684,9 +2684,7 @@ impl<'db> ClassType<'db> {
             None => Either::Right(self.iter_mro(db).skip(1).filter_map(ClassBase::into_class)),
         };
         primary
-            .chain(
-                std::iter::once_with(move || self.additional_ancestors(db, env, false)).flatten(),
-            )
+            .chain(std::iter::once_with(move || self.additional_ancestors(db, env)).flatten())
             .filter(move |ancestor| ancestor.class_literal(db) == origin)
     }
 
@@ -2694,44 +2692,30 @@ impl<'db> ClassType<'db> {
         self,
         db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
-        preserve_repeated: bool,
     ) -> impl Iterator<Item = Self> + use<'a, 'db> {
-        // Cache the exact explicit sequence when every entry occurs in the
-        // primary MRO. Stop at the first different entry: continued expansion
-        // may grow exponentially when paths introduce distinct specializations.
-        // Editing a redundant explicit base can leave this deduplicated sequence
-        // equal. Callers still need to see changes to the underlying traversal.
+        // Skip the explicit paths if the MRO already contains every ancestor
+        // with its exact specialization in the caller's program. Stop checking
+        // at the first mismatch, since distinct specializations can multiply
+        // along successive inheritance paths.
+        // A base edit can change the traversal while preserving coverage.
         #[salsa::tracked(
-            returns(as_ref),
+            returns(copy),
             no_eq,
             cycle_result = |_, _, _| None,
             heap_size = ruff_memory_usage::heap_size
         )]
-        fn covered<'db>(
-            db: &'db dyn Db,
-            source: ClassType<'db>,
-        ) -> Option<(crate::Program<'db>, Box<[ClassType<'db>]>)> {
+        fn covered<'db>(db: &'db dyn Db, source: ClassType<'db>) -> Option<crate::Program<'db>> {
             let primary = source.ancestor_index(db)?;
             let literal = source.static_class_literal(db)?;
             let env = ProgramEnvironment::from_scope(literal.body_scope(db));
-            let mut explicit = Vec::new();
-            for base in source.iter_explicit_ancestors(db, &env).skip(1) {
-                if primary.get(base.class_literal(db)) != Some(base) {
-                    return None;
-                }
-                explicit.push(base);
-            }
-            Some((env.program(db), explicit.into_boxed_slice()))
+            source
+                .iter_explicit_ancestors(db, &env)
+                .skip(1)
+                .all(|base| primary.get(base.class_literal(db)) == Some(base))
+                .then(|| env.program(db))
         }
-        if let Some((program, bases)) = covered(db, self)
-            && *program == env.program(db)
-        {
-            let bases = if preserve_repeated {
-                bases.as_ref()
-            } else {
-                &[]
-            };
-            Either::Left(bases.iter().copied())
+        if covered(db, self).is_some_and(|program| program == env.program(db)) {
+            Either::Left(std::iter::empty())
         } else {
             Either::Right(self.iter_explicit_ancestors(db, env).skip(1))
         }
@@ -2817,15 +2801,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         // still establish the relation: `Child(Gradual, Concrete)` is a subtype of `Base[int]`
         // through `Concrete`, even if `Gradual` contributes `Base[Any]` to Child's MRO.
 
-        // A repeated specialization can contribute to diagnostic context
-        // or consume a limited solver budget even when already compared.
-        let preserve_repeated = self.is_context_collection_enabled()
-            || matches!(
-                self.constraints.budget,
-                crate::types::constraints::ConstructionBudget::Limited(_)
-            );
         source
-            .additional_ancestors(db, self.env, preserve_repeated)
+            .additional_ancestors(db, self.env)
             .filter_map(ClassType::into_generic_alias)
             .filter(|ancestor| ancestor.origin(db) == origin)
             .when_any(db, self.constraints, |ancestor| {
