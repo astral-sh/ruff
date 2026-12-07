@@ -47,14 +47,13 @@ class Player(SQLModel, table=True):
 Player(id=1, team_id=2, tem=Team(id=2))  # error: [pydantic-discarded-extra-argument]
 ```
 
-SQLModel accepts `team` as a relationship argument. ty treats the annotated `team` attribute as a
-field and includes it as a named parameter in the synthesized constructor.
+`Relationship` arguments are allowed as keyword arguments:
 
 ```py
 Player(id=1, team_id=2, team=Team(id=2))
 ```
 
-A subclass can consume extra arguments in its own initializer.
+A base class with a custom `__init__` can still consume extra keyword arguments:
 
 ```py
 from typing import Any
