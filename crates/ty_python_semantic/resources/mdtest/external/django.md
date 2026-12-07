@@ -155,7 +155,7 @@ def _(book: Book):
 
     book.pk = models.F("id")
     book.pk = "42"
-    book.pk = book  # error: [invalid-assignment]
+    book.pk = b"invalid"  # error: [invalid-assignment]
     book.id = object()  # error: [invalid-assignment]
 ```
 
