@@ -478,7 +478,7 @@ fn attribute_violation<'db>(
         && receiver
             .nominal_class(db, env)
             .and_then(|class| class.static_class_literal(db))
-            .is_some_and(|class| django::is_model(db, class) || django::is_model_form(db, class))
+            .is_some_and(|class| class.is_django_model(db) || django::is_model_form(db, class))
     {
         return None;
     }

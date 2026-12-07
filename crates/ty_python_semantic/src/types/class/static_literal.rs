@@ -1118,8 +1118,7 @@ impl<'db> StaticClassLiteral<'db> {
         flags
     }
 
-    /// Look up `TypedDict` and explicit `Any` ancestry together. For a known class or a
-    /// class without bases, neither property requires resolving its own `__getattribute__`.
+    /// Collect properties derived from the MRO in a single traversal.
     pub(in crate::types) fn classification_flags(
         self,
         db: &'db dyn Db,
@@ -1145,14 +1144,18 @@ impl<'db> StaticClassLiteral<'db> {
                         flags.insert(ClassInstanceFlags::HAS_DYNAMIC_GETATTRIBUTE);
                     }
                     ClassBase::TypedDict(_) => flags.insert(ClassInstanceFlags::TYPED_DICT),
-                    ClassBase::Class(class)
+                    ClassBase::Class(class) => {
+                        if class.is_known(db, KnownClass::DjangoModel) {
+                            flags.insert(ClassInstanceFlags::DJANGO_MODEL);
+                        }
                         if class
                             .static_class_literal(db)
-                            .is_none_or(|class| class.has_own_custom_getattribute(db)) =>
-                    {
-                        flags.insert(ClassInstanceFlags::HAS_CUSTOM_GETATTRIBUTE);
+                            .is_none_or(|class| class.has_own_custom_getattribute(db))
+                        {
+                            flags.insert(ClassInstanceFlags::HAS_CUSTOM_GETATTRIBUTE);
+                        }
                     }
-                    ClassBase::Class(_) | ClassBase::Generic | ClassBase::Protocol => {}
+                    ClassBase::Generic | ClassBase::Protocol => {}
                 }
             }
             flags
@@ -1163,6 +1166,11 @@ impl<'db> StaticClassLiteral<'db> {
             None if header.has_explicit_bases => instance_flags_inner(db, self),
             _ => ClassInstanceFlags::empty(),
         }
+    }
+
+    pub(in crate::types) fn is_django_model(self, db: &'db dyn Db) -> bool {
+        self.classification_flags(db, self.header(db))
+            .contains(ClassInstanceFlags::DJANGO_MODEL)
     }
 
     /// Return the module defining the `TypedDict` base of this class.
