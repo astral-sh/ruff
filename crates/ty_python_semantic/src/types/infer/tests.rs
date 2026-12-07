@@ -594,14 +594,48 @@ fn pep695_type_params() {
 }
 
 #[test]
+fn class_var_checks_completed_protocol_members() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY312)
+        .build()?;
+    let source = r#"from typing import Annotated, ClassVar, Protocol
+
+def outer[T]():
+    class P(Protocol):
+        default: "Annotated[ClassVar[P], 0]"
+        def get(self) -> int: ...
+"#;
+    db.write_file("src/a.py", source)?;
+    assert_file_diagnostics(&db, "src/a.py", &[]);
+
+    // Changing a later member can invalidate the unchanged ClassVar annotation.
+    let source = source.replace("-> int", "-> T");
+    db.write_file("src/a.py", &source)?;
+    let file = system_path_to_file(&db, "src/a.py")?;
+    let diagnostics = check_types(&db, program_file(&db, file));
+    assert_diagnostic_messages(&diagnostics, &["`ClassVar` cannot contain type variables"]);
+    let range = diagnostics[0].primary_span().unwrap().range().unwrap();
+    assert_eq!(&source[range], "ClassVar[P]");
+
+    // Inspecting P while inferring its own default would introduce a cycle on either run.
+    assert_no_inference_cycles(&mut db);
+    Ok(())
+}
+
+#[test]
 fn simple_assignment_does_not_enter_salsa_cycle() {
     let mut db = setup_db();
     db.write_dedented("src/a.py", "x = 1; y = x + 1").unwrap();
 
     assert_file_diagnostics(&db, "src/a.py", &[]);
 
+    assert_no_inference_cycles(&mut db);
+}
+
+#[track_caller]
+fn assert_no_inference_cycles(db: &mut TestDb) {
     let events = db.take_salsa_events();
-    let cycles = salsa::attach(&db, || {
+    let cycles = salsa::attach(db, || {
         events
             .iter()
             .filter_map(|event| {
