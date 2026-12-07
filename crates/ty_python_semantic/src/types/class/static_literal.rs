@@ -220,7 +220,7 @@ pub(in crate::types) struct ClassNamespace<'db> {
     may_have_slot_descriptors: bool,
 }
 
-impl<'db> ClassNamespace<'db> {
+impl ClassNamespace<'_> {
     /// Possible sources outside the slot layout. Inherited override discovery
     /// already includes the resolved slot names in its inventory.
     pub(in crate::types) fn may_contain_non_slot(&self, name: &str) -> bool {
@@ -230,16 +230,10 @@ impl<'db> ClassNamespace<'db> {
             || django::may_synthesize_member(name)
     }
 
-    pub(super) fn may_have_class_member(
-        &self,
-        db: &'db dyn Db,
-        owner: StaticClassLiteral<'db>,
-        name: &str,
-    ) -> bool {
-        // Slot names depend on inference, which may itself read a class
-        // attribute. Resolve them only upon visiting this owner.
-        self.may_contain_non_slot(name)
-            || (self.may_have_slot_descriptors && owner.has_own_slot_descriptor(db, name))
+    pub(super) fn may_have_class_member(&self, name: &str) -> bool {
+        // Leave the linear scan of slot names to `own_class_member` so a
+        // successful lookup only scans the list once.
+        self.may_have_slot_descriptors || self.may_contain_non_slot(name)
     }
 }
 
@@ -1765,7 +1759,7 @@ impl<'db> StaticClassLiteral<'db> {
         }
 
         let namespace = self.class_namespace(db);
-        if !namespace.may_have_class_member(db, self, name) {
+        if !namespace.may_have_class_member(name) {
             return Member::unbound();
         }
         let code_generator = namespace.generator;

@@ -3028,9 +3028,7 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
                 ClassBase::Class(class) => {
                     if let Some(literal) = class.static_class_literal(db)
                         && (policy.excludes_mro_base(db, literal, is_self_object)
-                            || !literal
-                                .class_namespace(db)
-                                .may_have_class_member(db, literal, name))
+                            || !literal.class_namespace(db).may_have_class_member(name))
                     {
                         continue;
                     }
