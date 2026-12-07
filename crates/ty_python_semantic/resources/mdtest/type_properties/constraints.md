@@ -1641,6 +1641,15 @@ class StringField(TypedDict):
     value: str
 ```
 
+For `U & ~StringField` to be a subtype of `StringField`, the intersection must be empty. This
+happens exactly when `U` is a subtype of `StringField`.
+
+```py
+def excluded_typed_dict[U]() -> None:
+    when = is_constraint_set_subtype_of(Intersection[U, Not[StringField]], StringField)
+    static_assert(when == ConstraintSet.upper_bound(U, StringField))
+```
+
 Excluding a `TypedDict` with an `Any` field may still leave values of `StringField`: the field could
 materialize to `int`. That exclusion cannot establish that the remainder is a subtype of `int`.
 

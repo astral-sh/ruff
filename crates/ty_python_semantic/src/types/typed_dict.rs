@@ -21,9 +21,10 @@ use super::diagnostic::{
 };
 use super::infer::{TypeExpressionFlags, infer_deferred_types};
 use super::{
-    ApplyTypeMappingVisitor, ErrorContext, IntersectionType, Type, TypeMapping, TypeQualifiers,
-    TypeVarVariance, UnionBuilder, VarianceContext, VarianceInferable, VarianceTerm,
-    definition_expression_annotation, definition_expression_type, visitor,
+    ApplyTypeMappingVisitor, ErrorContext, IntersectionType, SpecialFormType, StaticClassLiteral,
+    StringLiteralType, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder,
+    VarianceContext, VarianceInferable, VarianceTerm, definition_expression_annotation,
+    definition_expression_type, visitor,
 };
 use crate::types::TypeContext;
 use crate::types::TypeDefinition;
@@ -265,6 +266,50 @@ impl<'db> TypedDictType<'db> {
             Self::Class(defining_class) => Some(defining_class),
             Self::Synthesized(_) => None,
         }
+    }
+
+    /// Whether both schemas require distinct string literals under the same key.
+    /// Retain one candidate per direct, non-generic subclass to avoid scanning the fields
+    /// for each pair of variants. Inherited schemas need the nominal subtype check first.
+    pub(super) fn has_conflicting_tag(self, db: &'db dyn Db, other: Self) -> bool {
+        #[salsa::tracked(returns(ref), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        fn typed_dict_tag<'db>(
+            db: &'db dyn Db,
+            class: StaticClassLiteral<'db>,
+        ) -> Option<(Name, StringLiteralType<'db>)> {
+            let [Type::SpecialForm(SpecialFormType::TypedDict(_))] = class.explicit_bases(db)
+            else {
+                return None;
+            };
+            class
+                .typed_dict_fields(db, None)
+                .iter()
+                .find_map(|(name, field)| {
+                    if !field.is_required() {
+                        return None;
+                    }
+                    let tag = field.declared_ty.as_string_literal()?;
+                    Some((name.clone(), tag))
+                })
+        }
+
+        let (
+            Self::Class(ClassType::NonGeneric(ClassLiteral::Static(left))),
+            Self::Class(ClassType::NonGeneric(ClassLiteral::Static(right))),
+        ) = (self, other)
+        else {
+            return false;
+        };
+        if left == right {
+            return false;
+        }
+        let Some((name, tag)) = typed_dict_tag(db, left) else {
+            return false;
+        };
+        let Some((other_name, other_tag)) = typed_dict_tag(db, right) else {
+            return false;
+        };
+        name == other_name && tag != other_tag
     }
 
     /// Returns whether this `TypedDict` is implicitly open, closed, or has explicit extra items.

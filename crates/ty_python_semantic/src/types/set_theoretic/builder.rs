@@ -1594,6 +1594,9 @@ impl<'db> UnionBuilder<'db> {
                 // Even when both methods wrap the same function, one can only subsume
                 // the other if its `__self__` type also subsumes the other receiver.
                 match (left.self_instance(db), right.self_instance(db)) {
+                    (Type::TypedDict(left), Type::TypedDict(right)) => {
+                        !self.cycle_recovery && left.has_conflicting_tag(db, right)
+                    }
                     (Type::ClassLiteral(left), Type::ClassLiteral(right)) => left != right,
                     (Type::SubclassOf(left), Type::SubclassOf(right)) => {
                         !self.cycle_recovery && left.has_unrelated_class(db, right)
