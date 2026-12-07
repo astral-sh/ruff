@@ -3381,6 +3381,30 @@ def _(handlers: list[Callable[[str], str]]):
     register(handlers, lambda s: reveal_type(s))  # revealed: str
 ```
 
+## Nested calls with fixed and generic parameter types
+
+The `chunks` parameter gives the empty list its `bytes` element type. The annotation on `pair`
+determines the first tuple element type for `cls`, taking precedence over the `str` default in
+`pair_type`.
+
+```py
+from typing_extensions import TypeVar
+
+T = TypeVar("T")
+U = TypeVar("U", default=str)
+
+def pair_type() -> type[tuple[U, object]]:
+    raise NotImplementedError
+
+def decode(chunks: list[bytes], cls: type[tuple[T, object]]) -> tuple[T, object]:
+    raise NotImplementedError
+
+pair: tuple[int, object] = decode(
+    reveal_type([]),  # revealed: list[bytes]
+    reveal_type(pair_type()),  # revealed: type[tuple[int, object]]
+)
+```
+
 ## Nested calls with optional return context
 
 When checking a nested call like `first(wrap(value))`, we use the expected return type to infer a

@@ -10067,6 +10067,27 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// Whether changing a specialization's type arguments may affect the result of
+    /// [`Self::apply_specialization`], assuming ordinary substitution without materialization.
+    /// Applying a specialization can still normalize a type whose result is independent.
+    ///
+    /// Dynamic types and class literals are leaves. In unions, nominal instances and generic
+    /// aliases, the visitor reaches every input to substitution, including tuple elements.
+    /// Conservatively treat other forms as dependent. For example, a function literal can
+    /// carry type variables in a lazily computed signature.
+    fn may_depend_on_specialization(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+        any_over_type(db, env, self, false, |ty| {
+            !matches!(
+                ty,
+                Type::Dynamic(_)
+                    | Type::ClassLiteral(_)
+                    | Type::Union(_)
+                    | Type::NominalInstance(_)
+                    | Type::GenericAlias(_)
+            )
+        })
+    }
+
     /// Applies a specialization to this type, replacing any typevars with the types that they are
     /// specialized to.
     ///

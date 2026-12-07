@@ -9738,15 +9738,34 @@ impl<'db> Binding<'db> {
         // If this is a generic call, specialize the parameter type using the computed constraints.
         if let Some(generic_context) = self.signature.generic_context {
             let ordinary_context = || {
-                cache.ordinary.get_or_init(|| {
+                if let Some(context) = cache.ordinary.get() {
+                    return Cow::Borrowed(context.as_ref());
+                }
+                let specialize = |tcx| {
                     self.argument_type_context_specialization(
                         db,
                         env,
                         generic_context,
                         self.inference,
-                        call_expression_tcx,
+                        tcx,
                     )
-                })
+                };
+                let uses_initial_annotation =
+                    self.inference.is_none() && matched_parameter.expected_type.is_none();
+                if uses_initial_annotation
+                    && call_expression_tcx.expected_type().is_some()
+                    && !parameter_type.may_depend_on_specialization(db, env)
+                {
+                    // An annotation such as `list[str] | None` can use the same specialization
+                    // for every expected result. Leave the per-overload cache empty here,
+                    // since another parameter may need this call's return constraints.
+                    return specialize(TypeContext::default());
+                }
+                Cow::Borrowed(
+                    cache
+                        .ordinary
+                        .get_or_init(|| specialize(call_expression_tcx)),
+                )
             };
 
             // A `P.args`/`P.kwargs` parameter receives context from the `ParamSpec` specialization
