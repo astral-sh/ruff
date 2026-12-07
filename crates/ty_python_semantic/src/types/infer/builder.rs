@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, LazyCell, OnceCell, RefCell};
 use std::collections::{HashSet, hash_map};
 use std::convert::Infallible;
+use std::ops::ControlFlow;
 use std::rc::Rc;
 
 use compact_str::CompactString;
@@ -6263,7 +6264,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
              arguments: &mut CallArguments<'call, 'db>,
              bindings: &mut Bindings<'db>,
              tcx,
-             narrowing| {
+             required_return_ty: Option<Type<'db>>| {
                 if fixpoint_iteration_limit == 0 {
                     builder.infer_and_check_argument_types_simple(
                         ast_arguments.clone(),
@@ -6273,7 +6274,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         &constraints,
                         tcx,
                         &overload_candidates,
-                        narrowing,
+                        required_return_ty,
                     )
                 } else {
                     builder.infer_and_check_argument_types_unified(
@@ -6286,8 +6287,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         &generic_arguments,
                         fixpoint_iteration_limit,
                         &overload_candidates,
-                        narrowing,
-                    )
+                        required_return_ty.is_some(),
+                    );
+                    ControlFlow::Continue(())
                 }
             };
 
@@ -6321,7 +6323,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             })
         };
 
-        let mut try_infer = |target_ty| {
+        let mut try_infer = |target_ty, required_return_ty| {
             let mut speculative_builder = self.speculate();
             let mut speculative_bindings = bindings.clone();
             let mut speculative_argument_types = argument_types.clone();
@@ -6331,9 +6333,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 &mut speculative_argument_types,
                 &mut speculative_bindings,
                 call_expression_tcx.with_expected_type(Some(target_ty)),
-                true,
+                Some(required_return_ty),
             )
-            .ok()?;
+            .continue_value()?;
+            speculative_bindings.as_result(db).ok()?;
 
             // Nested calls can return recovery types after binding fails. Those types can make
             // this call appear compatible with the target, but do not justify committing to it.
@@ -6367,14 +6370,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 target_ty
             };
 
-            // If there is a possibility that we will retry inference against the full declared
-            // union, we must attempt to narrow to all eligible members whenever the call's return
-            // type is compatible with the full union.
+            // When we may retry against the declared union, a result compatible with that union
+            // can provide evidence for widening even if we cannot narrow to this member.
+            let required_return_ty = if should_retry_union {
+                expected_ty
+            } else {
+                compatible_ty
+            };
             let return_matches_target = if should_retry_union {
                 *is_compatible_with_expected_ty
-                    .get_or_insert_with(|| is_compatible_target(expected_ty))
+                    .get_or_insert_with(|| is_compatible_target(required_return_ty))
             } else {
-                is_compatible_target(compatible_ty)
+                is_compatible_target(required_return_ty)
             };
             if !return_matches_target {
                 return None;
@@ -6400,7 +6407,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
 
             // Attempt to infer the argument types using the target type context.
-            let attempt = try_infer(target_ty)?;
+            let attempt = try_infer(target_ty, required_return_ty)?;
             let return_ty = attempt.0.return_type(db, env);
             if return_ty.is_assignable_to(db, env, compatible_ty) {
                 // Successfully inferred a result compatible with the type context.
@@ -6503,8 +6510,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             None
         };
 
-        if let Some(target) = retry_target
-            && let Some(attempt) = try_infer(target)
+        if let Some((target, expected_ty)) = retry_target.zip(call_expression_tcx.expected_type())
+            && let Some(attempt) = try_infer(target, expected_ty)
             // If the solver performed a diagnostic fallback during the retry attempt, we prefer
             // the individual member specializations.
             && (narrowed.is_empty() || !attempt.0.ignored_declared_constraints())
@@ -6555,16 +6562,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 //
                 // TODO: We could also attempt an inference without type context, but this
                 // leads to similar performance issues.
-                match infer_and_check_argument_types(
+                let _ = infer_and_check_argument_types(
                     self,
                     argument_types,
                     &mut bindings,
                     call_expression_tcx,
-                    false,
-                ) {
-                    Ok(()) => Ok(CallArgumentInference::new(bindings, argument_types)),
-                    Err(error) => Err(CallError(error, Box::new(bindings))),
-                }
+                    None,
+                );
+                bindings
+                    .into_result(db)
+                    .map(|bindings| CallArgumentInference::new(bindings, argument_types))
             }
         };
 
@@ -6585,8 +6592,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         constraints: &ConstraintSetBuilder<'db>,
         call_expression_tcx: TypeContext<'db>,
         candidates: &OverloadSet,
-        narrowing: bool,
-    ) -> Result<(), CallErrorKind> {
+        required_return_ty: Option<Type<'db>>,
+    ) -> ControlFlow<()> {
         let db = self.db();
         let env = self.program_environment();
         let requires_overload_evaluation = requires_overload_evaluation(candidates);
@@ -6606,10 +6613,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 argument_types,
                 &arguments_tcx,
                 infer_argument_ty,
-                CallArgumentInferenceMode::commit_for(candidates, narrowing),
+                CallArgumentInferenceMode::commit_for(candidates, required_return_ty.is_some()),
             );
 
-            return bindings.check_types_impl(
+            return bindings.check_union_elements(
                 db,
                 env,
                 constraints,
@@ -6617,6 +6624,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 call_expression_tcx,
                 &self.dataclass_field_specifiers,
                 CheckTypesMode::Finalize,
+                required_return_ty,
             );
         }
 
@@ -6634,7 +6642,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             CallArgumentInferenceMode::Speculate,
         );
 
-        let result = bindings.check_types_impl(
+        bindings.check_types_impl(
             db,
             env,
             constraints,
@@ -6662,7 +6670,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         );
         self.union_expected_types(&speculative_builder.expected_types);
 
-        result
+        ControlFlow::Continue(())
     }
 
     /// Infer generic call arguments under fixpoint iteration, allowing arguments to contribute
@@ -6680,7 +6688,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         fixpoint_iteration_limit: usize,
         candidates: &OverloadSet,
         narrowing: bool,
-    ) -> Result<(), CallErrorKind> {
+    ) {
         let db = self.db();
         let requires_overload_evaluation = requires_overload_evaluation(candidates);
 
@@ -6728,7 +6736,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 next_bindings = bindings.clone();
             }
 
-            let _ = next_bindings.check_types_impl(
+            next_bindings.check_types_impl(
                 db,
                 self.program_environment(),
                 constraints,
@@ -6769,7 +6777,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         };
 
         // Discard any non-matching constructors overloads now that the inferred types have converged.
-        let result = next_bindings.finalize_argument_inference(
+        next_bindings.finalize_argument_inference(
             db,
             self.program_environment(),
             &converged_argument_types,
@@ -6804,7 +6812,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         *bindings = next_bindings;
-        result
     }
 
     /// Collects the type contexts used to infer the arguments of a call expression.

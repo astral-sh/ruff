@@ -241,7 +241,7 @@ impl<'db> ConstructorBinding<'db> {
         // constructors should be checked or not.
         if mode.is_provisional() {
             if let Some(downstream) = self.downstream_constructor_mut() {
-                let _ = downstream.check_types_impl(
+                downstream.check_types_impl(
                     db,
                     env,
                     constraints,
