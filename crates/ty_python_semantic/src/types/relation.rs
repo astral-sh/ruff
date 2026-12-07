@@ -3793,9 +3793,12 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             // `bool` is a subtype of `int`, because `bool` subclasses `int`,
             // which means that all instances of `bool` are also instances of `int`
             (Type::NominalInstance(source_i), Type::NominalInstance(target_i)) => {
+                // As an optimization, skip the full comparison when the cached ancestors
+                // rule out the target class. For distinct ordinary classes, we only need
+                // to compare type arguments if the source inherits from the target class.
                 if let Some(class) = source_i.ordinary_class(db)
                     && let Some(base) = target_i.class_for_redundancy(db)
-                    && class.class_literal(db) != base.into()
+                    && class.class_literal(db) != ClassLiteral::from(base)
                     && class.excludes_ancestor(db, base)
                 {
                     return Ok(self.never());

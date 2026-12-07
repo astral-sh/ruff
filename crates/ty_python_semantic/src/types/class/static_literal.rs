@@ -924,7 +924,7 @@ impl<'db> StaticClassLiteral<'db> {
 
     /// Whether a known MRO rules out `target` as an ancestor.
     pub(in crate::types) fn excludes_ancestor(self, db: &'db dyn Db, target: Self) -> bool {
-        ClassType::NonGeneric(self.into()).excludes_ancestor(db, target)
+        ClassType::NonGeneric(ClassLiteral::from(self)).excludes_ancestor(db, target)
     }
 
     /// Whether the unspecialized MRO rules out all matching classes as proper ancestors.

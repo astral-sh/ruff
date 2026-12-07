@@ -1534,6 +1534,7 @@ impl<'db> ClassType<'db> {
     #[salsa::tracked(returns(copy), no_eq, cycle_result = |_, _, _, _| true)]
     fn has_additional_specializations(self, db: &'db dyn Db, program: crate::Program<'db>) -> bool {
         let env = ProgramEnvironment::from_program(program);
+        // A set lets us look up each explicit specialization without rescanning the MRO.
         let mro: FxHashSet<_> = self
             .proper_relation_bases(db)
             .copied()
