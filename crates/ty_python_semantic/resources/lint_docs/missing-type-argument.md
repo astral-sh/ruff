@@ -1,24 +1,50 @@
 ## What it does
 
-Checks for generic types used without type parameters in type expressions.
+Checks for cases where failing to provide a type argument for a generic type leads to the type being
+implicitly specialized with `Unknown` by ty.
 
 ## Why is this bad?
 
-Using a generic type without specifying its type parameters results in the type parameters being
-implicitly filled with `Unknown`, reducing the precision of type checking. Explicit type parameters
-make the intended types clear and enable the type checker to catch more errors.
-
-## Examples
+`Unknown` is assignable to any type, so an omitted type argument can hide type errors elsewhere in
+your code. For example, if a function is annotated as returning `list`, ty treats its return type as
+`list[Unknown]`. ty therefore accepts the result as an argument to `str.join`, which expects an
+iterable of strings, even if the function returns a list of integers at runtime:
 
 ```python
-import re
+def user_ids() -> list:  # error: [missing-type-argument]
+    return [1, 2, 3]
 
 
-def handle(m: re.Match) -> str:  # error: [missing-type-argument]
-    return m.string
+", ".join(user_ids())  # TypeError at runtime; not detected by ty
+```
+
+Specifying the element type lets ty catch the error at the call to `join`.
+
+```python
+def user_ids() -> list[int]:
+    return [1, 2, 3]
 
 
-# Use explicit type parameters instead:
-def handle(m: re.Match[str]) -> str:
-    return m.string
+", ".join(user_ids())  # error: [no-matching-overload]
+```
+
+Type arguments can be omitted for types that provide defaults for their type parameters:
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```python
+from typing import reveal_type
+
+
+class Box[T = int]:
+    value: T
+
+
+# no error: the default specialization of `Box` is `Box[int]`, not `Box[Unknown]`
+def unbox(box: Box) -> int:
+    reveal_type(box)  # revealed: Box[int]
+    return box.value
 ```

@@ -16,7 +16,7 @@ use crate::{
             AliasPolicy, ApplySpecialization, Specialization, bind_typevar,
             walk_specialization_types,
         },
-        variance::{VarianceInferable, VarianceOrigin},
+        variance::{VarianceContext, VarianceInferable, VarianceOrigin},
         visitor,
     },
 };
@@ -773,7 +773,8 @@ impl<'db> TypeAliasType<'db> {
     ) -> Type<'db> {
         let ty = Type::TypeAlias(self);
         match type_mapping {
-            TypeMapping::ApplyRecursiveSubstitution(_) => {
+            TypeMapping::ApplyRecursiveSubstitution(_)
+            | TypeMapping::WidenRecursiveInference(_) => {
                 Type::TypeAlias(self.map_stored_specialization(db, type_mapping, visitor))
             }
             TypeMapping::ApplySpecialization(ApplySpecialization::Single(
@@ -790,10 +791,14 @@ impl<'db> TypeAliasType<'db> {
                     // definition can also capture outer typevars. Expand only when those
                     // captures change; changing arguments alone must retain the alias.
                     let raw = self.raw_value_type(db);
+                    let previous = visitor.freshening_expanded_alias.get();
                     let mapped = raw.apply_type_mapping_impl(db, type_mapping, tcx, visitor);
+                    // The raw value was only inspected for captures.
+                    visitor.freshening_expanded_alias.set(previous);
                     if mapped == raw || mapped == ty {
                         Type::TypeAlias(self.map_stored_specialization(db, type_mapping, visitor))
                     } else {
+                        visitor.freshening_expanded_alias.set(true);
                         self.value_type_with_recursion(db, visitor.recursion_context)
                             .apply_type_mapping_impl(db, type_mapping, tcx, visitor)
                     }
@@ -863,7 +868,7 @@ impl<'db> TypeAliasType<'db> {
     }
 
     /// Rewrite stored arguments without evaluating the alias's definition or defaults.
-    fn map_stored_specialization(
+    pub(super) fn map_stored_specialization(
         self,
         db: &'db dyn Db,
         mapping: &TypeMapping<'_, 'db>,
@@ -917,13 +922,8 @@ impl<'db> TypeAliasType<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for TypeAliasType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        _: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        VarianceTerm::variable(db, VarianceOrigin::TypeAlias(self), typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        VarianceTerm::variable(context.db, VarianceOrigin::TypeAlias(self), context.typevar)
     }
 }
 
@@ -998,15 +998,9 @@ impl<'db> QualifiedTypeAliasName<'db> {
     /// Returns the components of the qualified name of this type alias, excluding the alias itself.
     ///
     /// For example, calling this method on a type alias `D` inside a class `C` in module `a.b`
-    /// would return `["a", "b", "C"]`.
+    /// would return `["a.b", "C"]`.
     pub(crate) fn components_excluding_self(&self) -> Vec<String> {
-        let definition = self.definition;
-        let file = definition.program_file(self.db);
-        let file_scope_id = definition.file_scope(self.db);
-
-        // Type aliases are defined directly in their enclosing scope (no body scope like classes),
-        // so we don't skip any ancestor scopes.
-        qualified_name_components_from_scope(self.db, file, file_scope_id, 0)
+        qualified_name_components_from_scope(self.db, self.definition.scope_id(self.db))
     }
 }
 

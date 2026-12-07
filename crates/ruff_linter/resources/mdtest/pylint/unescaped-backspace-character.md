@@ -145,3 +145,135 @@ help: Replace with escape sequence
 4 + nested_f_string = f"{f'hello\b'}"  # snapshot: unescaped-backspace-character
   |
 ```
+
+## Recovery after unterminated strings
+
+```toml
+target-version = "py315"
+lint.select = ["PLE2510"]
+```
+
+Ruff reports literal backspace characters in both complete and unterminated strings, including after earlier syntax errors. Parser errors are reported separately, and no fix is offered in this malformed module.
+
+<!-- fmt:off -->
+
+```py
+# Before any syntax error
+# snapshot: unescaped-backspace-character
+b = ''
+# Unterminated string
+# snapshot: invalid-syntax
+# snapshot: unescaped-backspace-character
+b = '
+# snapshot: unescaped-backspace-character
+b = ''
+# Unterminated f-string
+# snapshot: invalid-syntax
+# snapshot: unescaped-backspace-character
+# snapshot: invalid-syntax
+b = f'
+# snapshot: unescaped-backspace-character
+b = f''
+# Implicitly concatenated
+# snapshot: unescaped-backspace-character
+# snapshot: unescaped-backspace-character
+# snapshot: invalid-syntax
+# snapshot: unescaped-backspace-character
+b = '' f'' '
+
+```
+
+```snapshot
+error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
+ --> src/mdtest_snippet.py:3:6
+  |
+3 | b = '␈'
+  |      ^
+help: Replace with escape sequence
+
+
+error[invalid-syntax]: missing closing quote in string literal
+ --> src/mdtest_snippet.py:7:5
+  |
+7 | b = '␈
+  |     ^^
+
+
+error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
+ --> src/mdtest_snippet.py:7:6
+  |
+7 | b = '␈
+  |      ^
+help: Replace with escape sequence
+
+
+error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
+ --> src/mdtest_snippet.py:9:6
+  |
+9 | b = '␈'
+  |      ^
+help: Replace with escape sequence
+
+
+error[invalid-syntax]: f-string: unterminated string
+  --> src/mdtest_snippet.py:14:7
+   |
+14 | b = f'␈
+   |       ^
+
+
+error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
+  --> src/mdtest_snippet.py:14:7
+   |
+14 | b = f'␈
+   |       ^
+help: Replace with escape sequence
+
+
+error[invalid-syntax]: Expected FStringEnd, found newline
+  --> src/mdtest_snippet.py:14:8
+   |
+14 | b = f'␈
+   |        ^
+
+
+error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
+  --> src/mdtest_snippet.py:16:7
+   |
+16 | b = f'␈'
+   |       ^
+help: Replace with escape sequence
+
+
+error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
+  --> src/mdtest_snippet.py:22:6
+   |
+22 | b = '␈' f'␈' '␈
+   |      ^
+help: Replace with escape sequence
+
+
+error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
+  --> src/mdtest_snippet.py:22:11
+   |
+22 | b = '␈' f'␈' '␈
+   |           ^
+help: Replace with escape sequence
+
+
+error[invalid-syntax]: missing closing quote in string literal
+  --> src/mdtest_snippet.py:22:14
+   |
+22 | b = '␈' f'␈' '␈
+   |              ^^
+
+
+error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
+  --> src/mdtest_snippet.py:22:15
+   |
+22 | b = '␈' f'␈' '␈
+   |               ^
+help: Replace with escape sequence
+```
+
+<!-- fmt:on -->

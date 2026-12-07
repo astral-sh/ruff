@@ -204,6 +204,48 @@ fn fix() -> anyhow::Result<()> {
 }
 
 #[test]
+fn fix_refreshes_annotations_in_unchanged_callers() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        (
+            "a.py",
+            r"
+            # ty: ignore
+            def f(x: int): ...
+            ",
+        ),
+        (
+            "b.py",
+            r#"
+            from a import f
+            f("")
+            "#,
+        ),
+    ])?;
+
+    assert_cmd_snapshot!(case.command().arg("--fix"), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    error[invalid-argument-type]: Argument to function `f` is incorrect
+     --> b.py:3:3
+      |
+    3 | f("")
+      |   ^^ Expected `int`, found `Literal[""]`
+    info: Function defined here
+     --> a.py:2:5
+      |
+    2 | def f(x: int): ...
+      |     ^ ------ Parameter declared here
+
+    Found 2 diagnostics (1 fixed, 1 remaining).
+
+    ----- stderr -----
+    "#);
+
+    Ok(())
+}
+
+#[test]
 fn fix_unused_ignore_after_line_continuation() -> anyhow::Result<()> {
     let case = CliTest::with_file(
         "example.py",

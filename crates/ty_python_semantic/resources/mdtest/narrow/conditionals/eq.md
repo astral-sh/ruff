@@ -184,6 +184,24 @@ def compare_optional_right(left: Choice, right: Choice | None):
         reveal_type(right)  # revealed: Choice
 ```
 
+For `left != right.value`, every string is possible in either branch. In the true branch, we first
+collect the three strings that differ from `Choice.FIRST`. Comparing with `Choice.SECOND` adds
+`"first"`.
+
+```py
+def compare_value(left: Choice, right: Choice):
+    reveal_type(left != right.value)  # revealed: bool
+    if left != right.value:
+        reveal_type(right.value)  # revealed: Literal["second", "third", "fourth", "first"]
+    else:
+        reveal_type(right.value)  # revealed: Literal["first", "second", "third", "fourth"]
+
+def prefer_match(preferred: Choice, expected: Choice, fallback: Choice | None):
+    selected = preferred
+    if selected == expected.value or (selected := fallback) is not None:
+        reveal_type(selected)  # revealed: Choice
+```
+
 With ty's default builtin-equality assumptions, neither an integer nor `None` matches a
 string-valued enum member:
 
@@ -242,6 +260,36 @@ class OpaqueAliases(Behavior, Enum):
     SECOND = 1
 
 reveal_type(OpaqueAliases.FIRST == OpaqueAliases.SECOND)  # revealed: bool
+```
+
+If `code` can be any of several distinct members, `code != text` tells us nothing about `text`. If
+all names refer to one known member, we can exclude it.
+
+```py
+def compare_distinct(code: Choice, text: str):
+    if code != text:
+        reveal_type(text)  # revealed: str
+
+def compare_alias(code: RuntimeAlias, text: str):
+    if code != text:
+        reveal_type(text)  # revealed: str & ~Literal[RuntimeAlias.FIRST]
+```
+
+Here the names refer to the same member at runtime, but ty cannot prove that. We leave `text` as
+`str` to avoid building a union of exclusions that can grow expensive for large enums. Comparing
+against a specific member still excludes it.
+
+```py
+class Code(StrEnum):
+    A = "A".lower()
+    B = "a".lower()
+
+def compare_possible_alias(code: Code, text: str):
+    if code != text:
+        reveal_type(text)  # revealed: str
+
+    if text != Code.A:
+        reveal_type(text)  # revealed: str & ~Literal[Code.A]
 ```
 
 Equality can transfer restrictions on enum members, but other intersection elements must stay on the
@@ -3119,6 +3167,89 @@ def _(x: A | B):
         reveal_type(x)  # revealed: A
     else:
         reveal_type(x)  # revealed: B
+```
+
+## Narrowing tagged unions with nested type aliases
+
+Both an equality check and a value pattern distinguish the classes inside `Inner`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Literal
+
+class A:
+    tag: Literal["a"]
+
+class B:
+    tag: Literal["b"]
+
+class C:
+    tag: Literal["c"]
+
+type Inner = A | B
+
+def _(x: Inner | C):
+    if x.tag == "a":
+        reveal_type(x)  # revealed: A
+    else:
+        reveal_type(x)  # revealed: B | C
+```
+
+After the first pattern fails, matching an arbitrary string keeps both remaining possibilities.
+
+```py
+class Tags:
+    other: str
+
+def _(x: Inner | C):
+    match x.tag:
+        case "a":
+            reveal_type(x)  # revealed: A
+        case Tags.other:
+            reveal_type(x)  # revealed: B | C
+        case _:
+            reveal_type(x)  # revealed: B | C
+```
+
+If the comparison rebinds `x` after reading its tag, the tag tells us nothing about the new value.
+
+```py
+def tag(value: object) -> Literal["a"]:
+    return "a"
+
+def _(x: Inner | A):
+    if x.tag == tag(x := B()):
+        reveal_type(x)  # revealed: B
+```
+
+An assignment in a lambda body only binds the lambda's local `x`.
+
+```py
+def _(x: Inner | C):
+    if x.tag == tag(lambda: (x := B())):
+        reveal_type(x)  # revealed: A
+```
+
+We can also distinguish individual enum members by name, even when the union covers the whole enum.
+
+```py
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+
+type Red = Literal[Color.RED]
+
+def _(color: Red | Literal[Color.BLUE]):
+    if color.name == "RED":
+        reveal_type(color)  # revealed: Literal[Color.RED]
+    else:
+        reveal_type(color)  # revealed: Literal[Color.BLUE]
 ```
 
 ## Attribute tags with non-literal comparators

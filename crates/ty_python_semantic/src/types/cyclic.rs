@@ -85,7 +85,7 @@ impl<'db> Type<'db> {
                 // whether the types came from the same class, even after decorators.
                 // Other TypedDicts can only match by exact equality, which we checked above.
                 matches!(
-                    (a.class_literal(db).as_static(), b.class_literal(db).as_static()),
+                    (a.static_class_literal(db), b.static_class_literal(db)),
                     (Some(a), Some(b)) if a.body_scope(db) == b.body_scope(db)
                 )
             }
@@ -271,13 +271,15 @@ impl<'db> RecursiveDefinition<'db> {
                 alias.specialization(db),
             ),
             Type::ProtocolInstance(protocol) => {
-                let (origin, specialization) =
-                    protocol.class_origin(db)?.static_class_literal(db)?;
+                let (origin, specialization) = protocol
+                    .class_origin(db)?
+                    .static_class_literal_and_specialization(db)?;
                 (Self::Protocol(origin), specialization)
             }
             Type::TypedDict(typed_dict) => {
-                let (origin, specialization) =
-                    typed_dict.defining_class()?.static_class_literal(db)?;
+                let (origin, specialization) = typed_dict
+                    .defining_class()?
+                    .static_class_literal_and_specialization(db)?;
                 (Self::TypedDict(origin), specialization)
             }
             _ => return None,
@@ -792,7 +794,7 @@ impl<'db> TypeAliasType<'db> {
 
 impl<'db> ProtocolInstanceType<'db> {
     fn definition(self, db: &'db dyn Db) -> Option<Definition<'db>> {
-        let (origin, _) = self.class_origin(db)?.static_class_literal(db)?;
+        let origin = self.class_origin(db)?.static_class_literal(db)?;
         Some(origin.definition(db))
     }
 }
@@ -930,6 +932,20 @@ where
         reuse_cached: impl FnOnce(&R) -> bool,
         compute: impl FnOnce() -> R,
     ) -> Result<R, T> {
+        self.try_visit_fallible(db, item, reuse_cached, || Ok(compute()), Err)
+    }
+
+    /// Like [`Self::try_visit`], but the computation may stop without producing
+    /// a value. Always release the recursion guard and only cache complete results.
+    #[inline]
+    pub(super) fn try_visit_fallible<E>(
+        &self,
+        db: &'db dyn Db,
+        item: T,
+        reuse_cached: impl FnOnce(&R) -> bool,
+        compute: impl FnOnce() -> Result<R, E>,
+        on_cycle: impl FnOnce(T) -> Result<R, E>,
+    ) -> Result<R, E> {
         let cached_result = self.completed(&item);
         let was_cached = cached_result.is_some();
         if let Some(result) = cached_result
@@ -940,16 +956,14 @@ where
 
         match self.begin_active_visit(db, item) {
             CycleDetectorVisit::Ready(result) => Ok(result),
-            CycleDetectorVisit::Cycle(item) => Err(item),
-            CycleDetectorVisit::Pending(item) => {
-                let result = compute();
-                if was_cached {
+            CycleDetectorVisit::Cycle(item) => on_cycle(item),
+            CycleDetectorVisit::Pending(item) => match compute() {
+                Ok(result) if !was_cached => Ok(self.finish_visit(item, result)),
+                result => {
                     self.finish_active_visit(&item);
-                    Ok(result)
-                } else {
-                    Ok(self.finish_visit(item, result))
+                    result
                 }
-            }
+            },
         }
     }
 

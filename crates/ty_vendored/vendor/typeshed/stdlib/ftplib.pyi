@@ -29,7 +29,7 @@ python ftplib.py -d localhost -l -p -l
 """
 
 import sys
-from _typeshed import StrOrBytesPath, SupportsRead, SupportsReadline
+from _typeshed import FloatInt, StrOrBytesPath, SupportsRead, SupportsReadline
 from collections.abc import Callable, Iterable, Iterator
 from socket import socket
 from ssl import SSLContext
@@ -84,7 +84,7 @@ class FTP:
     sock: socket | None
     welcome: str | None
     passiveserver: int
-    timeout: float | None
+    timeout: FloatInt | None
     af: int
     lastresp: str
     file: TextIO | None
@@ -100,7 +100,7 @@ class FTP:
         user: str = "",
         passwd: str = "",
         acct: str = "",
-        timeout: float | None = ...,
+        timeout: FloatInt | None = ...,
         source_address: tuple[str, int] | None = None,
         *,
         encoding: str = "utf-8",
@@ -111,7 +111,9 @@ class FTP:
         and user, passwd, acct (for login()).
         """
 
-    def connect(self, host: str = "", port: int = 0, timeout: float = -999, source_address: tuple[str, int] | None = None) -> str:
+    def connect(
+        self, host: str = "", port: int = 0, timeout: FloatInt = -999, source_address: tuple[str, int] | None = None
+    ) -> str:
         """Connect to host.  Arguments are:
         - host: hostname to connect to (string, default previous host)
         - port: port to connect to (integer, default previous port)
@@ -370,7 +372,7 @@ class FTP_TLS(FTP):
             acct: str = "",
             *,
             context: SSLContext | None = None,
-            timeout: float | None = ...,
+            timeout: FloatInt | None = ...,
             source_address: tuple[str, int] | None = None,
             encoding: str = "utf-8",
         ) -> None: ...
@@ -385,7 +387,7 @@ class FTP_TLS(FTP):
             keyfile: None = None,
             certfile: None = None,
             context: SSLContext | None = None,
-            timeout: float | None = ...,
+            timeout: FloatInt | None = ...,
             source_address: tuple[str, int] | None = None,
             *,
             encoding: str = "utf-8",
@@ -404,7 +406,7 @@ class FTP_TLS(FTP):
             keyfile: StrOrBytesPath | None = None,
             certfile: StrOrBytesPath | None = None,
             context: None = None,
-            timeout: float | None = ...,
+            timeout: FloatInt | None = ...,
             source_address: tuple[str, int] | None = None,
             *,
             encoding: str = "utf-8",

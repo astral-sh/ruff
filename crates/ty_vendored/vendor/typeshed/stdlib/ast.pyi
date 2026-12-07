@@ -1343,7 +1343,7 @@ if sys.version_info >= (3, 14):
         ) -> Self:
             """Return a copy of the AST node with new values for the specified fields."""
 
-_ConstantValue: typing_extensions.TypeAlias = str | bytes | bool | int | float | complex | EllipsisType | None
+_ConstantValue: typing_extensions.TypeAlias = str | bytes | bool | complex | float | int | EllipsisType | None
 
 class Constant(expr):
     """Constant(constant value, string? kind)"""
@@ -2142,7 +2142,7 @@ if sys.version_info < (3, 14):
     class Num(Constant, metaclass=_ABC):
         """Deprecated AST node class. Use ast.Constant instead"""
 
-        def __new__(cls, n: complex, **kwargs: Unpack[_Attributes]) -> Constant: ...  # type: ignore[misc]  # pyright: ignore[reportInconsistentConstructor]
+        def __new__(cls, n: complex | float | int, **kwargs: Unpack[_Attributes]) -> Constant: ...  # type: ignore[misc]  # pyright: ignore[reportInconsistentConstructor]
 
     @deprecated("Removed in Python 3.14. Use `ast.Constant` instead.")
     class Str(Constant, metaclass=_ABC):

@@ -392,7 +392,7 @@ impl ReachabilityConstraintsBuilder {
             return *cached;
         }
 
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
+        if self.is_saturated() {
             return AMBIGUOUS;
         }
 
@@ -440,7 +440,7 @@ impl ReachabilityConstraintsBuilder {
         a: ScopedReachabilityConstraintId,
         b: ScopedReachabilityConstraintId,
     ) -> ScopedReachabilityConstraintId {
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
+        if self.is_saturated() {
             return AMBIGUOUS;
         }
 
@@ -521,7 +521,7 @@ impl ReachabilityConstraintsBuilder {
         a: ScopedReachabilityConstraintId,
         b: ScopedReachabilityConstraintId,
     ) -> ScopedReachabilityConstraintId {
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
+        if self.is_saturated() {
             return AMBIGUOUS;
         }
 

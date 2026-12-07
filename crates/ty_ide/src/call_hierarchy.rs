@@ -17,7 +17,6 @@ use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::find_node::CoveringNode;
 use ruff_python_ast::name::Name;
-use ruff_python_ast::token::Tokens;
 use ruff_python_ast::{self as ast, AnyNodeRef};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use ty_module_resolver::ResolverFile;
@@ -155,19 +154,10 @@ impl<'a> CalleeLeaf<'a> {
         }
     }
 
-    /// Build a `CoveringNode` whose leaf is the callee identifier and run
-    /// `GotoTarget::from_covering_node`. Returns the resolved goto target and the
-    /// callee's range (the range LSP wants for `from_ranges`).
-    fn resolve(
-        self,
-        model: &'a SemanticModel,
-        tokens: &Tokens,
-        ancestors: &[AnyNodeRef<'a>],
-    ) -> Option<(GotoTarget<'a>, TextRange)> {
-        // Construct the leaf stack the way `find_goto_target_impl` does: the leaf
-        // node has to be the identifier/name, with `ExprAttribute` (for attribute
-        // calls) sitting just above it so `from_covering_node`'s `Identifier` arm
-        // walks up to the `ExprCall` grandparent.
+    /// Resolve the callee and return the range to report in `from_ranges`.
+    fn resolve(self, ancestors: &[AnyNodeRef<'a>]) -> Option<(GotoTarget<'a>, TextRange)> {
+        // Include the attribute expression in the ancestor chain so that we can
+        // recognize the call in `obj.method()` when resolving `method`.
         let mut stack: Vec<AnyNodeRef<'_>> = ancestors.to_vec();
         let call_site_range = match self {
             CalleeLeaf::Name(name) => {
@@ -184,8 +174,7 @@ impl<'a> CalleeLeaf<'a> {
             }
         };
         let covering = CoveringNode::from_ancestors(stack);
-        let goto_target =
-            GotoTarget::from_covering_node(model, &covering, call_site_range.start(), tokens)?;
+        let goto_target = GotoTarget::from_name(&covering)?;
         Some((goto_target, call_site_range))
     }
 }

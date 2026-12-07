@@ -4,10 +4,10 @@ use crate::place::PlaceAndQualifiers;
 use crate::types::class::{DynamicClassLiteral, metaclass_instance_type};
 use crate::types::constraints::ConstraintSet;
 use crate::types::relation::{DisjointnessChecker, TypeRelationChecker, try_constraint};
-use crate::types::variance::{VarianceInferable, VarianceTerm};
+use crate::types::variance::{VarianceContext, VarianceInferable, VarianceTerm};
 use crate::types::{
-    ApplyTypeMappingVisitor, BoundTypeVarIdentity, BoundTypeVarInstance, ClassLiteral, ClassType,
-    DynamicType, FindLegacyTypeVarsVisitor, IntersectionBuilder, KnownClass, MaterializationKind,
+    ApplyTypeMappingVisitor, BoundTypeVarInstance, ClassLiteral, ClassType, DynamicType,
+    FindLegacyTypeVarsVisitor, IntersectionBuilder, KnownClass, MaterializationKind,
     MemberLookupPolicy, ProtocolInstanceType, SpecialFormType, Type, TypeContext, TypeMapping,
     TypeQualifiers, TypeRecursionContext, TypeVarBoundOrConstraints, TypedDictType, UnionBuilder,
     todo_type,
@@ -31,6 +31,20 @@ pub(super) fn walk_subclass_of_type<'db, V: super::visitor::TypeVisitor<'db> + ?
 }
 
 impl<'db> SubclassOfType<'db> {
+    /// Whether the MROs of two non-generic static `type[C]` receivers rule out subtyping
+    /// in either direction. For generic receivers, querying the unspecialized MRO here
+    /// can re-enter inference of a recursive base before its type arguments are resolved.
+    pub(super) fn has_unrelated_class(self, db: &'db dyn Db, other: Self) -> bool {
+        let (
+            SubclassOfInner::Class(ClassType::NonGeneric(ClassLiteral::Static(left))),
+            SubclassOfInner::Class(ClassType::NonGeneric(ClassLiteral::Static(right))),
+        ) = (self.subclass_of, other.subclass_of)
+        else {
+            return false;
+        };
+        left.is_unrelated_to(db, right)
+    }
+
     /// Construct a new [`Type`] instance representing a given class object (or a given dynamic type)
     /// and all possible subclasses of that class object/dynamic type.
     ///
@@ -425,16 +439,11 @@ impl<'db> SubclassOfType<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for SubclassOfType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         match self.subclass_of {
-            SubclassOfInner::Class(class) => class.variance_of(db, env, typevar),
-            SubclassOfInner::Protocol(protocol) => protocol.variance_of(db, env, typevar),
-            SubclassOfInner::TypeVar(inner) => Type::TypeVar(inner).variance_of(db, env, typevar),
+            SubclassOfInner::Class(class) => class.build_variance_term(context),
+            SubclassOfInner::Protocol(protocol) => protocol.build_variance_term(context),
+            SubclassOfInner::TypeVar(inner) => Type::TypeVar(inner).build_variance_term(context),
             SubclassOfInner::Dynamic(_) => VarianceTerm::BIVARIANT,
         }
     }

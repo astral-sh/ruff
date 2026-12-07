@@ -210,7 +210,7 @@ Module(
 
   |
 1 | call(**yield x)
-  |        ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |        ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 2 | call(** *x)
 3 | call(***x)
   |
