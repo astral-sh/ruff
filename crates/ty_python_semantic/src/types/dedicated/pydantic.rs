@@ -1448,8 +1448,9 @@ fn lax_alias<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, name: &str) ->
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ModelInitBehavior {
-    /// The initializer handles extra keywords according to the model's Pydantic configuration.
-    BaseModel,
+    /// Like `BaseModel.__init__`, the initializer discards extra keywords by default and
+    /// stores them when `extra="allow"`.
+    BaseModelLike,
     /// The model inherits `BaseSettings.__init__`, which accepts settings control parameters
     /// such as `_env_file` as well as model fields. The model's `extra` configuration determines
     /// whether other keyword arguments are stored, discarded, or rejected.
@@ -1469,10 +1470,10 @@ fn model_init_behavior(db: &dyn Db, class: StaticClassLiteral<'_>) -> ModelInitB
         .filter_map(|base| base.static_class_literal(db))
     {
         match base.known(db) {
-            // SQLModel defines its own `__init__`, but also discards extra arguments by default.
-            // Relationship fields already have named parameters in the synthesized signature.
+            // SQLModel handles relationship fields separately, but they already have named
+            // parameters in the synthesized signature and therefore never count as extras.
             Some(KnownClass::PydanticBaseModel | KnownClass::SqlModel) => {
-                return ModelInitBehavior::BaseModel;
+                return ModelInitBehavior::BaseModelLike;
             }
             Some(KnownClass::PydanticBaseSettings) => return ModelInitBehavior::BaseSettings,
             // Root models use variadic keywords for specialized inputs, not arbitrary extras.
@@ -1521,13 +1522,13 @@ pub(in crate::types) fn model_init_accepts_extra(
     metadata.accepts_extra(db)
         && matches!(
             model_init_behavior(db, class),
-            ModelInitBehavior::BaseModel
+            ModelInitBehavior::BaseModelLike
                 | ModelInitBehavior::BaseSettings
                 | ModelInitBehavior::CustomVariadic
         )
 }
 
-/// Return `true` if extra keywords passed to `class` are silently discarded by Pydantic.
+/// Return `true` if the initializer of `class` silently discards extra keywords.
 fn model_init_discards_extra(
     db: &dyn Db,
     class: StaticClassLiteral<'_>,
@@ -1536,11 +1537,11 @@ fn model_init_discards_extra(
     metadata.discards_extra(db)
         && matches!(
             model_init_behavior(db, class),
-            ModelInitBehavior::BaseModel | ModelInitBehavior::BaseSettings
+            ModelInitBehavior::BaseModelLike | ModelInitBehavior::BaseSettings
         )
 }
 
-/// Report keyword arguments that the Pydantic model constructor silently discards.
+/// Report keyword arguments that the model constructor silently discards.
 pub(in crate::types) fn report_discarded_extra_arguments<'db>(
     context: &InferContext<'db, '_>,
     class: ClassType<'db>,
