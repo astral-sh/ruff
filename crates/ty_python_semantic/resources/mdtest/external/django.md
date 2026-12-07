@@ -159,8 +159,7 @@ def _(book: Book):
     book.id = object()  # error: [invalid-assignment]
 ```
 
-To save a copy of a model instance, Django lets you
-[clear its automatic primary key](https://github.com/astral-sh/ty/issues/4932).
+To save a copy of a model instance, Django lets you clear its automatic primary key.
 
 ```py
 def copy_book(book: Book):
