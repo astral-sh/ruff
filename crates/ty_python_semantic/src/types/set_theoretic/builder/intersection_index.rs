@@ -199,10 +199,16 @@ fn attribute_key<'db>(
         return None;
     }
 
+    // All members have the same positive terms. Under union redundancy, a
+    // shared `Any` or `Unknown` neither implies nor rules out an attribute.
+    let positive = member
+        .iter_positive(db)
+        .filter(|term| *term != Type::any() && *term != Type::unknown());
+
     // Reordered exclusions must get the same key. Collisions just leave
     // more work to the ordinary scan.
     let mut names = BTreeSet::new();
-    for term in member.iter_positive(db).chain(member.iter_negative(db)) {
+    for term in positive.chain(member.iter_negative(db)) {
         let Protocol::Synthesized(protocol) = term.as_protocol_instance()?.inner else {
             return None;
         };
