@@ -78,6 +78,28 @@ def make_child(base):
             super().__init__()  # ok
 ```
 
+## Recursive inference
+
+Writing `node` back into `stack` makes its inferred type depend on the previous loop iteration. ty
+uses `Divergent` as a placeholder for that cycle. Ignoring the placeholder leaves `None` for
+`visit`, `Unknown` for `update`, and `int` for `size`. Only the last call warrants a warning.
+
+```py
+class Node:
+    def visit(self) -> None: ...
+    def update(self): ...
+    def size(self) -> int:
+        return 1
+
+def walk(stack: list[tuple[Node]]):
+    for _ in stack:
+        (node,) = stack[0]
+        node.visit()  # ok
+        node.update()  # ok
+        node.size()  # error: [unused-call-result]
+        stack[0] = (node,)
+```
+
 ## Type aliases
 
 We expand aliases before checking the result, so `NoResult | None` simplifies to `None` here. The

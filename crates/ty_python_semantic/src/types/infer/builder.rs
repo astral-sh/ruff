@@ -2425,7 +2425,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let db = self.db();
         let env = self.program_environment();
-        let result = ty.expand_top_level_aliases(db, env);
+        // A cycle in inference can give even `list.append` a return type of
+        // `None | Divergent`. The placeholder adds no possible return value.
+        let result = match ty.expand_top_level_aliases(db, env) {
+            Type::Union(union) if union.elements(db).iter().any(Type::is_divergent) => {
+                union.filter(db, |element| !element.is_divergent())
+            }
+            result => result,
+        };
+
         // `Any & None` can only be `None`. `Any | None` is also assignable to `None`,
         // but it can produce a value worth using.
         if result.is_dynamic()
