@@ -9,6 +9,7 @@ on:
     branches: [main]
     paths:
       - "crates/ty*/**"
+      - "crates/toml_wasm/**"
       - "crates/ruff_db/**"
       - "crates/ruff_python_ast/**"
       - "crates/ruff_python_edits/**"

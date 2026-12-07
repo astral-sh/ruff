@@ -8,9 +8,14 @@
     "classnames": "^2.3.2",
     "fflate": "^0.8.2",
     "monaco-editor": "0.57.0",
-    "react-aria-components": "^1.16.0",
     "react": "^19.0.0",
-    "react-resizable-panels": "^4.0.0"
+    "react-aria-components": "^1.16.0",
+    "react-resizable-panels": "^4.0.0",
+    "toml_wasm": "file:toml_wasm"
   },
-  "exports": "./src/index.ts"
+  "exports": "./src/index.ts",
+  "scripts": {
+    "build:wasm": "wasm-pack build ../../crates/toml_wasm --profile minimal-size --target web --out-dir ../../playground/shared/toml_wasm",
+    "dev:wasm": "wasm-pack build ../../crates/toml_wasm --dev --target web --out-dir ../../playground/shared/toml_wasm"
+  }
 }

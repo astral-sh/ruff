@@ -16,7 +16,7 @@ const PYODIDE_EXCLUDE = [
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), viteStaticCopyPyodide()],
-  optimizeDeps: { exclude: ["pyodide", "ty_wasm"] },
+  optimizeDeps: { exclude: ["pyodide", "ty_wasm", "toml_wasm"] },
 });
 
 export function viteStaticCopyPyodide() {

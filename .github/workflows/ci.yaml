@@ -277,6 +277,7 @@ jobs:
         run: |
           if git diff --quiet "${MERGE_BASE}...HEAD" -- \
             ':playground/**' \
+            ':crates/toml_wasm/**' \
           ; then
               echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -389,7 +390,7 @@ jobs:
       - name: "Clippy"
         run: cargo clippy --workspace --all-targets --all-features --locked
       - name: "Clippy (wasm)"
-        run: cargo clippy -p ruff_wasm -p ty_wasm --target wasm32-unknown-unknown --all-features --locked
+        run: cargo clippy -p ruff_wasm -p toml_wasm -p ty_wasm --target wasm32-unknown-unknown --all-features --locked
 
   hawk:
     name: "cargo hawk"
@@ -1393,7 +1394,8 @@ jobs:
         run: npm run dev:build
         working-directory: playground
       - name: "Run TypeScript checks"
-        run: npm run check
+        # dev:build already generated the WASM packages for both playgrounds.
+        run: npm run check:ts
         working-directory: playground
       - name: "Check formatting"
         run: npm run fmt:check

@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "build": "npm run build:wasm && vite build",
-    "build:wasm": "wasm-pack build ../../crates/ty_wasm --target web --out-dir ../../playground/ty/ty_wasm",
+    "build:wasm": "wasm-pack build ../../crates/ty_wasm --target web --out-dir ../../playground/ty/ty_wasm && npm run build:wasm --workspace shared",
     "dev:wasm": "wasm-pack build ../../crates/ty_wasm --dev --target web --out-dir ../../playground/ty/ty_wasm",
-    "dev:build": "npm run dev:wasm && vite build",
-    "start": "npm run dev:wasm && vite",
+    "dev:build": "npm run dev:wasm --workspace ty-playground --workspace shared && vite build",
+    "start": "npm run dev:wasm --workspace ty-playground --workspace shared && vite",
     "preview": "vite preview"
   },
   "dependencies": {
