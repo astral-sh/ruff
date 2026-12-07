@@ -353,6 +353,64 @@ def _(a: A, bc: B | C, cd: C | D):
     reveal_type(f(*(a, cd)))  # revealed: Unknown
 ```
 
+### Expanding a context-dependent argument after a literal mismatch
+
+Both calls reach argument expansion. The annotated variable has the same union type under all three
+signatures. For the conditional expression, the `"repeat"` signature gives `[1]` the type
+`list[object]`, and the `"add"` signatures infer `list[int]`. This disagreement prevents expansion.
+
+```py
+from typing import Literal, overload
+
+@overload
+def transform(operation: Literal["repeat"], value: list[object], amount: int) -> list[object]: ...
+@overload
+def transform(operation: Literal["add"], value: list[int], amount: int) -> list[int]: ...
+@overload
+def transform(operation: Literal["add"], value: int, amount: int) -> int: ...
+def transform(operation, value, amount): ...
+def example(many: bool, value: list[int] | int):
+    reveal_type(transform("add", value, 2))  # revealed: list[int] | int
+    # error: [no-matching-overload]
+    reveal_type(transform("add", [1] if many else 1, 2))  # revealed: Unknown
+```
+
+### Expanding an argument for the first callable in a union
+
+After ruling out `mode=1`, `visit_name` needs to expand `None | Node` to match its other overloads.
+Checking `Node` against `Named` during expansion starts inference at `Node.name`. If `visit_path`
+checks `Node` against `HasPath` first, inference enters the cycle through `Node.path` and can lose
+the `str` from `"root"`, hiding the return type error in `depth`.
+
+```py
+from typing import Literal, Protocol, overload
+
+class Named(Protocol):
+    name: str
+
+class HasPath(Protocol):
+    path: tuple[str]
+
+@overload
+def visit_name(mode: Literal[0], item: None) -> None: ...
+@overload
+def visit_name(mode: Literal[0], item: Named) -> None: ...
+@overload
+def visit_name(mode: Literal[1], item: str) -> None: ...
+def visit_name(mode, item): ...
+def visit_path(mode: int, item: HasPath | None) -> None: ...
+
+class Node:
+    def __init__(self, parent: "None | Node", by_name: bool):
+        visit = visit_name if by_name else visit_path
+        visit(0, parent)
+        self.name = parent.path[0] if parent else "root"
+        self.path = (self.name,)
+
+    def depth(self) -> int:
+        return self.path[0]  # error: [invalid-explicit-return]
+```
+
 ### Expanding a keyword argument after unpacking into a variadic parameter
 
 Valid unpacked positional arguments must not prevent expansion of an unrelated union-typed keyword

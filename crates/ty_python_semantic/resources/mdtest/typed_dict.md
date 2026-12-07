@@ -3464,6 +3464,80 @@ def _(u: IntX | StrX) -> None:
     reveal_type(u.setdefault("x", 1))  # revealed: int | str
 ```
 
+## Nested defaults on a union of `TypedDict` types
+
+When both lookups use the same literal key, each default still gets the type context of that field
+on each union member. In particular, the empty dictionary is inferred as `Metadata`.
+
+```py
+from typing import Literal, TypedDict
+
+class Metadata(TypedDict, total=False):
+    title: str
+
+class Number(TypedDict, total=False):
+    type: Literal["number"]
+    metadata: Metadata
+    value: int
+    previous: int
+
+class Text(TypedDict, total=False):
+    type: Literal["text"]
+    metadata: Metadata
+    value: str
+    previous: str
+
+def nested(child: Number | Text, parent: Number | Text):
+    reveal_type(child.get("metadata", parent.get("metadata", {})))  # revealed: Metadata
+    reveal_type(child.get("value", parent.get("previous", 0)))  # revealed: int | str
+```
+
+## Callable defaults for `get()`
+
+A bound method used as the default keeps its generic overload. For a lambda, the expected return
+type of the enclosing function can supply the parameter type.
+
+```py
+from typing import Callable, TypedDict
+
+class Options(TypedDict, total=False):
+    count: int
+    parser: type[int] | None
+    pop_hook: Callable[[str, str], str]
+
+def take_count(options: Options):
+    pop = options.get("pop_hook", options.pop)
+    reveal_type(pop("count", "missing"))  # revealed: str | int
+
+def choose_parser(options: Options) -> Callable[[str], int]:
+    return options.get("parser", lambda text: int(reveal_type(text), 16)) or int  # revealed: str
+```
+
+## Defaults containing a `partial` of `get()`
+
+Both defaults should match a generic `get()` overload (TODO). The conditional default currently has
+different inferred types across overloads, preventing argument expansion. For the undeclared key,
+error recovery takes the lambda's parameter type from `callbacks`.
+
+```py
+from collections.abc import Callable, Sequence
+from functools import partial
+from typing import TypedDict
+
+Handler = Callable[[str], object]
+
+class Options(TypedDict, total=False):
+    callbacks: list[Handler]
+    handlers: Sequence[Handler]
+
+def defaults(options: Options, enabled: bool):
+    handler = partial(options.get)
+    # error: [no-matching-overload]
+    reveal_type(options.get("handlers", [handler] if enabled else None))  # revealed: Unknown
+    # error: [no-matching-overload]
+    options.get("other", [handler, lambda key: reveal_type(key)])  # revealed: str
+```
+
 ## `get()` with an overloaded method on another union member
 
 Both alternatives of the default are valid for `Row`. When checking `Other.get`, we expand the
