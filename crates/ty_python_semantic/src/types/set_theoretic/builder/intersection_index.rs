@@ -7,18 +7,30 @@
 //! two such bounds, neither member covers a whole bound, so it cannot restore
 //! the other's exclusions. The incoming member must have an exclusion so its
 //! complement includes a whole bound as well.
+//!
+//! An attribute test introduces a protocol requiring a single read-only
+//! member of type `object`. After several pairs of tests fail, each arm
+//! excludes one attribute from each pair. We can also index these arms by
+//! their exclusions when the attributes can vary independently.
 
+use std::collections::BTreeSet;
+use std::hash::BuildHasher;
 use std::ops::Range;
 
+use ruff_python_ast::helpers::is_dunder;
+use rustc_hash::FxBuildHasher;
 use smallvec::SmallVec;
 
 use super::{IndexedRun, UnionBuilder, UnionElement, WIDE_UNION};
+use crate::place::builtins_module_scope;
+use crate::types::instance::Protocol;
+use crate::types::protocol_class::ProtocolInterface;
 use crate::types::{ClassBase, ClassLiteral, ClassType, IntersectionType, KnownClass, Type};
 use crate::{Db, Program, ProgramEnvironment};
 
 #[derive(Clone, Default)]
 pub(super) struct IntersectionIndex {
-    masks: IndexedRun<u64>,
+    keys: IndexedRun<u64>,
     independent: Option<bool>,
 }
 
@@ -39,7 +51,7 @@ impl<'db> UnionBuilder<'db> {
         }
 
         // Use the member that first made the union wide as a stable reference.
-        // This lets subsequent appends reuse both the masks and the proof.
+        // This lets subsequent appends reuse both the keys and the proof.
         let UnionElement::Type(Type::Intersection(bounds)) = self.elements[ANCHOR] else {
             return None;
         };
@@ -47,7 +59,18 @@ impl<'db> UnionBuilder<'db> {
         if self.elements.len() + 1 < bound_count {
             return None;
         }
-        let mask = exclusion_mask(db, bounds, incoming)?;
+        let attributes = matches!(
+            bounds.iter_negative(db).next(),
+            Some(Type::ProtocolInstance(_))
+        );
+        let key = |member| {
+            if attributes {
+                attribute_key(db, self.env.program(db), bounds, member)
+            } else {
+                exclusion_mask(db, bounds, member)
+            }
+        };
+        let incoming_key = key(incoming)?;
         let index = self
             .checks
             .get_or_insert_default()
@@ -56,10 +79,13 @@ impl<'db> UnionBuilder<'db> {
         if index.independent == Some(false) {
             return None;
         }
-        index.masks.extend(&self.elements, ANCHOR, |_, member| {
-            exclusion_mask(db, bounds, member.as_intersection()?)
+        index.keys.extend(&self.elements, ANCHOR, |_, member| {
+            key(member.as_intersection()?)
         });
-        let skip = index.masks.range.start..index.masks.first_candidate(mask);
+        let skip = index.keys.range.start..index.keys.first_candidate(incoming_key);
+        if attributes {
+            return Some(skip);
+        }
 
         // Proving independence compares every pair of bounds. Wait until the
         // run plus the incoming member has at least that many member pairs.
@@ -153,4 +179,68 @@ fn has_independent_nominal_bounds<'db>(
         classes.push(instance);
     }
     classes.len() >= 2
+}
+
+/// Consider `~A & ~B` and `~A & ~C` for independent attribute tests.
+/// An object with B alone satisfies the second arm, and one with C alone
+/// satisfies the first. This holds for any distinct sets of exclusions of
+/// equal size with the same required attributes. An object with all the
+/// attributes satisfies neither arm, and any two excluded attributes can
+/// coexist, so the arms cannot restore or merge one another's exclusions.
+fn attribute_key<'db>(
+    db: &'db dyn Db,
+    program: Program<'db>,
+    bounds: IntersectionType<'db>,
+    member: IntersectionType<'db>,
+) -> Option<u64> {
+    if member.negative(db).len() != bounds.negative(db).len()
+        || member.positive(db) != bounds.positive(db)
+    {
+        return None;
+    }
+
+    // Reordered exclusions must get the same key. Collisions just leave
+    // more work to the ordinary scan.
+    let mut names = BTreeSet::new();
+    for term in member.iter_positive(db).chain(member.iter_negative(db)) {
+        let Protocol::Synthesized(protocol) = term.as_protocol_instance()?.inner else {
+            return None;
+        };
+        let interface = protocol.interface();
+        if interface.program(db) != program
+            || !names.insert(independent_attribute_hash(db, interface)?)
+        {
+            return None;
+        }
+    }
+    Some(FxBuildHasher.hash_one(names))
+}
+
+#[salsa::tracked(
+    returns(copy),
+    cycle_result=|_, _, _| None,
+    heap_size=ruff_memory_usage::heap_size,
+)]
+fn independent_attribute_hash<'db>(
+    db: &'db dyn Db,
+    interface: ProtocolInterface<'db>,
+) -> Option<u64> {
+    let name = interface.single_readonly_member(db, Type::object())?;
+    let env = ProgramEnvironment::from_program(interface.program(db));
+    // An ordinary attribute absent from object can be independently supplied
+    // by its subclasses. In custom builtins, even resolving an attribute can
+    // depend on the result of the narrowing we're evaluating.
+    if is_dunder(name)
+        || !builtins_module_scope(db, &env)?
+            .file(db)
+            .path(db)
+            .is_vendored_path()
+        || ClassType::object(db, &env)
+            .static_class_literal(db)?
+            .is_final(db)
+        || !Type::object().member(db, &env, name).place.is_undefined()
+    {
+        return None;
+    }
+    Some(FxBuildHasher.hash_one(name))
 }
