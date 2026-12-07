@@ -77,7 +77,7 @@ use crate::types::diagnostic::{
     MISMATCHED_NEWTYPE_NAME, MISMATCHED_SENTINEL_NAME, MISMATCHED_TYPE_ALIAS_NAME,
     MISSING_ATTRIBUTE, MISSING_UNION_ATTRIBUTE, NOT_CALLABLE, POSSIBLY_MISSING_IMPLICIT_CALL,
     POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT,
-    UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind, add_mismatched_name_fix,
+    UNSOUND_YIELD, UNSUPPORTED_OPERATOR, UNUSED_CALL_RESULT, YieldKind, add_mismatched_name_fix,
     autofix_with_notimplementederror, hint_if_stdlib_attribute_exists_on_other_versions,
     report_attempted_instantiation_of_abstract_class, report_attempted_protocol_instantiation,
     report_bad_dunder_delattr_call, report_bad_dunder_delete_call, report_call_to_abstract_method,
@@ -167,7 +167,7 @@ use ty_python_core::expression::{Expression, ExpressionContext, ExpressionKind};
 use ty_python_core::narrowing_constraints::ConstraintKey;
 use ty_python_core::node_key::NodeKey;
 use ty_python_core::place::{PlaceExpr, PlaceExprRef};
-use ty_python_core::predicate::PatternPredicate;
+use ty_python_core::predicate::{PatternPredicate, StatementCall};
 use ty_python_core::scope::{FileScopeId, NodeWithScopeKind, NodeWithScopeRef, ScopeId, ScopeKind};
 use ty_python_core::symbol::ScopedSymbolId;
 use ty_python_core::{
@@ -2391,17 +2391,78 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         for statement in suite {
             self.infer_maybe_standalone_statement(statement);
 
-            if let ast::Stmt::Expr(ast::StmtExpr {
-                range: _,
-                node_index: _,
-                value,
-            }) = statement
-            {
-                self.check_unused_coroutine(value);
+            if let ast::Stmt::Expr(statement) = statement {
+                let ty = self.expression_type(&statement.value);
+                self.check_unused_coroutine(&statement.value, ty);
+                self.check_unused_call_result(statement, ty);
             }
         }
 
         self.check_suite_for_redundant_conditions(suite);
+    }
+
+    /// Returns whether the call inspects a type and returns its argument for convenience.
+    fn is_typing_directive_call(&self, expression: &ast::Expr) -> bool {
+        let ast::Expr::Call(call) = expression else {
+            return false;
+        };
+        matches!(
+            self.expression_type(&call.func)
+                .as_function_literal()
+                .and_then(|function| function.known(self.db())),
+            Some(KnownFunction::RevealType | KnownFunction::AssertType)
+        )
+    }
+
+    fn check_unused_call_result(&self, statement: &ast::StmtExpr, ty: Type<'db>) {
+        let expression = statement.value.as_ref();
+        if StatementCall::from_expression(expression).is_none()
+            || !self.context.is_lint_enabled(&UNUSED_CALL_RESULT)
+            || self.is_typing_directive_call(expression)
+        {
+            return;
+        }
+
+        let db = self.db();
+        let env = self.program_environment();
+        let result = ty.expand_top_level_aliases(db, env);
+        if result.is_none(db)
+            || result.is_never()
+            || result.is_dynamic()
+            || self.is_notebook_cell_output(statement)
+        {
+            return;
+        }
+
+        if let Some(builder) = self.context.report_lint(&UNUSED_CALL_RESULT, expression) {
+            let mut diagnostic = builder.into_diagnostic(format_args!(
+                "Unused call result of type `{}`",
+                ty.display(db, env),
+            ));
+            // Even if only one union member is awaitable, assigning to `_` could
+            // leave a coroutine unawaited.
+            if result.class_member(db, env, "__await__").is_undefined() {
+                diagnostic.help("Assign the result to `_` to discard it explicitly");
+            }
+        }
+    }
+
+    /// Returns whether the notebook can display this statement as the result of a cell.
+    fn is_notebook_cell_output(&self, statement: &ast::StmtExpr) -> bool {
+        let source = source_text(self.db(), self.file());
+        let Some(notebook) = source.as_notebook() else {
+            return false;
+        };
+
+        let body = &self.module().syntax().body;
+        let Ok(index) = body.binary_search_by_key(&statement.start(), Ranged::start) else {
+            return false;
+        };
+        body.get(index + 1).is_none_or(|next| {
+            notebook
+                .cell_offsets()
+                .has_cell_boundary(TextRange::new(statement.end(), next.start()))
+        })
     }
 
     fn infer_statement(&mut self, statement: &ast::Stmt) {
