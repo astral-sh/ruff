@@ -964,6 +964,12 @@ fn infer_binary_type_comparison_inner<'db>(
         return Ok(Type::from_truthiness(db, env, truthiness));
     }
 
+    if let NonIdentityOperator::Rich(rich) = op
+        && let Some(truthiness) = equality::complement_member_truthiness(db, env, left, right, rich)
+    {
+        return Ok(Type::from_truthiness(db, env, truthiness));
+    }
+
     // An intersection can supply a custom comparison even when another component inherits
     // `object.__eq__`. Check its return type before using boolean-only simplifications.
     if !left.is_intersection() && !right.is_intersection() {
