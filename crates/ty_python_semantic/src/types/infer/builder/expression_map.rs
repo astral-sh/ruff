@@ -210,8 +210,6 @@ mod tests {
             &db,
             &env,
             region,
-            file,
-            program_file,
             semantic_index(&db, program_file),
             &module,
         );

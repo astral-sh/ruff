@@ -3467,7 +3467,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             })
             .collect();
 
+        let python_file = self.file.python_file(self.db);
         SemanticIndex {
+            program_file: self.file,
+            program: self.file.program(self.db),
+            python_file,
+            file: python_file.file(self.db),
             deferred_parameters: FrozenMap::from_entries(self.deferred_parameters),
             place_tables,
             scopes: self.scopes.into(),
