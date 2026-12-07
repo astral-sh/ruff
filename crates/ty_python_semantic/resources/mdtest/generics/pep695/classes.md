@@ -249,18 +249,97 @@ class Constrained[T: (int, str)]: ...
 
 reveal_type(Constrained[int]())  # revealed: Constrained[int]
 
-# TODO: error: [invalid-argument-type]
-# TODO: revealed: Constrained[Unknown]
-reveal_type(Constrained[IntSubclass]())  # revealed: Constrained[IntSubclass]
+# error: [invalid-type-arguments] "Type `IntSubclass` does not satisfy constraints `int`, `str` of type variable `T@Constrained`"
+reveal_type(Constrained[IntSubclass]())  # revealed: Constrained[Unknown]
 
 reveal_type(Constrained[str]())  # revealed: Constrained[str]
 
-# TODO: error: [invalid-argument-type]
-# TODO: revealed: Unknown
-reveal_type(Constrained[int | str]())  # revealed: Constrained[int | str]
+# error: [invalid-type-arguments] "Type `int | str` does not satisfy constraints `int`, `str` of type variable `T@Constrained`"
+reveal_type(Constrained[int | str]())  # revealed: Constrained[Unknown]
 
 # error: [invalid-type-arguments] "Type `object` does not satisfy constraints `int`, `str` of type variable `T@Constrained`"
 reveal_type(Constrained[object]())  # revealed: Constrained[Unknown]
+```
+
+A constrained type variable can only be specialized to exactly one of its constraints, not to a
+subtype of one. In a call, an argument whose type is a subtype of a constraint is solved to that
+constraint. An explicit specialization to the subtype would instead let it flow out of methods that
+were only checked against the constraints themselves:
+
+```py
+class Exact[T: (int, str)]:
+    def twice(self, value: T) -> T:
+        return value + value
+
+class StrSubclass(str):
+    def shout(self) -> str:
+        return self.upper()
+
+# error: [invalid-type-arguments] "Type `StrSubclass` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+result = Exact[StrSubclass]().twice(StrSubclass("x"))
+# At runtime, `result` is a `str`, not a `StrSubclass`.
+reveal_type(result)  # revealed: Unknown
+```
+
+Other subtypes of a constraint are rejected in the same way:
+
+```py
+from typing import Literal, NewType
+
+StrNewType = NewType("StrNewType", str)
+
+# error: [invalid-type-arguments] "Type `bool` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+reveal_type(Exact[bool]())  # revealed: Exact[Unknown]
+
+# error: [invalid-type-arguments] "Type `StrNewType` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+reveal_type(Exact[StrNewType]())  # revealed: Exact[Unknown]
+
+# error: [invalid-type-arguments] "Type `Literal["a"]` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+reveal_type(Exact[Literal["a"]]())  # revealed: Exact[Unknown]
+```
+
+A gradual type argument is accepted if a constraint is assignable to it and it is assignable to that
+constraint. This also applies to gradual constraints: a subclass of `tuple[int, ...]` is not a valid
+specialization of a type variable constrained to `tuple[Any, ...]`.
+
+```py
+from typing import Any
+
+class GradualConstraint[T: (tuple[Any, ...], str)]: ...
+class TupleSubclass(tuple[int, ...]): ...
+
+reveal_type(Exact[Any]())  # revealed: Exact[Any]
+reveal_type(GradualConstraint[tuple[int, ...]]())  # revealed: GradualConstraint[tuple[int, ...]]
+
+# error: [invalid-type-arguments] "Type `TupleSubclass` does not satisfy constraints `tuple[Any, ...]`, `str` of type variable `T@GradualConstraint`"
+reveal_type(GradualConstraint[TupleSubclass]())  # revealed: GradualConstraint[Unknown]
+```
+
+A type variable is a valid type argument if each of its own constraints is one of the constraints. A
+bounded type variable is not, since it can be specialized to a subtype of its bound:
+
+```py
+def same_constraints[U: (str, int)](x: Exact[U]) -> None:
+    reveal_type(x)  # revealed: Exact[U@same_constraints]
+
+# error: [invalid-type-arguments] "Type `U@wider_constraints` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+def wider_constraints[U: (int, str, bytes)](x: Exact[U]) -> None: ...
+
+# error: [invalid-type-arguments] "Type `U@subtype_constraint` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+def subtype_constraint[U: (bool, str)](x: Exact[U]) -> None: ...
+
+# error: [invalid-type-arguments] "Type `U@bounded` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+def bounded[U: str](x: Exact[U]) -> None: ...
+```
+
+A type argument that contains a type variable is currently only checked against the union of the
+constraints:
+
+```py
+class TupleConstraint[T: (int, tuple[object, ...])]: ...
+
+# TODO: error: [invalid-type-arguments]
+def nested[U](x: TupleConstraint[tuple[U, U]]) -> None: ...
 ```
 
 If the type variable has a default, it can be omitted:

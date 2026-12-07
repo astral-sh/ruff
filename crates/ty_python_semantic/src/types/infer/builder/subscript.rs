@@ -12,7 +12,7 @@ use crate::place::{DefinedPlace, Definedness, Place};
 use crate::place_load::ConstraintKeys;
 use crate::types::call::CallErrorKind;
 use crate::types::call::bind::CallableDescription;
-use crate::types::constraints::ConstraintSetBuilder;
+use crate::types::constraints::{ConstraintSetBuilder, IteratorConstraintsExtension};
 use crate::types::diagnostic::{
     INVALID_ARGUMENT_TYPE, INVALID_ASSIGNMENT, INVALID_TYPE_ARGUMENTS, INVALID_TYPE_FORM,
     INVALID_TYPED_DICT_KEY, NOT_CALLABLE, NOT_SUBSCRIPTABLE, POSSIBLY_MISSING_IMPLICIT_CALL,
@@ -1126,20 +1126,61 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             }
                         }
                         Some(TypeVarBoundOrConstraints::Constraints(typevar_constraints)) => {
-                            // TODO: this is wrong, the given specialization needs to be assignable
-                            // to _at least one_ of the individual constraints, not to the union of
-                            // all of them. `int | str` is not a valid specialization of a typevar
-                            // constrained to `(int, str)`.
-                            if type_to_check
-                                .when_assignable_to(
-                                    db,
-                                    env,
-                                    typevar_constraints.as_type(db, env),
-                                    build,
-                                    TypeVarSet::None,
-                                )
-                                .is_never_satisfied(db, env, TypeVarSet::None)
+                            // A constrained type variable must be specialized to exactly one of
+                            // its constraints: for `T: (int, str)`, neither `bool` nor `int | str`
+                            // is valid. We check assignability in both directions rather than
+                            // equivalence, so that gradual types such as `Any` are still accepted.
+                            let is_one_of_the_constraints = |ty: Type<'db>| {
+                                let constraints = typevar_constraints.elements(db).iter();
+                                let when = constraints.when_any(db, build, |&constraint| {
+                                    let forward = ty.when_assignable_to(
+                                        db,
+                                        env,
+                                        constraint,
+                                        build,
+                                        TypeVarSet::None,
+                                    );
+                                    forward.and(db, build, || {
+                                        constraint.when_assignable_to(
+                                            db,
+                                            env,
+                                            ty,
+                                            build,
+                                            TypeVarSet::None,
+                                        )
+                                    })
+                                });
+                                !when.is_never_satisfied(db, env, TypeVarSet::None)
+                            };
+                            // A type variable constrained to `(int, str)` is a valid argument,
+                            // since each of the types it can be specialized to is valid.
+                            let unsatisfied = if let Type::TypeVar(argument) = type_to_check
+                                && let Some(argument_constraints) =
+                                    argument.typevar(db).constraints(db, env)
                             {
+                                !argument_constraints
+                                    .iter()
+                                    .all(|constraint| is_one_of_the_constraints(*constraint))
+                            } else if !matches!(type_to_check, Type::TypeVar(_))
+                                && type_to_check.has_typevar(db, env)
+                            {
+                                // TODO: `tuple[U, U]` is not a valid specialization of
+                                // `T: (int, tuple[object, ...])` either, but for now we only check
+                                // that an argument containing type variables is assignable to the
+                                // union of the constraints.
+                                type_to_check
+                                    .when_assignable_to(
+                                        db,
+                                        env,
+                                        typevar_constraints.as_type(db, env),
+                                        build,
+                                        TypeVarSet::None,
+                                    )
+                                    .is_never_satisfied(db, env, TypeVarSet::None)
+                            } else {
+                                !is_one_of_the_constraints(type_to_check)
+                            };
+                            if unsatisfied {
                                 if let Some(builder) = self
                                     .context
                                     .report_lint(&INVALID_TYPE_ARGUMENTS, type_argument.node)
@@ -1156,6 +1197,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                         typevar.identity(db).display(db),
                                     ));
                                     add_typevar_definition(db, &mut diagnostic, typevar);
+                                    if type_to_check.is_assignable_to(
+                                        db,
+                                        env,
+                                        typevar_constraints.as_type(db, env),
+                                    ) {
+                                        diagnostic.info(
+                                            "A constrained type variable must be specialized \
+                                                to exactly one of its constraints, not to a \
+                                                subtype or a union of them",
+                                        );
+                                    }
                                 }
                                 error = Some(ExplicitSpecializationError::UnsatisfiedConstraints);
                                 specialization_types.push(Some(Type::unknown()));

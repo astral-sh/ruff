@@ -868,18 +868,58 @@ class Constrained(Generic[ConstrainedT]): ...
 
 reveal_type(Constrained[int]())  # revealed: Constrained[int]
 
-# TODO: error: [invalid-argument-type]
-# TODO: revealed: Constrained[Unknown]
-reveal_type(Constrained[IntSubclass]())  # revealed: Constrained[IntSubclass]
+# error: [invalid-type-arguments] "Type `IntSubclass` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`"
+reveal_type(Constrained[IntSubclass]())  # revealed: Constrained[Unknown]
 
 reveal_type(Constrained[str]())  # revealed: Constrained[str]
 
-# TODO: error: [invalid-argument-type]
-# TODO: revealed: Unknown
-reveal_type(Constrained[int | str]())  # revealed: Constrained[int | str]
+# error: [invalid-type-arguments] "Type `int | str` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`"
+reveal_type(Constrained[int | str]())  # revealed: Constrained[Unknown]
 
 # error: [invalid-type-arguments] "Type `object` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`"
 reveal_type(Constrained[object]())  # revealed: Constrained[Unknown]
+```
+
+A constrained type variable can only be specialized to exactly one of its constraints, not to a
+subtype of one. A gradual type argument is accepted if a constraint is assignable to it and it is
+assignable to that constraint:
+
+```py
+from typing import Any
+
+ExactT = TypeVar("ExactT", int, str)
+GradualT = TypeVar("GradualT", tuple[Any, ...], str)
+
+class Exact(Generic[ExactT]): ...
+class GradualConstraint(Generic[GradualT]): ...
+class TupleSubclass(tuple[int, ...]): ...
+
+# error: [invalid-type-arguments] "Type `bool` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+reveal_type(Exact[bool]())  # revealed: Exact[Unknown]
+
+reveal_type(Exact[Any]())  # revealed: Exact[Any]
+reveal_type(GradualConstraint[tuple[int, ...]]())  # revealed: GradualConstraint[tuple[int, ...]]
+
+# error: [invalid-type-arguments] "Type `TupleSubclass` does not satisfy constraints `tuple[Any, ...]`, `str` of type variable `GradualT@GradualConstraint`"
+reveal_type(GradualConstraint[TupleSubclass]())  # revealed: GradualConstraint[Unknown]
+```
+
+A type variable is a valid type argument if each of its own constraints is one of the constraints. A
+bounded type variable is not, since it can be specialized to a subtype of its bound:
+
+```py
+SameConstraintsT = TypeVar("SameConstraintsT", str, int)
+SubtypeConstraintT = TypeVar("SubtypeConstraintT", bool, str)
+BoundedStrT = TypeVar("BoundedStrT", bound=str)
+
+def same_constraints(x: Exact[SameConstraintsT]) -> None:
+    reveal_type(x)  # revealed: Exact[SameConstraintsT@same_constraints]
+
+# error: [invalid-type-arguments] "Type `SubtypeConstraintT@subtype_constraint` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+def subtype_constraint(x: Exact[SubtypeConstraintT]) -> None: ...
+
+# error: [invalid-type-arguments] "Type `BoundedStrT@bounded` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+def bounded(x: Exact[BoundedStrT]) -> None: ...
 ```
 
 If the type variable has a default, it can be omitted:
