@@ -35,12 +35,12 @@ use crate::ast_node_ref::AstNodeRef;
 use crate::definition::{
     AnnotatedAssignmentDefinitionNodeRef, AssignmentDefinitionNodeRef, BindingsOwner,
     ComprehensionDefinitionNodeRef, Definition, DefinitionCategory, DefinitionKind,
-    DefinitionNodeKey, DefinitionNodeRef, DictKeyAssignmentNodeRef, ExceptHandlerDefinitionNodeRef,
-    ForStmtDefinitionNodeRef, ImportDefinitionNodeRef, ImportFromDefinitionNodeRef,
-    ImportFromSubmoduleDefinitionNodeRef, LambdaParameterDefinitionNodeRef,
-    LoopHeaderDefinitionNodeRef, LoopStmtRef, MatchPatternDefinitionNodeRef,
-    NestedBindingExecution, NestedBindingsDefinitionKind, ParameterDefinitionNodeRef,
-    StarImportDefinitionNodeRef, WithItemDefinitionNodeRef,
+    DefinitionNodeKey, DefinitionNodeRef, DictKeyAssignmentNodeRef, DictKeyOverwrites,
+    ExceptHandlerDefinitionNodeRef, ForStmtDefinitionNodeRef, ImportDefinitionNodeRef,
+    ImportFromDefinitionNodeRef, ImportFromSubmoduleDefinitionNodeRef,
+    LambdaParameterDefinitionNodeRef, LoopHeaderDefinitionNodeRef, LoopStmtRef,
+    MatchPatternDefinitionNodeRef, NestedBindingExecution, NestedBindingsDefinitionKind,
+    ParameterDefinitionNodeRef, StarImportDefinitionNodeRef, WithItemDefinitionNodeRef,
 };
 use crate::expression::{Expression, ExpressionContext, ExpressionKind};
 use crate::frozen::{FrozenMap, FrozenSet};
@@ -1465,97 +1465,36 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn record_place_definition(&mut self, place_id: ScopedPlaceId, expr: &'ast ast::Expr) {
-        match self.current_assignment() {
-            Some(CurrentAssignment::Assign {
-                node,
-                unpack,
-                owner,
-            }) => {
-                let assignment = self.add_definition(
-                    place_id,
-                    AssignmentDefinitionNodeRef {
-                        unpack,
-                        value: &node.value,
-                        target: expr,
-                        owner,
-                    },
-                );
-
-                self.add_dict_key_assignment_definitions(&node.targets, &node.value, assignment);
+        let Some(assignment) = self.current_assignment() else {
+            return;
+        };
+        let pending = match assignment {
+            CurrentAssignment::Named(named) => {
+                self.mark_comprehension_named_target(place_id, named.target.range());
+                None
             }
-            Some(CurrentAssignment::AnnAssign {
-                node: ann_assign,
-                pending,
-            }) => {
-                self.add_standalone_type_expression(&ann_assign.annotation);
-                let assignment = if let Some(pending) = pending {
-                    self.finish_annotated_assignment(pending)
-                } else {
-                    self.add_definition(
-                        place_id,
-                        AnnotatedAssignmentDefinitionNodeRef { node: ann_assign },
-                    )
-                };
+            CurrentAssignment::AnnAssign { node, pending } => {
+                self.add_standalone_type_expression(&node.annotation);
+                pending
+            }
+            _ => None,
+        };
+        let definition = if let Some(pending) = pending {
+            self.finish_annotated_assignment(pending)
+        } else {
+            self.add_definition(place_id, assignment.definition_node(expr))
+        };
 
-                if let Some(value) = ann_assign.value.as_deref() {
-                    self.add_dict_key_assignment_definitions(
-                        [&*ann_assign.target],
-                        value,
-                        assignment,
-                    );
+        match assignment {
+            CurrentAssignment::Assign { node, .. } => {
+                self.add_dict_key_assignment_definitions(&node.targets, &node.value, definition);
+            }
+            CurrentAssignment::AnnAssign { node, .. } => {
+                if let Some(value) = node.value.as_deref() {
+                    self.add_dict_key_assignment_definitions([&*node.target], value, definition);
                 }
             }
-            Some(CurrentAssignment::AugAssign(aug_assign)) => {
-                self.add_definition(place_id, aug_assign);
-            }
-            Some(CurrentAssignment::For { node, unpack }) => {
-                self.add_definition(
-                    place_id,
-                    ForStmtDefinitionNodeRef {
-                        unpack,
-                        node,
-                        target: expr,
-                    },
-                );
-            }
-            Some(CurrentAssignment::Named(named)) => {
-                // See https://peps.python.org/pep-0572/#differences-between-assignment-expressions-and-assignment-statements
-                if named.target.is_name_expr() {
-                    self.mark_comprehension_named_target(place_id, named.target.range());
-                    self.add_definition(place_id, named);
-                }
-            }
-            Some(CurrentAssignment::Comprehension {
-                unpack,
-                node,
-                first,
-            }) => {
-                self.add_definition(
-                    place_id,
-                    ComprehensionDefinitionNodeRef {
-                        unpack,
-                        node,
-                        target: expr,
-                        first,
-                    },
-                );
-            }
-            Some(CurrentAssignment::WithItem {
-                item,
-                is_async,
-                unpack,
-            }) => {
-                self.add_definition(
-                    place_id,
-                    WithItemDefinitionNodeRef {
-                        unpack,
-                        item,
-                        target: expr,
-                        is_async,
-                    },
-                );
-            }
-            None => {}
+            _ => {}
         }
     }
 
@@ -1633,11 +1572,13 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.current_use_def_map_mut().delete_binding(place);
     }
 
-    /// Even when `d[key]` has no place of its own, the write can invalidate `d["a"]`
-    /// and conditions saved about it.
-    fn record_untracked_store(&mut self, target: &ast::Expr) {
-        // An annotation without a value doesn't write to the subscript.
-        if let Some(CurrentAssignment::AnnAssign { node, .. }) = self.current_assignment()
+    /// Record `d[key] = v` as a possible new binding for each tracked subscript such as
+    /// `d["a"]`. Earlier guards still apply to the old value if the keys differ.
+    fn record_untracked_store(&mut self, target: &'ast ast::Expr) {
+        let Some(assignment) = self.current_assignment() else {
+            return;
+        };
+        if let CurrentAssignment::AnnAssign { node, .. } = assignment
             && node.value.is_none()
         {
             return;
@@ -1649,10 +1590,35 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             return;
         };
         let base = self.add_place(base);
+        let depth = self.current_place_table().place(base).num_member_segments();
         let places: SmallVec<[_; 4]> = self.current_place_table().subscript_places(base).collect();
         for member in places {
-            self.invalidate_narrowing_aliases_for(member.into());
-            self.delete_binding(member.into());
+            let place = ScopedPlaceId::from(member);
+            self.invalidate_narrowing_aliases_for(place);
+            // Replacing the entry can invalidate every fact about its descendants.
+            // A slice can replace several elements with individual values from the RHS.
+            let member_depth = self
+                .current_place_table()
+                .place(place)
+                .num_member_segments();
+            if member_depth != depth + 1 || subscript.slice.is_slice_expr() {
+                self.delete_binding(place);
+                continue;
+            }
+
+            // One assignment can affect many places. These bindings have no unique AST
+            // node to register, but infer the assigned value exactly like a definite write.
+            let kind = assignment.definition_node(target).into_owned(self.module);
+            let definition = Definition::new(self.db, self.current_scope_id(), place, kind, false);
+            self.mark_place_bound(place);
+            self.current_use_def_map_mut().record_binding(
+                place,
+                definition,
+                PreviousDefinitions::AreKept,
+                FutureDefinitions::ShadowThisOne,
+                ImportedQualifierAction::Preserve,
+                BindingKind::PossibleSubscriptAssignment,
+            );
         }
     }
 
@@ -1854,10 +1820,20 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         };
 
         let mut entries = Vec::new();
-        collect_known_dict_entries(target, dict, &mut entries);
+        let mut overwrites = Vec::new();
+        collect_dict_entries(target, dict, &mut entries, &mut overwrites);
+        let overwrites = overwrites.last().copied().map(|(_, last)| {
+            (
+                last,
+                DictKeyOverwrites::new(self.db, overwrites.into_boxed_slice()),
+            )
+        });
         for (key, value, member_expr) in entries {
             if let Some(place_expr) = PlaceExpr::try_from_member_expr(member_expr.clone()) {
                 let place_id = self.add_place(place_expr);
+                let overwrites = overwrites.and_then(|(last, writes)| {
+                    (ExpressionNodeKey::from(key) < last).then_some(writes)
+                });
 
                 self.add_definition(
                     place_id,
@@ -1865,18 +1841,19 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         key,
                         value,
                         assignment,
+                        overwrites,
                     },
                 );
 
-                // Recurse into nested dictionaries.
-                //
-                // Note that we must do this _after_ adding the outer place in order to track
-                // sub-member places correctly.
-                self.add_dict_key_assignment_definitions_impl(
-                    &member_expr,
-                    value.into(),
-                    assignment,
-                );
+                // A later write could replace the entire nested dictionary. Only register
+                // its children when the parent is known to survive.
+                if overwrites.is_none() {
+                    self.add_dict_key_assignment_definitions_impl(
+                        &member_expr,
+                        value.into(),
+                        assignment,
+                    );
+                }
             }
         }
     }
@@ -2716,7 +2693,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn current_assignment(&self) -> Option<CurrentAssignment<'ast, 'db>> {
-        self.current_assignments.last().copied()
+        match self.current_assignments.last().copied() {
+            // See https://peps.python.org/pep-0572/#differences-between-assignment-expressions-and-assignment-statements
+            Some(CurrentAssignment::Named(node)) if !node.target.is_name_expr() => None,
+            assignment => assignment,
+        }
     }
 
     fn current_assignment_mut(&mut self) -> Option<&mut CurrentAssignment<'ast, 'db>> {
@@ -4571,15 +4552,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                 self.record_exception_checkpoint();
 
-                if is_place_target
-                    && let Some(place_expr) = PlaceExpr::try_from_expr(target.as_ref())
-                {
-                    let place_id = self.add_place(place_expr);
+                if is_place_target {
                     self.push_assignment(CurrentAssignment::AugAssign(aug_assign));
-                    self.record_place_definition(place_id, target);
+                    if let Some(place_expr) = PlaceExpr::try_from_expr(target.as_ref()) {
+                        let place_id = self.add_place(place_expr);
+                        self.record_place_definition(place_id, target);
+                    } else {
+                        self.record_untracked_store(target);
+                    }
                     self.pop_assignment();
-                } else {
-                    self.record_untracked_store(target);
                 }
             }
             ast::Stmt::If(node) => {
@@ -6066,7 +6047,54 @@ enum CurrentAssignment<'ast, 'db> {
     },
 }
 
-impl CurrentAssignment<'_, '_> {
+impl<'ast, 'db> CurrentAssignment<'ast, 'db> {
+    fn definition_node(self, target: &'ast ast::Expr) -> DefinitionNodeRef<'ast, 'db> {
+        match self {
+            Self::Assign {
+                node,
+                unpack,
+                owner,
+            } => AssignmentDefinitionNodeRef {
+                unpack,
+                value: &node.value,
+                target,
+                owner,
+            }
+            .into(),
+            Self::AnnAssign { node, .. } => AnnotatedAssignmentDefinitionNodeRef { node }.into(),
+            Self::AugAssign(node) => node.into(),
+            Self::For { node, unpack } => ForStmtDefinitionNodeRef {
+                unpack,
+                node,
+                target,
+            }
+            .into(),
+            Self::Named(node) => node.into(),
+            Self::Comprehension {
+                unpack,
+                node,
+                first,
+            } => ComprehensionDefinitionNodeRef {
+                unpack,
+                node,
+                target,
+                first,
+            }
+            .into(),
+            Self::WithItem {
+                item,
+                is_async,
+                unpack,
+            } => WithItemDefinitionNodeRef {
+                unpack,
+                item,
+                target,
+                is_async,
+            }
+            .into(),
+        }
+    }
+
     fn unpack_position_mut(&mut self) -> Option<&mut UnpackPosition> {
         match self {
             Self::For { unpack, .. }
@@ -6331,14 +6359,13 @@ fn is_if_not_type_checking(expr: &ast::Expr) -> bool {
     )
 }
 
-/// Process unpacked dictionary literals in place. Keep the entries after the last unknown
-/// key or unpacking of a nonliteral mapping, in assignment order.
-/// An unknown key can overwrite any earlier entry. Discard those entries before creating
-/// definitions so we don't have to invalidate each key and its descendants individually.
-fn collect_known_dict_entries<'ast>(
+/// Collect literal entries and possible overwrites in source order, treating the
+/// entries of an unpacked dictionary literal as part of the enclosing dictionary.
+fn collect_dict_entries<'ast>(
     target: &MemberExprBuilder,
     dict: &'ast ast::ExprDict,
     entries: &mut Vec<(&'ast ast::Expr, &'ast ast::Expr, MemberExprBuilder)>,
+    overwrites: &mut Vec<(Option<ExpressionNodeKey>, ExpressionNodeKey)>,
 ) {
     for item in &dict.items {
         if let Some(key) = &item.key
@@ -6348,9 +6375,9 @@ fn collect_known_dict_entries<'ast>(
         } else if item.key.is_none()
             && let ast::Expr::Dict(unpacked) = &item.value
         {
-            collect_known_dict_entries(target, unpacked, entries);
-        } else {
-            entries.clear();
+            collect_dict_entries(target, unpacked, entries, overwrites);
+        } else if !entries.is_empty() {
+            overwrites.push((item.key.as_ref().map(Into::into), (&item.value).into()));
         }
     }
 }

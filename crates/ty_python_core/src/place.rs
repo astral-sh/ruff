@@ -45,6 +45,11 @@ pub enum PlaceExpr {
 }
 
 impl PlaceExpr {
+    /// Whether the key's syntax identifies a single subscript of a tracked place.
+    pub fn tracks_subscript(slice: &ast::Expr) -> bool {
+        MemberExprBuilder::tracks_subscript(slice)
+    }
+
     /// Create a new `PlaceExpr` from a name.
     ///
     /// This always returns a `PlaceExpr::Symbol` with empty flags and `name`.
@@ -96,6 +101,13 @@ impl std::fmt::Display for PlaceExpr {
             Self::Member(member) => std::fmt::Display::fmt(member, f),
         }
     }
+}
+
+/// A string or integer key recovered from a place such as `d["a"]` or `xs[0]`.
+#[derive(Debug, Copy, Clone)]
+pub enum SubscriptKey<'a> {
+    String(&'a str),
+    Int(i64),
 }
 
 /// Reference to a place expression, which can be a symbol or a member expression.
@@ -158,6 +170,14 @@ impl<'a> PlaceExprRef<'a> {
         match self {
             PlaceExprRef::Symbol(symbol) => symbol.is_bound(),
             PlaceExprRef::Member(member) => member.is_bound(),
+        }
+    }
+
+    /// The final subscript key, if it is a string or an integer that fits in an `i64`.
+    pub fn subscript_key(self) -> Option<SubscriptKey<'a>> {
+        match self {
+            Self::Symbol(_) => None,
+            Self::Member(member) => member.expression().subscript_key(),
         }
     }
 

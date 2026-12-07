@@ -11,6 +11,8 @@ use smallvec::SmallVec;
 use std::hash::{Hash, Hasher as _};
 use std::ops::{Deref, DerefMut};
 
+use crate::place::SubscriptKey;
+
 // Selected using performance and memory profiling across the 162-project ecosystem corpus.
 // Member-expression equality is relatively expensive, and raising the cutoff to 16 regressed
 // performance for comparatively little additional memory savings.
@@ -223,6 +225,15 @@ impl MemberExpr {
         self.segments.len()
     }
 
+    pub(super) fn subscript_key(&self) -> Option<SubscriptKey<'_>> {
+        let last = self.segments().last()?;
+        match last.kind {
+            SegmentKind::StringSubscript => Some(SubscriptKey::String(last.text)),
+            SegmentKind::IntSubscript => last.text.parse().ok().map(SubscriptKey::Int),
+            SegmentKind::Attribute | SegmentKind::BytesSubscript => None,
+        }
+    }
+
     pub(super) fn is_subscript_at(&self, index: usize) -> bool {
         self.segment_infos()
             .nth(index)
@@ -338,6 +349,10 @@ impl MemberExprBuilder {
         segments.push(SegmentInfo::new(kind, start_offset));
 
         Some(MemberExprBuilder { path, segments })
+    }
+
+    pub(super) fn tracks_subscript(slice: &ast::Expr) -> bool {
+        Self::subscript_part(slice).is_some()
     }
 
     fn subscript_part(subscript_slice: &ast::Expr) -> Option<(SegmentKind, MemberPathPart<'_>)> {

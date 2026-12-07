@@ -239,8 +239,7 @@ reveal_type(d["outer"]["current"])  # revealed: str
 
 ## Unpacking may overwrite an earlier key
 
-An override can replace the default timeout with `None`. Checking for `None` is useful even though
-the default is a float.
+An override can replace the default timeout with `None`, making the multiplication unsafe.
 
 ```toml
 [rules]
@@ -248,13 +247,20 @@ redundant-condition-strict = "error"
 ```
 
 ```py
-def timeout_ms(overrides: dict[str, float | None]):
+def timeout_ms(overrides: dict[str, float | None]) -> float:
     options: dict[str, float | None] = {"timeout": 10.0, **overrides}
     reveal_type(options["timeout"])  # revealed: float | None
     return options["timeout"] * 1000  # error: [unsupported-operator]
+```
 
-def guarded_timeout_ms(overrides: dict[str, float | None]):
-    options: dict[str, float | None] = {"timeout": 10.0, **overrides}
+Each key can keep its own default or take a value from `overrides`. The default host string cannot
+become the timeout, so checking for `None` is enough to make the multiplication safe.
+
+```py
+def guarded_timeout_ms(overrides: dict[str, float | None]) -> float | None:
+    options = {"timeout": 10.0, "host": "localhost", **overrides}
+    reveal_type(options["timeout"])  # revealed: float | None
+    reveal_type(options["host"])  # revealed: Literal["localhost"] | float | None
     if options["timeout"] is not None:
         return options["timeout"] * 1000  # ok
 ```
@@ -269,29 +275,46 @@ def _(overrides: dict[str, float | None]):
 
 ## Replacing a dictionary in a class body
 
-Reassigning a class variable also clears any narrowing from the old dictionary.
+Assigning a new dictionary in a class body clears the old key bindings, even when the new literal
+contains only an unpacking.
 
 ```py
 def _(overrides: dict[str, int | None]):
     class Settings:
         options: dict[str, int | None] = {"timeout": 10}
-        options = {"timeout": None, **overrides}
+        options = {**overrides}
         reveal_type(options["timeout"])  # revealed: int | None
 ```
 
-## Unpacking an optional `TypedDict` key
+## Unpacking required and optional `TypedDict` keys
 
 The default applies only when the unpacked dictionary omits the key.
 
 ```py
 from typing import TypedDict
 
-class Overrides(TypedDict, total=False):
-    timeout: float | None
+class Defaults(TypedDict):
+    host: str
+
+class Overrides(Defaults, total=False):
+    timeout: None
 
 def _(overrides: Overrides):
-    options: dict[str, float | None] = {"timeout": 10.0, **overrides}
-    reveal_type(options["timeout"])  # revealed: float | None
+    options = {"timeout": 10, "host": None, **overrides}
+    reveal_type(options["timeout"])  # revealed: Literal[10] | None
+    reveal_type(options["host"])  # revealed: str
+```
+
+## Unpacking a union of mappings
+
+Only the mapping that can contain `"a"` contributes a new value for it.
+
+```py
+from typing import Literal
+
+def _(overrides: dict[Literal["a"], None] | dict[Literal["b"], str]):
+    d = {"a": 1, **overrides}
+    reveal_type(d["a"])  # revealed: Literal[1] | None
 ```
 
 ## Writes with an unknown key
@@ -300,15 +323,65 @@ A computed key can overwrite an earlier entry both within a dictionary literal a
 assignment. A write to a different literal key preserves the earlier value.
 
 ```py
-def _(name: str):
-    options: dict[str, int | None] = {"timeout": 10, name: None}
-    reveal_type(options["timeout"])  # revealed: int | None
+def _(first: str, second: str):
+    options = {"timeout": 10, "host": "localhost", first: None}
+    reveal_type(options["timeout"])  # revealed: Literal[10] | None
 
     options["timeout"] = 20
     options["retries"] = None
     reveal_type(options["timeout"])  # revealed: Literal[20]
-    options[name] = None
-    reveal_type(options["timeout"])  # revealed: int | None
+    options[second] = 30
+    reveal_type(options["timeout"])  # revealed: Literal[20, 30]
+    reveal_type(options["host"])  # revealed: Literal["localhost", 30] | None
+```
+
+Only writes after a key's last definite assignment can affect it. This also holds when the entries
+come from an unpacked dictionary literal.
+
+```py
+def _(name: str, overrides: dict[str, None]):
+    d = {"a": 1, **{name: "text", "b": 2}, **overrides}
+    reveal_type(d["a"])  # revealed: Literal[1, "text"] | None
+    reveal_type(d["b"])  # revealed: Literal[2] | None
+```
+
+## Writes to a distinct string key
+
+A computed key whose type rules out the tracked string cannot replace its value.
+
+```py
+from typing import Literal
+
+def _(name: Literal["b"], overrides: dict[Literal["b"], None]):
+    d = {"a": 1, name: None, **overrides}
+    reveal_type(d["a"])  # revealed: Literal[1]
+    d[name] = None
+    reveal_type(d["a"])  # revealed: Literal[1]
+```
+
+## Computed integer and boolean keys
+
+Python treats `True` and `1` as the same key. Neither boolean can overwrite `2`.
+
+```py
+def _(key: bool):
+    d: dict[int, int | None] = {1: 10, 2: 20}
+    d[key] = None
+    reveal_type(d[1])  # revealed: Literal[10] | None
+    reveal_type(d[2])  # revealed: Literal[20]
+```
+
+## Guards before and after a possible overwrite
+
+An earlier guard narrows only the old value. A later guard applies to both possible values.
+
+```py
+def _(d: dict[str, int | str | None], name: str):
+    if isinstance(d["a"], int):
+        d[name] = None
+        reveal_type(d["a"])  # revealed: int | None
+        if d["a"] is not None:
+            reveal_type(d["a"])  # revealed: int
 ```
 
 ## Overwriting nested keys
@@ -317,7 +390,7 @@ Unpacking a literal that itself unpacks an unknown mapping can replace the whole
 
 ```py
 def _(overrides: dict[str, dict[str, int | None]]):
-    d: dict[str, dict[str, int | None]] = {"outer": {"inner": 1}, **{**overrides}}
+    d = {"outer": {"inner": 1}, "other": None, **{**overrides}}
     reveal_type(d["outer"]["inner"])  # revealed: int | None
 ```
 
@@ -327,7 +400,7 @@ A write to a dictionary inside a list can also replace a previously known value.
 def _(name: str):
     items: list[dict[str, int | None]] = [{"inner": 1}]
     items[0][name] = None
-    reveal_type(items[0]["inner"])  # revealed: int | None
+    reveal_type(items[0]["inner"])  # revealed: Literal[1] | None
 ```
 
 ## Augmented assignment with an unknown key
@@ -526,9 +599,28 @@ def _(y: Y):
     f1(**y.inner)
 ```
 
+## Passing possibly overwritten keys as keyword arguments
+
+Either kind of write below can set an argument to `None`. Only `a` accepts it.
+
+```py
+def f(a: int | None, b: str, **extra: object): ...
+def _(overrides: dict[str, None]):
+    kwargs = {"a": 1, "b": "value", **overrides}
+    f(**kwargs)  # error: [invalid-argument-type] "Expected `str`"
+    kwargs["b"] = "fixed"
+    f(**kwargs)  # ok
+
+def _(name: str):
+    kwargs: dict[str, int | str | None] = {"a": 1, "b": "value"}
+    kwargs[name] = None
+    f(**kwargs)  # error: [invalid-argument-type] "Expected `str`"
+```
+
 ## Known key values after loop replacements
 
-An accepted dictionary replacement contributes its known key values to subsequent iterations.
+When a new dictionary matches the declared type, its known key values carry over to subsequent
+iterations.
 
 ```py
 def accepted():
@@ -561,9 +653,9 @@ The write at the end of one iteration can change the value read at the start of 
 
 ```py
 def _(names: list[str]):
-    values: dict[str, int | None] = {"a": 1}
+    values: dict[str, int | str | None] = {"a": 1, "b": "other"}
     for name in names:
-        reveal_type(values["a"])  # revealed: int | None
+        reveal_type(values["a"])  # revealed: Literal[1] | None
         values[name] = None
 ```
 
@@ -574,7 +666,7 @@ def _(names: list[str], groups: dict[str, dict[str, int | None]]):
     for name in names:
         groups["outer"]["inner"] = 1
         groups["outer"][name] = None
-        reveal_type(groups["outer"]["inner"])  # revealed: int | None
+        reveal_type(groups["outer"]["inner"])  # revealed: Literal[1] | None
 ```
 
 ## Setter dictionary assignments in loops
@@ -600,8 +692,8 @@ def f(c: C, repeat: bool) -> int:
     return c.values["a"]
 ```
 
-The same applies when the assigned dictionary depends on a key read from an earlier iteration.
-Inferring that assignment must converge without using the setter's input type for getter reads.
+Here the assignment depends on the type of `c.values["a"]` at the start of the iteration, which in
+turn depends on the assignment. The getter still determines the type of the read.
 
 ```py
 def loop_carried_value(c: C, repeat: bool) -> int:

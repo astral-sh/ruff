@@ -38,7 +38,7 @@ use super::{
 use crate::diagnostic::format_enumeration;
 use crate::place::{
     DefinedPlace, Definedness, LookupError, Place, PlaceAndQualifiers, TypeOrigin,
-    loop_header_reachability, module_type_implicit_global_declaration,
+    effective_binding, loop_header_reachability, module_type_implicit_global_declaration,
     module_type_implicit_global_symbol, place_from_binding_declarations,
     place_from_bindings_with_reachability_cache,
 };
@@ -94,9 +94,10 @@ use crate::types::diagnostic::{
     report_unsound_assignment, report_unsound_yield, report_unsupported_augmented_assignment,
     report_unsupported_comparison,
 };
-use crate::types::dict::dict_literal_key_value_types;
+use crate::types::dict::{dict_key_assignment_type, dict_literal_key_value_types};
 use crate::types::display::scope_name_components;
 use crate::types::enums::{enum_ignored_names, is_enum_class_by_inheritance};
+use crate::types::equality::{ComparisonSoundnessPolicy, equality_truthiness};
 use crate::types::function::{
     FunctionDecorators, FunctionType, KnownFunction, OverloadLiteral, report_revealed_type,
     same_module_uncached_raw_signature,
@@ -152,21 +153,21 @@ use crate::types::{
     TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, TypingModule, UnionAccumulator,
     UnionBuilder, UnionType, any_over_type, binding_type,
     extract_fixed_length_iterable_element_types, infer_complete_scope_types, infer_scope_types,
-    is_discarded_dict_key_assignment, todo_type,
+    todo_type,
 };
 use crate::{AnalysisSettings, Db, DisplaySettings, FxIndexSet, FxOrderSet, SemanticModel};
 use ty_python_core::ast_ids::PlaceUse;
 use ty_python_core::definition::{
     AnnotatedAssignmentDefinitionKind, AssignmentDefinitionKind, BindingsOwner,
     ComprehensionDefinitionKind, Definition, DefinitionKind, DefinitionNodeKey, DefinitionState,
-    ExceptHandlerDefinitionKind, ForStmtDefinitionKind, LambdaParameterDefinitionNodeKind,
-    LoopHeaderDefinitionKind, NestedBindingExecution, NestedBindingsDefinitionKind,
-    ParameterDefinitionNodeKind, TargetKind, WithItemDefinitionKind,
+    DictKeyAssignmentKind, ExceptHandlerDefinitionKind, ForStmtDefinitionKind,
+    LambdaParameterDefinitionNodeKind, LoopHeaderDefinitionKind, NestedBindingExecution,
+    NestedBindingsDefinitionKind, ParameterDefinitionNodeKind, TargetKind, WithItemDefinitionKind,
 };
 use ty_python_core::expression::{Expression, ExpressionContext, ExpressionKind};
 use ty_python_core::narrowing_constraints::ConstraintKey;
 use ty_python_core::node_key::NodeKey;
-use ty_python_core::place::{PlaceExpr, PlaceExprRef};
+use ty_python_core::place::{PlaceExpr, PlaceExprRef, SubscriptKey};
 use ty_python_core::predicate::PatternPredicate;
 use ty_python_core::scope::{FileScopeId, NodeWithScopeKind, NodeWithScopeRef, ScopeId, ScopeKind};
 use ty_python_core::symbol::ScopedSymbolId;
@@ -1548,12 +1549,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 );
             }
             DefinitionKind::DictKeyAssignment(dict_key_assignment) => {
-                self.infer_dict_key_assignment_definition(
-                    dict_key_assignment.key(self.module()),
-                    dict_key_assignment.value(self.module()),
-                    dict_key_assignment.assignment(),
-                    definition,
-                );
+                self.infer_dict_key_assignment_definition(dict_key_assignment, definition);
             }
             DefinitionKind::For(for_statement_definition) => {
                 self.infer_for_statement_definition(for_statement_definition, definition);
@@ -5470,12 +5466,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     fn infer_dict_key_assignment_definition(
         &mut self,
-        key: &'ast ast::Expr,
-        value: &'ast ast::Expr,
-        assignment: Definition<'db>,
+        assignment: &DictKeyAssignmentKind<'db>,
         definition: Definition<'db>,
     ) {
-        let value_ty = infer_definition_types(self.db(), assignment).expression_type(value);
+        let key = assignment.key(self.module());
+        let value_ty = dict_key_assignment_type(
+            self.db(),
+            self.program_environment(),
+            self.module(),
+            assignment,
+        );
         self.add_binding(key.into(), definition)
             .insert(self, value_ty);
     }
@@ -9836,8 +9836,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// Attempt to narrow a splatted dictionary argument based on the narrowed types of individual
     /// keys, if any.
     ///
-    /// Returns the intersection between the dictionary type and a synthesized typed dict of any narrowed
-    /// keys, or `None` otherwise.
+    /// Intersect the dictionary type with a protocol that specializes `__getitem__` for
+    /// the narrowed keys. Return `None` if there are no such keys.
     fn try_narrow_dict_kwargs(
         &self,
         argument_type: Type<'db>,
@@ -9863,20 +9863,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return None;
         }
 
-        let definition_key = |definition: Definition<'_>| {
-            let key = match definition.kind(db) {
-                DefinitionKind::DictKeyAssignment(assignment) => assignment.key(self.module()),
-                DefinitionKind::Assignment(assignment) => {
-                    &assignment.target(self.module()).as_subscript_expr()?.slice
-                }
-                DefinitionKind::AnnotatedAssignment(assignment) => {
-                    &assignment.target(self.module()).as_subscript_expr()?.slice
-                }
-                _ => return None,
-            };
-
-            Some(key.as_string_literal_expr()?.value.to_str())
-        };
+        let places = self.index.place_table(file_scope_id);
 
         // Collect the types of each distinct key.
         let mut elements: Vec<(&str, Type<'db>)> = Vec::new();
@@ -9889,7 +9876,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 bindings.clone(),
                 self.reachability_cache(),
             );
-            let Some(key) = place.first_definition.and_then(definition_key) else {
+            // The first definition may be a write to `kwargs[k]` or a loop header.
+            // Its place still identifies the literal key, e.g. `kwargs["a"]`.
+            let Some(SubscriptKey::String(key)) = place
+                .first_definition
+                .and_then(|definition| places.place(definition.place(db)).subscript_key())
+            else {
                 continue;
             };
 
@@ -11190,10 +11182,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         if static_reachability.is_always_false() {
                             continue;
                         }
-                        let binding_ty = match binding.binding {
-                            DefinitionState::Defined(definition)
-                                if !is_discarded_dict_key_assignment(db, definition) =>
-                            {
+                        let binding_ty = match effective_binding(db, binding.binding, binding.kind)
+                        {
+                            DefinitionState::Defined(definition) => {
                                 let mut binding_ty = binding_type(db, definition);
                                 if definition.kind(db).is_loop_header() {
                                     let fallback_ty = self.loop_header_fallback_type(
@@ -11209,9 +11200,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                 }
                                 binding_ty
                             }
-                            DefinitionState::Defined(_)
-                            | DefinitionState::Undefined
-                            | DefinitionState::Deleted => ty,
+                            DefinitionState::Undefined | DefinitionState::Deleted => ty,
                         };
                         types.push(
                             binding
@@ -14245,14 +14234,40 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
                 builder.discard_dict_key_assignments_for(self.binding);
                 bound_ty = declared_ty.unwrap_or_else(Type::unknown);
             }
-        } else if let AnyNodeRef::ExprSubscript(ast::ExprSubscript { value, .. }) = self.node {
+        } else if let AnyNodeRef::ExprSubscript(subscript) = self.node {
+            let ast::ExprSubscript { value, slice, .. } = subscript;
             let value_ty = builder
                 .try_expression_type(value)
                 .unwrap_or_else(|| builder.infer_expression(value, TypeContext::default()));
 
-            if !value_ty.is_typed_dict() && !Self::is_safe_mutable_class(db, env, value_ty) {
+            // For `d[k] = v`, this binding can represent `d["a"]`. If `k` cannot
+            // equal `"a"`, the write contributes no value to that key's union.
+            let computed_key = !PlaceExpr::tracks_subscript(slice);
+            if !value_ty.is_typed_dict()
+                && !Self::is_safe_mutable_class(db, env, value_ty, computed_key)
+            {
                 builder.discard_dict_key_assignments_for(self.binding);
                 bound_ty = declared_ty.unwrap_or_else(Type::unknown);
+            } else if computed_key
+                && let Some(key) = builder
+                    .index
+                    .place_table(self.binding.file_scope(db))
+                    .place(self.binding.place(db))
+                    .subscript_key()
+                && let Some(written_key) = builder.try_expression_type(slice)
+                && equality_truthiness(
+                    db,
+                    env,
+                    match key {
+                        SubscriptKey::String(name) => Type::string_literal(db, name),
+                        SubscriptKey::Int(index) => Type::int_literal(index),
+                    },
+                    written_key,
+                    ComparisonSoundnessPolicy::CONSERVATIVE,
+                )
+                .is_always_false()
+            {
+                bound_ty = Type::Never;
             }
         }
 
@@ -14274,6 +14289,7 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
+        computed_key: bool,
     ) -> bool {
         const SAFE_MUTABLE_CLASSES: &[KnownClass] = &[
             KnownClass::List,
@@ -14286,15 +14302,23 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
             KnownClass::OrderedDict,
         ];
 
-        SAFE_MUTABLE_CLASSES
-            .iter()
-            .map(|class| class.to_instance(db, env))
-            .any(|safe_mutable_class| {
-                ty.is_equivalent_to(db, env, safe_mutable_class)
-                    || ty
-                        .generic_origin(db, env)
-                        .zip(safe_mutable_class.generic_origin(db, env))
-                        .is_some_and(|(l, r)| l == r)
-            })
+        SAFE_MUTABLE_CLASSES.iter().any(|class| {
+            // A computed sequence index could be a slice. In that case individual
+            // elements of the RHS are stored at the affected indices.
+            if computed_key
+                && matches!(
+                    class,
+                    KnownClass::List | KnownClass::Bytearray | KnownClass::Deque
+                )
+            {
+                return false;
+            }
+            let safe_mutable_class = class.to_instance(db, env);
+            ty.is_equivalent_to(db, env, safe_mutable_class)
+                || ty
+                    .generic_origin(db, env)
+                    .zip(safe_mutable_class.generic_origin(db, env))
+                    .is_some_and(|(l, r)| l == r)
+        })
     }
 }
