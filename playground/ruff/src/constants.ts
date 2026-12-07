@@ -1,3 +1,18 @@
+import schema from "../../../ruff.schema.json" with { type: "json" };
+
+// The default enum validation message lists every rule selector (over 2,000).
+export const RUFF_SCHEMA = {
+  ...schema,
+  definitions: {
+    ...schema.definitions,
+    RuleSelector: {
+      ...schema.definitions.RuleSelector,
+      errorMessage:
+        "Unknown rule selector. Use completions to see the available rules.",
+    },
+  },
+};
+
 export const DEFAULT_PYTHON_SOURCE =
   "import os\n" +
   "\n" +

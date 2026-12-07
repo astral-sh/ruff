@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import test, { after, before, describe } from "node:test";
 import { completionContext, parse } from "toml_wasm";
 import schema from "../../../ty.schema.json" with { type: "json" };
+import {
+  initSync as initRuff,
+  Workspace,
+} from "../../ruff/ruff_wasm/ruff_wasm.js";
+import { RUFF_SCHEMA } from "../../ruff/src/constants.ts";
 import { parseSettings } from "../src/toml.node.ts";
 import { complete, configure, hover, validate } from "../src/toml.ts";
 
@@ -314,4 +319,151 @@ test("the ty starter is valid against the generated schema", async () => {
     "utf8",
   );
   assert.deepEqual(await validate(text), []);
+});
+
+describe("ruff.toml", () => {
+  before(() => configure(RUFF_SCHEMA));
+  after(() => configure(schema));
+
+  test("float settings accept non-finite values and retain errors on other items", async () => {
+    const key = "lint.pylint.allow-magic-values = ";
+    assert.deepEqual(await validate(key + "[inf, +inf, -inf, nan, 20.0]"), []);
+    assert.deepEqual(await markedText(key + "[inf, false, nan]"), ["false"]);
+    assert.deepEqual(await markedText(key + "[1e999, nan]"), ["1e999"]);
+  });
+
+  test("an integer setting rejects floats even when they look integral", async () => {
+    assert.deepEqual(await validate("line-length = 20"), []);
+    for (const value of ["20.0", "2e1", "inf", "-inf", "nan"]) {
+      const text = "line-length = " + value;
+      assert.deepEqual(await markedText(text), [value]);
+      assert.match((await validate(text))[0].message, /integer/);
+    }
+  });
+
+  test("a required property with an invalid value is still present", async () => {
+    const path = "lint.flake8-tidy-imports.banned-api.foo";
+    for (const value of ["inf", "2025-12-31"]) {
+      assert.deepEqual(await markedText(path + ".msg = " + value), [value]);
+    }
+    const [missing] = await validate(path + " = {}");
+    assert.match(missing.message, /Missing property "msg"/);
+  });
+
+  test("date warnings name the expected type only when unambiguous", async () => {
+    const text =
+      "line-length = 2025-12-31\nlint.pylint.allow-magic-values = [1, 12:34:56]";
+    assert.deepEqual(await markedText(text), ["2025-12-31", "12:34:56"]);
+    const [date, time] = await validate(text);
+    assert.ok(date.warning && time.warning);
+    assert.equal(date.message, "Expected an integer, found a TOML date.");
+    assert.equal(time.message, "This setting does not accept a TOML time.");
+  });
+
+  test("the starter shows a subset of Ruff's defaults without pinning the rules", async () => {
+    initRuff({
+      module: readFileSync(
+        new URL("../../ruff/ruff_wasm/ruff_wasm_bg.wasm", import.meta.url),
+      ),
+    });
+    const text = readFileSync(
+      new URL("../../ruff/src/defaultSettings.toml", import.meta.url),
+      "utf8",
+    );
+    assert.deepEqual(await validate(text), []);
+    const settings = parseSettings(text);
+    assert.equal(settings.lint.select, undefined);
+    assert.deepEqual(settings.lint["extend-select"], []);
+    const json = JSON.stringify(Workspace.defaultSettings(), (_, value) =>
+      value instanceof Map ? Object.fromEntries(value) : value,
+    );
+    assert.partialDeepStrictEqual(JSON.parse(json), settings);
+  });
+
+  test("complete rule selectors inside arrays and underline only the invalid selector", async () => {
+    const prefix = '[lint]\nignore = [\n  "F401",\n  ';
+    assert.equal(await accept(prefix + "|", '"B006"'), prefix + '"B006"');
+    assert.equal(
+      await accept('[lint]\nignore = ["F401", "B0|"]', '"B006"'),
+      '[lint]\nignore = ["F401", "B006"]',
+    );
+    const text = '[lint]\nignore = ["F401", "ZZZ"]';
+    const [problem] = await validate(text);
+    assert.equal(problem.warning, true);
+    assert.equal(text.slice(problem.range.start, problem.range.end), '"ZZZ"');
+    assert.match(problem.message, /Unknown rule selector/);
+  });
+
+  test("array completions preserve existing elements and separators", async () => {
+    const text = '[lint]\nselect = ["F"]';
+    assert.equal(await complete(text, text.lastIndexOf("[")), null);
+    assert.equal(await accept("[lint]\nselect = [|]", '"F"'), text);
+    assert.equal(
+      await accept('[lint]\nselect = [| "F"]', '"B"'),
+      '[lint]\nselect = ["B", "F"]',
+    );
+
+    const sample = '[lint]\nselect = [\n  |\n  # keep\n  "F",\n]';
+    const edited = await accept(sample, '"B"');
+    assert.equal(edited, sample.replace("|", '"B",'));
+    assert.deepEqual(parseSettings(edited).lint.select, ["B", "F"]);
+  });
+
+  test("hover describes a nested formatter option", async () => {
+    const text = '[format]\nquote-style = "single"';
+    const result = await hover(text, text.indexOf("style"));
+    assert.equal(
+      text.slice(result.range.start, result.range.end),
+      "quote-style",
+    );
+    assert.match(result.documentation, /preferred quote character/);
+  });
+
+  test("complete nested tables and formatter options", async () => {
+    assert.equal(await accept("[lint.is|]", "isort"), "[lint.isort]");
+    const text = '[format]\nquote-style = "other"';
+    assert.deepEqual(await markedText(text), ['"other"']);
+    const fixed = await accept(text.replace("other", "s|"), '"single"');
+    assert.deepEqual(await validate(fixed), []);
+    assert.deepEqual(parseSettings(fixed), {
+      format: { "quote-style": "single" },
+    });
+  });
+
+  test("a parent table can be declared after its children", async () => {
+    const text = await accept("[lint.isort]\n[li|]", "lint");
+    assert.equal(text, "[lint.isort]\n[lint]");
+    assert.deepEqual(await validate(text), []);
+  });
+
+  test("table suggestions include nullable objects", async () => {
+    assert.equal(
+      await accept("[lint.per|]", "per-file-ignores"),
+      "[lint.per-file-ignores]",
+    );
+    assert.equal(
+      await accept("[per|]", "per-file-target-version"),
+      "[per-file-target-version]",
+    );
+  });
+
+  test("deprecated settings stay available and produce warnings", async () => {
+    for (const [sample, key] of [
+      ["", "select"],
+      ["[", "isort"],
+    ]) {
+      const { items } = await complete(sample, sample.length);
+      assert.equal(items.find((item) => item.label === key).deprecated, true);
+      assert.ok(!items.find((item) => item.label === "lint").deprecated);
+    }
+    const text = 'select = ["F401"]';
+    const [warning] = await validate(text);
+    assert.equal(warning.warning, true);
+    assert.equal(text.slice(warning.range.start, warning.range.end), "select");
+    assert.deepEqual(await validate("[lint]\n" + text), []);
+    assert.deepEqual(await markedText('select = ["BADRULE"]'), [
+      "select",
+      '"BADRULE"',
+    ]);
+  });
 });
