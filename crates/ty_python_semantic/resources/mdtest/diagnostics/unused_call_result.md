@@ -56,6 +56,28 @@ def f(numbers: dict[str, int], values: dict[str, Any], unknown):
     sys.exit()  # ok
 ```
 
+## Intersections with `None`
+
+After narrowing `items` to a list, ty infers `Any & None` for the result of `clear`. The only
+possible result is still `None`, so we allow discarding it.
+
+```py
+from typing import Any
+
+def clear_items(items: Any):
+    if isinstance(items, list):
+        items.clear()  # ok
+```
+
+An unknown base class can similarly give `super().__init__()` the return type `None & Unknown`.
+
+```py
+def make_child(base):
+    class Child(base):
+        def __init__(self):
+            super().__init__()  # ok
+```
+
 ## Type aliases
 
 We expand aliases before checking the result, so `NoResult | None` simplifies to `None` here. The

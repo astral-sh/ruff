@@ -2426,9 +2426,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
         let env = self.program_environment();
         let result = ty.expand_top_level_aliases(db, env);
-        if result.is_none(db)
-            || result.is_never()
-            || result.is_dynamic()
+        // `Any & None` can only be `None`. `Any | None` is also assignable to `None`,
+        // but it can produce a value worth using.
+        if result.is_dynamic()
+            || result.is_subtype_of(db, env, Type::none(db, env))
             || self.is_notebook_cell_output(statement)
         {
             return;
