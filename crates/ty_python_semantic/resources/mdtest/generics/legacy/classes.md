@@ -958,6 +958,17 @@ def through_alias(x: Exact[Identity[SameConstraintsT]]) -> None:
     reveal_type(x)  # revealed: Exact[Identity[SameConstraintsT@through_alias]]
 ```
 
+Type variables are also found through aliases nested inside the argument:
+
+```py
+OverlapT = TypeVar("OverlapT", int, int | str)
+
+class Overlap(Generic[OverlapT]): ...
+
+def aliased_union(x: Overlap[int | Identity[SameConstraintsT]]) -> None:
+    reveal_type(x)  # revealed: Overlap[int | Identity[SameConstraintsT@aliased_union]]
+```
+
 If the type variable has a default, it can be omitted:
 
 ```py

@@ -30,6 +30,7 @@ use crate::types::typed_dict::{
     TypedDictAssignmentKind, TypedDictExtraItems, TypedDictField, TypedDictKeyAssignment,
 };
 use crate::types::typevar::{BindingContext, TypeVarKind, TypeVarSet};
+use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
     BoundTypeVarInstance, CallArguments, CallDunderError, CallableBinding, ClassType,
     CycleDetector, DisplaySettings, DynamicType, InternedType, KnownClass, KnownInstanceType,
@@ -1165,7 +1166,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                     .iter()
                                     .all(|constraint| is_one_of_the_constraints(*constraint))
                             } else if !matches!(argument_to_check, Type::TypeVar(_))
-                                && argument_to_check.has_typevar(db, env)
+                                && any_over_type_expanding_aliases(
+                                    db,
+                                    env,
+                                    argument_to_check,
+                                    Type::is_type_var,
+                                )
                             {
                                 // TODO: `tuple[U, U]` is not a valid specialization of
                                 // `T: (int, tuple[object, ...])` either, but for now we only check

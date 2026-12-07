@@ -367,6 +367,25 @@ type Pair[X] = tuple[X, X]
 
 # TODO: error: [invalid-type-arguments]
 def nested_alias[U](x: TupleConstraint[Pair[U]]) -> None: ...
+
+# TODO: error: [invalid-type-arguments]
+def nested_inner_alias[U](x: TupleConstraint[tuple[Identity[U], Identity[U]]]) -> None: ...
+```
+
+Type variables are found through aliases nested inside the argument, so these two arguments are
+checked the same way. Whichever of its constraints `U` takes, `int | U` is `int` or `int | str`:
+
+```py
+class Overlap[T: (int, int | str)]: ...
+
+def direct_union[U: (int, str)](x: Overlap[int | U]) -> None:
+    reveal_type(x)  # revealed: Overlap[int | U@direct_union]
+
+def aliased_union[U: (int, str)](x: Overlap[int | Identity[U]]) -> None:
+    reveal_type(x)  # revealed: Overlap[int | Identity[U@aliased_union]]
+
+# error: [invalid-type-arguments]
+def discarded_in_union[U: (int, str)](x: Overlap[str | AlwaysBool[U]]) -> None: ...
 ```
 
 If the type variable has a default, it can be omitted:
