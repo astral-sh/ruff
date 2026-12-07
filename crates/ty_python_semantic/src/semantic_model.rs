@@ -897,7 +897,7 @@ impl<'db> SemanticModel<'db> {
         let file_scope = index.try_expression_scope_id(&self.expr_ref_in_ast(expr))?;
         let scope = file_scope.to_scope_id(self.db, self.program_file());
 
-        infer_complete_scope_types(self.db, scope).try_expected_type(expr)
+        infer_complete_scope_types(self.db, scope).try_expected_type(self.db, expr)
     }
 }
 
