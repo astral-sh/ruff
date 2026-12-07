@@ -3698,9 +3698,7 @@ impl<'db> OverloadFilter<'db> {
 
         // Each overload adds its parameter types to the same prefix. Keep the builders so
         // earlier parameters don't need to be compared for redundancy again at every step.
-        let mut union_parameter_types = std::iter::repeat_with(|| UnionBuilder::new(db, env))
-            .take(max_slot_count)
-            .collect::<Vec<_>>();
+        let mut union_parameter_types = Vec::with_capacity(max_slot_count);
         // Inspect each position only as far as needed. A failure in the first
         // position can spare us from expanding recursive aliases in the others.
         let mut coverage = vec![(0, ParameterCoverage::ExcludesObject); max_slot_count];
@@ -3733,10 +3731,11 @@ impl<'db> OverloadFilter<'db> {
                 }
             }
 
+            // Every argument slot occurs in at least one candidate. Even an empty union
+            // (`Never`) occupies a position in the tuple.
             let argument_types = TupleSpec::heterogeneous(
                 union_argument_type_builders
                     .into_iter()
-                    .filter(|builder| !builder.is_empty())
                     .map(UnionBuilder::build),
             );
 
@@ -3757,26 +3756,31 @@ impl<'db> OverloadFilter<'db> {
                     *known
                 };
 
-                // Both tuples omit empty slots. If all arguments are present, either
-                // the parameters line up or this prefix is too short to cover them.
-                let arguments = argument_types.fixed_elements();
-                if arguments.len() == max_slot_count {
-                    if arguments.enumerate().any(|(index, &arg)| {
+                if argument_types
+                    .fixed_elements()
+                    .enumerate()
+                    .any(|(index, &arg)| {
                         requires_plain_object(db, arg)
                             && coverage_at(index) == ParameterCoverage::ExcludesObject
-                    }) {
-                        continue;
-                    }
-                    if (0..max_slot_count)
-                        .all(|index| coverage_at(index) == ParameterCoverage::Universal)
-                    {
-                        return prefix_len;
-                    }
+                    })
+                {
+                    continue;
+                }
+                if (0..max_slot_count)
+                    .all(|index| coverage_at(index) == ParameterCoverage::Universal)
+                {
+                    return prefix_len;
                 }
                 let top_materialized_argument_type = *materialized
                     .get_or_insert_with(|| Type::tuple(TupleType::new(db, env, &argument_types)));
                 // Earlier overloads still contribute, even when the argument context changes.
                 for candidate in &candidates[built..prefix_len] {
+                    // Only include parameter slots seen in this prefix, even if a later
+                    // overload matches more parameters to an unpacked argument.
+                    if candidate.slots.len() > union_parameter_types.len() {
+                        union_parameter_types
+                            .resize_with(candidate.slots.len(), || UnionBuilder::new(db, env));
+                    }
                     for (builder, slot) in union_parameter_types.iter_mut().zip(&candidate.slots) {
                         builder.add_in_place(slot.parameter);
                     }
@@ -3788,7 +3792,6 @@ impl<'db> OverloadFilter<'db> {
                     env,
                     union_parameter_types
                         .iter()
-                        .filter(|builder| !builder.is_empty())
                         .cloned()
                         .map(UnionBuilder::build),
                 );
