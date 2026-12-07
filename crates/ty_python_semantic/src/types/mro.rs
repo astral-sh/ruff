@@ -742,13 +742,27 @@ impl<'db> ClassType<'db> {
         Either::Right(self.proper_relation_bases(db).copied())
     }
 
-    /// Whether the known proper bases of this specialization rule out a static ancestor.
+    /// Whether we can rule out `target` as a direct or indirect base of `self`.
+    ///
+    /// ```python
+    /// class Base[T]: ...
+    /// class Child(Base[int]): ...
+    /// class Other[T]: ...
+    /// ```
+    ///
+    /// For `Child`, we cache `Base` as the origin of the MRO entry `Base[int]`.
+    /// Passing `Other` returns `true`, ruling out every specialization of `Other`.
+    /// Passing `Base` returns `false`, so a caller checking whether `Child` is a subtype
+    /// of `Base[str]` still compares `Base[int]` with `Base[str]`.
+    ///
+    /// An unknown base could inherit from `target`, so we return `false` in that case.
+    /// The lookup starts after `self` in the MRO. Before using it to reject a relation,
+    /// callers must check that the source and target have different origins.
     pub(super) fn excludes_ancestor(
         self,
         db: &'db dyn Db,
         target: StaticClassLiteral<'db>,
     ) -> bool {
-        // Many nominal comparisons use the same source. Resolve its bases to origins once.
         #[salsa::tracked(returns(as_deref), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn known_ancestor_origins<'db>(
             db: &'db dyn Db,
@@ -769,6 +783,7 @@ impl<'db> ClassType<'db> {
                     ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => {}
                 }
             }
+            // Only membership matters here. Sort the cached origins by Salsa ID for binary search.
             ancestors.sort_unstable_by_key(AsId::as_id);
             Some(ancestors.into_boxed_slice())
         }
@@ -780,6 +795,8 @@ impl<'db> ClassType<'db> {
         })
     }
 
+    /// Iterate over the MRO after `self`. Reading the tail directly avoids computing a
+    /// bare class's default specialization just to skip the first entry.
     pub(super) fn proper_relation_bases(
         self,
         db: &'db dyn Db,
