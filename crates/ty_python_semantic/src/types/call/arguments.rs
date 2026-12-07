@@ -7,7 +7,7 @@ use std::hash::BuildHasherDefault;
 use itertools::{Either, Itertools};
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ProgramEnvironment;
 use crate::subscript::PyIndex;
@@ -448,6 +448,28 @@ impl<'db> KeywordArgument<'db> {
             Self::Type { excluded, .. } => excluded,
             Self::Known { .. } => &[],
         }
+    }
+
+    /// Returns the names this mapping can supply if `keys()` yields only string literals.
+    /// Any of these keys may be absent. Wrappers have already consumed the excluded names.
+    pub(super) fn literal_mapping_keys(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<FxHashSet<&'db str>> {
+        let source = self.source_type()?;
+        if source.as_paramspec_typevar(db).is_some() {
+            return None;
+        }
+        let mut names: FxHashSet<_> = source
+            .unpacked_key_type(db, env)?
+            .expand_top_level_aliases(db, env)
+            .string_literal_values(db)?
+            .collect();
+        for excluded in self.excluded_names() {
+            names.remove(excluded.as_str());
+        }
+        Some(names)
     }
 
     fn expand(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Vec<Self>> {

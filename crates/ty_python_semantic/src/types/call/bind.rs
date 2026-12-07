@@ -5784,16 +5784,28 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         argument_index: usize,
         keywords: &KeywordArgument<'db>,
     ) {
+        // Only look up names that `keys()` can yield. `__getitem__` can accept more names,
+        // and even a failed lookup would contribute `Unknown` to the parameter's type.
+        let mut remaining = keywords.literal_mapping_keys(db, env);
+
         for (parameter_index, parameter) in self.parameters.iter().enumerate() {
             let name = parameter.keyword_name();
             if let Some(name) = name {
-                if self.parameter_info[parameter_index]
-                    .contains(ParameterInfo::EXCLUDES_EXTRA_ITEMS)
-                    || keywords.excluded_names().contains(name)
+                // Named parameters consume their keys before we reach `**kwargs`, even
+                // when another argument already guarantees the parameter.
+                let possible = match &mut remaining {
+                    Some(names) => names.remove(name.as_str()),
+                    None => !keywords.excluded_names().contains(name),
+                };
+                if !possible
+                    || self.parameter_info[parameter_index]
+                        .contains(ParameterInfo::EXCLUDES_EXTRA_ITEMS)
                 {
                     continue;
                 }
-            } else if !parameter.is_keyword_variadic() {
+            } else if !parameter.is_keyword_variadic()
+                || remaining.as_ref().is_some_and(FxHashSet::is_empty)
+            {
                 continue;
             }
 
@@ -6174,7 +6186,7 @@ fn validate_keyword_unpack_key_type<'db>(
         return KeywordUnpackKeyTypeCheck::NotApplicable;
     }
 
-    let Some((key_type, _)) = argument_type.unpack_keys_and_items(db, env) else {
+    let Some(key_type) = argument_type.unpacked_key_type(db, env) else {
         return KeywordUnpackKeyTypeCheck::NotApplicable;
     };
 

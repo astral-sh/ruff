@@ -1569,6 +1569,20 @@ def _(a: dict[str, int], b: dict[str, int], bad_keys: dict[int, int]):
     forward(needs_x, **bad_keys)  # error: [invalid-argument-type] "mapping with `str` key type"
 ```
 
+If `tag` is the only possible key, the wrapper has nothing to forward. If the mapping can also
+supply `x`, neither key can reach the callback's `**kwargs`.
+
+```py
+from typing import Literal
+
+Tag = Literal["tag"]
+
+def with_extras(*, x: int, **kwargs: str) -> None: ...
+def _(tag: dict[Tag, int], either: dict[Literal["tag", "x"], int]):
+    forward(needs_x, **tag)  # error: [missing-argument]
+    forward(with_extras, **either)  # ok
+```
+
 The same restriction applies to both declared keys and extra items of a forwarded `TypedDict`.
 
 ```py

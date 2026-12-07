@@ -2245,7 +2245,8 @@ def _(strings: Strings):
 
 ### Unpacking multiple mappings
 
-An ordinary mapping can supply any keyword that another argument does not already guarantee.
+A mapping with unrestricted string keys can supply any keyword that another argument does not
+already guarantee.
 
 ```py
 from typing_extensions import NotRequired, TypedDict
@@ -2264,6 +2265,70 @@ def _(required: WithX, optional: MaybeX, ints: dict[str, int], strings: dict[str
     f(**strings, **optional)  # error: [invalid-argument-type]
     f(**ints, **strings)  # error: [invalid-argument-type]
     f(**strings, **ints)  # error: [invalid-argument-type]
+```
+
+### Unpacking mappings with literal keys
+
+Only `a` can supply `x`, so the order of the unpackings makes no difference to the inferred type.
+
+```py
+from typing import Literal, TypeVar
+
+T = TypeVar("T")
+
+def collect(*, x: T, **other: object) -> list[T]:
+    return [x]
+
+a: dict[Literal["x"], int] = {"x": 1}
+b: dict[Literal["y"], str] = {"y": "extra"}
+
+items = collect(**a, **b)
+reveal_type(items)  # revealed: list[int]
+items.append("oops")  # error: [invalid-argument-type]
+
+reversed_items = collect(**b, **a)
+reveal_type(reversed_items)  # revealed: list[int]
+reversed_items.append("oops")  # error: [invalid-argument-type]
+```
+
+If `b` can also supply `x`, either value type is possible. For example, `a` could be empty.
+
+```py
+def _(a: dict[Literal["x"], int], b: dict[Literal["x", "y"], str]):
+    items = collect(**a, **b)
+    reveal_type(items)  # revealed: list[int | str]
+    reveal_type(collect(**b, **a))  # revealed: list[str | int]
+    sum(items)  # error: [no-matching-overload]
+```
+
+Only keys left over after matching named parameters can reach `**kwargs`.
+
+```py
+def takes_strings(*, x: int, **kwargs: str) -> None: ...
+def _(only_x: dict[Literal["x"], int], either: dict[Literal["x", "y"], int]):
+    takes_strings(**only_x)  # ok
+    takes_strings(x=1, **only_x)  # ok
+    takes_strings(**either)  # error: [invalid-argument-type]
+```
+
+### A mapping can accept more keys than it yields
+
+Python only looks up the names returned by `keys()` when unpacking a mapping.
+
+```py
+from typing import Literal
+
+class Labels:
+    def keys(self) -> list[Literal["label"]]:
+        return ["label"]
+
+    def __getitem__(self, key: str) -> str:
+        return key
+
+def f(*, x: int, **kwargs: str) -> None: ...
+
+f(**Labels())  # error: [missing-argument]
+f(**Labels(), x=1)  # ok
 ```
 
 ### TypedDict union

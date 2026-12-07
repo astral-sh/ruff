@@ -1,5 +1,5 @@
 use compact_str::{CompactString, ToCompactString};
-use itertools::Itertools;
+use itertools::{Either, Itertools};
 use ruff_diagnostics::{Edit, Fix};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -3483,6 +3483,28 @@ impl<'db> Type<'db> {
         match self {
             Type::LiteralValue(literal) => literal.as_string(),
             _ => None,
+        }
+    }
+
+    /// Returns all possible strings if this is a string literal or a union of string literals.
+    fn string_literal_values(
+        self,
+        db: &'db dyn Db,
+    ) -> Option<impl Iterator<Item = &'db str> + 'db> {
+        if let Some(literal) = self.as_string_literal() {
+            Some(Either::Left(iter::once(literal.value(db))))
+        } else {
+            let elements = self.as_union()?.elements(db);
+            elements
+                .iter()
+                .all(|ty| ty.as_string_literal().is_some())
+                .then(|| {
+                    Either::Right(
+                        elements
+                            .iter()
+                            .filter_map(|ty| ty.as_string_literal().map(|lit| lit.value(db))),
+                    )
+                })
         }
     }
 
@@ -7293,6 +7315,59 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// Returns the element type of `keys()` when unpacking this mapping with `**`.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "Salsa supplies Err during cycle recovery"
+    )]
+    fn unpacked_key_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<Type<'db>> {
+        // Overload matching and key validation can ask about the same mapping many times.
+        #[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| Err(()), heap_size=ruff_memory_usage::heap_size)]
+        fn cached<'db>(
+            db: &'db dyn Db,
+            program: Program<'db>,
+            ty: Type<'db>,
+        ) -> Result<Option<Type<'db>>, ()> {
+            let env = ProgramEnvironment::from_program(program);
+            Ok(ty.compute_unpacked_key_type(db, &env))
+        }
+
+        // If `keys` unpacks the same mapping in its body, let its return type
+        // inference recover the cycle as it would for a direct call.
+        cached(db, env.program(db), self)
+            .unwrap_or_else(|()| self.compute_unpacked_key_type(db, env))
+    }
+
+    fn compute_unpacked_key_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<Type<'db>> {
+        let Place::Defined(DefinedPlace {
+            ty: keys_method,
+            definedness: Definedness::AlwaysDefined,
+            ..
+        }) = self
+            .member_lookup_with_policy(db, env, "keys", MemberLookupPolicy::NO_INSTANCE_FALLBACK)
+            .place
+        else {
+            return None;
+        };
+        let keys = keys_method
+            .try_call(db, env, &CallArguments::none())
+            .ok()?
+            .return_type(db, env);
+        Some(
+            keys.try_iterate(db, env)
+                .ok()?
+                .homogeneous_element_type(db, env),
+        )
+    }
+
     /// Returns the key and value types of this object if it was unpacked using `**`,
     /// or `None` if the object does not support unpacking.
     fn unpack_keys_and_items(
@@ -7300,30 +7375,7 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<(Type<'db>, Type<'db>)> {
-        let key_ty = match self
-            .member_lookup_with_policy(db, env, "keys", MemberLookupPolicy::NO_INSTANCE_FALLBACK)
-            .place
-        {
-            Place::Defined(DefinedPlace {
-                ty: keys_method,
-                definedness: Definedness::AlwaysDefined,
-                ..
-            }) => keys_method
-                .try_call(db, env, &CallArguments::none())
-                .ok()
-                .and_then(|bindings| {
-                    Some(
-                        bindings
-                            .return_type(db, env)
-                            .try_iterate(db, env)
-                            .ok()?
-                            .homogeneous_element_type(db, env),
-                    )
-                })?,
-
-            _ => return None,
-        };
-
+        let key_ty = self.unpacked_key_type(db, env)?;
         Some((key_ty, self.unpacked_value_type(db, env, None)))
     }
 
