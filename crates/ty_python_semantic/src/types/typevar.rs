@@ -181,7 +181,7 @@ impl<'db> Type<'db> {
 ///
 /// Recursive definitions can generate arbitrarily many specializations. Stop expanding them
 /// after a bounded number of revisits and keep looking for a free occurrence in other branches.
-fn find_free_typevar<'db, T: Copy>(
+pub(super) fn find_free_typevar<'db, T: Copy>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
