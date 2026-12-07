@@ -68,7 +68,8 @@ use ruff_db::parsed::parsed_module;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::{self as ast, NodeIndex};
 use ruff_text_size::{Ranged, TextRange};
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
+use salsa::plumbing::AsId;
 use smallvec::SmallVec;
 use ty_python_core::ProgramFile;
 use ty_python_core::definition::Definition;
@@ -2597,17 +2598,27 @@ impl<'db> VarianceInferable<'db> for ClassType<'db> {
 /// Projection of the proper ancestors in a fully known MRO.
 #[derive(PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct AncestorIndex<'db> {
-    by_origin: FxHashMap<StaticClassLiteral<'db>, ClassType<'db>>,
-    tuple: Option<ClassType<'db>>,
+    // Sort by origin. A non-generic class is determined by its origin;
+    // only a generic class needs a separate alias to retain its specialization.
+    by_origin: Box<[(StaticClassLiteral<'db>, Option<GenericAlias<'db>>)]>,
+    tuple: Option<StaticClassLiteral<'db>>,
 }
 
 impl<'db> AncestorIndex<'db> {
     pub(super) fn tuple(&self) -> Option<ClassType<'db>> {
-        self.tuple
+        self.get(self.tuple?.into())
     }
 
     pub(super) fn get(&self, origin: ClassLiteral<'db>) -> Option<ClassType<'db>> {
-        self.by_origin.get(&origin.as_static()?).copied()
+        let key = origin.as_static()?.as_id().as_bits();
+        let index = self
+            .by_origin
+            .binary_search_by_key(&key, |entry| entry.0.as_id().as_bits())
+            .ok()?;
+        Some(match self.by_origin[index].1 {
+            Some(alias) => ClassType::Generic(alias),
+            None => ClassType::NonGeneric(origin),
+        })
     }
 }
 
@@ -2633,17 +2644,15 @@ impl<'db> ClassType<'db> {
                 ClassType::NonGeneric(_) => return None,
             }
             .ok()?;
-            let mut by_origin = FxHashMap::with_capacity_and_hasher(bases.len(), FxBuildHasher);
+            let mut by_origin = Vec::with_capacity(bases.len());
             let mut tuple = None;
             for base in bases {
                 match *base {
                     ClassBase::Class(class) => {
                         let origin = class.static_class_literal(db)?;
-                        if by_origin.insert(origin, class).is_some() {
-                            return None;
-                        }
+                        by_origin.push((origin, class.into_generic_alias()));
                         if tuple.is_none() && origin.known(db) == Some(KnownClass::Tuple) {
-                            tuple = Some(class);
+                            tuple = Some(origin);
                         }
                     }
                     ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => {
@@ -2652,7 +2661,14 @@ impl<'db> ClassType<'db> {
                     ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => {}
                 }
             }
-            Some(AncestorIndex { by_origin, tuple })
+            by_origin.sort_unstable_by_key(|entry| entry.0.as_id().as_bits());
+            if by_origin.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return None;
+            }
+            Some(AncestorIndex {
+                by_origin: by_origin.into_boxed_slice(),
+                tuple,
+            })
         }
         index(db, self)
     }
