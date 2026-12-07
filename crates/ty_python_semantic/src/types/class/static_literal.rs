@@ -215,7 +215,7 @@ struct OwnClassFields<'db> {
 /// Class-wide inputs shared by lookups of different names and specializations.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(in crate::types) struct ClassNamespace<'db> {
-    pub(super) sources: ClassMemberSources<'db>,
+    sources: ClassMemberSources<'db>,
     pub(in crate::types) generator: Option<CodeGeneratorKind<'db>>,
     may_have_slot_descriptors: bool,
 }
