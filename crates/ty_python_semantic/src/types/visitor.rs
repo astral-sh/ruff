@@ -1107,6 +1107,9 @@ pub(super) fn any_over_type_including_alias_arguments<'db>(
 
 /// Searches through type aliases without forcing other lazily inferred type attributes.
 ///
+/// The search can skip an alias body it has already searched, so callers cannot rely on
+/// `query` running for every occurrence of a type.
+///
 /// Revisiting a recursive alias counts as a match because its specialization can grow on each
 /// visit. Distinct specializations of a nonrecursive alias remain separate, so nested uses such as
 /// `Identity[Identity[int]]` are still considered finite.
@@ -1121,10 +1124,18 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
         active: ActiveRecursionDetector<TypeIdentity<'db>>,
         completed: RefCell<FxHashMap<Type<'db>, u64>>,
         last_completion: Cell<u64>,
-        scope_start: Cell<u64>,
     }
 
     impl<'db> AliasVisits<'db> {
+        fn already_searched(&self, ty: Type<'db>, scope_start: u64) -> bool {
+            // A negative result found since entering the innermost growing definition
+            // has already ruled out cycles with every growing definition active here.
+            self.completed
+                .borrow()
+                .get(&ty)
+                .is_some_and(|&completed_at| completed_at > scope_start)
+        }
+
         fn remember_no_match(&self, ty: Type<'db>) {
             // A predicate can start another search while this cache is still live.
             const MAX_CACHED_ALIASES: usize = 64;
@@ -1151,68 +1162,50 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
     }
 
     impl<'db, F: Fn(Type<'db>) -> bool> AliasSearch<'db, '_, F> {
-        fn visits(&self) -> &AliasVisits<'db> {
-            self.visits.get_or_init(Box::default)
-        }
-
-        fn begin_expansion(
+        fn expand(
             &self,
             ty: Type<'db>,
-            identity: TypeIdentity<'db>,
-        ) -> Option<(Type<'db>, u64)> {
-            let visits = self.visits();
-            let scope_start = visits.scope_start.get();
-
-            // A negative result found since entering the innermost growing definition
-            // has already ruled out cycles with every growing definition active here.
-            if let Some(&completed_at) = visits.completed.borrow().get(&ty)
-                && completed_at > scope_start
-            {
-                return None;
-            }
-
-            let value = match ty {
-                Type::TypeAlias(alias) => alias.value_type(self.db),
-                Type::Recursive(recursive) => recursive.unfold(self.db, self.env).into_type(),
-                _ => return None,
-            };
-
-            // Inside a growing definition, reaching another specialization of it counts
-            // as a cycle. Only reuse results found after entering its body.
-            if !matches!(identity, TypeIdentity::Other(_)) {
-                visits.scope_start.set(visits.last_completion.get());
-            }
-
-            Some((value, scope_start))
-        }
-
-        fn expand(&self, nested: Type<'db>) -> bool {
-            let identity = nested.to_type_identity(self.db);
-            self.visits().active.visit(
+            scope_start: u64,
+            value: impl FnOnce() -> Type<'db>,
+        ) -> bool {
+            let identity = ty.to_type_identity(self.db);
+            let visits = self.visits.get_or_init(Box::default);
+            visits.active.visit(
                 &identity,
                 || true,
                 || {
-                    if let Some((value, scope_start)) = self.begin_expansion(nested, identity) {
-                        let matched = self.search(value);
-                        self.visits().scope_start.set(scope_start);
-
-                        if matched {
+                    if !visits.already_searched(ty, scope_start) {
+                        // Inside a growing definition, reaching another specialization of it counts
+                        // as a cycle. Only reuse results found after entering its body.
+                        let scope_start = if matches!(identity, TypeIdentity::Other(_)) {
+                            scope_start
+                        } else {
+                            visits.last_completion.get()
+                        };
+                        if self.search(value(), scope_start) {
                             return true;
                         }
                     }
 
                     // Refresh cache hits too, since later siblings may share this child.
-                    self.visits().remember_no_match(nested);
+                    visits.remember_no_match(ty);
                     false
                 },
             )
         }
 
-        fn search(&self, ty: Type<'db>) -> bool {
+        fn search(&self, ty: Type<'db>, scope_start: u64) -> bool {
             any_over_type(self.db, self.env, ty, false, |nested| {
                 (self.query)(nested)
-                    || (matches!(nested, Type::TypeAlias(_) | Type::Recursive(_))
-                        && self.expand(nested))
+                    || match nested {
+                        Type::TypeAlias(alias) => {
+                            self.expand(nested, scope_start, || alias.value_type(self.db))
+                        }
+                        Type::Recursive(recursive) => self.expand(nested, scope_start, || {
+                            recursive.unfold(self.db, self.env).into_type()
+                        }),
+                        _ => false,
+                    }
             })
         }
     }
@@ -1223,7 +1216,7 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
         query: &query,
         visits: OnceCell::new(),
     }
-    .search(ty)
+    .search(ty, 0)
 }
 
 /// Recurse into a type and calls the passed-in closure on every nested type
@@ -1267,7 +1260,39 @@ mod tests {
     use crate::place::global_symbol;
     use crate::types::{DynamicType, Parameter, Parameters, SpecialFormType, Type};
 
-    use super::{CollectedTypes, DynamicContentMode, dynamic_content, dynamic_content_impl};
+    use super::{
+        CollectedTypes, DynamicContentMode, any_over_type_expanding_aliases, dynamic_content,
+        dynamic_content_impl,
+    };
+
+    #[test]
+    fn alias_search_detects_cycles_through_previously_visited_aliases() -> anyhow::Result<()> {
+        let mut db = setup_db();
+        db.write_dedented(
+            "/src/a.py",
+            r#"
+            type Id[T] = T
+            type Branch[T, U] = U | tuple[Id[Branch[list[T], object]]]
+
+            indirect: tuple[Id[Branch[list[int], object]], Branch[int, int]]
+            reversed_order: tuple[Branch[int, int], Id[Branch[list[int], object]]]
+            "#,
+        )?;
+        let env = db.program_environment();
+        let file = system_path_to_file(&db, "/src/a.py")?;
+        let module = ProgramFile::new(&db, file, env.program(&db));
+
+        // The standalone Id expands to object. Inside Branch[int, int], we need to
+        // expand the same Id again to see that Branch is already active.
+        for name in ["indirect", "reversed_order"] {
+            let ty = global_symbol(&db, module, name).place.expect_type();
+            assert!(
+                any_over_type_expanding_aliases(&db, &env, ty, |_| false),
+                "{name}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn fully_static_paramspec_value_has_no_dynamic_content() {
