@@ -10,6 +10,8 @@ use serde::Serialize;
 use toml::de::{DeTable, DeValue};
 use wasm_bindgen::prelude::*;
 
+mod completion;
+
 // Return plain JS values so the worker can inspect the tree without calling back into WASM.
 // wasm-bindgen infers `any` for `JsValue`. With `unchecked_return_type`,
 // TypeScript checks the worker against the types we declare below.
@@ -32,7 +34,28 @@ export interface TomlNode {
         | { datetime: "date" | "time" | "date-time" }
         | { error: string };
 }
+
+export interface CompletionContext {
+    path: [key: string, array: boolean][];
+    existing: string[];
+    kind: "key" | "value" | "table" | "arrayTable";
+    range: Span;
+    prefix: string;
+    quote: "" | "'" | '"';
+    suffix: string;
+}
 "#;
+
+/// Use TOML syntax to find the replacement range, spacing, quote style and
+/// missing punctuation. The worker uses the schema to suggest candidates.
+///
+/// In `rules.all =|  'w'`, the range starts at the cursor (`|`) and ends
+/// after `'w'`. The prefix preserves both spaces before the single-quoted value.
+#[wasm_bindgen(js_name = completionContext, unchecked_return_type = "CompletionContext | undefined")]
+pub fn completion_context(text: &str, offset: usize) -> Result<JsValue, JsError> {
+    let context = completion::context(text, offset);
+    Ok(serde_wasm_bindgen::to_value(&context)?)
+}
 
 /// Parse a possibly incomplete document, preserving each key and value's
 /// UTF-16 range for diagnostics and hovers in the original TOML.

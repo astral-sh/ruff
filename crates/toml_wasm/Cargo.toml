@@ -16,6 +16,7 @@ crate-type = ["cdylib", "rlib"]
 serde = { workspace = true }
 serde-wasm-bindgen = { workspace = true }
 toml = { workspace = true }
+toml_parser = { workspace = true }
 wasm-bindgen = { workspace = true }
 
 [lints]
