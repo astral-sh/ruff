@@ -18,7 +18,8 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./tomlEditor": "./src/tomlEditor.ts"
+    "./tomlEditor": "./src/tomlEditor.ts",
+    "./toml.node": "./src/toml.node.ts"
   },
   "scripts": {
     "build:wasm": "wasm-pack build ../../crates/toml_wasm --profile minimal-size --target web --out-dir ../../playground/shared/toml_wasm",

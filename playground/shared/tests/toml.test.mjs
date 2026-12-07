@@ -1,16 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { completionContext, initSync, parse } from "toml_wasm";
+import { completionContext, parse } from "toml_wasm";
 import schema from "../../../ty.schema.json" with { type: "json" };
+import { parseSettings } from "../src/toml.node.ts";
 import { complete, configure, hover, validate } from "../src/toml.ts";
 
-// Node can't fetch a file: URL. Use the same wasm-pack output as the worker.
-initSync({
-  module: readFileSync(
-    new URL("../toml_wasm/toml_wasm_bg.wasm", import.meta.url),
-  ),
-});
 await configure(schema);
 
 async function accept(sample, label) {
@@ -20,22 +15,6 @@ async function accept(sample, label) {
   assert.ok(item, `Missing ${label} in ${sample}`);
   const { start, end } = result.range;
   return text.slice(0, start) + item.insertText + text.slice(end);
-}
-
-function parseSettings(text) {
-  const { root, errors } = parse(text);
-  assert.deepEqual(errors, []);
-  function unpack({ value }) {
-    if (Array.isArray(value)) return value.map(unpack);
-    if (typeof value === "object") {
-      if ("error" in value) assert.fail(value.error);
-      return Object.fromEntries(
-        value.entries.map(([k, , v]) => [k, unpack(v)]),
-      );
-    }
-    return value;
-  }
-  return unpack(root);
 }
 
 async function markedText(text) {
@@ -327,4 +306,12 @@ test("an unfinished number only reports the syntax error", async () => {
     assert.equal(problems[0].warning, false);
     assert.match(problems[0].message, /expected digits/);
   }
+});
+
+test("the ty starter is valid against the generated schema", async () => {
+  const text = readFileSync(
+    new URL("../../ty/src/defaultSettings.toml", import.meta.url),
+    "utf8",
+  );
+  assert.deepEqual(await validate(text), []);
 });
