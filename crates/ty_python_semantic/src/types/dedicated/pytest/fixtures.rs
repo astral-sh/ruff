@@ -1397,18 +1397,7 @@ fn exposures_contributed_by_definition<'db>(
             .collect();
     }
 
-    let kind = definition.kind(db);
-    if !matches!(
-        &kind,
-        DefinitionKind::Function(_) | DefinitionKind::ImportFrom(_) | DefinitionKind::StarImport(_)
-    ) {
-        return Vec::new();
-    }
-    if !may_exist_at_runtime(db, definition) {
-        return Vec::new();
-    }
-
-    match kind {
+    let exposures = match definition.kind(db) {
         DefinitionKind::Function(_) => {
             let Some(declaration) = fixture_declaration(db, definition) else {
                 return Vec::new();
@@ -1439,8 +1428,15 @@ fn exposures_contributed_by_definition<'db>(
                 symbol_name,
             )
         }
-        _ => Vec::new(),
+        _ => return Vec::new(),
+    };
+
+    // Checking runtime availability can trigger type inference. Only pay that cost for
+    // definitions that expose a fixture.
+    if !exposures.is_empty() && !may_exist_at_runtime(db, definition) {
+        return Vec::new();
     }
+    exposures
 }
 
 /// Returns fixture exposures for a stub class member from its runtime source class.
