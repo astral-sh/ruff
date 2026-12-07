@@ -2192,6 +2192,80 @@ info: Function defined here
    |     ^ ------------- Parameter declared here
 ```
 
+### Multiple keyword unpackings
+
+If one unpacking always supplies `x`, no other unpacking can supply it in a successful call. Python
+rejects duplicate keywords in either order.
+
+```py
+from typing import TypeVar
+from typing_extensions import NotRequired, TypedDict, Unpack
+
+class WithX(TypedDict, closed=True):
+    x: int
+
+class Strings(TypedDict, extra_items=str): ...
+
+T = TypeVar("T")
+
+def get_x(*, x: T, **kwargs: object) -> T:
+    return x
+
+def takes_int(*, x: int, **kwargs: object) -> None: ...
+def _(required: WithX, strings: Strings):
+    takes_int(**required, **strings)
+    takes_int(**strings, **required)
+    reveal_type(get_x(**required, **strings))  # revealed: int
+    reveal_type(get_x(**strings, **required))  # revealed: int
+```
+
+We accept an optional `x` for a required parameter. Its type is always `int` when present, even
+though `MaybeX` allows extra items of type `str`. If `x` is absent, a different unpacking can supply
+it.
+
+```py
+class MaybeX(TypedDict, extra_items=str):
+    x: NotRequired[int]
+
+def forward(strings: Strings, **kwargs: Unpack[MaybeX]):
+    takes_int(**kwargs)  # ok
+    takes_int(x=1, **kwargs)  # error: [parameter-already-assigned]
+    takes_int(**kwargs, **strings)  # error: [invalid-argument-type] "Expected `int`, found `str`"
+    takes_int(**strings, **kwargs)  # error: [invalid-argument-type] "Expected `int`, found `str`"
+    reveal_type(get_x(**kwargs, **strings))  # revealed: int | str
+    reveal_type(get_x(**strings, **kwargs))  # revealed: str | int
+```
+
+Extra items alone cannot satisfy a required parameter.
+
+```py
+def _(strings: Strings):
+    get_x(**strings)  # error: [missing-argument]
+```
+
+### Unpacking multiple mappings
+
+An ordinary mapping can supply any keyword that another argument does not already guarantee.
+
+```py
+from typing_extensions import NotRequired, TypedDict
+
+class WithX(TypedDict, closed=True):
+    x: int
+
+class MaybeX(TypedDict, closed=True):
+    x: NotRequired[int]
+
+def f(x: int, **kwargs: object) -> None: ...
+def _(required: WithX, optional: MaybeX, ints: dict[str, int], strings: dict[str, str]):
+    f(**required, **strings)
+    f(**strings, **required)
+    f(**optional, **strings)  # error: [invalid-argument-type]
+    f(**strings, **optional)  # error: [invalid-argument-type]
+    f(**ints, **strings)  # error: [invalid-argument-type]
+    f(**strings, **ints)  # error: [invalid-argument-type]
+```
+
 ### TypedDict union
 
 ```py

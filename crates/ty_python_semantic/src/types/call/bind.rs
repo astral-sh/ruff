@@ -36,7 +36,8 @@ use crate::place::{DefinedPlace, Definedness, Place};
 use crate::subscript::PyIndex;
 use crate::types::ProgramEnvironment;
 use crate::types::call::arguments::{
-    CallArgument, CallArgumentExpansions, Expansion, KeywordArgument, VariadicArgument,
+    CallArgument, CallArgumentExpansions, Expansion, KeywordArgument, UnpackedKeywords,
+    VariadicArgument,
 };
 use crate::types::constraints::projection::{ProjectionTypeBudget, SolutionBudget};
 use crate::types::constraints::resolution::SolutionType;
@@ -70,7 +71,7 @@ use crate::types::known_instance::{
 };
 use crate::types::protocol_class::has_all_protocol_members_defined;
 use crate::types::signatures::{
-    CallableSignature, Parameter, ParameterDisplayName, ParameterKind, Parameters, ParametersKind,
+    CallableSignature, Parameter, ParameterDisplayName, Parameters, ParametersKind,
     PartialApplication,
 };
 use crate::types::tuple::{TupleLength, TupleSpec, TupleSpecBuilder, TupleType};
@@ -5266,11 +5267,14 @@ pub(crate) enum MatchingOverloadIndex {
 bitflags::bitflags! {
     #[derive(Clone, Copy)]
     struct ParameterInfo: u8 {
+        /// Counts for duplicate and missing argument checks, even if the key is optional.
         const MATCHED = 1 << 0;
+        /// A positional argument or a required keyword already occupies this parameter.
+        const EXCLUDES_EXTRA_ITEMS = 1 << 1;
         /// A keyword targeting this positional-only parameter already produced a diagnostic.
-        const SUPPRESS_MISSING_ERROR = 1 << 1;
+        const SUPPRESS_MISSING_ERROR = 1 << 2;
         /// Reserved for a named argument or a required key in a known keyword unpack.
-        const EXPLICIT_KEYWORD = 1 << 2;
+        const EXPLICIT_KEYWORD = 1 << 3;
     }
 }
 
@@ -5291,6 +5295,14 @@ fn typevartuple_parameter<'db>(
         tuple.prefix_elements().len(),
         tuple.suffix_elements().len(),
     ))
+}
+
+/// How an argument supplies a particular parameter after unpacking.
+#[derive(Clone, Copy)]
+enum ArgumentSource {
+    Positional { variable_length: bool },
+    Keyword { required: bool },
+    ArbitraryKeyword,
 }
 
 struct ArgumentMatcher<'a, 'db> {
@@ -5419,54 +5431,60 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         }
     }
 
-    #[expect(clippy::too_many_arguments)]
+    fn is_repeated_keyword(&self, argument_index: usize) -> bool {
+        let Some(CallArgument::Keyword { name, .. }) = self.arguments.get(argument_index) else {
+            return false;
+        };
+        self.arguments.iter().take(argument_index).any(|previous| {
+            matches!(previous, CallArgument::Keyword { name: previous_name, .. } if previous_name == name)
+        })
+    }
+
     fn assign_argument(
         &mut self,
         argument_index: usize,
-        argument: Argument<'a>,
+        source: ArgumentSource,
         argument_type: Option<Type<'db>>,
         provenance: InvalidArgumentTypeProvenance<'db>,
         parameter_index: usize,
-        parameter: &Parameter<'db>,
-        positional: bool,
-        variable_argument_length: bool,
     ) {
+        let parameter = &self.parameters[parameter_index];
         if self.parameter_info[parameter_index].contains(ParameterInfo::MATCHED)
             && !parameter.is_variadic()
             && !parameter.is_keyword_variadic()
+            && !matches!(source, ArgumentSource::ArbitraryKeyword)
             // Repeated explicit keywords are already reported as syntax errors.
-            && !matches!(
-                argument,
-                Argument::Keyword(name)
-                    if self.arguments.iter().take(argument_index).any(|previous| {
-                        let previous = previous.kind();
-                        matches!(previous, Argument::Keyword(previous_name) if previous_name == name)
-                    })
-            )
+            && !self.is_repeated_keyword(argument_index)
         {
             self.errors.push(BindingError::ParameterAlreadyAssigned {
                 argument_index: self.get_argument_index(argument_index),
-                parameter: ParameterContext::new(parameter, parameter_index, positional),
+                parameter: ParameterContext::new(
+                    parameter,
+                    parameter_index,
+                    matches!(source, ArgumentSource::Positional { .. }),
+                ),
             });
         }
-        if variable_argument_length
-            && matches!(
-                (argument, parameter.kind()),
-                (Argument::Variadic, ParameterKind::Variadic { .. })
-                    | (Argument::Keywords, ParameterKind::KeywordVariadic { .. })
-            )
-        {
-            self.variadic_argument_matched_to_variadic_parameter = true;
+        let info = &mut self.parameter_info[parameter_index];
+        info.insert(ParameterInfo::MATCHED);
+        match source {
+            ArgumentSource::Positional { variable_length } => {
+                info.insert(ParameterInfo::EXCLUDES_EXTRA_ITEMS);
+                self.variadic_argument_matched_to_variadic_parameter |=
+                    variable_length && parameter.is_variadic();
+            }
+            ArgumentSource::Keyword { required: true } => {
+                info.insert(ParameterInfo::EXCLUDES_EXTRA_ITEMS);
+            }
+            ArgumentSource::Keyword { required: false } => {}
+            ArgumentSource::ArbitraryKeyword => {
+                self.variadic_argument_matched_to_variadic_parameter |=
+                    parameter.is_keyword_variadic();
+            }
         }
         let matched_argument = &mut self.argument_matches[argument_index];
-        matched_argument.parameters.push(MatchedParameter {
-            index: parameter_index,
-            argument_type,
-            expected_type: None,
-            provenance,
-        });
+        matched_argument.push_parameter(parameter_index, argument_type, provenance);
         matched_argument.matched = true;
-        self.parameter_info[parameter_index].insert(ParameterInfo::MATCHED);
     }
 
     fn match_positional(
@@ -5474,12 +5492,12 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         argument_index: usize,
         argument: Argument<'a>,
         argument_type: Option<Type<'db>>,
-        variable_argument_length: bool,
+        variable_length: bool,
     ) -> Result<(), ()> {
         if matches!(argument, Argument::Synthetic) {
             self.num_synthetic_args += 1;
         }
-        let Some((parameter_index, parameter)) = self
+        let Some((parameter_index, _)) = self
             .parameters
             .get_positional(self.next_positional)
             .map(|param| (self.next_positional, param))
@@ -5492,13 +5510,10 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         self.next_positional += 1;
         self.assign_argument(
             argument_index,
-            argument,
+            ArgumentSource::Positional { variable_length },
             argument_type,
             InvalidArgumentTypeProvenance::Argument,
             parameter_index,
-            parameter,
-            !parameter.is_variadic(),
-            variable_argument_length,
         );
         Ok(())
     }
@@ -5506,12 +5521,12 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
     fn match_keyword(
         &mut self,
         argument_index: usize,
-        argument: Argument<'a>,
         argument_type: Option<Type<'db>>,
         name: &str,
+        required: bool,
         provenance: InvalidArgumentTypeProvenance<'db>,
     ) -> Result<(), ()> {
-        let Some((parameter_index, parameter)) = self
+        let Some((parameter_index, _)) = self
             .parameters
             .keyword_by_name(name)
             .or_else(|| self.parameters.keyword_variadic())
@@ -5535,13 +5550,10 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         };
         self.assign_argument(
             argument_index,
-            argument,
+            ArgumentSource::Keyword { required },
             argument_type,
             provenance,
             parameter_index,
-            parameter,
-            false,
-            false,
         );
         Ok(())
     }
@@ -5696,77 +5708,103 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         Ok(())
     }
 
-    fn match_keyword_variadic(
+    fn match_keyword_unpackings(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        first_unpacking: usize,
+    ) {
+        // In `f(**a, **b)`, a required key in either argument rules out an extra item
+        // of the same name in the other. Match all declared keys before considering extras.
+        let mut extras = SmallVec::<[_; 1]>::new();
+        for (index, argument) in self.arguments.iter().enumerate().skip(first_unpacking) {
+            let CallArgument::Keywords(keywords) = argument else {
+                continue;
+            };
+            if let Some(unpacked) = keywords.unpack(db, env) {
+                self.match_declared_keywords(db, index, keywords, &unpacked);
+                if !matches!(unpacked.openness, TypedDictOpenness::Closed) {
+                    extras.push((index, keywords, Some(unpacked.openness)));
+                }
+            } else {
+                extras.push((index, keywords, None));
+            }
+        }
+        for (index, keywords, openness) in extras {
+            if let Some(openness) = openness {
+                self.match_typed_dict_openness(index, openness, keywords.excluded_names());
+            } else {
+                self.match_mapping(db, env, index, keywords);
+            }
+        }
+    }
+
+    fn match_declared_keywords(
+        &mut self,
+        db: &'db dyn Db,
+        argument_index: usize,
+        keywords: &KeywordArgument<'db>,
+        unpacked: &UnpackedKeywords<'db>,
+    ) {
+        let mut matched = true;
+
+        // An unknown key must not prevent later keys from matching their parameters.
+        for (name, unpacked_key) in &unpacked.keys {
+            // A caller can override each stored keyword separately, even when several
+            // keys in a dictionary literal bind to the same **kwargs parameter.
+            let provenance = if self.is_partial_application
+                && matches!(keywords, KeywordArgument::Known { .. })
+            {
+                InvalidArgumentTypeProvenance::UnpackedKeyword(StringLiteralType::new(
+                    db,
+                    name.as_str(),
+                ))
+            } else {
+                InvalidArgumentTypeProvenance::Argument
+            };
+            matched &= self
+                .match_keyword(
+                    argument_index,
+                    Some(unpacked_key.value_ty),
+                    name.as_str(),
+                    unpacked_key.is_required,
+                    provenance,
+                )
+                .is_ok();
+        }
+        if keywords.is_complete() {
+            self.argument_matches[argument_index].matched = matched;
+        }
+    }
+
+    fn match_mapping(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         argument_index: usize,
         keywords: &KeywordArgument<'db>,
     ) {
-        if let Some(unpacked) = keywords.unpack(db, env) {
-            let openness = unpacked.openness;
-            let mut matched = true;
-
-            // An unknown key must not prevent later keys from matching their parameters.
-            for (name, unpacked_key) in unpacked.keys {
-                // A caller can override each stored keyword separately, even when several
-                // keys in a dictionary literal bind to the same **kwargs parameter.
-                let provenance = if self.is_partial_application
-                    && matches!(keywords, KeywordArgument::Known { .. })
-                {
-                    InvalidArgumentTypeProvenance::UnpackedKeyword(StringLiteralType::new(
-                        db,
-                        name.as_str(),
-                    ))
-                } else {
-                    InvalidArgumentTypeProvenance::Argument
-                };
-                matched &= self
-                    .match_keyword(
-                        argument_index,
-                        Argument::Keywords,
-                        Some(unpacked_key.value_ty),
-                        name.as_str(),
-                        provenance,
-                    )
-                    .is_ok();
-            }
-            if keywords.is_complete() {
-                self.argument_matches[argument_index].matched = matched;
-            }
-            self.match_typed_dict_openness(argument_index, openness, keywords.excluded_names());
-        } else {
-            for (parameter_index, parameter) in self.parameters.iter().enumerate() {
-                if self.parameter_info[parameter_index].contains(ParameterInfo::MATCHED)
-                    && !parameter.is_keyword_variadic()
+        for (parameter_index, parameter) in self.parameters.iter().enumerate() {
+            let name = parameter.keyword_name();
+            if let Some(name) = name {
+                if self.parameter_info[parameter_index]
+                    .contains(ParameterInfo::EXCLUDES_EXTRA_ITEMS)
+                    || keywords.excluded_names().contains(name)
                 {
                     continue;
                 }
-
-                if matches!(
-                    parameter.kind(),
-                    ParameterKind::PositionalOnly { .. } | ParameterKind::Variadic { .. }
-                ) {
-                    continue;
-                }
-
-                let name = parameter.keyword_name();
-                if name.is_some_and(|name| keywords.excluded_names().contains(name)) {
-                    continue;
-                }
-                let value_type = keywords.value_type(db, env, name.map(Name::as_str));
-
-                self.assign_argument(
-                    argument_index,
-                    Argument::Keywords,
-                    Some(value_type),
-                    InvalidArgumentTypeProvenance::Argument,
-                    parameter_index,
-                    parameter,
-                    false,
-                    true,
-                );
+            } else if !parameter.is_keyword_variadic() {
+                continue;
             }
+
+            let value_type = keywords.value_type(db, env, name.map(Name::as_str));
+            self.assign_argument(
+                argument_index,
+                ArgumentSource::ArbitraryKeyword,
+                Some(value_type),
+                InvalidArgumentTypeProvenance::Argument,
+                parameter_index,
+            );
         }
     }
 
@@ -5788,29 +5826,35 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         };
 
         if has_explicit_extra_items {
+            // Even an optional key excludes extra items of the same name from this unpacking.
+            let matched_argument = &mut self.argument_matches[argument_index];
+            let mut declared: SmallVec<[bool; 16]> = smallvec![false; self.parameters.len()];
+            for matched in matched_argument.iter() {
+                declared[matched.index] = true;
+            }
             for (parameter_index, parameter) in self.parameters.iter().enumerate() {
                 let Some(name) = parameter.keyword_name() else {
                     continue;
                 };
-                if self.parameter_info[parameter_index].contains(ParameterInfo::MATCHED)
+                if declared[parameter_index]
+                    || self.parameter_info[parameter_index]
+                        .contains(ParameterInfo::EXCLUDES_EXTRA_ITEMS)
                     || excluded.contains(name)
                 {
                     continue;
                 }
-                let matched_argument = &mut self.argument_matches[argument_index];
-                matched_argument.parameters.push(MatchedParameter {
-                    index: parameter_index,
-                    argument_type: Some(extra_items_ty),
-                    expected_type: None,
-                    provenance: InvalidArgumentTypeProvenance::Argument,
-                });
+                matched_argument.push_parameter(
+                    parameter_index,
+                    Some(extra_items_ty),
+                    InvalidArgumentTypeProvenance::Argument,
+                );
             }
         }
 
-        if let Some((parameter_index, parameter)) = self.parameters.keyword_variadic() {
+        if let Some((parameter_index, _)) = self.parameters.keyword_variadic() {
             self.assign_argument(
                 argument_index,
-                Argument::Keywords,
+                ArgumentSource::ArbitraryKeyword,
                 Some(extra_items_ty),
                 if openness.is_implicitly_open() {
                     InvalidArgumentTypeProvenance::OpenTypedDictExtraItems
@@ -5818,9 +5862,6 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
                     InvalidArgumentTypeProvenance::Argument
                 },
                 parameter_index,
-                parameter,
-                false,
-                true,
             );
         } else if has_explicit_extra_items {
             self.errors
@@ -5998,6 +6039,8 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
 
         let mut missing = vec![];
         for (index, info) in self.parameter_info.iter().enumerate() {
+            // Accept an optional key here. We don't always know when the caller has
+            // established its presence, e.g. with `if "x" in kwargs`.
             if info.intersects(ParameterInfo::MATCHED | ParameterInfo::SUPPRESS_MISSING_ERROR) {
                 continue;
             }
@@ -8966,6 +9009,20 @@ pub struct MatchedParameter<'db> {
 }
 
 impl<'db> MatchedArgument<'db> {
+    fn push_parameter(
+        &mut self,
+        index: usize,
+        argument_type: Option<Type<'db>>,
+        provenance: InvalidArgumentTypeProvenance<'db>,
+    ) {
+        self.parameters.push(MatchedParameter {
+            index,
+            argument_type,
+            expected_type: None,
+            provenance,
+        });
+    }
+
     /// Returns an iterator over the matched parameters.
     fn iter(&self) -> impl Iterator<Item = MatchedParameter<'db>> + '_ {
         self.parameters.iter().copied()
@@ -10194,7 +10251,7 @@ impl<'db> Binding<'db> {
             &mut self.errors,
             self.is_partial_application,
         );
-        let mut keywords_arguments = vec![];
+        let mut first_unpacking = None;
         for (argument_index, argument) in arguments.iter().enumerate() {
             match argument {
                 CallArgument::Positional(_) | CallArgument::Synthetic(_) => {
@@ -10203,22 +10260,22 @@ impl<'db> Binding<'db> {
                 CallArgument::Keyword { name, .. } => {
                     let _ = matcher.match_keyword(
                         argument_index,
-                        argument.kind(),
                         None,
                         name,
+                        true,
                         InvalidArgumentTypeProvenance::Argument,
                     );
                 }
                 CallArgument::Variadic(variadic) => {
                     let _ = matcher.match_variadic(db, env, argument_index, variadic);
                 }
-                CallArgument::Keywords(keywords) => {
-                    keywords_arguments.push((argument_index, keywords));
+                CallArgument::Keywords(_) => {
+                    first_unpacking.get_or_insert(argument_index);
                 }
             }
         }
-        for (keywords_index, keywords_type) in keywords_arguments {
-            matcher.match_keyword_variadic(db, env, keywords_index, keywords_type);
+        if let Some(first_unpacking) = first_unpacking {
+            matcher.match_keyword_unpackings(db, env, first_unpacking);
         }
         self.parameter_tys = vec![None; parameters.len()].into_boxed_slice();
         self.variadic_argument_matched_to_variadic_parameter =
