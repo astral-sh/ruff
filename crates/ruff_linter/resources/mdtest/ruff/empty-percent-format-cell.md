@@ -108,6 +108,22 @@ help: Remove empty cell
 
 <!-- fmt:on -->
 
+## Unicode whitespace
+
+Both delimiters have a non-breaking space (U+00A0) after `%%`. Only the second has a title.
+
+<!-- fmt:off -->
+
+```py
+# error: [empty-percent-format-cell]
+# %% 
+
+# %% Plot
+print(1)
+```
+
+<!-- fmt:on -->
+
 ## Spellings that aren't delimiters everywhere
 
 PyCharm and Spyder don't treat `#   %%` as a delimiter, so removing the empty `# %%` above it would

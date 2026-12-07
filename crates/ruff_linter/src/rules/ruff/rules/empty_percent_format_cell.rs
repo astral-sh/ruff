@@ -1,7 +1,7 @@
 use itertools::Itertools;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_index::Indexer;
-use ruff_python_trivia::{PragmaComment, PythonWhitespace, is_python_whitespace};
+use ruff_python_trivia::PragmaComment;
 use ruff_source_file::UniversalNewlines;
 use ruff_text_size::{TextLen, TextRange, TextSize};
 
@@ -139,12 +139,12 @@ struct CellDelimiter {
 
 impl CellDelimiter {
     fn parse(source: &str, indexer: &Indexer, range: TextRange) -> Option<Self> {
-        let text = source[range].trim_whitespace_end();
+        let text = source[range].trim_end();
         let after_marker = text
             .strip_prefix("# %%")
             .or_else(|| text.strip_prefix("#%%"))?;
         // Editors disagree on `%%` followed by text, like Jupytext's `# %%time` for cell magics.
-        if after_marker.starts_with(|char: char| !is_python_whitespace(char)) {
+        if after_marker.starts_with(|c: char| !c.is_whitespace()) {
             return None;
         }
 
@@ -167,7 +167,7 @@ impl CellDelimiter {
             return None;
         }
 
-        let title = after_marker.trim_whitespace_start();
+        let title = after_marker.trim_start();
         // A suppression comment isn't a title, but other pragmas can start words, like `nosec` in
         // `# nosecone geometry`.
         let has_suppression = matches!(
