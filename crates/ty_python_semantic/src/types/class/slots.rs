@@ -221,7 +221,7 @@ impl InstanceLayout {
 #[salsa::tracked]
 impl<'db> StaticClassLiteral<'db> {
     /// Returns whether this class body explicitly defines `__slots__`.
-    #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
+    #[salsa::tracked(returns(copy), no_eq, heap_size=ruff_memory_usage::heap_size)]
     pub(crate) fn has_explicit_slots(self, db: &'db dyn Db) -> bool {
         self.has_own_class_binding(db, "__slots__")
     }
