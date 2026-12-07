@@ -1,9 +1,10 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_index::Indexer;
+use ruff_text_size::{TextLen, TextRange};
 
 use crate::checkers::ast::LintContext;
 use crate::codes::Category;
-use crate::rules::ruff::helpers::{CellDelimiterParts, parse_cell_delimiter};
+use crate::rules::ruff::rules::empty_percent_format_cell::is_cell_delimiter_position;
 use crate::{AlwaysFixableViolation, Applicability, Edit, Fix};
 
 /// ## What it does
@@ -11,49 +12,30 @@ use crate::{AlwaysFixableViolation, Applicability, Edit, Fix};
 /// the `%%`, or between the `%%` and the cell's title.
 ///
 /// ## Why is this bad?
-/// Editors like VS Code, PyCharm, and Spyder, as well as tools like Jupytext, treat `# %%` comments
-/// in Python files as notebook cell delimiters (the "percent format"), but they disagree on the
-/// whitespace they accept. VS Code accepts any whitespace between the `#` and the `%%`, while
-/// PyCharm and Spyder only recognize `# %%` and `#%%`, so a comment like `#   %% Plot` starts a
-/// new cell in VS Code but is a regular comment in PyCharm and Spyder. Writing every delimiter as
-/// `# %%`, followed by a single space before a title, makes them work in every editor and easy to
-/// search for.
+/// Editors disagree on the whitespace they accept in cell delimiters: VS Code treats `#   %% Plot`
+/// as a cell delimiter, but PyCharm and Spyder only recognize `# %%` and `#%%`. Writing every
+/// delimiter as `# %%`, with a single space before a title, works in every editor.
 ///
-/// A missing space in `#%%` on its own isn't flagged, since the formatter and
-/// [`no-space-after-block-comment`][E265] (`E265`) already add it.
-///
-/// Like [`empty-percent-format-cell`][RUF-empty], this rule only checks comments at the start of
-/// a line in which `%%` is followed by whitespace or the end of the line. It ignores Jupytext's
-/// `# %%time` for a commented-out cell magic.
+/// `#%%` on its own isn't flagged, since the formatter and `E265` already add the space.
 ///
 /// ## Known problems
-/// The rule can't tell whether a `# %%` comment is meant as a cell delimiter. Other languages use
-/// `%%` in comments too, like the comment markers in a Mermaid diagram embedded in a comment block,
-/// and the rule treats those lines as delimiters as well. This is why the rule is `pedantic`.
+/// Like `empty-percent-format-cell`, the rule can't tell whether a `# %%` comment is meant as a
+/// cell delimiter, like a Mermaid `%%` comment inside a comment block.
 ///
 /// ## Fix safety
 /// The fix is unsafe if it changes the whitespace between the `#` and the `%%`, other than adding
-/// the missing space in `#%%`. PyCharm and Spyder don't treat such comments as cell delimiters, so
-/// the fix adds a cell boundary in these editors. The fix is also unsafe if it removes a character after the `%%` that Python's
-/// `str.splitlines` treats as a line break, like a form feed, since Jupytext reads the title after
-/// it as a line of code.
+/// the space to `#%%`, since it adds a cell boundary in PyCharm and Spyder. It's also unsafe if it
+/// removes a character after the `%%` that Python's `str.splitlines` treats as a line break, like a
+/// form feed, since Jupytext reads the title after it as code.
 ///
 /// ## Example
 /// ```python
-/// # %%   Load
-/// data = load()
-///
-///
-/// #   %% Plot
+/// #   %%   Plot
 /// plot(data)
 /// ```
 ///
 /// Use instead:
 /// ```python
-/// # %% Load
-/// data = load()
-///
-///
 /// # %% Plot
 /// plot(data)
 /// ```
@@ -61,9 +43,6 @@ use crate::{AlwaysFixableViolation, Applicability, Edit, Fix};
 /// ## References
 /// - [VS Code: Jupyter code cells](https://code.visualstudio.com/docs/python/jupyter-support-py#_jupyter-code-cells)
 /// - [Jupytext: The percent format](https://jupytext.org/formats/scripts/#the-percent-format)
-///
-/// [E265]: https://docs.astral.sh/ruff/rules/no-space-after-block-comment/
-/// [RUF-empty]: https://docs.astral.sh/ruff/rules/empty-percent-format-cell/
 #[derive(ViolationMetadata)]
 #[violation_metadata(preview_since = "NEXT_RUFF_VERSION", category = Category::Pedantic)]
 pub(crate) struct MisformattedPercentFormatDelimiter;
@@ -86,18 +65,24 @@ pub(crate) fn misformatted_percent_format_delimiter(
     indexer: &Indexer,
 ) {
     for range in indexer.comment_ranges() {
-        let Some(CellDelimiterParts {
-            range,
-            space_before_marker,
-            after_marker,
-        }) = parse_cell_delimiter(source, indexer, range)
-        else {
+        let text = source[range].trim_end();
+        let Some(after_hash) = text.strip_prefix('#') else {
+            continue;
+        };
+        let marker = after_hash.trim_start();
+        let Some(after_marker) = marker.strip_prefix("%%") else {
             continue;
         };
         let title = after_marker.trim_start();
         let space_before_title = &after_marker[..after_marker.len() - title.len()];
-        let changes_space_before_marker = !matches!(space_before_marker, "" | " ");
-        if !changes_space_before_marker && (title.is_empty() || space_before_title == " ") {
+        let changes_space_before_marker =
+            !matches!(&after_hash[..after_hash.len() - marker.len()], "" | " ");
+        // Skip `%%` followed by text, like Jupytext's `# %%time` for a cell magic, delimiters that
+        // are already formatted, and comments that can't be delimiters.
+        if (space_before_title.is_empty() && !title.is_empty())
+            || (!changes_space_before_marker && (title.is_empty() || space_before_title == " "))
+            || !is_cell_delimiter_position(source, indexer, range.start())
+        {
             continue;
         }
 
@@ -113,10 +98,11 @@ pub(crate) fn misformatted_percent_format_delimiter(
         } else {
             Applicability::Safe
         };
+        let delimiter = TextRange::at(range.start(), text.text_len());
         context
-            .report_diagnostic(MisformattedPercentFormatDelimiter, range)
+            .report_diagnostic(MisformattedPercentFormatDelimiter, delimiter)
             .set_fix(Fix::applicable_edit(
-                Edit::range_replacement(formatted, range),
+                Edit::range_replacement(formatted, delimiter),
                 applicability,
             ));
     }

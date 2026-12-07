@@ -1,8 +1,6 @@
 use ruff_python_ast::helpers::{Truthiness, map_callable, map_subscript};
 use ruff_python_ast::{self as ast, Expr, ExprCall};
-use ruff_python_index::Indexer;
 use ruff_python_semantic::{BindingKind, Modules, SemanticModel, analyze};
-use ruff_text_size::{TextLen, TextRange, TextSize};
 
 /// Return `true` if the given [`Expr`] is a special class attribute, like `__slots__`.
 ///
@@ -272,57 +270,4 @@ pub(super) fn is_ctypes_structure_fields(
     );
 
     is_ctypes_structure && is_fields
-}
-
-/// A comment that can be a percent-format cell delimiter, like `# %% Title`.
-pub(super) struct CellDelimiterParts<'a> {
-    /// The comment's range, without trailing whitespace.
-    pub(super) range: TextRange,
-    /// The whitespace between the `#` and the `%%`.
-    pub(super) space_before_marker: &'a str,
-    /// The text after the `%%`, which is empty or starts with whitespace.
-    pub(super) after_marker: &'a str,
-}
-
-/// Splits a comment that starts a line, like `#   %% Title`, around its `%%` marker.
-///
-/// Returns `None` for comments after code, after a line continuation, or inside an f-string or
-/// t-string, and for a `%%` followed by text, like Jupytext's `# %%time` for a commented-out cell
-/// magic.
-pub(super) fn parse_cell_delimiter<'a>(
-    source: &'a str,
-    indexer: &Indexer,
-    range: TextRange,
-) -> Option<CellDelimiterParts<'a>> {
-    let text = source[range].trim_end();
-    let after_hash = text.strip_prefix('#')?;
-    let marker = after_hash.trim_start();
-    let after_marker = marker.strip_prefix("%%")?;
-    if after_marker.starts_with(|c: char| !c.is_whitespace()) {
-        return None;
-    }
-
-    let start = range.start();
-    // Jupytext doesn't strip a byte order mark before the first line.
-    if start > TextSize::default() && !source[TextRange::up_to(start)].ends_with(['\n', '\r']) {
-        return None;
-    }
-    // A comment after a line continuation belongs to the continued line.
-    if indexer.preceded_by_continuations(start, source).is_some() {
-        return None;
-    }
-    // Jupytext doesn't split cells inside f-strings.
-    if indexer
-        .interpolated_string_ranges()
-        .innermost(start)
-        .is_some()
-    {
-        return None;
-    }
-
-    Some(CellDelimiterParts {
-        range: TextRange::at(start, text.text_len()),
-        space_before_marker: &after_hash[..after_hash.len() - marker.len()],
-        after_marker,
-    })
 }

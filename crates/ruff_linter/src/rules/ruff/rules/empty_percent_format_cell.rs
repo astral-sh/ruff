@@ -3,12 +3,11 @@ use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_index::Indexer;
 use ruff_python_trivia::PragmaComment;
 use ruff_source_file::UniversalNewlines;
-use ruff_text_size::{TextRange, TextSize};
+use ruff_text_size::{TextLen, TextRange, TextSize};
 
 use crate::checkers::ast::LintContext;
 use crate::codes::Category;
 use crate::rules::pyupgrade::rules::declared_encoding;
-use crate::rules::ruff::helpers::{CellDelimiterParts, parse_cell_delimiter};
 use crate::{AlwaysFixableViolation, Applicability, Edit, Fix};
 
 /// ## What it does
@@ -140,13 +139,17 @@ struct CellDelimiter {
 
 impl CellDelimiter {
     fn parse(source: &str, indexer: &Indexer, range: TextRange) -> Option<Self> {
-        let CellDelimiterParts {
-            range,
-            space_before_marker,
-            after_marker,
-        } = parse_cell_delimiter(source, indexer, range)?;
-        // PyCharm and Spyder only accept `# %%` and `#%%`.
-        if !matches!(space_before_marker, "" | " ") {
+        let text = source[range].trim_end();
+        let after_marker = text
+            .strip_prefix("# %%")
+            .or_else(|| text.strip_prefix("#%%"))?;
+        // Editors disagree on `%%` followed by text, like Jupytext's `# %%time` for cell magics.
+        if after_marker.starts_with(|c: char| !c.is_whitespace()) {
+            return None;
+        }
+
+        let start = range.start();
+        if !is_cell_delimiter_position(source, indexer, start) {
             return None;
         }
 
@@ -158,9 +161,20 @@ impl CellDelimiter {
             Some(PragmaComment::Noqa | PragmaComment::Ruff | PragmaComment::Flake8)
         );
         Some(Self {
-            range,
+            range: TextRange::at(start, text.text_len()),
             has_title: !title.is_empty() && !has_suppression,
             has_suppression,
         })
     }
+}
+
+/// Returns `true` if a comment at `start` can be a cell delimiter.
+pub(super) fn is_cell_delimiter_position(source: &str, indexer: &Indexer, start: TextSize) -> bool {
+    // Only comments at the start of a line are delimiters. Jupytext doesn't strip a byte order
+    // mark before the first line.
+    (start == TextSize::default() || source[TextRange::up_to(start)].ends_with(['\n', '\r']))
+        // A comment after a line continuation belongs to the continued line.
+        && indexer.preceded_by_continuations(start, source).is_none()
+        // Jupytext doesn't split cells inside f-strings.
+        && indexer.interpolated_string_ranges().innermost(start).is_none()
 }
