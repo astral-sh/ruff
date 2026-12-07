@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
+use ruff_db::{PythonFile, files::File};
 
 use ruff_index::{FrozenIndexVec, IndexSlice};
 use ruff_python_ast::name::Name;
@@ -289,6 +290,12 @@ pub enum EnclosingSnapshotResult<'map, 'db> {
 /// The place tables and use-def maps for all scopes in a file.
 #[derive(Debug, get_size2::GetSize, salsa::SalsaValue)]
 pub struct SemanticIndex<'db> {
+    // Inference needs these keys together. Resolve them once per index.
+    pub program_file: ProgramFile<'db>,
+    pub program: Program<'db>,
+    pub python_file: PythonFile<'db>,
+    pub file: File,
+
     /// List of all place tables in this file, indexed by scope.
     place_tables: FrozenIndexVec<FileScopeId, Arc<PlaceTable>>,
 
