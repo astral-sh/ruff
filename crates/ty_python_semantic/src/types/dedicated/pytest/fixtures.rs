@@ -1312,6 +1312,10 @@ pub(super) fn fixture_declaration<'db>(
     let DefinitionKind::Function(function_ref) = definition.kind(db) else {
         return None;
     };
+    // Use the indexed flag to avoid reparsing the file if its AST was cleared after checking.
+    if !function_ref.has_decorators() {
+        return None;
+    }
     let module = parsed_module(db, definition.python_file(db)).load(db);
     let function = function_ref.node(&module);
     let first_decorator = &function.decorator_list.first()?.expression;
@@ -1397,18 +1401,7 @@ fn exposures_contributed_by_definition<'db>(
             .collect();
     }
 
-    let kind = definition.kind(db);
-    if !matches!(
-        &kind,
-        DefinitionKind::Function(_) | DefinitionKind::ImportFrom(_) | DefinitionKind::StarImport(_)
-    ) {
-        return Vec::new();
-    }
-    if !may_exist_at_runtime(db, definition) {
-        return Vec::new();
-    }
-
-    match kind {
+    let exposures = match definition.kind(db) {
         DefinitionKind::Function(_) => {
             let Some(declaration) = fixture_declaration(db, definition) else {
                 return Vec::new();
@@ -1439,8 +1432,15 @@ fn exposures_contributed_by_definition<'db>(
                 symbol_name,
             )
         }
-        _ => Vec::new(),
+        _ => return Vec::new(),
+    };
+
+    // Checking runtime availability can trigger type inference. Only pay that cost for
+    // definitions that expose a fixture.
+    if !exposures.is_empty() && !may_exist_at_runtime(db, definition) {
+        return Vec::new();
     }
+    exposures
 }
 
 /// Returns fixture exposures for a stub class member from its runtime source class.
