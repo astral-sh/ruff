@@ -1,3 +1,5 @@
+use std::hash::BuildHasher;
+
 use super::StaticClassLiteral;
 use crate::Db;
 use ruff_python_ast::name::Name;
@@ -46,19 +48,24 @@ impl NameFilter {
         }
     }
 
-    fn bit(name: &str) -> (usize, u64) {
-        use std::hash::BuildHasher;
-        let hash = (rustc_hash::FxBuildHasher.hash_one(name) & 511) as u16;
-        (usize::from(hash / 64), 1u64 << (hash % 64))
+    fn word_and_mask(name: &str) -> (usize, u64) {
+        let [low, high, ..] = rustc_hash::FxBuildHasher.hash_one(name).to_le_bytes();
+        let hash = u16::from_le_bytes([low, high]);
+        // The top three bits select a word. Two groups of six low bits select
+        // positions within it so each lookup only needs to read one word.
+        (
+            usize::from(hash >> 13),
+            (1u64 << (hash % 64)) | (1u64 << ((hash >> 6) % 64)),
+        )
     }
 
     fn add(&mut self, name: &str) {
-        let (word, bit) = Self::bit(name);
-        self.0[word] |= bit;
+        let (word, mask) = Self::word_and_mask(name);
+        self.0[word] |= mask;
     }
 
     pub(super) fn may_contain(&self, name: &str) -> bool {
-        let (word, bit) = Self::bit(name);
-        self.0[word] & bit != 0
+        let (word, mask) = Self::word_and_mask(name);
+        self.0[word] & mask == mask
     }
 }
