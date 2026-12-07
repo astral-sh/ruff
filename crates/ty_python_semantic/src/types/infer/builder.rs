@@ -1792,7 +1792,20 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             && let Some(inherited) =
                 inherited_class_body_declaration(db, binding.scope(db), symbol)
         {
-            place_and_quals = inherited.member;
+            // `Self` in the inherited annotation refers to the class providing the new value:
+            //
+            // class Base:
+            //     manager: ClassVar[Manager[Self]]
+            //
+            // class Child(Base):
+            //     manager = Manager["Child"]()
+            place_and_quals = match nearest_enclosing_class(db, self.index, binding.scope(db)) {
+                Some(class) => inherited.member.map_type(|ty| {
+                    let instance = Type::instance(db, env, class.identity_specialization(db));
+                    ty.bind_self_typevars(db, env, instance)
+                }),
+                None => inherited.member,
+            };
         }
 
         // Fall back to implicit module globals for (possibly) unbound names

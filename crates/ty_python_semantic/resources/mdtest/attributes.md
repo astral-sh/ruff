@@ -3516,6 +3516,52 @@ class Independent(Inferred):
 reveal_type(Independent.value)  # revealed: str
 ```
 
+### Inherited declarations containing `Self`
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+When a subclass provides a value for an attribute whose inherited annotation contains `Self`, `Self`
+refers to the subclass.
+
+```py
+from typing import ClassVar, Self
+
+class Box[T]:
+    item: T
+
+class Base:
+    box: ClassVar[Box[Self]]
+
+class ChildBox(Box["Child"]): ...
+
+class Child(Base):
+    box = ChildBox()  # ok
+
+reveal_type(Child.box)  # revealed: Box[Child]
+
+class Wrong(Base):
+    box = Box[Base]()  # error: [invalid-assignment] "Object of type `Box[Base]` is not assignable to `Box[Wrong]`"
+```
+
+This also applies when an intermediate class already provides a value.
+
+```py
+class Grandchild(Child):
+    box = Box["Grandchild"]()  # ok
+
+reveal_type(Grandchild.box)  # revealed: Box[Grandchild]
+```
+
+In a generic subclass, `Self` refers to the subclass specialized with its own type parameters.
+
+```py
+class GenericChild[T](Base):
+    box = Box["GenericChild[T]"]()  # ok
+```
+
 ### Inherited declarations after a dynamic base
 
 An unannotated subclass default retains the annotation from a concrete base, even when an earlier
