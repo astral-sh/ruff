@@ -26,14 +26,14 @@ import SecondarySideBar from "./SecondarySideBar";
 import SettingsEditor from "./SettingsEditor";
 import SourceEditor from "./SourceEditor";
 import Diagnostics from "./Diagnostics";
+import type { SettingsFile } from "./api";
 import { editor } from "monaco-editor";
 import IStandaloneCodeEditor = editor.IStandaloneCodeEditor;
 
 type Tab = "Source" | "Settings";
 
-export interface Source {
+export interface Source extends SettingsFile {
   pythonSource: string;
-  settingsSource: string;
 }
 
 interface CheckResult {
@@ -170,16 +170,18 @@ export default function Editor({
     [source.pythonSource],
   );
 
-  const { pythonSource, settingsSource } = useDeferredValue(source);
+  const { pythonSource, settingsSource, settingsFormat } =
+    useDeferredValue(source);
 
   const workspace = useMemo(() => {
     try {
-      const config = JSON.parse(settingsSource);
-      return new Workspace(config, PositionEncoding.Utf16);
+      return settingsFormat === "toml"
+        ? Workspace.fromToml(settingsSource, PositionEncoding.Utf16)
+        : new Workspace(JSON.parse(settingsSource), PositionEncoding.Utf16);
     } catch (error) {
       return error instanceof Error ? error : new Error(String(error));
     }
-  }, [settingsSource]);
+  }, [settingsSource, settingsFormat]);
 
   const checkResult: CheckResult = useMemo(() => {
     if (workspace instanceof Error) {
@@ -283,6 +285,7 @@ export default function Editor({
               <SettingsEditor
                 visible={tab === "Settings"}
                 source={source.settingsSource}
+                format={source.settingsFormat}
                 theme={theme}
                 onChange={onSettingsChanged}
               />
