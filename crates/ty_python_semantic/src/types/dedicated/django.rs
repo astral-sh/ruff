@@ -97,7 +97,7 @@ impl<'db> Field<'db> {
                     !definition_expression_type(db, definition, &choices.value).is_none(db)
                 });
         field.metadata.null = call.arguments.find_keyword("null").is_some_and(|null| {
-            definition_expression_type(db, definition, &null.value) == Type::bool_literal(true)
+            definition_expression_type(db, definition, &null.value).as_bool_literal() == Some(true)
         });
         field.metadata.to_field = call
             .arguments
@@ -340,7 +340,7 @@ pub(in crate::types) fn synthesized_member<'db>(
 
     let field = find_field(name.strip_suffix("_id")?)?;
     let field_ty = field.ty.apply_optional_specialization(db, specialization);
-    foreign_key_id_type(db, env, field_ty, &field.metadata)
+    foreign_key_id_type(db, env, model(), field_ty, &field.metadata)
 }
 
 /// Django exposes `Model.pk` as a writable property. Its getter and setter delegate to the
@@ -429,7 +429,7 @@ fn primary_key_field<'db>(
         {
             return (name == "pk").then(|| {
                 let field_ty = base.specialize_type(db, field.ty);
-                foreign_key_id_type(db, env, field_ty, &field.metadata).unwrap_or(field_ty)
+                foreign_key_id_type(db, env, base, field_ty, &field.metadata).unwrap_or(field_ty)
             });
         }
     }
@@ -468,6 +468,7 @@ fn own_primary_key<'db>(
 fn foreign_key_id_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
+    class: ClassType<'db>,
     field_ty: Type<'db>,
     metadata: &FieldMetadata,
 ) -> Option<Type<'db>> {
@@ -475,16 +476,13 @@ fn foreign_key_id_type<'db>(
         return None;
     }
 
-    // django-types represents a foreign key declared with `null=True` as
-    // `ForeignKey[Author | None]`, so its `related_model` attribute has type
-    // `type[Author | None]`. Remove `None` from the instance type before looking up `pk`
-    // (or `to_field`) on `Author`. If `null=True`, add `None` to the
-    // resulting ID type: for example, an integer primary key becomes `int | None`.
+    // Read the descriptor on an instance to recover the concrete related model.
+    // Look up the target on the non-None part and preserve nullability on the ID.
+    let instance = Type::instance(db, env, class);
     let related_model = field_ty
-        .member(db, env, "related_model")
-        .place
-        .ignore_possibly_undefined()?
-        .to_instance_approximation(db, env)?
+        .try_call_dunder_get(db, env, Some(instance), instance.to_meta_type(db, env))
+        .ok()??
+        .return_type
         .filter_union(db, env, |ty| !ty.is_none(db));
 
     // When `to_field` names another relation, its `<field>_id` attribute holds the stored
