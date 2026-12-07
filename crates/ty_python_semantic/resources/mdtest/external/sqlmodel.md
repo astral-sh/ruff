@@ -31,8 +31,7 @@ User(id=1, name="John Doe", age=30)  # error: [pydantic-discarded-extra-argument
 
 ## Extra arguments
 
-SQLModel discards extra arguments by default, including on table models. A relationship is a valid
-constructor argument, even though SQLModel handles it separately from Pydantic fields.
+SQLModel discards extra arguments by default. ty emits a warning in this case:
 
 ```py
 from sqlmodel import Field, Relationship, SQLModel
@@ -45,8 +44,14 @@ class Player(SQLModel, table=True):
     team_id: int = Field(foreign_key="team.id")
     team: Team | None = Relationship()
 
-Player(id=1, team_id=2, team=Team(id=2))
 Player(id=1, team_id=2, tem=Team(id=2))  # error: [pydantic-discarded-extra-argument]
+```
+
+SQLModel accepts `team` as a relationship argument. ty treats the annotated `team` attribute as a
+field and includes it as a named parameter in the synthesized constructor.
+
+```py
+Player(id=1, team_id=2, team=Team(id=2))
 ```
 
 A subclass can consume extra arguments in its own initializer.
