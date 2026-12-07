@@ -1003,24 +1003,6 @@ fn all_values_compare_equal<'db>(
         == operator.result_from_equality(true)
 }
 
-/// Return whether `ty` is handled by [`builtin_literal_constraint`].
-///
-/// This includes `int`, `bool`, `str`, and `bytes` literals, along with `bool` itself because its
-/// only possible values are `Literal[True]` and `Literal[False]`.
-fn is_builtin_literal_type(db: &dyn Db, ty: Type) -> bool {
-    match ty.resolve_type_alias(db) {
-        Type::LiteralValue(literal) => matches!(
-            literal.kind(),
-            LiteralValueTypeKind::Int(_)
-                | LiteralValueTypeKind::Bool(_)
-                | LiteralValueTypeKind::String(_)
-                | LiteralValueTypeKind::Bytes(_)
-        ),
-        Type::NominalInstance(instance) => instance.has_known_class(db, KnownClass::Bool),
-        _ => false,
-    }
-}
-
 /// Return a constraint for comparison with an `int`, `bool`, `str`, or `bytes` literal.
 ///
 /// For example:
@@ -1072,9 +1054,8 @@ fn builtin_literal_constraint<'db>(
         Type::Union(union) => union
             .elements(db)
             .iter()
-            .copied()
-            .all(|element| is_builtin_literal_type(db, element)),
-        left => is_builtin_literal_type(db, left),
+            .all(|ty| ty.resolve_type_alias(db).is_builtin_literal_or_bool(db)),
+        left => left.is_builtin_literal_or_bool(db),
     }
     .then_some(equal_to_right)
 }
