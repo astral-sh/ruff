@@ -1,4 +1,11 @@
-import { editor, MarkerSeverity, Range, Uri } from "monaco-editor";
+import {
+  type CancellationToken,
+  editor,
+  languages,
+  MarkerSeverity,
+  Range,
+  Uri,
+} from "monaco-editor";
 import type { Span } from "toml_wasm";
 import type { JSONSchema } from "vscode-json-languageservice";
 import type { Request, Result } from "./toml.worker";
@@ -40,9 +47,11 @@ export function configureToml(file: string, schema: JSONSchema) {
   async function request<T extends Request>(
     model: editor.ITextModel,
     query: T,
+    token?: CancellationToken,
   ) {
     const version = model.getVersionId();
     const cancelled = () =>
+      token?.isCancellationRequested ||
       model.isDisposed() ||
       model.getLanguageId() !== "toml" ||
       model.getVersionId() !== version;
@@ -92,4 +101,39 @@ export function configureToml(file: string, schema: JSONSchema) {
 
   editor.onDidCreateModel(onModelCreated);
   editor.getModels().forEach(onModelCreated);
+
+  const selector = {
+    language: "toml",
+    scheme: uri.scheme,
+    pattern: uri.fsPath,
+  };
+
+  languages.registerCompletionItemProvider(selector, {
+    triggerCharacters: ["[", ".", "=", '"', "'", " "],
+    async provideCompletionItems(model, position, _context, token) {
+      const result = await request(
+        model,
+        ["complete", model.getValue(), model.getOffsetAt(position)],
+        token,
+      );
+      if (!result) return;
+
+      const range = toRange(model, result.range);
+      const kind = result.isValue
+        ? languages.CompletionItemKind.Value
+        : languages.CompletionItemKind.Property;
+      return {
+        suggestions: result.items.map(({ deprecated, ...item }) => ({
+          ...item,
+          tags: deprecated
+            ? [languages.CompletionItemTag.Deprecated]
+            : undefined,
+          sortText: deprecated ? `~${item.label}` : item.label,
+          filterText: item.insertText,
+          range,
+          kind,
+        })),
+      };
+    },
+  });
 }

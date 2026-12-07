@@ -1,4 +1,9 @@
-import init, { parse, type TomlNode, type Span } from "toml_wasm";
+import init, {
+  completionContext,
+  parse,
+  type TomlNode,
+  type Span,
+} from "toml_wasm";
 import {
   type ASTNode,
   getLanguageService,
@@ -21,7 +26,7 @@ export async function configure(schema: JSONSchema) {
   await init();
 }
 
-function schemaDocument(text: string, root: ASTNode) {
+function schemaDocument(text: string, root?: ASTNode) {
   // The JSON service treats a root `$schema` key as a schema override.
   // In TOML it's an ordinary setting. Keep using the playground schema.
   const schema =
@@ -30,7 +35,9 @@ function schemaDocument(text: string, root: ASTNode) {
       ? settingsSchema
       : undefined;
   const doc = TextDocument.create("inmemory:///settings.json", "json", 1, text);
-  const ast = service.newJSONDocument(root);
+  const ast = root
+    ? service.newJSONDocument(root)
+    : service.parseJSONDocument(doc);
   return { doc, ast, schema };
 }
 
@@ -202,4 +209,95 @@ export async function validate(text: string) {
     });
   }
   return diagnostics;
+}
+
+function isTable(schema: JSONSchema | boolean, array: boolean): boolean {
+  if (typeof schema === "boolean") return false;
+  if (schema.anyOf) return schema.anyOf.some((s) => isTable(s, array));
+  const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+  if (!array) return types.includes("object");
+  return (
+    types.includes("array") &&
+    schema.items != null &&
+    !Array.isArray(schema.items) &&
+    isTable(schema.items, false)
+  );
+}
+
+/**
+ * Add schema suggestions to the syntactic context from `completionContext`.
+ * For `rules.all =|  'w'`, the schema suggests `"warn"`. Applying the spacing
+ * and quote style from Rust gives `rules.all =  'warn'`.
+ */
+export async function complete(text: string, offset: number) {
+  const context = completionContext(text, offset);
+  if (!context) return null;
+
+  const { path, kind, existing, range, prefix, quote, suffix } = context;
+  // An unfinished key can be absent from the tree. For `rules.all =`,
+  // VS Code needs only `{"rules":{"all":` to suggest values.
+  let jsonPrefix = "";
+  for (const [key, array] of path) {
+    jsonPrefix += "{" + JSON.stringify(key) + ":";
+    if (array) jsonPrefix += "[";
+  }
+  if (kind !== "value") jsonPrefix += "{";
+  const { doc, ast } = schemaDocument(jsonPrefix);
+  const items = [];
+  function suggestion(
+    label: string,
+    insertText: string,
+    documentation?: string | { value: string },
+    deprecated?: boolean,
+  ) {
+    const value =
+      typeof documentation === "string" ? documentation : documentation?.value;
+    return {
+      label,
+      insertText: prefix + insertText + suffix,
+      documentation: value ? { value } : undefined,
+      deprecated,
+    };
+  }
+
+  if (kind === "value") {
+    const result = await service.doComplete(
+      doc,
+      doc.positionAt(jsonPrefix.length),
+      ast,
+    );
+    for (const { label, documentation } of result?.items ?? []) {
+      // JSON null and object snippets don't have a TOML spelling.
+      if (!label.startsWith('"') && label !== "true" && label !== "false") {
+        continue;
+      }
+      // Only replace JSON string delimiters when no escaping is needed.
+      const value =
+        quote && !label.includes(quote) && !label.includes("\\")
+          ? label.replaceAll('"', quote)
+          : label;
+      items.push(suggestion(label, value, documentation));
+    }
+  } else {
+    const node = ast.getNodeFromOffset(jsonPrefix.length, true);
+    const matches = await service.getMatchingSchemas(doc, ast);
+    const properties = matches.find(
+      (m) => m.node === node && m.schema.properties,
+    )?.schema.properties;
+    const configured = new Set(existing);
+    for (const [label, schema] of Object.entries(properties ?? {})) {
+      if (kind !== "arrayTable" && configured.has(label)) continue;
+      if (kind !== "key" && !isTable(schema, kind === "arrayTable")) continue;
+      const property = typeof schema === "object" ? schema : undefined;
+      items.push(
+        suggestion(
+          label,
+          quote + label + quote,
+          property?.description,
+          property?.deprecated,
+        ),
+      );
+    }
+  }
+  return { range, isValue: kind === "value", items };
 }
