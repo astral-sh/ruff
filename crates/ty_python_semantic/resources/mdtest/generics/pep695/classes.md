@@ -383,8 +383,13 @@ def direct_union[U: (int, str)](x: Overlap[int | U]) -> None:
 
 def aliased_union[U: (int, str)](x: Overlap[int | Identity[U]]) -> None:
     reveal_type(x)  # revealed: Overlap[int | Identity[U@aliased_union]]
+```
 
-# error: [invalid-type-arguments]
+We look for type variables in the arguments of nested aliases without expanding the aliases, so a
+type variable passed to an alias that discards it still counts:
+
+```py
+# TODO: error: [invalid-type-arguments]
 def discarded_in_union[U: (int, str)](x: Overlap[str | AlwaysBool[U]]) -> None: ...
 ```
 

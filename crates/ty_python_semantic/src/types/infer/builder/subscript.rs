@@ -30,7 +30,7 @@ use crate::types::typed_dict::{
     TypedDictAssignmentKind, TypedDictExtraItems, TypedDictField, TypedDictKeyAssignment,
 };
 use crate::types::typevar::{BindingContext, TypeVarKind, TypeVarSet};
-use crate::types::visitor::any_over_type_expanding_aliases;
+use crate::types::visitor::any_over_type_including_alias_arguments;
 use crate::types::{
     BoundTypeVarInstance, CallArguments, CallDunderError, CallableBinding, ClassType,
     CycleDetector, DisplaySettings, DynamicType, InternedType, KnownClass, KnownInstanceType,
@@ -1166,13 +1166,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                     .iter()
                                     .all(|constraint| is_one_of_the_constraints(*constraint))
                             } else if !matches!(argument_to_check, Type::TypeVar(_))
-                                && any_over_type_expanding_aliases(
+                                && any_over_type_including_alias_arguments(
                                     db,
                                     env,
                                     argument_to_check,
                                     Type::is_type_var,
                                 )
                             {
+                                // We also find type variables passed to nested aliases, as in
+                                // `int | Identity[U]`. We search alias arguments rather than
+                                // expanding alias values, since expanding them can be exponential
+                                // when aliases are shared.
+                                //
                                 // TODO: `tuple[U, U]` is not a valid specialization of
                                 // `T: (int, tuple[object, ...])` either, but for now we only check
                                 // that an argument containing type variables is assignable to the
