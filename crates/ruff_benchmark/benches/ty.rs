@@ -2058,6 +2058,33 @@ fn benchmark_typed_dict_union_assignability(criterion: &mut Criterion) {
         "ty_micro[recursive_typed_dict_union_assignability]",
         &recursive,
     );
+
+    // Pydantic copies values of its CoreSchema union and compares them to any_schema().
+    // Method redundancy and reflected operator priority both compare schema pairs. The
+    // shared recursive field sorts before the tag that distinguishes the two variants.
+    let mut tagged = String::from(
+        "from typing import Literal, NotRequired, TypedDict\n\n\
+         class AnySchema(TypedDict):\n    type: Literal['any']\n    serialization: NotRequired['Schema']\n",
+    );
+    let mut schema = String::from("Schema = AnySchema");
+    for i in 0..32 {
+        writeln!(
+            tagged,
+            "\nclass Schema{i}(TypedDict):\n    type: Literal['tag{i}']\n    serialization: NotRequired['Schema']"
+        )
+        .unwrap();
+        write!(schema, " | Schema{i}").unwrap();
+    }
+    writeln!(tagged, "\n{schema}\n").unwrap();
+    tagged.push_str(
+        "def any_schema() -> AnySchema:\n    return {'type': 'any'}\n\n\
+         def check(schema: Schema) -> bool:\n    return schema.copy() != any_schema()\n",
+    );
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[recursive_tagged_schema_methods]",
+        &tagged,
+    );
 }
 
 fn benchmark_union_construction(criterion: &mut Criterion) {

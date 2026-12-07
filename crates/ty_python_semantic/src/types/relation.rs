@@ -3431,6 +3431,14 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             (Type::ProtocolInstance(_), _) => self.never(),
 
             (Type::TypedDict(source_td), Type::TypedDict(target_td)) => {
+                // Shared fields can recurse through an entire union before we encounter
+                // the tag that distinguishes two variants. Reject a tag mismatch before
+                // comparing any other fields, unless we need the usual diagnostic context.
+                if !self.is_context_collection_enabled()
+                    && source_td.has_conflicting_tag(db, target_td)
+                {
+                    return Ok(self.never());
+                }
                 self.with_recursion_guard(db, source, target, || {
                     self.check_typeddict_pair(db, source_td, target_td)
                 })
