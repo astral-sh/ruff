@@ -1472,7 +1472,7 @@ fn model_init_behavior(db: &dyn Db, class: StaticClassLiteral<'_>) -> ModelInitB
         match base.known(db) {
             // SQLModel handles relationship fields separately, but they already have named
             // parameters in the synthesized signature and therefore never count as extras.
-            Some(KnownClass::PydanticBaseModel | KnownClass::SqlModel) => {
+            Some(KnownClass::PydanticBaseModel | KnownClass::SqlModelSqlModel) => {
                 return ModelInitBehavior::BaseModelLike;
             }
             Some(KnownClass::PydanticBaseSettings) => return ModelInitBehavior::BaseSettings,
