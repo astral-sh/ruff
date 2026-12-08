@@ -1847,6 +1847,12 @@ fn place_from_bindings_impl<'db>(
     requires_explicit_reexport: RequiresExplicitReExport,
     reachability_cache: Option<&ReachabilityEvaluationCache<'db>>,
 ) -> PlaceWithDefinition<'db> {
+    if bindings_with_constraints.is_unbound() {
+        return PlaceWithDefinition {
+            place: Place::Undefined,
+            first_definition: None,
+        };
+    }
     if !requires_explicit_reexport.is_yes()
         && let Some(binding) = bindings_with_constraints.single_unconstrained_binding()
     {
