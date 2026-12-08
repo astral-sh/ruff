@@ -12,6 +12,7 @@ use ruff_text_size::{Ranged, TextRange};
 use std::cell::{LazyCell, RefCell};
 
 use super::implicit_attributes::{ClassMemberSources, implicit_attribute_names};
+use super::member_names::NameFilter;
 use crate::{
     Db, FxIndexMap, FxIndexSet, TypeQualifiers,
     place::{
@@ -215,10 +216,27 @@ struct OwnClassFields<'db> {
 
 /// Class-wide inputs shared by lookups of different names and specializations.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-struct ClassNamespace<'db> {
+pub(in crate::types) struct ClassNamespace<'db> {
     sources: ClassMemberSources<'db>,
-    generator: Option<CodeGeneratorKind<'db>>,
+    pub(in crate::types) generator: Option<CodeGeneratorKind<'db>>,
     may_have_slot_descriptors: bool,
+}
+
+impl ClassNamespace<'_> {
+    /// Possible sources outside the slot layout. Inherited override discovery
+    /// already includes the resolved slot names in its inventory.
+    pub(in crate::types) fn may_contain_non_slot(&self, name: &str) -> bool {
+        self.sources.names.may_contain(name)
+            || name == "__attrs_attrs__"
+            || FrozenDataclassMethod::from_name(name).is_some()
+            || django::may_synthesize_member(name)
+    }
+
+    pub(super) fn may_have_class_member(&self, name: &str) -> bool {
+        // Leave the linear scan of slot names to `own_class_member` so a
+        // successful lookup only scans the list once.
+        self.may_have_slot_descriptors || self.may_contain_non_slot(name)
+    }
 }
 
 #[salsa::tracked]
@@ -1672,23 +1690,58 @@ impl<'db> StaticClassLiteral<'db> {
         member
     }
 
+    /// Class-body symbols and receiver writes across the MRO, shared by all specializations.
+    /// This excludes synthesized members and slot descriptors, so it cannot rule out a
+    /// general class attribute lookup. Only compute it for lookups that need the ancestors.
+    #[salsa::tracked(
+        returns(ref),
+        cycle_initial=|_, _, _, _| NameFilter::ALL,
+        heap_size=ruff_memory_usage::heap_size
+    )]
+    pub(in crate::types) fn mro_member_names(self, db: &'db dyn Db) -> NameFilter {
+        let Ok(ancestors) = self.try_mro_ancestors(db, None) else {
+            return NameFilter::ALL;
+        };
+        let mut names = self.member_sources(db).names;
+        for base in ancestors {
+            match base {
+                ClassBase::Generic | ClassBase::Protocol => {}
+                ClassBase::Class(class) => {
+                    let Some(literal) = class.static_class_literal(db) else {
+                        return NameFilter::ALL;
+                    };
+                    names.union_with(&literal.member_sources(db).names);
+                }
+                ClassBase::Any
+                | ClassBase::Dynamic(_)
+                | ClassBase::Divergent(_)
+                | ClassBase::TypedDict(_) => return NameFilter::ALL,
+            }
+        }
+        names
+    }
+
     /// Collects the namespace and generated-member sources for a class lookup.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|db, _, _, class: StaticClassLiteral<'db>| ClassNamespace {
-            sources: class.member_sources(db).clone(),
-            generator: None,
-            may_have_slot_descriptors: true,
+        cycle_initial=|db, _, _, class: StaticClassLiteral<'db>| {
+            let mut sources = class.member_sources(db).clone();
+            sources.names = NameFilter::ALL;
+            ClassNamespace { sources, generator: None, may_have_slot_descriptors: true }
         },
         heap_size=ruff_memory_usage::heap_size
     )]
-    fn class_namespace(self, db: &'db dyn Db) -> ClassNamespace<'db> {
+    pub(in crate::types) fn class_namespace(self, db: &'db dyn Db) -> ClassNamespace<'db> {
         let generator = CodeGeneratorKind::from_static_class(db, self);
         // Both explicit and generated slot names can depend on members of this class.
         // Defer resolving them until we check for a descriptor.
         let may_have_slot_descriptors = generator.is_some() || self.has_explicit_slots(db);
+        let mut sources = self.member_sources(db).clone();
+        sources
+            .names
+            .add_generated(db, self, generator.is_some(), &sources.table);
         ClassNamespace {
-            sources: self.member_sources(db).clone(),
+            sources,
             generator,
             may_have_slot_descriptors,
         }
@@ -1748,6 +1801,9 @@ impl<'db> StaticClassLiteral<'db> {
         }
 
         let namespace = self.class_namespace(db);
+        if !namespace.may_have_class_member(name) {
+            return Member::unbound();
+        }
         let code_generator = namespace.generator;
         if name == "__attrs_attrs__"
             && let Some(ty) = attrs::field_metadata_type(db, env, self)

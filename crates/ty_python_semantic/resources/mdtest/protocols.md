@@ -6827,6 +6827,19 @@ static_assert(is_assignable_to(HasValue, HasValueAndRepr))
 static_assert(is_subtype_of(HasValue, HasValueAndRepr))
 ```
 
+A generic protocol can inherit `value` from another protocol and `__repr__` from `object`.
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T")
+
+class LabeledValue(HasValue, Protocol[T]):
+    label: T
+
+static_assert(is_assignable_to(LabeledValue[str], HasValueAndRepr))
+```
+
 An inherited method must still have a compatible signature.
 
 ```py
@@ -6836,6 +6849,7 @@ class HasValueAndPreciseRepr(Protocol):
     def __repr__(self) -> Literal["precise"]: ...
 
 static_assert(not is_assignable_to(HasValue, HasValueAndPreciseRepr))
+static_assert(not is_assignable_to(LabeledValue[str], HasValueAndPreciseRepr))
 ```
 
 Unlike other inherited `object` methods, `__hash__` can be disabled by a subclass. Protocols must
