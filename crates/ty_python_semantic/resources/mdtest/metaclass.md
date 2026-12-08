@@ -1050,6 +1050,50 @@ class OwnAttribute(WeakSet[object]):
     __abstractmethods__ = 1
 ```
 
+## Attributes declared on `type` in a custom typeshed
+
+Instance attributes declared on `type` or one of its bases are available through instances of
+classes created by `type`. This includes attributes assigned through `self` in a method.
+
+```toml
+[environment]
+typeshed = "/typeshed"
+```
+
+`/typeshed/stdlib/builtins.pyi`:
+
+```pyi
+class object: ...
+class tuple: ...
+
+class TypeBase:
+    __slots__ = ("inherited", "written")
+    inherited: object
+
+    def update(self, value: object) -> None:
+        self.written: object = value
+
+class type(TypeBase):
+    __slots__ = ("direct",)
+    direct: object
+```
+
+`/typeshed/stdlib/typing_extensions.pyi`:
+
+```pyi
+def reveal_type(obj, /): ...
+```
+
+```py
+class C: ...
+
+def f(c: C):
+    reveal_type(c.direct)  # revealed: object
+    reveal_type(c.inherited)  # revealed: object
+    reveal_type(c.written)  # revealed: object
+    c.missing  # error: [missing-attribute]
+```
+
 ## Built-in collection metaclasses
 
 Typeshed includes collection ABCs in some built-in classes' bases to describe their interfaces.
