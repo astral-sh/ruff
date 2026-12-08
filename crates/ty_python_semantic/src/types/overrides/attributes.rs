@@ -43,6 +43,38 @@ struct AttributeContract<'db> {
     /// A `ClassVar` also promises reads through the class, where `__get__` receives `None`.
     class_read: Option<Type<'db>>,
     write: Option<Type<'db>>,
+    /// Whether this member establishes read/write type constraints for overrides.
+    ///
+    /// Declared types (including inherited annotations) and descriptors establish such
+    /// constraints. An inferred default does not: its value can still be checked against
+    /// a base's declared read type, but its narrow inferred type does not restrict later
+    /// writes. A descriptor's getter and setter provide the constraints instead of an
+    /// attribute annotation. A read-only descriptor can have this flag set while
+    /// `write` is `None`.
+    ///
+    /// ```python
+    /// class Declared:
+    ///     value: int = 0   # has_type_contract = true
+    ///
+    /// class Same(Declared):
+    ///     value = 1        # true: retains the inherited int annotation
+    ///
+    /// class Number:
+    ///     value = 1        # false: only an inferred default
+    ///
+    /// class Text:
+    ///     value = "text"   # false: only an inferred default
+    ///
+    /// class Compatible(Number, Declared): ...  # 1 is an int; later int writes are fine
+    /// class Incompatible(Text, Declared): ...  # error: "text" is not an int
+    /// ```
+    ///
+    /// In `Compatible`, `Number.value` has an instance read type but no type contract. When
+    /// checking it as an override, compare that read with `Declared.value`; do not treat
+    /// `Literal[1]` as the only permitted write. When a member without a type contract
+    /// is the target, it imposes no declared read/write type on the override. Storage
+    /// (for example, `ClassVar` versus instance storage) is checked independently.
+    has_type_contract: bool,
     is_property: bool,
     method_kind: AttributeMethodKind,
     is_frozen_field: bool,
@@ -56,13 +88,6 @@ enum AttributeMethodKind {
     Other,
 }
 
-/// An unannotated default without an inherited declaration can still provide a call
-/// signature that an overriding method needs to preserve.
-enum MemberContract<'db, A> {
-    Attribute(A),
-    Inferred(Type<'db>),
-}
-
 /// The declaration selected from one owner, before binding descriptor access or `Self`.
 #[derive(Clone, Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 struct UnboundAttribute<'db> {
@@ -70,6 +95,7 @@ struct UnboundAttribute<'db> {
     ty: Type<'db>,
     class_member: PlaceAndQualifiers<'db>,
     instance_member: PlaceAndQualifiers<'db>,
+    has_type_contract: bool,
     is_descriptor: bool,
     is_method: bool,
 }
@@ -140,29 +166,25 @@ fn is_method_type<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
 /// ```
 ///
 /// With `owner = Base` and a `Child` receiver, the read contract remains `int`.
-fn member_contract<'db>(
+fn attribute_contract<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     owner: ClassType<'db>,
     receiver: Type<'db>,
     name: &str,
     kind: AttributeContractKind,
-) -> Option<MemberContract<'db, AttributeContract<'db>>> {
-    match unbound_member_contract(db, env, owner, name, kind)? {
-        MemberContract::Attribute(attribute) => Some(MemberContract::Attribute(bind_attribute(
-            db, env, owner, receiver, name, &attribute,
-        )?)),
-        MemberContract::Inferred(ty) => Some(MemberContract::Inferred(ty)),
-    }
+) -> Option<AttributeContract<'db>> {
+    let attribute = unbound_attribute_contract(db, env, owner, name, kind)?;
+    bind_attribute(db, env, owner, receiver, name, &attribute)
 }
 
-fn unbound_member_contract<'db>(
+fn unbound_attribute_contract<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     owner: ClassType<'db>,
     name: &str,
     kind: AttributeContractKind,
-) -> Option<MemberContract<'db, UnboundAttribute<'db>>> {
+) -> Option<UnboundAttribute<'db>> {
     // `object.__class__` is specialized by member lookup, so its synthetic `Self` is
     // not an override contract. Likewise, not every object is hashable or has a
     // writable instance dictionary, despite the broad declarations in typeshed.
@@ -183,10 +205,20 @@ fn unbound_member_contract<'db>(
     } else {
         owner.own_class_member(db, env, None, name).inner
     };
+    let instance_member = owner.own_instance_member(db, env, name).inner;
+    let inherit_instance_contract = kind != AttributeContractKind::Receiver
+        && class_member.place.is_undefined()
+        && matches!(instance_member.place, Place::Defined(place) if place.origin == TypeOrigin::Inferred);
+    if inherit_instance_contract {
+        // An unannotated `self.x = ...` retains a class-body annotation or descriptor
+        // inherited by this owner.
+        class_member = owner.class_member(db, env, name, MemberLookupPolicy::default());
+    }
     let instance_member = if matches!(
         class_member.ignore_possibly_undefined(),
         Some(Type::SlotDescriptor(_))
-    ) {
+    ) || inherit_instance_contract
+    {
         // A slot provides storage without replacing an inherited annotation:
         //
         // ```python
@@ -204,10 +236,12 @@ fn unbound_member_contract<'db>(
         // ```
         //
         // For `owner = Slotted`, looking only at its own assignments would infer `Unknown`
-        // for `value`. Full instance lookup preserves the inherited `int` annotation.
+        // for `value`. The same applies to other unannotated instance assignments. Full lookup
+        // on the owner preserves annotations inherited by that owner. Looking on the receiver
+        // instead would pick up declarations from unrelated bases and hide real conflicts.
         owner.instance_member(db, env, name)
     } else {
-        owner.own_instance_member(db, env, name).inner
+        instance_member
     };
     let has_receiver_declaration = matches!(
         instance_member.place,
@@ -231,34 +265,43 @@ fn unbound_member_contract<'db>(
         // receiver declaration when this class is compared with its own subclasses.
         class_member = Place::Undefined.into();
     }
+    let qualifiers = class_member.qualifiers | instance_member.qualifiers;
+    let is_class_var = qualifiers.contains(TypeQualifiers::CLASS_VAR);
+    let is_descriptor = has_descriptor_method && !is_class_var;
     let own_place = match (class_member.place, instance_member.place) {
+        // An inherited, unannotated class default does not constrain values stored
+        // on an instance. Keep the inferred assignment when no descriptor governs it.
+        (Place::Defined(class), Place::Defined(instance))
+            if inherit_instance_contract && !class.origin.is_declared() && !is_descriptor =>
+        {
+            instance
+        }
         (Place::Defined(place), _) | (_, Place::Defined(place)) => place,
         (Place::Undefined, Place::Undefined) => return None,
     };
     if matches!(own_place.ty, Type::TypeAlias(_)) {
         return None;
     }
-    let qualifiers = class_member.qualifiers | instance_member.qualifiers;
-    let is_class_var = qualifiers.contains(TypeQualifiers::CLASS_VAR);
-    let is_descriptor = has_descriptor_method && !is_class_var;
-    let ty = if own_place.origin.is_declared() || is_descriptor {
-        own_place.ty
-    } else if is_class_var && !qualifiers.contains(TypeQualifiers::FINAL) {
-        // A bare mutable `ClassVar` promises the public type inferred from its initializer.
+    // A bare mutable `ClassVar` promises the public type inferred from its initializer.
+    let inferred_class_var = is_class_var
+        && !qualifiers.contains(TypeQualifiers::FINAL)
+        && !own_place.origin.is_declared();
+    let ty = if inferred_class_var {
         own_place.public_type(db, env)
     } else {
-        return Some(MemberContract::Inferred(own_place.ty));
+        own_place.ty
     };
     // A decorator can turn a function into a property, in which case its exposed
     // value must be checked instead of the original function's signature.
-    Some(MemberContract::Attribute(UnboundAttribute {
+    Some(UnboundAttribute {
         literal,
         ty,
         class_member,
         instance_member,
+        has_type_contract: own_place.origin.is_declared() || is_descriptor || inferred_class_var,
         is_descriptor,
         is_method: is_method_type(db, own_place.ty),
-    }))
+    })
 }
 
 fn bind_attribute<'db>(
@@ -274,6 +317,7 @@ fn bind_attribute<'db>(
         ty,
         class_member,
         instance_member,
+        has_type_contract,
         is_descriptor,
         is_method,
     } = *attribute;
@@ -352,8 +396,15 @@ fn bind_attribute<'db>(
         .as_union()
         .map_or(std::slice::from_ref(&ty), |union| union.elements(db));
     let is_frozen = literal.is_frozen_dataclass(db) == Some(true);
+    // An unannotated assignment in this class is checked as an assignment.
+    // Inherited values still have readable types.
+    let check_read = has_type_contract
+        || receiver
+            .nominal_class(db, env)
+            .is_some_and(|class| class != owner);
     Some(AttributeContract {
-        instance_read,
+        has_type_contract,
+        instance_read: if check_read { instance_read } else { None },
         class_read,
         // Attributes on `object` are included here because typeshed declares attributes such as
         // `__module__: str` on `object`, which normally implies writable instance attributes. But
@@ -492,6 +543,9 @@ fn attribute_violation<'db>(
     {
         return None;
     }
+    if !target.has_type_contract || !source.has_type_contract && source.instance_read.is_none() {
+        return None;
+    }
     for access in [ReadAccess::Instance, ReadAccess::Class] {
         let (source, target) = match access {
             ReadAccess::Instance => (source.instance_read, target.instance_read),
@@ -507,6 +561,10 @@ fn attribute_violation<'db>(
         if !source.is_assignable_to(db, env, target) {
             return Some(AttributeViolation::Read { source, target });
         }
+    }
+    // An inferred default does not restrict later writes to its narrow inferred type.
+    if !source.has_type_contract {
+        return None;
     }
     if target.method_kind != AttributeMethodKind::Other {
         // ty allows methods to be shadowed with instance attributes. For example, it allows
@@ -755,26 +813,18 @@ pub(super) fn check_override<'db>(
     } else {
         AttributeContractKind::Inherited
     };
-    let Some(MemberContract::Attribute(source)) =
-        member_contract(db, env, class, receiver, name, source_kind)
+    let Some(source) = attribute_contract(db, env, class, receiver, name, source_kind) else {
+        return OverrideCheck::Unavailable;
+    };
+    let Some(target) = attribute_contract(db, env, superclass, receiver, name, inherited_kind)
     else {
         return OverrideCheck::Unavailable;
     };
-    let target = match member_contract(db, env, superclass, receiver, name, inherited_kind) {
-        Some(MemberContract::Attribute(target)) => target,
-        Some(MemberContract::Inferred(target))
-            if source.method_kind == AttributeMethodKind::Method
-                && target.try_upcast_to_callable(db, env).is_some() =>
-        {
-            return OverrideCheck::Callable;
-        }
-        Some(MemberContract::Inferred(_)) | None => return OverrideCheck::Unavailable,
-    };
-    // Final attributes are exempt from attribute compatibility checks, but finality
-    // and signature compatibility are independent: suppressing a finality diagnostic
-    // must not hide an incompatible method signature.
+    // Inferred callable defaults have no declared type contract, and final attributes
+    // are exempt from attribute compatibility checks. An overriding method must still
+    // preserve their call signature.
     if source.method_kind == AttributeMethodKind::Method
-        && target.qualifiers.contains(TypeQualifiers::FINAL)
+        && (!target.has_type_contract || target.qualifiers.contains(TypeQualifiers::FINAL))
         && target
             .instance_read
             .is_some_and(|read| read.try_upcast_to_callable(db, env).is_some())
@@ -799,8 +849,8 @@ pub(super) fn check_override<'db>(
         && parent != superclass
     {
         let parent_receiver = Type::instance(db, env, parent);
-        if let Some(MemberContract::Attribute(parent_source)) =
-            member_contract(db, env, parent, parent_receiver, name, inherited_kind)
+        if let Some(parent_source) =
+            attribute_contract(db, env, parent, parent_receiver, name, inherited_kind)
             && parent
                 .iter_mro(db)
                 .skip(1)
@@ -808,11 +858,8 @@ pub(super) fn check_override<'db>(
                 .chain(parent.iter_explicit_ancestors(db, env).skip(1))
                 .filter(|ancestor| ancestor.class_literal(db) == superclass.class_literal(db))
                 .any(|ancestor| {
-                    member_contract(db, env, ancestor, parent_receiver, name, inherited_kind)
+                    attribute_contract(db, env, ancestor, parent_receiver, name, inherited_kind)
                         .is_some_and(|parent_target| {
-                            let MemberContract::Attribute(parent_target) = parent_target else {
-                                return false;
-                            };
                             attribute_violation(
                                 db,
                                 env,
@@ -961,14 +1008,14 @@ fn already_inherited<'db>(
             else {
                 return false;
             };
-            let Some(MemberContract::Attribute(inherited)) =
-                member_contract(db, env, owner, child_receiver, name, kind)
+            let Some(inherited) = attribute_contract(db, env, owner, child_receiver, name, kind)
             else {
                 return false;
             };
             inherited.instance_read == source.instance_read
                 && inherited.class_read == source.class_read
                 && inherited.write == source.write
+                && inherited.has_type_contract == source.has_type_contract
                 && inherited.is_frozen_field == source.is_frozen_field
                 && inherited.qualifiers == source.qualifiers
         })
@@ -1007,16 +1054,12 @@ fn conflicting_parent_member<'db>(
                 || !owner.own_instance_member(db, &env, &name).is_undefined()
         })?;
     let receiver = Type::instance(db, &env, parent);
-    let Some(MemberContract::Attribute(source)) =
-        member_contract(db, &env, owner, receiver, &name, kind)
-    else {
+    let Some(source) = attribute_contract(db, &env, owner, receiver, &name, kind) else {
         return None;
     };
     ancestors
         .any(|ancestor| {
-            let Some(MemberContract::Attribute(target)) =
-                member_contract(db, &env, ancestor, receiver, &name, kind)
-            else {
+            let Some(target) = attribute_contract(db, &env, ancestor, receiver, &name, kind) else {
                 return false;
             };
             attribute_violation(
@@ -1050,17 +1093,13 @@ fn cached_inherited_attribute<'db>(
     lookup_inherited_attribute(db, &env, ClassType::NonGeneric(owner), &name)
 }
 
-/// Inferred defaults do not impose an inherited attribute contract.
 fn lookup_inherited_attribute<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     owner: ClassType<'db>,
     name: &Name,
 ) -> Option<UnboundAttribute<'db>> {
-    match unbound_member_contract(db, env, owner, name, AttributeContractKind::Inherited)? {
-        MemberContract::Attribute(attribute) => Some(attribute),
-        MemberContract::Inferred(_) => None,
-    }
+    unbound_attribute_contract(db, env, owner, name, AttributeContractKind::Inherited)
 }
 
 /// Check the selected attribute against every inherited declaration of that name.
