@@ -115,59 +115,110 @@ mdtest path: crates/ty_python_semantic/resources/mdtest/generics/legacy/classes.
 100 | 
 101 | def fewer_constraints(x: Wide[SameConstraintsT]) -> None:
 102 |     reveal_type(x)  # revealed: Wide[SameConstraintsT@fewer_constraints]
-103 | from typing_extensions import TypeAliasType
+103 | from typing import Self, final
 104 | 
-105 | X = TypeVar("X")
-106 | Identity = TypeAliasType("Identity", X, type_params=(X,))
-107 | 
-108 | def through_alias(x: Exact[Identity[SameConstraintsT]]) -> None:
-109 |     reveal_type(x)  # revealed: Exact[Identity[SameConstraintsT@through_alias]]
-110 | OverlapT = TypeVar("OverlapT", int, int | str)
-111 | 
-112 | class Overlap(Generic[OverlapT]): ...
+105 | @final
+106 | class Closed:
+107 |     def method(self, x: "ClosedOrStr[Self]") -> None:
+108 |         reveal_type(x)  # revealed: ClosedOrStr[Self@method]
+109 | 
+110 | class Open:
+111 |     # error: [invalid-type-arguments] "Type `Self@method` does not satisfy constraints `Open`, `str` of type variable `OpenOrStrT@OpenOrStr`"
+112 |     def method(self, x: "OpenOrStr[Self]") -> None: ...
 113 | 
-114 | def aliased_union(x: Overlap[int | Identity[SameConstraintsT]]) -> None:
-115 |     reveal_type(x)  # revealed: Overlap[int | Identity[SameConstraintsT@aliased_union]]
+114 | ClosedOrStrT = TypeVar("ClosedOrStrT", Closed, str)
+115 | OpenOrStrT = TypeVar("OpenOrStrT", Open, str)
 116 | 
-117 | class Outer(Generic[SameConstraintsT]):
-118 |     Captured = TypeAliasType("Captured", SameConstraintsT)
-119 | 
-120 |     def method(self, x: Overlap[int | Captured]) -> None:
-121 |         reveal_type(x)  # revealed: Overlap[int | Captured]
-122 | WithDefaultU = TypeVar("WithDefaultU", default=int)
+117 | class ClosedOrStr(Generic[ClosedOrStrT]): ...
+118 | class OpenOrStr(Generic[OpenOrStrT]): ...
+119 | from typing_extensions import TypeAliasType
+120 | 
+121 | X = TypeVar("X")
+122 | Identity = TypeAliasType("Identity", X, type_params=(X,))
 123 | 
-124 | class WithDefault(Generic[T, WithDefaultU]): ...
-125 | 
-126 | reveal_type(WithDefault[str, str]())  # revealed: WithDefault[str, str]
-127 | reveal_type(WithDefault[str]())  # revealed: WithDefault[str, int]
-128 | 
-129 | # error: [invalid-type-arguments] "Too many type arguments to class `WithDefault`: expected between 1 and 2, got 3"
-130 | reveal_type(WithDefault[str, str, str]())  # revealed: WithDefault[Unknown, Unknown]
-131 | from typing_extensions import TypeVar, Generic
+124 | def through_alias(x: Exact[Identity[SameConstraintsT]]) -> None:
+125 |     reveal_type(x)  # revealed: Exact[Identity[SameConstraintsT@through_alias]]
+126 | OverlapT = TypeVar("OverlapT", int, int | str)
+127 | 
+128 | class Overlap(Generic[OverlapT]): ...
+129 | 
+130 | def aliased_union(x: Overlap[int | Identity[SameConstraintsT]]) -> None:
+131 |     reveal_type(x)  # revealed: Overlap[int | Identity[SameConstraintsT@aliased_union]]
 132 | 
-133 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
-134 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
+133 | class Outer(Generic[SameConstraintsT]):
+134 |     Captured = TypeAliasType("Captured", SameConstraintsT)
 135 | 
-136 | # This is fine: WithDefaultT2's default references WithDefaultT1, which comes before it
-137 | class GoodOrder(Generic[WithDefaultT1, WithDefaultT2]): ...
-138 | 
-139 | # error: [invalid-generic-class] "Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`"
-140 | class BadOrder(Generic[WithDefaultT2, WithDefaultT1]): ...
-141 | 
-142 | WithDefaultU2 = TypeVar("WithDefaultU2", default=int)
+136 |     def method(self, x: Overlap[int | Captured]) -> None:
+137 |         reveal_type(x)  # revealed: Overlap[int | Captured]
+138 | from typing import Protocol, TypedDict
+139 | from typing_extensions import ReadOnly
+140 | 
+141 | V = TypeVar("V")
+142 | VCo = TypeVar("VCo", covariant=True)
 143 | 
-144 | # error: [invalid-generic-class]
-145 | class AlsoBadOrder(Generic[WithDefaultT2, WithDefaultT1, WithDefaultU2]): ...
-146 | from typing_extensions import TypeVar, Generic
-147 | 
-148 | StartT = TypeVar("StartT", default=int)
-149 | StopT = TypeVar("StopT", default=StartT)
-150 | StepT = TypeVar("StepT", default=int | None)
-151 | Start2T = TypeVar("Start2T", default="StopT")
-152 | Stop2T = TypeVar("Stop2T", default=int)
+144 | class Readable(Protocol[VCo]):
+145 |     def get(self) -> VCo: ...
+146 | 
+147 | class ReadableDict(TypedDict, Generic[V]):
+148 |     value: ReadOnly[V]
+149 | 
+150 | ProtocolBoxT = TypeVar("ProtocolBoxT", Readable[int], Readable[int | str])
+151 | DictBoxT = TypeVar("DictBoxT", ReadableDict[int], ReadableDict[int | str])
+152 | MetaBoxT = TypeVar("MetaBoxT", type[Readable[int]], type[Readable[int | str]])
 153 | 
-154 | # error: [invalid-generic-class] "Default of `Start2T` cannot reference out-of-scope type variable `StopT`"
-155 | class Bad(Generic[Start2T, Stop2T, StepT]): ...
+154 | class ProtocolBox(Generic[ProtocolBoxT]): ...
+155 | class DictBox(Generic[DictBoxT]): ...
+156 | class MetaBox(Generic[MetaBoxT]): ...
+157 | 
+158 | def members(u: SameConstraintsT) -> None:
+159 |     class CapturedProtocol(Protocol):
+160 |         def get(self) -> int | SameConstraintsT: ...
+161 | 
+162 |     class CapturedDict(TypedDict):
+163 |         value: ReadOnly[int | SameConstraintsT]
+164 | 
+165 |     def protocol(x: ProtocolBox[CapturedProtocol]) -> None:
+166 |         reveal_type(x)  # revealed: ProtocolBox[CapturedProtocol]
+167 | 
+168 |     def typed_dict(x: DictBox[CapturedDict]) -> None:
+169 |         reveal_type(x)  # revealed: DictBox[CapturedDict]
+170 | 
+171 |     def protocol_class(x: MetaBox[type[CapturedProtocol]]) -> None:
+172 |         reveal_type(x)  # revealed: MetaBox[type[CapturedProtocol]]
+173 | WithDefaultU = TypeVar("WithDefaultU", default=int)
+174 | 
+175 | class WithDefault(Generic[T, WithDefaultU]): ...
+176 | 
+177 | reveal_type(WithDefault[str, str]())  # revealed: WithDefault[str, str]
+178 | reveal_type(WithDefault[str]())  # revealed: WithDefault[str, int]
+179 | 
+180 | # error: [invalid-type-arguments] "Too many type arguments to class `WithDefault`: expected between 1 and 2, got 3"
+181 | reveal_type(WithDefault[str, str, str]())  # revealed: WithDefault[Unknown, Unknown]
+182 | from typing_extensions import TypeVar, Generic
+183 | 
+184 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
+185 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
+186 | 
+187 | # This is fine: WithDefaultT2's default references WithDefaultT1, which comes before it
+188 | class GoodOrder(Generic[WithDefaultT1, WithDefaultT2]): ...
+189 | 
+190 | # error: [invalid-generic-class] "Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`"
+191 | class BadOrder(Generic[WithDefaultT2, WithDefaultT1]): ...
+192 | 
+193 | WithDefaultU2 = TypeVar("WithDefaultU2", default=int)
+194 | 
+195 | # error: [invalid-generic-class]
+196 | class AlsoBadOrder(Generic[WithDefaultT2, WithDefaultT1, WithDefaultU2]): ...
+197 | from typing_extensions import TypeVar, Generic
+198 | 
+199 | StartT = TypeVar("StartT", default=int)
+200 | StopT = TypeVar("StopT", default=StartT)
+201 | StepT = TypeVar("StepT", default=int | None)
+202 | Start2T = TypeVar("Start2T", default="StopT")
+203 | Stop2T = TypeVar("Stop2T", default=int)
+204 | 
+205 | # error: [invalid-generic-class] "Default of `Start2T` cannot reference out-of-scope type variable `StopT`"
+206 | class Bad(Generic[Start2T, Stop2T, StepT]): ...
 ```
 
 # Diagnostics
@@ -374,56 +425,70 @@ error[invalid-type-arguments]: Type `WiderConstraintsT@wider_constraints` does n
 ```
 
 ```
-error[invalid-type-arguments]: Too many type arguments to class `WithDefault`: expected between 1 and 2, got 3
-   --> src/mdtest_snippet.py:130:35
+error[invalid-type-arguments]: Type `Self@method` does not satisfy constraints `Open`, `str` of type variable `OpenOrStrT@OpenOrStr`
+   --> src/mdtest_snippet.py:112:36
     |
-130 | reveal_type(WithDefault[str, str, str]())  # revealed: WithDefault[Unknown, Unknown]
+112 |     def method(self, x: "OpenOrStr[Self]") -> None: ...
+    |                                    ^^^^
+113 |
+114 | ClosedOrStrT = TypeVar("ClosedOrStrT", Closed, str)
+115 | OpenOrStrT = TypeVar("OpenOrStrT", Open, str)
+    | ---------- Type variable defined here
+info: A constrained type variable must be specialized to exactly one of its constraints, not to a subtype or a union of them
+
+```
+
+```
+error[invalid-type-arguments]: Too many type arguments to class `WithDefault`: expected between 1 and 2, got 3
+   --> src/mdtest_snippet.py:181:35
+    |
+181 | reveal_type(WithDefault[str, str, str]())  # revealed: WithDefault[Unknown, Unknown]
     |                                   ^^^
 
 ```
 
 ```
 error[invalid-generic-class]: Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`
-   --> src/mdtest_snippet.py:140:7
+   --> src/mdtest_snippet.py:191:7
     |
-140 | class BadOrder(Generic[WithDefaultT2, WithDefaultT1]): ...
+191 | class BadOrder(Generic[WithDefaultT2, WithDefaultT1]): ...
     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     |
-   ::: src/mdtest_snippet.py:133:1
+   ::: src/mdtest_snippet.py:184:1
     |
-133 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
+184 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
     | ----------------------------------------------------- `WithDefaultT1` defined here
-134 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
+185 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
     | --------------------------------------------------------------- `WithDefaultT2` defined here
 
 ```
 
 ```
 error[invalid-generic-class]: Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`
-   --> src/mdtest_snippet.py:145:7
+   --> src/mdtest_snippet.py:196:7
     |
-145 | class AlsoBadOrder(Generic[WithDefaultT2, WithDefaultT1, WithDefaultU2]): ...
+196 | class AlsoBadOrder(Generic[WithDefaultT2, WithDefaultT1, WithDefaultU2]): ...
     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     |
-   ::: src/mdtest_snippet.py:133:1
+   ::: src/mdtest_snippet.py:184:1
     |
-133 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
+184 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
     | ----------------------------------------------------- `WithDefaultT1` defined here
-134 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
+185 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
     | --------------------------------------------------------------- `WithDefaultT2` defined here
 
 ```
 
 ```
 error[invalid-generic-class]: Default of `Start2T` cannot reference out-of-scope type variable `StopT`
-   --> src/mdtest_snippet.py:155:7
+   --> src/mdtest_snippet.py:206:7
     |
-155 | class Bad(Generic[Start2T, Stop2T, StepT]): ...
+206 | class Bad(Generic[Start2T, Stop2T, StepT]): ...
     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     |
-   ::: src/mdtest_snippet.py:151:1
+   ::: src/mdtest_snippet.py:202:1
     |
-151 | Start2T = TypeVar("Start2T", default="StopT")
+202 | Start2T = TypeVar("Start2T", default="StopT")
     | --------------------------------------------- `Start2T` defined here
 
 ```

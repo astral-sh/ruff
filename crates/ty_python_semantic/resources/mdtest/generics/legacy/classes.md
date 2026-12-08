@@ -946,6 +946,28 @@ def fewer_constraints(x: Wide[SameConstraintsT]) -> None:
     reveal_type(x)  # revealed: Wide[SameConstraintsT@fewer_constraints]
 ```
 
+In a `@final` class, `Self` can only be the class itself, so it is checked like the class. In other
+classes, `Self` can be a subclass:
+
+```py
+from typing import Self, final
+
+@final
+class Closed:
+    def method(self, x: "ClosedOrStr[Self]") -> None:
+        reveal_type(x)  # revealed: ClosedOrStr[Self@method]
+
+class Open:
+    # error: [invalid-type-arguments] "Type `Self@method` does not satisfy constraints `Open`, `str` of type variable `OpenOrStrT@OpenOrStr`"
+    def method(self, x: "OpenOrStr[Self]") -> None: ...
+
+ClosedOrStrT = TypeVar("ClosedOrStrT", Closed, str)
+OpenOrStrT = TypeVar("OpenOrStrT", Open, str)
+
+class ClosedOrStr(Generic[ClosedOrStrT]): ...
+class OpenOrStr(Generic[OpenOrStrT]): ...
+```
+
 A type variable passed through a transparent type alias is checked like the type variable itself:
 
 ```py
@@ -973,6 +995,47 @@ class Outer(Generic[SameConstraintsT]):
 
     def method(self, x: Overlap[int | Captured]) -> None:
         reveal_type(x)  # revealed: Overlap[int | Captured]
+```
+
+So can the members of a protocol or a `TypedDict`, which are only checked against the union of the
+constraints:
+
+```py
+from typing import Protocol, TypedDict
+from typing_extensions import ReadOnly
+
+V = TypeVar("V")
+VCo = TypeVar("VCo", covariant=True)
+
+class Readable(Protocol[VCo]):
+    def get(self) -> VCo: ...
+
+class ReadableDict(TypedDict, Generic[V]):
+    value: ReadOnly[V]
+
+ProtocolBoxT = TypeVar("ProtocolBoxT", Readable[int], Readable[int | str])
+DictBoxT = TypeVar("DictBoxT", ReadableDict[int], ReadableDict[int | str])
+MetaBoxT = TypeVar("MetaBoxT", type[Readable[int]], type[Readable[int | str]])
+
+class ProtocolBox(Generic[ProtocolBoxT]): ...
+class DictBox(Generic[DictBoxT]): ...
+class MetaBox(Generic[MetaBoxT]): ...
+
+def members(u: SameConstraintsT) -> None:
+    class CapturedProtocol(Protocol):
+        def get(self) -> int | SameConstraintsT: ...
+
+    class CapturedDict(TypedDict):
+        value: ReadOnly[int | SameConstraintsT]
+
+    def protocol(x: ProtocolBox[CapturedProtocol]) -> None:
+        reveal_type(x)  # revealed: ProtocolBox[CapturedProtocol]
+
+    def typed_dict(x: DictBox[CapturedDict]) -> None:
+        reveal_type(x)  # revealed: DictBox[CapturedDict]
+
+    def protocol_class(x: MetaBox[type[CapturedProtocol]]) -> None:
+        reveal_type(x)  # revealed: MetaBox[type[CapturedProtocol]]
 ```
 
 If the type variable has a default, it can be omitted:

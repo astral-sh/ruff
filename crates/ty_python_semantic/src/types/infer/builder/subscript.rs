@@ -1165,22 +1165,33 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                 !argument_constraints
                                     .iter()
                                     .all(|constraint| is_one_of_the_constraints(*constraint))
+                            } else if let Type::TypeVar(argument) = argument_to_check
+                                && argument.typevar(db).is_self(db)
+                                && let Some(bound @ Type::NominalInstance(instance)) =
+                                    argument.typevar(db).upper_bound(db, env)
+                                && instance.class(db, env).is_final(db)
+                            {
+                                // In a `@final` class, `Self` can only be the class itself.
+                                !is_one_of_the_constraints(bound)
                             } else if !matches!(argument_to_check, Type::TypeVar(_))
-                                && any_over_type(db, env, argument_to_check, false, |ty| {
-                                    matches!(
-                                        ty,
-                                        Type::TypeVar(_)
-                                            | Type::TypeAlias(_)
-                                            | Type::Recursive(_)
-                                            | Type::RecursiveVar(_)
-                                    )
-                                })
+                                && (argument_to_check.free_typevars(db, env).1
+                                    || any_over_type(db, env, argument_to_check, false, |ty| {
+                                        matches!(
+                                            ty,
+                                            Type::TypeVar(_)
+                                                | Type::TypeAlias(_)
+                                                | Type::Recursive(_)
+                                                | Type::RecursiveVar(_)
+                                        )
+                                    }))
                             {
                                 // A type variable can hide inside the argument, either directly
-                                // (`int | U`) or behind an alias (`int | Identity[U]`, or an alias
-                                // that captures `U` from an enclosing scope). We don't expand
-                                // nested aliases to find out, since that can be exponential when
-                                // aliases are shared.
+                                // (`int | U`), behind an alias (`int | Identity[U]`, or an alias
+                                // that captures `U` from an enclosing scope), or in the members
+                                // of a protocol or `TypedDict` class. We don't expand aliases or
+                                // members to find out, since that can be exponential when
+                                // aliases are shared: `free_typevars` reports whether it skipped
+                                // them.
                                 //
                                 // TODO: `tuple[U, U]` is not a valid specialization of
                                 // `T: (int, tuple[object, ...])` either, but for now we only check

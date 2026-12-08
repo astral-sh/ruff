@@ -340,6 +340,25 @@ def fewer_constraints[U: (int, str)](x: Wide[U]) -> None:
     reveal_type(x)  # revealed: Wide[U@fewer_constraints]
 ```
 
+In a `@final` class, `Self` can only be the class itself, so it is checked like the class. In other
+classes, `Self` can be a subclass:
+
+```py
+from typing import Self, final
+
+@final
+class Closed:
+    def method(self, x: "ClosedOrStr[Self]") -> None:
+        reveal_type(x)  # revealed: ClosedOrStr[Self@method]
+
+class Open:
+    # error: [invalid-type-arguments] "Type `Self@method` does not satisfy constraints `Open`, `str` of type variable `T@OpenOrStr`"
+    def method(self, x: "OpenOrStr[Self]") -> None: ...
+
+class ClosedOrStr[T: (Closed, str)]: ...
+class OpenOrStr[T: (Open, str)]: ...
+```
+
 A type variable passed through a transparent type alias is checked like the type variable itself,
 and an alias that discards its argument is checked like the type it stands for:
 
@@ -399,6 +418,41 @@ def outer[U: (int, str)]() -> None:
 
     def inner(x: Overlap[int | Captured]) -> None:
         reveal_type(x)  # revealed: Overlap[int | Captured]
+```
+
+So can the members of a protocol or a `TypedDict`. We don't infer these members to find out, so such
+an argument is also only checked against the union of the constraints. Whichever of its constraints
+`U` takes, `Captured` below is equivalent to `Readable[int]` or to `Readable[int | str]`:
+
+```py
+from typing import Protocol, TypedDict
+from typing_extensions import ReadOnly
+
+class Readable[V](Protocol):
+    def get(self) -> V: ...
+
+class ReadableDict[V](TypedDict):
+    value: ReadOnly[V]
+
+class ProtocolBox[T: (Readable[int], Readable[int | str])]: ...
+class DictBox[T: (ReadableDict[int], ReadableDict[int | str])]: ...
+class MetaBox[T: (type[Readable[int]], type[Readable[int | str]])]: ...
+
+def members[U: (int, str)]() -> None:
+    class CapturedProtocol(Protocol):
+        def get(self) -> int | U: ...
+
+    class CapturedDict(TypedDict):
+        value: ReadOnly[int | U]
+
+    def protocol(x: ProtocolBox[CapturedProtocol]) -> None:
+        reveal_type(x)  # revealed: ProtocolBox[CapturedProtocol]
+
+    def typed_dict(x: DictBox[CapturedDict]) -> None:
+        reveal_type(x)  # revealed: DictBox[CapturedDict]
+
+    def protocol_class(x: MetaBox[type[CapturedProtocol]]) -> None:
+        reveal_type(x)  # revealed: MetaBox[type[CapturedProtocol]]
 ```
 
 We don't expand aliases nested inside a type argument, since that can be exponential when aliases
