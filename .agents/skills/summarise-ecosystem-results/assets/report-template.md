@@ -5,7 +5,7 @@ Order diagnostic sections and subsections by descending total ecosystem hit coun
 
 For failure subsections, count one hit per affected project and distinct reported failure outcome, regardless of how many runs exhibit it. A crash newly observed in three of ten runs contributes one failure hit; retain the 3/10 frequency in the affected-project entry alongside the merge-base frequency. Keep failure counts separate from diagnostic totals, and include per-rule counts if a failure subsection also covers diagnostic changes.
 
-When helpful, give one or two short sentences of setup before the first numbered subsection. For example, “Install pytest and enable the relevant rules.” Keep minimized examples and explanations with the changes they illustrate. Reserve detailed reproduction instructions, including what to name the example files, where to save them, and the exact commands to run, for the collapsed `<details>` block under `## Reproduction` at the end of the report.
+Keep the opening summary as short as possible. Omit any further introduction before the first numbered subsection unless readers need it to follow the examples. In that case, limit it to one or two short sentences, such as “Install pytest and enable the relevant rules.” Keep minimized examples and explanations with the changes they illustrate. Reserve detailed reproduction instructions, including what to name the example files, where to save them, and the exact commands to run, for the collapsed `<details>` block under `## Reproduction` at the end of the report.
 
 Link every mention of an external source line or range, even when the same link appears in the collapsed inventory. For example, write `**Reduced from [project file.py:123](permalink)**`.
 
