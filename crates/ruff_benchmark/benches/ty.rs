@@ -1641,6 +1641,18 @@ fn benchmark_nested_generic_materialization(criterion: &mut Criterion) {
     }
 }
 
+/// Checking the constructor's bounds searches the same child alias in each container.
+fn benchmark_shared_alias_bounds(criterion: &mut Criterion) {
+    let code = r#"
+        type Node[T] = str | list[T] | dict[str, T] | tuple[T, ...]
+        type Data = Node[Node[Node[Node[Node[Node[Node[Node[Node[str]]]]]]]]]
+
+        def copy(data: dict[str, Data]) -> dict[str, Data]:
+            return dict(data)
+    "#;
+    benchmark_micro_case(criterion, "ty_micro[shared_alias_bounds]", code);
+}
+
 /// Materializing nested callables reuses shared parameter and return types. A recursive leaf
 /// permits reuse after its cycle closes; a cycle through the whole graph also needs reuse while
 /// the cycle is still active. Both cases should avoid exponential work as the nesting grows.
@@ -3818,6 +3830,7 @@ criterion_group!(
     benchmark_materialized_recursive_protocol_subtyping,
     benchmark_recursive_protocol_materialization_scaling,
     benchmark_nested_generic_materialization,
+    benchmark_shared_alias_bounds,
     benchmark_recursive_callable_materialization,
     benchmark_recursive_protocol_growing_specialization,
     benchmark_recursive_protocol_specialized_receiver,
