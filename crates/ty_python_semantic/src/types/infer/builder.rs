@@ -2397,7 +2397,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 value,
             }) = statement
             {
-                self.check_unused_awaitable(value);
+                self.check_unused_coroutine(value);
             }
         }
 

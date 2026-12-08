@@ -6414,7 +6414,7 @@ async def implicit_else(value: int):
 
 async def not_awaited(value: int):
     if value is not None:  # error: [redundant-condition-strict]
-        async_stop()  # error: [unused-awaitable]
+        async_stop()  # error: [unused-coroutine]
     raise TypeError
 ```
 
