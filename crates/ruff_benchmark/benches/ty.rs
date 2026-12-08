@@ -1865,29 +1865,6 @@ fn benchmark_paramspec_bounded_overloads(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[paramspec_bounded_overloads]", &code);
 }
 
-/// Like NumPy's `assert_no_warnings(np.add, ...)`, a wrapper captures generic overloads.
-/// An alias on an unrelated parameter must not cause the solver to compare all the
-/// ways of substituting the wrapper's result variable into the captured parameter list.
-fn benchmark_paramspec_overloaded_returns(criterion: &mut Criterion) {
-    let mut code = String::from(
-        "from typing import Callable, Literal, overload\n\
-         type Mode = int | str\n\
-         def invoke[**P, R](f: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> R:\n    return f(*args, **kwargs)\n",
-    );
-    for tag in 0..20 {
-        writeln!(
-            code,
-            "@overload\ndef callback[T](value: T, tag: Literal[{tag}], /, *, mode: Mode = ...) -> T: ..."
-        )
-        .unwrap();
-    }
-    code.push_str(
-        "def callback(value, tag, /, *, mode = 0): return value\n\
-         invoke(callback, 1, 0)\n",
-    );
-    benchmark_micro_case(criterion, "ty_micro[paramspec_overloaded_returns]", &code);
-}
-
 /// Regression benchmark for many precise arguments flowing into one variadic parameter.
 ///
 /// The declared type is intentionally non-gradual, so argument checks still run. The important
@@ -3877,7 +3854,6 @@ criterion_group!(
     benchmark_async_context_manager_recursive_protocol,
     benchmark_list_of_generic_callable,
     benchmark_paramspec_bounded_overloads,
-    benchmark_paramspec_overloaded_returns,
     benchmark_vararg_parameter_type_accumulation,
     benchmark_typed_dict_get_large_literal_union,
     benchmark_dict_literal_union_context,

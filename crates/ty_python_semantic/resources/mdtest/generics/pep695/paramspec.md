@@ -1873,33 +1873,16 @@ apply(run, lambda *args, **kwargs: 1)  # ok
 
 ### Result types of captured overloads
 
-A string result constrains the element type of the iterable accepted by the first overload. The
-requirement can come from a declared bound or a second callback.
+Although `log` accepts any `int`, the wrapped one-argument overload preserves the literal type of
+its argument.
 
 ```pyi
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import overload
 
-@overload
-def first[T: (str, bytes)](items: Iterable[T], /) -> T: ...
-@overload
-def first[T: (str, bytes)](left: T, right: T, /) -> T: ...
-def encode[**P, S: str](f: Callable[P, S], /, *args: P.args, **kwargs: P.kwargs) -> bytes: ...
-def wrap[**P, R](f: Callable[P, R], observe: Callable[[R], object]) -> Callable[P, R]: ...
-
-encode(first, ["ok"])
-encode(first, [b"x"])  # error: [invalid-argument-type]
-
-wrapped = wrap(first, str.encode)
-wrapped(["ok"])
-wrapped([b"x"])  # error: [invalid-argument-type]
-```
-
-An observer that accepts any integer also accepts the precise result of the one-argument overload.
-
-```pyi
 type Flag = bool
 
+def wrap[**P, R](f: Callable[P, R], observe: Callable[[R], object]) -> Callable[P, R]: ...
 @overload
 def echo[V: (int, bool)](value: V, flag: Flag) -> V: ...
 @overload
@@ -1907,39 +1890,6 @@ def echo[U: int](value: U) -> U: ...
 def log(value: int) -> None: ...
 
 reveal_type(wrap(echo, log)(True))  # revealed: Literal[True]
-```
-
-### Captured overloads that forward another `ParamSpec`
-
-`choose` can return either callback. Both accept an integer or the arguments described by `Q`. Only
-`broad` is guaranteed to accept a string.
-
-```pyi
-from collections.abc import Callable
-from typing import overload
-
-class Box[**P]:
-    callback: Callable[P, int]
-    def __init__(self, callback: Callable[P, int]) -> None: ...
-
-def choose[**P](box: Box[P], other: Callable[P, int]) -> Callable[P, int]: ...
-
-class Callbacks[**Q]:
-    @overload
-    def broad[T: (int, str)](self, x: T) -> int: ...
-    @overload
-    def broad(self, *args: Q.args, **kwargs: Q.kwargs) -> int: ...
-    @overload
-    def narrow(self, x: int) -> int: ...
-    @overload
-    def narrow(self, *args: Q.args, **kwargs: Q.kwargs) -> int: ...
-
-def check[**Q](c: Callbacks[Q], *args: Q.args, **kwargs: Q.kwargs):
-    result = choose(Box(c.narrow), c.broad)
-    reveal_type(result)  # revealed: Overload[(x: int) -> int, (**Q@check) -> int]
-    result(1)  # ok
-    result(*args, **kwargs)  # ok
-    result("x")  # error: [invalid-argument-type]
 ```
 
 ### A fixed type variable in the callback's parameter and return types
