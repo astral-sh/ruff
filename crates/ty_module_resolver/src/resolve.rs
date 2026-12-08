@@ -1744,7 +1744,6 @@ fn is_import_of(expr: &ast::Expr, module: &str) -> bool {
     if func.id() != "__import__" {
         return false;
     }
-
     let Some(ast::Expr::StringLiteral(name)) = call.arguments.find_argument_value("name", 0) else {
         return false;
     };
