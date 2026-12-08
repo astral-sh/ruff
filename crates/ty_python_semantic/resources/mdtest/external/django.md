@@ -665,6 +665,122 @@ def _(author: Author):
     reveal_type(books.all())  # revealed: Unknown
 ```
 
+### Reverse relation on a third-party model
+
+A first-party model can add a reverse accessor to Django's built-in `User` model.
+
+`library/__init__.py`:
+
+```py
+# empty
+```
+
+`library/models.py`:
+
+```py
+from django.contrib.auth.models import User
+from django.db import models
+
+class Book(models.Model):
+    author = models.ForeignKey(User, on_delete=models.CASCADE)
+```
+
+`library/views.py`:
+
+```py
+from django.contrib.auth.models import User
+
+def _(user: User):
+    # TODO: Infer `RelatedManager[Book]` for `user.book_set` and `QuerySet[Book]` for `books.all()`.
+    books = user.book_set  # error: [missing-attribute]
+    reveal_type(books)  # revealed: Unknown
+    reveal_type(books.all())  # revealed: Unknown
+```
+
+### Both models are in the same third-party module
+
+`/.venv/<path-to-site-packages>/library/__init__.py`:
+
+```py
+# empty
+```
+
+`/.venv/<path-to-site-packages>/library/models.py`:
+
+```py
+from django.db import models
+
+class Author(models.Model):
+    pass
+
+class Book(models.Model):
+    author = models.ForeignKey(Author, on_delete=models.CASCADE)
+```
+
+`views.py`:
+
+```py
+from library.models import Author
+
+def _(author: Author):
+    # TODO: Infer `RelatedManager[Book]` for `author.book_set` and `QuerySet[Book]` for `books.all()`.
+    books = author.book_set  # error: [missing-attribute]
+    reveal_type(books)  # revealed: Unknown
+    reveal_type(books.all())  # revealed: Unknown
+```
+
+### Models are in different third-party packages
+
+When both apps are installed, Django adds `book_set` to `Author` even though the `authors` package
+never imports `library`.
+
+`/.venv/<path-to-site-packages>/authors/__init__.py`:
+
+```py
+# empty
+```
+
+`/.venv/<path-to-site-packages>/authors/models.py`:
+
+```py
+from django.db import models
+
+class Author(models.Model):
+    pass
+```
+
+`/.venv/<path-to-site-packages>/library/__init__.py`:
+
+```py
+# empty
+```
+
+`/.venv/<path-to-site-packages>/library/models.py`:
+
+```py
+from django.db import models
+
+from authors.models import Author
+
+class Book(models.Model):
+    author = models.ForeignKey(Author, on_delete=models.CASCADE)
+```
+
+`views.py`:
+
+```py
+from authors.models import Author
+from library.models import Book
+
+def _(author: Author, book: Book):
+    reveal_type(book.author)  # revealed: Author
+
+    # TODO: Infer `RelatedManager[Book]` for `author.book_set` and `QuerySet[Book]` for `books.all()`.
+    books = author.book_set  # error: [missing-attribute]
+    reveal_type(books)  # revealed: Unknown
+    reveal_type(books.all())  # revealed: Unknown
+```
+
 ### Reverse relations from multiple apps
 
 When models in different apps refer to `Author`, Django adds a reverse accessor for each relation.
