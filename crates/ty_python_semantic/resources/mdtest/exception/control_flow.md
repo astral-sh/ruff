@@ -374,6 +374,25 @@ def populate(row: dict[str, int]) -> None:
         reveal_type(row["b"])  # revealed: Literal[4]
 ```
 
+If the second lookup fails, the handler sees the new values of both `a` and `c` even though `b` is
+unchanged. If the third lookup fails, `b` and `d` have changed too.
+
+```py
+def alternating_changes(row: dict[str, int]) -> None:
+    a = b = c = d = 0
+    try:
+        row["first"]
+        a = c = 1
+        row["second"]
+        b = d = 2
+        row["third"]
+    except KeyError:
+        reveal_type(a)  # revealed: Literal[0, 1]
+        reveal_type(b)  # revealed: Literal[0, 2]
+        reveal_type(c)  # revealed: Literal[0, 1]
+        reveal_type(d)  # revealed: Literal[0, 2]
+```
+
 A branch that does not change any bindings preserves the state visible to the handler:
 
 ```py

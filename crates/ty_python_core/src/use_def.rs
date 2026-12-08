@@ -2659,7 +2659,7 @@ impl PendingReachability {
     fn merge_place_states<I: Idx, P: Borrow<PendingPlaceState> + Into<PendingPlaceState>>(
         &mut self,
         current_states: &mut IndexVec<I, PendingPlaceState>,
-        mut branch_states: impl Iterator<Item = P>,
+        branch_states: impl Borrow<IndexVec<I, PendingPlaceState>> + IntoIterator<Item = P>,
         covered: Option<&BitSlice>,
         branch: PendingBranch,
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
@@ -2680,6 +2680,7 @@ impl PendingReachability {
                 && mask.count_zeros() * 2 < current_states.len()
         });
         let mut current_states = current_states.iter_mut().enumerate();
+        let mut branch_states = branch_states.into_iter();
         loop {
             if let Some(mask) = remaining
                 && !reachability_constraints.is_saturated()
@@ -2727,7 +2728,7 @@ impl PendingReachability {
                 continue;
             }
 
-            let Some(branch_state) = incoming else {
+            let Some(incoming) = incoming else {
                 let state = self.materialize(
                     current,
                     self.current,
@@ -2743,11 +2744,10 @@ impl PendingReachability {
                 continue;
             };
 
-            let mut branch_state: PendingPlaceState = branch_state.into();
-
             // Distinct definitions can carry the same path constraints. When both branches
             // retain the same binding and declaration for a place, only these constraints
             // change. Reuse an earlier eager merge with identical inputs and pending paths.
+            let branch_state = incoming.borrow();
             let inputs = current
                 .state
                 .singleton_merge_inputs(&branch_state.state)
@@ -2768,6 +2768,7 @@ impl PendingReachability {
                 continue;
             }
 
+            let mut branch_state = incoming.into();
             let branch_state = self.materialize_branch(
                 &mut branch_state,
                 branch,
@@ -3978,14 +3979,14 @@ impl<'db> UseDefMapBuilder<'db> {
         let checkpoint_flow = snapshot.checkpoint_flow;
         match snapshot {
             Cow::Owned(snapshot) => self.merge_tables(
-                snapshot.symbol_states.into_iter(),
-                snapshot.member_states.into_iter(),
+                snapshot.symbol_states,
+                snapshot.member_states,
                 covered,
                 branch,
             ),
             Cow::Borrowed(snapshot) => self.merge_tables(
-                snapshot.symbol_states.iter(),
-                snapshot.member_states.iter(),
+                &snapshot.symbol_states,
+                &snapshot.member_states,
                 covered,
                 branch,
             ),
@@ -3999,8 +4000,8 @@ impl<'db> UseDefMapBuilder<'db> {
 
     fn merge_tables<P: Borrow<PendingPlaceState> + Into<PendingPlaceState>>(
         &mut self,
-        symbols: impl Iterator<Item = P>,
-        members: impl Iterator<Item = P>,
+        symbols: impl Borrow<IndexVec<ScopedSymbolId, PendingPlaceState>> + IntoIterator<Item = P>,
+        members: impl Borrow<IndexVec<ScopedMemberId, PendingPlaceState>> + IntoIterator<Item = P>,
         covered: Option<&CheckpointCoverage>,
         branch: PendingBranch,
     ) {
